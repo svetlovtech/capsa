@@ -1442,9 +1442,11 @@ base's slug under them, and at the row's end the reads in words — «31 reads a
 12 (×2.6)»; «7 reads, new in the last closed week» where the week before had
 none, and no ratio is dressed against nothing; «6 reads; the week before is not
 measured» for a week before the record's first. The words name the last closed
-week, never «this week»: the week still open is not measured. Before two closed
-weeks stand the block says «Two closed weeks are needed»; ready with nothing,
-«No document was read five times in the last closed week».
+week, never «this week»: the week still open is not measured. Where no database's
+record covers the two closed weeks — it began in the last closed week or later, or
+holds no row — the block says «Two closed weeks are needed»; a record that began
+earlier covers a week with no read, and ready with nothing the block says «No
+document was read five times in the last closed week».
 A refusal is one line — the API's `detail` with its status — and the block fails
 alone. The name's column gives way to a long path; the reads stay whole, and the
 page widens by nothing at 390.

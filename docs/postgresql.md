@@ -1587,8 +1587,13 @@ one. The table is a base's: a move copies its rows with the base's.
   thousandths —; the week before's reads are its own row of that week where one
   stands, and none where it does not or it stands at nothing: the document is
    new, and no ratio is taken against nothing. The record's first
-  week in a database — `min(week)` — is answered beside the rows, and a week
-  before it is not measured. The order — the new by their reads, then the
+  week in a database — `min(week)`, with whether a row stands — is answered
+  beside the rows, and a week before it is not measured. The readiness is the
+  coverage of the record, never a row in each of the two weeks: a week with no
+  read leaves no row, so a database is ready whose record began at or before
+  the week before the last closed one, and its last closed week with no read
+  answers ready and no row; one whose record began in the last closed week or
+  later is left out of the list. The order — the new by their reads, then the
   ratios, the greatest first, then the not measured by their reads, by the
   bundle's slug and the path among equals, in bytes — never by the id — is
   taken by the statement before it is cut to five
