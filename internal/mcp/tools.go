@@ -1264,7 +1264,10 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		}
 		s.measureRead(ctx, in, d)
 		whole := answer(s, s.opts.MaxResultBytes, d)
-		if entry := newDocument(&whole); s.fits(s.listAnswer(in, kept, entry, dropped)) {
+		// An outline the byte budget cut does not fit whole, though a single call's cut leaves room the
+		// list's keys take: it is cut again below, and the entries after it are dropped. A cut by the
+		// count of headings alone stands as it is — a single call answers it so.
+		if entry := newDocument(&whole); !outlineCutByBytes(d, &whole) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
 			kept = append(kept, entry)
 			if !in.Inspect {
 				standing = append(standing, standingRead{len(kept) - 1, d})
@@ -1300,6 +1303,13 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 	out.Documents = kept
 	s.countKept(ctx, &out, standing)
 	return out, nil
+}
+
+// outlineCutByBytes says whether an outline answer holds fewer headings than a single call answers whole
+// of the document: the byte budget cut it. A document with more headings than maxOutlineHeadings keeps
+// that many and is cut by the count alone — not by bytes.
+func outlineCutByBytes(d *readDoc, whole *conceptOutput) bool {
+	return d.outline && whole.Outline != nil && len(whole.Outline) < min(len(d.headings), maxOutlineHeadings)
 }
 
 // listAnswer is the list as it would stand: the entries kept, entry at their end, and the dropped keys.

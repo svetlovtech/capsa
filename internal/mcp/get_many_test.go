@@ -382,6 +382,67 @@ func TestMemoryGetListCountsTheEntriesItReturns(t *testing.T) {
 	assert.Equal(t, before[2], openedOf("notes/c"), "the dropped entry counts nothing")
 }
 
+// headingsDoc is a document of n headings, each named by name and its number after a word of the width
+// asked — none when zero: a row of its outline is the heading and the keys around it.
+func headingsDoc(name string, n, wide int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "---\ntype: How-to\ntitle: %s\n---\nIntro.\n", name)
+	word := name
+	if wide > 0 {
+		word += " " + strings.Repeat("w", wide)
+	}
+	for i := range n {
+		fmt.Fprintf(&b, "\n# %s %d\n\nText %d.\n", word, i, i)
+	}
+	return b.String()
+}
+
+// An outline the byte budget cut does not fit whole in a list, though a single call's cut leaves room
+// the list's keys take: it is cut again under the room left, and the entries after it are dropped and
+// counted, the answer truncated at the top. A cut by the count of headings alone stands as a single
+// call answers it.
+func TestMemoryGetListHoldsAnOutlineTheBudgetCut(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/long", headingsDoc("Long", 120, 280))
+	f.put(t, opsBundle, "notes/long2", headingsDoc("Longtwo", 120, 280))
+	f.put(t, opsBundle, "notes/small", "---\ntype: Note\ntitle: Small\n---\n# Small\n\nSmall.\n")
+	one := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/long","outline":true,"inspect":true}`)
+	alone := len(entries(t, one))
+	require.Equal(t, true, one["truncated"], "one call cuts the outline by the byte budget")
+	require.Less(t, alone, 120, "and by bytes, not by the count of headings")
+
+	// A small entry after it would fit the room the single call's cut leaves: it is dropped all the same.
+	got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/long","notes/small"],"outline":true,"inspect":true}`)
+	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
+	rows := listed(t, got)
+	require.Len(t, rows, 1, "the first cut, the second dropped")
+	assert.Equal(t, true, rows[0]["truncated"])
+	assert.Less(t, len(entries(t, rows[0])), alone, "cut again under the room left")
+	assert.Equal(t, []any{"notes/small"}, got["dropped_paths"])
+	assert.Equal(t, true, got["truncated"], "truncated at the top")
+
+	// Two long ones: the first cut, the second dropped.
+	got = e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/long","notes/long2"],"outline":true,"inspect":true}`)
+	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
+	rows = listed(t, got)
+	require.Len(t, rows, 1)
+	assert.Less(t, len(entries(t, rows[0])), alone, "cut again under the room left")
+	assert.Equal(t, []any{"notes/long2"}, got["dropped_paths"])
+	assert.Equal(t, true, got["truncated"], "truncated at the top")
+
+	// A cut by the count of headings alone is whole: the entry stands with its two hundred, and the one
+	// after it.
+	f.put(t, opsBundle, "notes/many", headingsDoc("Many", 205, 0))
+	got = e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/many","notes/small"],"outline":true,"inspect":true}`)
+	rows = listed(t, got)
+	require.Len(t, rows, 2, "an outline cut by the count alone fits whole")
+	assert.Len(t, entries(t, rows[0]), maxOutlineHeadings)
+	assert.Equal(t, float64(205), rows[0]["outline_total"])
+	assert.Equal(t, false, got["truncated"], "nothing was cut by the list")
+	assert.NotContains(t, got, "dropped")
+}
+
 // The output schema of memory_get is one for both shapes: the structured content of a single call and
 // of a list each validates against it, and the entries are objects of the answer's own keys.
 func TestMemoryGetOutputSchemaServesBothShapes(t *testing.T) {
