@@ -18,7 +18,8 @@ const (
 	// trendOf is the bundles' restriction on a count — the concepts', the logs' and the bundles' own — as the
 	// fifth parameter when any is given.
 	trendOfConcept = ` AND c.bundle_id = ANY($5)`
-	trendOfLog     = ` AND bundle_id = ANY($5)`
+	trendOfFeed    = ` AND bundle_id = ANY($5)`
+	trendOfQuery   = ` AND COALESCE(data->>'bundle', '') = ANY($5)`
 	trendOfBundle  = ` AND b.id = ANY($5)`
 	// trendEvents counts the rows of one record inside [from, until).
 	trendEvents = `(SELECT COUNT(*) FROM %s WHERE at >= $%d AND at < $%d%s%s)`
@@ -38,29 +39,29 @@ const (
 )
 
 // trendsStatement is the one statement: the events of the last window (1, 2) and of this one (3, 4), then the
-// states at the end of each — the concepts' restriction first, the logs', the bundles'.
+// states at the end of each — the concepts' restriction first, the feed's, the query log's, the bundles'.
 var trendsStatement = `SELECT
 	` + fmt.Sprintf(trendWritten, 1, 2, "%[1]s") + `,
 	` + fmt.Sprintf(trendWritten, 3, 4, "%[1]s") + `,
 	` + fmt.Sprintf(trendEvents, "audit_log", 1, 2, "%[2]s", trendChanged) + `,
 	` + fmt.Sprintf(trendEvents, "audit_log", 3, 4, "%[2]s", trendChanged) + `,
-	` + fmt.Sprintf(trendEvents, "query_log", 1, 2, "%[2]s", trendMiss) + `,
-	` + fmt.Sprintf(trendEvents, "query_log", 3, 4, "%[2]s", trendMiss) + `,
+	` + fmt.Sprintf(trendEvents, "query_log", 1, 2, "%[3]s", trendMiss) + `,
+	` + fmt.Sprintf(trendEvents, "query_log", 3, 4, "%[3]s", trendMiss) + `,
 	` + fmt.Sprintf(trendLiveConcept, 2, 2, "%[1]s") + `,
 	` + fmt.Sprintf(trendLiveConcept, 4, 4, "%[1]s") + `,
-	` + fmt.Sprintf(trendLiveBundle, 2, "%[3]s") + `,
-	` + fmt.Sprintf(trendLiveBundle, 4, "%[3]s")
+	` + fmt.Sprintf(trendLiveBundle, 2, "%[4]s") + `,
+	` + fmt.Sprintf(trendLiveBundle, 4, "%[4]s")
 
 // Trends counts, over the two windows, the events of each and reads the states at each window's end — the
 // documents and the bundles of the given bundles, none given every bundle. One statement answers every count.
 func (s *Store) Trends(ctx context.Context, w store.TrendWindow, bundleIDs []string) (*store.TrendsCounts, error) {
 	args := []any{w.LastFrom, w.LastUntil, w.ThisFrom, w.ThisUntil}
-	ofConcept, ofLog, ofBundle := "", "", ""
+	ofConcept, ofFeed, ofQuery, ofBundle := "", "", "", ""
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)
-		ofConcept, ofLog, ofBundle = trendOfConcept, trendOfLog, trendOfBundle
+		ofConcept, ofFeed, ofQuery, ofBundle = trendOfConcept, trendOfFeed, trendOfQuery, trendOfBundle
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(trendsStatement, ofConcept, ofLog, ofBundle), args...)
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(trendsStatement, ofConcept, ofFeed, ofQuery, ofBundle), args...)
 	if err != nil {
 		return nil, fmt.Errorf("the trends: %w", mapErr(err))
 	}

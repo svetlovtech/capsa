@@ -66,7 +66,7 @@ type TrendsView struct {
 
 // The numbers the store cannot answer, and the record each would need.
 var (
-	whyEdges = "a link carries no time of its making: the edges of a week ago are not recorded"
+	whyEdges  = "a link carries no time of its making: the edges of a week ago are not recorded"
 	whyChunks = "a chunk's indexing carries no time: the indexed chunks of a week ago are not recorded"
 	whyTasks  = "a task's status a week ago is not on its row: the transitions are in the change feed, a row a write, and the status at an instant is not one bounded read"
 	whyStale  = "a stale concept is judged against its frontmatter of to-day: the instant each concept turned stale is not recorded"
@@ -132,7 +132,7 @@ func viewOf(days int, w store.TrendWindow, c *store.TrendsCounts) *TrendsView {
 	pair := func(kind string, n [2]int) *Trend { return &Trend{Kind: kind, LastWeek: n[0], ThisWeek: n[1]} }
 	why := func(s string) *Unanswered { return &Unanswered{Why: s} }
 	return &TrendsView{
-		Days: days,
+		Days:    days,
 		Windows: TrendWindows{LastFrom: w.LastFrom, LastUntil: w.LastUntil, ThisFrom: w.ThisFrom, ThisUntil: w.ThisUntil},
 		Numbers: TrendsNumbers{
 			Bundles:         pair(TrendState, c.Bundles),
