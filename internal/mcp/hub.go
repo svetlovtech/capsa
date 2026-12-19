@@ -43,6 +43,9 @@ type HubOptions struct {
 	Logger *slog.Logger
 	// Version is the binary's, as the hub's serverInfo says it.
 	Version string
+	// MaxResultBytes is the hub's byte budget for the answer of a call asked of several servers;
+	// 0: DefaultMaxResultBytes. A call to one server is carried as it came, whatever its size.
+	MaxResultBytes int
 }
 
 // HubCheck is one server's answer to the probe of the start, as `capsa hub --check` prints it.
@@ -118,6 +121,13 @@ type hub struct {
 	// peers are the servers in the file's order; byName finds one by the name a call gives.
 	peers  []*peer
 	byName map[string]*peer
+	// maxResultBytes is HubOptions.MaxResultBytes; maxBytes answers the budget.
+	maxResultBytes int
+	// fanMu guards fans: the calls asked of several servers, in flight by the key of their request
+	// to a server. fanSem holds the places of the eight asked at once.
+	fanMu  sync.Mutex
+	fans   map[string]chan fanAnswer
+	fanSem chan struct{}
 }
 
 // inFlightCall is a client's call posted on a connection: the connection and the call's id.
@@ -146,7 +156,8 @@ func newHub(opts HubOptions) *hub {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	h := &hub{logger: opts.Logger, version: opts.Version, byName: make(map[string]*peer, len(opts.Servers))}
+	h := &hub{logger: opts.Logger, version: opts.Version, maxResultBytes: opts.MaxResultBytes,
+		byName: make(map[string]*peer, len(opts.Servers)), fans: map[string]chan fanAnswer{}, fanSem: make(chan struct{}, maxFanOut)}
 	h.b = &bridge{logger: opts.Logger, inFlight: map[string]*pending{}, hub: h}
 	h.who = whoOf(opts.Logger, envCaller())
 	for _, s := range opts.Servers {
@@ -278,6 +289,9 @@ func (h *hub) readPeer(ctx context.Context, p *peer, outbound chan []byte, stop 
 		}
 		if resp, ok := msg.(*jsonrpc.Response); ok {
 			p.arrived(resp.ID)
+			if h.fanDeliver(resp.ID, fanAnswer{resp: resp}) {
+				continue // a call asked of several servers: its answer is composed once every server's came
+			}
 			if !h.b.answerArrived(resp.ID) {
 				continue
 			}
@@ -328,7 +342,18 @@ func (h *hub) close() {
 // call carries a call to the server it names. With several servers a call that names none — or a
 // name the file does not have — is refused before anything is sent: an isError answer naming what
 // was asked and the file's names. `server` is taken out of the arguments before the call is posted.
+// A search that names no server, and `server: "all"` on the three reads that take it, is asked of
+// every server at once (hub_fan.go).
 func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request, outbound chan<- []byte) error {
+	plan, refusal := h.fanOf(req)
+	if refusal != nil {
+		h.answer(req.ID, refusal, outbound)
+		return nil
+	}
+	if plan != nil {
+		h.fan(ctx, callCtx, req, plan, outbound)
+		return nil
+	}
 	p, posted, refusal := h.route(req)
 	if refusal != nil {
 		h.answer(req.ID, refusal, outbound)
@@ -370,6 +395,9 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 // outcome of a call whose answer did not come is unknown, and the client is told so.
 func (h *hub) ended(p *peer, taken []jsonrpc.ID, outbound chan<- []byte) {
 	for _, id := range taken {
+		if h.fanDeliver(id, fanAnswer{hubText: endedCallText(p.server)}) {
+			continue // a call asked of several servers: its answer is composed once every server's came
+		}
 		if h.b.takeCall(idKey(id)) {
 			h.answer(id, endedCall(p.server), outbound)
 		}
@@ -389,6 +417,9 @@ func (h *hub) route(req *jsonrpc.Request) (p *peer, posted *jsonrpc.Request, ref
 		return nil, nil, toolError("the call's `server` must be a string: the name of a server")
 	}
 	p, found := h.byName[name]
+	if len(h.peers) == 1 && name == allServers {
+		p, found = h.peers[0], true // with one server `all` is that one
+	}
 	switch {
 	case named && !found:
 		return nil, nil, toolError(fmt.Sprintf("the call names the server %q, which %s does not have: %s", name, ServersFileEnv, strings.Join(h.names(), ", ")))
@@ -400,20 +431,7 @@ func (h *hub) route(req *jsonrpc.Request) (p *peer, posted *jsonrpc.Request, ref
 	}
 	// `server` is taken out of the arguments: no server sees it. The rest of the message stands as
 	// it came.
-	delete(params.Arguments, serverArg)
-	arguments, err := json.Marshal(params.Arguments)
-	if err != nil {
-		return p, req, nil
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(req.Params, &fields) != nil {
-		return p, req, nil
-	}
-	fields["arguments"] = arguments
-	if raw, err := json.Marshal(fields); err == nil {
-		return p, &jsonrpc.Request{ID: req.ID, Method: req.Method, Params: raw}, nil
-	}
-	return p, req, nil
+	return p, withoutServer(req), nil
 }
 
 // notCarried answers a call whose posting failed. The server's own refusal — a JSON-RPC message
@@ -433,9 +451,8 @@ func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *
 	if ctx.Err() != nil {
 		return nil //nolint:nilerr // stdin ended, or a signal: the message is dropped with what is in flight
 	}
-	if refused(f.rep.status) && p.said.CompareAndSwap(false, true) {
-		h.logger.Warn("a server of the hub refused the token of a call: its calls answer an error naming it until the variable names an active token",
-			"server", p.server.Name, "token_env", p.server.TokenEnv)
+	if refused(f.rep.status) {
+		h.saidRefused(p)
 	}
 	if atTheDoor(f.rep.status) || neverLeft(err) {
 		h.answer(req.ID, unreached(p.server), outbound)
@@ -461,17 +478,30 @@ func neverLeft(err error) bool {
 	return errors.As(err, &op) && op.Op == "dial"
 }
 
+// saidRefused says once, on stderr, that the server refused the token of a call: the variable
+// named, never its value.
+func (h *hub) saidRefused(p *peer) {
+	if p.said.CompareAndSwap(false, true) {
+		h.logger.Warn("a server of the hub refused the token of a call: its calls answer an error naming it until the variable names an active token",
+			"server", p.server.Name, "token_env", p.server.TokenEnv)
+	}
+}
+
 // unreached is the hub's error for a call the hub knows was not carried: nothing of it was sent,
 // or the server refused it at its door. It names the server and nothing of the transport.
-func unreached(s HubServer) json.RawMessage {
-	return toolError(fmt.Sprintf("the server %q did not answer: the call was not carried to it; the next call tries again", s.Name))
+func unreached(s HubServer) json.RawMessage { return toolError(unreachedText(s)) }
+
+func unreachedText(s HubServer) string {
+	return fmt.Sprintf("the server %q did not answer: the call was not carried to it; the next call tries again", s.Name)
 }
 
 // endedCall is the hub's error for a call whose outcome it does not know: the connection ended
 // before its answer came, or its posting failed after the request left. The call reached the
 // server or did not, and the hub knows not which — it posts no call again.
-func endedCall(s HubServer) json.RawMessage {
-	return toolError(fmt.Sprintf("the server %q ended the connection before the answer of this call came: the call's outcome is unknown. A read may be sent again by the client; the outcome of a write stays unknown — the hub posts no call again", s.Name))
+func endedCall(s HubServer) json.RawMessage { return toolError(endedCallText(s)) }
+
+func endedCallText(s HubServer) string {
+	return fmt.Sprintf("the server %q ended the connection before the answer of this call came: the call's outcome is unknown. A read may be sent again by the client; the outcome of a write stays unknown — the hub posts no call again", s.Name)
 }
 
 // takeCall: the hub answers a call in flight itself. True when the call was in flight and the client
@@ -509,7 +539,7 @@ func (h *hub) initialised(params json.RawMessage) json.RawMessage {
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]bool{"listChanged": false}},
 		"serverInfo":      map[string]string{"name": hubServerName, "version": h.version},
-		"instructions": fmt.Sprintf("capsa hub is one door to %d capsa servers, in this order: %s. A call to a tool names its server in the argument `server`, and reaches that server alone. tools/list is the union of their catalogs: a tool is described by the first server that lists it. A server that does not answer a call answers an error naming itself; the next call tries again.",
+		"instructions": fmt.Sprintf("capsa hub is one door to %d capsa servers, in this order: %s. A call to a tool names its server in the argument `server`, and reaches that server alone. tools/list is the union of their catalogs: a tool is described by the first server that lists it. A server that does not answer a call answers an error naming itself; the next call tries again. A search that names no server asks every server and answers one list — each hit names its server; the next page of a server is asked from it by name.",
 			len(h.peers), strings.Join(h.names(), ", ")),
 	})
 	return result
@@ -518,7 +548,8 @@ func (h *hub) initialised(params json.RawMessage) json.RawMessage {
 // catalog is the hub's tools/list: every server is asked for its catalog at the request, in
 // parallel, its pages followed until its list is whole. The union is by tool name — the first server
 // of the file that lists a tool gives its description, its schemas and its annotations — and
-// `server` is added to every tool's inputSchema, and to `required` with several servers. A server
+// `server` is added to every tool's inputSchema, and to `required` of every tool but the search
+// with several servers: a search that names none asks every server. A server
 // that does not answer contributes nothing and is named nowhere. With one server the catalog is the
 // server's own, as it came. One page: nextCursor is never answered.
 func (h *hub) catalog(ctx context.Context) json.RawMessage {
@@ -634,8 +665,9 @@ func ask(ctx context.Context, conn sdkConn, req *jsonrpc.Request) (json.RawMessa
 	}
 }
 
-// withServer is a tool of the union with `server` in its inputSchema and in `required`: the server
-// of a call, by its name. The rest of the tool is as its server listed it.
+// withServer is a tool of the union with `server` in its inputSchema: the server of a call, by its
+// name — or `all` on the three reads that ask every server at once. The search alone leaves it out
+// of `required`: unnamed, it asks every server. The rest of the tool is as its server listed it.
 func (h *hub) withServer(tool json.RawMessage) json.RawMessage {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(tool, &fields) != nil {
@@ -656,16 +688,22 @@ func (h *hub) withServer(tool json.RawMessage) json.RawMessage {
 			properties = decoded
 		}
 	}
-	properties[serverArg], _ = json.Marshal(map[string]string{
-		"type":        "string",
-		"description": "The server of this call, by its name: " + strings.Join(h.names(), ", "),
-	})
+	description := "The server of this call, by its name: " + strings.Join(h.names(), ", ")
+	needed := true
+	switch nameOfTool(tool) {
+	case fanSearchTool:
+		description += ` — or "all", which asks every server at once and answers one list; a search that names none asks every server`
+		needed = false
+	case fanWhoamiTool, fanHealthTool:
+		description += ` — or "all", which asks every server at once`
+	}
+	properties[serverArg], _ = json.Marshal(map[string]string{"type": "string", "description": description})
 	schema["properties"], _ = json.Marshal(properties)
 	var required []string
 	if json.Unmarshal(schema["required"], &required) != nil || required == nil {
 		required = []string{}
 	}
-	if !slices.Contains(required, serverArg) {
+	if needed && !slices.Contains(required, serverArg) {
 		required = append(required, serverArg)
 	}
 	schema["required"], _ = json.Marshal(required)
