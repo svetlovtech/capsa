@@ -117,13 +117,27 @@ func narrowKept(i int, f *store.Filter) bool {
 	return true
 }
 
-// narrowWant is the paths the filter keeps, in each of bundles many bundles — the litter's order, once a bundle
-// — as an answer names them: never nil.
+// narrowWant is the paths the filter keeps, in each of bundles many bundles, as the vectors answer them: the
+// litter's order — by their distance — and once a bundle, the bundle's slug first among rows at one score. Never nil.
 func narrowWant(f *store.Filter, bundles int) []string {
 	want := []string{}
 	for i := range narrowLitter {
 		if narrowKept(i, f) {
 			for range bundles {
+				want = append(want, datedPath(i))
+			}
+		}
+	}
+	return want
+}
+
+// narrowWantByBundle is narrowWant as the words answer them: every row at one rank, a bundle's litter in its order,
+// the bundle's slug first. Never nil.
+func narrowWantByBundle(f *store.Filter, bundles int) []string {
+	want := []string{}
+	for range bundles {
+		for i := range narrowLitter {
+			if narrowKept(i, f) {
 				want = append(want, datedPath(i))
 			}
 		}
@@ -220,12 +234,15 @@ func ExcludedPathsSourceAndGenerated(t *testing.T, open Factory) {
 	}
 }
 
-// narrowHolds runs the filter in both modes over the litter of two bundles: the kept concepts alone, in the
-// order of their paths, and the limit spent on a kept one.
+// narrowHolds runs the filter in both modes over the litter of two bundles: the kept concepts alone, in the order of
+// their paths — the words at one rank, a bundle's litter and the bundle's slug first —, and the limit spent on a kept one.
 func narrowHolds(t *testing.T, r store.Store, f *store.Filter, bundles int) {
 	t.Helper()
-	want := narrowWant(f, bundles)
 	for _, m := range datedModes(t, r) {
+		want := narrowWant(f, bundles)
+		if m.name != modeVector {
+			want = narrowWantByBundle(f, bundles)
+		}
 		hits, err := m.run(f, 50)
 		require.NoError(t, err, m.name)
 		assert.Equal(t, want, hitPaths(hits), m.name)

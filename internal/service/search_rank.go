@@ -207,10 +207,23 @@ func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 			}
 			boosted[i].Score += float32(min(boost, keyBoostMax))
 		}
-		slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+		slices.SortStableFunc(boosted, byScoreThenPath)
 		hits = boosted
 	}
 	return diversify(hits, limit)
+}
+
+// byScoreThenPath is the comparator of every Go ranking of a search: the best score first and, at one score, the
+// row's stable key (byRowKey) — the bundle's slug, the concept's path, the chunk's place: the second key of the
+// store's statements, so a leg's order and an order made of it agree, and no map's order and no unstable sort
+// reaches an answer.
+func byScoreThenPath(a, b store.Hit) int { //nolint:gocritic // hugeParam: slices.SortStableFunc takes a comparator's elements by value, as the closures it replaces did
+	return cmp.Or(cmp.Compare(b.Score, a.Score), byRowKey(&a, &b))
+}
+
+// byRowKey compares two rows by their stable key: the bundle's slug, the concept's path, the chunk's place.
+func byRowKey(a, b *store.Hit) int {
+	return cmp.Or(cmp.Compare(a.BundleSlug, b.BundleSlug), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Ord, b.Ord))
 }
 
 // rerank lets the configured reranker order the candidates: the best chunk of each of the first
@@ -242,7 +255,7 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 		h.Score = sc.Value
 		out = append(out, h)
 	}
-	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	slices.SortStableFunc(out, byScoreThenPath)
 	return diversify(out, limit), nil
 }
 
