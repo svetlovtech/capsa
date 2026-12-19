@@ -469,3 +469,35 @@ circle.pulse-dot {
     visibility: hidden;
   }
 }
+
+/* «Freshness»: a bar of two inks — the stale part of a document's stale_after in a surface's muted ink over the
+   track, no colour of good or bad — and under it the bases, a row a base: its name over its slug, both a link to
+   its Browse. The bar is the share of the words beside it, and is drawn only with a document to measure. */
+.pulse-bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.pulse-bar-stale {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--stale, 0%);
+  background: var(--color-muted);
+}
+.pulse-freshness .table-wrap {
+  margin-top: var(--space-3);
+}
+.pulse-base {
+  display: flex;
+  flex-direction: column;
+  color: var(--color-fg);
+}
+.pulse-base-slug {
+  color: var(--color-muted);
+  font-size: var(--type-data);
+}
