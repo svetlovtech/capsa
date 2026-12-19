@@ -84,7 +84,9 @@ func TestTheRouteListsTheTrash(t *testing.T) {
 	assert.Equal(t, []string{"notes/b"}, paths(r.obj()), "the page after the cursor")
 	_, has := r.obj()["next_cursor"]
 	assert.False(t, has, "the last page")
-	foreign, _ := json.Marshal(trashCursor{Slug: "other", TrashCursor: store.TrashCursor{ID: 1}})
+	var other trashCursor
+	other.Slug, other.ID = "other", 1
+	foreign, _ := json.Marshal(other)
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/v1/bundles/ops/trash?cursor="+base64.RawURLEncoding.EncodeToString(foreign), admin, "").status, "a cursor of another base")
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/v1/bundles/ops/trash?cursor=bm90LWh9", admin, "").status, "a cursor this route did not make")
 

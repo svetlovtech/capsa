@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -25,23 +24,24 @@ const trashListColumns = `c.id, c.path, c.type, COALESCE(c.data->>'title', ''), 
 	c.lease_token IS NOT NULL AND c.lease_until > now(),
 	EXISTS (SELECT 1 FROM concepts l WHERE l.bundle_id = c.bundle_id AND l.path = c.path AND l.id <> c.id AND l.deleted_at IS NULL)`
 
-// ListTrash lists a base's trash in one indexed read, the newest deletion first, after the cursor: one row more
-// than the limit says whether a page stands after this one. The cursor is the pair the order is by, so a row is
+// ListTrash lists a base's trash in one read, the newest deletion first, after the cursor: one row more than the
+// limit says whether a page stands after this one. The cursor is the pair the order is by, so a row is
 // neither repeated nor skipped when a delete lands between two pages: a newer one stands on the first page of a
 // listing that starts again, and on none of the pages that follow a cursor.
 func (s *Store) ListTrash(ctx context.Context, bundleID string, after store.TrashCursor, limit int) (store.TrashPage, error) {
 	if limit <= 0 {
 		limit = store.TrashPageLimit
 	}
-	query := `SELECT ` + trashListColumns + ` FROM concepts c WHERE c.bundle_id = $1 AND c.deleted_at IS NOT NULL`
-	args := []any{bundleID}
+	// One statement, cursor or none: without one the cursor's two parameters are NULL and the condition stands
+	// open.
+	query := `SELECT ` + trashListColumns + ` FROM concepts c WHERE c.bundle_id = $1 AND c.deleted_at IS NOT NULL
+		AND ($2::timestamptz IS NULL OR (c.deleted_at, c.id) < ($2::timestamptz, $3::bigint))
+		ORDER BY c.deleted_at DESC, c.id DESC LIMIT $4`
+	args := []any{bundleID, nil, nil, limit + 1}
 	if after.ID > 0 {
 		// The cursor is a pair: the instant alone would repeat a row deleted in the same millisecond.
-		query += ` AND (c.deleted_at, c.id) < ($2, $3)`
-		args = append(args, after.DeletedAt.UTC(), after.ID)
+		args[1], args[2] = after.DeletedAt.UTC(), after.ID
 	}
-	query += ` ORDER BY c.deleted_at DESC, c.id DESC LIMIT $` + strconv.Itoa(len(args)+1)
-	args = append(args, limit+1)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return store.TrashPage{}, fmt.Errorf("%s: %w", opTrashList, mapErr(err))
@@ -97,27 +97,27 @@ func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, aud
 		limit = store.TrashPurgePage
 	}
 	err = s.transact(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT c.id, c.bundle_id, b.slug, c.path, c.version
-			FROM concepts c JOIN bundles b ON b.id = c.bundle_id
-			WHERE c.deleted_at IS NOT NULL AND c.deleted_at < $1 AND (c.lease_token IS NULL OR c.lease_until <= now())
-			ORDER BY c.deleted_at, c.id LIMIT $2 FOR UPDATE OF c`, before.UTC(), limit)
+		page, err := func() (page []purgeRow, err error) {
+			rows, err := tx.QueryContext(ctx, `SELECT c.id, c.bundle_id, b.slug, c.path, c.version
+				FROM concepts c JOIN bundles b ON b.id = c.bundle_id
+				WHERE c.deleted_at IS NOT NULL AND c.deleted_at < $1 AND (c.lease_token IS NULL OR c.lease_until <= now())
+				ORDER BY c.deleted_at, c.id LIMIT $2 FOR UPDATE OF c`, before.UTC(), limit)
+			if err != nil {
+				return nil, mapErr(err)
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var c purgeRow
+				if err := rows.Scan(&c.id, &c.bundleID, &c.slug, &c.path, &c.version); err != nil {
+					return nil, mapErr(err)
+				}
+				page = append(page, c)
+			}
+			return page, rows.Err()
+		}()
 		if err != nil {
 			return fmt.Errorf("%s: %w", opPurge, mapErr(err))
 		}
-		var page []purgeRow
-		for rows.Next() {
-			var c purgeRow
-			if err := rows.Scan(&c.id, &c.bundleID, &c.slug, &c.path, &c.version); err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("%s: %w", opPurge, mapErr(err))
-			}
-			page = append(page, c)
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("%s: %w", opPurge, mapErr(err))
-		}
-		_ = rows.Close()
 		// The lease's side of the bound: what waits is counted, never taken.
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM concepts
 			WHERE deleted_at IS NOT NULL AND deleted_at < $1 AND lease_token IS NOT NULL AND lease_until > now()`, before.UTC()).Scan(&held); err != nil {
@@ -166,7 +166,7 @@ func (s *Store) PurgeTrash(ctx context.Context, before time.Time, limit int, aud
 				return err
 			}
 		}
-		gone, more = int64(n), len(page) == limit
+		gone, more = n, len(page) == limit
 		return nil
 	})
 	if err != nil {
