@@ -11,7 +11,7 @@ import (
 // states read at each window's end. Every number comes from a column that carries its time — the concepts' and
 // the bundles' creation, the feed's rows, the query log's — and nothing is guessed: a number whose record carries
 // no time (a link, a chunk's indexing, a lease that was released) is not asked of the store. A Task is not a
-// document. The bundles' restriction is the statement's filter, on every count alike: the audit log and the query
+// document — the new documents leave it out — and is a concept live on Home's figure. The bundles' restriction is the statement's filter, on every count alike: the audit log and the query
 // log keep the bundle's id as a concept does.
 
 const (
@@ -23,10 +23,10 @@ const (
 	trendOfBundle  = ` AND b.id = ANY($5)`
 	// trendEvents counts the rows of one record inside [from, until).
 	trendEvents = `(SELECT COUNT(*) FROM %s WHERE at >= $%d AND at < $%d%s%s)`
-	// trendLiveConcept counts the documents live at an instant: first written by then and in no trash then —
-	// a concept deleted since was live a week ago.
-	trendLiveConcept = `(SELECT COUNT(*) FROM concepts c WHERE c.type <> 'Task'
-	AND c.created_at <= $%d AND (c.deleted_at IS NULL OR c.deleted_at > $%d)%s)`
+	// trendLiveConcept counts the concepts live at an instant — a Task among them, as the figure of Concepts on
+	// Home counts them: the pair stands under that figure — first written by then and in no trash then: a concept
+	// deleted since was live a week ago.
+	trendLiveConcept = `(SELECT COUNT(*) FROM concepts c WHERE c.created_at <= $%d AND (c.deleted_at IS NULL OR c.deleted_at > $%d)%s)`
 	// trendWritten counts the documents first written inside a window: the record the recent documents read.
 	trendWritten = `(SELECT COUNT(*) FROM concepts c WHERE c.type <> 'Task'
 	AND c.created_at >= $%d AND c.created_at < $%d AND c.deleted_at IS NULL%s)`

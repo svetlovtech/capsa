@@ -13,7 +13,8 @@ import (
 // Trends is the suite of the trends, through the store: two windows back to back — the events counted in each
 // (the documents first written, the change feed's rows, the searches that found nothing) and the states read at
 // each window's end (the live documents and the live bundles) —, the bundles' restriction as the statement's
-// filter, and that a Task is not a document and a concept in the trash is not counted. The rows are written now;
+// filter, and that a Task is not a document but is a concept live on Home's figure, and a concept in the trash is
+// counted nowhere. The rows are written now;
 // the windows are moved around them.
 func Trends(t *testing.T, newStore Factory) {
 	t.Helper()
@@ -47,7 +48,7 @@ func Trends(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, [2]int{0, 3}, got.Documents, "the notes alone: a Task is not a document")
 		assert.Equal(t, [2]int{0, 2}, got.Bundles)
-		assert.Equal(t, [2]int{0, 3}, got.Concepts, "live at the end of each window: nothing stood a week ago")
+		assert.Equal(t, [2]int{0, 4}, got.Concepts, "live at the end of each window — the Task among them, as Home counts: nothing stood a week ago")
 		assert.Equal(t, [2]int{0, 1}, got.Misses, "the search without hits alone is a miss")
 		assert.Equal(t, 0, got.Changes[0], "no write a week ago")
 		assert.GreaterOrEqual(t, got.Changes[1], 3, "the writes of the fixture are in the feed")
@@ -59,7 +60,7 @@ func Trends(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, [2]int{0, 3}, got.Documents)
 		assert.Equal(t, [2]int{0, 2}, got.Bundles)
-		assert.Equal(t, [2]int{0, 3}, got.Concepts, "written inside this window, and live at its end")
+		assert.Equal(t, [2]int{0, 4}, got.Concepts, "written inside this window, the Task too, and live at its end")
 		assert.Equal(t, 0, got.Changes[0])
 		assert.GreaterOrEqual(t, got.Changes[1], 3)
 	})
@@ -75,7 +76,7 @@ func Trends(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, [2]int{0, 1}, got.Documents)
 		assert.Equal(t, [2]int{0, 1}, got.Concepts)
-		assert.Equal(t, [2]int{0, 1}, got.Bundles, "the given bundle alone")
+		assert.Equal(t, [2]int{0, 1}, got.Bundles, "the given bundle alone: the Task is another bundle's")
 		assert.Equal(t, [2]int{0, 0}, got.Misses, "a miss logged with no bundle is not the bundle's")
 		assert.Equal(t, 1, got.Changes[1], "the write of the given bundle alone: three notes were written, in two bundles")
 	})
@@ -89,6 +90,6 @@ func Trends(t *testing.T, newStore Factory) {
 		got, err := r.Trends(ctx, week(now.Add(time.Hour)), nil)
 		require.NoError(t, err)
 		assert.Equal(t, [2]int{0, 3}, got.Documents)
-		assert.Equal(t, [2]int{0, 3}, got.Concepts)
+		assert.Equal(t, [2]int{0, 4}, got.Concepts)
 	})
 }
