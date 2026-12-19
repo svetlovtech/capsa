@@ -1896,6 +1896,40 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 	assert.Equal(t, "x-quoted", r["key"])
 	assert.Equal(t, "---\ntype: How-to\nx-quoted: plain\nowner: team\ntitle: changed\n---\n# Quoted\n\nText.\n", quotedNow(), "the scalar's lines are replaced with its key's line")
 
+	// The guard: after the splice every other key reads as it did and the key as the caller wrote it, or the edit
+	// is refused — an error naming the key, never a value — and nothing is written.
+	const keep = "---\ntype: How-to\ndescription: |+\n  Keep\nx: old\n\nowner: team\n---\n# Keep\n\nText.\n"
+	const anchor = "---\ntype: How-to\nowner: &g team\nx: old\ntitle: *g\n---\n# Anchor\n\nText.\n"
+	const ended = "---\ntype: How-to\nx: old\n...\n---\n# End\n\nText.\n"
+	for path, text := range map[string]string{"runbooks/kept": keep, "runbooks/anchored": anchor, "runbooks/ended": ended} {
+		e.must(toolMemoryStore, `{"bundle":"ops","path":"`+path+`","content":`+js(text)+`}`)
+	}
+	now := func(path string) string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"`+path+`"}`)["content"].(string)
+	}
+	for _, c := range []struct{ path, args, want string }{
+		{"runbooks/kept", `"clear":"x"`, `Error: memory_edit: capsa: invalid section: clearing "x" would change another key of the frontmatter`},
+		{"runbooks/anchored", `"set":{"x":"&g revised"}`, `Error: memory_edit: capsa: invalid section: setting "x" would change another key of the frontmatter`},
+		{"runbooks/anchored", `"set":{"x":"*g"}`, `Error: memory_edit: capsa: invalid section: setting "x" would not read as written`},
+	} {
+		got := e.fails(toolMemoryEdit, `{"bundle":"ops","path":"`+c.path+`",`+c.args+`}`)
+		assert.Contains(t, got, c.want)
+		for _, value := range []string{"Keep", "team", "old", "revised"} {
+			assert.NotContains(t, got, value, "a refusal names the key and never a value")
+		}
+	}
+	assert.Equal(t, keep, now("runbooks/kept"), "a refused clear writes nothing")
+	assert.Equal(t, anchor, now("runbooks/anchored"), "and a refused set")
+
+	// A new key lands above the document's end, and the last key's clear leaves the end standing.
+	r = e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/ended","set":{"x":"new"}}`)
+	assert.Equal(t, [4]any{opsBundle, "runbooks/ended", float64(2), true}, [4]any{r[keyBundle], r[keyPath], r[keyVersion], r["changed"]})
+	assert.Equal(t, [2]any{"frontmatter", "x"}, [2]any{r["op"], r["key"]})
+	assert.Equal(t, "---\ntype: How-to\nx: new\n...\n---\n# End\n\nText.\n", now("runbooks/ended"))
+	r = e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/ended","clear":"x"}`)
+	assert.Equal(t, [2]any{float64(3), true}, [2]any{r[keyVersion], r["changed"]})
+	assert.Equal(t, "---\ntype: How-to\n...\n---\n# End\n\nText.\n", now("runbooks/ended"))
+
 	// The five operations answer as before: no key stands in their answer.
 	r = edit(`"section":"Backup","content":"Take two backups first."`)
 	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(5), "changed": true, "op": "replace"}, r)
