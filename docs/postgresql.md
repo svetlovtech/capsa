@@ -1555,6 +1555,36 @@ guarded statements, one a task, each checked against the rank that was read.
 
 ## 10. The rest
 
+### The record of the weeks (`0026_reads_weekly.sql`)
+
+`concept_reads_weekly` is a record of a week: a concept's four counters of
+`concept_reads` as they stood at the close of a week — `shown_vector`,
+`shown_word`, `shown_w`, `opened` —, the week named by its Monday at midnight
+UTC (`week`), and the time the snapshot was taken (`taken_at`). The key is
+`(concept_id, week)`; a concept's delete takes its rows with it, as the
+counters' own; an index on the week alone serves every statement that names
+one. The table is a base's: a move copies its rows with the base's.
+
+- **The pass.** The worker asks the record at the start and not more often
+  than once an hour. Where the last closed week already stands nothing is
+  written; where it does not, one snapshot of every concept read is taken for
+  it — a live concept with a row of counters — in pages of five hundred
+  concepts by their id, each page one request under the guard of a write of a
+  base's rows, `ON CONFLICT (concept_id, week) DO NOTHING`: a pass that runs
+  again writes nothing twice. The first closed week a pass takes is a
+  baseline. A server without the worker runs no snapshot.
+- **The eight weeks.** The pass prunes the rows of a week older than eight,
+  the closed week among them, in each database it wrote. A week that passed
+  without a snapshot — a server standing still — is not made again: the
+  counters have moved on.
+- **The growth.** `ReadsGrowth` reads three weeks: the last closed, the one
+  before it and the one before that. A document's reads in a week are its
+  snapshot less the one of the week before, as the service's `use` weighs them
+  — `opened * 1000 + shown_w`, in thousandths —; a document under the bound is
+  in no row, and the token's restriction is the statement's filter.
+- **No audit row.** The record is use, not knowledge: a snapshot writes no row
+  of the feed and grows no counter, as the counters it copies do not.
+
 ### The near edges
 
 A concept's near edges are the three concepts of its bundle nearest to it by the
