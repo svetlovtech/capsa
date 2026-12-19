@@ -1563,33 +1563,39 @@ guarded statements, one a task, each checked against the rank that was read.
 
 ### The record of the weeks (`0026_reads_weekly.sql`)
 
-`concept_reads_weekly` is a record of a week: a concept's four counters of
-`concept_reads` as they stood at the close of a week — `shown_vector`,
-`shown_word`, `shown_w`, `opened` —, the week named by its Monday at midnight
-UTC (`week`), and the time the snapshot was taken (`taken_at`). The key is
+`concept_reads_weekly` is a record of a week: a concept's reads in that week —
+the four counters of `concept_reads`: `shown_vector`, `shown_word`, `shown_w`,
+`opened` —, the week named by its Monday at midnight UTC (`week`). The key is
 `(concept_id, week)`; a concept's delete takes its rows with it, as the
 counters' own; an index on the week alone serves every statement that names
 one. The table is a base's: a move copies its rows with the base's.
 
-- **The pass.** The worker asks the record at the start and not more often
-  than once an hour. Where the last closed week already stands nothing is
-  written; where it does not, one snapshot of every concept read is taken for
-  it — a live concept with a row of counters — in pages of five hundred
-  concepts by their id, each page one request under the guard of a write of a
-  base's rows, `ON CONFLICT (concept_id, week) DO NOTHING`: a pass that runs
-  again writes nothing twice. The first closed week a pass takes is a
-  baseline. A server without the worker runs no snapshot.
-- **The eight weeks.** The pass prunes the rows of a week older than eight,
-  the closed week among them, in each database it wrote. A week that passed
-  without a snapshot — a server standing still — is not made again: the
-  counters have moved on.
-- **The growth.** `ReadsGrowth` reads three weeks: the last closed, the one
-  before it and the one before that. A document's reads in a week are its
-  snapshot less the one of the week before, as the service's `use` weighs them
-  — `opened * 1000 + shown_w`, in thousandths —; a document under the bound is
-  in no row, and the token's restriction is the statement's filter.
-- **No audit row.** The record is use, not knowledge: a snapshot writes no row
-  of the feed and grows no counter, as the counters it copies do not.
+- **The write.** Each read writes its own week's row. `GrowReads`, in the same
+  transaction and under the same guard as the counters — the guard of a write
+  of a base's rows —, adds the same deltas to the row of the concept and of
+  the week the caller names, `store.WeekStart` of the service's clock: grown
+  where it stands, made where it does not. A delta of nothing makes no row, and
+  a move in flight grows neither statement's row; two writers of one row leave
+  the sum of their deltas. No snapshot is taken and no week is half written.
+- **The pass.** The worker prunes the record at the start and not more often
+  than once an hour: in every database the rows of a week older than eight,
+  the last closed week among them. It writes no row. The prune is idempotent,
+  and one that failed is the next pass's.
+- **The growth.** `ReadsGrowth` reads two weeks: the last closed and the one
+  before it. A document's reads in the last closed week are its own row of
+  that week, as the service's `use` weighs them — `opened * 1000 + shown_w`, in
+  thousandths —; the week before's reads are its own row of that week where one
+  stands, and none where it does not: the document is new. The record's first
+  week in a database — `min(week)` — is answered beside the rows, and a week
+  before it is not measured. The order — the new by their reads, then the
+  ratios, the greatest first, then the not measured by their reads, by base and
+  path among equals — is taken by the statement before it is cut to five
+  hundred rows, so a document the order puts first is never removed by the
+  bound; the service writes the same rule again over the pages of several
+  databases. A Task and a concept in the trash are in no row, and the token's
+  restriction is the statement's filter.
+- **No audit row.** The record is use, not knowledge: a read writes no row of
+  the feed and grows no counter, as the counters do not.
 
 ### The near edges
 
