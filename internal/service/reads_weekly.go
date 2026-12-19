@@ -200,6 +200,9 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 	}
 	slices.SortFunc(rows, growthOrder)
 	out.Rows = rows[:min(len(rows), GrowthRows)]
+	if !out.Ready {
+		out.Reason = whyNotReady
+	}
 	return out, nil
 }
 
