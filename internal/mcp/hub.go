@@ -436,9 +436,9 @@ func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *
 // the protocol, the token's refusal among them — answers the hub's error naming the server, and the
 // next call tries again; a token the server refused is said on stderr once, the variable named.
 // err is the posting's failure, which the reader never has: a dial's means the request was never
-// sent, and answers as at the door. Any other failure — the request left and the connection ended
-// before the answer came, a status of the fifth hundred — answers as a connection that ends: the
-// call's outcome is unknown.
+// sent, and answers as at the door — the reader by the carrier's mark of it on the reply. Any other
+// failure — the request left and the connection ended before the answer came, a status of the fifth
+// hundred — answers as a connection that ends: the call's outcome is unknown.
 func (h *hub) settle(ctx context.Context, p *peer, id jsonrpc.ID, rep *reply, err error, outbound chan<- []byte) {
 	if rep.body != nil && rep.body.Len() > 0 {
 		if _, derr := jsonrpc.DecodeMessage(rep.body.Bytes()); derr == nil {
@@ -453,11 +453,20 @@ func (h *hub) settle(ctx context.Context, p *peer, id jsonrpc.ID, rep *reply, er
 		h.logger.Warn("a server of the hub refused the token of a call: its calls answer an error naming it until the variable names an active token",
 			"server", p.server.Name, "token_env", p.server.TokenEnv)
 	}
-	if atTheDoor(rep.status) || neverLeft(err) {
+	if atTheDoor(rep.status) || neverLeft(err) || h.b.neverLeftOf(rep) {
 		h.answer(id, unreached(p.server), outbound)
 		return
 	}
 	h.answer(id, endedCall(p.server), outbound)
+}
+
+// neverLeftOf: the reply's mark that its request made no connection. The carrier sets it under the
+// bridge's mutex, in the goroutine of the posting — which the reader of a hub's connection never
+// waits for — so it is read under the same.
+func (b *bridge) neverLeftOf(rep *reply) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return rep.neverLeft
 }
 
 // atTheDoor: the status of a request the server refused before a message of the protocol — the
