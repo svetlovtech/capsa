@@ -145,6 +145,10 @@ type Store interface {
 	// the counts and the page alike: the window is the first page's read's on every page.
 	QueryMisses(ctx context.Context, from, until time.Time, bundleIDs []string, after *QueryMissCursor, limit int) (*QueryMisses, error)
 	RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error)
+	// RecentConcepts is the documents first written since the time, over the live concepts of the given bundles —
+	// none given, every bundle: the count by bundle, and the newest limit of them, the newest first. A Task is
+	// not a document, and a concept in the trash is not counted.
+	RecentConcepts(ctx context.Context, since time.Time, bundleIDs []string, limit int) (*RecentConcepts, error)
 	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
 	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)
 	QueryStats(ctx context.Context) ([]QueryStats, error)

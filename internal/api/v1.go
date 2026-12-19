@@ -315,6 +315,7 @@ func (h *Handler) routes() []route {
 		adminOnly("PUT", "/plugins/{id}", h.setPlugin),
 		adminOnly("GET", "/stats", h.stats),
 		adminOnly("GET", "/queries", h.queries),
+		adminOnly("GET", "/recent", h.recent),
 		adminOnly("GET", "/queries/{id}", h.query),
 		// What the agents asked and did not find: a read of content, on both doors (misses.go).
 		both("GET", "/queries/misses", store.ScopeRead, h.queryMisses, &opDoc{summary: "What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance", kind: "queries",
