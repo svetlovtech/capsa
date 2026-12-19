@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +29,8 @@ const (
 	hubFanID = "capsa-hub-fan-"
 	// fanMode is the `mode` of a federated search's answer.
 	fanMode = "federated"
+	// maxResultBytesEnv names the hub's byte budget where an answer tells the way out of a narrow one.
+	maxResultBytesEnv = "CAPSA_MCP_MAX_RESULT_BYTES"
 	// fanErrorKey and fanServerKey are the keys of a server's entry in a fanned answer.
 	fanServerKey = "server"
 	fanErrorKey  = "error"
@@ -187,12 +190,39 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 	}
 	for i, p := range plan.peers {
 		fc.names[i] = p.server.Name
+	}
+	// The least the hub answers is the entry of every server with nothing in it: a budget that
+	// cannot hold them refuses the call before any server is asked.
+	if jsonBytes(fc.empty()) > h.maxBytes() {
+		h.answer(req.ID, toolError(fmt.Sprintf("the byte budget (%d bytes) cannot hold the entries of %d servers empty; raise %s",
+			h.maxBytes(), len(plan.peers), maxResultBytesEnv)), outbound)
+		return
+	}
+	for i, p := range plan.peers {
 		fc.waits[i] = make(chan fanAnswer, 1)
 		h.fanNote(idKey(fanID(fc.id, p.server.Name)), fc.waits[i])
 	}
 	for i, p := range plan.peers {
 		go fc.ask(ctx, callCtx, i, p, plan.posted)
 	}
+}
+
+// empty is the call's answer with nothing of a server in it: a search's one list with an entry a
+// server and no hit, the other two's entries with a server's name alone. It is the least the hub
+// can answer.
+func (fc *fanCall) empty() any {
+	if fc.tool == fanSearchTool {
+		servers := make([]fanServer, len(fc.names))
+		for i, name := range fc.names {
+			servers[i] = fanServer{Server: name}
+		}
+		return &fanSearch{Mode: fanMode, Hits: []map[string]any{}, Servers: servers}
+	}
+	rows := make([]map[string]json.RawMessage, len(fc.names))
+	for i, name := range fc.names {
+		rows[i] = map[string]json.RawMessage{fanServerKey: json.RawMessage(`"` + name + `"`)}
+	}
+	return &fanEntries{Servers: rows}
 }
 
 // ask posts the call to one server and waits for its answer: a place among the eight is held from

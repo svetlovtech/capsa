@@ -425,3 +425,37 @@ func TestHubFanDropsANullHit(t *testing.T) {
 	assert.Equal(t, map[string]any{"server": "home", "mode": "hybrid", "hits": float64(0), "low_confidence": false}, byName["home"])
 	require.NoError(t, s.end())
 }
+
+// The least the hub answers a call asked of several servers is an entry a server. A budget that
+// cannot hold them empty refuses the call before any server is asked — naming the budget, the
+// count and the setting — and the same budget with two servers is answered.
+func TestHubFanRefusesABudgetTooNarrowForTheEntries(t *testing.T) {
+	servers := make([]HubServer, 0, 16)
+	spokes := make([]*spoke, 0, 16)
+	for i := range 16 {
+		spoke := newSpoke(t, workCatalog)
+		spoke.answerCall = searchOf([]string{fanHit("x")}, "")
+		spokes = append(spokes, spoke)
+		servers = append(servers, spoke.server(fmt.Sprintf("s%031d", i))) // a name of 32 letters, as long as a name may be
+	}
+	s := startHubBudgeted(t, 1_024, servers...)
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"q"}}}`)
+	got := s.out.await(t, 1)
+	require.Len(t, got, 1)
+	said := toolSaid(t, got[0])
+	assert.Contains(t, said, "the byte budget (1024 bytes) cannot hold the entries of 16 servers empty")
+	assert.Contains(t, said, "CAPSA_MCP_MAX_RESULT_BYTES")
+	require.NoError(t, s.end())
+	for _, spoke := range spokes {
+		assert.Empty(t, spoke.callsOf("tools/call"), "no server is asked")
+	}
+
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	work.answerCall, home.answerCall = searchOf([]string{fanHit("w1")}, ""), searchOf([]string{fanHit("h1")}, "")
+	s = startHubBudgeted(t, 1_024, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"q"}}}`)
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
+	assert.False(t, isError)
+	assert.Equal(t, []string{"work:w1", "home:h1"}, fanWalk(out))
+	require.NoError(t, s.end())
+}
