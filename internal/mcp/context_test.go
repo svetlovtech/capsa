@@ -264,6 +264,7 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, r.Hits, 3)
 	sized := func(budget int) *Server { return New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget}) }
+	texts := chunkTexts(r.Hits)
 	whole, err := sized(1<<20).contextPack(t.Context(), tok, r, packOptions{limit: maxContextLimit, passageBytes: defaultPassageBytes, hops: defaultContextHops})
 	require.NoError(t, err)
 	bare, err := sized(1<<20).contextPack(t.Context(), tok, r, packOptions{limit: maxContextLimit, passageBytes: 0, hops: defaultContextHops})
@@ -276,11 +277,12 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 	}
 	// fit is src under a budget: what stands is the search's first entries, whole or cut, and what
 	// went is counted.
-	fit := func(src contextOutput, budget int) contextOutput {
+	// passageBytes is the bound src's passages were cut by: what the fit cuts them by again.
+	fit := func(src contextOutput, passageBytes, budget int) contextOutput {
 		order := packViews(src.Documents)
 		srv := sized(budget)
 		c := clone(src)
-		srv.fitContext(&c)
+		srv.fitContext(&c, texts, passageBytes)
 		assert.LessOrEqual(t, jsonBytes(c), budget, "the pack stands under the budget")
 		assert.True(t, c.Truncated, "and says it was cut")
 		kept := packViews(c.Documents)
@@ -312,7 +314,7 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 	}
 
 	// One byte under the whole: the passages are cut to one share and nothing else goes.
-	cut := fit(whole, jsonBytes(whole)-1)
+	cut := fit(whole, defaultPassageBytes, jsonBytes(whole)-1)
 	assert.Len(t, cut.Documents, len(order))
 	assert.Zero(t, cut.Dropped)
 	shares := map[int]bool{}
@@ -327,7 +329,7 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 
 	// Under the whole by the last entry's neighbours: they go first, and no entry with them.
 	last := jsonBytes(bare.Documents[len(order)-1].Neighbors)
-	lean := fit(bare, jsonBytes(bare)-last-30)
+	lean := fit(bare, 0, jsonBytes(bare)-last-30)
 	assert.Len(t, lean.Documents, len(order))
 	assert.Nil(t, lean.Documents[len(order)-1].Neighbors, "the last entry's neighbours went")
 
@@ -339,15 +341,15 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 	allDropped := bare
 	allDropped.Documents, allDropped.Dropped, allDropped.DroppedPaths, allDropped.Truncated = nil, len(bareOrder), bareOrder, true
 	for budget := jsonBytes(bare) - 1; budget > jsonBytes(allDropped); budget -= 37 {
-		fit(bare, budget)
+		fit(bare, 0, budget)
 	}
-	dropped := fit(bare, jsonBytes(allDropped)+1)
+	dropped := fit(bare, 0, jsonBytes(allDropped)+1)
 	assert.Empty(t, dropped.Documents)
 	assert.Equal(t, bareOrder, dropped.DroppedPaths)
 	noPaths := clone(allDropped)
 	noPaths.DroppedPaths = nil
 	named := clone(allDropped)
-	sized(jsonBytes(noPaths) + 40).fitContext(&named) // the key and one path, not two
+	sized(jsonBytes(noPaths)+40).fitContext(&named, texts, 0) // the key and one path, not two
 	assert.LessOrEqual(t, jsonBytes(named), jsonBytes(noPaths)+40)
 	assert.Equal(t, len(bareOrder), named.Dropped)
 	require.NotEmpty(t, named.DroppedPaths, "a path that fits is named")
@@ -374,4 +376,29 @@ func packViews(docs []documentView) []string {
 		out = append(out, docs[i].Path)
 	}
 	return out
+}
+
+// A passage is cut from its chunk, never from a passage already cut: the marker is written once, from
+// the prefix kept, and counts the bytes of the chunk left out — not of the passage the pack began with.
+func TestContextCutCountsFromTheChunk(t *testing.T) {
+	chunk := strings.Repeat("a", 1000)
+	// Truncated, as every cut pack says it is: the budget is measured with the key in it.
+	whole := contextOutput{Truncated: true, Documents: []documentView{{Path: "notes/one"}}}
+	at := func(n int) contextOutput {
+		c := whole
+		c.Documents = slices.Clone(whole.Documents)
+		c.Documents[0].Passage = packPassage(chunk, n)
+		return c
+	}
+	// The pack began with the chunk to 800 bytes; the budget keeps 400 of them.
+	budget := jsonBytes(at(400))
+	assert.Greater(t, jsonBytes(at(401)), budget, "400 is the largest cap that fits")
+	c := at(800)
+	sized := New(nil, &Options{Version: testVersion, MaxResultBytes: budget})
+	sized.fitContext(&c, []string{chunk}, 800)
+	p := c.Documents[0].Passage
+	assert.Equal(t, strings.Repeat("a", 400)+" …(+600 bytes)", p, "one marker, counting from the chunk")
+	assert.Equal(t, 1, strings.Count(p, "(+"))
+	assert.LessOrEqual(t, jsonBytes(c), budget, "the answer stands within its budget")
+	assert.True(t, c.Truncated)
 }

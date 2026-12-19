@@ -93,7 +93,8 @@ type documentView struct {
 	Tags        []string `json:"tags"`
 	Updated     string   `json:"updated"`
 	// Passage is the text of the chunk the search matched, to passage_bytes; a cut one ends with a
-	// marker saying how many bytes were left out. Absent when 0 was asked, or when the chunk is empty.
+	// marker saying how many bytes of the chunk were left out. Absent when 0 was asked, when the chunk
+	// is empty, or when the byte budget left it no byte.
 	Passage string `json:"passage,omitzero"`
 	// Neighbors are the concept's along the links, to the hops asked: the nearest first, as memory_links
 	// orders them. Absent when 0 was asked; an empty list when the concept has none.
@@ -160,8 +161,17 @@ func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextI
 	if err != nil {
 		return fail(contextTool.Name, err), out, nil
 	}
-	s.fitContext(&out)
+	s.fitContext(&out, chunkTexts(r.Hits), o.passageBytes)
 	return nil, out, nil
+}
+
+// chunkTexts are the texts of the search's hits, in their order: what the pack's passages are cut from.
+func chunkTexts(hits []service.Hit) []string {
+	out := make([]string, 0, len(hits))
+	for i := range hits {
+		out = append(out, hits[i].Text)
+	}
+	return out
 }
 
 // contextPack is the pack as the service's answer makes it, before the byte budget: one entry per hit,
@@ -270,27 +280,32 @@ func (s *Server) packLinks(ctx context.Context, tok *store.Token, bundle, path s
 	return out, nil
 }
 
-// fitContext brings a pack within the byte budget, and nothing in it changes the entries' order. The
-// passages are cut first — all to one number of bytes, the largest that fits, a cut one ending with
-// the marker —; then the neighbours go, the last entry's first; then the entries themselves, from the
-// end, counted in dropped and named in dropped_paths. A pack says truncated when anything was cut or
-// dropped. The search's own figures are the caller's: they are never cut.
-func (s *Server) fitContext(out *contextOutput) {
+// fitContext brings a pack within the byte budget, and nothing in it changes the entries' order. texts
+// are the chunks of the entries, in their order, and passageBytes the bound the pack cut them by: a
+// passage is cut from its chunk, never from a passage already cut, so its marker is written once, from
+// the prefix kept, and counts the bytes of the chunk left out. The passages are cut first — all to
+// one number of bytes, the largest that fits —; then the neighbours go, the last entry's first; then
+// the entries themselves, from the end, counted in dropped and named in dropped_paths. A pack says
+// truncated when anything was cut or dropped. The search's own figures are the caller's: they are
+// never cut.
+func (s *Server) fitContext(out *contextOutput, texts []string, passageBytes int) {
 	if s.fits(out) {
 		return
 	}
 	out.Truncated = true
+	// whole is an entry's passage whole: its chunk to passage_bytes — the largest cap that leaves it as
+	// it is.
+	whole := make([]int, len(out.Documents))
 	longest := 0
-	for i := range out.Documents {
-		longest = max(longest, len(out.Documents[i].Passage))
+	for i := range whole {
+		whole[i] = min(len(texts[i]), passageBytes)
+		longest = max(longest, whole[i])
 	}
 	cutTo := func(n int) contextOutput {
 		c := *out
 		c.Documents = slices.Clone(out.Documents)
 		for i := range c.Documents {
-			if p := &c.Documents[i]; len(p.Passage) > n {
-				p.Passage = packPassage(p.Passage, n)
-			}
+			c.Documents[i].Passage = packPassage(texts[i], min(n, passageBytes))
 		}
 		return c
 	}
