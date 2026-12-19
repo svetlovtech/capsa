@@ -52,7 +52,7 @@ func TestReadsWeeklyGoWithTheConcept(t *testing.T) {
 	require.Equal(t, 1, left, "the row of the concept deleted is gone, the other stands")
 	rows, stood, err := r.ReadsGrowth(ctx, weekOfReads, weekOfReads, 0, 10, nil)
 	require.NoError(t, err)
-	require.Equal(t, store.WeeksStanding{Last: true, Before: true, First: weekOfReads}, stood)
+	require.Equal(t, store.WeeksStanding{First: weekOfReads, Stands: true}, stood)
 	require.Len(t, rows, 1, "the concept deleted is in no row; its row went with it")
 	require.Equal(t, "c", rows[0].Path)
 }

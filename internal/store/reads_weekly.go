@@ -37,12 +37,12 @@ type WeekReads struct {
 	Before   WeekBefore
 }
 
-// WeeksStanding says whether a row of the last closed week and of the week before stands in a database, and names
-// the record's first week there — the least week of its rows where one stands, the zero time where none does. A week
-// before the first is not measured: no read of it was ever written. The growth answers not ready for the database
-// until the two weeks stand.
+// WeeksStanding is the record of a database as the growth reads its readiness: whether a row of the record stands
+// there, and the record's first week — the least week of its rows, the zero time where none stands. A week with no
+// read leaves no row, so the record covers every week from its first on: the growth is ready for a database whose
+// first week is at or before the week before the last closed one, both weeks asked being measured there, rows or
+// none. A week before the first is not measured: no read of it was ever written.
 type WeeksStanding struct {
-	Last   bool
-	Before bool
 	First  time.Time
+	Stands bool
 }

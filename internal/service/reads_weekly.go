@@ -29,8 +29,10 @@ const (
 	growthRowsBound = 500
 	// growthDay is how a week is named in the answer: the Monday of the record.
 	growthDay = "2006-01-02"
-	// whyNotReady is the reason the route answers before two closed weeks stand in any database.
+	// whyNotReady is the reason the route answers where no database's record covers the two closed weeks asked.
 	whyNotReady = "two closed weeks are needed"
+	// leftOut is the log line of a database the growth leaves out: its record began inside the two closed weeks.
+	leftOut = "capsa: the growth leaves out a database whose record does not cover the two closed weeks"
 )
 
 // WeekStart is the Monday of the week t falls in, at midnight UTC: the week the record names a week by. A week
@@ -121,9 +123,10 @@ type GrowthRow struct {
 	Weeks           GrowthWeeks `json:"weeks"`
 }
 
-// GrowthView is the answer of the growth: ready — two closed weeks stand in a database the token may read — and
-// the documents read more in the last closed week than the one before, the first GrowthRows; or, before two closed
-// weeks stand, no row and the reason.
+// GrowthView is the answer of the growth: ready — a database's record covers the two closed weeks asked, having
+// begun at or before the week before the last closed one — and the documents read more in the last closed week than
+// the one before, the first GrowthRows; or, where no database's does, no row and the reason. A covered database with
+// no read in the last closed week answers ready and no row.
 type GrowthView struct {
 	Ready  bool        `json:"ready"`
 	Reason string      `json:"reason,omitempty"`
@@ -133,11 +136,14 @@ type GrowthView struct {
 // Growth lists the documents that grow fastest, at now: the last closed week against the one before it, in the
 // token's bundles. The home's store is asked once, and with the setting of a database a base off it answers whole.
 // With the setting on, every base of the caller's that lives in a database of its own is asked there, in turn — a
-// batch of stores held at a time, strict: a database that cannot be opened ends the answer with its error. A
-// database where two closed weeks do not stand is left out and named in the log, as a base's database made a week
-// ago is until its second; when no database stands them the list is not ready. Every database answers its rows in
-// the growth's order; the pages are merged in the same order, written again in Go. The names are the registry's,
-// read in the home: a base whose row the registry does not hold is named by its id.
+// batch of stores held at a time, strict: a database that cannot be opened ends the answer with its error. The
+// readiness of a database is the coverage of its record, not a row in each of the two weeks: a week with no read
+// leaves no row. A database is ready whose record stands and began at or before the week before the last closed
+// one; one whose record began in the last closed week or later is left out and named in the log with its first
+// week, as a base's database made a week ago is until the week after, and when no database is ready the list is
+// not. Every database answers its rows in the growth's order; the pages are merged in the same order, written
+// again in Go. The names are the registry's, read in the home: a base whose row the registry does not hold is
+// named by its id.
 func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (*GrowthView, error) {
 	if tok == nil {
 		return nil, fmt.Errorf("the growth: %w", ErrForbidden)
@@ -150,8 +156,8 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		if !stood.Last || !stood.Before {
-			s.logger.Warn("capsa: the growth leaves out a database without two closed weeks of reads", "database", name)
+		if !stood.Stands || stood.First.After(before) {
+			s.logger.Warn(leftOut, "database", name, "first_week", firstWeekOf(stood))
 			return nil
 		}
 		out.Ready = true
@@ -202,10 +208,19 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 	return out, nil
 }
 
-// growthPart is one database's answer to the growth: its rows and the weeks that stand in it.
+// growthPart is one database's answer to the growth: its rows and the record as it stands in the database.
 type growthPart struct {
 	rows  []store.WeekReads
 	stood store.WeeksStanding
+}
+
+// firstWeekOf names a record left out in the log line: its first week by its Monday, «none» where no row stands.
+// A week is a date, never a body.
+func firstWeekOf(stood store.WeeksStanding) string {
+	if !stood.Stands {
+		return "none"
+	}
+	return stood.First.Format(growthDay)
 }
 
 // namesOfBundles is the registry's rows of the bases the rows name — by the base's id —, read in the home a page

@@ -23,9 +23,10 @@ func clockOf(svc *service.Service, at time.Time) {
 	svc.Clock(func() time.Time { return at })
 }
 
-// The growth answers the list from the record, each read written in the week of the clock: before two closed weeks
-// stand it is not ready and names the reason; with them, a document read five times or more in the last closed week
-// stands with its reads against the week before's and their ratio.
+// The growth answers the list from the record, each read written in the week of the clock. Its readiness is the
+// coverage of the record: where no row stands it is not ready and names the reason; a record that began in the week
+// before covers both weeks asked, so the last closed week with no read answers ready and no row; and a document read
+// five times or more in the last closed week stands with its reads against the week before's and their ratio.
 func TestAdminPulseGrowth(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	// A token of both scopes reads and writes: the fixture's admin holds the admin scope alone, and write is not read.
@@ -59,15 +60,22 @@ func TestAdminPulseGrowth(t *testing.T) {
 	pass, err := svc.ReadsWeeklyPass(t.Context(), tuesday.AddDate(0, 0, -14))
 	require.NoError(t, err)
 	assert.Empty(t, pass.Databases, "nothing to prune")
-	// To-day's clock: the last closed week has no row yet.
+	// To-day's clock: the record began in the week before, so both closed weeks are measured — the last closed one
+	// has no row, and the answer is ready and empty, never the reason.
 	clockOf(svc, tuesday)
-	notReady(call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, ""))
+	r := call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	var empty service.GrowthView
+	require.NoError(t, json.Unmarshal([]byte(r.raw), &empty))
+	assert.True(t, empty.Ready, "ready by the coverage of the record")
+	assert.Empty(t, empty.Reason)
+	assert.Empty(t, empty.Rows)
 
 	// The last closed week, a Tuesday: six more.
 	clockOf(svc, tuesday.AddDate(0, 0, -7))
 	open(6)
 	clockOf(svc, tuesday)
-	r := call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, "")
+	r = call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	var got service.GrowthView
 	require.NoError(t, json.Unmarshal([]byte(r.raw), &got))
@@ -83,6 +91,31 @@ func TestAdminPulseGrowth(t *testing.T) {
 	assert.False(t, row.New)
 	assert.Equal(t, service.GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}, row.Weeks, "the weeks of the clock, never of the day the test runs")
 	assert.NotContains(t, r.raw, "The body of the note", "no body in the answer")
+}
+
+// A record that began in the last closed week does not cover the two weeks asked: the route is not ready and names
+// the reason, whatever was read in that week.
+func TestAdminPulseGrowthIsNotReadyWhereTheRecordBeganInTheLastClosedWeek(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	both, _, err := svc.CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	require.NoError(t, err)
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
+	path := "notes/late"
+	_, _, err = svc.PutConcept(t.Context(), writer, slugOps, path, "---\ntype: Note\n---\n# "+path+"\n\nThe body of the note.")
+	require.NoError(t, err)
+	// Six reads in the last closed week alone, and none before them.
+	clockOf(svc, tuesday.AddDate(0, 0, -7))
+	for range 6 {
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/"+slugOps+"/concepts/"+path, both, "").status)
+	}
+	clockOf(svc, tuesday)
+	r := call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	var got service.GrowthView
+	require.NoError(t, json.Unmarshal([]byte(r.raw), &got))
+	assert.False(t, got.Ready)
+	assert.Equal(t, "two closed weeks are needed", got.Reason)
+	assert.Empty(t, got.Rows)
 }
 
 // The growth follows the pulse: the console's door alone, a credential of the scope read, and a bundle-restricted

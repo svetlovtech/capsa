@@ -53,17 +53,17 @@ func TestGrowthRows(t *testing.T) {
 		want  GrowthRow
 	}{
 		{"a ratio of two measured weeks, one decimal at the most", store.WeekReads{Path: "a", Last: 12000, Before: store.WeekBefore{Use: 5000, Stands: true}},
-			store.WeeksStanding{Last: true, Before: true, First: earlier}, GrowthRow{Path: "a", ReadsLastWeek: 12, ReadsWeekBefore: &two, Growth: &ratio, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+			store.WeeksStanding{First: earlier}, GrowthRow{Path: "a", ReadsLastWeek: 12, ReadsWeekBefore: &two, Growth: &ratio, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 		{"new: no row the week before — no reads in it —, the count alone, no ratio", store.WeekReads{Path: "b", Last: 8000},
-			store.WeeksStanding{Last: true, Before: true, First: before}, GrowthRow{Path: "b", ReadsLastWeek: 8, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+			store.WeeksStanding{First: before}, GrowthRow{Path: "b", ReadsLastWeek: 8, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 		{"new: the week before's row stands at nothing", store.WeekReads{Path: "c", Last: 9000, Before: store.WeekBefore{Stands: true}},
-			store.WeeksStanding{Last: true, Before: true, First: earlier}, GrowthRow{Path: "c", ReadsLastWeek: 9, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+			store.WeeksStanding{First: earlier}, GrowthRow{Path: "c", ReadsLastWeek: 9, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 		{"not measured: the record's first week is later than the week before", store.WeekReads{Path: "e", Last: 15000},
-			store.WeeksStanding{Last: true, Before: true, First: last}, GrowthRow{Path: "e", ReadsLastWeek: 15, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+			store.WeeksStanding{First: last}, GrowthRow{Path: "e", ReadsLastWeek: 15, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 		{"the record's first week is the week before: measured, and a document with no row then had no reads", store.WeekReads{Path: "d", Last: 7000},
-			store.WeeksStanding{Last: true, Before: true, First: before}, GrowthRow{Path: "d", ReadsLastWeek: 7, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+			store.WeeksStanding{First: before}, GrowthRow{Path: "d", ReadsLastWeek: 7, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 		{"a show's weight is read to three decimals", store.WeekReads{Path: "f", Last: 5289, Before: store.WeekBefore{Use: 1000, Stands: true}},
-			store.WeeksStanding{Last: true, Before: true, First: earlier}, GrowthRow{Path: "f", ReadsLastWeek: 5.289, ReadsWeekBefore: &five, Growth: new(5.3), Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+			store.WeeksStanding{First: earlier}, GrowthRow{Path: "f", ReadsLastWeek: 5.289, ReadsWeekBefore: &five, Growth: new(5.3), Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := growthRows([]store.WeekReads{tt.row}, last, before, tt.stood, nil)

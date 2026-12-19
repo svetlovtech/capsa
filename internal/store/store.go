@@ -295,7 +295,7 @@ type Store interface {
 	// are minReads or more, each beside its own row of the week before where one stands: in the growth's order — the
 	// new by their reads, then those with a ratio, the greatest first, then those whose week before is not measured —
 	// at most limit, the order taken before the cut. A Task and a concept in the trash are in no row. bundleIDs is
-	// the statement's filter. Beside them: whether a row of each week stands, and the record's first week.
+	// the statement's filter. Beside them: whether a row of the record stands, and its first week.
 	ReadsGrowth(ctx context.Context, last, before time.Time, minReads, limit int, bundleIDs []string) ([]WeekReads, WeeksStanding, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)

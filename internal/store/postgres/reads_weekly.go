@@ -30,21 +30,20 @@ func (s *Store) PruneReadsWeekly(ctx context.Context, before time.Time) (int, er
 	return int(n), nil
 }
 
-// standingSQL says whether a row of the last closed week and of the week before stands, and names the record's first
-// week: the least week of its rows, NULL where none stands. The index on the week answers all three.
-const standingSQL = `SELECT EXISTS (SELECT 1 FROM concept_reads_weekly WHERE week = $1),
-	EXISTS (SELECT 1 FROM concept_reads_weekly WHERE week = $2),
-	(SELECT min(week) FROM concept_reads_weekly)`
+// standingSQL is the record of a database as its readiness is read: its first week — the least week of its rows,
+// NULL where no row stands, which says that too. The index on the week answers it.
+const standingSQL = `SELECT min(week) FROM concept_reads_weekly`
 
-// weeksStanding is the answer of standingSQL for the last closed week and the week before.
-func (s *Store) weeksStanding(ctx context.Context, last, before time.Time) (store.WeeksStanding, error) {
+// weeksStanding is the answer of standingSQL: the record's first week, and whether a row stands.
+func (s *Store) weeksStanding(ctx context.Context) (store.WeeksStanding, error) {
 	var (
 		out   store.WeeksStanding
 		first sql.Null[time.Time]
 	)
-	if err := s.db.QueryRowContext(ctx, standingSQL, last, before).Scan(&out.Last, &out.Before, &first); err != nil {
+	if err := s.db.QueryRowContext(ctx, standingSQL).Scan(&first); err != nil {
 		return out, fmt.Errorf("the growth: %w", mapErr(err))
 	}
+	out.Stands = first.Valid
 	if first.Valid {
 		out.First = utc(first.V)
 	}
@@ -91,10 +90,11 @@ LIMIT $4`
 
 // ReadsGrowth lists the documents whose reads in the week last — its own row of that week, as Use weighs them — are
 // minReads thousandths or more: at most limit, in the growth's order, each with its own row of the week before
-// beside it where one stands; and whether a row of each of the two weeks stands, with the record's first week. The
-// bundle restriction is the statement's filter. A Task and a concept in the trash are in no row.
+// beside it where one stands; and the record's first week with whether a row of it stands. The bundle restriction is
+// the statement's filter, never the record's: every read writes its row, in whatever bundle. A Task and a concept
+// in the trash are in no row.
 func (s *Store) ReadsGrowth(ctx context.Context, last, before time.Time, minReads, limit int, bundleIDs []string) ([]store.WeekReads, store.WeeksStanding, error) {
-	stood, err := s.weeksStanding(ctx, last, before)
+	stood, err := s.weeksStanding(ctx)
 	if err != nil {
 		return nil, stood, err
 	}

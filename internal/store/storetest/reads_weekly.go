@@ -96,9 +96,22 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		assert.Equal(t, store.WeeksStanding{}, stood)
 		assert.Empty(t, by)
 	})
+	t.Run("one row, then three weeks of rows: the first week is that of the first read, and a row stands", func(t *testing.T) {
+		s := newStore(t)
+		own := seedBundle(t, s, "own")
+		h := seedFull(t, s, own, &conceptSpec{path: "h", typ: typeNote, content: "the body of h"})
+		growIn(s, week(2), store.ReadDelta{ConceptID: h, Opened: 1})
+		_, stood := growth(s, week(3), week(2), 0, 10, nil)
+		assert.Equal(t, store.WeeksStanding{First: week(2), Stands: true}, stood, "one row: the record began in its week")
+		for _, w := range []time.Time{week(3), week(4)} {
+			growIn(s, w, store.ReadDelta{ConceptID: h, Opened: 1})
+			_, stood = growth(s, week(4), week(3), 0, 10, nil)
+			assert.Equal(t, store.WeeksStanding{First: week(2), Stands: true}, stood, "three weeks of rows: the first is still the first read's")
+		}
+	})
 	t.Run("a read writes its own week's row: two reads of one week sum, another week another row", func(t *testing.T) {
 		by, stood := growth(r, week(1), week(0), 0, 100, nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(0)}, stood, "two weeks stand; the record's first is the Monday they were first read on")
+		assert.Equal(t, store.WeeksStanding{First: week(0), Stands: true}, stood, "the record stands; its first week is the Monday they were first read on")
 		assert.Equal(t, store.WeekReads{BundleID: ops.ID, Path: "a", Last: 2500, Before: store.WeekBefore{Use: 3000, Stands: true}}, by["a"])
 		assert.Equal(t, store.WeekBefore{Use: 1000, Stands: true}, by["c"].Before)
 		assert.Equal(t, beta.ID, by["c"].BundleID)
@@ -123,7 +136,7 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 	})
 	t.Run("a week before the record's first is not measured: no row of it stands for any document", func(t *testing.T) {
 		by, stood := growth(r, week(1), week(-1), 2000, 10, nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: false, First: week(0)}, stood)
+		assert.Equal(t, store.WeeksStanding{First: week(0), Stands: true}, stood)
 		for _, path := range []string{"c", "a", "e", "d"} {
 			assert.False(t, by[path].Before.Stands, path)
 			assert.Zero(t, by[path].Before.Use, path)
@@ -179,14 +192,14 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 	t.Run("nine weeks: the oldest is pruned and the rest stand; a prune that runs again takes nothing", func(t *testing.T) {
 		assert.Equal(t, []string{"p", "q"}, paths(r, week(8), week(7), 0, 100, nil))
 		_, stood := growth(r, week(8), week(7), 0, 100, nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(0)}, stood)
+		assert.Equal(t, store.WeeksStanding{First: week(0), Stands: true}, stood)
 		gone, err := r.PruneReadsWeekly(ctx, week(1))
 		require.NoError(t, err)
 		assert.Equal(t, 6, gone, "the rows of the first week: a, b, c, e, p and q; c's among them — the trash takes nothing")
 		_, stood = growth(r, week(8), week(7), 0, 100, nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(1)}, stood, "the record's first week is the second now")
+		assert.Equal(t, store.WeeksStanding{First: week(1), Stands: true}, stood, "the record's first week is the second now")
 		_, stood = growth(r, week(1), week(0), 0, 100, nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: false, First: week(1)}, stood, "the first week is gone")
+		assert.Equal(t, store.WeeksStanding{First: week(1), Stands: true}, stood, "the first week is gone")
 		gone, err = r.PruneReadsWeekly(ctx, week(1))
 		require.NoError(t, err)
 		assert.Zero(t, gone)
@@ -216,7 +229,7 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		growIn(s, week(0), store.ReadDelta{ConceptID: h, ShownWord: 1})
 		growIn(s, week(1), store.ReadDelta{ConceptID: h, Opened: 5})
 		by, stood := growth(s, week(1), week(0), 5000, 10, nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(0)}, stood)
+		assert.Equal(t, store.WeeksStanding{First: week(0), Stands: true}, stood)
 		assert.Equal(t, store.WeekReads{BundleID: own.ID, Path: "h", Last: 5000, Before: store.WeekBefore{Stands: true}}, by["h"],
 			"the row of the week before stands at nothing: new")
 	})
