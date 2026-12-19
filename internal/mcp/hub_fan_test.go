@@ -228,6 +228,28 @@ func TestHubFanNeverSilent(t *testing.T) {
 	require.NoError(t, s.end())
 }
 
+// The ping of the start refused — the library failed that connection — a server is asked on a
+// connection of its own: the start ends the failed one, so no call is posted on it and answered
+// «outcome unknown» where nothing left. A search fanned to it has its hits.
+func TestHubFanAsksAnewAfterARefusedPing(t *testing.T) {
+	work, grumpy := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	grumpy.answerPing = func(w http.ResponseWriter, _ string) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, `{"detail":"not admitted"}`)
+	}
+	work.answerCall = searchOf([]string{fanHit("w1")}, "")
+	grumpy.answerCall = searchOf([]string{fanHit("g1")}, "")
+	s := startHub(t, nil, work.server("work"), grumpy.server("grumpy"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
+	assert.False(t, isError)
+	assert.Equal(t, []string{"work:w1", "grumpy:g1"}, fanWalk(out))
+	byName := fanEntriesOf(t, out)
+	assert.NotContains(t, byName["grumpy"], "error", "asked on a connection of its own, it answered")
+	require.NoError(t, s.end())
+	assert.Len(t, grumpy.callsOf("tools/call"), 1, "asked once")
+}
+
 // The budget: two answers of 20 KiB under a hub's 32 KiB — the one list is cut whole from the
 // end, `truncated`, `hits_dropped` at the top and in the entry of the server that lost a hit.
 func TestHubFanFitsTheHubsBudget(t *testing.T) {

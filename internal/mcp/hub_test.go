@@ -464,6 +464,28 @@ func TestHubStart(t *testing.T) {
 	})
 }
 
+// The start keeps the ping's connection of a server that answered alone. Any other — its token
+// refused, or nothing reached — is ended there: the library failed it, and a write on it returns
+// that failure and sends nothing. No reader runs yet to renew it.
+func TestHubStartEndsTheConnectionItsPingFailed(t *testing.T) {
+	work := newSpoke(t, workCatalog)
+	grumpy := newSpoke(t, homeCatalog)
+	grumpy.refuse.Store(http.StatusUnauthorized)
+	away := newSpoke(t, homeCatalog)
+	away.Close()
+	h := newHub(HubOptions{Servers: []HubServer{work.server("work"), grumpy.server("grumpy"), away.server("away")}})
+	for _, p := range h.peers {
+		conn, err := dial(context.Background(), p.server.URL, p.server.Token, h.who, h.b)
+		require.NoError(t, err)
+		p.conn = conn
+	}
+	require.NoError(t, h.start(context.Background()))
+	defer h.close()
+	assert.NotNil(t, h.byName["work"].conn, "a server that answered keeps its connection")
+	assert.Nil(t, h.byName["grumpy"].conn, "the connection the library failed on the refusal is not the peer's")
+	assert.Nil(t, h.byName["away"].conn, "nor the one that reached nothing")
+}
+
 // A server not reached answers its call with an isError naming it, and the next call reaches it
 // again once it is back.
 func TestHubServerNotReachedMidRun(t *testing.T) {
