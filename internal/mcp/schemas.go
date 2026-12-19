@@ -47,9 +47,11 @@ const getSchema = `{
     "section": {"type": "string", "minLength": 1, "description": "One section by its heading, e.g. Rollback, or Parent > Child; offset and limit are the section's"},
     "version": {"type": "integer", "minimum": 1, "description": "The file as this version wrote it, under the concept's fields as they stand; the answer adds latest_version and current"},
     "inspect": {"type": "boolean", "description": "A look, not a use: the reads are answered as they stand, no opening is counted and the journal keeps no row — a curation's read"},
-    "outline": {"type": "boolean", "description": "The headings in their order, each {heading, level, bytes}, and no content; with section, the headings under it alone. Takes neither offset nor limit"}
+    "outline": {"type": "boolean", "description": "The headings in their order, each {heading, level, bytes}, and no content; with section, the headings under it alone. Takes neither offset nor limit"},
+    "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Up to 20 paths of the bundle in place of path: documents, one entry per path as path alone answers, one that cannot be read with error. Takes neither offset nor limit, and not sections"},
+    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Up to 20 headings of path in place of section: the same list, one entry per heading as path with section answers"}
   },
-  "required": ["bundle", "path"],
+  "required": ["bundle"],
   "additionalProperties": false
 }`
 

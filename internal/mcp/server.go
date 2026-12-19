@@ -472,6 +472,13 @@ func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Ser
 // own: feedNext, memory_changes' next_cursor, a log's number over one log or a position's text over several.
 var outputSchemas = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[feedNext](): {AnyOf: []*jsonschema.Schema{{Type: "integer"}, {Type: "string"}}},
+	// A document of memory_get's list carries the keys of the answer itself, as one call answers them: the
+	// schema names that and the one key of its own, instead of carrying every key a second time.
+	reflect.TypeFor[documentOutput](): {
+		Type:        "object",
+		Description: "A document with the keys of this answer, as one call with path answers it; one that could not be read: bundle, path, section when one was asked, and error",
+		Properties:  map[string]*jsonschema.Schema{"error": {Type: "string", Description: "The refusal's text, as one call with path answers it"}},
+	},
 }}
 
 // slimOutput drops the validation-only keys of a derived output schema,
