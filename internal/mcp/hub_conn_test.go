@@ -1,8 +1,11 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -81,7 +84,7 @@ func TestHubCancelledPostingLeavesNoNote(t *testing.T) {
 	assert.Empty(t, p.calls, "the failed posting leaves no note on the peer")
 	p.mu.Unlock()
 	// The connection ends afterwards: nothing is answered for the cancelled id.
-	h.ended(p, p.renew(conn), outbound)
+	h.ended(ctx, p, p.renew(conn), outbound)
 	assert.Empty(t, outbound)
 }
 
@@ -140,4 +143,81 @@ func TestHubPostingFailedAfterTheRequestLeft(t *testing.T) {
 			work.awaitCalls(t, "tools/call", 2)
 		})
 	}
+}
+
+// A status the carrier saw is answered by one text, whoever of the hub comes to the call first. The
+// SDK fails the connection on a status that is not 2xx before the posting answers, and the
+// connection's reader wakes then — as often as not before the poster: the call is still noted on the
+// peer, and its flight holds what the carrier saw. So the reader's answer is the poster's: a status
+// of the fourth hundred is a refusal at the door — the call was not carried — and never a call whose
+// outcome is unknown; a status never seen, one that took the call, or one of the fifth hundred
+// leaves the outcome unknown. A posting that made no connection is «was not carried to it» by the
+// carrier's mark on the reply: the reader has no error to classify, and without the mark it would
+// answer as a call whose outcome is unknown, when nothing of the call was sent. The order is the
+// reader's first by construction: nothing is posted to the server; the reply stands as the carrier
+// leaves it — by the carrier's own hand in the dial's case.
+func TestHubConnectionEndedAnswersByWhatTheCarrierSaw(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+		// dial: the posting made no connection; the carrier marks the reply itself.
+		dial  bool
+		said  string
+		never string
+	}{
+		{name: "a status of the fourth hundred", status: http.StatusNotFound, said: "was not carried to it", never: "outcome is unknown"},
+		{name: "the token refused", status: http.StatusUnauthorized, said: "was not carried to it", never: "outcome is unknown"},
+		{name: "a status of the fifth hundred", status: http.StatusInternalServerError, said: "outcome is unknown", never: "not carried"},
+		{name: "a status that took the call", status: http.StatusOK, said: "outcome is unknown", never: "not carried"},
+		{name: "no status seen", status: 0, said: "outcome is unknown", never: "not carried"},
+		{name: "no status seen, the carrier's mark of a dial's failure", dial: true, said: "was not carried to it", never: "outcome is unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			work := newSpoke(t, workCatalog)
+			h := newHub(HubOptions{Servers: []HubServer{work.server("work")}, Version: hubVersion})
+			t.Cleanup(h.close)
+			p := h.peers[0]
+			conn, err := dial(context.Background(), p.server.URL, p.server.Token, h.who, h.b)
+			require.NoError(t, err)
+			p.conn = conn
+			msg, err := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_store","arguments":{"server":"work"}}}`))
+			require.NoError(t, err)
+			req, ok := msg.(*jsonrpc.Request)
+			require.True(t, ok)
+			ctx := context.Background()
+			_, f := h.b.admit(ctx, msg)
+			_, err = p.posting(ctx, f.key, req.ID)
+			require.NoError(t, err)
+			// What the carrier saw of the posting, as a server's answer leaves it.
+			f.rep.status = tt.status
+			if tt.status >= http.StatusBadRequest {
+				f.rep.body = bytes.NewBufferString(`{"detail":"not admitted"}`)
+			}
+			if tt.dial {
+				// The carrier's own mark, under the call's context: the posting failed in a dial,
+				// and the poster has not answered yet.
+				post, err := http.NewRequestWithContext(context.WithValue(ctx, replyKey{}, f.rep), http.MethodPost, p.server.URL, http.NoBody)
+				require.NoError(t, err)
+				_, err = (&carrier{base: dialFailure{}, b: h.b}).RoundTrip(post) //nolint:bodyclose // a dial fails: no response comes to close
+				require.Error(t, err)
+			}
+			outbound := make(chan []byte, 4)
+			// The connection's reader comes first, with the call still noted on the peer.
+			h.ended(ctx, p, p.renew(conn), outbound)
+			require.Len(t, outbound, 1, "the reader answers the call")
+			said := toolSaid(t, string(<-outbound))
+			assert.Contains(t, said, tt.said)
+			assert.NotContains(t, said, tt.never)
+			// The poster comes after: the call left the flight, and nothing more is its answer.
+			assert.NotContains(t, h.b.inFlight, f.key)
+			assert.Empty(t, outbound)
+		})
+	}
+}
+
+// dialFailure is a transport that makes no connection: every request of it fails in a dial.
+type dialFailure struct{}
+
+func (dialFailure) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("nothing listens")}
 }
