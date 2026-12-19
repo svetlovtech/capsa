@@ -87,7 +87,7 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
   ```
 
-  A `read,write` token sees eighteen tools on by default — `CAPSA_TOOLS` narrows the installation's
+  A `read,write` token sees nineteen tools on by default — `CAPSA_TOOLS` narrows the installation's
   groups, `token create --tools` a token's own.
 
 ## 4. Bring the knowledge in

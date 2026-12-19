@@ -436,6 +436,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 		register()
 	}
 	add(true, scRead, store.ScopeRead, GroupMemory, searchTool.Name, searchTool, func() { addTool(&order, bounds, sdk, searchTool, s.search) })
+	add(false, scRead, store.ScopeRead, GroupMemory, contextTool.Name, contextTool, func() { addTool(&order, bounds, sdk, contextTool, s.pack) })
 	add(true, scRead, store.ScopeRead, GroupMemory, getTool.Name, getTool, func() { addTool(&order, bounds, sdk, getTool, s.get) })
 	add(true, scRead, store.ScopeRead, GroupMemory, linksTool.Name, linksTool, func() { addTool(&order, bounds, sdk, linksTool, s.links) })
 	add(false, scRead, store.ScopeRead, GroupMemory, listTool.Name, listTool, func() { addTool(&order, bounds, sdk, listTool, s.list) })
