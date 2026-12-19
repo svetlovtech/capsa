@@ -11,8 +11,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The weeks of the growth and the record, and the list's arithmetic, with no server: the clock is the test's and
-// the rows are given by hand, as the store answers them.
+// The weeks of the growth and the list's arithmetic, with no server: the clock is the test's and the rows are given by
+// hand, as the store answers them.
 
 func TestWeekStart(t *testing.T) {
 	saturday := time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC)
@@ -34,50 +34,63 @@ func TestWeekStart(t *testing.T) {
 }
 
 func TestClosedWeeks(t *testing.T) {
-	last, before, earlier := ClosedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
+	last, before := ClosedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
 	assert.Equal(t, "2026-12-07", last.Format(growthDay), "the week before to-day's: closed at its Monday")
 	assert.Equal(t, "2026-11-30", before.Format(growthDay))
-	assert.Equal(t, "2026-11-23", earlier.Format(growthDay))
 	// To-day is Monday: the week that closed over night is the last closed one.
-	last, _, _ = ClosedWeeks(time.Date(2026, 12, 21, 0, 0, 1, 0, time.UTC))
+	last, _ = ClosedWeeks(time.Date(2026, 12, 21, 0, 0, 1, 0, time.UTC))
 	assert.Equal(t, "2026-12-14", last.Format(growthDay))
 }
 
 func TestGrowthRows(t *testing.T) {
-	weeks := GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}
-	snap := func(use int64) store.WeekSnapshot { return store.WeekSnapshot{Use: use, Stands: true} }
-	two, ratio := 5.0, 2.4
+	last, before := ClosedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
+	earlier := before.AddDate(0, 0, -7)
+	two, ratio, five := 5.0, 2.4, 1.0
 	for _, tt := range []struct {
 		name  string
 		row   store.WeekReads
 		stood store.WeeksStanding
 		want  GrowthRow
 	}{
-		{"a ratio of two measured weeks, one decimal at the most", store.WeekReads{Path: "a", Last: snap(17000), Before: snap(5000), Earlier: snap(0)},
-			store.WeeksStanding{Earlier: true}, GrowthRow{Path: "a", ReadsLastWeek: 12, ReadsWeekBefore: &two, Growth: &ratio, Weeks: weeks}},
-		{"new: no snapshot the week before — the count alone, no ratio", store.WeekReads{Path: "b", Last: snap(8000)},
-			store.WeeksStanding{}, GrowthRow{Path: "b", ReadsLastWeek: 8, New: true, Weeks: weeks}},
-		{"new: the week before was recorded and the document had no reads in it", store.WeekReads{Path: "c", Last: snap(9000), Before: snap(3000), Earlier: snap(3000)},
-			store.WeeksStanding{Earlier: true}, GrowthRow{Path: "c", ReadsLastWeek: 6, New: true, Weeks: weeks}},
-		{"a document first read the week before: its reads then stand against zero, and are measured", store.WeekReads{Path: "d", Last: snap(7000), Before: snap(2000)},
-			store.WeeksStanding{Earlier: true}, GrowthRow{Path: "d", ReadsLastWeek: 5, ReadsWeekBefore: new(2.0), Growth: new(2.5), Weeks: weeks}},
-		{"not measured: the record's second week, the one before it a baseline", store.WeekReads{Path: "e", Last: snap(15000), Before: snap(8000)},
-			store.WeeksStanding{Last: true, Before: true}, GrowthRow{Path: "e", ReadsLastWeek: 7, Weeks: weeks}},
-		{"a show's weight is read to three decimals", store.WeekReads{Path: "f", Last: snap(6289), Before: snap(1000), Earlier: snap(0)},
-			store.WeeksStanding{Earlier: true}, GrowthRow{Path: "f", ReadsLastWeek: 5.289, ReadsWeekBefore: new(1.0), Growth: new(5.3), Weeks: weeks}},
+		{"a ratio of two measured weeks, one decimal at the most", store.WeekReads{Path: "a", Last: 12000, Before: store.WeekBefore{Use: 5000, Stands: true}},
+			store.WeeksStanding{Last: true, Before: true, First: earlier}, GrowthRow{Path: "a", ReadsLastWeek: 12, ReadsWeekBefore: &two, Growth: &ratio, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+		{"new: no row the week before — no reads in it —, the count alone, no ratio", store.WeekReads{Path: "b", Last: 8000},
+			store.WeeksStanding{Last: true, Before: true, First: before}, GrowthRow{Path: "b", ReadsLastWeek: 8, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+		{"new: the week before's row stands at nothing", store.WeekReads{Path: "c", Last: 9000, Before: store.WeekBefore{Stands: true}},
+			store.WeeksStanding{Last: true, Before: true, First: earlier}, GrowthRow{Path: "c", ReadsLastWeek: 9, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+		{"not measured: the record's first week is later than the week before", store.WeekReads{Path: "e", Last: 15000},
+			store.WeeksStanding{Last: true, Before: true, First: last}, GrowthRow{Path: "e", ReadsLastWeek: 15, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+		{"the record's first week is the week before: measured, and a document with no row then had no reads", store.WeekReads{Path: "d", Last: 7000},
+			store.WeeksStanding{Last: true, Before: true, First: before}, GrowthRow{Path: "d", ReadsLastWeek: 7, New: true, Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
+		{"a show's weight is read to three decimals", store.WeekReads{Path: "f", Last: 5289, Before: store.WeekBefore{Use: 1000, Stands: true}},
+			store.WeeksStanding{Last: true, Before: true, First: earlier}, GrowthRow{Path: "f", ReadsLastWeek: 5.289, ReadsWeekBefore: &five, Growth: new(5.3), Weeks: GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := growthRows([]store.WeekReads{tt.row}, tt.stood, nil, weeks)
+			got := growthRows([]store.WeekReads{tt.row}, last, before, tt.stood, nil)
 			require.Len(t, got, 1)
 			assert.Equal(t, tt.want, got[0])
 		})
 	}
 	t.Run("a base is named by the registry's slug, or by its id where the registry does not hold it", func(t *testing.T) {
-		rows := []store.WeekReads{{BundleID: "b1", Path: "x", Last: snap(6000)}, {BundleID: "b2", Path: "y", Last: snap(6000)}}
+		rows := []store.WeekReads{{BundleID: "b1", Path: "x", Last: 6000}, {BundleID: "b2", Path: "y", Last: 6000}}
 		names := map[string]store.Bundle{"b1": {ID: "b1", Slug: "ops"}}
-		got := growthRows(rows, store.WeeksStanding{}, names, weeks)
+		got := growthRows(rows, last, before, store.WeeksStanding{First: before}, names)
 		assert.Equal(t, "ops", got[0].Bundle)
 		assert.Equal(t, "b2", got[1].Bundle)
+	})
+	t.Run("the order is the same over the rows of several databases as over one: the pages merge in it", func(t *testing.T) {
+		home := growthRows([]store.WeekReads{{Path: "home-ratio", Last: 7000, Before: store.WeekBefore{Use: 2000, Stands: true}}, {Path: "home-new", Last: 6000}}, last, before, store.WeeksStanding{First: before}, nil)
+		base := growthRows([]store.WeekReads{{Path: "base-new", Last: 8000}, {Path: "base-ratio", Last: 9000, Before: store.WeekBefore{Use: 6000, Stands: true}}}, last, before, store.WeeksStanding{First: before}, nil)
+		merged := make([]GrowthRow, 0, len(home)+len(base))
+		merged = append(merged, home...)
+		merged = append(merged, base...)
+		sortGrowth(merged)
+		paths := make([]string, len(merged))
+		for i := range merged {
+			paths[i] = merged[i].Path
+		}
+		// The new by their reads — across the two pages —, then the ratios: 3.5 on 7000 over 1.5 on 9000.
+		assert.Equal(t, []string{"base-new", "home-new", "home-ratio", "base-ratio"}, paths)
 	})
 }
 

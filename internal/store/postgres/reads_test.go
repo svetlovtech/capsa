@@ -12,6 +12,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// weekOfReads is the week the tests of the counters name for their reads: a Monday. They read the counters alone.
+var weekOfReads = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+
 // What the suite cannot see through the interface: the table's own columns, and what one page of each order costs
 // on a thousand concepts.
 
@@ -40,7 +43,7 @@ func TestConceptReadsIsCountsAndStampsAlone(t *testing.T) {
 	c := &store.Concept{BundleID: b.ID, Path: "a", Type: "Note", Status: "stable", Content: "a", ContentHash: "a"}
 	res, err := s.UpsertConceptIn(t.Context(), c, b, "t", store.WriteOptions{})
 	require.NoError(t, err)
-	require.NoError(t, s.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: res.ID, Opened: 1}}))
+	require.NoError(t, s.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: res.ID, Opened: 1}}, weekOfReads))
 	_, err = db.ExecContext(t.Context(), `DELETE FROM concepts WHERE id = $1`, res.ID)
 	require.NoError(t, err)
 	reads, err := s.ConceptReads(t.Context(), []int64{res.ID})
@@ -67,7 +70,7 @@ func TestAListingByReadsOnAThousandConcepts(t *testing.T) {
 	for i, id := range ids {
 		deltas = append(deltas, store.ReadDelta{ConceptID: id, ShownVector: int64(i % 7), ShownWord: int64(i % 3), ShownW: int64(i%5) * 289, Opened: int64(i % 11)})
 	}
-	require.NoError(t, s.GrowReads(t.Context(), deltas[:800]))
+	require.NoError(t, s.GrowReads(t.Context(), deltas[:800], weekOfReads))
 
 	// explain is the plan of a statement, a line an entry.
 	explain := func(query string, args []any) []string {

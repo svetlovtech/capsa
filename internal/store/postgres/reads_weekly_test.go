@@ -14,6 +14,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+// weekOfReads is the week the tests of the record name for their reads: a Monday.
+var weekOfReads = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+
 // The suite of the record of a week over the PostgreSQL store.
 func TestSuiteReadsWeekly(t *testing.T) {
 	storetest.ReadsWeekly(t, newEmptyStore)
@@ -41,16 +44,15 @@ func TestReadsWeeklyGoWithTheConcept(t *testing.T) {
 		return res.ID
 	}
 	a, c := write("a"), write("c")
-	require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, Opened: 1}, {ConceptID: c, Opened: 1}}))
-	week := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
-	_, err = r.SnapshotReads(ctx, week, week)
-	require.NoError(t, err)
+	require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, Opened: 1}, {ConceptID: c, Opened: 1}}, weekOfReads))
 	_, err = db.ExecContext(ctx, `DELETE FROM concepts WHERE id = $1`, a)
 	require.NoError(t, err)
 	var left int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concept_reads_weekly`).Scan(&left))
 	require.Equal(t, 1, left, "the row of the concept deleted is gone, the other stands")
-	_, stood, err := r.ReadsGrowth(ctx, week, week, week, 0, 10, nil)
+	rows, stood, err := r.ReadsGrowth(ctx, weekOfReads, weekOfReads, 0, 10, nil)
 	require.NoError(t, err)
-	require.Equal(t, store.WeeksStanding{Last: true, Before: true, Earlier: true}, stood)
+	require.Equal(t, store.WeeksStanding{Last: true, Before: true, First: weekOfReads}, stood)
+	require.Len(t, rows, 1, "the concept deleted is in no row; its row went with it")
+	require.Equal(t, "c", rows[0].Path)
 }

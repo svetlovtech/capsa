@@ -98,8 +98,7 @@ type Server struct {
 	// prunedVersionsAt: when the worker last ran the versions' retention; the worker's goroutine alone touches it.
 	prunedVersionsAt time.Time
 	// purgedTrashAt: when the worker last ran the trash's purge; the worker's goroutine alone touches it.
-	// readsWeekAt: when the worker last asked the record of the weeks whether a week had closed; the worker's
-	// goroutine alone touches it.
+	// readsWeekAt: when the worker last pruned the record of the weeks; the worker's goroutine alone touches it.
 	readsWeekAt   time.Time
 	purgedTrashAt time.Time
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
@@ -483,7 +482,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.pruneJournal(ctx)
 		s.pruneVersions(ctx)
 		s.purgeTrash(ctx)
-		s.snapshotReads(ctx)
+		s.pruneReadsWeekly(ctx)
 		s.reloadPlugins(ctx)
 		if first {
 			s.relinkOnce(ctx)
@@ -642,12 +641,11 @@ func (s *Server) purgeTrash(ctx context.Context) {
 	}
 }
 
-// snapshotReads is the record of the weeks: when a week has closed since the last pass, one snapshot of every
-// concept's counters is written for it — in the home and in every base's own database —, and the weeks older than
-// eight are pruned. Asked at the start and not more often than once an hour after a pass: before the week's turn
-// nothing is written and nothing is logged. A server without the worker runs no snapshot. A failure is one line
-// and never stops the worker: the next pass writes nothing twice.
-func (s *Server) snapshotReads(ctx context.Context) {
+// pruneReadsWeekly is the record of the weeks: the rows of a week older than eight are pruned — in the home and in
+// every base's own database. No row is written here: a read writes its own week's row. Asked at the start and not
+// more often than once an hour after a pass. A server without the worker runs no prune. A failure is one line and
+// never stops the worker: the next pass prunes.
+func (s *Server) pruneReadsWeekly(ctx context.Context) {
 	if !s.readsWeekAt.IsZero() && time.Since(s.readsWeekAt) < queryLogPruneInterval {
 		return
 	}
@@ -655,7 +653,7 @@ func (s *Server) snapshotReads(ctx context.Context) {
 	out, err := s.svc.ReadsWeeklyPass(ctx, time.Now())
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: recording a week of reads", "error", err)
+			s.logger.Warn("capsa: pruning the record of the weeks", "error", err)
 		}
 		return
 	}
@@ -664,7 +662,7 @@ func (s *Server) snapshotReads(ctx context.Context) {
 		if base == "" {
 			base = "home" // the home's database, where many bases stand: the count is the database's
 		}
-		s.logger.Info("capsa: a week of reads recorded", "week", out.Week.Format("2006-01-02"), "rows", d.Rows, "pruned", d.Pruned, "base", base)
+		s.logger.Info("capsa: weeks of reads pruned", "week", out.Week.Format("2006-01-02"), "pruned", d.Pruned, "base", base)
 	}
 }
 

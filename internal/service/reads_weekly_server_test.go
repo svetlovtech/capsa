@@ -18,12 +18,20 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-// The record of the weeks with the test server: the pass at the week's turn, and the growth over the home and a
-// base's own database. The counters are grown by their own statement, a direct read at a time; the clock is the
-// test's — a Saturday, so the last closed week is the Monday nine days before it.
+// The record of the weeks with the test server: the pass prunes in every database; the growth over the home and a
+// base's own database; and the week a read is written in is the clock's — one clock for the read, the pass and the
+// growth. The counters are grown by their own statement where the test names the week, and by a read of the service
+// where the clock does. The clock is the test's — a Saturday, so the last closed week is the Monday twelve days
+// before it.
 
 // saturday is the clock the tests of the record stand at.
 var saturday = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+
+// closed is the last closed week at saturday, by its Monday; theWeekBefore the week before it.
+var (
+	closed        = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	theWeekBefore = closed.AddDate(0, 0, -7)
+)
 
 // growthCountingStore is the home's store as the growth's tests read it: it counts the statements the service asks
 // of it for the growth.
@@ -32,9 +40,9 @@ type growthCountingStore struct {
 	growth int
 }
 
-func (c *growthCountingStore) ReadsGrowth(ctx context.Context, last, before, earlier time.Time, minReads, limit int, bundleIDs []string) ([]store.WeekReads, store.WeeksStanding, error) {
+func (c *growthCountingStore) ReadsGrowth(ctx context.Context, last, before time.Time, minReads, limit int, bundleIDs []string) ([]store.WeekReads, store.WeeksStanding, error) {
 	c.growth++
-	return c.Store.ReadsGrowth(ctx, last, before, earlier, minReads, limit, bundleIDs)
+	return c.Store.ReadsGrowth(ctx, last, before, minReads, limit, bundleIDs)
 }
 
 // readNote is a note of a base, read in the tests.
@@ -60,10 +68,10 @@ func noteID(t *testing.T, repo store.Store, b *store.Bundle, path string) int64 
 	return c.ID
 }
 
-// opened grows a concept's openings by n — a direct read, n times — by the counters' own statement.
-func opened(t *testing.T, repo store.Store, id int64, n int) {
+// opened grows a concept's openings by n — a direct read, n times — by the counters' own statement, in the week given.
+func opened(t *testing.T, repo store.Store, id int64, n int, week time.Time) {
 	t.Helper()
-	require.NoError(t, repo.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: id, Opened: int64(n)}}))
+	require.NoError(t, repo.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: id, Opened: int64(n)}}, week))
 }
 
 // figure is a row's figure in words: «—» where none stands, so a null is never read as a zero.
@@ -85,55 +93,55 @@ func rowLines(rows []GrowthRow) []string {
 	return out
 }
 
-// The pass writes a week once, at its turn: a Saturday takes the snapshot of the week that closed the Monday before,
-// a day of the same week writes nothing, and the Monday after takes the week that closed. The first week is a
-// baseline. The answer names the week and a count a database that wrote.
-func TestReadsWeeklyPassTakesAWeekOnceAtItsTurn(t *testing.T) {
-	home, _, _ := teststore.StoreOnDB(t)
+// The pass prunes in every database: a read nine weeks back — older than the eight kept — goes in the home and in a
+// base's own database, and nothing else does; a pass that runs again finds nothing. No row is written by it.
+func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
 	ctx := t.Context()
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	b, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
-	putNotes(t, svc, "ops", "notes/growing", "notes/quiet")
-	opened(t, home, noteID(t, home, b, "notes/growing"), 1)
-
-	_, stands, err := home.LatestReadsWeek(ctx)
+	// A base made with the setting off lives in the home; the service with it on reads it there.
+	athome, err := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
 	require.NoError(t, err)
-	assert.False(t, stands, "nothing stands before a pass")
+	putNotes(t, svc, "ops", "notes/busy")
+	putNotes(t, svc, "athome", "notes/busy")
+	own, err := svc.storeOf(ctx, ops)
+	require.NoError(t, err, "the base's own database")
+	old := closed.AddDate(0, 0, -7*store.WeeksKept)
+	opened(t, own, noteID(t, own, ops, "notes/busy"), 1, old)
+	opened(t, own, noteID(t, own, ops, "notes/busy"), 6, closed)
+	opened(t, home, noteID(t, home, athome, "notes/busy"), 1, old)
+	opened(t, home, noteID(t, home, athome, "notes/busy"), 5, closed)
 
-	closed := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	pass, err := svc.ReadsWeeklyPass(ctx, saturday)
 	require.NoError(t, err)
 	assert.Equal(t, closed, pass.Week)
-	require.Len(t, pass.Databases, 1, "the home's database wrote")
-	assert.Equal(t, "", pass.Databases[0].Database)
-	assert.Equal(t, 1, pass.Databases[0].Rows, "a row the concept that was read")
-	assert.Zero(t, pass.Databases[0].Pruned, "eight weeks are kept: the first prunes nothing")
-
-	// A day of the same week: the closed week is recorded, and nothing is written twice.
-	opened(t, home, noteID(t, home, b, "notes/growing"), 6)
-	pass, err = svc.ReadsWeeklyPass(ctx, saturday.AddDate(0, 0, 1))
+	assert.ElementsMatch(t, []ReadsWeeklyCount{{Database: "", Pruned: 1}, {Database: ops.Database, Pruned: 1}}, pass.Databases,
+		"the home's database and the base's own — named as the registry names it —: a row each")
+	for _, c := range []struct {
+		repo store.Store
+		b    *store.Bundle
+	}{{own, ops}, {home, athome}} {
+		rows, stood, err := c.repo.ReadsGrowth(ctx, closed, closed, 0, 10, nil)
+		require.NoError(t, err)
+		require.Len(t, rows, 1, "the read of the last closed week stands: nothing else was pruned")
+		assert.Equal(t, "notes/busy", rows[0].Path)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: closed}, stood, "the old week is gone: the record begins at the last closed one")
+	}
+	pass, err = svc.ReadsWeeklyPass(ctx, saturday)
 	require.NoError(t, err)
-	assert.Equal(t, closed, pass.Week)
-	assert.Empty(t, pass.Databases, "before the turn no database is in the answer")
-
-	// The turn: the Monday closes the week of the Saturday.
-	pass, err = svc.ReadsWeeklyPass(ctx, saturday.AddDate(0, 0, 2))
-	require.NoError(t, err)
-	assert.Equal(t, closed.AddDate(0, 0, 7), pass.Week)
-	require.Len(t, pass.Databases, 1)
-	assert.Equal(t, 1, pass.Databases[0].Rows)
-	week, stands, err := home.LatestReadsWeek(ctx)
-	require.NoError(t, err)
-	assert.True(t, stands)
-	assert.Equal(t, closed.AddDate(0, 0, 7), week, "the newest week of the record is the one that closed")
+	assert.Empty(t, pass.Databases, "nothing is left to prune, and no database is in the answer")
 }
 
 // The growth over every base's database: with the setting on, a base in a database of its own and a base in the
-// home are each read where it lives, and the rows of both stand in one list — the new by their count, then the
-// ratios, the greatest first; a document under five reads is not in it. Three passes stand behind every figure: a
-// week's reads are the difference of two snapshots, and the week before's reads need the one before that. The
-// token's restriction is each statement's filter: a token given one base is answered that base's alone.
+// home are each read where it lives, and the rows of both stand in one list — the growth's order, written in the
+// store's statement over each and again in Go over the two pages merged: the new by their count, then the ratios,
+// the greatest first; a document under five reads is not in it. Each read wrote its own week's row: no pass stands
+// behind a figure. The token's restriction is each statement's filter: a token given one base is answered that
+// base's alone.
 func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
@@ -152,26 +160,17 @@ func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 	require.NoError(t, err, "the base's own database")
 	busy := noteID(t, own, ops, "notes/busy")
 	homeBusy := noteID(t, home, athome, "notes/busy")
-	// The baseline: one read a piece, so a row stands for each in every week.
-	opened(t, own, busy, 1)
-	opened(t, home, homeBusy, 1)
-	_, err = svc.ReadsWeeklyPass(ctx, saturday.AddDate(0, 0, -14))
-	require.NoError(t, err)
-	// The week before: read a little, so the ratio has a record behind it.
-	opened(t, own, busy, 2)
-	opened(t, home, homeBusy, 3)
-	_, err = svc.ReadsWeeklyPass(ctx, saturday.AddDate(0, 0, -7))
-	require.NoError(t, err)
+	// The week before: read a little, so the ratio has a row behind it.
+	opened(t, own, busy, 2, theWeekBefore)
+	opened(t, home, homeBusy, 3, theWeekBefore)
 	// The last closed week: busy 7 against 2, homeBusy 5 against 3; the fresh ones are first read here; the idle
 	// ones stay under five.
-	opened(t, own, busy, 7)
-	opened(t, own, noteID(t, own, ops, "notes/fresh"), 6)
-	opened(t, own, noteID(t, own, ops, "notes/idle"), 2)
-	opened(t, home, homeBusy, 5)
-	opened(t, home, noteID(t, home, athome, "notes/fresh"), 8)
-	opened(t, home, noteID(t, home, athome, "notes/idle"), 4)
-	_, err = svc.ReadsWeeklyPass(ctx, saturday)
-	require.NoError(t, err)
+	opened(t, own, busy, 7, closed)
+	opened(t, own, noteID(t, own, ops, "notes/fresh"), 6, closed)
+	opened(t, own, noteID(t, own, ops, "notes/idle"), 2, closed)
+	opened(t, home, homeBusy, 5, closed)
+	opened(t, home, noteID(t, home, athome, "notes/fresh"), 8, closed)
+	opened(t, home, noteID(t, home, athome, "notes/idle"), 4, closed)
 
 	admin := &store.Token{Name: "admin", Scopes: []string{store.ScopeAdmin}}
 	got, err := svc.Growth(ctx, admin, saturday)
@@ -183,7 +182,7 @@ func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 		"ops/notes/fresh 6 against — growth — new true 2026-12-07..2026-11-30",
 		"ops/notes/busy 7 against 2 growth 3.5 new false 2026-12-07..2026-11-30",
 		"athome/notes/busy 5 against 3 growth 1.7 new false 2026-12-07..2026-11-30",
-	}, rowLines(got.Rows), "the new by their count, then the ratios, the greatest first; nothing under five reads")
+	}, rowLines(got.Rows), "one order over the two pages: the new by their count, then the ratios, the greatest first; nothing under five reads")
 	assert.Equal(t, 1, counting.growth, "the home's store is asked once")
 
 	restricted := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}, BundleIDs: []string{athome.ID}}
@@ -197,9 +196,10 @@ func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 	assert.Equal(t, 2, counting.growth, "a read asks the home's store once: a base in the home asks no database of its own")
 }
 
-// A base whose record does not hold two closed weeks is left out of the list and named in the log — the home's
-// rows stand alone —, and the holding is strict: a base whose database cannot be opened ends the growth with
-// ErrBaseDatabase naming it. The pass goes on without a database that cannot be opened, as every pass's does.
+// A base whose record holds one closed week alone — first read in the last closed one — is left out of the list and
+// named in the log — the home's rows stand alone —, and the holding is strict: a base whose database cannot be opened
+// ends the growth with ErrBaseDatabase naming it. The pass goes on without a database that cannot be opened, as every
+// pass's does.
 func TestGrowthLeavesOutABaseWithoutTwoWeeksAndEndsWithAClosedDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
@@ -217,41 +217,69 @@ func TestGrowthLeavesOutABaseWithoutTwoWeeksAndEndsWithAClosedDatabase(t *testin
 	own, err := svc.storeOf(ctx, ops)
 	require.NoError(t, err)
 	homeNote := noteID(t, home, athome, "notes/home")
-	opened(t, home, homeNote, 1)
-	opened(t, own, noteID(t, own, ops, "notes/busy"), 9)
-
-	// Two passes whose opener refuses the base's database: the home's weeks are taken, and the base's are not.
-	closed := func(ctx context.Context, database string) (store.Store, error) {
-		if database == ops.Database {
-			return nil, errors.New("the database was dropped by hand")
-		}
-		return open(ctx, database)
-	}
-	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: closed})
-	t.Cleanup(func() { _ = dark.CloseBaseStores() })
-	for _, days := range []int{-14, -7} {
-		pass, err := dark.ReadsWeeklyPass(ctx, saturday.AddDate(0, 0, days))
-		require.NoError(t, err, "a database that cannot be opened is left out, never an error")
-		require.Len(t, pass.Databases, 1)
-		assert.Equal(t, "", pass.Databases[0].Database)
-		opened(t, home, homeNote, 2)
-	}
-	// The last closed week: six more, so the week's reads stand over five.
-	opened(t, home, homeNote, 6)
-	// The third pass reaches the base's database: one closed week stands there, and the growth needs two.
-	_, err = svc.ReadsWeeklyPass(ctx, saturday)
-	require.NoError(t, err)
+	opened(t, home, homeNote, 2, theWeekBefore)
+	opened(t, home, homeNote, 6, closed)
+	opened(t, own, noteID(t, own, ops, "notes/busy"), 9, closed)
 
 	admin := &store.Token{Name: "admin", Scopes: []string{store.ScopeAdmin}}
 	got, err := svc.Growth(ctx, admin, saturday)
 	require.NoError(t, err)
-	assert.True(t, got.Ready, "ready by the home alone: a base's database made late does not hold the list back")
-	assert.Equal(t, []string{"athome/notes/home 8 against 2 growth 4 new false 2026-12-07..2026-11-30"}, rowLines(got.Rows))
+	assert.True(t, got.Ready, "ready by the home alone: a base first read in the last closed week does not hold the list back")
+	assert.Equal(t, []string{"athome/notes/home 6 against 2 growth 3 new false 2026-12-07..2026-11-30"}, rowLines(got.Rows))
 	assert.Contains(t, logs.String(), "the growth leaves out a database without two closed weeks of reads", "the line is the growth's")
 	assert.Contains(t, logs.String(), "database=ops", "and names the database")
 
+	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
+		if database == ops.Database {
+			return nil, errors.New("the database was dropped by hand")
+		}
+		return open(ctx, database)
+	}})
+	t.Cleanup(func() { _ = dark.CloseBaseStores() })
 	got, err = dark.Growth(ctx, admin, saturday)
 	require.ErrorIs(t, err, ErrBaseDatabase)
 	assert.ErrorContains(t, err, "ops")
 	assert.Nil(t, got)
+}
+
+// The week a read is written in is the clock's: a read is counted in the week of the service's clock, whatever
+// hour the pass runs at. A document with no read in the closed week and five after the Monday that closed it is in
+// no row of that closed week — the week of the five is not closed yet, and is not asked —; asked the Monday after,
+// it answers the five.
+func TestTheWeekOfAReadIsTheClocks(t *testing.T) {
+	home, _, _ := teststore.StoreOnDB(t)
+	ctx := t.Context()
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	_, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
+	require.NoError(t, err)
+	putNotes(t, svc, "ops", "notes/early", "notes/late")
+	admin := &store.Token{Name: "admin", Scopes: []string{store.ScopeAdmin}}
+	at := theWeekBefore.Add(time.Hour)
+	svc.Clock(func() time.Time { return at })
+	// The week before: the record begins with one read.
+	_, err = svc.OpenConcept(ctx, admin, "ops", "notes/early")
+	require.NoError(t, err)
+	// The closed week: five of one document, none of the other.
+	at = closed.Add(time.Hour)
+	for range 5 {
+		_, err = svc.OpenConcept(ctx, admin, "ops", "notes/early")
+		require.NoError(t, err)
+	}
+	// The Monday that closed it, an hour after: five of the other — in the week that is not closed.
+	at = closed.AddDate(0, 0, 7).Add(time.Hour)
+	for range 5 {
+		_, err = svc.OpenConcept(ctx, admin, "ops", "notes/late")
+		require.NoError(t, err)
+	}
+	got, err := svc.Growth(ctx, admin, at)
+	require.NoError(t, err)
+	require.True(t, got.Ready)
+	assert.Equal(t, []string{"ops/notes/early 5 against 1 growth 5 new false 2026-12-07..2026-11-30"}, rowLines(got.Rows),
+		"the closed week answers none for the document read after its Monday: that week is not asked")
+	// The Monday after closes the week of the five.
+	at = closed.AddDate(0, 0, 14).Add(time.Hour)
+	got, err = svc.Growth(ctx, admin, at)
+	require.NoError(t, err)
+	require.True(t, got.Ready)
+	assert.Equal(t, []string{"ops/notes/late 5 against — growth — new true 2026-12-14..2026-12-07"}, rowLines(got.Rows))
 }

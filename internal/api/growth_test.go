@@ -13,9 +13,19 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The growth answers the list from the record: before two closed weeks stand it is not ready and names the reason;
-// with them, a document read five times or more in the last closed week stands with its reads — and with no ratio
-// while the week before that one is not recorded.
+// tuesday is the clock of the growth's tests: the service's one, which a read names its week by, the pass runs at
+// and the route asks — so no test depends on the day it runs. The last closed week is the Monday eight days
+// before it, 2026-12-07; the week before it 2026-11-30.
+var tuesday = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+
+// clockOf sets the service's clock at at: the reads, the pass and the route stand under it.
+func clockOf(svc *service.Service, at time.Time) {
+	svc.Clock(func() time.Time { return at })
+}
+
+// The growth answers the list from the record, each read written in the week of the clock: before two closed weeks
+// stand it is not ready and names the reason; with them, a document read five times or more in the last closed week
+// stands with its reads against the week before's and their ratio.
 func TestAdminPulseGrowth(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	// A token of both scopes reads and writes: the fixture's admin holds the admin scope alone, and write is not read.
@@ -38,18 +48,25 @@ func TestAdminPulseGrowth(t *testing.T) {
 		assert.Equal(t, "two closed weeks are needed", got.Reason)
 		assert.Empty(t, got.Rows)
 	}
-
 	// Nothing is recorded: no week stands.
-	notReady(call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, ""))
-	open(1)
-	// The pass, a week ago: the week before the last closed one is the baseline.
-	_, err = svc.ReadsWeeklyPass(t.Context(), time.Now().AddDate(0, 0, -7))
-	require.NoError(t, err)
+	clockOf(svc, tuesday)
 	notReady(call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, ""))
 
-	open(6)
-	_, err = svc.ReadsWeeklyPass(t.Context(), time.Now())
+	// The week before, the Tuesday of it: one read, written in that week by the clock.
+	clockOf(svc, tuesday.AddDate(0, 0, -14))
+	open(1)
+	// The pass under the same clock: nothing older than eight weeks stands, and no row is written by it.
+	pass, err := svc.ReadsWeeklyPass(t.Context(), tuesday.AddDate(0, 0, -14))
 	require.NoError(t, err)
+	assert.Empty(t, pass.Databases, "nothing to prune")
+	// To-day's clock: the last closed week has no row yet.
+	clockOf(svc, tuesday)
+	notReady(call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, ""))
+
+	// The last closed week, a Tuesday: six more.
+	clockOf(svc, tuesday.AddDate(0, 0, -7))
+	open(6)
+	clockOf(svc, tuesday)
 	r := call(t, h, http.MethodGet, "/api/admin/pulse/growth", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	var got service.GrowthView
@@ -60,12 +77,11 @@ func TestAdminPulseGrowth(t *testing.T) {
 	row := got.Rows[0]
 	assert.Equal(t, slugOps, row.Bundle)
 	assert.Equal(t, path, row.Path)
-	assert.Equal(t, float64(6), row.ReadsLastWeek, "the openings of the last closed week")
-	assert.Nil(t, row.ReadsWeekBefore, "the week before is the baseline: its reads are not measured")
-	assert.Nil(t, row.Growth, "and no ratio is dressed against it")
+	assert.Equal(t, float64(6), row.ReadsLastWeek, "the openings of the last closed week: its own row")
+	assert.Equal(t, new(1.0), row.ReadsWeekBefore, "the week before's own row")
+	assert.Equal(t, new(6.0), row.Growth)
 	assert.False(t, row.New)
-	now := service.WeekStart(time.Now())
-	assert.Equal(t, service.GrowthWeeks{Last: now.AddDate(0, 0, -7).Format("2006-01-02"), Before: now.AddDate(0, 0, -14).Format("2006-01-02")}, row.Weeks)
+	assert.Equal(t, service.GrowthWeeks{Last: "2026-12-07", Before: "2026-11-30"}, row.Weeks, "the weeks of the clock, never of the day the test runs")
 	assert.NotContains(t, r.raw, "The body of the note", "no body in the answer")
 }
 
@@ -79,22 +95,21 @@ func TestAdminPulseGrowthIsTheConsolesAndAnswersARestrictedToken(t *testing.T) {
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
 	writeOnly, _, err := svc.CreateToken(t.Context(), nameTest, "growth-writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	for _, c := range []struct{ slug, path string }{{slugOps, "notes/ops-growing"}, {slugBeta, "notes/beta-growing"}} {
-		_, _, err := svc.PutConcept(t.Context(), writer, c.slug, c.path, "---\ntype: Note\n---\n# "+c.path+"\n\nThe body of the note.")
+	notes := []struct{ slug, path string }{{slugOps, "notes/ops-growing"}, {slugBeta, "notes/beta-growing"}}
+	for _, c := range notes {
+		_, _, err = svc.PutConcept(t.Context(), writer, c.slug, c.path, "---\ntype: Note\n---\n# "+c.path+"\n\nThe body of the note.")
 		require.NoError(t, err, c.path)
-		for range 7 {
-			require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/"+c.slug+"/concepts/"+c.path, both, "").status)
+	}
+	// Seven reads in each of the two closed weeks: the week before, and the last closed one.
+	for _, days := range []int{-14, -7} {
+		clockOf(svc, tuesday.AddDate(0, 0, days))
+		for _, c := range notes {
+			for range 7 {
+				require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/"+c.slug+"/concepts/"+c.path, both, "").status)
+			}
 		}
 	}
-	_, err = svc.ReadsWeeklyPass(t.Context(), time.Now().AddDate(0, 0, -7))
-	require.NoError(t, err)
-	for _, c := range []struct{ slug, path string }{{slugOps, "notes/ops-growing"}, {slugBeta, "notes/beta-growing"}} {
-		for range 7 {
-			require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/"+c.slug+"/concepts/"+c.path, both, "").status)
-		}
-	}
-	_, err = svc.ReadsWeeklyPass(t.Context(), time.Now())
-	require.NoError(t, err)
+	clockOf(svc, tuesday)
 
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)

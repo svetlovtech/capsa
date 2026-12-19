@@ -257,7 +257,8 @@ func (s *Service) countReads(ctx context.Context, repo store.Store, deltas []sto
 	if len(deltas) == 0 {
 		return
 	}
-	if err := repo.GrowReads(ctx, deltas, store.Unawaited()); err != nil {
+	// The read names its own week: the record of the weeks is written here, by the clock the growth reads.
+	if err := repo.GrowReads(ctx, deltas, store.WeekStart(s.now()), store.Unawaited()); err != nil {
 		s.logger.Warn("capsa: concept reads not counted", "lost", len(deltas), "error", err)
 	}
 }

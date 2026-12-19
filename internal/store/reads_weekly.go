@@ -1,44 +1,48 @@
 package store
 
-// A record of a week: a concept's reads as they stood at the close of a week — the four counters of its row of
-// concept_reads — a row a concept a week, the week named by its Monday at midnight UTC. The worker's pass writes
-// one snapshot when a week has closed, so a week's reads are the difference of two snapshots. The record is use,
-// not knowledge: no audit row, no feed, and no statement of a search names it.
+import "time"
 
-const (
-	// ReadsWeeklyPage is how many concepts' counters one page of a snapshot reads: the pass walks the concepts by
-	// their id, a page at a time, and each page is one request.
-	ReadsWeeklyPage = 500
-	// WeeksKept is how many weeks the record keeps, the last closed week among them: the pass prunes the rows of a
-	// week older than that. Eight weeks bound the table to a row a concept for each of them, and the growth reads three.
-	WeeksKept = 8
-)
+// A record of a week: the reads of a concept in that week — the four counters of its row of concept_reads —, a row a
+// concept a week, the week named by its Monday at midnight UTC. Each read writes its own week's row, as it grows the
+// concept's counters: a week's reads are that row alone. The record is use, not knowledge: no audit row, no feed,
+// and no statement of a search names it. The worker's pass prunes it.
 
-// WeekSnapshot is a concept's counters at the close of one week as the growth weighs them — Use in thousandths: a
-// direct read like one first place (1000) and a show at the weight of its place (shown_w) — and whether a row of
-// them stands. A concept with no row in that week answers Stands false and Use 0: three cases the service keeps
-// apart — never read by then, a week not recorded, a concept in the trash.
-type WeekSnapshot struct {
+// WeeksKept is how many weeks the record keeps: the pass prunes, in every database, the rows of a week older than
+// that. Eight weeks bound the table to a row a concept for each of them, and the growth reads two.
+const WeeksKept = 8
+
+// WeekStart is the Monday of the week t falls in, at midnight UTC: the week the record names a week by. A week
+// closes at its Monday, whatever zone the server keeps. The caller of GrowReads names the week of its reads by it.
+func WeekStart(t time.Time) time.Time {
+	u := t.UTC()
+	day := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+	return day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7))
+}
+
+// WeekBefore is a document's own row of the week before: its reads as Use weighs them, and whether the row stands —
+// one that does not stand had no reads in that week.
+type WeekBefore struct {
 	Use    int64
 	Stands bool
 }
 
-// WeekReads is one document as the growth reads it: the document and the three snapshots its two weeks' reads are
-// made of — the last closed week, the week before it and the one before that. The store filters and bounds the
-// rows; the arithmetic is the service's.
+// WeekReads is one document as the growth reads it: the document and the reads of the last closed week — its own row
+// of that week, Use in thousandths — beside its row of the week before. The store filters, orders and bounds the
+// rows; the arithmetic and the list's order over several databases are the service's.
 type WeekReads struct {
 	BundleID string
 	Path     string
 	Title    string
-	Last     WeekSnapshot
-	Before   WeekSnapshot
-	Earlier  WeekSnapshot
+	Last     int64
+	Before   WeekBefore
 }
 
-// WeeksStanding says whether any row of each of three weeks stands in a database. A week with no row is not told
-// from a week the pass never recorded: the growth answers not ready for the database until two stand.
+// WeeksStanding says whether a row of the last closed week and of the week before stands in a database, and names
+// the record's first week there — the least week of its rows where one stands, the zero time where none does. A week
+// before the first is not measured: no read of it was ever written. The growth answers not ready for the database
+// until the two weeks stand.
 type WeeksStanding struct {
-	Last    bool
-	Before  bool
-	Earlier bool
+	Last   bool
+	Before bool
+	First  time.Time
 }

@@ -33,11 +33,24 @@ ON CONFLICT (concept_id) DO UPDATE SET
 	last_shown_at = GREATEST(concept_reads.last_shown_at, EXCLUDED.last_shown_at),
 	last_opened_at = GREATEST(concept_reads.last_opened_at, EXCLUDED.last_opened_at)`
 
-// GrowReads adds each delta to the row of its concept, every row in one statement. A statement may not touch one row
-// twice, so the deltas of one concept are summed before they are sent; a delta of nothing makes no row. The send
-// options change nothing: a statement is always awaited. The rows grow no counter and write no audit row, so the
-// change feed never shows them.
-func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, _ ...store.SendOption) error {
+// growReadsWeeklySQL grows the same rows of the record of the weeks, in the week the caller names: a row that stands
+// is grown where it stands, and one that does not is made with its delta. The read writes its own week; two writers
+// of one row leave the sum of their deltas. No stamps: the week is the row's.
+const growReadsWeeklySQL = `INSERT INTO concept_reads_weekly (concept_id, week, shown_vector, shown_word, shown_w, opened)
+SELECT u.id, $6, u.v, u.w, u.d, u.o FROM unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::bigint[], $5::bigint[]) AS u(id, v, w, d, o)
+	JOIN concepts c ON c.id = u.id
+ON CONFLICT (concept_id, week) DO UPDATE SET
+	shown_vector = concept_reads_weekly.shown_vector + EXCLUDED.shown_vector,
+	shown_word = concept_reads_weekly.shown_word + EXCLUDED.shown_word,
+	shown_w = concept_reads_weekly.shown_w + EXCLUDED.shown_w,
+	opened = concept_reads_weekly.opened + EXCLUDED.opened`
+
+// GrowReads adds each delta to the row of its concept, every row in one statement — and, in the same transaction and
+// under the same guard, to the concept's row of the record of the weeks for the week the caller names: each read
+// writes its own week. A statement may not touch one row twice, so the deltas of one concept are summed before they
+// are sent; a delta of nothing makes no row, in either table. The send options change nothing: a statement is always
+// awaited. The rows grow no counter and write no audit row, so the change feed never shows them.
+func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, week time.Time, _ ...store.SendOption) error {
 	merged := make(map[int64]store.ReadDelta, len(deltas))
 	for _, d := range deltas {
 		if d.ConceptID <= 0 || d == (store.ReadDelta{ConceptID: d.ConceptID}) {
@@ -62,12 +75,16 @@ func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, _ ...st
 	}
 	// A count is a write of a base's rows, and takes the guard of one: the registry's rows of the concepts' bases
 	// are held FOR SHARE to the commit, so a move waits for a count in flight — its rows are in the copy — and a
-	// count that waits for a move answers ErrMoved and grows nothing in the home. The service counts it as lost.
+	// count that waits for a move answers ErrMoved and grows nothing in the home — neither the counters nor the
+	// record of the weeks. The service counts it as lost.
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		if err := holdConceptsBase(ctx, tx, ids); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, growReadsSQL, ids, vectors, words, weights, opened); err != nil {
+			return mapErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, growReadsWeeklySQL, ids, vectors, words, weights, opened, week); err != nil {
 			return mapErr(err)
 		}
 		return nil

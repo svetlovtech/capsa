@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,107 +11,163 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// ReadsWeekly is the suite of the record of a week, through the store: the snapshot of a closed week written once —
-// a second pass writes nothing —, the newest week, the difference of two snapshots as a week's reads under the
-// bound, the token's restriction as the statement's filter, a concept in the trash in no row, and the prune of the
-// ninth week. The counters are grown by hand; the clock is the test's — a Monday, and the Mondays after it.
+// ReadsWeekly is the suite of the record of the weeks, through the store: a read writes its own week's row — two
+// reads of one concept in a week sum, a read in another week makes another row, a delta of nothing makes no row —,
+// the growth over the rows in its order taken before the bound, a Task and a concept in the trash in no row, the
+// record's first week, and the prune of the ninth week. Every row is seeded before the first subtest, and no
+// subtest leans on another's: each stands alone under -run. The clock is the test's — a Monday, and the Mondays
+// around it.
 func ReadsWeekly(t *testing.T, newStore Factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)
 	ops := seedBundle(t, r, "ops")
 	beta := seedBundle(t, r, "beta")
-	a := seedFull(t, r, ops, &conceptSpec{path: "a", typ: typeNote, content: "the body of a"})
-	b := seedFull(t, r, ops, &conceptSpec{path: "b", typ: typeNote, content: "the body of b"})
-	c := seedFull(t, r, beta, &conceptSpec{path: "c", typ: typeNote, content: "the body of c"})
+	note := func(b *store.Bundle, path string) int64 {
+		return seedFull(t, r, b, &conceptSpec{path: path, typ: typeNote, content: "the body of " + path})
+	}
+	a, b := note(ops, "a"), note(ops, "b")
+	c := note(beta, "c")
+	d, e, f, g := note(ops, "d"), note(ops, "e"), note(ops, "f"), note(ops, "g")
+	p, q := note(ops, "p"), note(ops, "q")
+	task := seedFull(t, r, ops, &conceptSpec{path: "run/errand", typ: "Task", status: "open", content: "---\ntype: Task\n---\nthe errand\n"})
 	monday := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
-	next := monday.AddDate(0, 0, 7)
-	grow := func(deltas ...store.ReadDelta) {
+	// week(n) is the n-th Monday after the first: week(-1) the Monday before it.
+	week := func(n int) time.Time { return monday.AddDate(0, 0, 7*n) }
+	grow := func(w time.Time, deltas ...store.ReadDelta) {
 		t.Helper()
-		require.NoError(t, r.GrowReads(ctx, deltas))
+		require.NoError(t, r.GrowReads(ctx, deltas, w))
 	}
-	snapshot := func(week time.Time) int {
+	// growth asks the store as the service does: the last closed week against the week before, at most limit rows.
+	growth := func(repo store.Store, last, before time.Time, minReads, limit int, bundles []string) (map[string]store.WeekReads, store.WeeksStanding) {
 		t.Helper()
-		n, err := r.SnapshotReads(ctx, week, week.AddDate(0, 0, 7))
+		rows, stood, err := repo.ReadsGrowth(ctx, last, before, minReads, limit, bundles)
 		require.NoError(t, err)
-		return n
-	}
-	growth := func(last, before, earlier time.Time, bundles []string) ([]store.WeekReads, store.WeeksStanding) {
-		t.Helper()
-		rows, stood, err := r.ReadsGrowth(ctx, last, before, earlier, 2000, 10, bundles)
-		require.NoError(t, err)
-		return rows, stood
-	}
-	byPath := func(rows []store.WeekReads) map[string]store.WeekReads {
-		out := map[string]store.WeekReads{}
+		by := map[string]store.WeekReads{}
 		for _, w := range rows {
-			out[w.Path] = w
+			by[w.Path] = w
 		}
-		return out
+		return by, stood
+	}
+	paths := func(repo store.Store, last, before time.Time, minReads, limit int, bundles []string) []string {
+		t.Helper()
+		rows, _, err := repo.ReadsGrowth(ctx, last, before, minReads, limit, bundles)
+		require.NoError(t, err)
+		return readPathsOfWeekly(rows)
 	}
 
-	t.Run("nothing stands before the first pass", func(t *testing.T) {
-		week, stands, err := r.LatestReadsWeek(ctx)
-		require.NoError(t, err)
-		assert.False(t, stands)
-		assert.Zero(t, week)
-	})
-	// Use in thousandths — an opening 1000, a show at its weight: a 3000, b 1500, c 1000.
-	grow([]store.ReadDelta{{ConceptID: a, Opened: 2, ShownW: 1000}, {ConceptID: b, ShownVector: 3, ShownW: 1500}, {ConceptID: c, Opened: 1}}...)
-	t.Run("a snapshot of a closed week: a row a concept read, written once", func(t *testing.T) {
-		assert.Equal(t, 3, snapshot(monday))
-		assert.Equal(t, 0, snapshot(monday), "a pass that runs again writes nothing twice")
-		week, stands, err := r.LatestReadsWeek(ctx)
-		require.NoError(t, err)
-		assert.True(t, stands)
-		assert.True(t, week.Equal(monday), "the week is named by its Monday")
-	})
-	// The next week: a 2500 more, b 800, c 4000.
-	grow([]store.ReadDelta{{ConceptID: a, Opened: 2, ShownW: 500}, {ConceptID: b, ShownVector: 2, ShownW: 800}, {ConceptID: c, Opened: 4}}...)
-	snapshot(next)
+	// The record, each row written by the read that made it. Use in thousandths — an opening 1000, a show at its
+	// weight. The week before: a 3000 in two reads; b 1500; c 1000; e 1000; p and q 1000. A delta of nothing and
+	// an id that is no concept's make no row.
+	grow(week(0), store.ReadDelta{ConceptID: a, Opened: 1})
+	grow(week(0), store.ReadDelta{ConceptID: a, Opened: 1, ShownW: 1000}, store.ReadDelta{ConceptID: b, ShownVector: 3, ShownW: 1500},
+		store.ReadDelta{ConceptID: c, Opened: 1}, store.ReadDelta{ConceptID: e, Opened: 1}, store.ReadDelta{ConceptID: f},
+		store.ReadDelta{ConceptID: 1 << 40, Opened: 3})
+	// The last closed week: a 2500 against 3000, e 2200 against 1000 — a greater ratio on fewer reads than a's —,
+	// c 4000 against 1000, b 800 (under the bound), d 2100 first read here; the Task 5000, read here alone.
+	grow(week(1), store.ReadDelta{ConceptID: a, Opened: 2, ShownW: 500}, store.ReadDelta{ConceptID: b, ShownW: 800},
+		store.ReadDelta{ConceptID: c, Opened: 4}, store.ReadDelta{ConceptID: e, Opened: 2, ShownW: 200},
+		store.ReadDelta{ConceptID: d, Opened: 2, ShownW: 100}, store.ReadDelta{ConceptID: task, Opened: 5},
+		store.ReadDelta{ConceptID: f, Opened: 0})
+	// Nine weeks, the record's bound: p and q are read in each.
+	for i := range store.WeeksKept + 1 {
+		grow(week(i), store.ReadDelta{ConceptID: p, Opened: 1}, store.ReadDelta{ConceptID: q, Opened: 1})
+	}
 
-	t.Run("the difference of two snapshots is the week's reads; a document under the bound is in no row", func(t *testing.T) {
-		rows, stood := growth(next, monday, monday.AddDate(0, 0, -7), nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: true}, stood, "two weeks stand, not the one before them")
-		require.Len(t, rows, 2, "a and c: b's 800 is under two thousand")
-		assert.Equal(t, []string{"c", "a"}, readPathsOfWeekly(rows), "the most read first")
-		by := byPath(rows)
-		assert.Equal(t, int64(4000), by["c"].Last.Use-by["c"].Before.Use, "four openings in the week")
-		assert.Equal(t, int64(2500), by["a"].Last.Use-by["a"].Before.Use)
-		assert.Equal(t, store.WeekSnapshot{Use: 3000, Stands: true}, by["a"].Before)
-		assert.False(t, by["a"].Earlier.Stands, "the week before that one was never recorded")
+	t.Run("nothing stands before the first read: no week, no first week, no row", func(t *testing.T) {
+		by, stood := growth(newStore(t), week(1), week(0), 0, 10, nil)
+		assert.Equal(t, store.WeeksStanding{}, stood)
+		assert.Empty(t, by)
+	})
+	t.Run("a read writes its own week's row: two reads of one week sum, another week another row", func(t *testing.T) {
+		by, stood := growth(r, week(1), week(0), 0, 100, nil)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(0)}, stood, "two weeks stand; the record's first is the Monday they were first read on")
+		assert.Equal(t, store.WeekReads{BundleID: ops.ID, Path: "a", Last: 2500, Before: store.WeekBefore{Use: 3000, Stands: true}}, by["a"])
+		assert.Equal(t, store.WeekBefore{Use: 1000, Stands: true}, by["c"].Before)
 		assert.Equal(t, beta.ID, by["c"].BundleID)
 	})
-	t.Run("the bundles' restriction is the statement's filter", func(t *testing.T) {
-		rows, _ := growth(next, monday, monday.AddDate(0, 0, -7), []string{beta.ID})
-		assert.Equal(t, []string{"c"}, readPathsOfWeekly(rows))
-		rows, _ = growth(next, monday, monday.AddDate(0, 0, -7), []string{ops.ID})
-		assert.Equal(t, []string{"a"}, readPathsOfWeekly(rows))
+	t.Run("a delta of nothing makes no row, and an id that is no concept's", func(t *testing.T) {
+		by, _ := growth(r, week(1), week(0), 0, 100, nil)
+		assert.NotContains(t, by, "f")
+		assert.Len(t, by, 7, "a, b, c, d, e, p, q: seven documents read, and nothing else")
 	})
-	t.Run("a concept in the trash is in no row; its rows of the weeks before stand", func(t *testing.T) {
+	t.Run("the list's order over the rows: the new by their reads, then the ratios, the greatest first; among equals the reads, then the path", func(t *testing.T) {
+		// d is new: 2100 stands over c's 4000. e's 2.2 on 2200 stands over a's 0.8 on 2500. p and q are equal.
+		assert.Equal(t, []string{"d", "c", "e", "p", "q", "a", "b"}, paths(r, week(1), week(0), 0, 100, nil))
+	})
+	t.Run("a document under the bound is in no row; a Task is left out before the limit", func(t *testing.T) {
+		assert.Equal(t, []string{"d", "c", "e", "a"}, paths(r, week(1), week(0), 2000, 10, nil), "b's 800 is under two thousand")
+		// The Task's 5000 would be the first of ops were it a document: it is new, and read more than any of them.
+		assert.Equal(t, []string{"d"}, paths(r, week(1), week(0), 2000, 1, []string{ops.ID}))
+	})
+	t.Run("the bundles' restriction is the statement's filter", func(t *testing.T) {
+		assert.Equal(t, []string{"c"}, paths(r, week(1), week(0), 2000, 10, []string{beta.ID}))
+		assert.Equal(t, []string{"d", "e", "a"}, paths(r, week(1), week(0), 2000, 10, []string{ops.ID}))
+	})
+	t.Run("a week before the record's first is not measured: no row of it stands for any document", func(t *testing.T) {
+		by, stood := growth(r, week(1), week(-1), 2000, 10, nil)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: false, First: week(0)}, stood)
+		for _, path := range []string{"c", "a", "e", "d"} {
+			assert.False(t, by[path].Before.Stands, path)
+			assert.Zero(t, by[path].Before.Use, path)
+		}
+		assert.Equal(t, []string{"c", "a", "e", "d"}, paths(r, week(1), week(-1), 2000, 10, nil), "nothing measured: by their reads alone")
+	})
+	t.Run("the order is taken before the bound: a new document at five reads stands over five hundred established ones", func(t *testing.T) {
+		many := seedBundle(t, r, "many")
+		fresh := note(many, "fresh")
+		deltas := make([]store.ReadDelta, 0, 500)
+		for i := range 500 {
+			id := note(many, fmt.Sprintf("doc-%03d", i))
+			deltas = append(deltas, store.ReadDelta{ConceptID: id, Opened: 4})
+		}
+		// The week before: the five hundred were read four times each — established; the week after: ten times each,
+		// and the new one five. The most read first would cut the new one off at five hundred.
+		grow(week(2), deltas...)
+		for i := range deltas {
+			deltas[i] = store.ReadDelta{ConceptID: deltas[i].ConceptID, Opened: 10}
+		}
+		grow(week(3), deltas...)
+		grow(week(3), store.ReadDelta{ConceptID: fresh, Opened: 5})
+		got := paths(r, week(3), week(2), 5000, 500, []string{many.ID})
+		require.Len(t, got, 500)
+		assert.Equal(t, "fresh", got[0], "new at five reads: first, over five hundred at ten")
+		assert.Equal(t, "doc-000", got[1])
+	})
+	t.Run("a concept in the trash is in no row", func(t *testing.T) {
 		_, err := r.TrashConcept(ctx, beta.ID, "c", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})
 		require.NoError(t, err)
-		rows, _ := growth(next, monday, monday.AddDate(0, 0, -7), nil)
-		assert.Equal(t, []string{"a"}, readPathsOfWeekly(rows))
+		assert.Equal(t, []string{"d", "e", "a"}, paths(r, week(1), week(0), 2000, 10, nil))
 	})
-	t.Run("nine weeks: the oldest is pruned, the rest stand", func(t *testing.T) {
-		for i := 2; i < store.WeeksKept+1; i++ {
-			// a and b are read and live; c is in the trash: two rows a week.
-			assert.Equal(t, 2, snapshot(monday.AddDate(0, 0, 7*i)), "week %d", i)
-		}
-		last := monday.AddDate(0, 0, 7*store.WeeksKept)
-		week, stands, err := r.LatestReadsWeek(ctx)
+	t.Run("nine weeks: the oldest is pruned and the rest stand; a prune that runs again takes nothing", func(t *testing.T) {
+		assert.Equal(t, []string{"p", "q"}, paths(r, week(8), week(7), 0, 100, nil))
+		_, stood := growth(r, week(8), week(7), 0, 100, nil)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(0)}, stood)
+		gone, err := r.PruneReadsWeekly(ctx, week(1))
 		require.NoError(t, err)
-		assert.True(t, stands)
-		assert.True(t, week.Equal(last))
-		gone, err := r.PruneReadsWeekly(ctx, monday.AddDate(0, 0, 7))
+		assert.Equal(t, 6, gone, "the rows of the first week: a, b, c, e, p and q; c's among them — the trash takes nothing")
+		_, stood = growth(r, week(8), week(7), 0, 100, nil)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(1)}, stood, "the record's first week is the second now")
+		_, stood = growth(r, week(1), week(0), 0, 100, nil)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: false, First: week(1)}, stood, "the first week is gone")
+		gone, err = r.PruneReadsWeekly(ctx, week(1))
 		require.NoError(t, err)
-		assert.Equal(t, 3, gone, "the rows of the first week, c's among them")
-		_, stood := growth(last, last.AddDate(0, 0, -7), last.AddDate(0, 0, -14), nil)
-		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, Earlier: true}, stood)
-		rows, stood := growth(monday, monday.AddDate(0, 0, -7), monday.AddDate(0, 0, -14), nil)
-		assert.Empty(t, rows)
-		assert.Equal(t, store.WeeksStanding{}, stood, "the first week is gone")
+		assert.Zero(t, gone)
+	})
+	t.Run("a document in the trash through a week has no reads that week: its old openings are not the week's", func(t *testing.T) {
+		// A hundred openings the week before the record's first week; then the trash, a week with no read, and back.
+		grow(week(-1), store.ReadDelta{ConceptID: g, Opened: 100})
+		_, err := r.TrashConcept(ctx, ops.ID, "g", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})
+		require.NoError(t, err)
+		back, err := r.RestoreConcept(ctx, ops.ID, "g", store.AuditRow{Actor: actorAnn, Action: store.ActionConceptRestore})
+		require.NoError(t, err)
+		grow(week(1), store.ReadDelta{ConceptID: back.ID, Opened: 5})
+		by, _ := growth(r, week(1), week(0), 0, 100, nil)
+		assert.Equal(t, store.WeekReads{BundleID: ops.ID, Path: "g", Last: 5000, Before: store.WeekBefore{}}, by["g"], "five in the week it came back, none the week before: new")
+		by, _ = growth(r, week(0), week(-1), 0, 100, nil)
+		assert.NotContains(t, by, "g", "in the trash through that week: in no row of it")
+		by, _ = growth(r, week(-1), week(-2), 0, 100, nil)
+		assert.Equal(t, int64(100000), by["g"].Last, "the hundred stand in their own week")
 	})
 }
 
