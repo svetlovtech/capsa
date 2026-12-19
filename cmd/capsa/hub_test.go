@@ -149,7 +149,7 @@ func TestHubCmdCheck(t *testing.T) {
 	assert.NotContains(t, out.stdout, plain)
 
 	// A second server nothing answers: its row says so and the command exits 1, naming it.
-	require.NoError(t, os.Setenv(tokenVar("home"), "mem_not_a_token"))
+	t.Setenv(tokenVar("home"), "mem_not_a_token")
 	path = hubFile(t, hubServer("work", address), hubServer("home", "http://"+closedPort(t)))
 	t.Setenv(serversFileEnv, path)
 	code, out = runArgs(t, cmdHub, "--check")
@@ -187,7 +187,7 @@ func TestHubCmdCarriesACall(t *testing.T) {
 // throughHubStreams runs `capsa args...` the way main does with the text as the whole of stdin; the
 // writer's end is closed once the first line of stdout came — a client reads its answer before it
 // goes — and it answers the exit code and what reached stdout.
-func throughHubStreams(t *testing.T, in string, args ...string) (int, string) {
+func throughHubStreams(t *testing.T, in string, args ...string) (code int, stdout string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	inR, inW, err := os.Pipe()
@@ -222,14 +222,14 @@ func throughHubStreams(t *testing.T, in string, args ...string) (int, string) {
 	}
 	_ = inW.Close() // the end of stdin ends the hub
 	select {
-	case code := <-done:
+	case code = <-done:
 		rest, _ := io.ReadAll(lines)
 		_ = inR.Close()
 		_ = outR.Close()
 		return code, first + string(rest)
 	case <-time.After(30 * time.Second):
 		t.Fatal("the hub did not end at the end of stdin")
-		return 0, ""
+		return 0, "" //nolint:namedreturn // a failed test: nothing to answer
 	}
 }
 
