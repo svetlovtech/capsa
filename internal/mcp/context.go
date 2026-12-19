@@ -9,6 +9,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"unicode/utf8"
 
@@ -58,7 +59,7 @@ type packOptions struct{ limit, passageBytes, hops int }
 
 // options reads the call's three: a limit of 0 is the default (the schema refuses the others), and a
 // passage of 0 bytes and 0 hops are asked, not defaulted.
-func (in contextInput) options() packOptions {
+func (in *contextInput) options() packOptions {
 	o := packOptions{limit: in.Limit, passageBytes: defaultPassageBytes, hops: defaultContextHops}
 	if o.limit <= 0 {
 		o.limit = defaultContextLimit
@@ -140,7 +141,7 @@ func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextI
 		return res, out, nil
 	}
 	o := in.options()
-	q, res := searchQuery(contextTool.Name, in.searchInput, o.limit)
+	q, res := searchQuery(contextTool.Name, &in.searchInput, o.limit)
 	if res != nil {
 		return res, out, nil
 	}
@@ -166,10 +167,11 @@ func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextI
 func (s *Server) contextPack(ctx context.Context, tok *store.Token, r *service.Result, o packOptions) (contextOutput, error) {
 	out := contextOutput{Mode: r.Mode, Documents: make([]documentView, 0, len(r.Hits)), LowConfidence: r.LowConfidence,
 		Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
-	for _, h := range hitViews(r.Hits, projection(listingKeys)) {
-		d := documentOf(h)
+	hits := hitViews(r.Hits, projection(listingKeys))
+	for i := range hits {
+		d := documentOf(&hits[i])
 		if o.passageBytes > 0 {
-			d.Passage = packPassage(h.Text, o.passageBytes)
+			d.Passage = packPassage(hits[i].Text, o.passageBytes)
 		}
 		if o.hops > 0 {
 			neighbors, err := s.packNeighbors(ctx, tok, d.Bundle, d.Path, o.hops)
@@ -185,7 +187,7 @@ func (s *Server) contextPack(ctx context.Context, tok *store.Token, r *service.R
 
 // documentOf is a hit as a pack's entry stands before its passage and its neighbours: the listing's
 // keys, in the listing's order, as the search's answer encodes them.
-func documentOf(h hitView) documentView {
+func documentOf(h *hitView) documentView {
 	return documentView{Bundle: h.Bundle, Path: h.Path, Type: h.Type, Title: h.Title, Description: h.Description, Status: h.Status,
 		TrustTier: h.TrustTier, Stale: h.Stale, Heading: h.Heading, Score: h.Score, Version: h.Version, Snippet: h.Snippet,
 		Links: h.Links, Tags: h.Tags, Updated: h.Updated}
@@ -256,7 +258,7 @@ func (s *Server) packLinks(ctx context.Context, tok *store.Token, bundle, path s
 		return nil, nil // in the trash, or gone between the search and this read: nothing to list
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the links of %s: %w", path, err)
 	}
 	out := make([]neighborView, 0, len(page.Links))
 	for _, n := range page.Links {

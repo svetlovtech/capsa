@@ -753,7 +753,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
-	q, res := searchQuery("memory_search", in, searchLimit(in.Limit))
+	q, res := searchQuery("memory_search", &in, searchLimit(in.Limit))
 	if res != nil {
 		return res, out, nil
 	}
@@ -771,7 +771,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 // searchQuery is the search's choosing arguments as the service reads them — every bound asked again,
 // as the schema describes the shapes and enforces none — the one reading of them: memory_search's and
 // memory_context's, each with its own limit. A refusal names the tool given.
-func searchQuery(tool string, in searchInput, limit int) (*service.Query, *gomcp.CallToolResult) {
+func searchQuery(tool string, in *searchInput, limit int) (*service.Query, *gomcp.CallToolResult) {
 	after, before, updAfter, updBefore, res := createdRange(tool, in.CreatedAfter, in.CreatedBefore, in.UpdatedAfter, in.UpdatedBefore)
 	if res != nil {
 		return nil, res

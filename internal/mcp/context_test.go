@@ -53,8 +53,9 @@ func packNamed(objects []map[string]any) []string {
 // packRows is a document's neighbours as "path out|in hops" — "via …" after a second-hop one.
 func packRows(t *testing.T, doc map[string]any) []string {
 	t.Helper()
-	out := make([]string, 0)
-	for _, n := range packObjects(t, doc, "neighbors") {
+	rows := packObjects(t, doc, "neighbors")
+	out := make([]string, 0, len(rows))
+	for _, n := range rows {
 		way := "in"
 		if on, _ := n["out"].(bool); on {
 			way = "out"
@@ -365,8 +366,8 @@ func TestContextFitsTheByteBudget(t *testing.T) {
 // packViews is the paths of a pack's entries, in their order.
 func packViews(docs []documentView) []string {
 	out := make([]string, 0, len(docs))
-	for _, d := range docs {
-		out = append(out, d.Path)
+	for i := range docs {
+		out = append(out, docs[i].Path)
 	}
 	return out
 }

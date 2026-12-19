@@ -1,6 +1,9 @@
 package mcp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"maps"
+)
 
 // The input schemas of the tools, JSON Schema 2020-12 as the clients see them. Each tool's arguments are
 // validated against its schema before the handler runs, then unmarshaled into the tool's input type
@@ -86,9 +89,7 @@ func contextSchema() json.RawMessage {
 	}
 	delete(search.Properties, "limit")
 	delete(search.Properties, "fields")
-	for name, property := range packProperties {
-		search.Properties[name] = property
-	}
+	maps.Copy(search.Properties, packProperties)
 	raw, err := json.Marshal(struct {
 		Type                 string                     `json:"type"`
 		Properties           map[string]json.RawMessage `json:"properties"`
