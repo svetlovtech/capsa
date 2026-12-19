@@ -161,6 +161,33 @@ Home count nothing:** every request of the page carries `inspect` as the
 console's switch stands, and a session's GET with `inspect=true` leaves no
 row in the journal.
 
+**The trend's line under a number** (`Trend` of `home-widgets.jsx`; its words
+are in `home-trends.js`, pure). Each number of Home that `GET
+/api/admin/trends?days=7` answers with a pair stands beside last week's: the
+bundles and the concepts of the summary, the count of the new documents and
+the card of the misses. One small line under the number: an arrow — up, down
+or flat — and the difference, `+12`, `−3`, `±0`, in the muted ink of the
+surface it stands on; **the arrow says the direction and nothing more, and no
+colour says good or bad** — what a number means is the reader's. The line is
+read as «12 this week, 9 last week, up by 3» by a text out of sight
+(`.sr-only`), the glyph hidden from a reader, never by the arrow alone; at
+390 px it wraps under its number and widens nothing. A number whose last week
+the store cannot answer — the edges, the indexed chunks, the tasks in
+progress and open, the stale concepts, the leases that ran out — is absent
+from the route with a why and shows the number alone, with no line and no
+word of why; before the route answers, and for a session without the admin
+scope, which is never asked, every number stands as it did. The line of
+Concepts compares the figure above it: the pair counts every live concept of
+the installation, a Task among them, as the summary's figure does — while the
+count of the new documents leaves a Task out, for a Task is not a document.
+The card of the misses has no place under its counts, so its line stands at
+the head of the card's body and names what it counts — «Searches that found
+nothing», the searches of the window that answered nothing, not the weak
+ones; under the counts the line moves when the card has a slot there. **A
+document's path** in the new documents breaks between its segments and never
+inside one — a segment a box of its own, as the Journal draws one — and its
+day is a stamp through `When`, as on every screen where a stamp does.
+
 **The login.** A labelled login and password form with a password visibility
 control and help for the first administrator. The wide layout places the brand
 illustration next to the form. Keep the form in view on a phone.

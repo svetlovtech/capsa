@@ -12,7 +12,7 @@ import (
 
 // Trends is the suite of the trends, through the store: two windows back to back — the events counted in each
 // (the documents first written, the change feed's rows, the searches that found nothing) and the states read at
-// each window's end (the live documents and the live bundles) —, the bundles' restriction as the statement's
+// each window's end (the live concepts and the live bundles) —, the bundles' restriction as the statement's
 // filter, and that a Task is not a document but is a concept live on Home's figure, and a concept in the trash is
 // counted nowhere. The rows are written now;
 // the windows are moved around them.
