@@ -3,8 +3,9 @@ package mcp
 // memory_context: a context pack for a query. One call answers what an agent otherwise assembles from
 // a search and a read of each hit — the hits in the search's order, each with the passage the search
 // matched and its neighbours along the links — within the byte budget asked for, bounded by the
-// server's. No model reads a pack and nothing in it is ranked again: a neighbour is listed, never
-// searched.
+// server's. The pack adds no model and no re-ranking of its own — a configured reranker orders the
+// search's hits as it does for memory_search — and nothing in it is ranked again: a neighbour is
+// listed, never searched.
 
 import (
 	"context"
@@ -33,8 +34,8 @@ const (
 
 var contextTool = &gomcp.Tool{
 	Name: "memory_context",
-	Description: "When a search's hits must be read at once, answer a context pack: the hits in the search's order, each with its passage and its " +
-		"neighbours along the links, to the hops asked. No model, no re-ranking: a neighbour is listed, never searched.",
+	Description: "When a search's hits must be read at once, answer a context pack: " +
+		"each with its passage and neighbours, in the search's order. The pack adds no model and no re-ranking of its own: a configured reranker orders the hits as for memory_search; a neighbour is listed, never searched.",
 	Annotations: &readOnly,
 	InputSchema: contextSchema(),
 }
