@@ -459,7 +459,7 @@ func (h *hub) catalogOf(ctx context.Context, s HubServer) ([]json.RawMessage, er
 	var tools []json.RawMessage
 	var cursor json.RawMessage
 	for page := 1; ; page++ {
-		params := map[string]json.RawMessage{}
+		params := map[string]any{"_meta": h.clientMeta()}
 		if len(cursor) > 0 {
 			params["cursor"] = cursor
 		}
@@ -484,6 +484,25 @@ func (h *hub) catalogOf(ctx context.Context, s HubServer) ([]json.RawMessage, er
 		if len(cursor) == 0 || string(cursor) == "null" || page >= maxHubPages {
 			return tools, nil
 		}
+	}
+}
+
+// clientMeta is what a request of the hub's own carries, as a client of the revision sends it: the
+// protocol version — the client's as it named it, else the SDK's latest — the hub as the client, and
+// no capabilities. A server of capsa refuses a request without it (-32602), as the specification
+// asks of a stateless door.
+func (h *hub) clientMeta() map[string]any {
+	version := h.b.versionOf()
+	if version == "" {
+		version = gomcp.SupportedProtocolVersions()[0]
+	}
+	if h.version == "" {
+		h.version = "dev"
+	}
+	return map[string]any{
+		gomcp.MetaKeyProtocolVersion:    version,
+		gomcp.MetaKeyClientInfo:         map[string]string{"name": hubServerName, "version": h.version},
+		gomcp.MetaKeyClientCapabilities: map[string]any{},
 	}
 }
 

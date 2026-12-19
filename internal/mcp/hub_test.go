@@ -245,7 +245,17 @@ func TestHubWithOneServer(t *testing.T) {
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":4,"result":{"tools":`+workCatalog+`}}`, byID["4"], "one page, the server's catalog as it came")
 	require.NoError(t, s.end())
 	calls := only.awaitCalls(t, "tools/call", 2)
-	assert.JSONEq(t, `{"name":"memory_search","arguments":{}}`, string(calls[1].params), "server naming the one server is taken out too")
+	// The two are carried as they come, not one behind another: which of them the server had first
+	// is not the test's to say.
+	var bare []string
+	for _, c := range calls {
+		assert.NotContains(t, string(c.params), `"server"`, "server naming the one server is taken out too")
+		if !strings.Contains(string(c.params), "query") {
+			bare = append(bare, string(c.params))
+		}
+	}
+	require.Len(t, bare, 1)
+	assert.JSONEq(t, `{"name":"memory_search","arguments":{}}`, bare[0])
 }
 
 // catalogued is a tool of the catalog as a test reads it.
@@ -268,7 +278,7 @@ func catalogOf(t *testing.T, line string) []catalogued {
 	t.Helper()
 	var resp struct {
 		Result struct {
-			Tools      []catalogued        `json:"tools"`
+			Tools      []catalogued    `json:"tools"`
 			NextCursor json.RawMessage `json:"nextCursor"`
 		} `json:"result"`
 	}
