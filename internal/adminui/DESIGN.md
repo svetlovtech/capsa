@@ -35,7 +35,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 
 | section | routes, and the heading a screen keeps | the task | what it reads |
 |---|---|---|---|
-| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses` |
+| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses`, `/recent`, every bundle's hygiene |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
 | Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
@@ -129,6 +129,35 @@ page's memory, never in the address. «Every one» goes to the whole list, whose
 one home is Search. On Today the card stands third in the first row, beside
 the changes, in sight at 1440×900 without a scroll; a session is answered
 the bases it is given, and a failure of the read is the card's own line.
+
+**The cards under the open work** (`ui/src/home-widgets.jsx`; what each keeps
+of an answer and the addresses of the reads are in `home-widgets.js`, pure)
+are the week in four looks. **The week's misses** is the card above as it
+stands — the counts and the newest rows of `GET /api/admin/queries/misses`
+over seven days; it is not drawn twice. **New documents** stand first in a
+row of three under the open work: the concepts first written in the last
+seven days, from `GET /api/admin/recent?days=7` — the count, the count by
+bundle and the newest five, a row the title (the path when the file has none),
+the bundle, the path and the day, each a way to the concept; «Catalogue» is
+the way out. The route is the whole installation's, an administrator's alone:
+a session without the admin scope is never asked, and the card says whose
+read it is. **Leases that ran out** stand second: every bundle's board is
+read, and a card is kept whose lease the board names `ran_out` — a task in
+progress that holds no lease is not one —, the count over the cards the
+boards answered and the newest three, the latest to run out first: the title,
+the bundle, held by whom since when and when the lease ran out, each a way to
+its bundle's board. A lane of Needs a look — where such a task stands — that
+holds more cards than the card reads is named in a line under the rows, for
+the count may be short of the lane's. **Stale concepts** stand third: every
+bundle's hygiene is read, the bundles with a stale concept are named, the
+worst first, with the count over them, each a way to its hygiene, and
+«Review» goes to the review. Each card loads on its own; a mount reads and
+nothing is polled — the page's Refresh reads again; a failure is the card's
+own line with «Try again» and the others stand, and a bundle whose board or
+hygiene was not read is named in one line inside its card. **The reads of
+Home count nothing:** every request of the page carries `inspect` as the
+console's switch stands, and a session's GET with `inspect=true` leaves no
+row in the journal.
 
 **The login.** A labelled login and password form with a password visibility
 control and help for the first administrator. The wide layout places the brand
@@ -714,7 +743,7 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one» |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them»; under the open work: «Nothing was first written in the last 7 days.», «No lease has run out.», «No concept is stale in the bases you reach.» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one»; the cards under the open work: five documents, three leases, every bundle with a stale concept |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
 | Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; the table, a lane chip or a find without a match: «No row matches», with «Clear» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
@@ -817,7 +846,8 @@ admin API), `router.jsx` (the History API; a route is the path under `/admin`),
 `icons.jsx`, `ui.jsx` (the shared pieces: the view, the dialog, the alert, the
 loading and the failure states, the two panes), `switcher.jsx` (a section's screens
 and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and the
-shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
+shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today) with
+`home-widgets.jsx` and `home-widgets.js` (the cards under the open work),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
 editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
 versions), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
