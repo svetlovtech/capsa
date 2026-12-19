@@ -22,9 +22,9 @@ func TestSuiteTrends(t *testing.T) {
 
 // The trends over rows the store wrote days ago. The suite moves the windows around rows written now; here the
 // rows are moved by the database's own clock — a document first written eight days ago and one sixteen days
-// ago, a search that found nothing in each of the two weeks, and the writes' own rows in the feed — and the
-// windows are the route's: the week ending now and the week before it. A state is read at each window's end: a
-// document deleted since stood a week ago, and is counted there and not to-day.
+// ago, and a search that found nothing in each of the two weeks — and the windows are the route's: the week
+// ending now and the week before it. A state is read at each window's end: a document deleted since stood a week
+// ago, and is counted there and not to-day.
 func TestTrendsOverRowsOfEachWeek(t *testing.T) {
 	ctx := t.Context()
 	db := testdb.NewPG(t).DB(t)
@@ -61,8 +61,6 @@ func TestTrendsOverRowsOfEachWeek(t *testing.T) {
 	}{{8, []string{"notes/last-week"}}, {16, []string{"notes/before"}}} {
 		_, err := db.ExecContext(ctx, `UPDATE concepts SET created_at = created_at - make_interval(days => $1) WHERE path = ANY($2)`, step.days, step.paths)
 		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, `UPDATE audit_log SET at = at - make_interval(days => $1) WHERE path = ANY($2)`, step.days, step.paths)
-		require.NoError(t, err)
 	}
 	_, err = db.ExecContext(ctx, `UPDATE query_log SET at = at - make_interval(days => 8) WHERE data->>'query' = 'asked last week, not found'`)
 	require.NoError(t, err)
@@ -77,7 +75,6 @@ func TestTrendsOverRowsOfEachWeek(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, [2]int{1, 1}, got.Documents, "one first written in each week; the one of sixteen days ago in neither")
 	assert.Equal(t, [2]int{1, 1}, got.Misses, "a search that found nothing in each week; one with hits is no miss")
-	assert.Equal(t, [2]int{1, 1}, got.Changes, "each write is a row of the feed, in the week it was written; the third in neither")
 	assert.Equal(t, [2]int{1, 1}, got.Bundles)
 	assert.Equal(t, [2]int{2, 3}, got.Concepts, "two stood a week ago, three to-day")
 

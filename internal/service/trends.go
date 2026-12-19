@@ -33,6 +33,13 @@ type Unanswered struct {
 	Why string `json:"why"`
 }
 
+// Answered is one number of Home whose pair the store can answer as the log stands: the pair where it holds the whole
+// of both windows, or — alone — the why naming what it lacks. The two never stand together.
+type Answered struct {
+	*Trend
+	Why string `json:"why,omitempty"`
+}
+
 // TrendWindows are the two windows the route compared, so that a reader knows what stood beside what: the last
 // one [LastFrom, LastUntil) and this one [ThisFrom, ThisUntil), back to back, of the same length.
 type TrendWindows struct {
@@ -47,8 +54,7 @@ type TrendsNumbers struct {
 	Bundles         *Trend      `json:"bundles"`
 	Concepts        *Trend      `json:"concepts"`
 	NewDocuments    *Trend      `json:"new_documents"`
-	Changes         *Trend      `json:"changes"`
-	Misses          *Trend      `json:"misses"`
+	Misses          *Answered   `json:"misses"`
 	Edges           *Unanswered `json:"edges"`
 	ChunksIndexed   *Unanswered `json:"chunks_indexed"`
 	TasksOpen       *Unanswered `json:"tasks_open"`
@@ -73,12 +79,26 @@ var (
 	whyLeases = "a lease that ran out and was released leaves its times on no row: the leases that had run out a week ago are not recorded"
 )
 
-// Trends is each number of Home beside last week's (0 days: the default; 1 to 31, as the misses bound theirs).
-// One instant bounds the two windows: this one ends now, the last one ends where this one begins. With the
-// setting of a database a base off, the home's store alone answers; with it on, every base's database is asked in
-// turn — a batch of stores held at a time —, and the counts sum; the logs are the home's beside them (addHomeLogs).
-// The token's restriction is each statement's filter. A read that fails ends the answer with its error, as one
-// database's does.
+// whyMissesCut is the misses' why when the query log's retention is shorter than the two windows: a pruned log
+// would count a part of a window as the whole.
+func whyMissesCut(retention int) string {
+	return fmt.Sprintf("the query log keeps %d days: a window beginning before them is not counted whole", retention)
+}
+
+// Trends is each number of Home beside last week's (0 days: the default; 1 to 31, as the misses bound theirs). One
+// instant bounds the two windows: this one ends now, the last one ends where this one begins.
+//
+// The home's store is asked first and is the one source of two things: the registry's bundles and the logs — a
+// search is logged in the home whatever base it asked —, each taken once. With the setting of a database a base
+// off, or no base of the caller's in the registry, the home's store answers whole. With the setting on, every other
+// database adds its concepts and its documents alone — a batch of stores held at a time —, and the counts sum; the
+// home's concepts and documents join them when a base of the caller's lives there, and no other database's bundles
+// row is added: the registry's copy is the count. A database that cannot be opened ends the answer with its error,
+// for a trend's sum without a base is a number nobody can tell; so does a read that fails, as one database's does.
+// The token's restriction is each statement's filter.
+//
+// The misses' pair is answered only when the query log keeps both windows whole — cfg.QueryLogRetentionDays days
+// (0: every row) —, and is a why else.
 func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*TrendsView, error) {
 	days, err := missesDays(days)
 	if err != nil {
@@ -87,70 +107,80 @@ func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*Tren
 	until := time.Now()
 	length := time.Duration(days) * 24 * time.Hour
 	w := store.TrendWindow{LastFrom: until.Add(-2 * length), ThisFrom: until.Add(-length), ThisUntil: until}
-	total := &store.TrendsCounts{}
-	ask := func(repo store.Store) error {
-		part, err := repo.Trends(ctx, w, tok.BundleIDs)
-		if err != nil {
-			return fmt.Errorf("the trends: %w", err)
-		}
-		total.Add(part)
-		return nil
+	home, err := s.repo.Trends(ctx, w, tok.BundleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("the trends: %w", err)
 	}
 	if s.baseStores == nil {
-		if err := ask(s.repo); err != nil {
-			return nil, err
-		}
-		return viewOf(days, w, total), nil
+		return viewOf(days, w, home, s.cfg.QueryLogRetentionDays), nil
 	}
 	dbs, err := s.storesOfEveryBase(ctx, tok)
 	if err != nil {
 		return nil, err
 	}
 	if len(dbs.rows) == 0 {
-		if err := ask(s.repo); err != nil {
-			return nil, err
+		// No base of the caller's is in the registry: the home's store alone answers, as it always did.
+		return viewOf(days, w, home, s.cfg.QueryLogRetentionDays), nil
+	}
+	total := &store.TrendsCounts{Bundles: home.Bundles, Misses: home.Misses}
+	others := make([]store.BundleDatabase, 0, len(dbs.rows))
+	for _, row := range dbs.rows {
+		if row.Database == "" {
+			// A base of the caller's lives in the home: its concepts and its documents are the home's, counted once.
+			total.Concepts, total.Documents = home.Concepts, home.Documents
+			continue
 		}
-		return viewOf(days, w, total), nil
+		others = append(others, row)
 	}
-	if err := s.addHomeLogs(ctx, tok, w, total); err != nil {
-		return nil, err
-	}
-	for start := 0; start < len(dbs.rows); start += maxHeldStores {
-		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "trends")
+	for start := 0; start < len(others); start += maxHeldStores {
+		batch, err := s.holdTrends(ctx, others[start:min(start+maxHeldStores, len(others))])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the trends: %w", err)
 		}
 		for _, repo := range batch.repos {
-			if err := ask(repo); err != nil {
+			part, err := repo.Trends(ctx, w, tok.BundleIDs)
+			if err != nil {
 				batch.release()
-				return nil, err
+				return nil, fmt.Errorf("the trends: %w", err)
+			}
+			for i := range part.Concepts {
+				total.Concepts[i] += part.Concepts[i]
+				total.Documents[i] += part.Documents[i]
 			}
 		}
 		batch.release()
 	}
-	return viewOf(days, w, total), nil
+	return viewOf(days, w, total, s.cfg.QueryLogRetentionDays), nil
 }
 
-// addHomeLogs adds the home's counts of the logs to the bases': the query log is the home's alone — a search is
-// logged there whatever base it asked — and the audit rows of the installation are the home's. Its concepts, its
-// documents and its bundles are not added: a base's database holds its content, and the home's table of bundles is
-// the registry, where every bundle would stand twice.
-func (s *Service) addHomeLogs(ctx context.Context, tok *store.Token, w store.TrendWindow, total *store.TrendsCounts) error {
-	home, err := s.repo.Trends(ctx, w, tok.BundleIDs)
-	if err != nil {
-		return fmt.Errorf("the trends: %w", err)
+// holdTrends holds the stores of one batch of the registry's rows for the trends, as holdRows does for a search, but
+// strict: a database that cannot be opened ends the read here with its error, the holds taken let go first. The
+// search's rule — an answer with fewer hits is better than none — is its own, and no path of the search reads this.
+func (s *Service) holdTrends(ctx context.Context, rows []store.BundleDatabase) (everyBase, error) {
+	batch := everyBase{}
+	for i := range rows {
+		repo, done, err := s.holdStore(ctx, &rows[i].Bundle)
+		if err != nil {
+			batch.release()
+			return everyBase{}, err
+		}
+		batch.repos = append(batch.repos, repo)
+		batch.rows = append(batch.rows, rows[i])
+		batch.holds = append(batch.holds, done)
 	}
-	total.Misses[0] += home.Misses[0]
-	total.Misses[1] += home.Misses[1]
-	total.Changes[0] += home.Changes[0]
-	total.Changes[1] += home.Changes[1]
-	return nil
+	return batch, nil
 }
 
-// viewOf is the counts as the route answers them: a pair where the store recorded last week, why where not.
-func viewOf(days int, w store.TrendWindow, c *store.TrendsCounts) *TrendsView {
+// viewOf is the counts as the route answers them: a pair where the store recorded last week, why where not. The
+// misses' pair needs the query log to keep both windows whole: a retention (0: every row) shorter than the two
+// windows leaves it a why.
+func viewOf(days int, w store.TrendWindow, c *store.TrendsCounts, retention int) *TrendsView {
 	pair := func(kind string, n [2]int) *Trend { return &Trend{Kind: kind, LastWeek: n[0], ThisWeek: n[1]} }
 	why := func(s string) *Unanswered { return &Unanswered{Why: s} }
+	misses := &Answered{Trend: pair(TrendEvents, c.Misses)}
+	if retention > 0 && 2*days > retention {
+		misses = &Answered{Why: whyMissesCut(retention)}
+	}
 	return &TrendsView{
 		Days:    days,
 		Windows: TrendWindows{LastFrom: w.LastFrom, LastUntil: w.ThisFrom, ThisFrom: w.ThisFrom, ThisUntil: w.ThisUntil},
@@ -158,8 +188,7 @@ func viewOf(days int, w store.TrendWindow, c *store.TrendsCounts) *TrendsView {
 			Bundles:         pair(TrendState, c.Bundles),
 			Concepts:        pair(TrendState, c.Concepts),
 			NewDocuments:    pair(TrendEvents, c.Documents),
-			Changes:         pair(TrendEvents, c.Changes),
-			Misses:          pair(TrendEvents, c.Misses),
+			Misses:          misses,
 			Edges:           why(whyEdges),
 			ChunksIndexed:   why(whyChunks),
 			TasksOpen:       why(whyTasks),

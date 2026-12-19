@@ -15,23 +15,12 @@ type TrendWindow struct {
 }
 
 // TrendsCounts is one database's counts over a window: the events of each window — the documents first written,
-// the change feed's rows, the searches that found nothing — and the states at each window's end — the live
-// concepts and the live bundles. An index is 0 for the last window and 1 for this one.
+// the searches that found nothing — and the states at each window's end — the live concepts and the live bundles. An
+// index is 0 for the last window and 1 for this one. The counts are the service's to sum: the home's bundles and
+// logs are taken once, and another database adds its concepts and its documents alone.
 type TrendsCounts struct {
 	Documents [2]int
-	Changes   [2]int
 	Misses    [2]int
 	Concepts  [2]int
 	Bundles   [2]int
-}
-
-// Add folds another database's counts into these.
-func (c *TrendsCounts) Add(other *TrendsCounts) {
-	for i := range c.Documents {
-		c.Documents[i] += other.Documents[i]
-		c.Changes[i] += other.Changes[i]
-		c.Misses[i] += other.Misses[i]
-		c.Concepts[i] += other.Concepts[i]
-		c.Bundles[i] += other.Bundles[i]
-	}
 }

@@ -14,12 +14,12 @@ import (
 )
 
 // everyNumberOfHome is each number the console's Home shows, by the name the route answers it under.
-var everyNumberOfHome = []string{"bundles", "concepts", "edges", "chunks_indexed", "new_documents", "changes", "misses",
+var everyNumberOfHome = []string{"bundles", "concepts", "edges", "chunks_indexed", "new_documents", "misses",
 	"tasks_open", "tasks_in_progress", "stale", "expired_leases"}
 
 // The trends answer every number of Home — each a pair with its kind, or a why —, the window and the two windows'
 // bounds. The pairs are the store's own counts: the documents first written and the live concepts of this week,
-// the change feed's rows, and the searches that found nothing.
+// and the searches that found nothing. The change feed is not among them: no number of Home counts its rows.
 func TestAdminTrends(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
@@ -62,9 +62,8 @@ func TestAdminTrends(t *testing.T) {
 	assert.Equal(t, service.Trend{Kind: service.TrendEvents, ThisWeek: 3, LastWeek: 0}, *got.Numbers.NewDocuments, "the notes alone: a task is not a document")
 	assert.Equal(t, service.Trend{Kind: service.TrendState, ThisWeek: 3, LastWeek: 0}, *got.Numbers.Concepts, "nothing stood a week ago")
 	assert.Equal(t, service.Trend{Kind: service.TrendState, ThisWeek: 2, LastWeek: 0}, *got.Numbers.Bundles)
-	assert.Equal(t, service.Trend{Kind: service.TrendEvents, ThisWeek: 1, LastWeek: 0}, *got.Numbers.Misses)
-	assert.Equal(t, 0, got.Numbers.Changes.LastWeek, "no write a week ago")
-	assert.GreaterOrEqual(t, got.Numbers.Changes.ThisWeek, 3, "the writes of the fixture are in the feed")
+	assert.Equal(t, service.Trend{Kind: service.TrendEvents, ThisWeek: 1, LastWeek: 0}, *got.Numbers.Misses.Trend)
+	assert.NotContains(t, r.raw, `"changes"`, "no number of Home counts the change feed's rows: the route answers no pair of them")
 	assert.NotNil(t, got.Numbers.Edges.Why, "a link carries no time: absent, with why")
 	assert.NotNil(t, got.Numbers.Stale.Why)
 	assert.NotContains(t, r.raw, "The body of the note", "no body in the answer")
