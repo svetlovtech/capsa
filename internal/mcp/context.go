@@ -133,12 +133,16 @@ type contextOutput struct {
 
 // pack is memory_context's handler: the search as memory_search makes it — the same arguments, the
 // same order, its hits counted as its — and each hit read beside it, the passage from the hit and the
-// neighbours from the links. An inspected call is a look: no show, no row anywhere.
+// neighbours from the links. An inspected call is a look: no show, no row anywhere — not even when its
+// arguments are refused, a scope's refusal aside.
 func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextInput) (*gomcp.CallToolResult, contextOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out contextOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
+	}
+	if in.Inspect {
+		markUnjournaled(ctx) // after the scope's gate: its refusal is a row, an inspected call leaves none
 	}
 	o := in.options()
 	q, res := searchQuery(contextTool.Name, &in.searchInput, o.limit)
@@ -147,7 +151,6 @@ func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextI
 	}
 	if in.Inspect {
 		q.Unlogged = true
-		markUnjournaled(ctx)
 	}
 	r, err := s.svc.Search(ctx, tok, q)
 	if err != nil {

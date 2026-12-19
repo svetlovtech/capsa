@@ -201,6 +201,10 @@ func TestContextRefusals(t *testing.T) {
 	e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops","inspect":true}`)
 	assert.Equal(t, before, reads(), "an inspected pack counts nothing")
 	assert.Equal(t, journaled, rows(), "an inspected call leaves no journal row")
+	// Refused for its arguments, it leaves no row either: the look is marked before its arguments are
+	// read. A scope's refusal stays a row, as on every tool.
+	assert.Contains(t, e.fails(toolMemoryContext, `{"query":"rollback","created_after":"yesterday","inspect":true}`), "created_after")
+	assert.Equal(t, journaled, rows(), "an inspected call refused for its arguments leaves no journal row")
 	e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops"}`)
 	mid := reads()
 	e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops"}`)
