@@ -310,11 +310,11 @@ A **plugin** is a feature the process can run without — compiled in, and on or
 
 ## MCP tools
 
-Eighteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget. `memory_search` asks its search by `mode`: `hybrid`, the default, runs the vector and the word search at once and fuses them by reciprocal rank (k = 60); `vector` and `word` ask one leg.
+Nineteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami` — over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/). A client that opens with the legacy `initialize` handshake is answered 2025-11-25: the SDK keeps it compatible, on the same URL ([docs/mcp.md](docs/mcp.md) §1). [docs/mcp.md](docs/mcp.md) is the contract: every input schema, every answer's shape and the byte budget. `memory_search` asks its search by `mode`: `hybrid`, the default, runs the vector and the word search at once and fuses them by reciprocal rank (k = 60); `vector` and `word` ask one leg. `memory_context` answers a context pack — the search's hits in its order, each with the passage it matched and its neighbours along the links, within the byte budget; the pack adds no model and no re-ranking of its own — a configured reranker orders the search's hits as it does for `memory_search`.
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |
-| `memory` — always on | `memory_search`, `memory_get`, `memory_links`, `memory_list`, `memory_changes` | `read` |
+| `memory` — always on | `memory_search`, `memory_context`, `memory_get`, `memory_links`, `memory_list`, `memory_changes` | `read` |
 | | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_restore`, `memory_attach` | `write` |
 | `tasks` | `task_list`, `task_create`, `task_claim`, `task_update`, `task_note` | `read`, `write` |
 | `lint` | `okf_lint` (`write` for `fix: "apply"`), `memory_health` — a bundle's hygiene in counts, and with `review` the concepts to look at first, ranked by reason | `read` |
@@ -322,7 +322,7 @@ Eighteen tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoami
 | `core` — the short list for one agent (`CAPSA_TOOLS=core`, or a token's own: `token create --tools core`) | `memory_search`, `memory_get`, `memory_links`, `memory_store`, `memory_edit` | `read`, `write` |
 | in no group | `memory_whoami` | any valid token |
 
-What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With eighteen tools on by default and a nineteenth, `memory_grep`, opt-in, a `read` token sees 9 tools, `read` + `write` 18, every scope 18. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
+What a token sees in `tools/list` is the groups the configuration enables met with its scopes. With nineteen tools on by default and a twentieth, `memory_grep`, opt-in, a `read` token sees 10 tools, `read` + `write` 19, every scope 19. A tool of a disabled group is unknown; a tool the scopes leave out answers with the scope it needs. No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default). A file comes back as a window with `truncated`; a page is cut with a cursor.
 
 `memory_attach` brings a file in by its URL or by its path under `CAPSA_FILE_ROOTS`: the bytes are stored as written under their SHA-256, and a reader — never a model — makes their text a `type: Document` concept. The call carries no bytes. The fetcher refuses every address that is not on the public Internet unless `CAPSA_FETCH_ALLOW` names it.
 
