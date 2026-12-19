@@ -853,3 +853,29 @@ func TestHubFeedFailedServerIsAskedAgain(t *testing.T) {
 		})
 	}
 }
+
+// A row carries `server` beside its other keys — its bytes as they came, the key last — and the
+// row's own bytes are not written. An empty object gains the key alone; what is not an object is
+// answered as it came.
+func TestWithServerKeepsTheRowAsItCame(t *testing.T) {
+	change := changeRow(stamp1, "a")
+	joined := change[:len(change)-1] + `,"server":"home"}`
+	for _, tt := range []struct {
+		name string
+		row  string
+		want string
+	}{
+		{name: "an object", row: change, want: joined},
+		{name: "an empty object", row: "{ }", want: `{"server":"home"}`},
+		{name: "whitespace about an object", row: "\n " + change + "\t", want: joined},
+		{name: "an array", row: `[1]`, want: `[1]`},
+		{name: "nothing", row: "", want: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			row := json.RawMessage(tt.row)
+			assert.Equal(t, tt.want, string(withServer(row, "home")))
+			assert.Equal(t, tt.row, string(row), "the row's own bytes are not written")
+		})
+	}
+	assert.Equal(t, `{"a":1,"server":"the \"lab\""}`, string(withServer(json.RawMessage(`{"a":1}`), `the "lab"`)))
+}

@@ -592,7 +592,8 @@ func keyOf(row json.RawMessage, _ *pageTool) string {
 	return r.Path
 }
 
-// withServer is a server's row with `server` beside its other keys: its bytes as they came.
+// withServer is a server's row with `server` beside its other keys: its bytes as they came. The row
+// is joined by appends: no capacity is summed from its length to overflow.
 func withServer(row json.RawMessage, name string) json.RawMessage {
 	quoted, _ := json.Marshal(name) //nolint:errchkjson // a string
 	s := bytes.TrimSpace(row)
@@ -602,9 +603,11 @@ func withServer(row json.RawMessage, name string) json.RawMessage {
 	if len(bytes.TrimSpace(s[1:len(s)-1])) == 0 {
 		return append(append([]byte(`{"server":`), quoted...), '}')
 	}
-	out := make([]byte, 0, len(s)+len(quoted)+10)
-	out = append(append(out, s[:len(s)-1]...), `,"server":`...)
-	return append(append(out, quoted...), '}')
+	var out []byte
+	out = append(out, s[:len(s)-1]...)
+	out = append(out, `,"server":`...)
+	out = append(out, quoted...)
+	return append(out, '}')
 }
 
 // positionIn reads a page's position: over several logs the text of a position; a number over one —
