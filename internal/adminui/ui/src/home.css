@@ -82,6 +82,17 @@
 .today-by-bundle a:hover { text-decoration: underline }
 .today-by-bundle .num, .today-counts .num { font-variant-numeric: tabular-nums }
 .today-caption { font-size: var(--type-label) }
+/* The trend's line under a number of Home (`Trend`, `home-widgets.jsx`): the arrow and the difference in the
+   muted ink of the surface it stands on — no colour says good or bad. It stands under the number, a block of its
+   own, and wraps inside it: it widens nothing. In the overview the ink is the poster's. A line that stands not
+   under its number (the card of the misses) names what it counts before the arrow. */
+.today-trend { display: block; max-width: 100%; margin-top: 5px; font-size: var(--type-label); font-weight: 460; letter-spacing: normal; line-height: 1.35; color: var(--color-muted); font-variant-numeric: tabular-nums }
+.overview .today-trend { color: var(--poster-muted) }
+.today-counts .today-trend { margin-top: 2px }
+/* The path of a new document breaks between its segments and never inside one, as the Journal's does: a segment is
+   a box of its own, and a segment wider than the cell scrolls inside its box. */
+.today-what-path { overflow-wrap: normal; word-break: normal }
+.today-seg { display: inline-block; max-width: 100%; overflow-x: auto; white-space: nowrap; text-decoration: inherit; vertical-align: bottom }
 .workspace-guide { margin-top: 24px; color: var(--color-muted) }
 .workspace-guide summary { cursor: pointer; min-height: 40px; font-weight: 550 }
 .workspace-guide .contents { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) }

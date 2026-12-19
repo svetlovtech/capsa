@@ -115,7 +115,7 @@ function MissAttempts({ attempts, days }) {
 // `data` null is the screen's own «Reading…». With no line on the list and an
 // ask of the window that found nothing all the same, each such line was asked
 // again and found something: the sentence says so, for the list's is not true.
-export function MissList({ data, onAsk, onKeep }) {
+export function MissList({ data, onAsk, onKeep, underCounts }) {
   if (!data) return <p className="muted">Reading the searches…</p>
   const days = data.days
   if (data.searches === 0) return <p className="muted">No search of the agents in the last {days} days yet</p>
@@ -135,13 +135,17 @@ export function MissList({ data, onAsk, onKeep }) {
   }
   // The counts are of searches: a line — a wording, a tool, a mode and a
   // base — asked five times is five of them, so the sentence beside the
-  // searches of the window says how many of those are on the list.
+  // searches of the window says how many of those are on the list. underCounts
+  // is a line under those counts, where they stand: Today's card passes the
+  // trend of the searches that found nothing, under its number as every line
+  // of Home is; a window with no row on the list draws no counts and no line.
   return (
     <>
       {attempts}
       <p className="miss-counts">
         <span className="num">{data.searches.toLocaleString()}</span> searches ·{' '}
         <span className="num">{(data.empty + data.weak).toLocaleString()}</span> with nothing or a weak answer
+        {underCounts}
       </p>
       <ol className="misses">
         {data.rows.map((row) => (
@@ -162,7 +166,7 @@ export function MissList({ data, onAsk, onKeep }) {
 // stands the reviewed set's block. keeping is the row whose dialog is open;
 // caseBase and caseTick carry a keep to the block: the base it was kept of and
 // one more keep, so the list is read again and shows it.
-export default function Misses({ days = 7, limit = 20, heading, id, foot, head, onAsk, paged = true, admin = false }) {
+export default function Misses({ days = 7, limit = 20, heading, id, foot, head, underCounts, onAsk, paged = true, admin = false }) {
   // asked is the page on its way: no cursor is the first, a cursor the next.
   const [asked, setAsked] = useState({ cursor: '' })
   const [pages, setPages] = useState([])
@@ -193,7 +197,7 @@ export default function Misses({ days = 7, limit = 20, heading, id, foot, head, 
       <div className="panel-body">
         {head}
         {error && <Failure error={error} onRetry={() => setAsked((a) => ({ ...a }))} />}
-        {(data || !error) && <MissList data={data} onAsk={onAsk} />}
+        {(data || !error) && <MissList data={data} onAsk={onAsk} underCounts={underCounts} />}
         {paged && data && data.next_cursor && !error && (
           <button type="button" className="btn btn-quiet btn-sm miss-more" onClick={() => setAsked({ cursor: data.next_cursor })}>
             More

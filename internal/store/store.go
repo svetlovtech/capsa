@@ -149,6 +149,11 @@ type Store interface {
 	// none given, every bundle: the count by bundle, and the newest limit of them, the newest first. A Task is
 	// not a document, and a concept in the trash is not counted.
 	RecentConcepts(ctx context.Context, since time.Time, bundleIDs []string, limit int) (*RecentConcepts, error)
+	// Trends counts, over two windows back to back, the events of each — the documents first written, the change
+	// feed's rows, the searches that found nothing — and reads the states at each window's end — the live documents
+	// and the live bundles —, over the given bundles, none given every bundle. One statement answers every count,
+	// each from a column that carries its time.
+	Trends(ctx context.Context, w TrendWindow, bundleIDs []string) (*TrendsCounts, error)
 	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
 	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)
 	QueryStats(ctx context.Context) ([]QueryStats, error)

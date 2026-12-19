@@ -1538,8 +1538,9 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
 		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase, HomeURL: c.DatabaseURL,
-		StandTemplate:  c.templateDoor(st),
-		TextPDFCommand: c.TextPDFCommand,
+		StandTemplate:         c.templateDoor(st),
+		TextPDFCommand:        c.TextPDFCommand,
+		QueryLogRetentionDays: c.QueryLogRetentionDays,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()
