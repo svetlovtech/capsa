@@ -329,7 +329,7 @@ func TestCatalogRatchet(t *testing.T) {
 			assert.LessOrEqual(t, len(instructions), maxInstructionsChars, "the instructions enter every client's context")
 			// The rules every scope set reads; the task's and the store's only where their tools are
 			// listed (TestAgreementNamesNoToolOutsideTheCatalog).
-			for _, need := range []string{ruleSearch, ruleTheStore, ruleNothingSensitive, agreementClosing} {
+			for _, need := range []string{ruleSearch, ruleReadWhole, ruleOneFact, ruleSource, ruleTheStore, ruleNothingSensitive, agreementClosing} {
 				assert.Contains(t, instructions, need, "the instructions say %q", need)
 			}
 			if slices.ContainsFunc(tools.Tools, func(tool *gomcp.Tool) bool { return tool.Name == toolTaskCreate }) {
@@ -457,13 +457,13 @@ const docsFile = "../../docs/mcp.md"
 type catalogKeptFile struct {
 	InstructionsBytes int    `json:"instructions_bytes"`
 	Instructions      string `json:"instructions"`
-	// The agreement as a token without the task tools reads it: four rules.
-	InstructionsFourBytes int    `json:"instructions_four_bytes"`
-	InstructionsFour      string `json:"instructions_four"`
-	// The agreement as a token that cannot store reads it: three rules.
-	InstructionsThreeBytes int           `json:"instructions_three_bytes"`
-	InstructionsThree      string        `json:"instructions_three"`
-	Cells                  []catalogCell `json:"cells"`
+	// The agreement as a token without the task tools reads it: seven rules.
+	InstructionsSevenBytes int    `json:"instructions_seven_bytes"`
+	InstructionsSeven      string `json:"instructions_seven"`
+	// The agreement as a token that cannot store reads it: six rules.
+	InstructionsSixBytes int           `json:"instructions_six_bytes"`
+	InstructionsSix      string        `json:"instructions_six"`
+	Cells                []catalogCell `json:"cells"`
 }
 
 // cell is the profile's cell of the file, or nil.
@@ -497,22 +497,22 @@ func encodeKept(f catalogKeptFile) ([]byte, error) {
 		return nil, err
 	}
 	b.Write(instructions)
-	b.WriteString(",\n  \"instructions_four_bytes\": ")
-	fmt.Fprintf(&b, "%d", f.InstructionsFourBytes)
-	b.WriteString(",\n  \"instructions_four\": ")
-	four, err := json.Marshal(f.InstructionsFour)
+	b.WriteString(",\n  \"instructions_seven_bytes\": ")
+	fmt.Fprintf(&b, "%d", f.InstructionsSevenBytes)
+	b.WriteString(",\n  \"instructions_seven\": ")
+	seven, err := json.Marshal(f.InstructionsSeven)
 	if err != nil {
 		return nil, err
 	}
-	b.Write(four)
-	b.WriteString(",\n  \"instructions_three_bytes\": ")
-	fmt.Fprintf(&b, "%d", f.InstructionsThreeBytes)
-	b.WriteString(",\n  \"instructions_three\": ")
-	three, err := json.Marshal(f.InstructionsThree)
+	b.Write(seven)
+	b.WriteString(",\n  \"instructions_six_bytes\": ")
+	fmt.Fprintf(&b, "%d", f.InstructionsSixBytes)
+	b.WriteString(",\n  \"instructions_six\": ")
+	six, err := json.Marshal(f.InstructionsSix)
 	if err != nil {
 		return nil, err
 	}
-	b.Write(three)
+	b.Write(six)
 	b.WriteString(",\n  \"cells\": [\n")
 	for i, c := range f.Cells {
 		if i > 0 {
@@ -586,8 +586,8 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 			live.Cells = append(live.Cells, catalogCell{Set: set.name, Profile: p.name, Tools: count(raw), Bytes: len(raw), ToolsList: raw})
 		}
 	}
-	// The instructions are server/discover's answer (docs/mcp.md §1): the five rules to a token with
-	// the task tools and the store, the four to one without the task tools, the three to one that
+	// The instructions are server/discover's answer (docs/mcp.md §1): the eight rules to a token with
+	// the task tools and the store, the seven to one without the task tools, the six to one that
 	// cannot store.
 	discover := func(srv *Server, token string) string {
 		t.Helper()
@@ -598,10 +598,10 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 	}
 	live.Instructions = discover(every, f.plain[tokenAdmin])
 	live.InstructionsBytes = len(live.Instructions)
-	live.InstructionsFour = discover(New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory}}), f.plain[tokenWriter])
-	live.InstructionsFourBytes = len(live.InstructionsFour)
-	live.InstructionsThree = discover(every, f.plain[tokenReader])
-	live.InstructionsThreeBytes = len(live.InstructionsThree)
+	live.InstructionsSeven = discover(New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory}}), f.plain[tokenWriter])
+	live.InstructionsSevenBytes = len(live.InstructionsSeven)
+	live.InstructionsSix = discover(every, f.plain[tokenReader])
+	live.InstructionsSixBytes = len(live.InstructionsSix)
 	return live
 }
 
@@ -668,10 +668,10 @@ func TestCatalogKeptBytes(t *testing.T) {
 	kept := readKept(t)
 	assert.Equal(t, kept.Instructions, live.Instructions, "the instructions")
 	assert.Equal(t, kept.InstructionsBytes, live.InstructionsBytes, "the instructions' bytes")
-	assert.Equal(t, kept.InstructionsFour, live.InstructionsFour, "the four rules")
-	assert.Equal(t, kept.InstructionsFourBytes, live.InstructionsFourBytes, "the four rules' bytes")
-	assert.Equal(t, kept.InstructionsThree, live.InstructionsThree, "the three rules")
-	assert.Equal(t, kept.InstructionsThreeBytes, live.InstructionsThreeBytes, "the three rules' bytes")
+	assert.Equal(t, kept.InstructionsSeven, live.InstructionsSeven, "the seven rules")
+	assert.Equal(t, kept.InstructionsSevenBytes, live.InstructionsSevenBytes, "the seven rules' bytes")
+	assert.Equal(t, kept.InstructionsSix, live.InstructionsSix, "the six rules")
+	assert.Equal(t, kept.InstructionsSixBytes, live.InstructionsSixBytes, "the six rules' bytes")
 	require.Len(t, kept.Cells, len(live.Cells), "a cell a profile")
 	for i := range live.Cells {
 		want, got := live.Cells[i], kept.Cells[i]
@@ -809,13 +809,13 @@ func TestCatalogBytesDocument(t *testing.T) {
 	require.True(t, ok, "%s §3a has the line of the instructions", docsFile)
 	assert.Equal(t, kept.InstructionsBytes, line[1], "%s §3a: the instructions' bytes")
 	delete(lines, [2]string{"—", keyInstructions})
-	line, ok = lines[[2]string{"—", keyInstructionsFour}]
-	require.True(t, ok, "%s §3a has the line of the four rules", docsFile)
-	assert.Equal(t, kept.InstructionsFourBytes, line[1], "%s §3a: the four rules' bytes", docsFile)
-	delete(lines, [2]string{"—", keyInstructionsFour})
-	line, ok = lines[[2]string{"—", keyInstructionsThree}]
-	require.True(t, ok, "%s §3a has the line of the three rules", docsFile)
-	assert.Equal(t, kept.InstructionsThreeBytes, line[1], "%s §3a: the three rules' bytes", docsFile)
-	delete(lines, [2]string{"—", keyInstructionsThree})
+	line, ok = lines[[2]string{"—", keyInstructionsSeven}]
+	require.True(t, ok, "%s §3a has the line of the seven rules", docsFile)
+	assert.Equal(t, kept.InstructionsSevenBytes, line[1], "%s §3a: the seven rules' bytes", docsFile)
+	delete(lines, [2]string{"—", keyInstructionsSeven})
+	line, ok = lines[[2]string{"—", keyInstructionsSix}]
+	require.True(t, ok, "%s §3a has the line of the six rules", docsFile)
+	assert.Equal(t, kept.InstructionsSixBytes, line[1], "%s §3a: the six rules' bytes", docsFile)
+	delete(lines, [2]string{"—", keyInstructionsSix})
 	assert.Empty(t, lines, "%s §3a: every line is a profile of the kept file", docsFile)
 }

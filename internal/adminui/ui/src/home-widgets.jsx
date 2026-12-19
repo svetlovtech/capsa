@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { inspecting } from './inspect.js'
@@ -18,6 +18,7 @@ import {
   recentUrl,
   staleOf,
 } from './home-widgets.js'
+import { pairOf, trendOf, trendWords } from './home-trends.js'
 
 // The cards under the open work on Today (`home-widgets.js` says what each
 // keeps of the API's answer). Each loads on its own: a failure is the card's
@@ -88,10 +89,32 @@ export function useOfBundles(route) {
 
 const withAnswer = (s, slug, answer) => ({ ...s, answers: new Map(s.answers).set(slug, answer) })
 
-// dayWord is the day a document was first written, as a row shows it.
-function dayWord(at) {
-  const d = new Date(at)
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
+// pathSegments draws a document's path as its segments, as the Journal draws one (DESIGN.md: a path breaks
+// between its segments and never inside one): each segment a box of its own (`.today-seg`), the slash between
+// them a text node — the place a line may break.
+const pathSegments = (p) =>
+  String(p || '')
+    .split('/')
+    .map((seg, i) => (
+      <Fragment key={i}>
+        {i > 0 && '/'}
+        <span className="today-seg">{seg}</span>
+      </Fragment>
+    ))
+
+// Trend is the line under a number of Home that the trends' route answered with a pair: the arrow and the
+// difference (`↑ +3`, `↓ −3`, `→ ±0`), small, in no colour of good or bad. The line is read in words — «12 this
+// week, 9 last week» — by a text out of sight, never by the arrow alone. A number with no pair — absent with a
+// why, or no answer yet — draws nothing: a number that is not measured is never compared.
+export function Trend({ pair }) {
+  if (!pair) return null
+  const t = trendOf(pair)
+  return (
+    <span className="today-trend">
+      <span aria-hidden="true">{t.arrow} {t.difference}</span>
+      <span className="sr-only">{trendWords(pair, count)}</span>
+    </span>
+  )
 }
 
 // Widget is a card's frame: its heading and the way out of it.
@@ -128,8 +151,9 @@ function Unread({ failed, what }) {
 
 // NewDocumentsCard is the week's new documents from the route's answer: the count, the count by bundle and the newest
 // five — the title, the bundle, the path and the day, each a way to the concept. `data` null and no error is the read on
-// its way; no url — a session without the admin scope — is never asked, and the card says whose read it is.
-export function NewDocumentsCard({ data, error, again, admin }) {
+// its way; no url — a session without the admin scope — is never asked, and the card says whose read it is. Under the
+// count stands the trend of the new documents (`trends`, the numbers of the trends' answer) where the route paired them.
+export function NewDocumentsCard({ data, error, again, admin, trends }) {
   const { days, concepts, rows, byBundle } = newOf(data)
   return (
     <Widget id="today-new" heading="New documents" to="/browse" label="Catalogue">
@@ -141,6 +165,7 @@ export function NewDocumentsCard({ data, error, again, admin }) {
         <>
           <p className="today-counts">
             <span className="num">{count(concepts)}</span> first written in the last {days} days
+            <Trend pair={pairOf(trends, 'new_documents')} />
           </p>
           <p className="today-by-bundle">
             {byBundle.map((b) => (
@@ -156,11 +181,11 @@ export function NewDocumentsCard({ data, error, again, admin }) {
                   <Link to={`/browse/${enc(row.bundle)}/${String(row.path).split('/').map(enc).join('/')}`}>
                     {row.title || row.path}
                   </Link>
-                  <small>
-                    <span className="today-slug">{row.bundle}</span> · {row.path}
+                  <small className="today-what-path">
+                    <span className="today-slug">{row.bundle}</span> · {pathSegments(row.path)}
                   </small>
                 </span>
-                <span className="today-day">{dayWord(row.created_at)}</span>
+                <span className="today-day"><When at={row.created_at} /></span>
               </li>
             ))}
           </ol>
@@ -171,9 +196,10 @@ export function NewDocumentsCard({ data, error, again, admin }) {
 }
 
 // NewDocuments reads the week's new documents — the route of the whole installation, an administrator's alone.
-export function NewDocuments({ admin }) {
+// `trends` is the numbers of the trends' answer, read once by the page.
+export function NewDocuments({ admin, trends }) {
   const q = useGet(admin ? recentUrl(inspecting()) : null)
-  return <NewDocumentsCard data={q.data} error={q.error} again={q.again} admin={admin} />
+  return <NewDocumentsCard data={q.data} error={q.error} again={q.again} admin={admin} trends={trends} />
 }
 
 // ExpiredLeasesCard is the card of the leases that ran out and were not released, from every bundle's board: the count,

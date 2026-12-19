@@ -138,6 +138,7 @@ var matrixOf = map[string]string{
 	"PUT /plugins/{id}":                         theInstallation,
 	"GET /stats":                                theInstallation,
 	"GET /recent":                               theInstallation,
+	"GET /trends":                               theInstallation,
 	"GET /queries":                              theInstallation,
 	"GET /queries/{id}":                         theInstallation,
 	"GET /queries/misses":                       theUnion,

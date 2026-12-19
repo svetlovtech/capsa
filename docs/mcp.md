@@ -22,22 +22,34 @@ what is not built. The code is `internal/mcp/`.
 **The instructions** are what a client reads about capsa before its first
 call: `server/discover` answers them, and a host prints them into its system
 prompt. They are the agreement — `DefaultInstructions` in
-`internal/mcp/server.go`, five rules — and the text of
+`internal/mcp/server.go`, eight rules — and the text of
 `CAPSA_INSTRUCTIONS_FILE` stands after it (§8), never in its place.
 `TestCatalogRatchet` holds the agreement to 2 400 characters. A rule that
 names a tool goes only to a scope set whose catalog has it: without
-`task_create` the set receives the four rules without the task's, without
-`memory_store` (a read token) the three without the store's — each numbered as
-it stands, for the instructions name no tool the token does not have. As it is
-sent to a token with the task tools and the store:
+`task_create` the set receives the seven rules without the task's, without
+`memory_store` (a read token) the six without the task's and the store's —
+each numbered as it stands, for the instructions name no tool the token does
+not have; a rule that names no tool the set lacks, as one fact to one document
+and name the source do, stands in every set. As it is sent to a token with the
+task tools and the store:
 
-> capsa is the memory of this workspace. Work with it by five rules, whatever the task.
+> capsa is the memory of this workspace. Work with it by eight rules, whatever the task.
 >
-> 1. **Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about: it answers a listing — titles, ids and where it matched — and `memory_get` reads the one you need before you plan: what was hard to win once is written here; `memory_links` shows what is linked to it. `fields` naming `text` brings the passage into the search's answer.
-> 2. **A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file.
-> 3. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass.
-> 4. **capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync.
-> 5. **No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value.
+> 1. **Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about: it answers a listing — titles, ids and where it matched — and `memory_get` reads the one you need before you plan: what was hard to win once is written here; `memory_links` shows what is linked to it. fields naming text brings the passage into the search's answer.
+>
+> 2. **Read whole what matters.** A document a decision rests on is read whole (`memory_get`) before the decision, never judged by its line in a listing.
+>
+> 3. **A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file.
+>
+> 4. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass.
+>
+> 5. **One fact to one document.** A fact lives in one document, the one it belongs to: a search before a write finds it; never a second copy of it.
+>
+> 6. **Name the source.** A concept carries where its fact comes from: the `sources:` entries of its frontmatter, which a search filters by.
+>
+> 7. **capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync.
+>
+> 8. **No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value.
 >
 > `memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do.
 
@@ -99,9 +111,9 @@ this table to the file:
 | `core` | `read` | 4 | 11 578 | 11 578 |
 | `core` | `write` | 6 | 16 061 | 16 061 |
 | `core` | `all` | 6 | 16 061 | 16 061 |
-| — | `instructions` | — | 1 379 | 
-| — | `instructions, four rules` | — | 1 123 | 
-| — | `instructions, three rules` | — | 837 | 
+| — | `instructions` | — | 1 821 | 
+| — | `instructions, seven rules` | — | 1 565 | 
+| — | `instructions, six rules` | — | 1 276 | 
 
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
