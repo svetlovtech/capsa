@@ -478,7 +478,11 @@ func (fc *fanCall) composePage() (any, string, bool) {
 	if jsonBytes(build(nil)) > fc.h.maxBytes() {
 		return build(nil), fmt.Sprintf("the byte budget (%d bytes) cannot hold this page's cursor; raise %s", fc.h.maxBytes(), maxResultBytesEnv), true
 	}
-	return build(fitRowsTo(fc.h.maxBytes(), merged, build)), "", live == 0
+	out := build(fitRowsTo(fc.h.maxBytes(), merged, build))
+	if live == 0 {
+		return out, fc.named(), true // every server failed: the page is an isError naming each
+	}
+	return out, "", false
 }
 
 // placeOf is a server's place in the hub's cursor once a page kept kept of its rows. WHOLE — every

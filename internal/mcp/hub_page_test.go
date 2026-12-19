@@ -43,22 +43,21 @@ func pageSpoke(t *testing.T, tool string, rows []string) *spoke {
 	s := newSpoke(t, workCatalog)
 	s.answerCall = func(w http.ResponseWriter, id string) {
 		s.mu.Lock()
-		var call struct {
-			Params struct {
-				Arguments map[string]json.RawMessage `json:"arguments"`
-				Cursor    json.RawMessage            `json:"cursor"`
-				MaxEvents int                        `json:"maxEvents"`
-			} `json:"params"`
-		}
 		require.NotEmpty(t, s.had)
-		_ = json.Unmarshal(s.had[len(s.had)-1].params, &call)
+		var params map[string]json.RawMessage
+		_ = json.Unmarshal(s.had[len(s.had)-1].params, &params)
 		s.mu.Unlock()
 		after, size := 0, 0
 		if tool == fanPollMethod {
-			after, size = numberIn(call.Params.Cursor), call.Params.MaxEvents
+			after, size = numberIn(params["cursor"]), numberIn(params["maxEvents"])
+			if c := stringIn(params["cursor"]); c != "" {
+				after = numberIn(json.RawMessage(c))
+			}
 		} else {
-			after, size = numberIn(call.Params.Arguments["since"]), numberIn(call.Params.Arguments["limit"])
-			if c := stringIn(call.Params.Arguments["cursor"]); c != "" {
+			var arguments map[string]json.RawMessage
+			_ = json.Unmarshal(params["arguments"], &arguments)
+			after, size = numberIn(arguments["since"]), numberIn(arguments["limit"])
+			if c := stringIn(arguments["cursor"]); c != "" {
 				after = numberIn(json.RawMessage(c))
 			}
 		}
@@ -121,17 +120,25 @@ func pageEntries(t *testing.T, out map[string]any) map[string]map[string]any {
 func askedOf(s *spoke, method string) []map[string]json.RawMessage {
 	var args []map[string]json.RawMessage
 	for _, c := range s.callsOf(method) {
-		var params struct {
-			Arguments map[string]json.RawMessage `json:"arguments"`
-		}
+		var params map[string]json.RawMessage
 		_ = json.Unmarshal(c.params, &params)
-		if params.Arguments == nil {
-			params.Arguments = map[string]json.RawMessage{}
-			_ = json.Unmarshal(c.params, &params.Arguments)
+		if method != "tools/call" {
+			args = append(args, params)
+			continue
 		}
-		args = append(args, params.Arguments)
+		var arguments map[string]json.RawMessage
+		_ = json.Unmarshal(params["arguments"], &arguments)
+		args = append(args, arguments)
 	}
 	return args
+}
+
+// newest is the last line a session wrote: a session keeps every line, so a call after the first
+// reads the newest, never the first.
+func newest(t *testing.T, lines []string) string {
+	t.Helper()
+	require.NotEmpty(t, lines)
+	return lines[len(lines)-1]
 }
 
 // Two feeds answer one page by their stamps, the oldest first, a tie by the file's order, every row
@@ -188,7 +195,7 @@ func TestHubPageCursorAsksTheOnesWithMore(t *testing.T) {
 	// The walk goes on under a file that gained a server: it is not asked — a new call takes it in.
 	s = startHub(t, nil, work.server("work"), home.server("home"), lab.server("lab"))
 	s.say(callLine(6, fanChangesTool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
-	out, _, isError = fanned(t, s.out.await(t, 1)[0])
+	out, _, isError = fanned(t, newest(t, s.out.await(t, 1)))
 	require.False(t, isError)
 	assert.Equal(t, []string{"work:" + stamp2, "work:" + stamp3}, pageRows(out, "changes"))
 	assert.False(t, out["has_more"].(bool), "the walk is at its end")
@@ -208,7 +215,7 @@ func TestHubPageCursorIsBoundToItsCall(t *testing.T) {
 	out, _, isError := fanned(t, s.out.await(t, 1)[0])
 	require.False(t, isError)
 	cursor := out["next_cursor"].(string)
-	for _, tt := range []struct {
+	for i, tt := range []struct {
 		name, tool, arguments string
 		said                  string
 	}{
@@ -219,9 +226,8 @@ func TestHubPageCursorIsBoundToItsCall(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s.say(callLine(6, tt.tool, tt.arguments))
-			_, text, isError := fanned(t, s.out.await(t, 1)[0])
-			require.True(t, isError)
-			assert.Contains(t, text, tt.said)
+			assert.Contains(t, toolSaid(t, newest(t, s.out.await(t, i+2))), tt.said)
+			assert.Len(t, s.out.of(), i+2, "the refusal is the hub's own: nothing more was answered")
 		})
 	}
 	assert.Len(t, askedOf(work, "tools/call"), 1, "nothing more was asked")
@@ -238,14 +244,14 @@ func TestHubPageNeverSilent(t *testing.T) {
 	}
 	s := startHub(t, nil, work.server("work"), home.server("home"))
 	s.say(callLine(5, fanChangesTool, `{"since":0,"limit":1,"server":"all"}`))
-	out, text, isError := fanned(t, s.out.await(t, 1)[0])
+	out, text, isError := fanned(t, newest(t, s.out.await(t, 1)))
 	require.False(t, isError, text)
 	assert.Equal(t, []string{"work:" + stamp1}, pageRows(out, "changes"))
 	assert.Equal(t, "the token may read nothing", pageEntries(t, out)["home"]["error"])
 	require.True(t, out["has_more"].(bool), "a failed server is never a walk's end")
 	home.answerCall = away
 	s.say(callLine(6, fanChangesTool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
-	out, _, isError = fanned(t, s.out.await(t, 1)[0])
+	out, _, isError = fanned(t, newest(t, s.out.await(t, 2)))
 	require.False(t, isError)
 	assert.Equal(t, []string{"home:" + stamp2}, pageRows(out, "changes"), "the failed server answers its rows on the next page")
 	assert.False(t, out["has_more"].(bool))
@@ -256,42 +262,67 @@ func TestHubPageNeverSilent(t *testing.T) {
 		}
 	}
 	s.say(callLine(7, fanChangesTool, `{"since":0,"server":"all"}`))
-	_, text, isError = fanned(t, s.out.await(t, 1)[0])
+	_, text, isError = fanned(t, newest(t, s.out.await(t, 3)))
 	require.True(t, isError, "every server failed")
 	assert.Contains(t, text, "every server failed to answer the call")
 }
 
 // Two pages that together outgrow the hub's byte budget: the page is a prefix of the merged order,
-// whole rows from the end, within its budget; the cut server's place is the call's opening and its
-// size the rows the page kept, and the continuation asks it so.
+// whole rows from the end, within its budget. A server whose rows all stand in the page is whole —
+// its own next and the walk's share — and one whose rows stand past the cut is cut: the call's
+// opening and the rows the page kept; the continuation asks each so.
 func TestHubPageFitsTheHubsBudget(t *testing.T) {
 	long := strings.Repeat("x", 400)
 	var wRows, hRows []string
-	for i := range 4 {
-		wRows = append(wRows, changeRow(fmt.Sprintf("2026-12-19T10:00:0%dZ", i), "w"+long))
-		hRows = append(hRows, changeRow(fmt.Sprintf("2026-12-19T10:00:0%d.5Z", i), "h"+long))
+	for i := range 6 {
+		wRows = append(wRows, changeRow(fmt.Sprintf("2026-12-19T10:00:1%dZ", i), "w"+long))
+		hRows = append(hRows, changeRow(fmt.Sprintf("2026-12-19T10:00:0%dZ", i), "h"+long))
 	}
 	work, home := pageSpoke(t, fanChangesTool, wRows), pageSpoke(t, fanChangesTool, hRows)
-	const budget = 2600 // three rows and the entries, not four
+	// Each server is asked four of its six and says more follows. The merged order is home's four,
+	// then work's four: a budget that holds five of the eight — home's page whole, one of work's.
+	five := 0
+	for _, row := range append(append([]string{}, hRows[:4]...), wRows[:1]...) {
+		five += len(withServer(json.RawMessage(row), "home"))
+	}
+	budget := five + 420
 	s := startHubBudgeted(t, budget, work.server("work"), home.server("home"))
-	s.say(callLine(5, fanChangesTool, `{"since":0,"server":"all"}`))
-	got := s.out.await(t, 1)
-	require.Len(t, got, 1)
-	out, _, isError := fanned(t, got[0])
+	s.say(callLine(5, fanChangesTool, `{"since":0,"limit":8,"server":"all"}`))
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
 	require.False(t, isError)
 	raw, err := json.Marshal(out)
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(raw), budget, "the page is within the hub's budget")
 	walk := pageRows(out, "changes")
-	assert.Equal(t, []string{"work:2026-12-19T10:00:00Z", "home:2026-12-19T10:00:00.5Z", "work:2026-12-19T10:00:01Z"}, walk, "a prefix of the merged order")
+	assert.Len(t, walk, 5, "a prefix of the merged order: the budget holds five rows, not six")
+	assert.Equal(t, "home", strings.Split(walk[0], ":")[0], "home's page stands whole first")
 	c, ok := decodeHubCursor(out["next_cursor"].(string))
 	require.True(t, ok)
-	cut := c.Servers["work"]
-	assert.Equal(t, 2, cut.Size, "the cut server is asked with the rows the page kept")
-	assert.Equal(t, "0", string(cut.At["since"]), "from the call's opening")
 	whole := c.Servers["home"]
-	assert.Equal(t, "2", string(whole.At["since"]), "the whole server from its own next")
-	assert.Zero(t, whole.Size, "no page size was named: none is sent")
+	assert.Equal(t, "4", string(whole.At["since"]), "the whole server from its own next")
+	assert.Equal(t, 4, whole.Size, "asked with the walk's share")
+	cut := c.Servers["work"]
+	assert.Equal(t, 1, cut.Size, "the cut server is asked with the rows the page kept")
+	assert.Equal(t, "0", string(cut.At["since"]), "from the call's opening")
+
+	s.say(callLine(6, fanChangesTool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
+	out, _, isError = fanned(t, newest(t, s.out.await(t, 2)))
+	require.False(t, isError)
+	assert.Equal(t, []string{"home:2026-12-19T10:00:04Z", "home:2026-12-19T10:00:05Z", "work:2026-12-19T10:00:10Z"}, pageRows(out, "changes"),
+		"the walk in its order: the cut server's first row, asked for alone")
+	asked := askedOf(home, "tools/call")
+	assert.JSONEq(t, `{"since":4,"limit":4}`, string(argumentsAs(t, asked[1])), "home from its own next, with its share")
+	asked = askedOf(work, "tools/call")
+	assert.JSONEq(t, `{"since":0,"limit":1}`, string(argumentsAs(t, asked[1])), "work from the call's opening, with the rows kept")
+	assert.False(t, pageEntries(t, out)["home"]["more"].(bool), "home is at its end: its walk is not asked again")
+}
+
+// argumentsAs is a map of arguments as one text.
+func argumentsAs(t *testing.T, arguments map[string]json.RawMessage) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(arguments)
+	require.NoError(t, err)
+	return raw
 }
 
 // The whole walk over two feeds gives every row of both, each at most twice.
@@ -311,7 +342,7 @@ func TestHubPageWalkLosesNoRow(t *testing.T) {
 	arguments, id := `{"since":0,"limit":5,"server":"all"}`, 5
 	for range 30 {
 		s.say(callLine(id, fanChangesTool, arguments))
-		out, _, isError := fanned(t, s.out.await(t, 1)[0])
+		out, _, isError := fanned(t, newest(t, s.out.await(t, id-4)))
 		require.False(t, isError)
 		for _, place := range pageRows(out, "changes") {
 			want[place]++
@@ -383,9 +414,9 @@ func TestHubPollAsksEveryServer(t *testing.T) {
 	require.Len(t, c.Servers, 2)
 	assert.Equal(t, `"1"`, string(c.Servers["work"].At["cursor"]), "a whole server from its own next")
 	s.say(fmt.Sprintf(`{"jsonrpc":"2.0","id":6,"method":"events/poll","params":{"cursor":%q,"server":"all"}}`, resp.Result.Cursor))
-	got = s.out.await(t, 1)
-	require.Len(t, got, 1)
-	require.NoError(t, json.Unmarshal([]byte(got[0]), &resp))
+	got = s.out.await(t, 2)
+	require.Len(t, got, 2)
+	require.NoError(t, json.Unmarshal([]byte(got[1]), &resp))
 	walk = nil
 	for _, e := range resp.Result.Events {
 		walk = append(walk, e.Server+":"+e.Timestamp)
@@ -399,7 +430,7 @@ func TestHubPollAsksEveryServer(t *testing.T) {
 	assert.NotContains(t, asked[1], "server", "no server sees `server`")
 
 	s.say(`{"jsonrpc":"2.0","id":7,"method":"events/stream","params":{}}`)
-	byID := answersByID(t, s.out.await(t, 1), 1)
+	byID := answersByID(t, s.out.await(t, 3), 3)
 	assert.Contains(t, byID["7"], `"code":-32601`)
 }
 
@@ -414,7 +445,7 @@ func TestHubPollToOneServer(t *testing.T) {
 	require.Len(t, asked, 1)
 	assert.NotContains(t, asked[0], "server")
 	s.say(`{"jsonrpc":"2.0","id":6,"method":"events/poll","params":{"name":"memory.changed"}}`)
-	byID := answersByID(t, s.out.await(t, 1), 1)
+	byID := answersByID(t, s.out.await(t, 2), 2)
 	assert.Contains(t, byID["6"], `"code":-32602`)
 	assert.Empty(t, askedOf(work, "events/poll"))
 
