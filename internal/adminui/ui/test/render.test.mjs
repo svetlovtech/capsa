@@ -253,6 +253,18 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(bundle.perCent(0.0898), '9%')
   assert.equal(bundle.staleWords({ stale: 37, documents: 412, malformed: 0 }), '37 of 412 documents past their stale_after')
 
+  // What the block's loader asks of the server, read in its source: the first
+  // render of the page is its loading, so no render reaches the request. The
+  // block asks once, when it mounts, and takes no refresh of its own — the
+  // page's Refresh shows the loading, which unmounts the block, and mounts it
+  // again when the counts are back; an ask of its own under the same click is
+  // a second one, its answer dropped under the loading.
+  const pulse = readFileSync(path.join(ui, 'src', 'pulse.jsx'), 'utf8')
+  const loader = pulse.slice(pulse.indexOf('export function FreshnessBlock('), pulse.indexOf('export default function PulseScreen('))
+  assert.match(loader, /useEffect\(\(\) => \{[\s\S]*api\.get\('\/api\/admin\/pulse\/freshness\?inspect=true'\)[\s\S]*\}, \[\]\)/)
+  assert.doesNotMatch(loader, /refresh/)
+  assert.match(pulse, /<FreshnessBlock \/>\n/)
+
   // The rail after a turn on the Plugins screen. The shell's read of the
   // session (app.jsx, `reread`) is asked by api.js with what brought it: a
   // page's own ask — sessionChanged, after a write that can move the session —

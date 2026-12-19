@@ -753,15 +753,16 @@ export function Freshness({ answer, error }) {
   )
 }
 
-// FreshnessBlock asks the server for the freshness once a load of the page, and stands whatever it answered: the
-// block fails alone — a refusal is a line in it, never the page's.
-export function FreshnessBlock({ refresh = 0 }) {
+// FreshnessBlock asks the server for the freshness once, when it mounts, and stands whatever it answered: the
+// block fails alone — a refusal is a line in it, never the page's. It takes no refresh of its own, as «The
+// queries by day» takes none: the page's Refresh shows the loading, which unmounts the block, and mounts it
+// again when the counts are back — the mount asks. An ask of its own under the same click would be a second
+// one, its answer dropped under the loading.
+export function FreshnessBlock() {
   const [answer, setAnswer] = useState(null)
   const [error, setError] = useState(null)
   useEffect(() => {
     let live = true
-    setAnswer(null)
-    setError(null)
     api.get('/api/admin/pulse/freshness?inspect=true').then(
       (a) => live && setAnswer(a),
       (e) => live && setError(e),
@@ -769,7 +770,7 @@ export function FreshnessBlock({ refresh = 0 }) {
     return () => {
       live = false
     }
-  }, [refresh])
+  }, [])
   return <Freshness answer={answer} error={error} />
 }
 
@@ -1036,7 +1037,7 @@ export default function PulseScreen({ me }) {
 
       {/* The third block: the documents' freshness, asked of the server on its own — the two listings above
           stand as they were, and the block fails alone. */}
-      <FreshnessBlock refresh={refresh} />
+      <FreshnessBlock />
 
       {/* The rows are the two listings — the installation's, an administrator's to read. A user sees
       the figures and the timeline over the bases they are given, and the feed on the Logs screen. */}
