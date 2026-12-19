@@ -26,8 +26,8 @@ WHERE c.deleted_at IS NULL AND c.type <> 'Task' AND c.created_at >= $1`
 	recentOrder     = ` ORDER BY c.created_at DESC, c.id DESC LIMIT $%d`
 )
 
-// RecentConcepts answers the documents first written since since — the live concepts of the given bundles, none
-// given every bundle: the count by bundle, and the newest limit of them, the newest first.
+// RecentConcepts answers the documents first written at or after since — the live concepts of the given bundles,
+// none given every bundle: the count by bundle, and the newest limit of them, the newest first.
 func (s *Store) RecentConcepts(ctx context.Context, since time.Time, bundleIDs []string, limit int) (*store.RecentConcepts, error) {
 	// The filter of the bundles stands before each statement's end: its parameter follows the window's start, and
 	// the limit's follows them both.
