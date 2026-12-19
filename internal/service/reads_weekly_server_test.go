@@ -131,7 +131,9 @@ func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
 		repo store.Store
 		b    *store.Bundle
 	}{{own, ops}, {home, athome}} {
-		rows, stood, err := c.repo.ReadsGrowth(ctx, closed, closed, 0, 10, nil)
+		// The week before the last closed one is not measured (the old week was pruned): the read of the last closed week
+		// stands in the answer; asked against its own week, a document read the same is in no row of documents read more.
+		rows, stood, err := c.repo.ReadsGrowth(ctx, closed, closed.AddDate(0, 0, -7), 0, 10, nil)
 		require.NoError(t, err)
 		require.Len(t, rows, 1, "the read of the last closed week stands: nothing else was pruned")
 		assert.Equal(t, "notes/busy", rows[0].Path)

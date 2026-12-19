@@ -1586,7 +1586,10 @@ one. The table is a base's: a move copies its rows with the base's.
   that week, as the service's `use` weighs them — `opened * 1000 + shown_w`, in
   thousandths —; the week before's reads are its own row of that week where one
   stands, and none where it does not or it stands at nothing: the document is
-   new, and no ratio is taken against nothing. The record's first
+   new, and no ratio is taken against nothing. A document whose reads in the
+   last closed week stand at or under the week before's is in no row — the
+   list is of documents read more; the statement filters so before it is cut.
+   The record's first
   week in a database — `min(week)`, with whether a row stands — is answered
   beside the rows, and a week before it is not measured. The readiness is the
   coverage of the record, never a row in each of the two weeks: a week with no

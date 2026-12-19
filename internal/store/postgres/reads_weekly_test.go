@@ -50,7 +50,9 @@ func TestReadsWeeklyGoWithTheConcept(t *testing.T) {
 	var left int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concept_reads_weekly`).Scan(&left))
 	require.Equal(t, 1, left, "the row of the concept deleted is gone, the other stands")
-	rows, stood, err := r.ReadsGrowth(ctx, weekOfReads, weekOfReads, 0, 10, nil)
+	// The week before the one read is not measured (it is earlier than the record's first): c is in the answer;
+	// asked against its own week, a document read the same would be in no row of a list of documents read more.
+	rows, stood, err := r.ReadsGrowth(ctx, weekOfReads, weekOfReads.AddDate(0, 0, -7), 0, 10, nil)
 	require.NoError(t, err)
 	require.Equal(t, store.WeeksStanding{First: weekOfReads, Stands: true}, stood)
 	require.Len(t, rows, 1, "the concept deleted is in no row; its row went with it")

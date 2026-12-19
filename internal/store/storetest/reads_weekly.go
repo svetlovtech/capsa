@@ -112,27 +112,33 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 	t.Run("a read writes its own week's row: two reads of one week sum, another week another row", func(t *testing.T) {
 		by, stood := growth(r, week(1), week(0), 0, 100, nil)
 		assert.Equal(t, store.WeeksStanding{First: week(0), Stands: true}, stood, "the record stands; its first week is the Monday they were first read on")
-		assert.Equal(t, store.WeekReads{BundleID: ops.ID, Path: "a", Last: 2500, Before: store.WeekBefore{Use: 3000, Stands: true}}, by["a"])
+		// a was read less in the last closed week (2500 against 3000): in no row of the growth. Asked with the week before
+		// not measured, its two reads of the first week sum.
+		byFirst, _ := growth(r, week(0), week(-1), 0, 100, nil)
+		assert.Equal(t, store.WeekReads{BundleID: ops.ID, Path: "a", Last: 3000}, byFirst["a"])
 		assert.Equal(t, store.WeekBefore{Use: 1000, Stands: true}, by["c"].Before)
 		assert.Equal(t, beta.ID, by["c"].BundleID)
 	})
 	t.Run("a delta of nothing makes no row, and an id that is no concept's", func(t *testing.T) {
-		by, _ := growth(r, week(1), week(0), 0, 100, nil)
+		// The first week against the week before it, which is not measured: every document read in it is in the answer.
+		by, _ := growth(r, week(0), week(-1), 0, 100, nil)
 		assert.NotContains(t, by, "f")
-		assert.Len(t, by, 7, "a, b, c, d, e, p, q: seven documents read, and nothing else")
+		assert.Len(t, by, 6, "a, b, c, e, p and q were read in the first week; f, a delta of nothing, and the id that is no concept's are no row")
 	})
 	t.Run("the list's order over the rows: the new by their reads, then the ratios, the greatest first; among equals the reads, then the path", func(t *testing.T) {
-		// d is new: 2100 stands over c's 4000. e's 2.2 on 2200 stands over a's 0.8 on 2500. p and q are equal.
-		assert.Equal(t, []string{"d", "c", "e", "p", "q", "a", "b"}, paths(r, week(1), week(0), 0, 100, nil))
+		// d is new: 2100 stands over c's 4000. e's 2.2 on 2200 stands over a's — but a, read less than the week before
+		// (2500 against 3000), is in no row; nor are p and q, read the same in both weeks, nor b, falling.
+		assert.Equal(t, []string{"d", "c", "e"}, paths(r, week(1), week(0), 0, 100, nil))
 	})
 	t.Run("a document under the bound is in no row; a Task is left out before the limit", func(t *testing.T) {
-		assert.Equal(t, []string{"d", "c", "e", "a"}, paths(r, week(1), week(0), 2000, 10, nil), "b's 800 is under two thousand")
+		assert.Equal(t, []string{"d", "c", "e"}, paths(r, week(1), week(0), 2000, 10, nil),
+			"b's 800 is under two thousand, and a's 2500 stand under its 3000: a document read less is in no row")
 		// The Task's 5000 would be the first of ops were it a document: it is new, and read more than any of them.
 		assert.Equal(t, []string{"d"}, paths(r, week(1), week(0), 2000, 1, []string{ops.ID}))
 	})
 	t.Run("the bundles' restriction is the statement's filter", func(t *testing.T) {
 		assert.Equal(t, []string{"c"}, paths(r, week(1), week(0), 2000, 10, []string{beta.ID}))
-		assert.Equal(t, []string{"d", "e", "a"}, paths(r, week(1), week(0), 2000, 10, []string{ops.ID}))
+		assert.Equal(t, []string{"d", "e"}, paths(r, week(1), week(0), 2000, 10, []string{ops.ID}))
 	})
 	t.Run("a week before the record's first is not measured: no row of it stands for any document", func(t *testing.T) {
 		by, stood := growth(r, week(1), week(-1), 2000, 10, nil)
@@ -184,13 +190,34 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		// Six of the sixteen asked: the first three bundles' — a document of a later slug is not kept by an earlier id.
 		assert.Equal(t, []string{"aid/first", "aid/second", "bay/first", "bay/second", "cod/first", "cod/second"}, keysOf(week(5), week(4), 5000, 6, names))
 	})
+	t.Run("a document read less than the week before is in no row, one read the same is in none either; a new one and a growing one are", func(t *testing.T) {
+		// The list is of documents read MORE in the last closed week than in the one before: the statement filters so
+		// before it is cut — a filter after the cut would let a declining document take a place of the twenty.
+		s := newStore(t)
+		own := seedBundle(t, s, "own")
+		falling := seedFull(t, s, own, &conceptSpec{path: "falling", typ: typeNote, content: "the body of falling"})
+		same := seedFull(t, s, own, &conceptSpec{path: "same", typ: typeNote, content: "the body of same"})
+		growing := seedFull(t, s, own, &conceptSpec{path: "growing", typ: typeNote, content: "the body of growing"})
+		fresh := seedFull(t, s, own, &conceptSpec{path: "fresh", typ: typeNote, content: "the body of fresh"})
+		for _, d := range []store.ReadDelta{{ConceptID: falling, Opened: 10}, {ConceptID: same, Opened: 5}, {ConceptID: growing, Opened: 5}} {
+			growIn(s, week(0), d)
+		}
+		for _, d := range []store.ReadDelta{{ConceptID: falling, Opened: 5}, {ConceptID: same, Opened: 5}, {ConceptID: growing, Opened: 6},
+			{ConceptID: fresh, Opened: 5}} {
+			growIn(s, week(1), d)
+		}
+		assert.Equal(t, []string{"fresh", "growing"}, paths(s, week(1), week(0), 0, 100, nil),
+			"the new first by its reads, then the growing one; a falling and an equal document are in no row")
+	})
 	t.Run("a concept in the trash is in no row", func(t *testing.T) {
 		_, err := r.TrashConcept(ctx, beta.ID, "c", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"d", "e", "a"}, paths(r, week(1), week(0), 2000, 10, nil))
+		assert.Equal(t, []string{"d", "e"}, paths(r, week(1), week(0), 2000, 10, nil))
 	})
 	t.Run("nine weeks: the oldest is pruned and the rest stand; a prune that runs again takes nothing", func(t *testing.T) {
-		assert.Equal(t, []string{"p", "q"}, paths(r, week(8), week(7), 0, 100, nil))
+		// p and q were read alike in every week: in no row of a list of documents read more — q one more in the ninth.
+		grow(week(8), store.ReadDelta{ConceptID: q, Opened: 1})
+		assert.Equal(t, []string{"q"}, paths(r, week(8), week(7), 0, 100, nil))
 		_, stood := growth(r, week(8), week(7), 0, 100, nil)
 		assert.Equal(t, store.WeeksStanding{First: week(0), Stands: true}, stood)
 		gone, err := r.PruneReadsWeekly(ctx, week(1))

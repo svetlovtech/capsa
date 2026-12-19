@@ -133,11 +133,16 @@ func TestAdminPulseGrowthIsTheConsolesAndAnswersARestrictedToken(t *testing.T) {
 		_, _, err = svc.PutConcept(t.Context(), writer, c.slug, c.path, "---\ntype: Note\n---\n# "+c.path+"\n\nThe body of the note.")
 		require.NoError(t, err, c.path)
 	}
-	// Seven reads in each of the two closed weeks: the week before, and the last closed one.
+	// Seven reads in the week before the last closed one and ten in the last closed one: the block lists documents
+	// read more, so a document read the same in both weeks would be in no row.
 	for _, days := range []int{-14, -7} {
 		clockOf(svc, tuesday.AddDate(0, 0, days))
+		reads := 7
+		if days == -7 {
+			reads = 10
+		}
 		for _, c := range notes {
-			for range 7 {
+			for range reads {
 				require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/bundles/"+c.slug+"/concepts/"+c.path, both, "").status)
 			}
 		}

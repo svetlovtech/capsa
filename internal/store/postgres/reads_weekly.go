@@ -52,7 +52,9 @@ func (s *Store) weeksStanding(ctx context.Context) (store.WeeksStanding, error) 
 
 // readsGrowthHead is the growth's statement over the weeks' rows: a document with a row of the last closed week —
 // live, and no Task —, beside its own row of the week before where one stands. Only a document whose reads in the
-// last closed week reach $3 (thousandths) is in the answer, at most $4 rows. The record's first week is read beside
+// last closed week reach $3 (thousandths) and stand over the week before's is in the answer — a new document's always,
+// with no row there —, at most $4 rows: the list is of documents read MORE, and a filter after the cut would let a
+// declining document take a place. The record's first week is read beside
 // them: the week before is not measured where it is earlier than that. The bundle of each row is joined for its slug
 // alone, the last key of the order.
 const readsGrowthHead = `WITH record AS (SELECT min(week) AS first FROM concept_reads_weekly),
@@ -64,7 +66,8 @@ FROM l
 	JOIN concepts c ON c.id = l.concept_id AND c.deleted_at IS NULL AND c.type <> 'Task'
 	JOIN bundles bu ON bu.id = c.bundle_id
 	LEFT JOIN b ON b.concept_id = l.concept_id
-WHERE l.use >= $3`
+WHERE l.use >= $3
+	AND (b.use IS NULL OR l.use > b.use)`
 
 // readsGrowthOfBundles is the token's restriction on the growth, the statement's filter.
 const readsGrowthOfBundles = ` AND c.bundle_id = ANY($5)`
