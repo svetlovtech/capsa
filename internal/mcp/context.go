@@ -1,0 +1,327 @@
+package mcp
+
+// memory_context: a context pack for a query. One call answers what an agent otherwise assembles from
+// a search and a read of each hit — the hits in the search's order, each with the passage the search
+// matched and its neighbours along the links — within the byte budget asked for, bounded by the
+// server's. No model reads a pack and nothing in it is ranked again: a neighbour is listed, never
+// searched.
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"unicode/utf8"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The pack's own arguments and their bounds: the hits it holds, the bytes of a passage and the hops
+// of the links. A hop holds at most maxPackNeighbors neighbours.
+const (
+	defaultContextLimit = 5
+	maxContextLimit     = 20
+	defaultPassageBytes = 800
+	maxPassageBytes     = 4000
+	defaultContextHops  = 1
+	maxContextHops      = 2
+	maxPackNeighbors    = 20
+)
+
+var contextTool = &gomcp.Tool{
+	Name: "memory_context",
+	Description: "When a search's hits must be read at once, answer a context pack: the hits in the search's order, each with its passage and its " +
+		"neighbours along the links, to the hops asked. No model, no re-ranking: a neighbour is listed, never searched.",
+	Annotations: &readOnly,
+	InputSchema: contextSchema(),
+}
+
+// contextInput is memory_context's input: the search's choosing arguments, embedded as memory_search
+// takes them, and the pack's own. The pack's limit is its own — the hits it holds — and it shadows the
+// search's; fields, the listing's, is not the pack's: the schema refuses it. passage_bytes and hops
+// are pointers: 0 is asked of each, and absent is the default.
+type contextInput struct {
+	searchInput
+	Limit        int  `json:"limit"`
+	PassageBytes *int `json:"passage_bytes"`
+	Hops         *int `json:"hops"`
+	// Inspect is a look, not a use: no show is counted, the query log keeps no row and the journal
+	// none.
+	Inspect bool `json:"inspect"`
+}
+
+// packOptions is what a call asks of the pack: its limit, the bytes of a passage and the hops — each
+// the default when absent.
+type packOptions struct{ limit, passageBytes, hops int }
+
+// options reads the call's three: a limit of 0 is the default (the schema refuses the others), and a
+// passage of 0 bytes and 0 hops are asked, not defaulted.
+func (in contextInput) options() packOptions {
+	o := packOptions{limit: in.Limit, passageBytes: defaultPassageBytes, hops: defaultContextHops}
+	if o.limit <= 0 {
+		o.limit = defaultContextLimit
+	}
+	if in.PassageBytes != nil {
+		o.passageBytes = *in.PassageBytes
+	}
+	if in.Hops != nil {
+		o.hops = *in.Hops
+	}
+	return o
+}
+
+// documentView is one entry of a pack: a hit as the search's listing answers it — every key of the
+// search's hit but the passage, in its order — beside the passage and the neighbours. The fields are
+// declared here and not embedded: a document carries two keys of its own after the listing's.
+type documentView struct {
+	Bundle      string   `json:"bundle"`
+	Path        string   `json:"path"`
+	Type        string   `json:"type"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Status      string   `json:"status"`
+	TrustTier   string   `json:"trust_tier"`
+	Stale       bool     `json:"stale"`
+	Heading     string   `json:"heading,omitempty"`
+	Score       float32  `json:"score"`
+	Version     int      `json:"version"`
+	Snippet     string   `json:"snippet"`
+	Links       int      `json:"links"`
+	Tags        []string `json:"tags"`
+	Updated     string   `json:"updated"`
+	// Passage is the text of the chunk the search matched, to passage_bytes; a cut one ends with a
+	// marker saying how many bytes were left out. Absent when 0 was asked, or when the chunk is empty.
+	Passage string `json:"passage,omitzero"`
+	// Neighbors are the concept's along the links, to the hops asked: the nearest first, as memory_links
+	// orders them. Absent when 0 was asked; an empty list when the concept has none.
+	Neighbors []packNeighbor `json:"neighbors,omitzero"`
+}
+
+// packNeighbor is a neighbour of a pack's document, as memory_get names one — its path, title and type,
+// the link's kind and whether it leaves the document — with the hop it was reached by and, on the
+// second, the path of the first-hop neighbour it was reached through.
+type packNeighbor struct {
+	neighborView
+	Hops int    `json:"hops"`
+	Via  string `json:"via,omitzero"`
+}
+
+// contextOutput is memory_context's answer: the documents in the search's order, the search's own words
+// of its order, and the budget's — what was cut and what was dropped.
+type contextOutput struct {
+	Mode          string         `json:"mode"`
+	Documents     []documentView `json:"documents"`
+	LowConfidence bool           `json:"low_confidence"`
+	Fallback      string         `json:"fallback_reason,omitempty"`
+	Similar       string         `json:"fallback,omitempty"`
+	Reranker      string         `json:"reranker,omitempty"`
+	// Truncated says a passage was cut, a neighbour or an entry left out: anything the byte budget took.
+	Truncated bool `json:"truncated,omitempty"`
+	// Dropped is how many entries the byte budget left out, from the end of the search's order;
+	// DroppedPaths names them in that order.
+	Dropped      int      `json:"dropped,omitempty"`
+	DroppedPaths []string `json:"dropped_paths,omitzero"`
+	// Filtered is how many candidates the stale filter took out before the answer was chosen.
+	Filtered int `json:"filtered,omitempty"`
+	// QueryRunes is how many characters the query had when it was over the bound and was searched as
+	// its first ones; absent when it was searched whole.
+	QueryRunes int `json:"query_runes,omitempty"`
+}
+
+// pack is memory_context's handler: the search as memory_search makes it — the same arguments, the
+// same order, its hits counted as its — and each hit read beside it, the passage from the hit and the
+// neighbours from the links. An inspected call is a look: no show, no row anywhere.
+func (s *Server) pack(ctx context.Context, _ *gomcp.CallToolRequest, in contextInput) (*gomcp.CallToolResult, contextOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out contextOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	o := in.options()
+	q, res := searchQuery(contextTool.Name, in.searchInput, o.limit)
+	if res != nil {
+		return res, out, nil
+	}
+	if in.Inspect {
+		q.Unlogged = true
+		markUnjournaled(ctx)
+	}
+	r, err := s.svc.Search(ctx, tok, q)
+	if err != nil {
+		return fail(contextTool.Name, err), out, nil
+	}
+	out, err = s.contextPack(ctx, tok, r, o)
+	if err != nil {
+		return fail(contextTool.Name, err), out, nil
+	}
+	s.fitContext(&out)
+	return nil, out, nil
+}
+
+// contextPack is the pack as the service's answer makes it, before the byte budget: one entry per hit,
+// in the search's order — the hit as the listing answers it, with its passage and its neighbours. A
+// read of the links that fails, but for a concept that is gone, fails the call.
+func (s *Server) contextPack(ctx context.Context, tok *store.Token, r *service.Result, o packOptions) (contextOutput, error) {
+	out := contextOutput{Mode: r.Mode, Documents: make([]documentView, 0, len(r.Hits)), LowConfidence: r.LowConfidence,
+		Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
+	for _, h := range hitViews(r.Hits, projection(listingKeys)) {
+		d := documentOf(h)
+		if o.passageBytes > 0 {
+			d.Passage = packPassage(h.Text, o.passageBytes)
+		}
+		if o.hops > 0 {
+			neighbors, err := s.packNeighbors(ctx, tok, d.Bundle, d.Path, o.hops)
+			if err != nil {
+				return out, err
+			}
+			d.Neighbors = neighbors
+		}
+		out.Documents = append(out.Documents, d)
+	}
+	return out, nil
+}
+
+// documentOf is a hit as a pack's entry stands before its passage and its neighbours: the listing's
+// keys, in the listing's order, as the search's answer encodes them.
+func documentOf(h hitView) documentView {
+	return documentView{Bundle: h.Bundle, Path: h.Path, Type: h.Type, Title: h.Title, Description: h.Description, Status: h.Status,
+		TrustTier: h.TrustTier, Stale: h.Stale, Heading: h.Heading, Score: h.Score, Version: h.Version, Snippet: h.Snippet,
+		Links: h.Links, Tags: h.Tags, Updated: h.Updated}
+}
+
+// packPassage is a hit's passage to the bytes asked: the chunk's text from its start, at most limit
+// bytes and never through a character; a cut one ends with the marker saying how many bytes were left
+// out. No bytes asked (0): none.
+func packPassage(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(text) <= limit {
+		return text
+	}
+	end := limit
+	for end > 0 && !utf8.ValidString(text[:end]) {
+		end--
+	}
+	return text[:end] + cutMarker(len(text)-end)
+}
+
+// packNeighbors lists the neighbours of a concept to the hops asked: the first hop's — as
+// memory_links reads them, both ways, the nearest first — then, through each of them in that order,
+// the second hop's; none twice and none of the first hop again, and a hop holds at most
+// maxPackNeighbors. A concept that is gone has no links to read: it is walked around, not an error.
+func (s *Server) packNeighbors(ctx context.Context, tok *store.Token, bundle, path string, hops int) ([]packNeighbor, error) {
+	first, err := s.packLinks(ctx, tok, bundle, path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]packNeighbor, 0, len(first))
+	seen := map[string]bool{path: true}
+	for _, n := range first {
+		if !seen[n.Path] {
+			seen[n.Path] = true
+			out = append(out, packNeighbor{neighborView: n, Hops: 1})
+		}
+	}
+	if hops < maxContextHops {
+		return out, nil
+	}
+	second := make([]packNeighbor, 0, maxPackNeighbors)
+	for _, via := range out {
+		if len(second) == maxPackNeighbors {
+			break
+		}
+		links, err := s.packLinks(ctx, tok, bundle, via.Path)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range links {
+			if len(second) == maxPackNeighbors || seen[n.Path] {
+				continue
+			}
+			seen[n.Path] = true
+			second = append(second, packNeighbor{neighborView: n, Hops: maxContextHops, Via: via.Path})
+		}
+	}
+	return append(out, second...), nil
+}
+
+// packLinks is one hop's links as memory_links reads them — both ways, from the first, to
+// maxPackNeighbors — with a title never empty.
+func (s *Server) packLinks(ctx context.Context, tok *store.Token, bundle, path string) ([]neighborView, error) {
+	page, err := s.svc.ConceptLinks(ctx, tok, bundle, path, store.LinksBoth, nil, maxPackNeighbors)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil // in the trash, or gone between the search and this read: nothing to list
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]neighborView, 0, len(page.Links))
+	for _, n := range page.Links {
+		out = append(out, neighborView{Path: n.Path, Title: titleOf(n.Title, n.Path), Type: n.Type, Kind: n.Kind, Out: n.Out})
+	}
+	return out, nil
+}
+
+// fitContext brings a pack within the byte budget, and nothing in it changes the entries' order. The
+// passages are cut first — all to one number of bytes, the largest that fits, a cut one ending with
+// the marker —; then the neighbours go, the last entry's first; then the entries themselves, from the
+// end, counted in dropped and named in dropped_paths. A pack says truncated when anything was cut or
+// dropped. The search's own figures are the caller's: they are never cut.
+func (s *Server) fitContext(out *contextOutput) {
+	if s.fits(out) {
+		return
+	}
+	out.Truncated = true
+	longest := 0
+	for i := range out.Documents {
+		longest = max(longest, len(out.Documents[i].Passage))
+	}
+	cutTo := func(n int) contextOutput {
+		c := *out
+		c.Documents = slices.Clone(out.Documents)
+		for i := range c.Documents {
+			if p := &c.Documents[i]; len(p.Passage) > n {
+				p.Passage = packPassage(p.Passage, n)
+			}
+		}
+		return c
+	}
+	// The largest cap that fits: the answer only grows with it.
+	lo, hi := 0, longest
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if s.fits(cutTo(mid)) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	*out = cutTo(lo)
+	if s.fits(out) {
+		return
+	}
+	for i := len(out.Documents) - 1; i >= 0; i-- {
+		out.Documents[i].Neighbors = nil
+		if s.fits(out) {
+			return
+		}
+	}
+	for len(out.Documents) > 0 {
+		last := out.Documents[len(out.Documents)-1]
+		out.Documents = out.Documents[:len(out.Documents)-1]
+		out.Dropped++
+		out.DroppedPaths = append(out.DroppedPaths, last.Path)
+		if s.fits(out) {
+			break
+		}
+	}
+	// The entries went from the end: their paths are named in the search's order, and — when not even
+	// an empty pack fits — cut from the last of them, dropped still saying how many went.
+	slices.Reverse(out.DroppedPaths)
+	for len(out.DroppedPaths) > 0 && !s.fits(out) {
+		out.DroppedPaths = out.DroppedPaths[:len(out.DroppedPaths)-1]
+	}
+}
