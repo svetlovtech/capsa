@@ -71,7 +71,7 @@ func TestTrendsOverRowsOfEachWeek(t *testing.T) {
 
 	now := time.Now()
 	week := 7 * 24 * time.Hour
-	w := store.TrendWindow{LastFrom: now.Add(-2 * week), LastUntil: now.Add(-week), ThisFrom: now.Add(-week), ThisUntil: now}
+	w := store.TrendWindow{LastFrom: now.Add(-2 * week), ThisFrom: now.Add(-week), ThisUntil: now}
 
 	got, err := s.Trends(ctx, w, nil)
 	require.NoError(t, err)
@@ -88,7 +88,7 @@ func TestTrendsOverRowsOfEachWeek(t *testing.T) {
 	require.NoError(t, err)
 	// The state of to-day is read at the window's end: the window is made again, after the delete.
 	now = time.Now()
-	w = store.TrendWindow{LastFrom: now.Add(-2 * week), LastUntil: now.Add(-week), ThisFrom: now.Add(-week), ThisUntil: now}
+	w = store.TrendWindow{LastFrom: now.Add(-2 * week), ThisFrom: now.Add(-week), ThisUntil: now}
 	got, err = s.Trends(ctx, w, []string{b.ID})
 	require.NoError(t, err)
 	assert.Equal(t, [2]int{0, 1}, got.Documents, "a concept in the trash is not a document")

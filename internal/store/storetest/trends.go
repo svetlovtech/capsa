@@ -39,7 +39,7 @@ func Trends(t *testing.T, newStore Factory) {
 	// in the last second, and the windows are moved around them.
 	now := time.Now()
 	week := func(end time.Time) store.TrendWindow {
-		return store.TrendWindow{LastFrom: end.Add(-14 * 24 * time.Hour), LastUntil: end.Add(-7 * 24 * time.Hour), ThisFrom: end.Add(-7 * 24 * time.Hour), ThisUntil: end}
+		return store.TrendWindow{LastFrom: end.Add(-14 * 24 * time.Hour), ThisFrom: end.Add(-7 * 24 * time.Hour), ThisUntil: end}
 	}
 
 	t.Run("the week that holds the fixture counts its rows, and the week before none", func(t *testing.T) {

@@ -85,7 +85,7 @@ func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*Tren
 	}
 	until := time.Now()
 	length := time.Duration(days) * 24 * time.Hour
-	w := store.TrendWindow{LastFrom: until.Add(-2 * length), LastUntil: until.Add(-length), ThisFrom: until.Add(-length), ThisUntil: until}
+	w := store.TrendWindow{LastFrom: until.Add(-2 * length), ThisFrom: until.Add(-length), ThisUntil: until}
 	total := &store.TrendsCounts{}
 	ask := func(repo store.Store) error {
 		part, err := repo.Trends(ctx, w, tok.BundleIDs)
@@ -133,7 +133,7 @@ func viewOf(days int, w store.TrendWindow, c *store.TrendsCounts) *TrendsView {
 	why := func(s string) *Unanswered { return &Unanswered{Why: s} }
 	return &TrendsView{
 		Days:    days,
-		Windows: TrendWindows{LastFrom: w.LastFrom, LastUntil: w.LastUntil, ThisFrom: w.ThisFrom, ThisUntil: w.ThisUntil},
+		Windows: TrendWindows{LastFrom: w.LastFrom, LastUntil: w.ThisFrom, ThisFrom: w.ThisFrom, ThisUntil: w.ThisUntil},
 		Numbers: TrendsNumbers{
 			Bundles:         pair(TrendState, c.Bundles),
 			Concepts:        pair(TrendState, c.Concepts),

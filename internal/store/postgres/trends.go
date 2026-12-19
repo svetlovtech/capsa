@@ -38,7 +38,8 @@ const (
 	trendChanged = ` AND changed`
 )
 
-// trendsStatement is the one statement: the events of the last window (1, 2) and of this one (3, 4), then the
+// trendsStatement is the one statement — the last window's bounds (1, 2) and this one's (3, 4), the seam twice —:
+// the events of the last window and of this one, then the
 // states at the end of each — the concepts' restriction first, the feed's, the query log's, the bundles'.
 var trendsStatement = `SELECT
 	` + fmt.Sprintf(trendWritten, 1, 2, "%[1]s") + `,
@@ -55,7 +56,7 @@ var trendsStatement = `SELECT
 // Trends counts, over the two windows, the events of each and reads the states at each window's end — the
 // documents and the bundles of the given bundles, none given every bundle. One statement answers every count.
 func (s *Store) Trends(ctx context.Context, w store.TrendWindow, bundleIDs []string) (*store.TrendsCounts, error) {
-	args := []any{w.LastFrom, w.LastUntil, w.ThisFrom, w.ThisUntil}
+	args := []any{w.LastFrom, w.ThisFrom, w.ThisFrom, w.ThisUntil}
 	ofConcept, ofFeed, ofQuery, ofBundle := "", "", "", ""
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)

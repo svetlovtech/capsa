@@ -6,11 +6,10 @@ import (
 
 // The trend of Home's numbers: two windows of days back to back, and what one database counted in each.
 
-// TrendWindow is two windows back to back — the last one [LastFrom, LastUntil) and this one [ThisFrom, ThisUntil) —
-// of the same length: the events are counted in each, and a state is read as it stands at each window's end.
+// TrendWindow is two windows back to back of the same length — the last one [LastFrom, ThisFrom) and this one
+// [ThisFrom, ThisUntil) —: the events are counted in each, and a state is read as it stands at each window's end.
 type TrendWindow struct {
 	LastFrom  time.Time
-	LastUntil time.Time
 	ThisFrom  time.Time
 	ThisUntil time.Time
 }
