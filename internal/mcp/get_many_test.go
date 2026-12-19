@@ -351,7 +351,6 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 // left them.
 func TestMemoryGetListCountsTheEntriesItReturns(t *testing.T) {
 	f, wide := threeNotes(t)
-	e := f.endpoint(t, f.plain[tokenReader])
 	reads := func(m map[string]any) map[string]any {
 		r, ok := m["reads"].(map[string]any)
 		require.True(t, ok, "memory_get answers reads: %v", m["reads"])
@@ -369,7 +368,7 @@ func TestMemoryGetListCountsTheEntriesItReturns(t *testing.T) {
 	// The budget: the whole list less the third entry and half of the second — the first stands whole,
 	// the second is cut, the third is dropped.
 	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(whole) - len(compact(t, rows[2])) - 1 - len(compact(t, rows[1]))/2})
-	e = f.endpoint(t, f.plain[tokenReader])
+	e := f.endpoint(t, f.plain[tokenReader])
 	got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"]}`)
 	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
 	cut := listed(t, got)
