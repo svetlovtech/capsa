@@ -104,9 +104,11 @@ file's order —
 {"name":"home","url":"http://127.0.0.1:8116","reached":false,"token":"unknown"}
 ```
 
-`reached` is true for a ping's answer alone: `token` is then `active` or `refused`. A ping answered with a
-status that is not 2xx, with nothing, with an error or with a body that is cut leaves `reached: false` and
-`token: unknown`. Exit 0 when every server answered, 1 when one did not, naming it.
+`reached` is true for a ping's answer alone: `token` is then `active` or `refused` — a 401 or a 403 is the token's
+refusal, not a silent server: reached, its token refused. A ping answered with any other status that is not 2xx,
+with nothing, with an error or with a body that is cut leaves `reached: false` and `token: unknown`. Exit 0 when
+every server answered with its token active; 1 when one did not answer or refused its token, naming each group
+by its word.
 
 ## 7. The end
 

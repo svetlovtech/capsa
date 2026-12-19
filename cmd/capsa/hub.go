@@ -133,7 +133,7 @@ func newHubCmd(c *cli) *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&check, "check", false, "ask each server whether it is there and its token is active — one JSON object a server on stdout — and read no stdin; exit 1 when one did not answer")
+	cmd.Flags().BoolVar(&check, "check", false, "ask each server whether it is there and its token is active — one JSON object a server on stdout — and read no stdin; exit 1 when one did not answer or refused its token")
 	return cmd
 }
 
@@ -158,17 +158,35 @@ func runHub(c *cli, plan hubDoor, check bool) error {
 		return fmt.Errorf("hub: %w", err)
 	}
 	enc := json.NewEncoder(os.Stdout)
-	var away []string
+	// A server that refused its token counts against the run as one that did not answer: every
+	// call to it would fail.
+	var away, cross []string
 	for _, row := range rows {
 		_ = enc.Encode(row)
-		if !row.Reached {
+		switch {
+		case !row.Reached:
 			away = append(away, row.Name)
+		case row.Token == "refused":
+			cross = append(cross, row.Name)
 		}
 	}
-	if len(away) > 0 {
-		return fmt.Errorf("%s: server %s did not answer", serversFileEnv, strings.Join(quotedNames(away), ", "))
+	if len(away) > 0 || len(cross) > 0 {
+		return fmt.Errorf("%s: %s", serversFileEnv, strings.Join(checkFailures(away, cross), "; "))
 	}
 	return nil
+}
+
+// checkFailures words the servers --check counts against the run, each group by its word: those
+// that did not answer and those that refused their token.
+func checkFailures(away, cross []string) []string {
+	var parts []string
+	if len(away) > 0 {
+		parts = append(parts, "server "+strings.Join(quotedNames(away), ", ")+" did not answer")
+	}
+	if len(cross) > 0 {
+		parts = append(parts, "server "+strings.Join(quotedNames(cross), ", ")+" refused its token")
+	}
+	return parts
 }
 
 // quotedNames is a list of names as an error quotes them.

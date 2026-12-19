@@ -137,8 +137,8 @@ func TestHubCmdTheFileReadAsTheHubReadsIt(t *testing.T) {
 }
 
 // `capsa hub --check` asks each server and reads no stdin: one JSON object a server on stdout — a
-// server reached with an active token, one not reached — and exit 1 when one did not answer, 0 when
-// every one did.
+// server reached with an active token, one not reached — and exit 1 when one did not answer or
+// refused its token, 0 when every one answered with its token active.
 func TestHubCmdCheck(t *testing.T) {
 	address, plain := mcpDoor(t)
 	clearSettings(t)
@@ -170,6 +170,38 @@ func TestHubCmdCheck(t *testing.T) {
 	assert.Equal(t, "unknown", row["token"])
 	assert.Contains(t, out.stderr, "home")
 	assert.NotContains(t, out.stderr, "mem_not_a_token")
+
+	// A server that answers 401 to its token is reached, and its token refused: its row says so,
+	// and the command exits 1 naming it by that word — every call to it would fail.
+	t.Setenv(tokenVar("grumpy"), "mem_not_a_token")
+	path = hubFile(t, hubServer("grumpy", address))
+	t.Setenv(serversFileEnv, path)
+	code, out = runArgs(t, cmdHub, "--check")
+	assert.Equal(t, exitFail, code, out.stderr)
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(out.stdout)), &row))
+	assert.Equal(t, "grumpy", row["name"])
+	assert.Equal(t, true, row["reached"])
+	assert.Equal(t, "refused", row["token"])
+	assert.Contains(t, out.stderr, `server "grumpy" refused its token`)
+	assert.NotContains(t, out.stderr, "did not answer", "one group by its word")
+	assert.NotContains(t, out.stdout, "mem_not_a_token")
+
+	// Both groups in one run: each is named by its own word.
+	t.Setenv(tokenVar("home"), "mem_not_a_token")
+	path = hubFile(t, hubServer("work", address), hubServer("home", "http://"+closedPort(t)), hubServer("grumpy", address))
+	t.Setenv(serversFileEnv, path)
+	code, out = runArgs(t, cmdHub, "--check")
+	assert.Equal(t, exitFail, code, out.stderr)
+	assert.Contains(t, out.stderr, `server "home" did not answer; server "grumpy" refused its token`)
+}
+
+// The failure of --check names each group of servers by its word, in the file's order.
+func TestHubCheckFailures(t *testing.T) {
+	assert.Equal(t, []string{`server "home" did not answer`}, checkFailures([]string{"home"}, nil))
+	assert.Equal(t, []string{`server "grumpy" refused its token`}, checkFailures(nil, []string{"grumpy"}))
+	assert.Equal(t, []string{`server "home", "lab" did not answer`, `server "grumpy" refused its token`},
+		checkFailures([]string{"home", "lab"}, []string{"grumpy"}))
+	assert.Empty(t, checkFailures(nil, nil), "every server answered with its token active")
 }
 
 // The hub against the real door, through the command: the file names the door, one tools/list over
