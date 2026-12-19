@@ -1735,6 +1735,69 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, mustNames(t, e), toolMemoryEdit)
 }
 
+// memory_edit substitutes a literal text inside one section: the answer says op substitute and how many occurrences
+// changed, the other operations' answers carry no count, and every refusal names a key, a heading or a count — never
+// a text of the body. The schema holds find and replace_with to their bounds.
+func TestMemoryEditSubstitute(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\nThe backup is nightly.\n\n## Rollback\n\nRun the rollback script.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	call := `{"bundle":"ops","path":"runbooks/restore",`
+	edit := func(args string) map[string]any { return e.must(toolMemoryEdit, call+args+`}`) }
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	// The refusals come first and write nothing: a key, a heading or a count — never a text.
+	for args, want := range map[string]string{
+		`"section":"Backup","find":"nightly"`:                                            `Error: memory_edit: capsa: invalid section: find needs replace_with — an empty string removes the text, an absent key is no edit`,
+		`"section":"Backup","find":"nightly","replace_with":"nightly"`:                   "Error: memory_edit: capsa: invalid section: the replacement is the text itself",
+		`"section":"Backup","find":"nightly","replace_with":"x","content":"y"`:           "Error: memory_edit: capsa: invalid section: find replaces a text inside the section: it takes replace_with, not content, append, delete or rename",
+		`"section":"Backup","find":"nightly","replace_with":"x","append":true`:           "Error: memory_edit: capsa: invalid section: find replaces a text inside the section: it takes replace_with, not content, append, delete or rename",
+		`"section":"Backup","content":"y","all":true`:                                    "Error: memory_edit: capsa: invalid section: all replaces every occurrence of a text: name it in find",
+		`"section":"Backup","find":"ackup","replace_with":"x"`:                           `Error: memory_edit: capsa: invalid section: the text stands 2 times in the section "Backup"; name all: true to replace every one`,
+		`"section":"Rollback","find":"a secret sentence of the body","replace_with":"x"`: `Error: memory_edit: capsa: text not found: the text stands 0 times in the section "Rollback"; memory_get with section returns it as it is written`,
+		`"section":"Ghost","find":"a secret sentence of the body","replace_with":"x"`:    `Error: memory_edit: capsa: section not found: "Ghost"`,
+	} {
+		t.Run(args, func(t *testing.T) {
+			got := e.fails(toolMemoryEdit, call+args+`}`)
+			assert.Contains(t, got, want)
+			assert.NotContains(t, got, "a secret sentence of the body", "a refusal carries no text of the body")
+		})
+	}
+	assert.Equal(t, file, content(), "a refused substitute writes nothing")
+
+	// Once: case-sensitive, the heading and the other section untouched.
+	r := edit(`"section":"Backup","find":"the backup","replace_with":"a snapshot"`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "substitute", "replaced": float64(1)}, r)
+	assert.Equal(t, strings.Replace(file, "Take the backup first.", "Take a snapshot first.", 1), content(), "every other byte stands")
+
+	// The four operations answer as before: no count stands in their answer.
+	r = edit(`"section":"Rollback","content":"Run the rollback script, then verify."`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(3), "changed": true, "op": "replace"}, r)
+
+	// all asked, the text allowed to go, the expected version honoured.
+	r = edit(`"section":"Backup","find":"backup","replace_with":"","all":true,"expected_version":3`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(4), "changed": true, "op": "substitute", "replaced": float64(1)}, r)
+	assert.Contains(t, content(), "## Backup\n\nTake a snapshot first.\nThe  is nightly.\n")
+	assert.Contains(t, e.fails(toolMemoryEdit, call+`"section":"Backup","find":"is","replace_with":"was","expected_version":3}`), "is at version 4, not 3")
+
+	// The schema's bounds: find is 1 to 4096 bytes; replace_with is bounded by the request's own bound.
+	assert.Contains(t, e.fails(toolMemoryEdit, call+`"section":"Backup","find":"`+strings.Repeat("x", 4097)+`","replace_with":"y"}`), "find")
+	assert.Contains(t, e.fails(toolMemoryEdit, call+`"section":"Backup","find":"","replace_with":"y"}`), "find")
+	var schema struct {
+		Properties map[string]struct {
+			MinLength int `json:"minLength"`
+			MaxLength int `json:"maxLength"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(editSchema), &schema))
+	assert.Equal(t, 1, schema.Properties["find"].MinLength)
+	assert.Equal(t, 4096, schema.Properties["find"].MaxLength)
+	assert.Equal(t, maxRequestBytes, schema.Properties["replace_with"].MaxLength, "the bound of a body is the bound of the request that carries it")
+}
+
 // memory_deprecate takes expected_version: a stale one is refused with both
 // versions; the schema refuses anything below 1 — a deprecation makes no
 // sense for a concept that does not exist.

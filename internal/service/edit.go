@@ -100,8 +100,8 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 // editInfo says what an edit did: its operation, the position of the heading among the body's headings (1-based; 0 for an append)
 // and, for a substitute, how many occurrences changed.
 type editInfo struct {
-	op      string
-	heading int
+	op       string
+	heading  int
 	replaced int
 }
 
