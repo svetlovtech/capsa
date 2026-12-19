@@ -50,6 +50,14 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		target, unjournaled := new(string), new(bool)
 		ctx := context.WithValue(context.WithValue(r.Context(), targetKey{}, target), unjournaledKey{}, unjournaled)
 		r = r.WithContext(ctx)
+		// A session's GET that carries inspect=true is a look, not a use, whatever route answers it: the console's
+		// switch marks every read of a page with it, and a row is left out here for the routes that count nothing to
+		// begin with — the bundles' listing, the change feed, the misses, a board, a hygiene — as the concept's GET
+		// and the search leave theirs out on both doors. A bearer's call is a row as before: the switch is the
+		// console's. Another value of the parameter is the handler's business.
+		if bearer.SessionOf(ctx) != nil && r.Method == http.MethodGet && r.URL.Query().Get(paramInspect) == "true" {
+			*unjournaled = true
+		}
 		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
 		// goes on to the server, which ends the answer of an export as the handler meant it to.
 		defer journalCall(ctx, svc, tok, name, bundleQuery, target, unjournaled, r, sw, start)
