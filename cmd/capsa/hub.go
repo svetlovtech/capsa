@@ -105,8 +105,8 @@ func newHubCmd(c *cli) *cobra.Command {
 			if os.Getenv(serverEnv) != "" {
 				return usagef("%s and %s are both set: one door at a time — capsa mcp is the bridge of the one server, capsa hub the door of the file's; unset the one this machine does not use", serverEnv, serversFileEnv)
 			}
-			if strings.TrimSpace(plan.before[envDatabaseURL]) != "" {
-				return usagef("%s and %s are both set: one door at a time — capsa hub opens no database, the servers hold it; unset the one this machine does not use", envDatabaseURL, serversFileEnv)
+			if strings.TrimSpace(plan.before[databaseEnv]) != "" {
+				return usagef("%s and %s are both set: one door at a time — capsa hub opens no database, the servers hold it; unset the one this machine does not use", databaseEnv, serversFileEnv)
 			}
 			c.cfg.DatabaseURL = "" // the command opens none: a file's database is no second door
 			return err
