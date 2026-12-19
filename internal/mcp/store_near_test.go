@@ -129,7 +129,7 @@ func TestStoreAnswersNearOnACreate(t *testing.T) {
 	r := e.must(toolMemoryStore, args)
 	assert.Equal(t, true, r["created"])
 	n := nearOf(t, r)
-	assert.Equal(t, "hybrid", n["mode"])
+	assert.Equal(t, "vector", n["mode"], "the vector search by name, whatever the service's default")
 	assert.NotContains(t, n, "fallback_reason")
 	assert.NotContains(t, n, "truncated", "three short hits fit: %s", compact(t, n))
 	rows := nearestThree(t, n, claimContextNearPaths)
@@ -161,11 +161,10 @@ func args2(path string) string {
 	return `{"bundle":"kb","path":"` + path + `","content":` + js(storeNearFile) + `}`
 }
 
-// Without an embeddings provider near answers by words with the reason; a
-// token restricted to another bundle never meets a foreign concept; long
-// titles are cut — the farthest dropped, a hit never shortened — and a
-// search that fails leaves the write stored, near absent of hits and
-// saying why.
+// Without an embeddings provider near answers by words with the reason — no cosine stands, so no
+// warning; a token restricted to another bundle never meets a foreign concept; long titles are cut — the
+// farthest dropped, a hit never shortened — and a search the store refuses leaves the write stored, near
+// saying it could not be read.
 func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *testing.T) {
 	// No provider: the word search answers.
 	f := newFixtureWithoutProvider(t)
@@ -187,10 +186,10 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 	r := g.endpoint(t, plain).must(toolMemoryStore, `{"bundle":"other","path":"`+storeNearPath+`","content":`+js(storeNearFile)+`}`)
 	assert.Equal(t, []string{"notes/elsewhere"}, rowPaths(contextRows(t, nearOf(t, r), "related")), "the token's bundles alone")
 
-	// Long titles: the bound of 600 bytes holds one hit whole, the rest is
-	// dropped, and truncated says so.
+	// Long titles, worded away from the new concept so that no warning stands beside them: the bound of
+	// 600 bytes holds one hit whole, the rest is dropped, and truncated says so.
 	h := newFixture(t)
-	long := strings.Repeat("Deploy the payment service with ansible ", 6)
+	long := strings.Repeat("Rolling releases of the billing stack through CI ", 6)
 	for _, path := range []string{"notes/long-a", "notes/long-b", "notes/long-c"} {
 		h.put(t, claimContextSlug, path, "---\ntype: Note\ntitle: "+long+"\n---\n"+long)
 	}
@@ -200,14 +199,15 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 	assert.Equal(t, true, n["truncated"], "three long hits do not fit 600 bytes")
 	assert.LessOrEqual(t, len(compact(t, n)), nearBytes, "near is fitted to its bound")
 	rows := contextRows(t, n, "related")
-	assert.NotEmpty(t, rows)
+	assert.NotEmpty(t, rows, "the near: %s", compact(t, n))
 	assert.Less(t, len(rows), 3)
 	for _, row := range rows {
 		assert.Equal(t, strings.TrimSpace(long), row["title"], "a hit is never shortened")
 	}
 
-	// A search whose vector leg fails in the store: the write is stored, the words answer
-	// the near view and say which leg failed — never a failed write, never the provider blamed.
+	// A search whose vector leg fails in the store: the write is stored, and the near — the vector
+	// search's read, by name — could not be made: near says so, names no mode and no leg, and never a
+	// failed write, never the provider blamed.
 	i, tr := newFixtureWithRefusedSearch(t)
 	tr.on.Store(true)
 	e = i.endpoint(t, i.plain[tokenWriter])
@@ -215,10 +215,10 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 	assert.Equal(t, true, r["created"], "the write is not the read's to fail")
 	assert.EqualValues(t, 1, r[keyVersion])
 	n = nearOf(t, r)
-	assert.Contains(t, n["fallback_reason"], "vector search failed")
-	assert.NotContains(t, n["fallback_reason"], "embedding provider failed", "the store failed, not the provider")
+	assert.Equal(t, nearUnreadReason, n["fallback_reason"], "the store failed, not the provider")
+	assert.Equal(t, "", n["mode"], "no leg answered the mirror")
 	assert.Empty(t, contextRows(t, n, "related"))
-	assert.Equal(t, "fts", n["mode"], "the words answered the leg the provider failed")
+	assertNoWarning(t, r, "a near that could not be read")
 	got := e.must(toolMemoryGet, `{"bundle":"kb","path":"`+storeNearPath+`"}`)
 	assert.Equal(t, storeNearTitle, got["title"], "the concept is stored")
 }
@@ -261,36 +261,48 @@ func TestFitNearDropsTheFarthestFirst(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, rowPathsOf(got.Related), "the nearest stay")
 }
 
-// nearWarningOf answers the warning in the vector mode alone — with or without a reranker's suffix — over
-// the hits at the bound or closer, the nearest first, and its sentence; the other modes answer none.
-func TestNearWarningStandsInTheVectorModeAlone(t *testing.T) {
-	hits := []nearHit{{Path: "a", Score: 0.97}, {Path: "b", Score: nearDuplicateScore}, {Path: "c", Score: 0.84}}
-	for _, tc := range []struct {
-		mode  string
-		paths []string
-	}{
-		{"vector", []string{"a", "b"}},
-		{"vector" + rerankSuffix, []string{"a", "b"}},
-		{"hybrid", nil},
-		{"fts", nil},
-		{"similar", nil},
-		{"", nil},
-	} {
-		w := nearWarningOf(&nearView{Mode: tc.mode, Related: hits})
-		if tc.paths == nil {
-			assert.Nil(t, w, "%s: no warning", tc.mode)
-			continue
-		}
-		require.NotNil(t, w, tc.mode)
-		assert.Equal(t, tc.paths, duplicatePathsOf(w.NearDuplicate), "%s: those at the bound or closer, the nearest first", tc.mode)
-		assert.Equal(t, float32(nearDuplicateScore), w.NearDuplicate[1].Score, "the score as near carries it")
+// nearWarningOf answers the warning over the hits that carry a cosine — the vector leg's — at the bound or
+// closer (the bound's edge stands), the nearest first, with its sentence; a hit with no cosine is another
+// leg's, whatever its score, and the mode's name decides nothing.
+func TestNearWarningStandsOnTheCosine(t *testing.T) {
+	at, over, under := float32(nearDuplicateScore), float32(0.97), float32(0.84)
+	hits := []nearHit{{Path: "a", Cosine: &over, Score: over}, {Path: "b", Cosine: &at, Score: at}, {Path: "c", Cosine: &under, Score: under}, {Path: "d", Score: 1}}
+	for _, mode := range []string{"vector", "vector+rerank", "hybrid", "fts", "similar", ""} {
+		w := nearWarningOf(&nearView{Mode: mode, Related: hits})
+		require.NotNil(t, w, mode)
+		assert.Equal(t, []string{"a", "b"}, duplicatePathsOf(w.NearDuplicate), "%s: those at the bound or closer, the nearest first", mode)
+		assert.Equal(t, at, w.NearDuplicate[1].Score, "%s: the edge of the bound stands, with its score", mode)
 		assert.Equal(t, "2 concepts stand near this one at 0.85 or closer: read them and update one instead of keeping a copy", w.Text)
 	}
 	one := nearWarningOf(&nearView{Mode: "vector", Related: hits[:1]})
 	assert.Equal(t, "1 concept stands near this one at 0.85 or closer: read it and update it instead of keeping a copy", one.Text)
-	assert.Nil(t, nearWarningOf(&nearView{Mode: "vector", Related: hits[2:]}), "below the bound: no warning")
+	assert.Nil(t, nearWarningOf(&nearView{Mode: "vector", Related: hits[2:3]}), "below the bound: no warning")
+	assert.Nil(t, nearWarningOf(&nearView{Mode: "vector", Related: hits[3:]}), "a hit with no cosine is not the vector leg's, whatever its score")
 	assert.Nil(t, nearWarningOf(&nearView{Mode: "vector", Related: []nearHit{}}), "nothing near: no warning")
-	assert.Nil(t, nearWarningOf(&nearView{Fallback: "the concept has neither a title nor a description to search by", Related: []nearHit{}}), "neither a title nor a description: no mode, no warning")
+	assert.Nil(t, nearWarningOf(&nearView{Fallback: "the concept has neither a title nor a description to search by", Related: []nearHit{}}), "neither a title nor a description: no cosine, no warning")
+}
+
+// nearViewOf shows the cosine of a hit the vector leg placed — one number for the list and for the warning,
+// never above 1 — and keeps the word search's score for a hit another leg placed; the cosine is not a key.
+func TestNearViewShowsTheCosine(t *testing.T) {
+	pure, above, worded := float32(0.93), float32(1.0000001), float32(12.5)
+	n := &service.Near{Mode: service.ModeVector, Related: []service.Hit{
+		{Path: "a", Score: 0.99, Cosine: &pure},
+		{Path: "b", Score: above, Cosine: &above},
+		{Path: "c", Score: worded},
+	}}
+	v := nearViewOf(n)
+	require.Len(t, v.Related, 3)
+	assert.Equal(t, pure, v.Related[0].Score, "the cosine is shown, not the boosted score")
+	require.NotNil(t, v.Related[0].Cosine)
+	assert.Equal(t, pure, *v.Related[0].Cosine)
+	assert.Equal(t, float32(1), v.Related[1].Score, "never above 1")
+	assert.Equal(t, float32(1), *v.Related[1].Cosine)
+	assert.Nil(t, v.Related[2].Cosine, "another leg's hit")
+	assert.Equal(t, worded, v.Related[2].Score, "the word answer's fallback keeps its score")
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "cosine", "the cosine reaches the answer as the score alone")
 }
 
 // fitNear keeps the nearest hits and the warning when the bound is short: the farthest hits go first, the
@@ -338,30 +350,6 @@ func duplicatePathsOf(dups []nearDuplicate) []string {
 	return out
 }
 
-// wordRefuser is a store whose word search fails, once armed: every other read and write goes through to
-// the store it wraps — the word search alone. With it the near of a create is answered by the vectors
-// alone: the vector mode, where the score is a cosine.
-type wordRefuser struct {
-	store.Store
-	on atomic.Bool
-}
-
-func (r *wordRefuser) SearchFTS(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
-	if r.on.Load() {
-		return nil, errors.New("refused")
-	}
-	return r.Store.SearchFTS(ctx, text, f, limit)
-}
-
-// newFixtureWithRefusedWords arms the refuser after seed: everything a test stores goes through, and the
-// word search alone fails.
-func newFixtureWithRefusedWords(t *testing.T) (*fixture, *wordRefuser) {
-	t.Helper()
-	wr := &wordRefuser{Store: teststore.Store(t)}
-	svc := service.New(wr, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	return newFixtureWith(t, wr, svc), wr
-}
-
 // nearCopy is a concept written like the new one's title and description: by the fake's vectors it stands
 // at the bound of a near-duplicate or closer.
 const nearCopyPath = "notes/copy"
@@ -387,10 +375,9 @@ func assertNoWarning(t *testing.T, answer map[string]any, why string) {
 // vector mode, carries a warning beside near — the id and the score of that concept, the nearest first,
 // and a sentence in the text view — and the write is stored as to-day: the lint's counts, the audit row.
 func TestStoreWarnsOfANearDuplicateOnACreate(t *testing.T) {
-	f, wr := newFixtureWithRefusedWords(t)
+	f := newFixture(t)
 	seedClaimContext(t, f)
 	f.put(t, claimContextSlug, nearCopyPath, nearCopyFile)
-	wr.on.Store(true)
 	e := f.endpoint(t, f.plain[tokenWriter])
 	_, text := e.call(toolMemoryStore, args2(storeNearPath))
 	r := mustJSON(t, text)
@@ -402,8 +389,8 @@ func TestStoreWarnsOfANearDuplicateOnACreate(t *testing.T) {
 		assert.False(t, has, "a file the linter found nothing in answers no lint, as to-day")
 	}
 	n := nearOf(t, r)
-	assert.Equal(t, "vector", n["mode"], "the words failed, the vectors answered")
-	assert.Equal(t, "word search failed: refused", n["fallback_reason"])
+	assert.Equal(t, "vector", n["mode"], "the vector search by name, under a service whose default is hybrid")
+	assert.NotContains(t, n, "fallback_reason", "both legs stand: nothing fell back")
 	// Near as to-day — the copy the nearest, a hit a way in — under the one bound: the warning rides
 	// in near's bytes, and the farthest hit may go for it, truncated saying so.
 	rows := nearestThree(t, n, nil)
@@ -435,48 +422,93 @@ func TestStoreWarnsOfANearDuplicateOnACreate(t *testing.T) {
 	assertNoWarning(t, r, "an update")
 }
 
-// No warning stands below the bound, nor in a mode whose score is not a cosine — the hybrid's fused
-// share, the word search's rank. (A concept with neither a title nor a description is not reachable through
-// memory_store: a file without a title is stored under its path's base — internal/service/rows.go — and the
-// service's own test covers the reason; the warning of such a near is the table's, above.)
-func TestStoreAnswersNoWarningBelowTheBoundAndInOtherModes(t *testing.T) {
-	// The vector mode, and nothing at the bound: the three written like the title stand under it.
-	f, wr := newFixtureWithRefusedWords(t)
+// No warning stands below the bound; and under a DEFAULT service — hybrid for every other caller — the near
+// answers vector and the warning stands for the copy: the hybrid is no longer near's mode. (A concept with
+// neither a title nor a description is not reachable through memory_store: a file without a title is stored
+// under its path's base — internal/service/rows.go — and the service's own test covers the reason; the
+// warning of such a near is the table's, above.)
+func TestStoreAnswersNoWarningBelowTheBoundAndWarnsUnderADefaultService(t *testing.T) {
+	// Nothing at the bound: the three written like the title stand under it.
+	f := newFixture(t)
 	seedClaimContext(t, f)
-	wr.on.Store(true)
-	r := f.endpoint(t, f.plain[tokenWriter]).must(toolMemoryStore, args2(storeNearPath))
+	e := f.endpoint(t, f.plain[tokenWriter])
+	r := e.must(toolMemoryStore, args2(storeNearPath))
 	n := nearOf(t, r)
 	assert.Equal(t, "vector", n["mode"])
 	require.Len(t, contextRows(t, n, "related"), 3, "near is answered")
-	assertNoWarning(t, r, "the vector mode below the bound")
+	assertNoWarning(t, r, "below the bound")
 
-	// The hybrid, the default: the copy is the nearest, and its score is a fused share.
+	// The default service: a plain search answers hybrid, and the near of the same fixture answers vector.
+	plain := e.must(toolMemorySearch, `{"query":"`+storeNearTitle+`","bundle":"kb"}`)
+	assert.Equal(t, "hybrid", plain["mode"], "the fixture stays hybrid for every other caller")
+}
+
+// twinFile is a concept whose body is its title and description word for word: the near search asks by
+// exactly that text, so the query's vector and the twin's chunk are one — an identical copy.
+var twinFile = "---\ntype: Note\ntitle: " + storeNearTitle + "\ndescription: How the payment service is deployed\n---\n" +
+	storeNearTitle + " How the payment service is deployed"
+
+// An identical copy answers 1.00 — in the list and in the warning, one number: the score is the pure cosine,
+// and the key-term boost the vector search adds to its order is not in it.
+func TestStoreAnswersAnIdenticalCopyAtOne(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, claimContextSlug, "notes/twin", twinFile)
+	r := f.endpoint(t, f.plain[tokenWriter]).must(toolMemoryStore, `{"bundle":"kb","path":"`+storeNearPath+`","content":`+js(twinFile)+`}`)
+	n := nearOf(t, r)
+	assert.Equal(t, "vector", n["mode"])
+	rows := contextRows(t, n, "related")
+	require.NotEmpty(t, rows)
+	assert.Equal(t, "notes/twin", rows[0][keyPath], "the twin is the nearest")
+	score, ok := rows[0]["score"].(float64)
+	require.True(t, ok)
+	assert.InDelta(t, 1.0, score, 1e-5, "an identical copy answers 1.00")
+	assert.LessOrEqual(t, score, float64(1), "never above 1")
+	dups := contextRows(t, warningOf(t, r), "near_duplicate")
+	require.Len(t, dups, 1)
+	assert.Equal(t, "notes/twin", dups[0][keyPath])
+	assert.Equal(t, rows[0]["score"], dups[0]["score"], "the list's number and the warning's are one")
+}
+
+// Under a default service a create whose copy stands at the bound carries the warning: near asks the vector
+// search by name, and the hit carries its cosine.
+func TestStoreWarnsOfANearDuplicateUnderADefaultService(t *testing.T) {
 	h := newFixture(t)
 	seedClaimContext(t, h)
 	h.put(t, claimContextSlug, nearCopyPath, nearCopyFile)
-	r = h.endpoint(t, h.plain[tokenWriter]).must(toolMemoryStore, args2(storeNearPath))
-	n = nearOf(t, r)
-	assert.Equal(t, "hybrid", n["mode"])
-	assert.Equal(t, nearCopyPath, contextRows(t, n, "related")[0][keyPath], "the copy is the nearest all the same")
-	assertNoWarning(t, r, "the hybrid")
+	r := h.endpoint(t, h.plain[tokenWriter]).must(toolMemoryStore, args2(storeNearPath))
+	n := nearOf(t, r)
+	assert.Equal(t, "vector", n["mode"])
+	assert.Equal(t, nearCopyPath, contextRows(t, n, "related")[0][keyPath], "the copy is the nearest")
+	w := warningOf(t, r)
+	assert.Equal(t, nearCopyPath, contextRows(t, w, "near_duplicate")[0][keyPath], "the warning stands under a default installation")
+}
 
-	// The word search, without a provider: the copy is found, and no warning stands.
+// Without a provider the word search answers the mirror — the mode and the reason say so — and no warning
+// stands: the list's score is the word search's own, not a cosine.
+func TestStoreAnswersNoWarningByTheWords(t *testing.T) {
 	w := newFixtureWithoutProvider(t)
 	seedClaimContext(t, w)
 	w.put(t, claimContextSlug, nearCopyPath, nearCopyFile)
-	r = w.endpoint(t, w.plain[tokenWriter]).must(toolMemoryStore, args2(storeNearPath))
-	n = nearOf(t, r)
+	e := w.endpoint(t, w.plain[tokenWriter])
+	r := e.must(toolMemoryStore, args2(storeNearPath))
+	n := nearOf(t, r)
 	assert.Equal(t, "fts", n["mode"])
-	assert.Equal(t, nearCopyPath, contextRows(t, n, "related")[0][keyPath])
-	assertNoWarning(t, r, "the word mode")
+	assert.Equal(t, "no embedding provider configured", n["fallback_reason"])
+	rows := contextRows(t, n, "related")
+	require.NotEmpty(t, rows)
+	assert.Equal(t, nearCopyPath, rows[0][keyPath])
+	assertNoWarning(t, r, "the word answer carries no cosine")
+	asked := `{"query":"` + storeNearTitle + ` How the payment service is deployed","bundle":"kb","mode":"word"}`
+	words := contextRows(t, e.must(toolMemorySearch, asked), "hits")
+	require.NotEmpty(t, words)
+	assert.Equal(t, words[0]["score"], rows[0]["score"], "the list's score is the word search's")
 }
 
 // A list: an item carries its own warning as it carries its own near; an item without one carries none.
 func TestStoreListCarriesEachItemsOwnWarning(t *testing.T) {
-	f, wr := newFixtureWithRefusedWords(t)
+	f := newFixture(t)
 	seedClaimContext(t, f)
 	f.put(t, claimContextSlug, nearCopyPath, nearCopyFile)
-	wr.on.Store(true)
 	e := f.endpoint(t, f.plain[tokenWriter])
 	r := e.must(toolMemoryStore, `{"bundle":"kb","items":[{"path":"`+storeNearPath+`","content":`+js(storeNearFile)+
 		`},{"path":"notes/sailing","content":`+js("---\ntype: Note\ntitle: Sailing at night\n---\nStars show which way is north.")+`}]}`)
@@ -492,12 +524,11 @@ func TestStoreListCarriesEachItemsOwnWarning(t *testing.T) {
 // The bytes: three hits at the bound, titles of a length, and the warning over nearBytes — the fit keeps the
 // nearest hit and the warning, truncated says a hit went, and near with its warning is within the bound.
 func TestStoreFitsTheWarningWithinNearBytes(t *testing.T) {
-	f, wr := newFixtureWithRefusedWords(t)
+	f := newFixture(t)
 	long := strings.Repeat("Deploy the payment service with ansible ", 2)
 	for _, path := range []string{"notes/long-a", "notes/long-b", "notes/long-c"} {
 		f.put(t, claimContextSlug, path, "---\ntype: Note\ntitle: "+long+"\n---\n"+storeNearTitle+" How the payment service is deployed.")
 	}
-	wr.on.Store(true)
 	r := f.endpoint(t, f.plain[tokenWriter]).must(toolMemoryStore, args2(storeNearPath))
 	n := nearOf(t, r)
 	assert.Equal(t, "vector", n["mode"])

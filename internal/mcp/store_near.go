@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"strconv"
-	"strings"
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -20,16 +19,13 @@ const nearBytes = 600
 const nearUnreadReason = "the nearest concepts could not be read"
 
 // nearDuplicateScore is the bound of a near-duplicate: a hit of a create's near whose score stands at it or
-// closer is warned of. Near keeps three concepts whatever their scores, and the search's low bound (0.3) says
-// weak, not near; a near-duplicate is one a reader would call the same document. A default, measured on nothing
-// yet: a figure to measure on the eval in a later step. The score is read as the answer carries it — a cosine in
-// the vector mode alone, with the key-term boost the vector search adds (at most 0.06); in the other modes the
-// score is not on its scale, and no warning stands there.
+// closer is warned of. The bound is on the cosine: the mirror's mode is the vector search's (service.NearOf),
+// and a hit the vector leg placed carries the cosine it measured — never the boosted or the fused score.
+// Near keeps three concepts whatever their scores, and the search's low bound (0.3) says weak, not near; a
+// near-duplicate is one a reader would call the same document. The figure is a default, measured on nothing
+// yet: a figure to measure on the eval in a later step. A hit that carries no cosine is not the vector
+// leg's, and nothing is warned of it.
 const nearDuplicateScore = 0.85
-
-// rerankSuffix closes the mode of an answer a reranker ordered (the service's own, spelled here: the mirror
-// asks for none, and a mode that carries it is still the vector mode's).
-const rerankSuffix = "+rerank"
 
 // nearView is the concepts nearest to a concept memory_store just created, as its answer carries them
 // beside the lint: the mode of the search that answered and why it fell back. truncated says the byte
@@ -51,6 +47,9 @@ type nearHit struct {
 	Status    string  `json:"status"`
 	TrustTier string  `json:"trust_tier"`
 	Score     float32 `json:"score"`
+	// Cosine is the cosine the vector leg measured for the hit, when it placed it: Score is then this
+	// number, one for the list and for the warning; nil when another leg answered, and Score the leg's own.
+	Cosine *float32 `json:"-"`
 }
 
 // storeWarning is what a create's answer says when concepts of its near stand at the bound of a near-duplicate
@@ -94,28 +93,33 @@ func (s *Server) storeNear(ctx context.Context, tok *store.Token, v *service.Con
 	return out, warning
 }
 
-// nearViewOf is the service's near as the answer carries it.
+// nearViewOf is the service's near as the answer carries it. The score of a hit the vector leg placed is
+// the cosine it measured — the key-term tweak may have ordered the list, the cosine is shown, never above 1;
+// a hit of the word answer's fallback keeps the word search's score. The order of the list is the search's.
 func nearViewOf(n *service.Near) *nearView {
 	v := &nearView{Mode: n.Mode, Fallback: n.Fallback, Related: make([]nearHit, 0, len(n.Related))}
 	for i := range n.Related {
 		h := &n.Related[i]
-		v.Related = append(v.Related, nearHit{Path: h.Path, Type: h.Type, Title: h.Title, Status: h.Status, TrustTier: h.TrustTier, Score: h.Score})
+		hit := nearHit{Path: h.Path, Type: h.Type, Title: h.Title, Status: h.Status, TrustTier: h.TrustTier, Score: h.Score}
+		if h.Cosine != nil {
+			cosine := min(*h.Cosine, 1)
+			hit.Score, hit.Cosine = cosine, &cosine
+		}
+		v.Related = append(v.Related, hit)
 	}
 	return v
 }
 
 // nearWarningOf is the warning of a near: the concepts at the bound or closer, in the order of related — the
-// nearest first — as ids and scores. In the vector mode alone: its score is the one the bound is written on.
-// In the word mode, in the hybrid and in the fallbacks the score is not a cosine, and the answer carries no
-// warning: the mode near already carries says why. Nil when nothing stands at the bound.
+// nearest first — as ids and scores. A hit that carries a cosine is the vector leg's: the bound is on the pure
+// cosine, and the warning's score is the same number. A hit with no cosine is another leg's, whose score is
+// not on the bound's scale, and nothing is warned of it — the mode near carries says which leg answered.
+// Nil when nothing stands at the bound.
 func nearWarningOf(n *nearView) *storeWarning {
-	if mode, _ := strings.CutSuffix(n.Mode, rerankSuffix); mode != service.ModeVector {
-		return nil
-	}
 	var dup []nearDuplicate
 	for i := range n.Related {
-		if n.Related[i].Score >= nearDuplicateScore {
-			dup = append(dup, nearDuplicate{Path: n.Related[i].Path, Score: n.Related[i].Score})
+		if c := n.Related[i].Cosine; c != nil && *c >= nearDuplicateScore {
+			dup = append(dup, nearDuplicate{Path: n.Related[i].Path, Score: *c})
 		}
 	}
 	if len(dup) == 0 {

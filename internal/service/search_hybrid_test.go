@@ -142,6 +142,9 @@ func TestSearchHybridReranksTheFusedOrder(t *testing.T) {
 	for i := 1; i < len(res.Hits); i++ {
 		assert.GreaterOrEqual(t, res.Hits[i-1].Score, res.Hits[i].Score, "the reranker's scores descend")
 	}
+	for _, h := range res.Hits {
+		assert.Nil(t, h.Cosine, "%s: a reranked answer carries no cosine, as it carries no confidence", h.Path)
+	}
 }
 
 // vectorless is a store whose vector search is down, for the other leg's failure alone.
