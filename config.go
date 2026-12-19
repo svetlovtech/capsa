@@ -43,6 +43,7 @@ const (
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
 	defaultJournalRetentionDays  = 90
+	defaultTrashDays             = 30
 	maxVersionsKeep              = 1000
 	defaultFileMaxMB             = 50
 	maxFileMaxMB                 = 1024
@@ -246,6 +247,10 @@ type Config struct {
 	// JournalRetentionDays is how many days the journal keeps a call: the worker deletes the rows older
 	// than this. 0 keeps every row.
 	JournalRetentionDays int
+	// TrashDays is how many days a deleted concept stays in the trash (CAPSA_TRASH_DAYS; 30 by default, 1 to
+	// 3650): the worker purges what is older — its chunks, its links and its versions go with it, for good. A
+	// hand-built Config's 0 runs no purge.
+	TrashDays int
 	// VersionsKeep is how many versions of a concept are kept, the current one among them
 	// (CAPSA_VERSIONS_KEEP): the worker deletes the older ones. 0 keeps every version — the default.
 	VersionsKeep int
@@ -485,6 +490,7 @@ func defaultConfig() Config {
 		TaskLease:                  defaultTaskLease,
 		QueryLogRetentionDays:      defaultQueryLogRetentionDays,
 		JournalRetentionDays:       defaultJournalRetentionDays,
+		TrashDays:                  defaultTrashDays,
 		FileMaxMB:                  defaultFileMaxMB,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
@@ -674,6 +680,15 @@ func (c *Config) readWorker() error {
 		return err
 	}
 	c.JournalRetentionDays = journalDays
+	// The trash keeps a deleted concept at least a day: a purge on the day of the delete is not offered.
+	trashDays, err := intEnv("CAPSA_TRASH_DAYS", defaultTrashDays)
+	if err != nil {
+		return err
+	}
+	if trashDays < 1 || trashDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_TRASH_DAYS must be from 1 to %d, got %d", maxQueryLogRetentionDays, trashDays)
+	}
+	c.TrashDays = trashDays
 	keep, err := intEnv("CAPSA_VERSIONS_KEEP", 0)
 	if err != nil {
 		return err
@@ -1135,6 +1150,10 @@ func (c *Config) validateRetention() error {
 	if c.JournalRetentionDays < 0 || c.JournalRetentionDays > maxQueryLogRetentionDays {
 		return fmt.Errorf("CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.JournalRetentionDays)
 	}
+	// The trash's days have the same ten years for their bound; a hand-built Config's 0 runs no purge.
+	if c.TrashDays < 0 || c.TrashDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_TRASH_DAYS must be from 1 to %d, got %d", maxQueryLogRetentionDays, c.TrashDays)
+	}
 	return nil
 }
 
@@ -1541,6 +1560,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		StandTemplate:         c.templateDoor(st),
 		TextPDFCommand:        c.TextPDFCommand,
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
+		TrashDays:             c.TrashDays,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

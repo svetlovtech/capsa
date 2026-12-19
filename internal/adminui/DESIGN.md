@@ -37,7 +37,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses`, `/recent`, every bundle's hygiene |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed, the query log and the journal; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
@@ -73,7 +73,7 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen. A switcher below the introduction connects
-sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review**,
+sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review · Trash**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
@@ -427,6 +427,27 @@ title, no description and no line of a body. A screen of its own, and not a
 block on Hygiene: Hygiene reads the lint once and cuts its pages on the page,
 and the review's pages are the server's, by a cursor under a filter of six; on
 a phone Hygiene's tables are cards already.
+
+**Memory — Trash** (`/trash`, `/trash/<slug>`). What a base lost, and the way
+back. `/trash` is one row a base the session may read; `/trash/<slug>` is the
+base's trash as `GET /api/admin/bundles/{slug}/trash` answers it — the deleted
+documents, the newest deletion first, a page of a hundred and more by the
+cursor. A row is a name over its path, the version it was deleted at, the day
+of its deletion with its age, and its days left to the purge; a day left is the
+route's figure (`days_left`), never one the page counts. **Restore** is one
+click and no confirmation — a restore loses nothing — through the standing
+route, `POST …/restore/{path}`: the row leaves the list, a line says what came
+back with a way to the document, and the focus, on a button that is gone, goes
+to that line. A document the restore would not take shows its reason and no
+button: a live concept stands on its path, or a task's live lease sits on it. A
+session below `write` reads the list and is told in one line who restores. One
+line says what the purge will do, by the days the route answers (`days`, the
+setting `CAPSA_TRASH_DAYS` as the server holds it): the pass takes a document
+for good — its chunks, its links and its versions — about once an hour. **No
+button purges**: the purge is the worker's, behind the setting. The reads carry
+`inspect=true` while the switch is on. A list, never a table: a row is a block
+on every width, and the button stands beside the facts where the width allows
+and under them where it does not.
 
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
 administrator's. `/base` is one row a base the session owns — the slug, the title,

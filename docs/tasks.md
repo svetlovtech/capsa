@@ -48,6 +48,7 @@ Two agents race for a task; exactly one wins, and a task never stays
 | Renewal | Extends a live lease and writes no version. A lease that ran out is not renewed: its holder claims again like anyone else. |
 | Who may | Renew, complete, fail, cancel a claimed task and release are the lease's token's alone; another token gets `ErrForbidden`, in the same bundle too. A lease that ran out still names its holder until another token takes the task or the janitor releases it. |
 | The janitor | `ReleaseExpiredTasks` runs at the server's start and at every `CAPSA_INDEX_INTERVAL_SECONDS`. An `in_progress` task with no live lease goes back to `open` as a new version whose actor is `process:lease-janitor`; the lease's properties are gone. Two replicas may run it at once: each clear is its own guarded request. |
+| The purge | The trash's pass respects the lease as every write path does: a Task in the trash older than `CAPSA_TRASH_DAYS` is purged with everything of it unless a live lease sits on it — then it waits for the pass after the lease runs out. |
 
 ### The journal
 

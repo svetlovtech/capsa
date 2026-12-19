@@ -112,6 +112,18 @@ type Store interface {
 	// VersionConflictError answers; a live lease on it refuses, whoever holds it (ErrLeaseHeld). A path that is
 	// not there, or is in the trash already, is ErrNotFound, as an unknown one. An unknown bundle is the same.
 	TrashConcept(ctx context.Context, bundleID, path string, o WriteOptions, audit AuditRow) (*Concept, error)
+	// ListTrash lists a base's trash — the concepts in it, the newest deletion first — after the cursor, at most
+	// limit rows (TrashPageLimit when none is named); Next is empty when no row stands after the page. An unknown
+	// bundle has none.
+	ListTrash(ctx context.Context, bundleID string, after TrashCursor, limit int) (TrashPage, error)
+	// PurgeTrash purges for good, in the database, at most limit concepts in the trash whose delete is older than
+	// before (TrashPurgePage when none is named), the oldest first: their chunks, their links and their versions go
+	// with them, and each writes its audit row — the action, the bundle, its path and its version — in the same
+	// request, so a refused row takes the purge back with it. A concept a live lease sits on is never purged,
+	// whoever holds it: it is counted held and waits for the pass after the lease runs out. A base moved to a
+	// database of its own is left to that database. The audit log, the journal and the query log keep their rows.
+	// more says the page came back full: concepts older than before may still stand.
+	PurgeTrash(ctx context.Context, before time.Time, limit int, audit AuditRow) (gone, held int64, more bool, err error)
 	MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error)
 	UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error)
 	UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error)
