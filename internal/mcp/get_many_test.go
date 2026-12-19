@@ -81,7 +81,12 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 	require.Len(t, single, 1)
 	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), single[0])
 
-	// The arguments that make no list.
+	// The arguments that make no list. A call that names no document — neither path nor paths — is
+	// refused before any read, and counts no opening.
+	opened := func() float64 {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)["reads"].(map[string]any)["opened"].(float64)
+	}
+	had := opened()
 	for args, want := range map[string]string{
 		`{"bundle":"ops","path":"notes/a","paths":["notes/b"]}`:                            "paths stands for path",
 		`{"bundle":"ops","path":"notes/a","section":"A","sections":["A"]}`:                 "sections stands for section",
@@ -96,9 +101,13 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 		`{"bundle":"ops","path":"notes/a","sections":["A",""]}`:                            "minLength",
 		`{"bundle":"ops","paths":[` + quoted(many("notes/%d", 21)...) + `]}`:               "maxItems",
 		`{"bundle":"ops","path":"notes/a","sections":[` + quoted(many("%d", 21)...) + `]}`: "maxItems",
+		`{"bundle":"ops"}`:               "path or paths names the document",
+		`{"bundle":"ops","path":""}`:     "path or paths names the document",
+		`{"bundle":"ops","section":"A"}`: "path or paths names the document",
 	} {
 		assert.Contains(t, e.fails(toolMemoryGet, args), want, args)
 	}
+	assert.Equal(t, had, opened(), "a refused call counts no opening")
 	// The bounds, an empty list and an empty name are the schema's refusal, as the bound itself stands.
 	assert.Len(t, listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":[`+quoted(append(many("notes/%d", 19), "notes/a")...)+`],"inspect":true}`)), 20)
 	assert.Len(t, listed(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","sections":[`+quoted(append(many("%d", 19), "A")...)+`],"inspect":true}`)), 20, "a heading named once and twenty headings absent: an entry per heading, errors named")
