@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -773,6 +774,7 @@ func TestEditConceptFrontmatter(t *testing.T) {
 			"", false, 0, "", ErrInvalidSection, "set takes exactly one key of the frontmatter"},
 	}
 	// Every key of the model's is refused by name, with its reason.
+	models := make([]tc, 0, 14)
 	for _, m := range []struct{ key, why string }{
 		{"type", "type is the model's: memory_store writes a concept's type"},
 		{"status", "status is the model's: memory_deprecate retires a concept, and the task tools write a task's status"},
@@ -789,9 +791,9 @@ func TestEditConceptFrontmatter(t *testing.T) {
 		{"lease_harness", "lease_harness is a task's lease: the task tools write a task's fields"},
 		{"lease_machine", "lease_machine is a task's lease: the task tools write a task's fields"},
 	} {
-		cases = append(cases, tc{"the model's " + m.key, &Edit{Set: one(m.key, "x")}, nil, "", false, 0, "", ErrInvalidSection, m.why})
+		models = append(models, tc{"the model's " + m.key, &Edit{Set: one(m.key, "x")}, nil, "", false, 0, "", ErrInvalidSection, m.why})
 	}
-	for i, c := range cases {
+	for i, c := range slices.Concat(cases, models) {
 		t.Run(c.name, func(t *testing.T) {
 			svc, writer, repo, f := newEditor(t)
 			path := "fm/" + strconv.Itoa(i)
