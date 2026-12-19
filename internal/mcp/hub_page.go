@@ -7,6 +7,12 @@ package mcp
 // page size and the hub's byte budget hold, whole rows from the end. After a page a server is whole,
 // cut or untouched, and the hub's cursor says which: its own next when whole, the call's opening when
 // cut, untouched or failed. A row may repeat once after a cut; none is ever lost.
+//
+// A FEED's cursor — memory_changes, events/poll — is a position, as a server's own is: answered at the
+// end of a walk too, carrying every server's place, and a continuation of it asks every server from
+// its place — a poll, answering what is new since. A first call that opens a baseline answers the
+// empty page and the cursor of the baselines. A listing is walked, not polled: a cursor while more
+// stands, none at the end.
 
 import (
 	"bytes"
@@ -47,12 +53,13 @@ type pageTool struct {
 	opens  []string
 	next   string
 	more   string // "": the next key alone says more — a listing answers next_cursor and no has_more
+	feed   bool   // a feed: its cursor is a position — answered at the end of a walk, and polled from
 }
 
 var pageTools = []pageTool{
-	{name: fanChangesTool, rows: "changes", size: "limit", opens: []string{hubCursorKey, "since", "since_time"}, next: "next_cursor", more: "has_more"},
+	{name: fanChangesTool, rows: "changes", size: "limit", opens: []string{hubCursorKey, "since", "since_time"}, next: "next_cursor", more: "has_more", feed: true},
 	{name: fanListTool, rows: "concepts", size: "limit", opens: []string{hubCursorKey}, next: "next_cursor"},
-	{name: fanPollMethod, method: true, rows: "events", size: "maxEvents", opens: []string{hubCursorKey}, next: hubCursorKey, more: "hasMore"},
+	{name: fanPollMethod, method: true, rows: "events", size: "maxEvents", opens: []string{hubCursorKey}, next: hubCursorKey, more: "hasMore", feed: true},
 }
 
 // pageToolOf is the page a tool's or a method's call answers; nil for any other call.
@@ -95,8 +102,8 @@ type pagePlace struct {
 // hubCursor is the hub's cursor: the base64url of a JSON object, as a server's is made. It names a
 // position a server and is bound to its call — the tool's name and the call's arguments but the
 // paging ones are in it, and a cursor sent with another tool or other arguments is refused, never
-// reinterpreted. A server it does not name is not asked on a continuation. It is not signed: it
-// grants nothing a token could not ask for itself.
+// reinterpreted. A server it does not name is not asked on a continuation; one it names with no more
+// is asked by a poll alone. It is not signed: it grants nothing a token could not ask for itself.
 type hubCursor struct {
 	Tool    string                     `json:"tool"`
 	Page    int                        `json:"page,omitempty"`
@@ -119,12 +126,14 @@ func decodeHubCursor(s string) (hubCursor, bool) {
 }
 
 // pageWalk is a call that answers a page as every server is posted: the arguments a continuation
-// binds, what each peer was sent, and the walk's page size — 0 when none is named.
+// binds, what each peer was sent, the walk's page size — 0 when none is named — and the places of
+// the servers the cursor names that this page does not ask: carried into the next cursor as they are.
 type pageWalk struct {
-	tool *pageTool
-	args map[string]json.RawMessage
-	sent []pagePlace
-	size int
+	tool    *pageTool
+	args    map[string]json.RawMessage
+	sent    []pagePlace
+	size    int
+	carried map[string]pagePlace
 }
 
 // pageArgs is a call's arguments as they came: a tool's, or the params of a method that takes them
@@ -156,10 +165,12 @@ func pagePosted(req *jsonrpc.Request, pt *pageTool, args map[string]json.RawMess
 }
 
 // pagePlan is a page's plan: the servers asked and what each is posted. A first call asks every
-// server, its opening arguments as they came and its page size a share of the call's; a continuation
-// asks the servers its cursor says have more, each from its own place with its own page size. The
-// cursor is bound to the call: another tool, another argument beside the paging ones, or an opening
-// beside the cursor, is refused before any server is asked.
+// server, its opening arguments as they came and its page size a share of the call's. A continuation
+// while some server of the cursor has more is a WALK: it asks those alone, each from its own place
+// with its own page size, and carries the places of those that finished on an earlier page. A feed's
+// continuation with no more is a POLL: it asks every server the cursor names from its place, and
+// answers what is new since. The cursor is bound to the call: another tool, another argument beside
+// the paging ones, or an opening beside the cursor, is refused before any server is asked.
 func (h *hub) pagePlan(req *jsonrpc.Request, pt *pageTool) (*fanPlan, *hubSaid) {
 	arguments := pageArgs(req, pt)
 	bound := map[string]json.RawMessage{}
@@ -198,28 +209,30 @@ func (h *hub) pagePlan(req *jsonrpc.Request, pt *pageTool) (*fanPlan, *hubSaid) 
 			}
 		}
 	}
-	asked := len(h.peers)
+	// A continuation walks while some server of the file has more; a feed's with none polls.
+	walking := false
 	if places != nil {
-		asked = 0
 		for _, p := range h.peers {
 			if places[p.server.Name].More {
-				asked++
+				walking = true
 			}
 		}
+		walk.carried = maps.Clone(places) // what no peer is asked with is carried
 	}
 	plan := &fanPlan{tool: pt.name, arguments: arguments, page: walk}
 	for _, p := range h.peers {
-		place := pagePlace{At: opens, Size: narrow(walk.size, asked)}
+		place := pagePlace{At: opens, Size: narrow(walk.size, len(h.peers))}
 		args := map[string]json.RawMessage{}
 		maps.Copy(args, walk.args)
 		maps.Copy(args, opens)
 		if places != nil {
 			saved, named := places[p.server.Name]
-			if !named || !saved.More {
-				continue // at the end of its walk, or not in the cursor: not asked
+			if !named || walking && !saved.More {
+				continue // not in the cursor, or — on a walk — one that has no more: not asked
 			}
 			place = saved
 			maps.Copy(args, saved.At)
+			delete(walk.carried, p.server.Name)
 		}
 		if place.Size > 0 {
 			args[pt.size], _ = json.Marshal(place.Size) //nolint:errchkjson // an int
@@ -253,7 +266,8 @@ type pageServer struct {
 
 // fanChanges, fanList and fanPoll are the hub's page of each call: the keys a server's page answers,
 // every row with `server` beside its other keys, `servers` an entry a server, and the hub's cursor —
-// present while any server has more, was cut, was untouched or failed, absent at the end.
+// present while any server has more, was cut, was untouched or failed; a feed's is present at the end
+// too — where the walk stands — and a listing's absent.
 type fanChanges struct {
 	Changes    []json.RawMessage `json:"changes"`
 	NextCursor string            `json:"next_cursor,omitempty"`
@@ -279,19 +293,24 @@ type fanPoll struct {
 }
 
 // emptyPage is the call's page with no row in it: the least the hub can answer, measured before any
-// server is asked.
+// server is asked. A feed's carries the places its cursor named that no server was asked for: where
+// the walk stands.
 func (fc *fanCall) emptyPage() any {
 	servers := make([]pageServer, len(fc.names))
 	for i, name := range fc.names {
 		servers[i] = pageServer{Server: name}
 	}
+	var next string
+	if w := fc.page; w != nil && w.tool.feed && len(w.carried) > 0 {
+		next = encodeHubCursor(&hubCursor{Tool: w.tool.name, Page: w.size, Args: w.args, Servers: w.carried})
+	}
 	switch fc.tool {
 	case fanChangesTool:
-		return &fanChanges{Changes: []json.RawMessage{}, Servers: servers}
+		return &fanChanges{Changes: []json.RawMessage{}, NextCursor: next, Servers: servers}
 	case fanListTool:
 		return &fanList{Concepts: []json.RawMessage{}, Servers: servers}
 	default:
-		return &fanPoll{ResultType: resultComplete, Events: []json.RawMessage{}, Servers: servers}
+		return &fanPoll{ResultType: resultComplete, Events: []json.RawMessage{}, Cursor: next, Servers: servers}
 	}
 }
 
@@ -387,8 +406,9 @@ type pageRow struct {
 
 // page composes the one page: the servers' pages in the merged order — by their stamps, the oldest
 // first, or by the concept's key; a tie by the file's order — cut to the walk's page size and then to
-// the hub's byte budget, whole rows from the end; and the hub's cursor, a place a server. A failed
-// server is its entry with its error; every one failed is an isError.
+// the hub's byte budget, whole rows from the end; and the hub's cursor, a place a server — a feed's
+// at the end of a walk too, carrying every server's place with no more. A failed server is its entry
+// with its error; every one failed is an isError.
 func (fc *fanCall) composePage() (v any, text string, everyFailed bool) {
 	pt, walk := pageToolOf(fc.tool), fc.page
 	pages := make([]serverPage, len(fc.rows))
@@ -421,11 +441,13 @@ func (fc *fanCall) composePage() (v any, text string, everyFailed bool) {
 			keptBy[o]++
 		}
 		servers := make([]pageServer, len(pages))
-		places := make(map[string]pagePlace, len(pages))
+		// A server that finished on an earlier page stays in the cursor by the place it finished at.
+		places := make(map[string]pagePlace, len(pages)+len(walk.carried))
+		maps.Copy(places, walk.carried)
 		more := 0
 		for i := range pages {
 			e := pageServer{Server: fc.names[i], Rows: keptBy[i]}
-			place, asks := fc.placeOf(i, keptBy[i], &pages[i], walk)
+			place, named := fc.placeOf(i, keptBy[i], &pages[i], walk)
 			switch {
 			case pages[i].err != "":
 				e.Error = pages[i].err
@@ -434,27 +456,35 @@ func (fc *fanCall) composePage() (v any, text string, everyFailed bool) {
 			default:
 				e.More = pages[i].more
 			}
-			// The cursor names the servers a continuation asks, and none other.
-			if asks {
-				more++
+			if named {
+				if place.More {
+					more++
+				}
 				places[fc.names[i]] = place
 			}
 			servers[i] = e
 		}
-		// A whole server with more is asked next with its share of the walk's page size among the
-		// servers asked.
+		// A server answered whole is asked next with its share of the walk's page size among the
+		// servers that call asks: a walk's — those that have more; a poll's — every server the cursor
+		// names. A cut, untouched or failed one keeps the page size the call sent it.
 		for i := range pages {
-			if name := fc.names[i]; keptBy[i] == len(pages[i].rows) && places[name].More {
-				place := places[name]
-				place.Size = narrow(walk.size, more)
-				places[name] = place
+			name := fc.names[i]
+			if pages[i].err != "" || keptBy[i] != len(pages[i].rows) {
+				continue
 			}
+			place := places[name]
+			if place.More {
+				place.Size = narrow(walk.size, more)
+			} else if pt.feed {
+				place.Size = narrow(walk.size, len(places))
+			}
+			places[name] = place
 		}
 		if kept == nil {
 			kept = []json.RawMessage{}
 		}
 		next := ""
-		if more > 0 {
+		if more > 0 || pt.feed {
 			next = encodeHubCursor(&hubCursor{Tool: pt.name, Page: walk.size, Args: walk.args, Servers: places})
 		}
 		switch pt.name {
@@ -481,11 +511,11 @@ func (fc *fanCall) composePage() (v any, text string, everyFailed bool) {
 }
 
 // placeOf is a server's place in the hub's cursor once the page kept some of its rows. WHOLE — every
-// row it answered is in the page: its own next, asked again only if it said more. CUT — some of its
-// rows are in the page: the call's opening, asked with as many rows as the page kept. UNTOUCHED — it
-// answered rows and none reached the page: the call's opening and page size. A server that FAILED
-// keeps the opening and the page size the call sent it and is asked again: its error is this page's
-// entry, never its rows' end.
+// row it answered is in the page: its own next, asked again on a walk only if it said more — and by
+// a poll, a feed's, from that place. CUT — some of its rows are in the page: the call's opening, asked
+// with as many rows as the page kept. UNTOUCHED — it answered rows and none reached the page: the
+// call's opening and page size. A server that FAILED keeps the opening and the page size the call sent
+// it and is asked again: its error is this page's entry, never its rows' end.
 func (fc *fanCall) placeOf(i, kept int, p *serverPage, walk *pageWalk) (pagePlace, bool) {
 	sent := walk.sent[i]
 	switch {
@@ -496,7 +526,7 @@ func (fc *fanCall) placeOf(i, kept int, p *serverPage, walk *pageWalk) (pagePlac
 		sent.Size, sent.More = max(kept, 1), true
 		return sent, true
 	default:
-		return pagePlace{At: p.at, More: p.more}, p.more
+		return pagePlace{At: p.at, More: p.more}, p.more || walk.tool.feed
 	}
 }
 
