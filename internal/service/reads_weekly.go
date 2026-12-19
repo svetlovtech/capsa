@@ -198,7 +198,7 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 		}
 		rows = append(rows, growthRows(part.rows, part.stood, names, weeks)...)
 	}
-	slices.SortFunc(rows, growthOrder)
+	sortGrowth(rows)
 	out.Rows = rows[:min(len(rows), GrowthRows)]
 	if !out.Ready {
 		out.Reason = whyNotReady
@@ -266,8 +266,8 @@ func growthRows(rows []store.WeekReads, stood store.WeeksStanding, names map[str
 		case before == 0:
 			row.New = true // no reads the week before: new, whatever stood
 		case before > 0:
-			row.ReadsWeekBefore = ptr(rounded(float64(before) / readWeight))
-			row.Growth = ptr(math.Round(float64(last)/float64(before)*10) / 10)
+			row.ReadsWeekBefore = new(rounded(float64(before) / readWeight))
+			row.Growth = new(math.Round(float64(last)/float64(before)*10) / 10)
 		}
 		out = append(out, row)
 	}
@@ -277,7 +277,7 @@ func growthRows(rows []store.WeekReads, stood store.WeeksStanding, names map[str
 // growthOrder is the list's order: the new documents first, by their reads; then those with a ratio, the greatest
 // first and by the reads among equals; then those whose week before is not measured, by their reads; among equals
 // by base and path.
-func growthOrder(a, b GrowthRow) int {
+func growthOrder(a, b *GrowthRow) int {
 	if ka, kb := growthKind(a), growthKind(b); ka != kb {
 		return ka - kb
 	}
@@ -290,8 +290,13 @@ func growthOrder(a, b GrowthRow) int {
 	return strings.Compare(a.Bundle+"/"+a.Path, b.Bundle+"/"+b.Path)
 }
 
+// sortGrowth orders the rows as the list answers them: growthOrder over the slice.
+func sortGrowth(rows []GrowthRow) {
+	slices.SortFunc(rows, func(a, b GrowthRow) int { return growthOrder(&a, &b) })
+}
+
 // growthKind is the class a row is ordered in: 0 the new, 1 those with a ratio, 2 those whose week before is not measured.
-func growthKind(r GrowthRow) int {
+func growthKind(r *GrowthRow) int {
 	switch {
 	case r.New:
 		return 0
@@ -300,6 +305,3 @@ func growthKind(r GrowthRow) int {
 	}
 	return 2
 }
-
-// ptr answers a pointer to v.
-func ptr[T any](v T) *T { return &v }

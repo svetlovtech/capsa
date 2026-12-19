@@ -288,7 +288,7 @@ type Store interface {
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
 	// LatestReadsWeek answers the newest week of the record of the weeks — its Monday — and whether one stands.
 	LatestReadsWeek(ctx context.Context) (time.Time, bool, error)
-	// SnapshotReads writes the record of the closed week week — the counters of every concept read as they stand at now —
+	// SnapshotReads writes the record of the closed week — the counters of every concept read as they stand at now —
 	// a row a concept, in bounded pages by the concept's id; a row that stands is left as it is. It answers how many rows
 	// it wrote. No audit row, no feed.
 	SnapshotReads(ctx context.Context, week, now time.Time) (int, error)

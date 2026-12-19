@@ -96,8 +96,11 @@ func (s *Store) snapshotReadsPage(ctx context.Context, after int64, week, now ti
 			return mapErr(err)
 		}
 		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("the rows written: %w", mapErr(err))
+		}
 		written = int(n)
-		return err
+		return nil
 	})
 	if err != nil {
 		return 0, after, false, err
