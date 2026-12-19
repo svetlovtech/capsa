@@ -311,13 +311,12 @@ func TestHubCmdFitsTheOneListToTheSetting(t *testing.T) {
 	}
 }
 
-// A value of CAPSA_MCP_MAX_RESULT_BYTES no configuration stands over: a number is the budget, and
-// anything else leaves the hub its default.
+// A value of CAPSA_MCP_MAX_RESULT_BYTES no configuration stands over: a number the configuration
+// admits is the budget, and anything else — under its least, among them — leaves the hub its default.
 func TestHubBudget(t *testing.T) {
-	assert.Equal(t, 4096, hubBudget(" 4096 "))
-	assert.Equal(t, 0, hubBudget(""))
-	assert.Equal(t, 0, hubBudget("many"))
-	assert.Equal(t, 0, hubBudget("-1"))
+	for value, want := range map[string]int{" 4096 ": 4096, "1024": 1024, "1023": 0, "1": 0, "": 0, "many": 0, "-1": 0} {
+		assert.Equal(t, want, hubBudget(value), "%q", value)
+	}
 }
 
 // throughHubStreams runs `capsa args...` the way main does with the text as the whole of stdin; the

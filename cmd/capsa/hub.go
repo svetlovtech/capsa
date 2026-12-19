@@ -81,11 +81,15 @@ func (d hubDoor) lookup(name string) string {
 	return strings.TrimSpace(os.Getenv(name))
 }
 
-// hubBudget is the byte budget as a variable names it when no configuration stands: a number, else
-// 0 — the hub's default — for a value the load would have refused.
+// leastBudget is the least byte budget the configuration admits (CAPSA_MCP_MAX_RESULT_BYTES, as
+// Validate refuses what is under it): a value under it here is the default's too.
+const leastBudget = 1 << 10
+
+// hubBudget is the byte budget as a variable names it when no configuration stands: a number the
+// configuration would admit, else 0 — the hub's default — for a value the load would have refused.
 func hubBudget(value string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || n <= 0 {
+	if err != nil || n < leastBudget {
 		return 0
 	}
 	return n
