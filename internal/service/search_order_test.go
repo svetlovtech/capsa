@@ -47,7 +47,8 @@ func tieService(t *testing.T) *Service {
 // hitPathsOf is the answer's order as a client reads it: the bundle and the path of every hit.
 func hitPathsOf(res *Result) []string {
 	out := make([]string, 0, len(res.Hits))
-	for _, h := range res.Hits {
+	for i := range res.Hits {
+		h := &res.Hits[i]
 		out = append(out, h.Bundle+"/"+h.Path)
 	}
 	return out

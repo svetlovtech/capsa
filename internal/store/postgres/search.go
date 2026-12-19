@@ -365,13 +365,13 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 // order, and the score Go reads is rounded to float32 where the statement's was wider.
 func orderHits(hits []store.Hit) {
 	slices.SortStableFunc(hits, func(a, b store.Hit) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), byPath(a, b))
+		return cmp.Or(cmp.Compare(b.Score, a.Score), byPath(&a, &b))
 	})
 }
 
 // byPath is the row's stable key: the bundle's slug, the concept's path, the chunk's place — the statements' second
 // key, in bytes. Every Go ranking of a search ends with it.
-func byPath(a, b store.Hit) int {
+func byPath(a, b *store.Hit) int {
 	return cmp.Or(cmp.Compare(a.BundleSlug, b.BundleSlug), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Ord, b.Ord))
 }
 
