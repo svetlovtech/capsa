@@ -18,8 +18,10 @@ client's machine, as the bridge is.
 ```
 
 - One to sixteen servers. A `name` matches `[a-z][a-z0-9-]{0,31}` and stands once: it is what a call names as
-  `server`. A `url` is checked as `CAPSA_SERVER_URL` is — a scheme, a host and a port at most. A `token_env`
-  matches `[A-Z][A-Z0-9_]*` and names the variable the server's token is read from.
+  `server`. **No server is named `all`**: the word is the hub's own — a call names it to ask every server at once
+  ([§8](#8-several-servers-at-once)) — and a file that names a server so is a usage error. A `url` is checked as
+  `CAPSA_SERVER_URL` is — a scheme, a host and a port at most. A `token_env` matches `[A-Z][A-Z0-9_]*` and names the
+  variable the server's token is read from.
 - **A token is never in the file.** A key the file does not know — `token` among them — is refused with the
   key named; the value is never printed.
 - The file is read once, at the start: from the process's environment first, else from the env file the
