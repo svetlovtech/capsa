@@ -68,6 +68,8 @@ var configSettings = []setting{
 		note: "whether a base made from now on lives in a database of its own in the instance; on by default"},
 	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, address: true, scope: shared,
 		note: "the capsa server this binary is the client of: set alone, `capsa mcp` carries stdio to its /mcp and no database is opened"},
+	{name: "CAPSA_SERVERS_FILE", value: func(c *capsa.Config) string { return c.ServersFile }, scope: local,
+		note: "the file of the capsa servers `capsa hub` carries a client's stdio to: a path of this machine, naming each server and the variable its token is read from — a token is never in the file"},
 	{name: "CAPSA_ADMIN_LOGIN", value: func(c *capsa.Config) string { return c.AdminLogin }, scope: shared,
 		note: "the login of the first administrator: with CAPSA_ADMIN_PASSWORD set, the start asserts the account and no hand may change it"},
 	{name: "CAPSA_ADMIN_PASSWORD", value: func(c *capsa.Config) string { return c.AdminPassword }, secret: true, scope: shared},

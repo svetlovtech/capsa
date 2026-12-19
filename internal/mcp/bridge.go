@@ -69,20 +69,7 @@ func Bridge(ctx context.Context, in io.Reader, out io.Writer, opts BridgeOptions
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
 	b := &bridge{logger: opts.Logger, inFlight: map[string]*pending{}}
-	base := http.DefaultTransport
-	if t, ok := base.(*http.Transport); ok {
-		base = t.Clone()
-	}
-	tr := &gomcp.StreamableClientTransport{
-		Endpoint: opts.ServerURL + "/mcp",
-		HTTPClient: &http.Client{Transport: &carrier{
-			base: base, token: opts.Token, who: whoOf(opts.Logger, envCaller()), b: b,
-		}},
-		// The server keeps no session, so an interrupted stream cannot be resumed: a retry ends as
-		// the first attempt did.
-		MaxRetries: -1,
-	}
-	conn, err := tr.Connect(ctx)
+	conn, err := dial(ctx, opts.ServerURL, opts.Token, whoOf(opts.Logger, envCaller()), b)
 	if err != nil {
 		return fmt.Errorf("%s names a server the bridge cannot address: %w", serverEnv, err)
 	}
@@ -92,6 +79,30 @@ func Bridge(ctx context.Context, in io.Reader, out io.Writer, opts BridgeOptions
 		return err
 	}
 	return b.run(ctx, in, out)
+}
+
+// dial is the SDK's connection to a server's /mcp, on the client transport: every message is posted
+// as the revision says and both forms of an answer are read, as the token, carrying who is working
+// on every request. What a request answered is kept through the loop the carrier is bound to.
+func dial(ctx context.Context, serverURL, token string, who []header, b *bridge) (sdkConn, error) {
+	base := http.DefaultTransport
+	if t, ok := base.(*http.Transport); ok {
+		base = t.Clone()
+	}
+	tr := &gomcp.StreamableClientTransport{
+		Endpoint: serverURL + "/mcp",
+		HTTPClient: &http.Client{Transport: &carrier{
+			base: base, token: token, who: who, b: b,
+		}},
+		// The server keeps no session, so an interrupted stream cannot be resumed: a retry ends as
+		// the first attempt did.
+		MaxRetries: -1,
+	}
+	conn, err := tr.Connect(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller names the setting or the server
+	}
+	return conn, nil
 }
 
 // bridge is one run: the SDK's connection, the calls in flight and the version the client names.
@@ -106,6 +117,20 @@ type bridge struct {
 	version string
 	// undecodable counts the lines of stdin that were not a message.
 	undecodable int
+	// hub is what the hub brings to the loop (hub.go); nil in the bridge, which has one connection
+	// and posts every message to it as it came.
+	hub hubLoop
+}
+
+// hubLoop is the hub's part of the bridge's loop: nil in the bridge.
+type hubLoop interface {
+	// read carries the servers' messages to outbound until the hub ends, a reader a connection; the
+	// connections are the hub's to keep, and a message is dropped whose call the client cancelled.
+	read(ctx context.Context, outbound chan []byte, stop func(error))
+	// deliver does what is done of a client's message, after admit: the bridge's carry, or the hub's.
+	deliver(ctx, callCtx context.Context, f *flight, msg jsonrpc.Message, outbound chan<- []byte) error
+	// close ends every connection.
+	close()
 }
 
 // sdkConn is the part of the SDK's connection the bridge uses.
@@ -247,36 +272,83 @@ func carries(s string) bool {
 
 // probe asks the server once, before stdin is read: a ping through the same transport.
 func (b *bridge) probe(ctx context.Context) error {
+	v, status, err := pingOnce(ctx, b.conn)
+	switch v {
+	case answered:
+		return nil
+	case tokenRefused:
+		return ErrTokenRefused
+	case pingFailed:
+		return err
+	case errorAnswered:
+		return fmt.Errorf("%s names a server that refused a ping", serverEnv)
+	case noAnswer:
+		return fmt.Errorf("%s names a server that did not answer a ping: %w", serverEnv, err)
+	case notReached, statusRefused:
+	}
+	if status != 0 {
+		return fmt.Errorf("%s names a server that answered %d to a ping", serverEnv, status)
+	}
+	return fmt.Errorf("%s names a server that is not reached: %w", serverEnv, err)
+}
+
+// verdict is what the answer to a ping says of a server.
+type verdict int
+
+const (
+	// answered: the server is there and the token is active.
+	answered verdict = iota
+	// tokenRefused: the server did not accept the token.
+	tokenRefused
+	// notReached: the request did not reach the server.
+	notReached
+	// statusRefused: the server answered a status that is not 2xx and not the token's refusal.
+	statusRefused
+	// errorAnswered: a JSON-RPC error answered the ping.
+	errorAnswered
+	// noAnswer: the stream ended before the answer.
+	noAnswer
+	// pingFailed: the ping itself could not be made.
+	pingFailed
+)
+
+// pingOnce asks a connection once, as the bridge's probe and the hub's start do: the verdict, the
+// status the server answered (0 when none came) and the failure itself — unwrapped, for the caller
+// to word. The ping's answer is never written on.
+func pingOnce(ctx context.Context, conn sdkConn) (verdict, int, error) {
 	rep := &reply{}
 	id, err := jsonrpc.MakeID(pingID)
 	if err != nil {
-		return fmt.Errorf("the ping of the start: %w", err)
+		return pingFailed, 0, fmt.Errorf("the ping of the start: %w", err)
 	}
 	ping := &jsonrpc.Request{Method: "ping", ID: id}
-	if err := b.conn.Write(context.WithValue(ctx, replyKey{}, rep), ping); err != nil {
+	if err := conn.Write(context.WithValue(ctx, replyKey{}, rep), ping); err != nil {
 		switch {
 		case refused(rep.status):
-			return ErrTokenRefused
+			return tokenRefused, rep.status, cause(err)
 		case rep.status != 0:
-			return fmt.Errorf("%s names a server that answered %d to a ping", serverEnv, rep.status)
+			return statusRefused, rep.status, cause(err)
 		}
-		return fmt.Errorf("%s names a server that is not reached: %w", serverEnv, cause(err))
+		return notReached, rep.status, cause(err)
 	}
 	for {
-		msg, err := b.conn.Read(ctx)
+		msg, err := conn.Read(ctx)
 		if err != nil {
-			return fmt.Errorf("%s names a server that did not answer a ping: %w", serverEnv, cause(err))
+			return noAnswer, rep.status, cause(err)
 		}
 		resp, ok := msg.(*jsonrpc.Response)
 		if !ok || idKey(resp.ID) != idKey(id) {
 			continue
 		}
 		if resp.Error != nil {
-			return fmt.Errorf("%s names a server that refused a ping", serverEnv)
+			return errorAnswered, rep.status, errPingRefused
 		}
-		return nil
+		return answered, rep.status, nil
 	}
 }
+
+// errPingRefused stands for a ping the server answered with an error: the callers word it.
+var errPingRefused = errors.New("a ping was answered with an error")
 
 // refused: the status of a token the server did not accept.
 func refused(status int) bool {
@@ -319,27 +391,16 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 		}
 	})
-	// The server's messages.
-	readers.Go(func() {
-		for {
-			msg, err := b.conn.Read(ctx)
-			if err != nil {
-				if ctx.Err() == nil {
-					stop(fmt.Errorf("the server's stream ended: %w", cause(err)))
-				}
-				return
-			}
-			if resp, ok := msg.(*jsonrpc.Response); ok && !b.answerArrived(resp.ID) {
-				continue
-			}
-			data, err := jsonrpc.EncodeMessage(msg)
-			if err != nil {
-				stop(fmt.Errorf("a message of the server could not be written: %w", cause(err)))
-				return
-			}
-			outbound <- append(data, '\n')
-		}
-	})
+	// The server's messages: the bridge's one connection, or the hub's readers.
+	if b.hub == nil {
+		readers.Go(func() { b.readServer(ctx, b.conn, outbound, stop) })
+	} else {
+		readers.Go(func() { b.hub.read(ctx, outbound, stop) })
+	}
+	deliver := b.carry
+	if b.hub != nil {
+		deliver = b.hub.deliver
+	}
 	// The client's messages. The reader is not waited for: a stdin that stays open and silent
 	// cannot be interrupted, and in is closed when the bridge ends.
 	r := bufio.NewReader(in)
@@ -356,7 +417,7 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 					// Admitted in the order the lines came: a cancellation finds the call it names.
 					callCtx, f := b.admit(ctx, msg)
 					carried(func() {
-						if cerr := b.carry(ctx, callCtx, f, msg, outbound); cerr != nil {
+						if cerr := deliver(ctx, callCtx, f, msg, outbound); cerr != nil {
 							stop(cerr)
 						}
 					})
@@ -373,7 +434,11 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 	}()
 	<-ctx.Done()
-	_ = b.conn.Close()
+	if b.hub == nil {
+		_ = b.conn.Close()
+	} else {
+		b.hub.close()
+	}
 	carries.Wait()
 	readers.Wait()
 	close(outbound)
@@ -382,6 +447,29 @@ func (b *bridge) run(ctx context.Context, in io.Reader, out io.Writer) error {
 		_ = closer.Close()
 	}
 	return failure
+}
+
+// readServer reads a connection's messages to outbound until the bridge ends or the stream fails:
+// every message as it came, but the answer to a call the client cancelled.
+func (b *bridge) readServer(ctx context.Context, conn sdkConn, outbound chan []byte, stop func(error)) {
+	for {
+		msg, err := conn.Read(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				stop(fmt.Errorf("the server's stream ended: %w", cause(err)))
+			}
+			return
+		}
+		if resp, ok := msg.(*jsonrpc.Response); ok && !b.answerArrived(resp.ID) {
+			continue
+		}
+		data, err := jsonrpc.EncodeMessage(msg)
+		if err != nil {
+			stop(fmt.Errorf("a message of the server could not be written: %w", cause(err)))
+			return
+		}
+		outbound <- append(data, '\n')
+	}
 }
 
 // flight is what the carrying of a message needs: what the server answered it and, for a call, the
