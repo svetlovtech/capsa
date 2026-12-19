@@ -46,6 +46,7 @@ func Core(t *testing.T, newStore Factory) {
 		test func(*testing.T, Factory)
 	}{
 		{"a listing is a keyset on the key", listConceptsPageIsAKeysetOnTheKey},
+		{"a listing's rows carry the body's head", listingsCarryTheBodyHead},
 		{"a listing shows the current knowledge in byte order", listConceptsShowCurrentKnowledgeInByteOrder},
 		{"a listing reads past one page", listConceptsReadPastOnePage},
 		{"a listing by type lists every status of a type", listConceptsByTypeListsEveryStatusOfAType},

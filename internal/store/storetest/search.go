@@ -425,4 +425,6 @@ func Search(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Empty(t, hits)
 	})
+
+	t.Run("a hit of every search carries the body's head", func(t *testing.T) { searchesCarryTheBodyHead(t, newStore) })
 }

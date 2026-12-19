@@ -128,7 +128,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 // bodyHead is the body's head a row carries with it: its first 1 024 characters, as PostgreSQL counts them. The
 // service shows the first line of prose among them in place of a description the frontmatter has none of. It is
 // content: it goes as far as the service, which clears it before the row leaves.
-const bodyHead = `left(c.data->>'body', 1024)`
+const bodyHead = `COALESCE(left(c.data->>'body', 1024), '')`
 
 // ListConcepts lists every concept of the bundle under a path prefix, in path order. Not-current concepts
 // (deprecated, of an unknown status) are listed only on request.
