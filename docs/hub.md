@@ -18,8 +18,10 @@ client's machine, as the bridge is.
 ```
 
 - One to sixteen servers. A `name` matches `[a-z][a-z0-9-]{0,31}` and stands once: it is what a call names as
-  `server`. A `url` is checked as `CAPSA_SERVER_URL` is — a scheme, a host and a port at most. A `token_env`
-  matches `[A-Z][A-Z0-9_]*` and names the variable the server's token is read from.
+  `server`. **No server is named `all`**: the word is the hub's own — a call names it to ask every server at once
+  ([§8](#8-several-servers-at-once)) — and a file that names a server so is a usage error. A `url` is checked as
+  `CAPSA_SERVER_URL` is — a scheme, a host and a port at most. A `token_env` matches `[A-Z][A-Z0-9_]*` and names the
+  variable the server's token is read from.
 - **A token is never in the file.** A key the file does not know — `token` among them — is refused with the
   key named; the value is never printed.
 - The file is read once, at the start: from the process's environment first, else from the env file the
@@ -43,15 +45,18 @@ names is exit 2; a database an env file alone names is no second door (the comma
 
 Every call of a tool carries `server`: the name of one server of the file.
 
-- With several servers, a call without `server` — or with a name the file does not have — is refused before
-  anything is sent: an `isError` answer naming what was asked and the file's names.
+- With several servers, a call without `server` — to any tool but `memory_search`, which asks every server
+  ([§8](#8-several-servers-at-once)) — or with a name the file does not have, is refused before anything is sent: an
+  `isError` answer naming what was asked and the file's names.
 - With one server alone, `server` is never needed: the call goes to it, and a `server` naming it is accepted.
 - **Before the call is sent, `server` is taken out of the arguments: no server sees it.**
 
 What passes is the bridge's ([docs/mcp.md](mcp.md) §7): the request is posted to its server's `/mcp` as the
 revision in force says, and the answer is written to stdout as it came — `structuredContent`, `isError` and the
 byte budget are the server's. Requests are carried as they come, not one behind another; stdout has one
-writer; `notifications/cancelled` closes that call's stream and its answer is not written; `CAPSA_SESSION`,
+writer; `notifications/cancelled` closes that call's stream and its answer is not written — a call asked of several
+servers alike: its workers leave their places at once, and an answer of a server that comes after is written never;
+`CAPSA_SESSION`,
 `CAPSA_HARNESS` and `CAPSA_MACHINE` of the environment go to every server as the headers of who is working.
 
 **A server not reached answers its calls with an `isError` naming it** — the hub's own text, the one answer of
@@ -74,7 +79,10 @@ server's pages followed until its list is whole.
   and output schemas and its annotations; the order is the first server's, then what only the others have, in
   their order.
 - To every tool's `inputSchema` the hub adds the property `server` — a string, described («The server of this
-  call, by its name: work, home») — and with several servers adds it to `required`.
+  call, by its name: work, home») — and with several servers adds it to `required`, of every tool but
+  `memory_search`: its `server` is described in its two forms and is not required — a search that names none asks
+  every server ([§8](#8-several-servers-at-once)). `memory_whoami` and `memory_health` say in their description that
+  `all` is taken.
 - **With one server the catalog is the server's own**: `{"tools": […]}` with every tool exactly as the server
   listed it, no tool re-described and no `server` added.
 - A server that does not answer contributes nothing and is named nowhere; with one server that does not
@@ -96,7 +104,9 @@ server's pages followed until its list is whole.
 Before the first byte of stdin is read, one `ping` asks each server, in parallel, whether it is there and its
 token is active. A server not reached, or refusing its token: one line on stderr naming the server — and for a
 refused token the variable `token_env` names, never its value. **The hub goes on with the servers that
-answered; none answered is exit 1.**
+answered; none answered is exit 1.** A server whose ping answered keeps the ping's connection; any other's is ended
+at the start, and its next call makes a connection of its own — nothing is posted on a connection the client
+library failed.
 
 `capsa hub --check` makes the same probes and reads no stdin: one JSON object a server on stdout, in the
 file's order —
@@ -117,12 +127,46 @@ by its word.
 The end of stdin ends the hub (exit 0): what is in flight is dropped. The hub sets no timeout of its own.
 Diagnostics go to stderr; nothing of the protocol, no token and no content reaches them.
 
-## 8. What is not built
+## 8. Several servers at once
+
+Three reads ask every server at once: `memory_search`, `memory_whoami` and `memory_health` take `server: "all"`; and
+while the file names several servers **a search that names no `server` asks all** — every server is the search's
+default. With one server `all` is that one, and the call is carried as every call is.
+
+- **Each server is asked the same call once**, in parallel, eight at a time at the most: the arguments as they came,
+  `server` taken out. The hub posts a call again never.
+- **A search answers one list** — the search's own shape, which a client parses as before, with `mode: "federated"`
+  and two differences. Every hit carries `server`. And `servers` holds one entry a server asked, in the file's order:
+  `{server, mode, hits, low_confidence, truncated?, hits_dropped?, fallback_reason?, fallback?, reranker?, error?}`
+  — its own words as it sent them. `hits` is how many it answered, `hits_dropped` how many of its hits the one list
+  left out.
+- **The order is round-robin**: the first hit of each answering server in the file's order, then the second of each,
+  and so on — each server's hits in the order it gave them. No score crosses a server: the models differ, and the hub
+  ranks nothing and diversifies nothing.
+- The list is cut to the call's `limit` when the call names one — each server answered under it, and the one list is
+  cut to it again; with none named the hub cuts nothing, each server having answered its own default — and then to the
+  hub's byte budget — `CAPSA_MCP_MAX_RESULT_BYTES`, read as a server reads it, 32 KiB by default: whole hits from the
+  end. `truncated` is true then, and the top-level `hits_dropped` counts what the hub dropped. A budget that
+  cannot hold the entry of every server with nothing in it refuses the call before any server is asked, naming
+  the setting.
+- `low_confidence` is true only when every answering server says so.
+- **One list, no cursor**: a federated search never answers `next_cursor`, and a server's `memory_search` has none
+  to give. The one list is cut to the call's `limit` and to the hub's byte budget; what is left out is had by a
+  larger `limit` or a narrower `query`, asked of a server by name.
+- **Never a silent server**: one not reached, refusing the call or answering an `isError` is an entry with its error —
+  the server's words, or the hub's («not carried», or the outcome unknown: the same two a one-server call answers,
+  [§3](#3-the-routing)). One server failing does not fail the call; the call is an `isError` only when every server
+  failed, its text naming each.
+- `memory_whoami` and `memory_health` with `all` answer `{servers: [{server, …the server's answer as it came…}]}`
+  in the file's order — or `{server, error}` for one that failed; an entry the byte budget took is named under
+  `dropped`. Asked of one server by name, both are carried as every call is.
+
+## 9. What is not built
 
 | Not built | Why |
 |---|---|
 | A stream of events (`events/stream`) | A stream is one server's; the hub swallows the client's notifications and initialises no server. Connect to that server's `/mcp` for the Events extension. |
-| A page across servers | A cursor is one server's: a list that pages over several is a design of its own, not this slice. |
+| A page across servers | A cursor is one server's: a federated search answers one list and no cursor — what is left out is asked of a server by name, with a larger `limit` or a narrower `query` ([§8](#8-several-servers-at-once)); a list that pages over several is a design of its own. |
 | The hub behind a URL | A door others reach needs a token of its own and a say over who reaches what: that is a server, with its rights, not a client's process. |
 | A claim across servers | A lease is one server's: a task is claimed where it lives, and no lease spans two. |
 | A tool renamed by its server | The union is by name as the server lists it; the hub renames nothing. Two servers that list one name differently are described by the first, and a call to the second is sent as the first described it. |

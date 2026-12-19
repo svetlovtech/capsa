@@ -13,11 +13,15 @@ import './pulse.css'
 // the queries fail to find. The last N days (UTC), counted off the two
 // listings whose rows the page shows under the canvas (/api/admin/audit and
 // /api/admin/queries, a page of LIMIT rows each); when a listing is cut at
-// its limit, or a restricted token may not read it, the counts come from
-// /api/admin/pulse — the server's own count of the token's bundles. The page
-// costs no request beyond its two listings unless one is cut — with one
-// exception: «The queries by day» reads its three lists from that route
-// alone, and asks it once when the page does not hold its answer yet.
+// its limit, opens at the heads of several logs — a base in a database of
+// its own: no row and a cursor —, or a restricted token may not read it, the
+// counts come from /api/admin/pulse — the server's own count of the token's
+// bundles. The timeline's number is the server's whenever the listing cannot
+// count the window: the page never shows no write beside a server that
+// counted them. The page costs no request beyond its two listings unless one
+// of the three stands — with one exception: «The queries by day» reads its
+// three lists from that route alone, and asks it once when the page does not
+// hold its answer yet.
 //
 // What is drawn is identifiers and counters: never a query's text. A search's
 // row carries its tool, mode, latency and count; the text the listing holds
@@ -111,28 +115,36 @@ function countQueries(rows, days) {
 }
 
 // loadPulse reads the two listings and counts them; the server counts when a
-// listing is cut or may not be read. The listings are the installation's: with
-// `listings` false — a user's session, which is not answered them — neither is
-// asked and capsa counts alone: /pulse answers a session over the bases it is
-// given.
+// listing is cut, opens at the heads of several logs or may not be read. The
+// listings are the installation's: with `listings` false — a user's session,
+// which is not answered them — neither is asked and capsa counts alone: /pulse
+// answers a session over the bases it is given.
+//
+// A baseline is known by its answer, never by an error: over several logs the
+// audit listing, asked without a cursor, answers no row and next_cursor — the
+// position at every head a poll starts from — and nothing in it counts the
+// window. Its length tells nothing: a page of no row is not a window of no
+// write.
 export async function loadPulse(days, { listings = true } = {}) {
   let audit = []
   let queries = []
   let listingError = null
+  let baseline = false
   if (listings) {
     try {
       const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
       audit = a.audit || []
       queries = q.queries || []
+      baseline = audit.length === 0 && typeof a.next_cursor === 'string' && a.next_cursor !== ''
     } catch (e) {
       listingError = e
     }
   }
-  const byServer = !listings || Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
+  const byServer = !listings || Boolean(listingError) || baseline || audit.length >= LIMIT || queries.length >= LIMIT
   const pulse = byServer
     ? await api.get(`/api/admin/pulse?days=${days}`)
     : { changes: countChanges(audit, windowDays(days)), queries: countQueries(queries, windowDays(days)) }
-  return { pulse, audit, queries, listingError, byServer }
+  return { pulse, audit, queries, listingError, byServer, baseline }
 }
 
 const count = (n) => (n === undefined || n === null ? '—' : String(n))
@@ -978,7 +990,7 @@ export default function PulseScreen({ me }) {
     )
   }
 
-  const { pulse, audit, queries, listingError, byServer } = data || {}
+  const { pulse, audit, queries, listingError, byServer, baseline } = data || {}
   const changes = pulse?.changes
   const hours = pulse?.queries
   const shown = (row) => !day || dayOf(row.created_at) === day
@@ -1030,7 +1042,9 @@ export default function PulseScreen({ me }) {
             ? ' — over the bases you are given.'
             : listingError
               ? ` — the rows are an administrator’s to read (capsa answered ${listingError.status}).`
-              : ' — a listing is cut at its page.'}
+              : baseline
+                ? ' — the change feed is over several logs, and the listing opens at their heads: it holds no row to count.'
+                : ' — a listing is cut at its page.'}
           {changes?.cut ? ` The window holds more changes than capsa read: the newest ${changes.rows} are counted, from ${changes.oldest}.` : ''}
           {hours?.cut ? ` The window holds more searches than capsa read: the newest ${hours.rows} are counted, from ${hours.oldest}.` : ''}
         </p>
