@@ -49,7 +49,8 @@ import { Shell } from '../../src/shell.jsx'
 import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
-import { ExpiredLeasesCard, NewDocumentsCard, StaleCard } from '../../src/home-widgets.jsx'
+import { ExpiredLeasesCard, NewDocumentsCard, StaleCard, Trend } from '../../src/home-widgets.jsx'
+import { Overview } from '../../src/home.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { Row as JournalRow } from '../../src/journal.jsx'
 import { browseTo } from '../../src/reader.jsx'
@@ -66,8 +67,16 @@ export function misses(answer, onAsk) {
   return renderToString(createElement(MissList, { data: answer, onAsk }))
 }
 // A card under the open work, as Today draws it from a read's state; no effect runs.
-export function newDocuments(data, admin = true, error = null) {
-  return renderToString(createElement(NewDocumentsCard, { data, admin, error, again() {} })).replaceAll('<!-- -->', '')
+export function newDocuments(data, admin = true, error = null, trends) {
+  return renderToString(createElement(NewDocumentsCard, { data, admin, error, trends, again() {} })).replaceAll('<!-- -->', '')
+}
+// A trend's line as Home draws it under a number; the overview with the trends' numbers beside its figures.
+export function trendLine(pair, term) {
+  return renderToString(createElement(Trend, { pair, term })).replaceAll('<!-- -->', '')
+}
+export function overview(trends) {
+  const bundles = [{ slug: 'notes', concepts: 5, links: 2, chunks: 4, indexed: 4 }, { slug: 'ops', concepts: 3, links: 1, chunks: 2, indexed: 1 }]
+  return renderToString(createElement(Overview, { status: { data: { bundles, chunks_total: 6, chunks_indexed: 5 } }, live: {}, rows: bundles, trends })).replaceAll('<!-- -->', '')
 }
 export function expiredLeases(q) {
   return renderToString(createElement(ExpiredLeasesCard, { q })).replaceAll('<!-- -->', '')
@@ -956,10 +965,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const someNew = bundle.newDocuments(recent)
   assert.match(someNew, /<p class="today-counts"><span class="num">9<\/span> first written in the last 7 days<\/p>/)
   assert.match(someNew, /<a href="\/admin\/browse\/notes">notes<\/a> <span class="num">7<\/span><\/span><span><a href="\/admin\/browse\/ops">ops<\/a> <span class="num">2<\/span>/)
-  assert.match(someNew, /<a href="\/admin\/browse\/notes\/notes\/proofs">The proofs<\/a><small><span class="today-slug">notes<\/span> · notes\/proofs<\/small>/)
-  assert.match(someNew, /<a href="\/admin\/browse\/ops\/ops\/roll">ops\/roll<\/a><small><span class="today-slug">ops<\/span> · ops\/roll<\/small>/)
-  assert.equal((someNew.match(/<span class="today-day">[A-Z][a-z]{2} \d{1,2}<\/span>/g) ?? []).length, 2, 'the day of each row')
-  assert.doesNotMatch(someNew, /Reading…|created_at/)
+  // The path of a document breaks between its segments — each a box of its own, never cut inside — and its day is a stamp (When).
+  assert.match(someNew, /<a href="\/admin\/browse\/notes\/notes\/proofs">The proofs<\/a><small class="today-what-path"><span class="today-slug">notes<\/span> · <span class="today-seg">notes<\/span>\/<span class="today-seg">proofs<\/span><\/small>/)
+  assert.match(someNew, /<a href="\/admin\/browse\/ops\/ops\/roll">ops\/roll<\/a><small class="today-what-path"><span class="today-slug">ops<\/span> · <span class="today-seg">ops<\/span>\/<span class="today-seg">roll<\/span><\/small>/)
+  assert.equal((someNew.match(/<span class="today-day"><time [^>]*>[^<]*ago<\/time><\/span>/g) ?? []).length, 2, 'the stamp of each row')
+  assert.doesNotMatch(someNew, /Reading…|created_at|<span class="today-day">[A-Z][a-z]{2} \d{1,2}<\/span>/, 'no bare month and day')
+  assert.doesNotMatch(someNew, /today-trend/, 'no pair answered: the number stands alone')
   const memberNew = bundle.newDocuments(recent, false)
   assert.match(memberNew, /<p class="muted">The documents first written in the week are an administrator’s read\.<\/p>/)
   assert.doesNotMatch(memberNew, /today-documents|Reading…|class="num"/)
@@ -968,6 +979,27 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(failedNew, /Try again/)
   assert.doesNotMatch(failedNew, /Reading…|today-documents/)
   assert.match(bundle.newDocuments(null), /Reading…/, 'the read on its way')
+
+  // The trend's line (`Trend`, `home-trends.js`) under a number the route paired: the arrow and the difference — up, down,
+  // flat; +3, −3, ±0 — and the words the line is read by, out of sight; no colour of good or bad is the line's. A number
+  // the route did not pair — absent with a why, or no answer — draws no line. A line not under its number names what it counts.
+  const line = bundle.trendLine({ thisWeek: 12, lastWeek: 9 })
+  assert.match(line, /<span class="today-trend"><span aria-hidden="true">↑ \+3<\/span><span class="sr-only">12 this week, 9 last week, up by 3<\/span><\/span>/)
+  assert.match(bundle.trendLine({ thisWeek: 7, lastWeek: 10 }), /<span aria-hidden="true">↓ −3<\/span><span class="sr-only">7 this week, 10 last week, down by 3<\/span>/)
+  assert.match(bundle.trendLine({ thisWeek: 7, lastWeek: 7 }), /<span aria-hidden="true">→ ±0<\/span><span class="sr-only">7 this week, 7 last week, the same as last week<\/span>/)
+  assert.match(bundle.trendLine({ thisWeek: 1200, lastWeek: 1 }, 'Searches that found nothing'), /<span class="today-trend-term">Searches that found nothing <\/span><span aria-hidden="true">↑ \+1,199<\/span><span class="sr-only">1,200 this week, 1 last week, up by 1,199<\/span>/)
+  assert.equal(bundle.trendLine(null), '', 'no pair, no line')
+  const trendedNew = bundle.newDocuments(recent, true, null, { new_documents: { kind: 'events', this_week: 9, last_week: 6 }, edges: { why: 'a link carries no time' } })
+  assert.match(trendedNew, /<span class="num">9<\/span> first written in the last 7 days<span class="today-trend"><span aria-hidden="true">↑ \+3<\/span><span class="sr-only">9 this week, 6 last week, up by 3<\/span><\/span><\/p>/)
+  assert.match(bundle.newDocuments(recent, true, null, { new_documents: { why: 'not recorded' } }), /first written in the last 7 days<\/p>/, 'a why is no line')
+  // The overview: the line stands under the bundles and the concepts, never under the edges and the indexed chunks, which have no pair.
+  const figures = bundle.overview({ bundles: { kind: 'state', this_week: 2, last_week: 1 }, concepts: { kind: 'state', this_week: 8, last_week: 11 } })
+  assert.match(figures, /<dd>2<span class="today-trend"><span aria-hidden="true">↑ \+1<\/span><span class="sr-only">2 this week, 1 last week, up by 1<\/span><\/span><\/dd>/)
+  assert.match(figures, /<dd>8<span class="today-trend"><span aria-hidden="true">↓ −3<\/span><span class="sr-only">8 this week, 11 last week, down by 3<\/span><\/span><\/dd>/)
+  assert.equal((figures.match(/class="today-trend"/g) ?? []).length, 2, 'two numbers paired, two lines')
+  assert.match(figures, /<dd>3<\/dd>/, 'the edges stand alone')
+  assert.doesNotMatch(bundle.overview({ bundles: { why: 'no record' }, concepts: { kind: 'state', this_week: 1 } }), /today-trend/, 'a why and a torn pair are no line')
+  assert.doesNotMatch(bundle.overview(undefined), /today-trend/, 'no answer yet')
 
   // Leases that ran out: none, over a task in progress that holds no lease; a lease that ran out — held by whom since when and
   // when it ran out —, a lane past its page, and a bundle whose board was not read; the listing itself not read. A lane cut

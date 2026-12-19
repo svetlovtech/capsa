@@ -99,7 +99,7 @@ test('the state of a card over the bundles\' listing: listed, answered, failed a
 
 test('what Today asks: the three cards stand in a row under the open work, and every read of the page carries the switch', () => {
   const home = src('home.jsx')
-  assert.match(home, /<OpenWork admin=\{admin\} \/>\n\s+<\/div>\n\s+<div className="today today-trio">\n\s+<NewDocuments admin=\{admin\} \/>\n\s+<ExpiredLeases \/>\n\s+<Stale \/>\n/)
+  assert.match(home, /<OpenWork admin=\{admin\} \/>\n\s+<\/div>\n\s+<div className="today today-trio">\n\s+<NewDocuments admin=\{admin\} trends=\{trends\} \/>\n\s+<ExpiredLeases \/>\n\s+<Stale \/>\n/)
   assert.doesNotMatch(home, /function useGet\(/, 'the page\'s one reader is the widgets\' file\'s')
   assert.match(home, /api\.get\(withInspect\('\/api\/admin\/bundles', inspect\)\)/)
   assert.match(home, /api\.get\(withInspect\(`\/api\/admin\/bundles\/\$\{enc\(b\.slug\)\}\/tasks\/board\?limit=\$\{PAGE\}`, inspect\)\)/)
@@ -113,4 +113,12 @@ test('what Today asks: the three cards stand in a row under the open work, and e
   assert.match(widgets, /api\.get\(route\(b\.slug, inspect\)\)/)
   // A session without the admin scope is never answered the route of the whole installation: it is never asked.
   assert.match(widgets, /useGet\(admin \? recentUrl\(inspecting\(\)\) : null\)/)
+  // The trends are read once a page, through the one reader — an administrator's alone — and passed to the numbers it pairs.
+  assert.match(home, /useGet\(admin \? trendsUrl\(inspecting\(\)\) : null\)/)
+  assert.equal((home.match(/api\/admin\/trends/g) ?? []).length, 0, 'the address of the trends is home-trends.js\'s alone')
+  assert.match(home, /<Overview status=\{status\} live=\{live\} rows=\{rows\} trends=\{trends\} \/>/)
+  assert.match(home, /head=\{misses \? <p className="today-trend-line"><Trend pair=\{misses\} term="Searches that found nothing" \/><\/p> : undefined\}/, 'the card of the misses names what its line counts, and draws none without a pair')
+  assert.match(widgets, /<Trend pair=\{pairOf\(trends, 'new_documents'\)} \/>/)
+  assert.match(widgets, /<span className="today-day"><When at=\{row\.created_at\} \/><\/span>/, 'the day of a document is a stamp')
+  assert.doesNotMatch(widgets, /dayWord|\{row\.path\}<\/small>/, 'no bare month and day, no path as one text')
 })
