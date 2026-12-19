@@ -31,10 +31,12 @@ const (
 	flagName             = "--name"
 	flagKeepSessions     = "--keep-sessions"
 	flagClient           = "--client"
+	flagHub              = "--hub"
 	flagTransport        = "--transport"
 	flagURL              = "--url"
 	flagLogin            = "--login"
 	keyHeaders           = "headers"
+	keyHub               = "hub"
 	clientCursor         = "cursor"
 	keyCommand           = "command"
 	keyArgs              = "args"
@@ -187,6 +189,80 @@ func TestTokenCreateForAnAccount(t *testing.T) {
 	require.Len(t, rows, 1, "the refusals wrote nothing")
 	assert.Equal(t, "ada", rows[0]["user_login"])
 	assert.Equal(t, "adas", rows[0]["name"])
+}
+
+// `capsa token create --hub NAME` prints, beside the token — shown once, as always — this server's line for
+// the hub's file and the variable to set the token to: the address is --url's, else this machine's server
+// as CAPSA_HTTP_ADDR names it, without /mcp's path. A name or an address the file refuses, and --hub beside
+// --client or --transport, are usage errors before a token is made: the listing names none.
+func TestTokenCreateHubLine(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv(envHTTPAddr, addrWildcard8116)
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"a name the file refuses", []string{flagHub, "Bad_Name"}, "name must match [a-z][a-z0-9-]{0,31}"},
+		{"a name supplied and empty", []string{flagHub, ""}, "name must match [a-z][a-z0-9-]{0,31}"},
+		{"an address with no host", []string{flagHub, "work", flagURL, "http://:8116"}, "url must be a base address with the scheme http or https and a host"},
+		{"an address with a path", []string{flagHub, "work", flagURL, "https://capsa.example.com/api"}, "url must name the server alone"},
+		{"an address whose port does not parse", []string{flagHub, "work", flagURL, "http://host:bad"}, "--url must be an http(s) URL"},
+		{"a client's entry beside it", []string{flagHub, "work", flagClient, clientOpencode}, "--hub goes alone: a client's entry"},
+		{"a transport beside it", []string{flagHub, "work", flagTransport, transportStdio}, "--hub goes alone: --transport goes with --client"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out := runArgs(t, append([]string{cmdToken, cmdTokenCreate, flagName, "refused"}, tt.args...)...)
+			assert.Equal(t, exitUsage, code, out.stderr)
+			assert.Empty(t, out.stdout, "nothing is printed as a result")
+			assert.Contains(t, out.stderr, tt.want)
+			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
+		})
+	}
+	code, out := runArgs(t, cmdToken, cmdTokenList)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Empty(t, mustJSONArray(t, out), "a refused flag minted no token")
+
+	// --hub is asked by its presence: absent, the document is the ordinary one, with no line in it.
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "plain")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.NotContains(t, mustJSON(t, out), keyHub, "no line asked, none printed")
+
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent", flagHub, "work")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	token, _ := got[cmdToken].(string)
+	require.True(t, strings.HasPrefix(token, "sk-capsa-"), "the secret is shown once, with its prefix")
+	assert.Equal(t, map[string]any{"name": "work", urlKey: "http://127.0.0.1:8116", "token_env": "CAPSA_TOKEN_WORK"}, got[keyHub],
+		"the base address — no path — of a wildcard bind, reached on the loopback")
+	assert.Equal(t, "shown once; store it now; set CAPSA_TOKEN_WORK to this token where the hub reads its settings, "+
+		"and paste hub under servers of the file CAPSA_SERVERS_FILE names", got["note"])
+	assert.Equal(t, 1, strings.Count(out.stdout, token), "the token once: the line carries the variable's name, never the token")
+	assert.NotContains(t, out.stderr, token)
+	assert.NotContains(t, got, "client_config", "no client's entry beside a hub's line")
+	assert.Contains(t, out.stderr, warnEveryInterface, "the address is warned of as a client's entry's is")
+
+	// --url is the line's address, /mcp's path taken off; a name's hyphens are the variable's underscores.
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "lab", flagHub, "my-lab", flagURL, "https://capsa.example.com/mcp")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, map[string]any{"name": "my-lab", urlKey: "https://capsa.example.com", "token_env": "CAPSA_TOKEN_MY_LAB"}, got[keyHub])
+	assert.Equal(t, 1, strings.Count(out.stdout, got[cmdToken].(string)))
+	assert.NotContains(t, out.stderr, warnEveryInterface, "--url stands over CAPSA_HTTP_ADDR")
+
+	// /mcp is taken off the path alone: a host called mcp keeps its name, with the path after it or without.
+	for _, tt := range []struct{ name, flag, want string }{
+		{"with-the-path-and-a-slash", "http://mcp/mcp/", "http://mcp"},
+		{"with-the-path", "http://mcp/mcp", "http://mcp"},
+		{"the-host-alone", "http://mcp", "http://mcp"},
+	} {
+		code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, tt.name, flagHub, "mcp", flagURL, tt.flag)
+		require.Equal(t, exitOK, code, out.stderr)
+		got = mustJSON(t, out)
+		assert.Equal(t, map[string]any{"name": "mcp", urlKey: tt.want, "token_env": "CAPSA_TOKEN_MCP"}, got[keyHub], tt.flag)
+	}
 }
 
 // mustJSONArray reads a list printed by printJSON.
@@ -465,4 +541,27 @@ func homeWithEnvFile(t *testing.T, text string) string {
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
 	require.NoError(t, os.WriteFile(file, []byte(text), 0o600))
 	return file
+}
+
+// A malformed --url is refused by name and never echoed: an address may carry a password, and a usage
+// error reaches stderr and every log that captures it — on the hub's path and on the client's.
+func TestTokenRefusesAMalformedURLWithoutEcho(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv(envHTTPAddr, addrWildcard8116)
+
+	for _, args := range [][]string{
+		{flagHub, "work", flagURL, "htps://user:secret@capsa.example.com"},
+		{flagClient, clientOpencode, flagURL, "htps://user:secret@capsa.example.com"},
+	} {
+		code, out := runArgs(t, append([]string{cmdToken, cmdTokenCreate, flagName, "refused"}, args...)...)
+		require.Equal(t, exitUsage, code, out.stderr)
+		assert.Contains(t, out.stderr, "--url must be an http(s) URL")
+		assert.NotContains(t, out.stderr, "secret", "the password is not echoed")
+		assert.NotContains(t, out.stderr, "user:", "the user is not echoed")
+		assert.Empty(t, out.stdout, "nothing is printed as a result")
+	}
+	code, out := runArgs(t, cmdToken, cmdTokenList)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Empty(t, mustJSONArray(t, out), "a refused flag minted no token")
 }
