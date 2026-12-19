@@ -1142,8 +1142,9 @@ func (s *Server) readDocument(ctx context.Context, tok *store.Token, in *getInpu
 	return &readDoc{base: *base, text: text, headings: outline, offset: in.Offset, limit: in.Limit, outline: in.Outline, view: v}, nil, nil
 }
 
-// countRead counts the document's opening — the call is one it answers. An inspected call counts none:
-// its reads are answered as they stand.
+// countRead counts the opening of one document's call — the call is one it answers. An inspected call
+// counts none: its reads are answered as they stand. A list counts by measureRead and countKept: its
+// entries are measured first and counted when the list is final.
 func (s *Server) countRead(ctx context.Context, in *getInput, d *readDoc) {
 	if in.Inspect {
 		s.svc.Inspected(ctx, d.view)
@@ -1168,6 +1169,61 @@ func answer(s *Server, budget int, d *readDoc) conceptOutput {
 	return s.concept(&d.base, d.text, d.offset, d.limit)
 }
 
+// measureRead sets the reads an entry of a list is measured with. An inspected call answers them as they
+// stand and counts none. Otherwise the counts are read as they stand and the opening is added by hand —
+// the numbers the count will write — so the entry is measured at the size it will be answered: countKept
+// counts the opening once the list is final, and the entry's reads are the view's after it. A view whose
+// counts could not be read answers none, as the count would.
+func (s *Server) measureRead(ctx context.Context, in *getInput, d *readDoc) {
+	s.svc.Inspected(ctx, d.view)
+	d.base.Reads = d.view.Reads
+	if !in.Inspect {
+		d.base.Reads = openedReads(d.view.Reads)
+	}
+}
+
+// widestStamp is a stamp as wide as one answers: every digit of a second, and an offset. The reads
+// measured with it are at least the bytes of the reads answered, whose stamp is the server's.
+var widestStamp = time.Date(2026, time.December, 19, 2, 11, 18, 123456789, time.FixedZone("", 3*60*60))
+
+// openedReads is the reads as one opening will leave them: one opening more and the use that follows —
+// rank_weight is of the shows alone — with a stamp where the count writes one. Nil stays nil.
+func openedReads(r *service.Reads) *service.Reads {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	out.Opened++
+	out.Use++
+	out.LastOpenedAt = &widestStamp
+	return &out
+}
+
+// standingRead is an entry of a list that stands — by its place among the entries kept — and the
+// document it answers.
+type standingRead struct {
+	i int
+	d *readDoc
+}
+
+// countKept counts the opening of every entry that stands, once the list is final: an entry the byte
+// budget dropped counts nothing, and a call that failed before this counts nothing either. Each entry
+// then answers its reads as its opening left them. They were measured with the opening added by hand
+// and a stamp as wide as one answers, so they are never wider than measured — but for an opening
+// another call counted in between: then the reads are left out together, and the answer stands within
+// its budget. An inspected call brings nothing here.
+func (s *Server) countKept(ctx context.Context, out *getOutput, standing []standingRead) {
+	for _, k := range standing {
+		s.svc.Opened(ctx, k.d.view)
+		out.Documents[k.i].Reads = k.d.view.Reads
+	}
+	if len(standing) > 0 && !s.fits(out) {
+		for _, k := range standing {
+			out.Documents[k.i].Reads = nil
+		}
+	}
+}
+
 // refusedRead says whether a read's error is the document's — not there for this token, a version it
 // never had, a name that addresses several sections — and so an entry's; the bundle's and the server's
 // are the call's, as on one read.
@@ -1181,11 +1237,14 @@ func refusedRead(err error) bool {
 // of the answer takes — and cut to nowhere it is dropped with every entry after it, counted under
 // dropped and named under dropped_paths. Each entry is measured with the names of the entries after it
 // reserved, as the answer names them when they are dropped: the answer that stands is never larger than
-// the one measured. An entry that cannot be read stands in its place with error, and counts no opening.
+// the one measured. An entry that cannot be read stands in its place with error, and counts no opening
+// — nor does one the budget drops: the openings are counted when the list is final, for the entries
+// that stand alone.
 func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (getOutput, *gomcp.CallToolResult) {
 	out := getOutput{Bundle: in.Bundle}
 	asks := in.listAsks()
 	kept := make([]documentOutput, 0, len(asks))
+	standing := make([]standingRead, 0, len(asks))
 	for i, ask := range asks {
 		rest, dropped := asks[i+1:], namesOf(asks[i+1:])
 		one := *in
@@ -1203,10 +1262,13 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 			out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
 			break
 		}
-		s.countRead(ctx, in, d)
+		s.measureRead(ctx, in, d)
 		whole := answer(s, s.opts.MaxResultBytes, d)
 		if entry := newDocument(&whole); s.fits(s.listAnswer(in, kept, entry, dropped)) {
 			kept = append(kept, entry)
+			if !in.Inspect {
+				standing = append(standing, standingRead{len(kept) - 1, d})
+			}
 			continue
 		}
 		// Nothing whole fits: what is left of the budget, once the entries kept and the dropped keys are
@@ -1216,6 +1278,9 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 			entry := newDocument(&cut)
 			if !emptied(entry.conceptOutput) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
 				kept = append(kept, entry)
+				if !in.Inspect {
+					standing = append(standing, standingRead{len(kept) - 1, d})
+				}
 				out.Truncated = true
 				out.Dropped, out.DroppedPaths = len(rest), dropped
 				break
@@ -1233,6 +1298,7 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		})
 	}
 	out.Documents = kept
+	s.countKept(ctx, &out, standing)
 	return out, nil
 }
 

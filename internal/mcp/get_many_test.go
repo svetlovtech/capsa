@@ -346,6 +346,42 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 	}
 }
 
+// The openings of a list are counted for the entries the call returns alone, once the list is final: an
+// entry the byte budget drops counts nothing, and each standing entry answers its reads as its opening
+// left them.
+func TestMemoryGetListCountsTheEntriesItReturns(t *testing.T) {
+	f, wide := threeNotes(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	reads := func(m map[string]any) map[string]any {
+		r, ok := m["reads"].(map[string]any)
+		require.True(t, ok, "memory_get answers reads: %v", m["reads"])
+		return r
+	}
+	openedOf := func(p string) float64 {
+		return reads(wide.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`))["opened"].(float64)
+	}
+	// Every document opened once before, so that each entry's reads carry a stamp to-day.
+	wide.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"]}`)
+	before := []float64{openedOf("notes/a"), openedOf("notes/b"), openedOf("notes/c")}
+	whole := wide.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"inspect":true}`)
+	rows := listed(t, whole)
+	require.Len(t, rows, 3)
+	// The budget: the whole list less the third entry and half of the second — the first stands whole,
+	// the second is cut, the third is dropped.
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(whole) - len(compact(t, rows[2])) - 1 - len(compact(t, rows[1]))/2})
+	e = f.endpoint(t, f.plain[tokenReader])
+	got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"]}`)
+	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
+	cut := listed(t, got)
+	require.Len(t, cut, 2, "the first whole, the second cut, the third dropped")
+	assert.Equal(t, []any{"notes/c"}, got["dropped_paths"])
+	for i := range 2 {
+		assert.Equal(t, before[i]+1, reads(cut[i])["opened"], "a standing entry counts its opening once and answers it")
+		assert.Contains(t, reads(cut[i]), "last_opened_at", "a stamp where the count writes one")
+	}
+	assert.Equal(t, before[2], openedOf("notes/c"), "the dropped entry counts nothing")
+}
+
 // The output schema of memory_get is one for both shapes: the structured content of a single call and
 // of a list each validates against it, and the entries are objects of the answer's own keys.
 func TestMemoryGetOutputSchemaServesBothShapes(t *testing.T) {
