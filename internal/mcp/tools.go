@@ -134,7 +134,7 @@ var (
 	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version; the frontmatter stays. " +
+		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version, or substitute one literal text inside it (find, replace_with); the frontmatter stays. " +
 			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
@@ -637,6 +637,12 @@ type editInput struct {
 	Append  bool   `json:"append"`
 	Delete  bool   `json:"delete"`
 	Rename  string `json:"rename"`
+	// Find substitutes a literal text inside the section; it takes ReplaceWith alone.
+	Find string `json:"find"`
+	// ReplaceWith is nil when absent — refused beside Find; an empty string removes the text.
+	ReplaceWith *string `json:"replace_with"`
+	// All replaces every occurrence of Find.
+	All bool `json:"all"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
 }
@@ -649,8 +655,10 @@ type editOutput struct {
 	Path    string `json:"path"`
 	Version int    `json:"version"`
 	Changed bool   `json:"changed"`
-	// Op is what was done: replace, append, delete or rename.
+	// Op is what was done: replace, append, delete, rename or substitute.
 	Op string `json:"op"`
+	// Replaced is how many occurrences a substitute changed, one or more; absent on the other operations.
+	Replaced int `json:"replaced,omitempty"`
 	// Lint is as on memory_store: what the linter found in the file as the
 	// edit left it, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
@@ -1874,8 +1882,8 @@ func (s *Server) restore(ctx context.Context, _ *gomcp.CallToolRequest, in resto
 	return nil, out, nil
 }
 
-// edit replaces, appends, deletes or renames one section. The combinations the schema cannot
-// refuse are refused here, before anything is read.
+// edit replaces, appends, deletes, renames — or substitutes a text inside — one section. The combinations the schema
+// cannot refuse are refused here, before anything is read.
 func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out editOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
@@ -1889,13 +1897,15 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	if err != nil {
 		return invalid("memory_edit", "%v", err), out, nil
 	}
-	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
+	ed := &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
-	}, opts...)
+		Find: in.Find, ReplaceWith: in.ReplaceWith, All: in.All,
+	}
+	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, ed, opts...)
 	if res := s.editFailure(ctx, &in, err); res != nil {
 		return res, out, nil
 	}
-	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
+	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed, Replaced: ed.Replaced}
 	out.Lint = s.lintCounts(v)
 	out.Op = editOperation(&in)
 	return nil, out, nil
@@ -1910,7 +1920,28 @@ func refuseEdit(in *editInput) *gomcp.CallToolResult {
 	if res := refuseEditOps(in); res != nil {
 		return res
 	}
+	if in.Find != "" {
+		return refuseEditFind(in)
+	}
+	if in.All {
+		return invalid("memory_edit", "capsa: invalid section: all replaces every occurrence of a text: name it in find")
+	}
 	return refuseEditText(in)
+}
+
+// refuseEditFind refuses a substitute the schema cannot refuse — the texts are the service's, so one call answers
+// alike on every door: find beside the text or the flag of another operation, find without its replacement, and a
+// replacement that is the text itself. Nothing is read first.
+func refuseEditFind(in *editInput) *gomcp.CallToolResult {
+	switch {
+	case in.Append || in.Delete || notBlank(in.Content) || notBlank(in.Rename):
+		return invalid("memory_edit", "capsa: invalid section: find replaces a text inside the section: it takes replace_with, not content, append, delete or rename")
+	case in.ReplaceWith == nil:
+		return invalid("memory_edit", "capsa: invalid section: find needs replace_with — an empty string removes the text, an absent key is no edit")
+	case *in.ReplaceWith == in.Find:
+		return invalid("memory_edit", "capsa: invalid section: the replacement is the text itself")
+	}
+	return nil
 }
 
 // refuseEditOps refuses an edit that carries two operations at once: a
@@ -1958,7 +1989,7 @@ func (s *Server) editFailure(ctx context.Context, in *editInput, err error) *gom
 }
 
 // editOperation names what the edit did, for the answer: an append, a
-// delete, a rename — and a replace, which carries no flag of its own.
+// delete, a rename, a substitute — and a replace, which carries no flag of its own.
 func editOperation(in *editInput) string {
 	switch {
 	case in.Append:
@@ -1967,6 +1998,8 @@ func editOperation(in *editInput) string {
 		return "delete"
 	case notBlank(in.Rename):
 		return "rename"
+	case in.Find != "":
+		return "substitute"
 	default:
 		return "replace"
 	}

@@ -27,6 +27,19 @@ type Edit struct {
 	Delete bool `json:"delete"`
 	// Rename gives the section another heading text. Its level and its text stay; Content is ignored.
 	Rename string `json:"rename"`
+	// Find substitutes a text inside the section instead of replacing its text whole: every occurrence
+	// of Find in the section's own text — literal, case-sensitive, across lines; never its heading
+	// line — becomes ReplaceWith, and every other byte of the body stands as it was. It takes
+	// ReplaceWith alone: no Content, Append, Delete or Rename.
+	Find string `json:"find"`
+	// ReplaceWith is what Find becomes. Nil is an absent key, refused beside Find: an empty string
+	// removes the text, an absent key is a misuse.
+	ReplaceWith *string `json:"replace_with"`
+	// All replaces every occurrence of Find; without it the text must stand exactly once.
+	All bool `json:"all"`
+	// Replaced is what a substitute answered — how many occurrences it changed, one or more.
+	// EditConcept sets it; it is 0 for the other operations.
+	Replaced int `json:"-"`
 }
 
 var (
@@ -36,6 +49,8 @@ var (
 	ErrInvalidSection = errors.New("capsa: invalid section")
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
+	// ErrTextNotFound marks a substitute whose text stands nowhere in the section it names.
+	ErrTextNotFound = errors.New("capsa: text not found")
 	// ErrTaskBody marks a section edit of a Task. Its body is the work and the outcome, not shared knowledge:
 	// the task tools write it, and a claimed task by its holder only.
 	ErrTaskBody = errors.New("capsa: the body of a task is written by the task tools")
@@ -58,7 +73,8 @@ func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
 // stores the result the way PutConcept does: one write path, a new version, one audit row (`concept.edit`,
 // identifiers only). changed is false when the body reads the same after the edit; the expected version
 // is still checked. A replace changes the text under the heading up to its first subsection; a delete
-// takes the subsections with it; a rename keeps the text and changes the heading. The frontmatter is
+// takes the subsections with it; a rename keeps the text and changes the heading; a substitute changes one literal
+// text inside the section and nothing else. The frontmatter is
 // never touched; when the file carries `verified` events and the body changed, `generated.at` is stamped
 // anew, so the concept reads as unverified until a person confirms it again.
 func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, e *Edit, opts ...WriteOption) (*ConceptView, bool, error) {
@@ -73,6 +89,7 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, false, err
 	}
+	e.Replaced = info.replaced
 	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs(store.ActionConceptEdit, editDetail(info)))...)
 	if v != nil {
 		v.Changed = changed // the same answer as the second return value
@@ -80,10 +97,12 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	return v, changed, err
 }
 
-// editInfo says what an edit did: its operation, and the position of the heading among the body's headings (1-based; 0 for an append).
+// editInfo says what an edit did: its operation, the position of the heading among the body's headings (1-based; 0 for an append)
+// and, for a substitute, how many occurrences changed.
 type editInfo struct {
 	op      string
 	heading int
+	replaced int
 }
 
 // editableConcept is the concept a section edit addresses: its bundle must exist (an edit creates nothing),
@@ -145,6 +164,9 @@ func editDetail(info editInfo) map[string]any {
 	if info.heading > 0 {
 		detail["heading"] = info.heading
 	}
+	if info.op == opSubstitute {
+		detail["replaced"] = info.replaced // a count, never a text
+	}
 	return detail
 }
 
@@ -172,6 +194,12 @@ func checkEdit(e *Edit) error {
 	if e == nil {
 		return fmt.Errorf("%w: no edit given", ErrInvalidSection)
 	}
+	if e.Find != "" {
+		return checkSubstitute(e)
+	}
+	if e.All {
+		return fmt.Errorf("%w: all replaces every occurrence of a text: name it in find", ErrInvalidSection)
+	}
 	renames, deletes := strings.TrimSpace(e.Rename) != "", e.Delete
 	if deletes && renames {
 		return fmt.Errorf("%w: a section is deleted or renamed, not both", ErrInvalidSection)
@@ -185,6 +213,53 @@ func checkEdit(e *Edit) error {
 		}
 	}
 	return nil
+}
+
+// opSubstitute is what the answer and the audit row call a substitute.
+const opSubstitute = "substitute"
+
+// checkSubstitute refuses a substitute that says two things or none: find beside the text or the flag of another
+// operation, find without its replacement — the key must stand: an empty string removes the text, an absent key is a
+// misuse —, and a replacement that is the text itself, which would write a version that changes nothing.
+func checkSubstitute(e *Edit) error {
+	switch {
+	case e.Append || e.Delete || strings.TrimSpace(e.Content) != "" || strings.TrimSpace(e.Rename) != "":
+		return fmt.Errorf("%w: find replaces a text inside the section: it takes replace_with, not content, append, delete or rename", ErrInvalidSection)
+	case e.ReplaceWith == nil:
+		return fmt.Errorf("%w: find needs replace_with — an empty string removes the text, an absent key is no edit", ErrInvalidSection)
+	case *e.ReplaceWith == e.Find:
+		return fmt.Errorf("%w: the replacement is the text itself", ErrInvalidSection)
+	}
+	return nil
+}
+
+// substituteSection is the body with every occurrence of e.Find replaced by e.ReplaceWith in the own text of section
+// i — from past its heading line to its first subsection. The search is literal: bytes, case-sensitive, a text across
+// lines; the heading line and the other sections are never searched, and nothing else moves. Without All the text must
+// stand exactly once, with it at least once; the count is what changed. A refusal names the section and the count, never
+// a text.
+func substituteSection(body string, o *okf.Outline, i int, e *Edit, nl string) (string, int, error) {
+	sec := o.At(i)
+	from, to := sec.Start+sec.HeadingLen, o.End(i)
+	find, with := fileBreak(e.Find, nl), fileBreak(*e.ReplaceWith, nl)
+	name := strings.TrimSpace(e.Section)
+	n := strings.Count(body[from:to], find)
+	switch {
+	case n == 0:
+		return "", 0, fmt.Errorf("%w: the text stands 0 times in the section %q; memory_get with section returns it as it is written", ErrTextNotFound, name)
+	case n > 1 && !e.All:
+		return "", 0, fmt.Errorf("%w: the text stands %d times in the section %q; name all: true to replace every one", ErrInvalidSection, n, name)
+	}
+	return body[:from] + strings.ReplaceAll(body[from:to], find, with) + body[to:], n, nil
+}
+
+// fileBreak gives a caller's text the body's own line break: in a body written with CRLF a bare line feed is one. A
+// text of an LF body is taken as written, byte for byte.
+func fileBreak(text, nl string) string {
+	if nl != "\r\n" {
+		return text
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", nl)
 }
 
 // appendEdit is an edit that appends a section to the end of the body. The heading must be new, so that
@@ -224,6 +299,14 @@ func editSection(front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl
 			return "", editInfo{}, err
 		}
 		info.op = "rename"
+		return front.String() + out, info, nil
+	}
+	if e.Find != "" {
+		out, n, err := substituteSection(body, o, i, e, nl)
+		if err != nil {
+			return "", editInfo{}, err
+		}
+		info.op, info.replaced = opSubstitute, n
 		return front.String() + out, info, nil
 	}
 	info.op = "replace"
