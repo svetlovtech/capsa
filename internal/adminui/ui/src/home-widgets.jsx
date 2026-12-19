@@ -104,15 +104,13 @@ const pathSegments = (p) =>
 
 // Trend is the line under a number of Home that the trends' route answered with a pair: the arrow and the
 // difference (`↑ +3`, `↓ −3`, `→ ±0`), small, in no colour of good or bad. The line is read in words — «12 this
-// week, 9 last week, up by 3» — by a text out of sight, never by the arrow alone. `term` is a visible name for a
-// line that stands not under its number. A number with no pair — absent with a why, or no answer yet — draws
-// nothing: a number that is not measured is never compared.
-export function Trend({ pair, term }) {
+// week, 9 last week» — by a text out of sight, never by the arrow alone. A number with no pair — absent with a
+// why, or no answer yet — draws nothing: a number that is not measured is never compared.
+export function Trend({ pair }) {
   if (!pair) return null
   const t = trendOf(pair)
   return (
     <span className="today-trend">
-      {term && <span className="today-trend-term">{term} </span>}
       <span aria-hidden="true">{t.arrow} {t.difference}</span>
       <span className="sr-only">{trendWords(pair, count)}</span>
     </span>

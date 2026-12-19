@@ -63,16 +63,20 @@ import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searc
 import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
-export function misses(answer, onAsk) {
-  return renderToString(createElement(MissList, { data: answer, onAsk }))
+export function misses(answer, onAsk, underCounts) {
+  return renderToString(createElement(MissList, { data: answer, onAsk, underCounts }))
+}
+// A trend's line as an element, for the slot under the counts of the misses' card.
+export function trendSlot(pair) {
+  return createElement(Trend, { pair })
 }
 // A card under the open work, as Today draws it from a read's state; no effect runs.
 export function newDocuments(data, admin = true, error = null, trends) {
   return renderToString(createElement(NewDocumentsCard, { data, admin, error, trends, again() {} })).replaceAll('<!-- -->', '')
 }
 // A trend's line as Home draws it under a number; the overview with the trends' numbers beside its figures.
-export function trendLine(pair, term) {
-  return renderToString(createElement(Trend, { pair, term })).replaceAll('<!-- -->', '')
+export function trendLine(pair) {
+  return renderToString(createElement(Trend, { pair })).replaceAll('<!-- -->', '')
 }
 export function overview(trends) {
   const bundles = [{ slug: 'notes', concepts: 5, links: 2, chunks: 4, indexed: 4 }, { slug: 'ops', concepts: 3, links: 1, chunks: 2, indexed: 1 }]
@@ -625,7 +629,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(asked, 2)
 
   // The server renderer marks the joins of a sentence; they are not its words.
-  const misses = (answer, onAsk) => bundle.misses(answer, onAsk).replaceAll('<!-- -->', '')
+  const misses = (answer, onAsk, underCounts) => bundle.misses(answer, onAsk, underCounts).replaceAll('<!-- -->', '')
   // The counts are of searches: the first row was asked four times and the second once.
   const window = { days: 7, from: '2026-01-01T00:00:00Z', searches: 12, empty: 4, weak: 1, words: 2 }
   const none = misses({ ...window, searches: 0, empty: 0, weak: 0, rows: [] })
@@ -642,6 +646,16 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     ],
   })
   assert.match(rows, /<p class="miss-counts"><span class="num">12<\/span> searches · <span class="num">5<\/span> with nothing or a weak answer<\/p>/)
+  // The trend of the searches that found nothing stands under the counts of the list and nowhere else: the line is
+  // the card's, through the slot under its number, as every line of Home is; a list without the slot draws none.
+  const trended = misses(
+    { ...window, rows: [{ query: 'roll back', bundle: 'guide', tool: 'memory_search', mode: 'fts', times: 2, results: 0, last_at: '2026-01-07T09:00:00Z' }] },
+    undefined,
+    bundle.trendSlot({ thisWeek: 1200, lastWeek: 1 }),
+  )
+  assert.match(trended, /with nothing or a weak answer<span class="today-trend"><span aria-hidden="true">↑ \+1,199<\/span><span class="sr-only">1,200 this week, 1 last week, up by 1,199<\/span><\/span><\/p>/)
+  assert.equal((trended.match(/class="today-trend"/g) ?? []).length, 1, 'one line, under the counts')
+  assert.doesNotMatch(rows, /today-trend/, 'no slot, no line')
   assert.match(rows, /<span class="miss-words"><a href="\/admin\/search">when do the proofs have to be checked<\/a><\/span>/)
   assert.match(rows, /<a href="\/admin\/browse\/guide" class="miss-bundle"><svg[\s\S]*?<\/svg>guide<\/a>/)
   assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
@@ -982,12 +996,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
 
   // The trend's line (`Trend`, `home-trends.js`) under a number the route paired: the arrow and the difference — up, down,
   // flat; +3, −3, ±0 — and the words the line is read by, out of sight; no colour of good or bad is the line's. A number
-  // the route did not pair — absent with a why, or no answer — draws no line. A line not under its number names what it counts.
+  // the route did not pair — absent with a why, or no answer — draws no line. Every line stands under its number.
   const line = bundle.trendLine({ thisWeek: 12, lastWeek: 9 })
   assert.match(line, /<span class="today-trend"><span aria-hidden="true">↑ \+3<\/span><span class="sr-only">12 this week, 9 last week, up by 3<\/span><\/span>/)
   assert.match(bundle.trendLine({ thisWeek: 7, lastWeek: 10 }), /<span aria-hidden="true">↓ −3<\/span><span class="sr-only">7 this week, 10 last week, down by 3<\/span>/)
   assert.match(bundle.trendLine({ thisWeek: 7, lastWeek: 7 }), /<span aria-hidden="true">→ ±0<\/span><span class="sr-only">7 this week, 7 last week, the same as last week<\/span>/)
-  assert.match(bundle.trendLine({ thisWeek: 1200, lastWeek: 1 }, 'Searches that found nothing'), /<span class="today-trend-term">Searches that found nothing <\/span><span aria-hidden="true">↑ \+1,199<\/span><span class="sr-only">1,200 this week, 1 last week, up by 1,199<\/span>/)
+  assert.doesNotMatch(bundle.trendLine({ thisWeek: 1200, lastWeek: 1 }), /today-trend-term|Searches that found nothing/, 'the line names nothing: it stands under its number')
   assert.equal(bundle.trendLine(null), '', 'no pair, no line')
   const trendedNew = bundle.newDocuments(recent, true, null, { new_documents: { kind: 'events', this_week: 9, last_week: 6 }, edges: { why: 'a link carries no time' } })
   assert.match(trendedNew, /<span class="num">9<\/span> first written in the last 7 days<span class="today-trend"><span aria-hidden="true">↑ \+3<\/span><span class="sr-only">9 this week, 6 last week, up by 3<\/span><\/span><\/p>/)

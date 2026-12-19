@@ -89,7 +89,6 @@
 .today-trend { display: block; max-width: 100%; margin-top: 5px; font-size: var(--type-label); font-weight: 460; letter-spacing: normal; line-height: 1.35; color: var(--color-muted); font-variant-numeric: tabular-nums }
 .overview .today-trend { color: var(--poster-muted) }
 .today-counts .today-trend { margin-top: 2px }
-.today-trend-term { font-weight: 520; color: var(--color-fg) }
 /* The path of a new document breaks between its segments and never inside one, as the Journal's does: a segment is
    a box of its own, and a segment wider than the cell scrolls inside its box. */
 .today-what-path { overflow-wrap: normal; word-break: normal }

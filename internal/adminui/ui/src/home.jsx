@@ -379,7 +379,7 @@ function Snapshot({ sections, me }) {
   // read that failed leaves every number as it stands — nothing is compared.
   const trend = useGet(admin ? trendsUrl(inspecting()) : null)
   const trends = trend.data?.numbers
-  // The card of the misses names what its line counts, for it stands at the head of the card and under no number.
+  // The trend of the misses stands under the counts of its card, as every line of Home stands under its number.
   const misses = pairOf(trends, 'misses')
   return (
     <>
@@ -392,7 +392,7 @@ function Snapshot({ sections, me }) {
           id="today-misses"
           limit={5}
           paged={false}
-          head={misses ? <p className="today-trend-line"><Trend pair={misses} term="Searches that found nothing" /></p> : undefined}
+          underCounts={misses ? <Trend pair={misses} /> : undefined}
           foot={
             <Link to="/search" className="text-action">
               Every one{icon('arrow')}

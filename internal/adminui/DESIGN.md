@@ -180,11 +180,10 @@ scope, which is never asked, every number stands as it did. The line of
 Concepts compares the figure above it: the pair counts every live concept of
 the installation, a Task among them, as the summary's figure does — while the
 count of the new documents leaves a Task out, for a Task is not a document.
-The card of the misses has no place under its counts, so its line stands at
-the head of the card's body and names what it counts — «Searches that found
-nothing», the searches of the window that answered nothing, not the weak
-ones; under the counts the line moves when the card has a slot there. **A
-document's path** in the new documents breaks between its segments and never
+The card of the misses has its line under the counts of its list: it counts
+the searches of the window that answered nothing, not the weak ones the counts
+name beside them, and a window with no row on the list — no counts — draws no
+line. **A document's path** in the new documents breaks between its segments and never
 inside one — a segment a box of its own, as the Journal draws one — and its
 day is a stamp through `When`, as on every screen where a stamp does.
 
