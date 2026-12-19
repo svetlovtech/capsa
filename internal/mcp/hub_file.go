@@ -88,6 +88,37 @@ func ReadHubServers(path string, lookup func(string) string) ([]HubServer, error
 	return servers, nil
 }
 
+// HubLine is a server's line of the hub's file — the three keys the file knows, as `capsa token create
+// --hub` prints it, to be pasted under servers. A token is never in it: TokenEnv names its variable.
+type HubLine struct {
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	TokenEnv string `json:"token_env"`
+}
+
+// hubTokenPrefix is what the variable of a server's token is called by; the rest is the server's name.
+const hubTokenPrefix = tokenEnv + "_"
+
+// NewHubLine is the line `capsa token create --hub` prints for a server: its name and its address, and
+// the variable the token goes into — CAPSA_TOKEN_ and the name in capitals, a hyphen an underscore, so
+// no two names share one. The line is read back as the hub's file reads it, before any token exists (a
+// stand-in stands for the one to be minted): a name or an address the file refuses is the file's own
+// error, a *HubFileError naming the field and never a value, and no token is minted for it.
+func NewHubLine(name, address string) (HubLine, error) {
+	line := HubLine{Name: name, URL: address, TokenEnv: hubTokenPrefix + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))}
+	raw, _ := json.Marshal(line) // three strings: it cannot fail
+	var entry map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &entry)
+	if _, err := readHubServer(0, entry, mintable); err != nil {
+		return HubLine{}, err
+	}
+	return line, nil
+}
+
+// mintable stands for the token a line's variable will hold: a line is read back before any token
+// exists, and the file's reader refuses a variable that is empty.
+func mintable(string) string { return "a token" }
+
 // hubList is the array under the file's one key: no other key is known, and one to sixteen servers.
 func hubList(doc map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
 	for key := range doc {
