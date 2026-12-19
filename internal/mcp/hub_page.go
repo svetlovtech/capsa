@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -210,21 +211,15 @@ func (h *hub) pagePlan(req *jsonrpc.Request, pt *pageTool) (*fanPlan, *hubSaid) 
 	for _, p := range h.peers {
 		place := pagePlace{At: opens, Size: narrow(walk.size, asked)}
 		args := map[string]json.RawMessage{}
-		for k, v := range walk.args {
-			args[k] = v
-		}
-		for k, v := range opens {
-			args[k] = v
-		}
+		maps.Copy(args, walk.args)
+		maps.Copy(args, opens)
 		if places != nil {
 			saved, named := places[p.server.Name]
 			if !named || !saved.More {
 				continue // at the end of its walk, or not in the cursor: not asked
 			}
 			place = saved
-			for k, v := range saved.At {
-				args[k] = v
-			}
+			maps.Copy(args, saved.At)
 		}
 		if place.Size > 0 {
 			args[pt.size], _ = json.Marshal(place.Size) //nolint:errchkjson // an int
@@ -377,7 +372,7 @@ func readPage(a fanAnswer, pt *pageTool) serverPage {
 	if pt.name == fanListTool {
 		p.slim = boolIn(fields["slim"])
 	}
-	p.nextPollMs = int(numberIn(fields["nextPollMs"]))
+	p.nextPollMs = numberIn(fields["nextPollMs"])
 	return p
 }
 
@@ -394,7 +389,7 @@ type pageRow struct {
 // first, or by the concept's key; a tie by the file's order — cut to the walk's page size and then to
 // the hub's byte budget, whole rows from the end; and the hub's cursor, a place a server. A failed
 // server is its entry with its error; every one failed is an isError.
-func (fc *fanCall) composePage() (any, string, bool) {
+func (fc *fanCall) composePage() (v any, text string, everyFailed bool) {
 	pt, walk := pageToolOf(fc.tool), fc.page
 	pages := make([]serverPage, len(fc.rows))
 	live, slim, nextPollMs := 0, 0, 0
@@ -430,7 +425,7 @@ func (fc *fanCall) composePage() (any, string, bool) {
 		more := 0
 		for i := range pages {
 			e := pageServer{Server: fc.names[i], Rows: keptBy[i]}
-			place, asks := fc.placeOf(i, keptBy[i], pages[i], walk)
+			place, asks := fc.placeOf(i, keptBy[i], &pages[i], walk)
 			switch {
 			case pages[i].err != "":
 				e.Error = pages[i].err
@@ -485,13 +480,13 @@ func (fc *fanCall) composePage() (any, string, bool) {
 	return out, "", false
 }
 
-// placeOf is a server's place in the hub's cursor once a page kept kept of its rows. WHOLE — every
+// placeOf is a server's place in the hub's cursor once the page kept some of its rows. WHOLE — every
 // row it answered is in the page: its own next, asked again only if it said more. CUT — some of its
 // rows are in the page: the call's opening, asked with as many rows as the page kept. UNTOUCHED — it
 // answered rows and none reached the page: the call's opening and page size. A server that FAILED
 // keeps the opening and the page size the call sent it and is asked again: its error is this page's
 // entry, never its rows' end.
-func (fc *fanCall) placeOf(i, kept int, p serverPage, walk *pageWalk) (pagePlace, bool) {
+func (fc *fanCall) placeOf(i, kept int, p *serverPage, walk *pageWalk) (pagePlace, bool) {
 	sent := walk.sent[i]
 	switch {
 	case p.err != "", kept == 0 && len(p.rows) > 0:
@@ -559,7 +554,7 @@ func stampOf(row json.RawMessage, pt *pageTool) time.Time {
 	return at
 }
 
-func keyOf(row json.RawMessage, pt *pageTool) string {
+func keyOf(row json.RawMessage, _ *pageTool) string {
 	var r struct {
 		Path string `json:"path"`
 	}

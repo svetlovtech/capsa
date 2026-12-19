@@ -47,7 +47,7 @@ func pageSpoke(t *testing.T, tool string, rows []string) *spoke {
 		var params map[string]json.RawMessage
 		_ = json.Unmarshal(s.had[len(s.had)-1].params, &params)
 		s.mu.Unlock()
-		after, size := 0, 0
+		var after, size int
 		if tool == fanPollMethod {
 			after, size = numberIn(params["cursor"]), numberIn(params["maxEvents"])
 			if c := stringIn(params["cursor"]); c != "" {
@@ -119,9 +119,10 @@ func pageEntries(t *testing.T, out map[string]any) map[string]map[string]any {
 // askedOf is what a spoke was asked for a method, the arguments of each call.
 func askedOf(s *spoke, method string) []map[string]json.RawMessage {
 	var args []map[string]json.RawMessage
-	for _, c := range s.callsOf(method) {
+	calls := s.callsOf(method)
+	for i := range calls {
 		var params map[string]json.RawMessage
-		_ = json.Unmarshal(c.params, &params)
+		_ = json.Unmarshal(calls[i].params, &params)
 		if method != "tools/call" {
 			args = append(args, params)
 			continue
@@ -273,7 +274,7 @@ func TestHubPageNeverSilent(t *testing.T) {
 // opening and the rows the page kept; the continuation asks each so.
 func TestHubPageFitsTheHubsBudget(t *testing.T) {
 	long := strings.Repeat("x", 400)
-	var wRows, hRows []string
+	wRows, hRows := make([]string, 0, 6), make([]string, 0, 6)
 	for i := range 6 {
 		wRows = append(wRows, changeRow(fmt.Sprintf("2026-12-19T10:00:1%dZ", i), "w"+long))
 		hRows = append(hRows, changeRow(fmt.Sprintf("2026-12-19T10:00:0%dZ", i), "h"+long))
@@ -325,9 +326,83 @@ func argumentsAs(t *testing.T, arguments map[string]json.RawMessage) json.RawMes
 	return raw
 }
 
+// A server whose rows all stand past the cut is untouched: asked again on a continuation from the
+// cursor the call sent it, with no page size — none was named.
+func TestHubPageUntouchedServerIsAskedAgain(t *testing.T) {
+	hRows := []string{changeRow("2026-12-19T10:00:00Z", "h0"), changeRow("2026-12-19T10:00:00.5Z", "h1"), changeRow("2026-12-19T10:00:01Z", "h2")}
+	wRows := []string{changeRow("2026-12-19T10:00:02Z", "w0"), changeRow("2026-12-19T10:00:03Z", "w1")}
+	work, home := pageSpoke(t, fanChangesTool, wRows), pageSpoke(t, fanChangesTool, hRows)
+	// A budget that holds home's three rows and the page's keys, and not one of work's.
+	three := 0
+	for _, row := range hRows {
+		three += len(withServer(json.RawMessage(row), "home"))
+	}
+	s := startHubBudgeted(t, three+300, work.server("work"), home.server("home"))
+	s.say(callLine(5, fanChangesTool, `{"since":0,"server":"all"}`))
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
+	require.False(t, isError)
+	assert.Len(t, pageRows(out, "changes"), 3, "home's page whole; work's rows stand past the cut")
+	entries := pageEntries(t, out)
+	assert.Zero(t, entries["work"]["rows"], "untouched")
+	assert.False(t, entries["home"]["more"].(bool), "home is at its end")
+	c, ok := decodeHubCursor(out["next_cursor"].(string))
+	require.True(t, ok)
+	_, named := c.Servers["home"]
+	assert.False(t, named, "a server at its end is not in the cursor")
+	assert.Equal(t, pagePlace{At: map[string]json.RawMessage{"since": json.RawMessage("0")}, More: true}, c.Servers["work"], "the call's opening, and no page size")
+
+	s.say(callLine(6, fanChangesTool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
+	out, _, isError = fanned(t, newest(t, s.out.await(t, 2)))
+	require.False(t, isError)
+	assert.Equal(t, []string{"work:2026-12-19T10:00:02Z", "work:2026-12-19T10:00:03Z"}, pageRows(out, "changes"))
+	assert.NotContains(t, out, "next_cursor")
+	assert.Len(t, askedOf(home, "tools/call"), 1)
+	asked := askedOf(work, "tools/call")
+	require.Len(t, asked, 2)
+	assert.JSONEq(t, `{"since":0}`, string(argumentsAs(t, asked[1])), "asked again from the call's opening")
+}
+
+// memory_list answers next_cursor alone, as a server does: present while more follows and never
+// has_more; a continuation asks each server from its own cursor.
+func TestHubListAnswersNextCursorAlone(t *testing.T) {
+	lw, lh := pageSpoke(t, fanListTool, []string{conceptRow("a"), conceptRow("c"), conceptRow("e")}),
+		pageSpoke(t, fanListTool, []string{conceptRow("b"), conceptRow("d"), conceptRow("f")})
+	s := startHub(t, nil, lw.server("work"), lh.server("home"))
+	s.say(callLine(5, fanListTool, `{"bundle":"ops","limit":2,"server":"all"}`))
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
+	require.False(t, isError)
+	assert.Equal(t, []string{"work:a", "home:b"}, pageRows(out, "concepts"), "a share of one row a server")
+	assert.NotContains(t, out, "has_more", "a listing says more by its cursor alone")
+	require.Contains(t, out, "next_cursor")
+	c, ok := decodeHubCursor(out["next_cursor"].(string))
+	require.True(t, ok)
+	assert.Equal(t, fanListTool, c.Tool)
+	assert.Len(t, c.Servers, 2)
+	for name, server := range c.Servers {
+		assert.Equal(t, `"1"`, string(server.At["cursor"]), name)
+		assert.True(t, server.More, name)
+	}
+	assert.JSONEq(t, `{"bundle":"ops"}`, string(argumentsAs(t, map[string]json.RawMessage{"bundle": c.Args["bundle"]})), "the listing's filters are bound")
+
+	s.say(callLine(6, fanListTool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
+	out, _, isError = fanned(t, newest(t, s.out.await(t, 2)))
+	require.False(t, isError)
+	assert.Equal(t, []string{"work:c", "home:d"}, pageRows(out, "concepts"))
+	for _, spoke := range []*spoke{lw, lh} {
+		asked := askedOf(spoke, "tools/call")
+		require.Len(t, asked, 2)
+		assert.JSONEq(t, `{"bundle":"ops","cursor":"1","limit":1}`, string(argumentsAs(t, asked[1])), "from its own cursor, with its share")
+	}
+	s.say(callLine(7, fanListTool, fmt.Sprintf(`{"cursor":%q,"server":"all"}`, out["next_cursor"])))
+	out, _, isError = fanned(t, newest(t, s.out.await(t, 3)))
+	require.False(t, isError)
+	assert.Equal(t, []string{"work:e", "home:f"}, pageRows(out, "concepts"))
+	assert.NotContains(t, out, "next_cursor", "absent at the end")
+}
+
 // The whole walk over two feeds gives every row of both, each at most twice.
 func TestHubPageWalkLosesNoRow(t *testing.T) {
-	var wRows, hRows []string
+	wRows, hRows := make([]string, 0, 12), make([]string, 0, 12)
 	want := map[string]int{}
 	for i := range 12 {
 		at := fmt.Sprintf("2026-12-19T10:%02d:%02dZ", i/2, (i%2)*30+i)
@@ -347,11 +422,11 @@ func TestHubPageWalkLosesNoRow(t *testing.T) {
 		for _, place := range pageRows(out, "changes") {
 			want[place]++
 		}
-		if next, has := out["next_cursor"]; !has {
+		next, has := out["next_cursor"]
+		if !has {
 			break
-		} else {
-			arguments = fmt.Sprintf(`{"cursor":%q,"server":"all"}`, next)
 		}
+		arguments = fmt.Sprintf(`{"cursor":%q,"server":"all"}`, next)
 		id++
 	}
 	for place, n := range want {
@@ -363,7 +438,7 @@ func TestHubPageWalkLosesNoRow(t *testing.T) {
 // A page size named is a share a server before dispatch: limit 10 over three servers asks each 4,
 // and the page holds 10 rows at the most.
 func TestHubPageNarrowsThePageSize(t *testing.T) {
-	var rows []string
+	rows := make([]string, 0, 8)
 	for i := range 8 {
 		rows = append(rows, changeRow(fmt.Sprintf("2026-12-19T10:00:0%dZ", i), fmt.Sprintf("p%d", i)))
 	}
@@ -398,12 +473,14 @@ func TestHubPollAsksEveryServer(t *testing.T) {
 			Cursor  string `json:"cursor"`
 			HasMore bool   `json:"hasMore"`
 		} `json:"result"`
-		Error *struct{ Message string } `json:"error"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(got[0]), &resp))
 	require.Nil(t, resp.Error)
 	assert.Equal(t, "complete", resp.Result.ResultType)
-	var walk []string
+	walk := make([]string, 0, len(resp.Result.Events))
 	for _, e := range resp.Result.Events {
 		walk = append(walk, e.Server+":"+e.Timestamp)
 	}
@@ -417,7 +494,7 @@ func TestHubPollAsksEveryServer(t *testing.T) {
 	got = s.out.await(t, 2)
 	require.Len(t, got, 2)
 	require.NoError(t, json.Unmarshal([]byte(got[1]), &resp))
-	walk = nil
+	walk = make([]string, 0, len(resp.Result.Events))
 	for _, e := range resp.Result.Events {
 		walk = append(walk, e.Server+":"+e.Timestamp)
 	}
