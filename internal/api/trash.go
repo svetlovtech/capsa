@@ -11,10 +11,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// trashListView is the listing's answer: the rows of the trash and, where a page stands after this one, the
-// cursor that continues it.
+// trashListView is the listing's answer: the rows of the trash, the setting's days (CAPSA_TRASH_DAYS, which the
+// purge runs by — absent when the setting names no day) and, where a page stands after this one, the cursor that
+// continues it.
 type trashListView struct {
 	Concepts   []service.TrashedView `json:"concepts"`
+	Days       int                   `json:"days,omitempty"`
 	NextCursor string                `json:"next_cursor,omitempty"`
 }
 
@@ -49,7 +51,7 @@ func (h *Handler) listTrash(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := trashListView{Concepts: page.Concepts}
+	view := trashListView{Concepts: page.Concepts, Days: page.Days}
 	if page.Next.ID > 0 {
 		raw, _ := json.Marshal(trashCursor{Slug: slug, TrashCursor: page.Next}) //nolint:errchkjson // a slug, a time and a number
 		view.NextCursor = base64.RawURLEncoding.EncodeToString(raw)

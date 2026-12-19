@@ -28,8 +28,11 @@ type TrashedView struct {
 }
 
 // TrashPage is one page of a base's trash, the newest deletion first: Next is empty when no row stands after it.
+// Days is the setting the purge runs by — CAPSA_TRASH_DAYS as this process holds it — so that a door says the
+// number from the server and never one of its own; 0 when the setting names no day.
 type TrashPage struct {
 	Concepts []TrashedView     `json:"concepts"`
+	Days     int               `json:"-"`
 	Next     store.TrashCursor `json:"-"`
 }
 
@@ -54,7 +57,7 @@ func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, 
 		return nil, wrap("list the trash", err)
 	}
 	now := time.Now()
-	out := &TrashPage{Concepts: make([]TrashedView, 0, len(page.Rows)), Next: page.Next}
+	out := &TrashPage{Concepts: make([]TrashedView, 0, len(page.Rows)), Days: s.cfg.TrashDays, Next: page.Next}
 	for _, c := range page.Rows {
 		v := TrashedView{Path: c.Path, Type: c.Type, Title: c.Title, Version: c.Version, DeletedAt: c.DeletedAt,
 			DaysLeft: daysLeft(now, c.DeletedAt, s.cfg.TrashDays), Restorable: true}

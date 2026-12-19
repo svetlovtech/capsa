@@ -69,6 +69,8 @@ func TestTheRouteListsTheTrash(t *testing.T) {
 		assert.Contains(t, first["deleted_at"], "T", "the instant of the delete")
 		third, _ := rows[2].(map[string]any)
 		assert.EqualValues(t, 1, third["days_left"], "twenty-nine days old: one day stands")
+		// The setting the purge runs by is the server's number, for a door to say and never one of its own.
+		assert.EqualValues(t, 30, r.obj()["days"], "CAPSA_TRASH_DAYS as the process holds it")
 		_, has = r.obj()["next_cursor"]
 		assert.False(t, has, "one page holds all of it")
 	}

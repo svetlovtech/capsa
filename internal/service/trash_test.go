@@ -264,6 +264,7 @@ func TestServiceListsTheTrash(t *testing.T) {
 	assert.Equal(t, notePath(1), page.Concepts[1].Path)
 	assert.Equal(t, 1, page.Concepts[1].DaysLeft, "twenty-nine days and a half: one whole day stands")
 	assert.Equal(t, store.TrashCursor{}, page.Next, "one page holds all of it")
+	assert.Equal(t, 30, page.Days, "the setting the purge runs by, as the process holds it")
 
 	first, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 1)
 	require.NoError(t, err)
@@ -291,6 +292,7 @@ func TestServiceListsTheTrash(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Concepts, 1)
 	assert.Zero(t, page.Concepts[0].DaysLeft)
+	assert.Zero(t, page.Days, "and the answer names no day")
 }
 
 // trashedPathsOf is the paths of a page of the trash, in its order.
