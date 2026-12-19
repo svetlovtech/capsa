@@ -1894,16 +1894,20 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 	var schema struct {
 		Required   []string `json:"required"`
 		Properties map[string]struct {
-			MinProperties int `json:"minProperties"`
-			MaxProperties int `json:"maxProperties"`
-			MinLength     int `json:"minLength"`
-			MaxLength     int `json:"maxLength"`
+			MinProperties int    `json:"minProperties"`
+			MaxProperties int    `json:"maxProperties"`
+			MinLength     int    `json:"minLength"`
+			MaxLength     int    `json:"maxLength"`
+			Description   string `json:"description"`
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(editSchema), &schema))
 	assert.Equal(t, []string{"bundle", "path"}, schema.Required, "a frontmatter key is set without a section")
 	assert.Equal(t, [2]int{1, 1}, [2]int{schema.Properties["set"].MinProperties, schema.Properties["set"].MaxProperties})
 	assert.Equal(t, [2]int{1, 256}, [2]int{schema.Properties["clear"].MinLength, schema.Properties["clear"].MaxLength})
+	// A key's bound is written where a value's is: no schema keyword names it for a property's name,
+	// so the description says it — the bound the handler refuses by, without echoing the key.
+	assert.Contains(t, schema.Properties["set"].Description, fmt.Sprintf("one key of at most %d characters", maxKeyBytes))
 }
 
 // memory_deprecate takes expected_version: a stale one is refused with both
