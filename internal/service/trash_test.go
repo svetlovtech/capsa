@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -358,4 +359,47 @@ func TestServicePurgesTheTrash(t *testing.T) {
 	page, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 0)
 	require.NoError(t, err)
 	assert.Empty(t, page.Concepts, "the two younger were brought back: the trash is empty")
+}
+
+// A base in a database of its own (CAPSA_DATABASE_PER_BASE on): the trash is listed through the base's own store,
+// and the purge's pass reaches the base's database — a delete older than the bound goes there, row and all, and
+// a newer one stays; nothing of the base stands in the home's trash, and a second pass is idle. The old day is
+// written by hand: no door writes a day of the past.
+func TestTheTrashOfABaseOfItsOwnIsListedAndPurgedThere(t *testing.T) {
+	svc, home, dsn, b, _ := ownBase(t, "own")
+	ctx := t.Context()
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	for _, p := range []string{"notes/one", "notes/three"} {
+		require.NoError(t, svc.TrashConcept(ctx, writer, "own", p))
+	}
+	own, err := sql.Open("pgx", mustInDatabase(t, dsn, store.DatabaseName(b.ID, b.Slug)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	_, err = own.ExecContext(ctx, `UPDATE concepts SET deleted_at = now() - interval '40 days' WHERE key = 'own/notes/one'`)
+	require.NoError(t, err)
+
+	page, err := svc.ListTrash(ctx, reader, "own", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/three", "notes/one"}, trashedPathsOf(page.Concepts), "the base's own trash, the newest first")
+	inHome, err := home.ListTrash(ctx, b.ID, store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Empty(t, inHome.Rows, "nothing of the base stands in the home's database")
+
+	before := time.Now().Add(-30 * 24 * time.Hour)
+	gone, more, err := svc.PurgeTrash(ctx, before)
+	require.NoError(t, err)
+	assert.False(t, more, "one page held everything")
+	assert.Equal(t, []TrashPurge{{Slug: "own", Purged: 1}}, gone, "the count is the base's, from its own database")
+	page, err = svc.ListTrash(ctx, reader, "own", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/three"}, trashedPathsOf(page.Concepts), "the younger one stays")
+	var rows int
+	require.NoError(t, own.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE key = 'own/notes/one'`).Scan(&rows))
+	assert.Zero(t, rows, "the old one is gone from the base's database")
+
+	idle, more, err := svc.PurgeTrash(ctx, before)
+	require.NoError(t, err)
+	assert.Empty(t, idle, "a second pass is idle")
+	assert.False(t, more)
 }
