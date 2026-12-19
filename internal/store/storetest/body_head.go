@@ -28,14 +28,15 @@ var bodyHeadRows = map[string]struct{ body, head string }{
 // headsOf are the hits' heads by the path of each hit's concept.
 func headsOf(hits []store.Hit) map[string]string {
 	out := map[string]string{}
-	for _, h := range hits {
-		out[h.Path] = h.BodyHead
+	for i := range hits {
+		out[hits[i].Path] = hits[i].BodyHead
 	}
 	return out
 }
 
 // listingsCarryTheBodyHead: every statement that answers a summary reads the head with it.
 func listingsCarryTheBodyHead(t *testing.T, newStore Factory) {
+	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -48,8 +49,8 @@ func listingsCarryTheBodyHead(t *testing.T, newStore Factory) {
 	}
 	heads := func(rows []store.ConceptSummary) map[string]string {
 		out := map[string]string{}
-		for _, row := range rows {
-			out[row.Path] = row.BodyHead
+		for i := range rows {
+			out[rows[i].Path] = rows[i].BodyHead
 		}
 		return out
 	}
@@ -63,8 +64,8 @@ func listingsCarryTheBodyHead(t *testing.T, newStore Factory) {
 	byReads, err := r.ListConceptsByReads(ctx, "kb", store.ReadQuery{}, store.ReadCursor{}, 0)
 	require.NoError(t, err)
 	readRows := make([]store.ConceptSummary, 0, len(byReads))
-	for _, row := range byReads {
-		readRows = append(readRows, row.ConceptSummary)
+	for i := range byReads {
+		readRows = append(readRows, byReads[i].ConceptSummary)
 	}
 	assert.Equal(t, want, heads(readRows), "ListConceptsByReads")
 
@@ -76,6 +77,7 @@ func listingsCarryTheBodyHead(t *testing.T, newStore Factory) {
 // searchesCarryTheBodyHead: the one column list of every statement that answers a hit reads the head with it — the
 // vector search, the word search, the similar words and the grep.
 func searchesCarryTheBodyHead(t *testing.T, newStore Factory) {
+	t.Helper()
 	r := newStore(t)
 	r.SetNormalisedWords(true) // before the write: the chunks get their normalised words with it
 	ctx := t.Context()

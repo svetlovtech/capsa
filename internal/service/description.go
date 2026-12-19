@@ -32,17 +32,22 @@ func headOf(body string) string {
 	return body
 }
 
+// shownRow is the row after shown.
+func shownRow(row *store.ConceptSummary) store.ConceptSummary {
+	shown(row)
+	return *row
+}
+
 // shown is the row of a listing as a read answers it: its description shown, and its head cleared — the head is
 // content, and it leaves the service on no answer.
-func shown(row store.ConceptSummary) store.ConceptSummary {
+func shown(row *store.ConceptSummary) {
 	row.Description = shownDescription(row.Description, row.BodyHead)
 	row.BodyHead = ""
-	return row
 }
 
 // showDescriptions does it for every row of a listing, in place.
 func showDescriptions(rows []store.ConceptSummary) {
 	for i := range rows {
-		rows[i] = shown(rows[i])
+		shown(&rows[i])
 	}
 }

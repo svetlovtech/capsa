@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,7 @@ func TestTheHeadIsAnsweredByNoRow(t *testing.T) {
 		assert.NotContains(t, string(raw), head, name)
 		assert.NotContains(t, string(raw), "body_head", name)
 	}
-	row := shown(store.ConceptSummary{Description: "shown", BodyHead: head})
+	row := shownRow(&store.ConceptSummary{Description: "shown", BodyHead: head})
 	assert.Equal(t, "shown", row.Description)
 	assert.Empty(t, row.BodyHead, "cleared on the row that leaves")
 }
@@ -129,9 +130,7 @@ func rowMap(t *testing.T, v any) map[string]any {
 // unchanged directory stores nothing, and the export is byte for byte.
 func TestADescriptionComesFromTheFirstProseLine(t *testing.T) {
 	files := map[string]string{fileNameIndex: "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n"}
-	for p, c := range describedFiles {
-		files[p] = c
-	}
+	maps.Copy(files, describedFiles)
 	root := writeFiles(t, files)
 	var logs bytes.Buffer
 	svc := New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), Config{})
