@@ -307,7 +307,7 @@ func (f *fileLint) identifiers() {
 	}
 	if c.Description == "" {
 		fix := ""
-		if prose := firstProseLine(d.body()); prose != "" {
+		if prose := FirstProseLine(d.body()); prose != "" {
 			fix = "add description from the first prose line"
 		}
 		l.emit("OKF-I002", p, d.typeLine(), "no description: search snippets and index entries have nothing to show (§4.1)", fix)
