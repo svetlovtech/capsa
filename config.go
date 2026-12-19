@@ -991,7 +991,7 @@ func (c *Config) validateServerURL() error {
 	}
 	u, err := url.Parse(c.ServerURL)
 	switch {
-	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
 		return fmt.Errorf("%s must be a base address with the scheme http or https and a host (http://127.0.0.1:8116, https://capsa.example.com)", envServerURL)
 	case u.User != nil:
 		return fmt.Errorf("%s must not carry user information: the token is set apart, in CAPSA_TOKEN", envServerURL)

@@ -349,6 +349,7 @@ func TestServerURLShape(t *testing.T) {
 		{"no scheme", "capsa.example.com/mcp", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"another scheme", "ftp://capsa.example.com", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"no host", "https://?x=1", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+		{"a port and no host", "http://:8116", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"not a port", "http://127.0.0.1:eight", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
