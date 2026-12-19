@@ -148,7 +148,7 @@ func (s *Store) ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64
 
 // readsListingColumns is what a listing with reads selects: the listing's columns and the key, then the four figures
 // and the two stamps — 0 and absent where no row stands.
-const readsListingColumns = `c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, c.key,
+const readsListingColumns = `c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, ` + bodyHead + `, c.key,
 	COALESCE(r.shown_vector, 0), COALESCE(r.shown_word, 0), COALESCE(r.shown_w, 0), COALESCE(r.opened, 0), r.last_shown_at, r.last_opened_at`
 
 // sortExpr is the expression a listing by reads orders by, and whether it is a stamp — absent for a concept never
@@ -261,7 +261,7 @@ func (s *Store) readsListing(ctx context.Context, slug string, q store.ReadQuery
 			key           string
 			shown, opened sql.Null[time.Time]
 		)
-		if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &key,
+		if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.BodyHead, &key,
 			&v.Reads.ShownVector, &v.Reads.ShownWord, &v.Reads.ShownW, &v.Reads.Opened, &shown, &opened); err != nil {
 			return nil, mapErr(err)
 		}

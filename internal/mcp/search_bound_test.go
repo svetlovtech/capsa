@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,7 +136,16 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			over := marker + strings.Repeat("a", limit)
 			args, err := json.Marshal(map[string]string{name: over})
 			require.NoError(t, err)
-			_, raw := e.request("tools/call", `{"name":"`+tool.Name+`","arguments":`+string(args)+`}`)
+			status, raw := e.request("tools/call", `{"name":"`+tool.Name+`","arguments":`+string(args)+`}`)
+			if len(over) >= maxRequestBytes {
+				// A bound as wide as the request's own — replace_with's — is the transport's to refuse on
+				// this door: the body stands over its bound before an argument is read, and the answer
+				// names that bound, never a word of the value.
+				assert.Equal(t, http.StatusRequestEntityTooLarge, status, "%s.%s", tool.Name, name)
+				assert.Contains(t, raw, strconv.Itoa(maxRequestBytes), "%s.%s: the answer names the request's bound", tool.Name, name)
+				assert.NotContains(t, raw, marker, "%s.%s: the answer carries no word of the value", tool.Name, name)
+				continue
+			}
 			var answer envelope
 			require.NoError(t, json.Unmarshal([]byte(raw), &answer), raw)
 			assert.Nil(t, answer.Error, "%s.%s: an answer, not a protocol error", tool.Name, name)
@@ -146,9 +156,38 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
 	}
-	// Nine: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
-	// when the search took the excluded paths, the source and the generated range.
-	assert.Equal(t, 9, bounded, "the bounded arguments of the writer's catalog")
+	// Eleven: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
+	// when the search took the excluded paths, the source and the generated range; memory_edit's find and
+	// replace_with joined them with the substitute.
+	assert.Equal(t, 11, bounded, "the bounded arguments of the writer's catalog")
+
+	// The one bound the HTTP door cannot reach is the argument's own where no body bound stands: over the
+	// in-memory transport a replace_with past the request's bound is refused before the SDK reads it, naming
+	// its length and the bound — never a word of the value.
+	t.Run("in memory", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		ct, st := mcp.NewInMemoryTransports()
+		done := make(chan error, 1)
+		tok := f.token(t, tokenWriter)
+		go func() { done <- f.srv.Serve(ctx, tok, st) }()
+		client := mcp.NewClient(&mcp.Implementation{Name: testVersion, Version: "0"}, nil)
+		cs, err := client.Connect(ctx, ct, nil)
+		require.NoError(t, err)
+		defer func() {
+			require.NoError(t, cs.Close())
+			cancel()
+			require.NoError(t, <-done)
+		}()
+		over := marker + strings.Repeat("a", maxRequestBytes)
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: toolMemoryEdit, Arguments: map[string]any{"replace_with": over}})
+		require.NoError(t, err, "an answer, not a protocol error")
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "replace_with over its bound is refused")
+		raw, err := json.Marshal(res)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), "Error: "+toolMemoryEdit+": replace_with: "+strconv.Itoa(len(over))+" characters, at most "+strconv.Itoa(maxRequestBytes))
+		assert.NotContains(t, string(raw), marker, "the answer carries the length, never the value")
+	})
 }
 
 // The values of an object of strings (where, on memory_search and memory_list) carry a bound in the

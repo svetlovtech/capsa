@@ -272,6 +272,9 @@ const editSchema = `{
     "append": {"type": "boolean", "description": "Add a new section with this heading at the end of the body; the heading must not exist yet"},
     "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
     "rename": {"type": "string", "description": "A new heading text; the section's text stays"},
+    "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Replace a literal text inside the section: as bytes, case-sensitive, across lines; never the heading or the frontmatter. Takes replace_with, nothing else"},
+    "replace_with": {"type": "string", "maxLength": 4194304, "description": "What find becomes, up to 4194304 bytes — the bound of a request; \"\" removes it. find must stand once in the section, else name all"},
+    "all": {"type": "boolean", "description": "Replace every occurrence of find in the section; without it find must stand exactly once"},
     "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}` + `
   },
   "required": ["bundle", "path", "section"],

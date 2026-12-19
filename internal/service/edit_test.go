@@ -589,6 +589,124 @@ func TestEditConceptUnchanged(t *testing.T) {
 	assert.False(t, changed, "surrounding space is trimmed: the same text")
 }
 
+// A substitute changes one literal text inside a section and every other byte of the body stands: the heading line,
+// the subsection, the other sections and the frontmatter. Without all the text must stand exactly once; a refusal
+// names the section and the count, never a text, and writes nothing.
+func TestEditConceptSubstitutes(t *testing.T) {
+	const file = "---\ntype: Note\ntitle: Sub\n---\n# Sub\n\n## Setup\n\nInstall the CLI first.\nThen run it once.\n\n### Prerequisites\n\nA terminal.\n\n## Notes\n\nThe CLI again.\n"
+	const listed = "---\ntype: Note\n---\n# List\n\n## Items\n\nax bx ax bx\nax\n\n### Under\n\nzz\n"
+	with := func(s string) *string { return &s }
+	edited := strings.Replace
+	for _, c := range []struct {
+		name     string
+		stored   string
+		edit     *Edit
+		opts     []WriteOption
+		want     string // the whole file after the edit; empty when refused
+		replaced int
+		version  int
+		refused  error
+		inErr    string
+	}{
+		{"once", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, nil,
+			edited(file, "Install the CLI first.", "Install capsa first.", 1), 1, 2, nil, ""},
+		{"three with all", listed, &Edit{Section: "Items", Find: "ax", ReplaceWith: with("c"), All: true}, nil,
+			edited(listed, "ax bx ax bx\nax", "c bx c bx\nc", 1), 3, 2, nil, ""},
+		{"twice without all", listed, &Edit{Section: "Items", Find: "x b", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrInvalidSection, `the text stands 2 times in the section "Items"; name all: true to replace every one`},
+		{"nowhere", file, &Edit{Section: fixtureSetup, Find: "ghost", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
+		{"the same text under another heading is not counted", file, &Edit{Section: fixtureSetup, Find: "CLI again", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+		{"case-sensitive", file, &Edit{Section: fixtureSetup, Find: "INSTALL", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+		{"the heading line is not searched", file, &Edit{Section: fixtureSetup, Find: "Setup", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+		{"across a line break", file, &Edit{Section: fixtureSetup, Find: "first.\nThen", ReplaceWith: with("FIRST.\nTHEN")}, nil,
+			edited(file, "Install the CLI first.\nThen run it once.", "Install the CLI FIRST.\nTHEN run it once.", 1), 1, 2, nil, ""},
+		{"an empty replacement removes", file, &Edit{Section: fixtureSetup, Find: "first.\n", ReplaceWith: with("")}, nil,
+			edited(file, "Install the CLI first.\nThen run it once.", "Install the CLI Then run it once.", 1), 1, 2, nil, ""},
+		{"find beside content", file, &Edit{Section: fixtureSetup, Content: "x", Find: "a", ReplaceWith: with("b")}, nil,
+			"", 0, 0, ErrInvalidSection, "find replaces a text inside the section: it takes replace_with, not content, append, delete or rename"},
+		{"find beside append", file, &Edit{Section: "New", Append: true, Find: "a", ReplaceWith: with("b")}, nil,
+			"", 0, 0, ErrInvalidSection, "it takes replace_with, not content, append, delete or rename"},
+		{"find without replace_with", file, &Edit{Section: fixtureSetup, Find: "the CLI"}, nil,
+			"", 0, 0, ErrInvalidSection, "find needs replace_with"},
+		{"the replacement is the text itself", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("the CLI")}, nil,
+			"", 0, 0, ErrInvalidSection, "the replacement is the text itself"},
+		{"all without find", file, &Edit{Section: fixtureSetup, Content: "x", All: true}, nil,
+			"", 0, 0, ErrInvalidSection, "all replaces every occurrence of a text: name it in find"},
+		{"the expected version honoured", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, []WriteOption{ExpectVersion(1)},
+			edited(file, "Install the CLI first.", "Install capsa first.", 1), 1, 2, nil, ""},
+		{"a stale expected version", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, []WriteOption{ExpectVersion(7)},
+			"", 0, 0, ErrVersionConflict, "is at version 1, not 7"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "sub/" + strings.ReplaceAll(c.name, " ", "-")
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, c.stored)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit, c.opts...)
+			if c.refused != nil {
+				require.ErrorIs(t, err, c.refused)
+				assert.ErrorContains(t, err, c.inErr)
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, c.stored, after.Content, "a refusal writes nothing")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, changed, "a substitute always changes the text")
+			assert.Equal(t, c.want, v.Content, "the whole file, byte for byte")
+			assert.Equal(t, c.version, v.Version)
+			assert.Equal(t, c.replaced, c.edit.Replaced)
+			row := mustAudit(t, repo, "concept.edit", path)
+			assert.Equal(t, "substitute", mustKey(t, row.Detail, "op"))
+			assert.EqualValues(t, c.replaced, mustKey(t, row.Detail, "replaced"))
+			assert.EqualValues(t, 2, mustKey(t, row.Detail, "heading"), "Setup and Items are the second heading of their body")
+			assert.Equal(t, true, mustKey(t, row.Detail, "changed"))
+			assert.EqualValues(t, c.version, mustKey(t, row.Detail, "version"))
+			assert.NotContains(t, string(row.Detail), "CLI", "the row carries a count, never a text")
+		})
+	}
+}
+
+// In a body written with CRLF a line break of find or replace_with takes the body's own: the file stays whole CRLF.
+func TestEditConceptSubstituteCRLF(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const file = "---\ntype: Note\n---\n# T\n\n## Setup\n\nInstall first.\nThen run.\n"
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "win", crlf(file))
+	require.NoError(t, err)
+	replacement := "FIRST.\nTHEN"
+	e := &Edit{Section: fixtureSetup, Find: "first.\nThen", ReplaceWith: &replacement}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 1, e.Replaced, "the count reaches the caller through the edit")
+	assert.Equal(t, crlf(strings.Replace(file, "Install first.\nThen run.", "Install FIRST.\nTHEN run.", 1)), v.Content)
+	assert.True(t, onlyCRLF(v.Content))
+}
+
+// A Task's body is its holder's: a substitute is refused as every section edit is, before anything is read of it.
+func TestEditConceptSubstituteRefusesATask(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	with := "x"
+	_, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded"})
+	require.NoError(t, err)
+	rows := len(auditEntries(t, repo))
+	e := &Edit{Section: "Work", Find: "a", ReplaceWith: &with}
+	v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded", e)
+	require.ErrorIs(t, err, ErrTaskBody)
+	assert.Nil(t, v)
+	assert.Zero(t, e.Replaced)
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
+}
+
 // The scope and the bundle rule hold on an edit: a read token edits nothing,
 // and a foreign bundle answers an edit as an unknown one does. A stored
 // Skill is a concept like any other: `write` stores it and edits it.

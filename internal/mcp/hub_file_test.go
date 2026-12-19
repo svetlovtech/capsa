@@ -4,6 +4,7 @@ package mcp
 // server and its field — never a value.
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -136,4 +137,53 @@ func TestHubFileMissing(t *testing.T) {
 	assert.True(t, errors.As(err, &usage))
 	assert.Contains(t, err.Error(), ServersFileEnv)
 	assert.Contains(t, err.Error(), "cannot be read")
+}
+
+// lineJSON is a server's line as a document prints it.
+func lineJSON(t *testing.T, line HubLine) string {
+	t.Helper()
+	raw, err := json.Marshal(line)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// A server's line is made by the file's own rules and read back as the file reads it: its variable is
+// derived from its name, and what the file refuses it refuses — the field named, never a value.
+func TestHubLine(t *testing.T) {
+	line, err := NewHubLine("work", "https://capsa.example.com")
+	require.NoError(t, err)
+	assert.Equal(t, HubLine{Name: "work", URL: "https://capsa.example.com", TokenEnv: "CAPSA_TOKEN_WORK"}, line)
+	assert.Equal(t, `{"name":"work","url":"https://capsa.example.com","token_env":"CAPSA_TOKEN_WORK"}`, lineJSON(t, line), "the three keys of the file, and no other")
+	lab, err := NewHubLine("my-lab", "http://127.0.0.1:8116")
+	require.NoError(t, err)
+	assert.Equal(t, "CAPSA_TOKEN_MY_LAB", lab.TokenEnv, "a hyphen of a name is an underscore of its variable: no two names share one")
+
+	// The line as it is printed is a line of the file: pasted under servers, the hub reads it back.
+	path := writeHubFile(t, `{"servers":[`+lineJSON(t, line)+`]}`)
+	servers, err := ReadHubServers(path, hubVars(map[string]string{"CAPSA_TOKEN_WORK": "a token"}))
+	require.NoError(t, err)
+	assert.Equal(t, []HubServer{{Name: "work", URL: "https://capsa.example.com", TokenEnv: "CAPSA_TOKEN_WORK", Token: "a token"}}, servers)
+
+	for _, tt := range []struct {
+		name, hub, address, want string
+		never                    string // a value no error may carry
+	}{
+		{"a name in capitals", "Work", "https://capsa.example.com", "name must match", "Work"},
+		{"an underscore in a name", "my_lab", "https://capsa.example.com", "name must match", "my_lab"},
+		{"no name", "", "https://capsa.example.com", "name must match", ""},
+		{"an address with no host", "work", "http://:8116", "url must be a base address with the scheme http or https and a host", ""},
+		{"an address with user information", "work", "https://u:p@capsa.example.com", "url must not carry user information", "u:p"},
+		{"an address with a path", "work", "https://capsa.example.com/mcp", "url must name the server alone", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			line, err := NewHubLine(tt.hub, tt.address)
+			var usage *HubFileError
+			assert.True(t, errors.As(err, &usage), "the file's own error: %v", err)
+			assert.Equal(t, HubLine{}, line)
+			assert.Contains(t, err.Error(), tt.want)
+			if tt.never != "" {
+				assert.NotContains(t, err.Error(), tt.never)
+			}
+		})
+	}
 }

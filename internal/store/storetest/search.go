@@ -71,6 +71,7 @@ func Search(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.Len(t, hits, 4, "every chunk of the model's; pending and another model's are left out")
 		assert.Equal(t, []string{textSecondChunk, textJoyChunk, textChatChunk, textLabChunk}, texts(hits))
+		// The whole hit. The seed stores its chunks and no body, so the head the hit carries is empty.
 		assert.Equal(t, store.Hit{ConceptID: chat.ID, BundleID: kb.ID, BundleSlug: "kb", Path: "services/chat", Type: typePlaybook, Title: chatName,
 			Description: "the bridge", Status: okf.StatusStable, Ord: 1, Heading: chatName, Text: textSecondChunk, Version: 1, Score: 1, EmbeddingModel: "m"}, hits[0])
 		assert.InDelta(t, 0.0, hits[2].Score, 1e-6, "orthogonal: a cosine of zero")
@@ -93,6 +94,7 @@ func Search(t *testing.T, newStore Factory) {
 		hits, err = r.SearchVector(ctx, q, &store.Filter{BundleID: ops.ID, EmbeddingModel: "m"}, 10)
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
+		// The whole hit, with no body behind it: its head is empty, as the seed left it.
 		assert.Equal(t, store.Hit{ConceptID: lab.ID, BundleID: ops.ID, BundleSlug: slugOps, Path: "hosts/dev-lab", Type: "", Status: okf.StatusStable,
 			Text: textLabChunk, Version: 1, EmbeddingModel: "m"}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
 		hits, err = r.SearchVector(ctx, q, &store.Filter{EmbeddingModel: "m"}, 2)
@@ -425,4 +427,6 @@ func Search(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Empty(t, hits)
 	})
+
+	t.Run("a hit of every search carries the body's head", func(t *testing.T) { searchesCarryTheBodyHead(t, newStore) })
 }
