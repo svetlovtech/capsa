@@ -184,6 +184,32 @@ func TestHubCmdCarriesACall(t *testing.T) {
 	assert.Contains(t, stdout, "memory_search")
 }
 
+// The file the process's environment names stands whatever an env file does: one that clears the
+// setting, naming no database or naming one — a file's database is no second door — leaves the door
+// open on the environment's file. The load's own error is dropped, as the bridge drops its load's.
+func TestHubCmdTheEnvironmentsFileStands(t *testing.T) {
+	address, plain := mcpDoor(t)
+	path := hubFile(t, hubServer("work", address))
+	for _, tt := range []struct{ name, named string }{
+		{"the file clears the setting and names no database", "CAPSA_SERVERS_FILE=\n"},
+		{"the file clears the setting and names a database", "CAPSA_SERVERS_FILE=\nCAPSA_DATABASE_URL=postgres://nobody@127.0.0.1:1/capsa\n"}, // never opened
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearSettings(t)
+			t.Setenv(tokenVar("work"), plain)
+			t.Setenv(serversFileEnv, path)
+			named := filepath.Join(t.TempDir(), "client.env")
+			require.NoError(t, os.WriteFile(named, []byte(tt.named), 0o600))
+			t.Setenv("ENV_FILE", named)
+			code, out := runArgs(t, cmdHub, "--check")
+			assert.Equal(t, exitOK, code, out.stderr)
+			assert.Contains(t, out.stdout, `"name":"work"`)
+			assert.Contains(t, out.stdout, `"reached":true`)
+			assert.NotContains(t, out.stdout, plain)
+		})
+	}
+}
+
 // throughHubStreams runs `capsa args...` the way main does with the text as the whole of stdin; the
 // writer's end is closed once the first line of stdout came — a client reads its answer before it
 // goes — and it answers the exit code and what reached stdout.

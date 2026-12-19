@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/mcp"
 )
 
@@ -35,17 +36,35 @@ type hubDoor struct {
 // throughHub reads the door for `capsa hub` as the bridge reads its own (throughDoor): the
 // environment before any file, else the env file the load reads. A database an env file names is
 // no second door — the home's, the one ENV_FILE names, a .env alike: a file is the servers' own
-// configuration on this machine. Afterwards hubDoor.file names the file to read.
+// configuration on this machine. When the process's environment named the file, that value stands
+// whatever a file does: it is the configuration's, the command's database is emptied when the
+// environment names none, and the configuration is checked again — the load's own error is
+// dropped, as the bridge drops its load's. Afterwards hubDoor.file names the file to read.
 func (c *cli) throughHub(load func() error) (hubDoor, error) {
 	file := strings.TrimSpace(os.Getenv(serversFileEnv))
-	d := hubDoor{environment: file != "", before: environOf(os.Environ())}
+	database := strings.TrimSpace(os.Getenv(databaseEnv))
+	d := hubDoor{environment: file != "", file: file, before: environOf(os.Environ())}
 	err := load()
-	if err != nil || !d.environment {
+	if !d.environment {
 		// The file as the load left it: the env file's, or the environment's when no file names one.
-		file = strings.TrimSpace(os.Getenv(serversFileEnv))
+		d.file = strings.TrimSpace(os.Getenv(serversFileEnv))
+		return d, err
 	}
-	d.file = file
-	return d, err
+	if err != nil {
+		// The load's own error is dropped: the environment's file stands. The hub needs nothing of
+		// the configuration but the file, and a logger for its diagnostics.
+		c.cfg = capsa.Config{ServersFile: file}
+		c.logger = c.cfg.NewLogger()
+		return d, nil
+	}
+	if database == "" {
+		c.cfg.DatabaseURL = "" // the command opens none
+	}
+	c.cfg.ServersFile = file
+	if err := c.cfg.Validate(); err != nil {
+		return d, fmt.Errorf("configuration: %w", err)
+	}
+	return d, nil
 }
 
 // lookup answers a variable as the hub reads its settings: the environment's value before any file
