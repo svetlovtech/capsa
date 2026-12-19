@@ -79,7 +79,7 @@ var (
 	}
 	getTool = &gomcp.Tool{
 		Name: "memory_get",
-		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads one by its heading; version reads an earlier one. " +
+		Description: "Read one concept when a search names its path: its file, status, trust tier, version and linked concepts; near: true adds its three nearest; section reads one by its heading; version reads an earlier one; outline: headings alone. " +
 			"Over the byte budget, content is trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
@@ -363,6 +363,9 @@ type getInput struct {
 	// Inspect is a look, not a use: the reads are answered as they stand, no opening is counted and
 	// the journal keeps no row of the call.
 	Inspect bool `json:"inspect"`
+	// Outline asks for the headings in the place of the content — the file's, or of the section
+	// named. It takes neither offset nor limit.
+	Outline bool `json:"outline"`
 }
 
 // conceptOutput is a concept as the service returns it, with the content window of the byte budget.
@@ -393,7 +396,8 @@ type conceptOutput struct {
 	NearPending bool `json:"near_pending,omitempty"`
 	// Truncated says the content continues after this window, or that the
 	// linked concepts were cut (neighbors_total says how many there are), or
-	// that the near edges were.
+	// that the near edges were, or that an outline was (outline_total says how
+	// many headings it has).
 	Truncated bool `json:"truncated"`
 	// NextOffset is where the rest of the content starts: memory_get with
 	// this offset.
@@ -410,6 +414,14 @@ type conceptOutput struct {
 	Current       *bool `json:"current,omitempty"`
 	// NeighborsTotal is how many concepts are linked, when the list was cut.
 	NeighborsTotal int `json:"neighbors_total,omitempty"`
+	// Outline is the headings in their order, each with its level and the size of its section's text, in
+	// the place of the content — what outline: true asks; under a section named, the headings under that
+	// section alone. Nil when the call asked for none, the key with it; a body without a heading
+	// answers an empty list.
+	Outline []service.OutlineEntry `json:"outline,omitzero"`
+	// OutlineTotal is how many headings the outline has, when it was cut — at maxOutlineHeadings, or
+	// by the byte budget.
+	OutlineTotal int `json:"outline_total,omitempty"`
 }
 
 // nearEdgeView is one of a concept's nearest concepts, by their vectors: its
@@ -934,7 +946,10 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Section != "" && !notBlank(in.Section) {
 		return invalid("memory_get", "section is a heading of the file, as it is written"), out, nil
 	}
-	v, sec, res := s.readFile(ctx, tok, &in)
+	if in.Outline && (in.Offset > 0 || in.Limit > 0) {
+		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section"), out, nil
+	}
+	v, sec, outline, res := s.readFile(ctx, tok, &in)
 	if res != nil {
 		return res, out, nil
 	}
@@ -970,30 +985,93 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		s.svc.Opened(ctx, v)
 	}
 	base.Reads = v.Reads
+	if in.Outline {
+		out = s.outlineAnswer(base, text, outline)
+		return nil, out, nil
+	}
 	out = s.concept(base, text, in.Offset, in.Limit)
 	return nil, out, nil
 }
 
-// readFile is the read a call asks for — the file, the file of one version, or a section of either
-// — and the answer when it gives none: nil then. A call that names a section is read whole first,
-// at the version it names, and the section is taken from that file. Without a section the file is
-// read once: at a version through ConceptAtVersion, as it stands through GetConcept. The read counts
+// maxOutlineHeadings is how many headings an outline answers at most; a body with more answers this
+// many, truncated, and outline_total says how many it has.
+const maxOutlineHeadings = 200
+
+// outlineAnswer is a concept answer whose content is an outline: no body — content_bytes is the size
+// of the text not shown, the file's or the section's — and the headings in their order, at most
+// maxOutlineHeadings. The outline stands where the content stands: over the byte budget, the
+// neighbours go first and the near edges after them, and the headings that fit remain. A cut answer
+// says truncated, and outline_total is the count of headings it has.
+func (s *Server) outlineAnswer(base *conceptOutput, text string, headings []service.OutlineEntry) conceptOutput {
+	out := *base
+	out.Content, out.ContentBytes, out.Truncated, out.NextOffset = "", len(text), false, 0
+	rows := headings
+	if len(rows) > maxOutlineHeadings {
+		rows = rows[:maxOutlineHeadings]
+	}
+	if rows == nil {
+		rows = []service.OutlineEntry{} // a body without a heading answers [], not an absent key
+	}
+	out.Outline = rows
+	// A cut answer says so before anything is measured against the budget: what it will carry is
+	// counted while the rows that fit are found.
+	if len(rows) < len(headings) {
+		out.Truncated, out.OutlineTotal = true, len(headings)
+	}
+	if !s.fits(&out) && len(out.Neighbors) > 0 {
+		out.NeighborsTotal = len(out.Neighbors)
+		out.Neighbors = fitRows(s, out.Neighbors, func(kept []neighborView) any {
+			c := out
+			c.Neighbors = kept
+			return &c
+		})
+		out.Truncated = true
+	}
+	if !s.fits(&out) && len(out.Near) > 0 {
+		out.Near = fitRows(s, out.Near, func(kept []nearEdgeView) any {
+			c := out
+			c.Near = kept
+			return &c
+		})
+		out.Truncated = true
+	}
+	if !s.fits(&out) {
+		out.Truncated, out.OutlineTotal = true, len(headings)
+		out.Outline = fitRows(s, rows, func(kept []service.OutlineEntry) any {
+			c := out
+			c.Outline = kept
+			return &c
+		})
+	}
+	return out
+}
+
+// readFile is the read a call asks for — the file, the file of one version, or a section of either,
+// and the outline of any of them when outline is set — and the answer when it gives none: nil then.
+// A call that names a section is read whole first, at the version it names, and the section is taken
+// from that file. Without a section the file is read once: at a version through ConceptAtVersion, as
+// it stands through GetConcept. The outline is nil when the call asked for none. The read counts
 // nothing: get counts the opening once the call is one it answers. The concept
 // a read found is the journal's key, whatever the call goes on to answer.
-func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, *gomcp.CallToolResult) {
+func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, []service.OutlineEntry, *gomcp.CallToolResult) {
+	if in.Outline {
+		v, sec, outline, err := s.svc.ConceptOutline(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
+		readFound(ctx, v)
+		return v, sec, outline, s.readFailure(ctx, in, sec, err)
+	}
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
 		readFound(ctx, v)
-		return v, sec, s.readFailure(ctx, in, sec, err)
+		return v, sec, nil, s.readFailure(ctx, in, sec, err)
 	}
 	if in.Version > 0 {
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
 		readFound(ctx, v)
-		return v, nil, s.readFailure(ctx, in, nil, err)
+		return v, nil, nil, s.readFailure(ctx, in, nil, err)
 	}
 	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
 	readFound(ctx, v)
-	return v, nil, s.readFailure(ctx, in, nil, err)
+	return v, nil, nil, s.readFailure(ctx, in, nil, err)
 }
 
 // readFailure is the answer to a read that gives no file: a concept not there for this token, a
