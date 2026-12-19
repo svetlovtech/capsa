@@ -70,6 +70,9 @@ type Config struct {
 	// million (CAPSA_EMBEDDINGS_USD_PER_MTOK, CAPSA_RERANK_USD_PER_MTOK): nil names none, and the tokens stand alone.
 	EmbeddingsUSDPerMTok *float64
 	RerankUSDPerMTok     *float64
+	// QueryLogRetentionDays is how many days the query log keeps a logged search (CAPSA_QUERYLOG_RETENTION_DAYS; 0:
+	// every row). The trends read it: the pair of the misses is answered only when both its windows lie whole inside it.
+	QueryLogRetentionDays int
 	// DatabasePerBase is whether a base lives in a database of its own in the instance of the home
 	// (CAPSA_DATABASE_PER_BASE), named by the registry's row. Off, every base is the home's and no path changes.
 	DatabasePerBase bool
