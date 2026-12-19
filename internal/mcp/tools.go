@@ -753,34 +753,11 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if res != nil {
 		return res, out, nil
 	}
-	after, before, updAfter, updBefore, res := createdRange("memory_search", in.CreatedAfter, in.CreatedBefore, in.UpdatedAfter, in.UpdatedBefore)
+	q, res := searchQuery("memory_search", &in, searchLimit(in.Limit))
 	if res != nil {
 		return res, out, nil
 	}
-	if in.TagsMatch != "" && in.TagsMatch != "any" && in.TagsMatch != "all" {
-		return invalid("memory_search", "tags_match: any or all"), out, nil
-	}
-	if res := whereRefused("memory_search", in.Where); res != nil {
-		return res, out, nil
-	}
-	if res := pathAndSourceRefused("memory_search", in.ExcludePathPrefixes, in.Source); res != nil {
-		return res, out, nil
-	}
-	generatedAfter, res := oneBound("memory_search", "generated_after", in.GeneratedAfter)
-	if res != nil {
-		return res, out, nil
-	}
-	generatedBefore, res := oneBound("memory_search", "generated_before", in.GeneratedBefore)
-	if res != nil {
-		return res, out, nil
-	}
-	r, err := s.svc.Search(ctx, tok, &service.Query{
-		Door: service.DoorMCP, Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
-		IncludeNotCurrent: in.IncludeDeprecated, Limit: searchLimit(in.Limit), PathPrefix: in.PathPrefix, Stale: in.Stale,
-		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
-		ExcludePathPrefixes: in.ExcludePathPrefixes, Source: sourceOf(in.Source), GeneratedAfter: generatedAfter, GeneratedBefore: generatedBefore,
-		Where: in.Where,
-	})
+	r, err := s.svc.Search(ctx, tok, q)
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
@@ -789,6 +766,40 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
 	return nil, out, nil
+}
+
+// searchQuery is the search's choosing arguments as the service reads them — every bound asked again,
+// as the schema describes the shapes and enforces none — the one reading of them: memory_search's and
+// memory_context's, each with its own limit. A refusal names the tool given.
+func searchQuery(tool string, in *searchInput, limit int) (*service.Query, *gomcp.CallToolResult) {
+	after, before, updAfter, updBefore, res := createdRange(tool, in.CreatedAfter, in.CreatedBefore, in.UpdatedAfter, in.UpdatedBefore)
+	if res != nil {
+		return nil, res
+	}
+	if in.TagsMatch != "" && in.TagsMatch != "any" && in.TagsMatch != "all" {
+		return nil, invalid(tool, "tags_match: any or all")
+	}
+	if res := whereRefused(tool, in.Where); res != nil {
+		return nil, res
+	}
+	if res := pathAndSourceRefused(tool, in.ExcludePathPrefixes, in.Source); res != nil {
+		return nil, res
+	}
+	generatedAfter, res := oneBound(tool, "generated_after", in.GeneratedAfter)
+	if res != nil {
+		return nil, res
+	}
+	generatedBefore, res := oneBound(tool, "generated_before", in.GeneratedBefore)
+	if res != nil {
+		return nil, res
+	}
+	return &service.Query{
+		Door: service.DoorMCP, Text: in.Query, Bundle: in.Bundle, Type: in.Type, Tags: in.Tags, TagsAll: in.TagsMatch == "all",
+		IncludeNotCurrent: in.IncludeDeprecated, Limit: limit, PathPrefix: in.PathPrefix, Stale: in.Stale,
+		Mode: in.Mode, CreatedAfter: after, CreatedBefore: before, UpdatedAfter: updAfter, UpdatedBefore: updBefore,
+		ExcludePathPrefixes: in.ExcludePathPrefixes, Source: sourceOf(in.Source), GeneratedAfter: generatedAfter, GeneratedBefore: generatedBefore,
+		Where: in.Where,
+	}, nil
 }
 
 // searchDefaultLimit is how many hits memory_search answers with no limit: the tool's own default. A
