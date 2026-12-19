@@ -516,3 +516,40 @@ func TestHubFanAClientsIDIsNoFannedOne(t *testing.T) {
 	assert.Equal(t, []string{"work:w1", "home:h1"}, fanWalk(out))
 	require.NoError(t, s.end())
 }
+
+// The end of stdin while eight servers are asked and four wait for a place: no worker waits for a
+// place under the hub's end, and the hub waits for its workers before stdout closes — it ends
+// (exit 0) with nothing in flight answered into a closed stdout.
+func TestHubFanEndsWhileWorkersWait(t *testing.T) {
+	release := make(chan struct{})
+	servers := make([]HubServer, 0, 12)
+	spokes := make([]*spoke, 0, 12)
+	for _, name := range []string{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"} {
+		spoke := newSpoke(t, workCatalog)
+		spoke.answerCall = func(w http.ResponseWriter, id string) {
+			<-release
+			searchOf([]string{fanHit("x")}, "")(w, id)
+		}
+		spokes = append(spokes, spoke)
+		servers = append(servers, spoke.server(name))
+	}
+	// Released after the hub ended, before the spokes close: a handler that still waits is let go.
+	t.Cleanup(func() { close(release) })
+	s := startHub(t, nil, servers...)
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	asked := func() int {
+		n := 0
+		for _, spoke := range spokes {
+			if len(spoke.callsOf("tools/call")) > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	require.Eventually(t, func() bool { return asked() == 8 }, 10*time.Second, 5*time.Millisecond, "eight are asked at once")
+	require.NoError(t, s.end(), "the hub ends at the end of stdin while eight are asked and four wait")
+	assert.Empty(t, s.out.of(), "what is in flight is dropped")
+	for _, spoke := range spokes {
+		assert.LessOrEqual(t, len(spoke.callsOf("tools/call")), 1, "asked once at the most")
+	}
+}

@@ -137,10 +137,12 @@ type hub struct {
 	// the hub knows one.
 	nonce string
 	// fanMu guards fans: the calls asked of several servers, in flight by the key of their request
-	// to a server. fanSem holds the places of the eight asked at once.
-	fanMu  sync.Mutex
-	fans   map[string]chan fanAnswer
-	fanSem chan struct{}
+	// to a server. fanSem holds the places of the eight asked at once; fanWorkers counts the
+	// goroutines asking — close waits for them, so that none answers into a closed stdout.
+	fanMu      sync.Mutex
+	fans       map[string]chan fanAnswer
+	fanSem     chan struct{}
+	fanWorkers sync.WaitGroup
 }
 
 // inFlightCall is a client's call posted on a connection: the connection and the call's id.
@@ -343,13 +345,16 @@ func (h *hub) deliver(ctx, callCtx context.Context, f *flight, msg jsonrpc.Messa
 	return nil
 }
 
-// close ends every connection.
+// close ends every connection and waits for the workers of the calls asked of several servers:
+// each ends once its connection is gone or the hub's context is — none waits for a place, and none
+// is left to answer into a stdout that closed.
 func (h *hub) close() {
 	for _, p := range h.peers {
 		if conn := p.take(); conn != nil {
 			_ = conn.Close()
 		}
 	}
+	h.fanWorkers.Wait()
 }
 
 // call carries a call to the server it names. With several servers a call that names none — or a

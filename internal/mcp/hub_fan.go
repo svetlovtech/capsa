@@ -223,6 +223,7 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 		fc.waits[i] = make(chan fanAnswer, 1)
 		h.fanNote(idKey(h.fanID(fc.id, p.server.Name)), fc.waits[i])
 	}
+	h.fanWorkers.Add(len(plan.peers))
 	for i, p := range plan.peers {
 		go fc.ask(ctx, callCtx, i, p, plan.posted)
 	}
@@ -247,13 +248,24 @@ func (fc *fanCall) empty() any {
 }
 
 // ask posts the call to one server and waits for its answer: a place among the eight is held from
-// the posting to the answer. A posting that failed is answered here by the rule of one server's
-// call — `unreached` for what never left or was refused at the door, `endedCall` for the rest.
+// the posting to the answer. The place is taken under the hub's context and the call's: a worker
+// that gets none before one of them ends leaves without asking. A posting that failed is answered
+// here by the rule of one server's call — `unreached` for what never left or was refused at the
+// door, `endedCall` for the rest.
 func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jsonrpc.Request) {
-	fc.h.fanSem <- struct{}{}
-	defer func() { <-fc.h.fanSem }()
+	defer fc.h.fanWorkers.Done()
 	id := fc.h.fanID(fc.id, p.server.Name)
 	key := idKey(id)
+	select {
+	case fc.h.fanSem <- struct{}{}:
+	case <-ctx.Done():
+		fc.h.fanForget(key)
+		return // the hub ends: no place is waited for
+	case <-callCtx.Done():
+		fc.h.fanForget(key)
+		return // the client cancelled the call
+	}
+	defer func() { <-fc.h.fanSem }()
 	call := &jsonrpc.Request{ID: id, Method: posted.Method, Params: posted.Params}
 	rep := &reply{}
 	subCtx := context.WithValue(callCtx, replyKey{}, rep)
