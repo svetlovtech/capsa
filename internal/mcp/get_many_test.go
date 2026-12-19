@@ -443,6 +443,35 @@ func TestMemoryGetListHoldsAnOutlineTheBudgetCut(t *testing.T) {
 	assert.NotContains(t, got, "dropped")
 }
 
+// The answer is fitted as it will be sent: when no entry fits, the list's own key — an empty list — is
+// among the bytes the dropped names are cut to, so a name that would fit beside no list is left out.
+func TestMemoryGetListFitsTheAnswerItSends(t *testing.T) {
+	f := newFixture(t)
+	long := "notes/" + strings.Repeat("x", 843)
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: A\n---\n# A\n\nAlpha.\n")
+	// The answer with the name and without the list's key, and with both.
+	narrow := jsonBytes(getOutput{Bundle: opsBundle, Truncated: true, Dropped: 1, DroppedPaths: []string{long}})
+	wide := jsonBytes(getOutput{Bundle: opsBundle, Truncated: true, Dropped: 1, DroppedPaths: []string{long}, Documents: []documentOutput{}})
+	require.Greater(t, wide, narrow, "the empty list is bytes of the answer")
+	for _, tc := range []struct {
+		budget int
+		named  bool
+	}{{narrow, false}, {wide - 1, false}, {wide, true}} {
+		f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: tc.budget})
+		e := f.endpoint(t, f.plain[tokenReader])
+		got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["`+long+`"]}`)
+		assert.LessOrEqual(t, jsonBytes(got), tc.budget, "the answer is within the budget of %d", tc.budget)
+		assert.Equal(t, float64(1), got["dropped"], "the one entry is dropped, counted")
+		assert.Equal(t, []any{}, got["documents"])
+		if tc.named {
+			assert.Equal(t, []any{long}, got["dropped_paths"], "the name fits beside the empty list")
+		} else {
+			names, _ := got["dropped_paths"].([]any)
+			assert.NotContains(t, names, long, "a name that fits only beside no list is left out")
+		}
+	}
+}
+
 // The output schema of memory_get is one for both shapes: the structured content of a single call and
 // of a list each validates against it, and the entries are objects of the answer's own keys.
 func TestMemoryGetOutputSchemaServesBothShapes(t *testing.T) {

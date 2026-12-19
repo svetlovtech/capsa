@@ -1292,7 +1292,9 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
 		break
 	}
-	// A name longer than the room left is left out of dropped_paths: dropped keeps the count.
+	out.Documents = kept
+	// A name longer than the room left is left out of dropped_paths: dropped keeps the count. The
+	// answer is fitted as it will be sent — the list's key among its bytes, empty as it stands.
 	if len(out.DroppedPaths) > 0 && !s.fits(out) {
 		out.DroppedPaths = fitRows(s, out.DroppedPaths, func(rows []string) any {
 			c := out
@@ -1300,7 +1302,6 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 			return &c
 		})
 	}
-	out.Documents = kept
 	s.countKept(ctx, &out, standing)
 	return out, nil
 }
