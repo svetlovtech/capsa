@@ -438,9 +438,15 @@ func (fc *fanCall) search() (*fanSearch, bool) {
 			e.Error = "the server answered what is not a search"
 		default:
 			e.Mode, e.LowConfidence, e.Truncated = s.Mode, s.LowConfidence, s.Truncated
-			e.Hits = len(s.Hits)
+			// A null among a server's hits is no hit: it is left out where the list is built, so
+			// no nil map of a server's answer is written to below.
+			for _, hit := range s.Hits {
+				if hit != nil {
+					lists[i] = append(lists[i], hit)
+				}
+			}
+			e.Hits = len(lists[i])
 			e.FallbackReason, e.Fallback, e.Reranker = s.FallbackReason, s.Fallback, s.Reranker
-			lists[i] = s.Hits
 			answering++
 			if s.LowConfidence {
 				low++

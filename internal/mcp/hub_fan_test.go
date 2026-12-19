@@ -408,3 +408,20 @@ func TestHubFanAnswerWithoutAModeIsNotASearch(t *testing.T) {
 		})
 	}
 }
+
+// A null among a server's hits is left out where the list is built: the server is answering with
+// its other hits — the count is of the kept — and nothing in the hub panics on it.
+func TestHubFanDropsANullHit(t *testing.T) {
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	work.answerCall = searchOf([]string{"null", fanHit("w1"), "null", fanHit("w2")}, "")
+	home.answerCall = searchOf([]string{"null", "null"}, "")
+	s := startHub(t, nil, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"q"}}}`)
+	out, _, isError := fanned(t, s.out.await(t, 1)[0])
+	assert.False(t, isError)
+	assert.Equal(t, []string{"work:w1", "work:w2"}, fanWalk(out))
+	byName := fanEntriesOf(t, out)
+	assert.Equal(t, float64(2), byName["work"]["hits"])
+	assert.Equal(t, map[string]any{"server": "home", "mode": "hybrid", "hits": float64(0), "low_confidence": false}, byName["home"])
+	require.NoError(t, s.end())
+}
