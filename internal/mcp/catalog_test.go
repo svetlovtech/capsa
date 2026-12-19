@@ -395,7 +395,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemoryList:      {"bundle include_deprecated", keyBundle},
 		toolMemoryChanges:   {"", ""},
 		toolMemoryWhoami:    {"", ""},
-		toolMemoryEdit:      {hintBundlePath, "bundle path section"},
+		toolMemoryEdit:      {hintBundlePath, hintBundlePath}, // a section's operation or a frontmatter key's: section is the handler's to require when the call names no operation
 		toolMemoryStore:     {"bundle items path", keyBundle}, // a concept, or a list of them: one shape or the other
 		toolAttach:          {keyBundle, keyBundle},           // a URL or a path, each described; the two together is the handler's refusal
 		toolMemoryDeprecate: {hintBundlePath, hintBundlePath},
