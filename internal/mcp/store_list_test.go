@@ -231,9 +231,10 @@ func TestStoreListStoresAllInOneRequest(t *testing.T) {
 	require.Len(t, a.Stored, 3)
 	for i, path := range []string{"list/a", "list/b", "list/c"} {
 		// An item is the single write's answer without its bundle — near on the created path, read after
-		// the request: the concepts of the list are near one another.
+		// the request: the concepts of the list are near one another. The near asks the vector search by
+		// name, whatever the service's default is.
 		if n, ok := a.Stored[i]["near"].(map[string]any); assert.True(t, ok, "item %d answers near", i) {
-			assert.Equal(t, "hybrid", n["mode"])
+			assert.Equal(t, "vector", n["mode"])
 			assert.Len(t, n["related"], 2, "the other two of the list")
 			delete(a.Stored[i], "near")
 		}
