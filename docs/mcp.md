@@ -515,6 +515,8 @@ database is.
 | The address | `https` is verified and no flag skips it; a plain `http` is allowed (a loopback address, or behind the operator's proxy). The token is sent to the address named — the two belong together ([SECURITY.md](../SECURITY.md)). |
 | The end | The end of stdin ends the bridge (exit 0): what is in flight is dropped. The bridge sets no timeout of its own — a search is long, and the client cancels. |
 
+Several servers behind one door are `capsa hub`: a call names its server as `server`, and every rule of the table above that applies is kept ([docs/hub.md](hub.md)).
+
 ## 8. Settings
 
 | Variable | Default | Meaning |
