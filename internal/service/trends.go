@@ -124,13 +124,13 @@ func (s *Service) Trends(ctx context.Context, tok *store.Token, days int) (*Tren
 	}
 	total := &store.TrendsCounts{Bundles: home.Bundles, Misses: home.Misses}
 	others := make([]store.BundleDatabase, 0, len(dbs.rows))
-	for _, row := range dbs.rows {
-		if row.Database == "" {
+	for i := range dbs.rows {
+		if dbs.rows[i].Database == "" {
 			// A base of the caller's lives in the home: its concepts and its documents are the home's, counted once.
 			total.Concepts, total.Documents = home.Concepts, home.Documents
 			continue
 		}
-		others = append(others, row)
+		others = append(others, dbs.rows[i])
 	}
 	for start := 0; start < len(others); start += maxHeldStores {
 		batch, err := s.holdTrends(ctx, others[start:min(start+maxHeldStores, len(others))])
