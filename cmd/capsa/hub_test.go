@@ -3,7 +3,10 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,6 +253,73 @@ func TestHubCmdTheEnvironmentsFileStands(t *testing.T) {
 	}
 }
 
+// The hub's byte budget is CAPSA_MCP_MAX_RESULT_BYTES as a server reads it: two servers answering
+// eight hits of 3 KiB make a one list the default keeps whole, and 4 KiB cuts it — whole hits from
+// the end, `truncated`, `hits_dropped` at the top, the answer within the budget.
+func TestHubCmdFitsTheOneListToTheSetting(t *testing.T) {
+	hit := `{"bundle":"ops","path":"%s","title":"%s","score":0.5,"text":"` + strings.Repeat("a", 3_000) + `"}`
+	searchOf := func(paths ...string) func(http.ResponseWriter, string) {
+		return func(w http.ResponseWriter, id string) {
+			list := make([]string, len(paths))
+			for i, p := range paths {
+				list[i] = fmt.Sprintf(hit, p, p)
+			}
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"as text"}],"structuredContent":{"mode":"hybrid","hits":[%s]}}}`,
+				id, strings.Join(list, ","))
+		}
+	}
+	clearSettings(t)
+	t.Setenv(tokenVar("work"), "mem_not_a_token")
+	t.Setenv(tokenVar("home"), "mem_not_a_token")
+	path := hubFile(t, hubServer("work", hubSpoke(t, searchOf("w1", "w2", "w3", "w4"))), hubServer("home", hubSpoke(t, searchOf("h1", "h2", "h3", "h4"))))
+	t.Setenv(serversFileEnv, path)
+	asked := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`
+	for _, tt := range []struct {
+		name, named string
+		budget      int
+	}{
+		{name: "the default keeps the one list whole", named: "# nothing named\n", budget: 32 << 10},
+		{name: "4 KiB cuts it", named: maxResultBytesEnv + "=4096\n", budget: 4096},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			named := filepath.Join(t.TempDir(), "client.env")
+			require.NoError(t, os.WriteFile(named, []byte(tt.named), 0o600))
+			t.Setenv("ENV_FILE", named)
+			_, stdout := throughHubStreams(t, asked+"\n", cmdHub)
+			var resp struct {
+				Result struct {
+					StructuredContent json.RawMessage `json:"structuredContent"`
+				} `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(stdout)), &resp), stdout)
+			var out struct {
+				Hits        []map[string]any `json:"hits"`
+				Truncated   bool             `json:"truncated"`
+				HitsDropped int              `json:"hits_dropped"`
+			}
+			require.NoError(t, json.Unmarshal(resp.Result.StructuredContent, &out))
+			assert.LessOrEqual(t, len(resp.Result.StructuredContent), tt.budget, "the answer is within the budget")
+			if tt.budget > 4096 {
+				assert.Len(t, out.Hits, 8, "eight hits of 3 KiB stand under the default")
+				assert.False(t, out.Truncated, "nothing was cut")
+				return
+			}
+			assert.Less(t, len(out.Hits), 8, "whole hits from the end")
+			assert.Equal(t, 8-len(out.Hits), out.HitsDropped)
+			assert.True(t, out.Truncated)
+		})
+	}
+}
+
+// A value of CAPSA_MCP_MAX_RESULT_BYTES no configuration stands over: a number is the budget, and
+// anything else leaves the hub its default.
+func TestHubBudget(t *testing.T) {
+	assert.Equal(t, 4096, hubBudget(" 4096 "))
+	assert.Equal(t, 0, hubBudget(""))
+	assert.Equal(t, 0, hubBudget("many"))
+	assert.Equal(t, 0, hubBudget("-1"))
+}
+
 // throughHubStreams runs `capsa args...` the way main does with the text as the whole of stdin; the
 // writer's end is closed once the first line of stdout came — a client reads its answer before it
 // goes — and it answers the exit code and what reached stdout.
@@ -297,6 +367,33 @@ func throughHubStreams(t *testing.T, in string, args ...string) (code int, stdou
 		t.Fatal("the hub did not end at the end of stdin")
 		return 0, "" //nolint:namedreturn // a failed test: nothing to answer
 	}
+}
+
+// hubSpoke is one server of the hub's file in a test: it answers /mcp as the binding says — a ping
+// by an empty result, a notification by 202 — and a call by answer. It answers the server's address.
+func hubSpoke(t *testing.T, answer func(http.ResponseWriter, string)) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			http.Error(w, "not a message", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case msg.ID == nil:
+			w.WriteHeader(http.StatusAccepted)
+		case msg.Method == "ping":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, msg.ID)
+		default:
+			answer(w, string(msg.ID))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
 // hubServer is one server of the hub's file: its token is read from the variable tokenVar names.

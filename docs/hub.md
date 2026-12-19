@@ -141,8 +141,8 @@ default. With one server `all` is that one, and the call is carried as every cal
   ranks nothing and diversifies nothing.
 - The list is cut to the call's `limit` when the call names one — each server answered under it, and the one list is
   cut to it again; with none named the hub cuts nothing, each server having answered its own default — and then to the
-  hub's byte budget, 32 KiB: whole hits from the end. `truncated` is true then, and the top-level `hits_dropped`
-  counts what the hub dropped.
+  hub's byte budget — `CAPSA_MCP_MAX_RESULT_BYTES`, read as a server reads it, 32 KiB by default: whole hits from the
+  end. `truncated` is true then, and the top-level `hits_dropped` counts what the hub dropped.
 - `low_confidence` is true only when every answering server says so.
 - **One page, no cursor**: a federated search never answers `next_cursor`. A server with more says so in its entry
   (`has_more`), and its next page is asked from that server by name.
