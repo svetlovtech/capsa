@@ -112,6 +112,8 @@ var configSettings = []setting{
 		note: "how many days the query log keeps a logged search; 0 keeps every row"},
 	{name: "CAPSA_JOURNAL_RETENTION_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.JournalRetentionDays) }, scope: shared,
 		note: "how many days the journal keeps a call of a tool or of the API; 0 keeps every row"},
+	{name: "CAPSA_TRASH_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.TrashDays) }, scope: shared,
+		note: "how many days a deleted concept stays in the trash before the worker purges it; 1 to 3650"},
 	{name: "CAPSA_VERSIONS_KEEP", value: func(c *capsa.Config) string { return strconv.Itoa(c.VersionsKeep) }, scope: shared,
 		note: "how many versions of a concept are kept, the current one among them; 0 keeps every version"},
 	{name: "CAPSA_RERANK_BASE_URL", value: func(c *capsa.Config) string { return c.RerankBaseURL }, address: true, scope: shared,

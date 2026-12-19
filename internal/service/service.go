@@ -73,6 +73,9 @@ type Config struct {
 	// QueryLogRetentionDays is how many days the query log keeps a logged search (CAPSA_QUERYLOG_RETENTION_DAYS; 0:
 	// every row). The trends read it: the pair of the misses is answered only when both its windows lie whole inside it.
 	QueryLogRetentionDays int
+	// TrashDays is how many days a deleted concept stays in the trash (CAPSA_TRASH_DAYS): the listing of the
+	// trash answers the days left to the purge from it.
+	TrashDays int
 	// DatabasePerBase is whether a base lives in a database of its own in the instance of the home
 	// (CAPSA_DATABASE_PER_BASE), named by the registry's row. Off, every base is the home's and no path changes.
 	DatabasePerBase bool

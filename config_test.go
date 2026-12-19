@@ -36,6 +36,7 @@ const (
 	envTaskLeaseSeconds         = "CAPSA_TASK_LEASE_SECONDS"
 	envQueryLogRetentionDays    = "CAPSA_QUERYLOG_RETENTION_DAYS"
 	envJournalRetentionDays     = "CAPSA_JOURNAL_RETENTION_DAYS"
+	envTrashDays                = "CAPSA_TRASH_DAYS"
 	envVersionsKeep             = "CAPSA_VERSIONS_KEEP"
 	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
 	envRerankAPI                = "CAPSA_RERANK_API"
@@ -85,7 +86,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_INDEX_BUILD_MEM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envVersionsKeep,
+	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
@@ -407,6 +408,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Nil(t, cfg.RerankUSDPerMTok)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
 	assert.Equal(t, 30, cfg.QueryLogRetentionDays, "the default: the number the documents proposed")
+	assert.Equal(t, 30, cfg.TrashDays, "the trash's default: thirty days")
 	assert.Equal(t, embed.DefaultTimeout, cfg.EmbeddingsTimeout, "the default: 30 s a request")
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
@@ -485,6 +487,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a journal retention that is not a number", map[string]string{envJournalRetentionDays: "x"}, msgNotAnInteger},
 		{"a journal retention that is negative", map[string]string{envJournalRetentionDays: "-1"}, "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650"},
 		{"a journal retention over ten years", map[string]string{envJournalRetentionDays: "3651"}, "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650"},
+		{"a trash of no day", map[string]string{envTrashDays: "0"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
+		{"a trash of negative days", map[string]string{envTrashDays: "-1"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
+		{"a trash over ten years", map[string]string{envTrashDays: "3651"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
 		{"a retention that is negative", map[string]string{envQueryLogRetentionDays: "-1"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a retention over ten years", map[string]string{envQueryLogRetentionDays: "3651"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a recipe that is neither v1 nor v2", map[string]string{envEmbeddingsRecipe: "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
@@ -575,6 +580,21 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, defaultQueryLogRetentionDays, cfg.QueryLogRetentionDays, "the default")
 	assert.Equal(t, defaultJournalRetentionDays, cfg.JournalRetentionDays, "the journal's default: ninety days")
+	assert.Equal(t, defaultTrashDays, cfg.TrashDays, "the trash's default: thirty days")
+	// The trash keeps a concept at least a day: 0 is refused at load, and a hand-built 0 runs no purge.
+	for _, tt := range []struct {
+		env  string
+		want int
+	}{{"1", 1}, {"45", 45}, {"3650", maxQueryLogRetentionDays}} {
+		t.Setenv(envTrashDays, tt.env)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, cfg.TrashDays, "CAPSA_TRASH_DAYS=%s", tt.env)
+	}
+	for _, days := range []string{"0", "-1", "3651"} {
+		assert.Contains(t, refusal(t, map[string]string{envTrashDays: days}), "CAPSA_TRASH_DAYS must be from 1 to 3650")
+	}
+	t.Setenv(envTrashDays, "30")
 
 	for _, tt := range []struct {
 		env  string
@@ -608,6 +628,9 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: maxQueryLogRetentionDays}).Validate())
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: -1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
+	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate(), "the trash: a hand-built 0 runs no purge")
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, TrashDays: -1}).Validate(), "CAPSA_TRASH_DAYS must be from 1 to 3650")
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, TrashDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_TRASH_DAYS must be from 1 to 3650")
 }
 
 // The versions kept of a concept are a number: unset or 0 keeps every version — the default, a pass that never
