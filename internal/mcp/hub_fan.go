@@ -37,14 +37,15 @@ const (
 	fanErrorKey  = "error"
 )
 
-// The three reads that take `server: "all"`.
+// The reads that take `server: "all"`: the three of the fan-out and — each answered by one page and
+// one cursor (hub_page.go) — memory_changes, memory_list and events/poll.
 const (
 	fanSearchTool = "memory_search"
 	fanWhoamiTool = "memory_whoami"
 	fanHealthTool = "memory_health"
 )
 
-var federatedTools = []string{fanSearchTool, fanWhoamiTool, fanHealthTool}
+var federatedTools = []string{fanSearchTool, fanWhoamiTool, fanHealthTool, fanChangesTool, fanListTool, fanPollMethod}
 
 // callOf is a tools/call's tool name and its arguments as they came.
 func callOf(req *jsonrpc.Request) (name string, arguments map[string]json.RawMessage) {
@@ -79,29 +80,45 @@ func withoutServer(req *jsonrpc.Request) *jsonrpc.Request {
 	return req
 }
 
-// fanPlan is a call asked of several servers at once: the servers in the file's order and the
-// request as each is posted — the arguments as they came, `server` taken out.
+// fanPlan is a call asked of several servers at once: the servers in the file's order and the request
+// as each is posted — the arguments as they came, `server` taken out. A page (hub_page.go) posts
+// every peer its own request: a share of the page size, and on a continuation its own place.
 type fanPlan struct {
 	peers  []*peer
 	posted *jsonrpc.Request
+	// tool and arguments name a call that is no tool's — a method of the protocol — to the composer;
+	// empty for a tool's.
+	tool      string
+	arguments map[string]json.RawMessage
+	// page is set for a call that answers a page; each, aligned with peers, is what a peer is posted.
+	page *pageWalk
+	each []*jsonrpc.Request
 }
 
-// fanOf is a call's plan when it is asked of several servers: `server: "all"` on one of the three
-// reads that take it, or a search that names no server while the file names several. Anything else
-// is one server's call — nil — or the hub's refusal, as route's. With one server `all` is that one,
-// and the call is carried as every call is.
-func (h *hub) fanOf(req *jsonrpc.Request) (plan *fanPlan, refusal json.RawMessage) {
+// fanOf is a call's plan when it is asked of several servers: `server: "all"` on a read that takes
+// it, or a search that names no server while the file names several. Anything else is one server's
+// call — nil — or the hub's refusal, as route's. With one server `all` is that one, and the call is
+// carried as every call is. fanOfIn is the same over a call's name and arguments given: events/poll
+// takes them at the top of its params.
+func (h *hub) fanOf(req *jsonrpc.Request) (*fanPlan, *hubSaid) {
 	name, arguments := callOf(req)
+	return h.fanOfIn(req, name, arguments)
+}
+
+func (h *hub) fanOfIn(req *jsonrpc.Request, name string, arguments map[string]json.RawMessage) (*fanPlan, *hubSaid) {
 	raw, named := arguments[serverArg]
 	var server string
 	if named && json.Unmarshal(raw, &server) != nil {
-		return nil, toolError("the call's `server` must be a string: the name of a server")
+		return nil, saidOf(name, "the call's `server` must be a string: the name of a server")
 	}
 	if len(h.peers) < 2 || !slices.Contains(federatedTools, name) {
 		return nil, nil
 	}
 	if named && server != allServers || !named && name != fanSearchTool {
 		return nil, nil
+	}
+	if pt := pageToolOf(name); pt != nil {
+		return h.pagePlan(req, pt)
 	}
 	return &fanPlan{peers: slices.Clone(h.peers), posted: withoutServer(req)}, nil
 }
@@ -113,12 +130,14 @@ type fanCall struct {
 	tool     string
 	names    []string
 	outbound chan<- []byte
-	// limit is the call's, when it named one: the one list is cut to it. callDone closes when the
-	// client's call ends: the client's cancellation.
+	// limit is the call's, when it named one: the one list — the one page — is cut to it. callDone
+	// closes when the client's call ends: the client's cancellation.
 	limit    int
 	callDone <-chan struct{}
-	mu       sync.Mutex
-	rows     []fanAnswer
+	// page is the call's walk, for a call that answers a page (hub_page.go).
+	page *pageWalk
+	mu   sync.Mutex
+	rows []fanAnswer
 	// waits hands a server's answer to the goroutine that posted it; left counts the servers
 	// still to answer.
 	waits []chan fanAnswer
@@ -200,10 +219,13 @@ func (h *hub) maxBytes() int {
 // the client once every server answered or failed. The call is posted again never.
 func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanPlan, outbound chan<- []byte) {
 	tool, arguments := callOf(req)
+	if plan.tool != "" {
+		tool, arguments = plan.tool, plan.arguments // a method: no tool's name, its params its arguments
+	}
 	fc := &fanCall{
 		h: h, id: req.ID, tool: tool, outbound: outbound, left: len(plan.peers), callDone: callCtx.Done(),
 		rows: make([]fanAnswer, len(plan.peers)), waits: make([]chan fanAnswer, len(plan.peers)),
-		names: make([]string, len(plan.peers)),
+		names: make([]string, len(plan.peers)), page: plan.page,
 	}
 	if raw, ok := arguments["limit"]; ok {
 		var n int
@@ -211,14 +233,21 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 			fc.limit = n
 		}
 	}
+	if plan.page != nil {
+		fc.limit = plan.page.size // the one page is cut to the walk's page size
+	}
 	for i, p := range plan.peers {
 		fc.names[i] = p.server.Name
+	}
+	// A continuation with nothing left to ask is the page's end, answered without a server.
+	if len(plan.peers) == 0 {
+		fc.finish(fc.emptyPage(), "", false)
+		return
 	}
 	// The least the hub answers is the entry of every server with nothing in it: a budget that
 	// cannot hold them refuses the call before any server is asked.
 	if jsonBytes(fc.empty()) > h.maxBytes() {
-		h.answer(req.ID, toolError(fmt.Sprintf("the byte budget (%d bytes) cannot hold the entries of %d servers empty; raise %s",
-			h.maxBytes(), len(plan.peers), maxResultBytesEnv)), outbound)
+		fc.refuseNarrow()
 		return
 	}
 	for i, p := range plan.peers {
@@ -227,14 +256,31 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 	}
 	h.fanWorkers.Add(len(plan.peers))
 	for i, p := range plan.peers {
-		go fc.ask(ctx, callCtx, i, p, plan.posted)
+		posted := plan.posted
+		if plan.each != nil {
+			posted = plan.each[i] // a page: every server its own request
+		}
+		go fc.ask(ctx, callCtx, i, p, posted)
 	}
 }
 
+// finish writes a composed answer: a tool's in the envelope of a tool's answer, events/poll's as the
+// answer's result.
+func (fc *fanCall) finish(v any, text string, isError bool) {
+	if fc.tool == fanPollMethod {
+		fc.h.answerPoll(fc.id, v, text, isError, fc.outbound)
+		return
+	}
+	fc.h.answer(fc.id, fanResult(v, text, isError), fc.outbound)
+}
+
 // empty is the call's answer with nothing of a server in it: a search's one list with an entry a
-// server and no hit, the other two's entries with a server's name alone. It is the least the hub
-// can answer.
+// server and no hit, the other two's entries with a server's name alone, a page with no row. It is
+// the least the hub can answer.
 func (fc *fanCall) empty() any {
+	if fc.page != nil {
+		return fc.emptyPage()
+	}
 	if fc.tool == fanSearchTool {
 		servers := make([]fanServer, len(fc.names))
 		for i, name := range fc.names {
@@ -354,24 +400,40 @@ func (fc *fanCall) done(i int, a fanAnswer) {
 		return
 	}
 	result, text, failed := fc.compose()
-	fc.h.answer(fc.id, fanResult(result, text, failed), fc.outbound)
+	fc.finish(result, text, failed)
 }
 
-// compose is the client's answer: the one list of a search, the entries of the other two; and
-// whether every server failed — an isError then, its text naming each.
+// compose is the client's answer: the one list of a search, the one page of the three that answer
+// one, the entries of the other two; and whether every server failed — an isError then, its text
+// naming each.
 func (fc *fanCall) compose() (v any, text string, everyFailed bool) {
-	if fc.tool == fanSearchTool {
+	switch fc.tool {
+	case fanSearchTool:
 		out, failed := fc.search()
 		if failed {
 			return out, fc.named(), true
 		}
 		return out, "", false
+	case fanChangesTool, fanListTool, fanPollMethod:
+		return fc.composePage()
 	}
 	out, failed := fc.entries()
 	if failed {
 		return out, fc.named(), true
 	}
 	return out, "", false
+}
+
+// refuseNarrow refuses the call before any server is asked: the hub's byte budget cannot hold the
+// entry of every server with nothing in it. The way out is named.
+func (fc *fanCall) refuseNarrow() {
+	text := fmt.Sprintf("the byte budget (%d bytes) cannot hold the entries of %d servers empty; raise %s",
+		fc.h.maxBytes(), len(fc.names), maxResultBytesEnv)
+	if fc.tool == fanPollMethod {
+		fc.h.answerPoll(fc.id, nil, text, true, fc.outbound)
+		return
+	}
+	fc.h.answer(fc.id, toolError(text), fc.outbound)
 }
 
 // named words a call every server of which failed.

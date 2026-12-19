@@ -345,6 +345,8 @@ func (h *hub) deliver(ctx, callCtx context.Context, f *flight, msg jsonrpc.Messa
 		h.answer(req.ID, h.catalog(callCtx), outbound)
 	case "tools/call":
 		return h.call(ctx, callCtx, f, req, outbound)
+	case fanPollMethod:
+		return h.poll(ctx, callCtx, f, req, outbound) // carried to its server, or one page of every server's
 	default:
 		h.write(&jsonrpc.Response{ID: req.ID, Error: &jsonrpc.Error{
 			Code: jsonrpc.CodeMethodNotFound, Message: "the method is not built in the hub: a server is reached by tools/call, and tools/list is the union of their catalogs",
@@ -368,12 +370,12 @@ func (h *hub) close() {
 // call carries a call to the server it names. With several servers a call that names none — or a
 // name the file does not have — is refused before anything is sent: an isError answer naming what
 // was asked and the file's names. `server` is taken out of the arguments before the call is posted.
-// A search that names no server, and `server: "all"` on the three reads that take it, is asked of
-// every server at once (hub_fan.go).
+// A search that names no server, and `server: "all"` on a read that takes it, is asked of every
+// server at once (hub_fan.go, hub_page.go).
 func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request, outbound chan<- []byte) error {
 	plan, refusal := h.fanOf(req)
 	if refusal != nil {
-		h.answer(req.ID, refusal, outbound)
+		refusal.write(h, req.ID, outbound)
 		return nil
 	}
 	if plan != nil {
@@ -382,12 +384,41 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	}
 	p, posted, refusal := h.route(req)
 	if refusal != nil {
-		h.answer(req.ID, refusal, outbound)
+		refusal.write(h, req.ID, outbound)
 		return nil
 	}
+	return h.post(ctx, callCtx, f, req, p, posted, false, outbound)
+}
+
+// poll carries events/poll to the server it names, as any call is carried, with `server` taken out
+// of its params; `server: "all"` asks every server and answers one page (hub_page.go). A stream
+// (events/stream) stays refused, as every method the hub does not carry.
+func (h *hub) poll(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request, outbound chan<- []byte) error {
+	pt := pageToolOf(fanPollMethod)
+	plan, refusal := h.fanOfIn(req, pt.name, pageArgs(req, pt))
+	if refusal != nil {
+		refusal.write(h, req.ID, outbound)
+		return nil
+	}
+	if plan != nil {
+		h.fan(ctx, callCtx, req, plan, outbound)
+		return nil
+	}
+	p, posted, refusal := h.routed(req, pageArgs(req, pt), true)
+	if refusal != nil {
+		refusal.write(h, req.ID, outbound)
+		return nil
+	}
+	return h.post(ctx, callCtx, f, req, p, posted, true, outbound)
+}
+
+// post is the tail of a carried call: the request goes to the server's connection and its answer
+// comes back as it came. A posting that failed is answered by the rule of one server's call; what the
+// hub answers for a method is an error of the protocol, never a tool's result.
+func (h *hub) post(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request, p *peer, posted *jsonrpc.Request, method bool, outbound chan<- []byte) error {
 	conn, err := p.posting(ctx, f.key, req.ID)
 	if err != nil {
-		h.answer(req.ID, unreached(p.server), outbound)
+		h.failed(req.ID, unreachedText(p.server), method, outbound)
 		return nil //nolint:nilerr // the call's answer names the server; the hub stands
 	}
 	err = conn.Write(callCtx, posted)
@@ -415,7 +446,54 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	if ctx.Err() == nil {
 		h.ended(ctx, p, cut, outbound)
 	}
-	return h.notCarried(ctx, p, req, f, err, outbound)
+	return h.notCarried(ctx, p, req, f, err, method, outbound)
+}
+
+// route says which server a call goes to and the request as it is posted; or, in its place, the
+// hub's refusal. With one server `server` is never needed, and accepted when it names it.
+func (h *hub) route(req *jsonrpc.Request) (p *peer, posted *jsonrpc.Request, refusal *hubSaid) {
+	var params struct {
+		Arguments map[string]json.RawMessage `json:"arguments"`
+	}
+	_ = json.Unmarshal(req.Params, &params)
+	return h.routed(req, params.Arguments, false)
+}
+
+// routed is route over a call's arguments given. A method takes `server` at the top of its params,
+// where a tool takes it among its arguments: there it is taken out, and the hub's refusals are the
+// method's — errors of the protocol.
+func (h *hub) routed(req *jsonrpc.Request, arguments map[string]json.RawMessage, method bool) (p *peer, posted *jsonrpc.Request, refusal *hubSaid) {
+	said := func(text string) *hubSaid { return &hubSaid{text: text, method: method} }
+	raw, named := arguments[serverArg]
+	var name string
+	if named && json.Unmarshal(raw, &name) != nil {
+		return nil, nil, said("the call's `server` must be a string: the name of a server")
+	}
+	p, found := h.byName[name]
+	if len(h.peers) == 1 && name == allServers {
+		p, found = h.peers[0], true // with one server `all` is that one
+	}
+	switch {
+	case named && !found:
+		return nil, nil, said(fmt.Sprintf("the call names the server %q, which %s does not have: %s", name, ServersFileEnv, strings.Join(h.names(), ", ")))
+	case !named && len(h.peers) > 1:
+		return nil, nil, said(fmt.Sprintf("the call names no server: name one of %s as `server`", strings.Join(h.names(), ", ")))
+	case !named:
+		p = h.peers[0]
+		return p, req, nil
+	}
+	// `server` is taken out: no server sees it. The rest of the message stands as it came.
+	if method {
+		return p, withoutServerTop(req), nil
+	}
+	return p, withoutServer(req), nil
+}
+
+// notCarried answers a call whose posting failed: by what the carrier saw (settle), with the
+// posting's failure beside it.
+func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *flight, err error, method bool, outbound chan<- []byte) error {
+	h.settleAs(ctx, p, req.ID, f.rep, err, method, outbound)
+	return nil
 }
 
 // ended answers the calls a connection took with it — by what the carrier saw of each, as the
@@ -439,43 +517,6 @@ func (h *hub) ended(ctx context.Context, p *peer, taken []jsonrpc.ID, outbound c
 	}
 }
 
-// route says which server a call goes to and the request as it is posted; or, in its place, the
-// hub's refusal. With one server `server` is never needed, and accepted when it names it.
-func (h *hub) route(req *jsonrpc.Request) (p *peer, posted *jsonrpc.Request, refusal json.RawMessage) {
-	var params struct {
-		Arguments map[string]json.RawMessage `json:"arguments"`
-	}
-	_ = json.Unmarshal(req.Params, &params)
-	raw, named := params.Arguments[serverArg]
-	var name string
-	if named && json.Unmarshal(raw, &name) != nil {
-		return nil, nil, toolError("the call's `server` must be a string: the name of a server")
-	}
-	p, found := h.byName[name]
-	if len(h.peers) == 1 && name == allServers {
-		p, found = h.peers[0], true // with one server `all` is that one
-	}
-	switch {
-	case named && !found:
-		return nil, nil, toolError(fmt.Sprintf("the call names the server %q, which %s does not have: %s", name, ServersFileEnv, strings.Join(h.names(), ", ")))
-	case !named && len(h.peers) > 1:
-		return nil, nil, toolError(fmt.Sprintf("the call names no server: name one of %s as `server`", strings.Join(h.names(), ", ")))
-	case !named:
-		p = h.peers[0]
-		return p, req, nil
-	}
-	// `server` is taken out of the arguments: no server sees it. The rest of the message stands as
-	// it came.
-	return p, withoutServer(req), nil
-}
-
-// notCarried answers a call whose posting failed: by what the carrier saw (settle), with the
-// posting's failure beside it.
-func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *flight, err error, outbound chan<- []byte) error {
-	h.settle(ctx, p, req.ID, f.rep, err, outbound)
-	return nil
-}
-
 // settle answers a call that came to no answer of its own, by what the carrier saw — the reply of
 // the call's flight — and never by who of the hub asks. Two come to a failed call: the poster, when
 // Write answers an error, and the reader of the connection, which wakes when the SDK fails the
@@ -487,8 +528,13 @@ func (h *hub) notCarried(ctx context.Context, p *peer, req *jsonrpc.Request, f *
 // err is the posting's failure, which the reader never has: a dial's means the request was never
 // sent, and answers as at the door — the reader by the carrier's mark of it on the reply. Any other
 // failure — the request left and the connection ended before the answer came, a status of the fifth
-// hundred — answers as a connection that ends: the call's outcome is unknown.
+// hundred — answers as a connection that ends: the call's outcome is unknown. A method's answers
+// are errors of the protocol (settleAs); a tool's, isError results.
 func (h *hub) settle(ctx context.Context, p *peer, id jsonrpc.ID, rep *reply, err error, outbound chan<- []byte) {
+	h.settleAs(ctx, p, id, rep, err, false, outbound)
+}
+
+func (h *hub) settleAs(ctx context.Context, p *peer, id jsonrpc.ID, rep *reply, err error, method bool, outbound chan<- []byte) {
 	if rep.body != nil && rep.body.Len() > 0 {
 		if _, derr := jsonrpc.DecodeMessage(rep.body.Bytes()); derr == nil {
 			outbound <- append(rep.body.Bytes(), '\n')
@@ -503,10 +549,20 @@ func (h *hub) settle(ctx context.Context, p *peer, id jsonrpc.ID, rep *reply, er
 			"server", p.server.Name, "token_env", p.server.TokenEnv)
 	}
 	if atTheDoor(rep.status) || neverLeft(err) || h.b.neverLeftOf(rep) {
-		h.answer(id, unreached(p.server), outbound)
+		h.failed(id, unreachedText(p.server), method, outbound)
 		return
 	}
-	h.answer(id, endedCall(p.server), outbound)
+	h.failed(id, endedCallText(p.server), method, outbound)
+}
+
+// failed answers a call the hub knows was not carried, or whose outcome it does not know: a tool's
+// isError result, a method's an error of the protocol — the same words.
+func (h *hub) failed(id jsonrpc.ID, text string, method bool, outbound chan<- []byte) {
+	if method {
+		h.write(&jsonrpc.Response{ID: id, Error: &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}}, outbound)
+		return
+	}
+	h.answer(id, toolError(text), outbound)
 }
 
 // neverLeftOf: the reply's mark that its request made no connection. The carrier sets it under the
@@ -726,8 +782,8 @@ func ask(ctx context.Context, conn sdkConn, req *jsonrpc.Request) (json.RawMessa
 }
 
 // withServer is a tool of the union with `server` in its inputSchema: the server of a call, by its
-// name — or `all` on the three reads that ask every server at once. The search alone leaves it out
-// of `required`: unnamed, it asks every server. The rest of the tool is as its server listed it.
+// name — or `all` on the reads that ask every server at once. The search alone leaves it out of
+// `required`: unnamed, it asks every server. The rest of the tool is as its server listed it.
 func (h *hub) withServer(tool json.RawMessage) json.RawMessage {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(tool, &fields) != nil {
@@ -756,6 +812,8 @@ func (h *hub) withServer(tool json.RawMessage) json.RawMessage {
 		needed = false
 	case fanWhoamiTool, fanHealthTool:
 		description += ` — or "all", which asks every server at once`
+	case fanChangesTool, fanListTool:
+		description += ` — or "all", which asks every server at once and answers one page`
 	}
 	properties[serverArg], _ = json.Marshal(map[string]string{"type": "string", "description": description})
 	schema["properties"], _ = json.Marshal(properties)
