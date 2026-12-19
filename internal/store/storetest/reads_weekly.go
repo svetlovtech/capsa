@@ -55,6 +55,11 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		return readPathsOfWeekly(rows)
 	}
+	// growIn writes one delta of a week to a store of a subtest's own, as grow does to the record's.
+	growIn := func(repo store.Store, w time.Time, d store.ReadDelta) {
+		t.Helper()
+		require.NoError(t, repo.GrowReads(ctx, []store.ReadDelta{d}, w))
+	}
 	// keysOf asks the growth over every bundle and names each row by the slug of its bundle — of its id, in names —
 	// and its path.
 	keysOf := func(last, before time.Time, minReads, limit int, names map[string]string) []string {
@@ -200,6 +205,20 @@ func ReadsWeekly(t *testing.T, newStore Factory) {
 		assert.NotContains(t, by, "g", "in the trash through that week: in no row of it")
 		by, _ = growth(r, week(-1), week(-2), 0, 100, nil)
 		assert.Equal(t, int64(100000), by["g"].Last, "the hundred stand in their own week")
+	})
+	t.Run("a row of the week before that stands at nothing: the document is new, and the order divides by none", func(t *testing.T) {
+		// A show with no weight writes a row whose use is zero. The statement classes such a document as new and
+		// orders every row by a ratio against the week before: taken by its own, that key divided by the zero and
+		// the whole answer failed.
+		s := newStore(t)
+		own := seedBundle(t, s, "own")
+		h := seedFull(t, s, own, &conceptSpec{path: "h", typ: typeNote, content: "the body of h"})
+		growIn(s, week(0), store.ReadDelta{ConceptID: h, ShownWord: 1})
+		growIn(s, week(1), store.ReadDelta{ConceptID: h, Opened: 5})
+		by, stood := growth(s, week(1), week(0), 5000, 10, nil)
+		assert.Equal(t, store.WeeksStanding{Last: true, Before: true, First: week(0)}, stood)
+		assert.Equal(t, store.WeekReads{BundleID: own.ID, Path: "h", Last: 5000, Before: store.WeekBefore{Stands: true}}, by["h"],
+			"the row of the week before stands at nothing: new")
 	})
 }
 

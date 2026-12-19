@@ -74,14 +74,17 @@ const readsGrowthOfBundles = ` AND c.bundle_id = ANY($5)`
 // is never removed by the bound: the new first, by their reads; then those with a ratio, the greatest first and by
 // their reads among equals; then those whose week before is not measured, by their reads; among equals the
 // bundle's slug, then the path, in bytes — the id orders nothing, being the store's own and no list's. The
-// service writes the same rule in Go over the pages of several databases: a page cut here is cut there.
+// service writes the same rule in Go over the pages of several databases: a page cut here is cut there. A
+// ratio is taken against a week before that stands at more than nothing: one at nothing is NULL, as
+// one that does not stand. Each sort key is read by itself, apart from the CASE: a division by
+// zero fails the whole answer.
 const readsGrowthTail = ` ORDER BY
 	CASE
 		WHEN $2 < record.first THEN 2
 		WHEN COALESCE(b.use, 0) = 0 THEN 0
 		ELSE 1
 	END,
-	round(l.use::numeric / b.use, 1) DESC NULLS LAST,
+	round(l.use::numeric / NULLIF(b.use, 0), 1) DESC NULLS LAST,
 	l.use DESC,
 	bu.slug COLLATE "C", c.path COLLATE "C"
 LIMIT $4`

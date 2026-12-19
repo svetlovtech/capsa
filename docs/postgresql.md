@@ -1585,7 +1585,8 @@ one. The table is a base's: a move copies its rows with the base's.
   before it. A document's reads in the last closed week are its own row of
   that week, as the service's `use` weighs them — `opened * 1000 + shown_w`, in
   thousandths —; the week before's reads are its own row of that week where one
-  stands, and none where it does not: the document is new. The record's first
+  stands, and none where it does not or it stands at nothing: the document is
+   new, and no ratio is taken against nothing. The record's first
   week in a database — `min(week)` — is answered beside the rows, and a week
   before it is not measured. The order — the new by their reads, then the
   ratios, the greatest first, then the not measured by their reads, by the
