@@ -78,6 +78,8 @@ func TestHubFileRefused(t *testing.T) {
 		{name: "a bad name", body: `{"servers":[{"name":"Work","url":"https://capsa.example.com","token_env":"CAPSA_TOKEN_WORK"}]}`,
 			wants: []string{"server 1: name must match"}, never: []string{"Work"}},
 		{name: "a name twice", body: `{"servers":[` + work + `,` + work + `]}`, wants: []string{`server "work" stands twice`}},
+		{name: "the hub's own word as a name", body: `{"servers":[{"name":"all","url":"https://capsa.example.com","token_env":"CAPSA_TOKEN_WORK"}]}`,
+			wants: []string{`server "all": name is not the hub's own word "all"`}},
 		{name: "a name twice, the second one named", body: `{"servers":[` + work + `,{"name":"work","url":"https://other.example.com","token_env":"CAPSA_TOKEN_WORK"}]}`,
 			wants: []string{`server "work" stands twice`}, never: []string{"other.example.com"}},
 		{name: "a bad url", body: `{"servers":[{"name":"work","url":"capsa.example.com/mcp","token_env":"CAPSA_TOKEN_WORK"}]}`,
