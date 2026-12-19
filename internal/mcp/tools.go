@@ -366,7 +366,20 @@ type getInput struct {
 	// Outline asks for the headings in the place of the content — the file's, or of the section
 	// named. It takes neither offset nor limit.
 	Outline bool `json:"outline"`
+	// Paths is several documents of the one bundle in one call, standing for Path: the answer is a
+	// list, one entry per path, each what one call with Path answers. It takes neither offset nor
+	// limit, and is not asked with Sections.
+	Paths []string `json:"paths"`
+	// Sections is several headings of the one Path in one call, standing for Section: the same list,
+	// one entry per heading, each what one call with Path and Section answers.
+	Sections []string `json:"sections"`
 }
+
+// maxGetPaths and maxGetSections bound the lists memory_get takes in one call: a longer one is refused.
+const (
+	maxGetPaths    = 20
+	maxGetSections = 20
+)
 
 // conceptOutput is a concept as the service returns it, with the content window of the byte budget.
 // The fields are declared here and not embedded from the service's view: the neighbours are a
@@ -423,6 +436,42 @@ type conceptOutput struct {
 	// by the byte budget.
 	OutlineTotal int `json:"outline_total,omitempty"`
 }
+
+// getOutput is memory_get's answer, in its two shapes: one document — the keys of conceptOutput, each as
+// one call with path answers it — or, when paths or sections are asked, a list under documents. The one
+// type serves both, so the output schema is one and every key is optional in it: a list leaves the
+// single-document keys empty but bundle, the one asked, and truncated, which says entries were dropped.
+type getOutput struct {
+	conceptOutput
+	// Documents is the list paths or sections answers: one entry per path or heading, in the order
+	// asked — the first that the byte budget cut last among those that stand, the rest absent.
+	Documents []documentOutput `json:"documents,omitzero"`
+	// Dropped is how many entries the byte budget left out — a cut one that fits nowhere among them —
+	// and DroppedPaths names them in order: a path, or path#heading when sections were asked. Absent
+	// when every entry stands.
+	Dropped      int      `json:"dropped,omitzero"`
+	DroppedPaths []string `json:"dropped_paths,omitzero"`
+}
+
+// documentOutput is one entry of the list. A document stands as one call with path answers it — every
+// key of conceptOutput, bundle and path first. One that could not be read stands with its bundle, its
+// path, its section when one was asked and error, the refusal's text, and no document under it: the
+// keys of a document are the embedded concept's, absent when there is none.
+type documentOutput struct {
+	*conceptOutput
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Section string `json:"section,omitzero"`
+	Error   string `json:"error,omitzero"`
+}
+
+// newDocument is a document's answer as an entry of the list.
+func newDocument(c conceptOutput) documentOutput {
+	return documentOutput{conceptOutput: &c, Bundle: c.Bundle, Path: c.Path, Section: c.Section}
+}
+
+// isError says the entry is one that could not be read.
+func (d documentOutput) isError() bool { return d.conceptOutput == nil }
 
 // nearEdgeView is one of a concept's nearest concepts, by their vectors: its
 // path, title and the cosine of the two.
@@ -934,8 +983,10 @@ func titleOf(title, path string) string {
 // cutMarker ends a shortened text, saying how many bytes were left out.
 func cutMarker(left int) string { return fmt.Sprintf(" …(+%d bytes)", left) }
 
-func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput) (*gomcp.CallToolResult, conceptOutput, error) {
-	var out conceptOutput
+// get reads one document, or several when paths or sections are asked: each through the one reader of a
+// document, each entry what one call answers, the list held by the byte budget in the order asked.
+func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput) (*gomcp.CallToolResult, getOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out getOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
@@ -943,22 +994,125 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Inspect {
 		markUnjournaled(ctx) // after the scope's gate: its refusal is a row, an inspected call leaves none
 	}
+	if res := in.listRefused(); res != nil {
+		return res, out, nil
+	}
 	if in.Section != "" && !notBlank(in.Section) {
 		return invalid("memory_get", "section is a heading of the file, as it is written"), out, nil
 	}
 	if in.Outline && (in.Offset > 0 || in.Limit > 0) {
 		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section"), out, nil
 	}
-	v, sec, outline, res := s.readFile(ctx, tok, &in)
+	if len(in.Paths) > 0 || len(in.Sections) > 0 {
+		list, res := s.getMany(ctx, tok, &in)
+		return res, list, nil
+	}
+	d, res, _ := s.readDocument(ctx, tok, &in)
 	if res != nil {
 		return res, out, nil
+	}
+	// Every check is made and the call is answered: its opening is counted here and nowhere earlier,
+	// so an offset past the end and a failed near pass count nothing. An inspected call counts none:
+	// its reads are answered as they stand.
+	s.countRead(ctx, &in, d)
+	out.conceptOutput = answer(s, s.opts.MaxResultBytes, d)
+	return nil, out, nil
+}
+
+// listRefused is the answer to the arguments of a list the schema could not refuse: paths with path,
+// sections with section, the two lists together, offset or limit with either, sections without a path,
+// a list over its bound, an empty list and an empty or blank name in one. Nil when the arguments stand.
+func (in *getInput) listRefused() *gomcp.CallToolResult {
+	switch {
+	case len(in.Paths) > 0 && in.Path != "":
+		return invalid("memory_get", "paths stands for path: ask the one or the other")
+	case len(in.Sections) > 0 && in.Section != "":
+		return invalid("memory_get", "sections stands for section: ask the one or the other")
+	case len(in.Paths) > 0 && len(in.Sections) > 0:
+		return invalid("memory_get", "paths and sections are asked one at a time")
+	case len(in.Paths) > maxGetPaths:
+		return invalid("memory_get", "at most %d paths in one call; ask the rest in another", maxGetPaths)
+	case len(in.Sections) > maxGetSections:
+		return invalid("memory_get", "at most %d sections in one call; ask the rest in another", maxGetSections)
+	case (in.Offset > 0 || in.Limit > 0) && (len(in.Paths) > 0 || len(in.Sections) > 0):
+		return invalid("memory_get", "offset and limit are the window of one document: ask it with path alone")
+	case len(in.Sections) > 0 && in.Path == "":
+		return invalid("memory_get", "sections are headings of one document: name it in path")
+	}
+	for _, list := range []struct {
+		names []string
+		word  string
+	}{{in.Paths, "path"}, {in.Sections, "section"}} {
+		if list.names != nil && len(list.names) == 0 {
+			return invalid("memory_get", "an empty %ss names nothing", list.word)
+		}
+		for _, name := range list.names {
+			if !notBlank(name) {
+				return invalid("memory_get", "a %s in %ss is not empty", list.word, list.word)
+			}
+		}
+	}
+	return nil
+}
+
+// getAsk is one entry a list asks for: a path, and a heading of the one path when sections are asked.
+type getAsk struct{ path, section string }
+
+// name is the entry's name in dropped_paths: its path, or path#heading for a section.
+func (a getAsk) name() string {
+	if a.section == "" {
+		return service.NormalizePath(a.path)
+	}
+	return service.NormalizePath(a.path) + "#" + a.section
+}
+
+// listAsks is the entries a call asks for, in the order asked, each once at its first place: a path named
+// twice is read once, and a heading twice.
+func (in *getInput) listAsks() []getAsk {
+	seen := make(map[getAsk]bool, len(in.Paths)+len(in.Sections))
+	asks := make([]getAsk, 0, len(in.Paths)+len(in.Sections))
+	add := func(a getAsk) {
+		if a.path != "" && !seen[a] {
+			seen[a] = true
+			asks = append(asks, a)
+		}
+	}
+	for _, p := range in.Paths {
+		add(getAsk{path: p})
+	}
+	for _, h := range in.Sections {
+		add(getAsk{path: in.Path, section: h})
+	}
+	return asks
+}
+
+// readDoc is one document as a call read it: the answer's every field but the content window and the
+// outline, the text they are made of, and the concept for the count of its opening.
+type readDoc struct {
+	base     conceptOutput
+	text     string
+	headings []service.OutlineEntry
+	offset   int
+	limit    int
+	outline  bool
+	view     *service.ConceptView
+}
+
+// readDocument is the one reader of a document: the checks of to-day's call, the read, the version's
+// fields and the near edges — everything of an entry but its window, its outline and its count. res is
+// the answer when the read gives no document; err is the read's error, for a list to tell a document's
+// refusal (an entry) from the bundle's and the server's (the call's).
+func (s *Server) readDocument(ctx context.Context, tok *store.Token, in *getInput) (*readDoc, *gomcp.CallToolResult, error) {
+	v, sec, outline, res, err := s.readFile(ctx, tok, in)
+	if res != nil {
+		return nil, res, err
 	}
 	text, part := v.Content, "file"
 	if sec != nil {
 		text, part = sec.Content, "section"
 	}
 	if in.Offset > len(text) {
-		return invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), out, nil
+		return nil, invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), nil
 	}
 	base := newView(v)
 	base.Content = text
@@ -972,25 +1126,148 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Near {
 		edges, pending, err := s.svc.NearEdges(ctx, v)
 		if err != nil {
-			return fail("memory_get", err), out, nil
+			return nil, fail("memory_get", err), err
 		}
 		base.Near, base.NearPending = nearViews(edges), pending
 	}
-	// Every check is made and the call is answered: its opening is counted here and nowhere earlier,
-	// so an offset past the end and a failed near pass count nothing. An inspected call counts none:
-	// its reads are answered as they stand.
+	return &readDoc{base: *base, text: text, headings: outline, offset: in.Offset, limit: in.Limit, outline: in.Outline, view: v}, nil, nil
+}
+
+// countRead counts the document's opening — the call is one it answers. An inspected call counts none:
+// its reads are answered as they stand.
+func (s *Server) countRead(ctx context.Context, in *getInput, d *readDoc) {
 	if in.Inspect {
-		s.svc.Inspected(ctx, v)
+		s.svc.Inspected(ctx, d.view)
 	} else {
-		s.svc.Opened(ctx, v)
+		s.svc.Opened(ctx, d.view)
 	}
-	base.Reads = v.Reads
-	if in.Outline {
-		out = s.outlineAnswer(base, text, outline)
-		return nil, out, nil
+	d.base.Reads = d.view.Reads
+}
+
+// answer is the document's answer under a byte budget: the outline when one is asked, the content window
+// otherwise — the server's own budget, or what it leaves to a list's entry. The budget is the readers'
+// whole state, so the server is made anew with it: a copy of the server would carry its lock.
+func answer(s *Server, max int, d *readDoc) conceptOutput {
+	if max != s.opts.MaxResultBytes {
+		small := &Server{opts: s.opts}
+		small.opts.MaxResultBytes = max
+		s = small
 	}
-	out = s.concept(base, text, in.Offset, in.Limit)
-	return nil, out, nil
+	if d.outline {
+		return s.outlineAnswer(&d.base, d.text, d.headings)
+	}
+	return s.concept(&d.base, d.text, d.offset, d.limit)
+}
+
+// refusedRead says whether a read's error is the document's — not there for this token, a version it
+// never had, a name that addresses several sections — and so an entry's; the bundle's and the server's
+// are the call's, as on one read.
+func refusedRead(err error) bool {
+	return errors.Is(err, store.ErrNotFound) || errors.Is(err, service.ErrInvalidSection)
+}
+
+// getMany is the answer to paths or sections: one entry per path or heading, in the order asked, each
+// what one call answers. The byte budget holds the list in that order: an entry that fits whole stands
+// whole, the first that does not is cut as a single call cuts it — under the budget less what the rest
+// of the answer takes — and cut to nowhere it is dropped with every entry after it, counted under
+// dropped and named under dropped_paths. Each entry is measured with the names of the entries after it
+// reserved, as the answer names them when they are dropped: the answer that stands is never larger than
+// the one measured. An entry that cannot be read stands in its place with error, and counts no opening.
+func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (getOutput, *gomcp.CallToolResult) {
+	out := getOutput{conceptOutput: conceptOutput{Bundle: in.Bundle}}
+	asks := in.listAsks()
+	kept := make([]documentOutput, 0, len(asks))
+	for i, ask := range asks {
+		rest, dropped := asks[i+1:], namesOf(asks[i+1:])
+		one := *in
+		one.Path, one.Section, one.Paths, one.Sections = ask.path, ask.section, nil, nil
+		d, res, err := s.readDocument(ctx, tok, &one)
+		if err != nil && !refusedRead(err) {
+			return out, fail("memory_get", err)
+		}
+		if res != nil {
+			entry := documentOutput{Bundle: in.Bundle, Path: service.NormalizePath(ask.path), Section: ask.section, Error: resText(res)}
+			if s.fits(s.listAnswer(in, kept, entry, dropped)) {
+				kept = append(kept, entry)
+				continue
+			}
+			out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
+			break
+		}
+		s.countRead(ctx, in, d)
+		if entry := newDocument(answer(s, s.opts.MaxResultBytes, d)); s.fits(s.listAnswer(in, kept, entry, dropped)) {
+			kept = append(kept, entry)
+			continue
+		}
+		// Nothing whole fits: what is left of the budget, once the entries kept and the dropped keys are
+		// counted, is this entry's own budget — the same cut a single call makes under a smaller one.
+		if room := s.opts.MaxResultBytes - s.listRest(in, kept, rest); room > 0 {
+			entry := newDocument(answer(s, room, d))
+			if !emptied(*entry.conceptOutput) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
+				kept = append(kept, entry)
+				out.Truncated = true
+				out.Dropped, out.DroppedPaths = len(rest), dropped
+				break
+			}
+		}
+		out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
+		break
+	}
+	// A name longer than the room left is left out of dropped_paths: dropped keeps the count.
+	if len(out.DroppedPaths) > 0 && !s.fits(out) {
+		out.DroppedPaths = fitRows(s, out.DroppedPaths, func(rows []string) any {
+			c := out
+			c.DroppedPaths = rows
+			return &c
+		})
+	}
+	out.Documents = kept
+	return out, nil
+}
+
+// listAnswer is the list as it would stand: the entries kept, entry at their end, and the dropped keys.
+func (s *Server) listAnswer(in *getInput, kept []documentOutput, entry documentOutput, dropped []string) getOutput {
+	out := getOutput{conceptOutput: conceptOutput{Bundle: in.Bundle, Truncated: len(dropped) > 0}, Documents: make([]documentOutput, 0, len(kept)+1)}
+	out.Documents = append(out.Documents, kept...)
+	out.Documents = append(out.Documents, entry)
+	out.Dropped, out.DroppedPaths = len(dropped), dropped
+	return out
+}
+
+// listRest is what the answer takes without the entry being measured: its keys, the entries kept and
+// the dropped keys naming the entries after it — and the byte of the comma the entry will need.
+func (s *Server) listRest(in *getInput, kept []documentOutput, rest []getAsk) int {
+	out := getOutput{conceptOutput: conceptOutput{Bundle: in.Bundle, Truncated: true}, Documents: kept, Dropped: len(rest), DroppedPaths: namesOf(rest)}
+	return jsonBytes(out) + min(1, len(kept))
+}
+
+// namesOf is the entries' names, in their order.
+func namesOf(asks []getAsk) []string {
+	if len(asks) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(asks))
+	for _, a := range asks {
+		names = append(names, a.name())
+	}
+	return names
+}
+
+// emptied says a cut entry holds nothing of what was asked: no byte of its content, no heading of its
+// outline — it is dropped, as the entries after it.
+func emptied(c conceptOutput) bool {
+	if c.Outline != nil {
+		return len(c.Outline) == 0 && c.Truncated
+	}
+	return c.Content == "" && c.Truncated
+}
+
+// resText is the text a refusal carries, as the client reads it.
+func resText(res *gomcp.CallToolResult) string {
+	if text, ok := res.Content[0].(*gomcp.TextContent); ok {
+		return text.Text
+	}
+	return ""
 }
 
 // maxOutlineHeadings is how many headings an outline answers at most; a body with more answers this
@@ -1051,27 +1328,28 @@ func (s *Server) outlineAnswer(base *conceptOutput, text string, headings []serv
 // A call that names a section is read whole first, at the version it names, and the section is taken
 // from that file. Without a section the file is read once: at a version through ConceptAtVersion, as
 // it stands through GetConcept. The outline is nil when the call asked for none. The read counts
-// nothing: get counts the opening once the call is one it answers. The concept
-// a read found is the journal's key, whatever the call goes on to answer.
-func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, []service.OutlineEntry, *gomcp.CallToolResult) {
+// nothing: readDocument counts the opening once the call is one it answers. The concept
+// a read found is the journal's key, whatever the call goes on to answer — the last one of a list.
+// The error is answered beside the answer: a list tells a document's refusal from the call's by it.
+func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, []service.OutlineEntry, *gomcp.CallToolResult, error) {
 	if in.Outline {
 		v, sec, outline, err := s.svc.ConceptOutline(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
 		readFound(ctx, v)
-		return v, sec, outline, s.readFailure(ctx, in, sec, err)
+		return v, sec, outline, s.readFailure(ctx, in, sec, err), err
 	}
 	if notBlank(in.Section) {
 		v, sec, err := s.svc.ConceptSection(ctx, tok, in.Bundle, in.Path, in.Section, in.Version)
 		readFound(ctx, v)
-		return v, sec, nil, s.readFailure(ctx, in, sec, err)
+		return v, sec, nil, s.readFailure(ctx, in, sec, err), err
 	}
 	if in.Version > 0 {
 		v, err := s.svc.ConceptAtVersion(ctx, tok, in.Bundle, in.Path, in.Version)
 		readFound(ctx, v)
-		return v, nil, nil, s.readFailure(ctx, in, nil, err)
+		return v, nil, nil, s.readFailure(ctx, in, nil, err), err
 	}
 	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
 	readFound(ctx, v)
-	return v, nil, nil, s.readFailure(ctx, in, nil, err)
+	return v, nil, nil, s.readFailure(ctx, in, nil, err), err
 }
 
 // readFailure is the answer to a read that gives no file: a concept not there for this token, a

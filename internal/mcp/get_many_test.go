@@ -1,0 +1,355 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// listed is the documents of a list's answer, each as a map.
+func listed(t *testing.T, answer map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := answer["documents"].([]any)
+	require.True(t, ok, "memory_get with paths or sections answers documents: %v", answer["documents"])
+	out := make([]map[string]any, 0, len(raw))
+	for _, row := range raw {
+		m, ok := row.(map[string]any)
+		require.True(t, ok, "an entry is an object: %v", row)
+		out = append(out, m)
+	}
+	return out
+}
+
+// quoted is a list of names as JSON writes them, comma-separated.
+func quoted(paths ...string) string {
+	quoted := make([]string, 0, len(paths))
+	for _, p := range paths {
+		quoted = append(quoted, fmt.Sprintf("%q", p))
+	}
+	return strings.Join(quoted, ",")
+}
+
+// threeNotes stores three documents of a bundle — a, b and c, each under its own heading — and gives the
+// reader's endpoint over them.
+func threeNotes(t *testing.T) (*fixture, *endpoint) {
+	t.Helper()
+	f := newFixture(t)
+	for _, c := range []struct{ path, text string }{
+		{"notes/a", "Alpha one. "}, {"notes/b", "Beta two. "}, {"notes/c", "Gamma three. "},
+	} {
+		f.put(t, opsBundle, c.path, "---\ntype: Note\ntitle: "+strings.ToUpper(c.path[len(c.path)-1:])+"\n---\n# "+strings.ToUpper(c.path[len(c.path)-1:])+"\n\n"+strings.Repeat(c.text, 200))
+	}
+	return f, f.endpoint(t, f.plain[tokenReader])
+}
+
+// memory_get with paths reads several documents of the one bundle in one call: one entry per path, in
+// the order asked, each equal, key for key, to what one inspected call with path answers. A path named
+// twice is read once, at its first place. The arguments that make no list are refused: paths with path,
+// sections with section, the two lists together, offset or limit with either, a list over its bound, an
+// empty list, an empty name.
+func TestMemoryGetReadsSeveralPaths(t *testing.T) {
+	_, e := threeNotes(t)
+	paths := `{"bundle":"ops","paths":[` + quoted("notes/b", "notes/a", "notes/c") + `],"inspect":true}`
+	got := e.must(toolMemoryGet, paths)
+	rows := listed(t, got)
+	require.Len(t, rows, 3)
+	for i, p := range []string{"notes/b", "notes/a", "notes/c"} {
+		assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`), rows[i], "the entry of %s is what one call with path answers", p)
+	}
+	assert.Equal(t, false, got["truncated"], "a list under the budget is whole")
+	assert.NotContains(t, got, "dropped", "nothing was dropped")
+	assert.NotContains(t, got, "dropped_paths")
+	assert.Equal(t, "ops", got["bundle"], "the list's bundle is the one asked")
+
+	// A path named twice is one entry, at its first place; another spelling of it is the same path.
+	twice := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/c","notes/a.md","notes/c"],"inspect":true}`))
+	require.Len(t, twice, 2, "a path named twice is read once")
+	assert.Equal(t, "notes/c", twice[0]["path"])
+	assert.Equal(t, "notes/a", twice[1]["path"])
+
+	// One path is a list of one.
+	single := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a"],"inspect":true}`))
+	require.Len(t, single, 1)
+	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), single[0])
+
+	// The arguments that make no list.
+	for args, want := range map[string]string{
+		`{"bundle":"ops","path":"notes/a","paths":["notes/b"]}`:                            "paths stands for path",
+		`{"bundle":"ops","path":"notes/a","section":"A","sections":["A"]}`:                 "sections stands for section",
+		`{"bundle":"ops","paths":["notes/b"],"sections":["A"]}`:                            "one at a time",
+		`{"bundle":"ops","paths":["notes/a"],"offset":1}`:                                  "offset and limit are the window of one document",
+		`{"bundle":"ops","paths":["notes/a"],"limit":10}`:                                  "offset and limit are the window of one document",
+		`{"bundle":"ops","path":"notes/a","sections":["A"],"limit":10}`:                    "offset and limit are the window of one document",
+		`{"bundle":"ops","sections":["A"]}`:                                                "sections are headings of one document",
+		`{"bundle":"ops","paths":[]}`:                                                      "minItems",
+		`{"bundle":"ops","path":"notes/a","sections":[]}`:                                  "minItems",
+		`{"bundle":"ops","paths":["notes/a",""]}`:                                          "minLength",
+		`{"bundle":"ops","path":"notes/a","sections":["A",""]}`:                            "minLength",
+		`{"bundle":"ops","paths":[` + quoted(many("notes/%d", 21)...) + `]}`:               "maxItems",
+		`{"bundle":"ops","path":"notes/a","sections":[` + quoted(many("%d", 21)...) + `]}`: "maxItems",
+	} {
+		assert.Contains(t, e.fails(toolMemoryGet, args), want, args)
+	}
+	// The bounds, an empty list and an empty name are the schema's refusal, as the bound itself stands.
+	assert.Len(t, listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":[`+quoted(append(many("notes/%d", 19), "notes/a")...)+`],"inspect":true}`)), 20)
+	assert.Len(t, listed(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","sections":[`+quoted(append(many("%d", 19), "A")...)+`],"inspect":true}`)), 20, "a heading named once and twenty headings absent: an entry per heading, errors named")
+}
+
+// equalJSON says two decoded answers are the same object.
+func equalJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	return compact(t, a) == compact(t, b)
+}
+
+// many is n names by a format, 0 to n-1.
+func many(format string, n int) []string {
+	out := make([]string, 0, n)
+	for i := range n {
+		out = append(out, fmt.Sprintf(format, i))
+	}
+	return out
+}
+
+// memory_get with sections reads several headings of the one path in one call: one entry per heading, in
+// the order asked, each equal, key for key, to what one inspected call with path and section answers.
+func TestMemoryGetReadsSeveralSections(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Check the row counts. ", 4)))
+	ask := `{"bundle":"ops","path":"notes/runbook","sections":["Start","Deep","Stop"],"inspect":true}`
+	rows := listed(t, e.must(toolMemoryGet, ask))
+	require.Len(t, rows, 3)
+	for i, h := range []string{"Start", "Deep", "Stop"} {
+		assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","section":"`+h+`","inspect":true}`), rows[i], "the entry of %s is what one call with section answers", h)
+		assert.Equal(t, h, rows[i]["section"])
+	}
+	// A heading named twice is one entry, at its first place; a name as a section edit writes it —
+	// Parent > Child — is the same heading.
+	twice := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","sections":["Deep","Start > Check","Deep"],"inspect":true}`))
+	require.Len(t, twice, 2)
+	assert.Equal(t, "Deep", twice[0]["section"])
+	assert.Equal(t, "Check", twice[1]["section"])
+}
+
+// An entry that cannot be read does not fail the call: it stands in its place with its bundle, its path,
+// its section when one was asked and error — the text one call's refusal carries. A path not there
+// between two that are, a heading the body lacks, a version the concept never had, a path of another
+// bundle to a restricted token; the call's own bundle outside the token's list refuses the call.
+func TestMemoryGetListEntryThatCannotBeRead(t *testing.T) {
+	f, e := threeNotes(t)
+	rows := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/ghost","notes/c"],"inspect":true}`))
+	require.Len(t, rows, 3, "three entries, the middle one with an error")
+	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), rows[0], "the others are whole")
+	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/c","inspect":true}`), rows[2], "the others are whole")
+	assert.Equal(t, "notes/ghost", rows[1]["path"])
+	assert.Equal(t, "Error: memory_get: not found: ops/notes/ghost; memory_search or memory_list shows the paths of ops", rows[1]["error"])
+	assert.Equal(t, map[string]any{"bundle": "ops", "path": "notes/ghost", "error": rows[1]["error"]}, rows[1], "an entry with an error carries no document: the path and the error")
+
+	// A heading the body lacks: the error names the body's headings, as one call's refusal does.
+	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Row. ", 3)))
+	one := e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","section":"Ghost"}`)
+	rows = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","sections":["Ghost","Start"],"inspect":true}`))
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Ghost", rows[0]["section"])
+	assert.Equal(t, one, rows[0]["error"], "the entry's error is the text one call's refusal carries")
+	assert.Contains(t, rows[0]["error"], "its headings: Start")
+	assert.Equal(t, "Start", rows[1]["section"])
+	assert.NotContains(t, rows[1], "error")
+
+	// A version the concept never had.
+	for _, text := range []string{"One.\n", "Two.\n"} {
+		f.put(t, opsBundle, "notes/v", "---\ntype: Note\n---\n"+text)
+	}
+	rows = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/v"],"version":7,"inspect":true}`))
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Error: memory_get: ops/notes/v has no version 7; its latest is 2", rows[1]["error"])
+	assert.Equal(t, "Error: memory_get: ops/notes/a has no version 7; its latest is 1", rows[0]["error"], "version is asked of every entry")
+
+	// A name that addresses several sections is an entry's refusal too.
+	many := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","sections":["Start > Check > Deep > Nowhere"],"inspect":true}`))
+	assert.Contains(t, many[0]["error"], "no heading", "a name the body lacks, as one call refuses it: %v", many[0])
+
+	// The token's bundle restriction: a path of another bundle is an entry with the error of an unknown
+	// one, and the call's bundle outside the token's list refuses the call, as on any read.
+	f.put(t, "other", "notes/secret", "---\ntype: Note\n---\nHidden.\n")
+	plain, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	require.NoError(t, err)
+	f.plain["ops-only"] = plain
+	restricted := f.endpoint(t, f.plain["ops-only"])
+	rows = listed(t, restricted.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/secret"],"inspect":true}`))
+	require.Len(t, rows, 2)
+	assert.Contains(t, rows[1]["error"], "not found: ops/notes/secret", "a path of another bundle is not found, as one call answers it")
+	assert.Contains(t, restricted.fails(toolMemoryGet, `{"bundle":"other","paths":["notes/secret"]}`), "memory_whoami lists the bundles")
+	assert.Contains(t, restricted.fails(toolMemoryGet, `{"bundle":"nope","paths":["notes/a"]}`), "memory_whoami lists the bundles", "an unknown bundle alike")
+}
+
+// The byte budget holds the list in the order asked: an entry that fits whole stands whole, the first
+// that does not is cut as a single call cuts it — the window from its start, truncated, next_offset —
+// and the entries after it are dropped: absent, counted under dropped and named under dropped_paths in
+// order, the answer truncated. Cut to nothing, an entry is dropped with the rest.
+func TestMemoryGetListHeldByTheBudget(t *testing.T) {
+	f, wide := threeNotes(t)
+	whole := wide.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"inspect":true}`)
+	rows := listed(t, whole)
+	require.Len(t, rows, 3)
+	// The budget: the whole list less the third entry and half of the second.
+	full := jsonBytes(whole)
+	half := len(compact(t, rows[1])) / 2
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: full - len(compact(t, rows[2])) - 1 - half})
+	e := f.endpoint(t, f.plain[tokenReader])
+	got := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"inspect":true}`)
+	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
+	cut := listed(t, got)
+	require.Len(t, cut, 2, "the first whole, the second cut, the third absent")
+	assert.Equal(t, rows[0], cut[0], "an entry that fits whole stands whole")
+	assert.Equal(t, true, cut[1]["truncated"], "the first that does not is cut")
+	assert.EqualValues(t, len(rows[1]["content"].(string)), cut[1]["content_bytes"], "the size is the whole content's")
+	part := cut[1]["content"].(string)
+	assert.Equal(t, rows[1]["content"].(string)[:len(part)], part, "the window is the start of the content")
+	assert.EqualValues(t, len(part), cut[1]["next_offset"], "next_offset is where that content left off")
+	assert.Equal(t, float64(1), got["dropped"], "the entries after it are dropped")
+	assert.Equal(t, []any{"notes/c"}, got["dropped_paths"], "named in order")
+	assert.Equal(t, true, got["truncated"])
+	// The rest is asked again with offset — the cut entry's own.
+	assert.Equal(t, rows[1]["content"].(string)[len(part):], e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b","offset":`+fmt.Sprint(intOf(cut[1]["next_offset"]))+`,"inspect":true}`)["content"])
+
+	// Cut to nothing: the entry is dropped with the rest, the first stands whole. The budget is looked
+	// for from the small side: the first whole with the two names reserved, no byte for the second.
+	var found map[string]any
+	for budget := full - len(compact(t, rows[2])) - len(compact(t, rows[1])); budget < full; budget += 16 {
+		f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})
+		got = f.endpoint(t, f.plain[tokenReader]).must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"inspect":true}`)
+		assert.LessOrEqual(t, jsonBytes(got), budget, "the answer is within the budget")
+		if dropped, _ := got["dropped"].(float64); dropped == 2 && equalJSON(t, listed(t, got)[0], rows[0]) {
+			found = got
+			break
+		}
+	}
+	require.NotNil(t, found, "a budget that drops the second entry with the third")
+	assert.Equal(t, []map[string]any{rows[0]}, listed(t, found), "the first stands whole")
+	assert.Equal(t, []any{"notes/b", "notes/c"}, found["dropped_paths"])
+	assert.Equal(t, true, found["truncated"])
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(whole) + 1})
+
+	// A section's list names its dropped entries by the heading: path#heading.
+	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Check the row counts. ", 30)))
+	sections := `{"bundle":"ops","path":"notes/runbook","sections":["Start","Check","Deep"],"inspect":true}`
+	whole = e.must(toolMemoryGet, sections)
+	rows = listed(t, whole)
+	require.Len(t, rows, 3)
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(whole) - len(compact(t, rows[2])) - 1 - len(compact(t, rows[1]))/3})
+	e = f.endpoint(t, f.plain[tokenReader])
+	got = e.must(toolMemoryGet, sections)
+	assert.LessOrEqual(t, jsonBytes(got), f.srv.opts.MaxResultBytes, "the answer is within the budget")
+	assert.Len(t, listed(t, got), 2)
+	assert.Equal(t, []any{"notes/runbook#Deep"}, got["dropped_paths"], "a dropped section is named by its path and its heading")
+
+	// A list under the budget answers without dropped.
+	delete(whole, "truncated")
+	assert.NotContains(t, wide.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"inspect":true}`), "dropped")
+}
+
+// What composes, composes per entry. inspect leaves every entry's reads as they stand and the journal
+// keeps no row of the call; without it each entry that is answered counts one opening and an entry with
+// an error counts none — one row for the call, keyed by the last document read. outline, version and near
+// are asked of every entry.
+func TestMemoryGetListComposesPerEntry(t *testing.T) {
+	f, e := threeNotes(t)
+	reads := func(m map[string]any) map[string]any {
+		r, ok := m["reads"].(map[string]any)
+		require.True(t, ok, "memory_get answers reads: %v", m["reads"])
+		return r
+	}
+	rows := func() []store.JournalEntry {
+		page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		return page.Journal
+	}
+	before := []map[string]any{}
+	for _, p := range []string{"notes/a", "notes/b", "notes/c"} {
+		before = append(before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`)))
+	}
+	had := len(rows())
+	list := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/ghost"],"inspect":true}`))
+	assert.Len(t, list, 4)
+	for i := range 3 {
+		assert.Equal(t, before[i], reads(list[i]), "an inspected list moves no count")
+	}
+	assert.Len(t, rows(), had, "an inspected call leaves no row")
+
+	// Without inspect: each answered entry counts one opening, an entry with an error counts none; one
+	// row for the call.
+	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/ghost"]}`))
+	for i := range 3 {
+		after := reads(list[i])
+		assert.Equal(t, before[i]["opened"].(float64)+1, after["opened"], "each answered entry counts its opening once")
+		assert.Contains(t, after, "last_opened_at")
+	}
+	assert.NotContains(t, list[3], "reads", "an entry with an error counts none")
+	kept := rows()
+	require.Len(t, kept, had+1, "one row for the call")
+	assert.Equal(t, store.JournalAnswered, kept[len(kept)-1].Status)
+	assert.Equal(t, "", kept[len(kept)-1].Target, "the row's key is the last document read's: here, one that was not there")
+
+	// outline: the headings of every entry, and no body.
+	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Row. ", 3)))
+	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/runbook","notes/a"],"outline":true,"inspect":true}`))
+	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","outline":true,"inspect":true}`), list[0], "outline is asked of every entry")
+	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","outline":true,"inspect":true}`), list[1])
+	assert.Len(t, entries(t, list[0]), 6)
+
+	// version: that version of every entry, under the concept's fields as they stand.
+	for _, text := range []string{"First.\n", "Second.\n"} {
+		f.put(t, opsBundle, "notes/v", "---\ntype: Note\n---\n# One\n\n"+text)
+	}
+	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/v","notes/a"],"version":1,"inspect":true}`))
+	assert.Equal(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/v","version":1,"inspect":true}`), list[0], "version is asked of every entry")
+	assert.Equal(t, float64(2), list[0]["latest_version"])
+	assert.Equal(t, false, list[0]["current"])
+
+	// near: the edges of every entry.
+	_, err := f.svc.IndexPass(t.Context(), 256)
+	require.NoError(t, err)
+	_, err = f.svc.NearPassAll(t.Context(), 256)
+	require.NoError(t, err)
+	list = listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b"],"near":true,"inspect":true}`))
+	for i, p := range []string{"notes/a", "notes/b"} {
+		one := e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","near":true,"inspect":true}`)
+		assert.Equal(t, one["near"], list[i]["near"], "the near edges of %s are its own", p)
+	}
+}
+
+// The output schema of memory_get is one for both shapes: the structured content of a single call and
+// of a list each validates against it, and the entries are objects of the answer's own keys.
+func TestMemoryGetOutputSchemaServesBothShapes(t *testing.T) {
+	_, e := threeNotes(t)
+	schema, ok := getTool.OutputSchema.(*jsonschema.Schema)
+	require.True(t, ok, "the output schema is set when the tool is registered: %T", getTool.OutputSchema)
+	resolved, err := schema.Resolve(nil)
+	require.NoError(t, err)
+	for name, args := range map[string]string{
+		"one document": `{"bundle":"ops","path":"notes/a","inspect":true}`,
+		"a list":       `{"bundle":"ops","paths":["notes/a","notes/ghost"],"inspect":true}`,
+		"an outline":   `{"bundle":"ops","path":"notes/a","outline":true,"inspect":true}`,
+	} {
+		raw, err := json.Marshal(e.must(toolMemoryGet, args))
+		require.NoError(t, err)
+		var value any
+		require.NoError(t, json.Unmarshal(raw, &value))
+		assert.NoError(t, resolved.Validate(value), "%s: structuredContent validates against the output schema", name)
+	}
+	properties := schema.Properties
+	assert.Contains(t, properties, "documents")
+	assert.Contains(t, properties, "dropped")
+	assert.Contains(t, properties, "dropped_paths")
+	assert.Nil(t, schema.Required, "every key is optional")
+	assert.Equal(t, "object", properties["documents"].Items.Type, "an entry is an object of the answer's own keys")
+	assert.Contains(t, properties["documents"].Items.Properties, "error")
+}
