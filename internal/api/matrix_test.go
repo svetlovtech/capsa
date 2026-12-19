@@ -99,6 +99,7 @@ var matrixOf = map[string]string{
 	"GET /bundles/{slug}/graph":                 aConsoleRead,
 	"GET /pulse":                                theUnion,
 	"GET /pulse/freshness":                      theUnion,
+	"GET /pulse/growth":                         theUnion,
 	"GET /search":                               theUnion,
 	"GET /status":                               theInstallation,
 	"GET /usage":                                theInstallation,

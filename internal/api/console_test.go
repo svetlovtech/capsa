@@ -24,6 +24,7 @@ var consoleAsks = []consoleAsk{
 	{http.MethodGet, "/search", "q=zephyr", ""},
 	{http.MethodGet, "/pulse", "", ""},
 	{http.MethodGet, "/pulse/freshness", "", ""},
+	{http.MethodGet, "/pulse/growth", "", ""},
 	{http.MethodGet, "/bundles/{slug}/graph", "", ""},
 	{http.MethodGet, "/bundles/{slug}/lease/{path...}", "", ""},
 	{http.MethodGet, "/bundles/{slug}/tasks/board", "", ""},
