@@ -1942,8 +1942,9 @@ func refuseEdit(in *editInput) *gomcp.CallToolResult {
 func (in *editInput) frontmatterOp() bool { return in.Set != nil || in.Clear != "" }
 
 // refuseEditFrontmatter refuses a set or a clear the schema cannot refuse — set and clear together, beside the
-// text or the flag of a section's operation, a set with no key or with two, a key or a value of more than one
-// line. The texts are the service's, so one call answers alike on every door, and a value is echoed nowhere. The
+// text or the flag of a section's operation, a set with no key or with two, a key that is not a plain name and a
+// value of more than one line. The texts are the service's, so one call answers alike on every door, and a value
+// is echoed nowhere; a key is named only when it is short, so the answer stays inside the byte budget. The
 // model's keys and a key the frontmatter lacks are read first: the service refuses them.
 func refuseEditFrontmatter(in *editInput) *gomcp.CallToolResult {
 	switch {
@@ -1954,15 +1955,46 @@ func refuseEditFrontmatter(in *editInput) *gomcp.CallToolResult {
 	case in.Set != nil && len(in.Set) != 1:
 		return invalid("memory_edit", "capsa: invalid section: set takes exactly one key of the frontmatter")
 	}
-	for key, value := range in.Set {
-		switch {
-		case key == "" || strings.ContainsAny(key, "\r\n"):
-			return invalid("memory_edit", "capsa: invalid section: a key of the frontmatter is one line and not empty")
-		case strings.ContainsAny(value, "\r\n"):
-			return invalid("memory_edit", "capsa: invalid section: the value of %s is one line, as you write it; a block is memory_store's", key)
+	key, value := in.Clear, ""
+	if in.Set != nil {
+		for k, v := range in.Set {
+			key, value = k, v
 		}
 	}
+	if !isPlainKey(key) {
+		named := ""
+		if key != "" && len(key) <= maxKeyBytes {
+			named = " — " + strconv.Quote(key) + " is not one"
+		}
+		return invalid("memory_edit", "capsa: invalid section: %s%s", plainKeyRule, named)
+	}
+	if strings.ContainsAny(value, lineBreaks) {
+		return invalid("memory_edit", "capsa: invalid section: the value of %s is one line, as you write it; a block is memory_store's", key)
+	}
 	return nil
+}
+
+// maxKeyBytes, plainKeyRule, lineBreaks and isPlainKey are the service's checkFrontmatter's, word for word: the
+// bound of a key of the frontmatter, the rule a refusal names, the characters YAML reads as a line break, and the
+// plain name a key is — not empty, at most 256 characters, ASCII letters, digits, `_`, `-` and `.` alone, its
+// first a letter, a digit or `_`.
+const (
+	maxKeyBytes  = 256
+	plainKeyRule = "a key of the frontmatter is a plain name: letters, digits, underscore, hyphen and dot, its first a letter, a digit or an underscore, at most 256 characters"
+	lineBreaks   = "\r\n\u0085\u2028\u2029"
+)
+
+func isPlainKey(key string) bool {
+	if key == "" || len(key) > maxKeyBytes {
+		return false
+	}
+	for i := range len(key) {
+		word := key[i] >= 'a' && key[i] <= 'z' || key[i] >= 'A' && key[i] <= 'Z' || key[i] >= '0' && key[i] <= '9' || key[i] == '_'
+		if !word && (key[i] != '-' && key[i] != '.' || i == 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // refuseEditFind refuses a substitute the schema cannot refuse — the texts are the service's, so one call answers

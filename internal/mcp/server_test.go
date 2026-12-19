@@ -1827,15 +1827,28 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 		`"clear":"lease_until"`:                                      "Error: memory_edit: capsa: invalid section: lease_until is a task's lease: the task tools write a task's fields",
 		`"clear":"ghost"`:                                            `Error: memory_edit: capsa: invalid section: the frontmatter has no key "ghost" to clear`,
 		`"set":{"x-broken":"[unterminated zz-quiet-value"}`:          `Error: memory_edit: capsa: frontmatter does not parse after setting "x-broken"`,
+		`"set":{"\"status\"":"deprecated"}`:                          "Error: memory_edit: capsa: invalid section: " + plainKeyRule + ` — "\"status\"" is not one`,
+		`"set":{"status ":"deprecated"}`:                             "Error: memory_edit: capsa: invalid section: " + plainKeyRule + ` — "status " is not one`,
+		`"clear":"tags "`:                                            "Error: memory_edit: capsa: invalid section: " + plainKeyRule + ` — "tags " is not one`,
+		`"set":{"x-note":"one\u0085status: deprecated"}`:             "Error: memory_edit: capsa: invalid section: the value of x-note is one line, as you write it; a block is memory_store's",
+		`"set":{"x-note":"one\u2028status: deprecated"}`:             "Error: memory_edit: capsa: invalid section: the value of x-note is one line, as you write it; a block is memory_store's",
 	} {
 		t.Run(args, func(t *testing.T) {
 			got := e.fails(toolMemoryEdit, call+args+`}`)
 			assert.Contains(t, got, want)
 			assert.NotContains(t, got, "zz-quiet-value", "a refusal carries no value")
 			assert.NotContains(t, got, "[unterminated", "a refusal carries no value")
+			assert.NotContains(t, got, "deprecated", "a refusal carries no value")
 		})
 	}
 	assert.Equal(t, file, content(), "a refused set writes nothing")
+	assert.NotContains(t, content(), "status: deprecated", "a status behind a line break never reaches the file")
+
+	// A key past the bound is refused by the rule and not named: the answer stays inside the byte budget.
+	long := e.fails(toolMemoryEdit, call+`"set":{"`+strings.Repeat("k", 40000)+`":"v"}`+`}`)
+	assert.Contains(t, long, "Error: memory_edit: capsa: invalid section: "+plainKeyRule)
+	assert.Less(t, len(long), 512, "no answer echoes a key of 40000 characters")
+	assert.Equal(t, file, content(), "and nothing is written")
 
 	// Set in place: the line where it stands; every other byte stands.
 	r := edit(`"set":{"stale_after":"2027-01-01"}`)
