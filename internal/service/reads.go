@@ -136,7 +136,7 @@ func (s *Service) ListConceptsByReads(ctx context.Context, tok *store.Token, slu
 	}
 	page := &ReadPage{Concepts: make([]ReadRow, 0, len(rows))}
 	for i := range rows {
-		page.Concepts = append(page.Concepts, ReadRow{ConceptSummary: rows[i].ConceptSummary, Reads: readsOf(rows[i].Reads), kept: rows[i].Reads})
+		page.Concepts = append(page.Concepts, ReadRow{ConceptSummary: shownRow(&rows[i].ConceptSummary), Reads: readsOf(rows[i].Reads), kept: rows[i].Reads})
 	}
 	if more {
 		// One row more than the limit stood: another page follows, from the last row kept.

@@ -439,3 +439,30 @@ func TestWrapDocumentWithBareReturns(t *testing.T) {
 	assert.Equal(t, b.Description, a.Description)
 	assert.Equal(t, b.Body, a.Body)
 }
+
+func TestFirstProseLine(t *testing.T) {
+	long := strings.Repeat("a", 250)
+	cases := []struct {
+		name, text, want string
+	}{
+		{"the first text line", "# Title\n\nWhat the document is about.\n\nMore.\n", "What the document is about."},
+		{"a body of a fence alone", "```go\nfmt.Println(1)\n```\n", ""},
+		{"headings alone", "# A\n## B\n", ""},
+		{"a table alone", "| a | b |\n|---|---|\n| 1 | 2 |\n", ""},
+		{"an image alone", "![a chart](chart.png)\n", ""},
+		{"a fence is skipped, what follows is read", "```\ncode\n```\nAfter the fence.\n", "After the fence."},
+		{"a list's marker is trimmed", "- First item.\n- Second.\n", "First item."},
+		{"an ordered list's marker is trimmed", "12. Twelfth step.\n", "Twelfth step."},
+		{"a quote's marker is trimmed", "> Quoted words.\n", "Quoted words."},
+		{"a bare marker is no prose", "- \n* \n---\nReal prose.\n", "Real prose."},
+		{"carriage returns", "line one\r\nline two\r\n", "line one"},
+		{"cut to 200 runes", long + "\n", long[:200]},
+		{"empty", "", ""},
+		{"spaces alone", "   \n\t\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, FirstProseLine(c.text))
+		})
+	}
+}
