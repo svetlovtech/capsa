@@ -3,11 +3,14 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The reads of Today — the bundles' listing, the change feed, the misses, a bundle's board and its hygiene —
@@ -81,4 +84,32 @@ func TestAdminInspectedReadsOfTheConsoleLeaveNoJournalRow(t *testing.T) {
 	var view journalView
 	require.NoError(t, json.Unmarshal([]byte(page.raw), &view))
 	assert.NotEmpty(t, view.Journal)
+}
+
+// An export is a read out of the installation, not a page's look: a session's GET of it is a row of the journal
+// with inspect=true as without it. The switch exempts the reads of the console's pages alone (the test above
+// stands as it is).
+func TestAdminInspectedExportIsAJournalRow(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	add(t, svc, userAlice)
+	cookie := signIn(t, h, userAlice, "127.0.0.1:4000")
+	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
+	rows := func() []store.JournalEntry {
+		page, err := svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		return page.Journal
+	}
+	for _, query := range []string{"", "?inspect=true", "?inspect=false"} {
+		had := rows()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, carrying(from(t, http.MethodGet, Prefix+"/bundles/ops/export"+query, ""), cookie))
+		require.Equal(t, http.StatusOK, rec.Code, "%s: the export answers the session", query)
+		assert.Positive(t, rec.Body.Len(), "%s: the archive is written", query)
+		after := rows()
+		require.Len(t, after, len(had)+1, "%s: an export is a row whatever the switch says", query)
+		row := after[len(after)-1]
+		assert.Equal(t, "GET /api/admin/bundles/{slug}/export", row.Name)
+		assert.Equal(t, "ops", row.Bundle)
+		assert.Equal(t, store.JournalAPI, row.Kind)
+	}
 }

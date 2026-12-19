@@ -20,7 +20,8 @@ import (
 // file, the row keeps the key of the concept the read found too (target) — the store's own, never the
 // request's path; no other route's does. The actor is the token's name as the audit log carries it on this
 // door. A call its handler marks as unjournaled — an inspected read, with inspect=true — is the one
-// exception: no row is written for it.
+// exception: no row is written for it. An export of a base is never excepted: its call is a row whatever
+// the switch says (route.alwaysJournaled).
 
 // journalMark is the mark of a request whose call is no row of the journal.
 type journalMark struct{}
@@ -37,8 +38,9 @@ func notJournaled(h http.HandlerFunc) http.HandlerFunc {
 // 200 when it wrote none — and on every end of the handler: an export whose client went away ends in a
 // panic, and its call is a row all the same. The row names the route's own {slug}, or the bundle of the
 // query on a route that reads one (bundleQuery) — and only a slug by the one grammar: the path and the query
-// are the client's, and a value that is not a slug is never kept.
-func journaled(svc *service.Service, name string, bundleQuery bool, h http.HandlerFunc) http.HandlerFunc {
+// are the client's, and a value that is not a slug is never kept. A line kept whatever a session's switch
+// says (alwaysJournaled) is recorded without the switch's exemption.
+func journaled(svc *service.Service, name string, bundleQuery, alwaysJournaled bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok := adminToken(r)
 		if tok == nil {
@@ -53,9 +55,10 @@ func journaled(svc *service.Service, name string, bundleQuery bool, h http.Handl
 		// A session's GET that carries inspect=true is a look, not a use, whatever route answers it: the console's
 		// switch marks every read of a page with it, and a row is left out here for the routes that count nothing to
 		// begin with — the bundles' listing, the change feed, the misses, a board, a hygiene — as the concept's GET
-		// and the search leave theirs out on both doors. A bearer's call is a row as before: the switch is the
-		// console's. Another value of the parameter is the handler's business.
-		if bearer.SessionOf(ctx) != nil && r.Method == http.MethodGet && r.URL.Query().Get(paramInspect) == "true" {
+		// and the search leave theirs out on both doors. Never on a line that is kept whatever the switch says: an
+		// export is a read out of the installation, and its record stays. A bearer's call is a row as before: the
+		// switch is the console's. Another value of the parameter is the handler's business.
+		if !alwaysJournaled && bearer.SessionOf(ctx) != nil && r.Method == http.MethodGet && r.URL.Query().Get(paramInspect) == "true" {
 			*unjournaled = true
 		}
 		// Deferred, so that it runs when the handler panics too. Nothing is recovered on the way: the panic
