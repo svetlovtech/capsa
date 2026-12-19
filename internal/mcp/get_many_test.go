@@ -76,6 +76,13 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 	assert.Equal(t, "notes/c", twice[0]["path"])
 	assert.Equal(t, "notes/a", twice[1]["path"])
 
+	// Two spellings of one path are one document: one entry, at its first place, and one opening.
+	before := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b","inspect":true}`)["reads"].(map[string]any)["opened"].(float64)
+	one := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/b.md","notes/b","/notes/b/"]}`))
+	require.Len(t, one, 1, "the spellings of one path are one entry")
+	assert.Equal(t, "notes/b", one[0]["path"])
+	assert.Equal(t, before+1, one[0]["reads"].(map[string]any)["opened"], "one opening, not one a spelling")
+
 	// One path is a list of one.
 	single := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a"],"inspect":true}`))
 	require.Len(t, single, 1)

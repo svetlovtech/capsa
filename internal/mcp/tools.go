@@ -1068,13 +1068,18 @@ func (a getAsk) name() string {
 }
 
 // listAsks is the entries a call asks for, in the order asked, each once at its first place: a path named
-// twice is read once, and a heading twice.
+// twice is read once — under either of its spellings, `notes/a` and `notes/a.md` are one document — and a
+// heading twice.
 func (in *getInput) listAsks() []getAsk {
 	seen := make(map[getAsk]bool, len(in.Paths)+len(in.Sections))
 	asks := make([]getAsk, 0, len(in.Paths)+len(in.Sections))
 	add := func(a getAsk) {
-		if a.path != "" && !seen[a] {
-			seen[a] = true
+		key := a
+		if a.section == "" {
+			key.path = service.NormalizePath(a.path)
+		}
+		if a.path != "" && !seen[key] {
+			seen[key] = true
 			asks = append(asks, a)
 		}
 	}
