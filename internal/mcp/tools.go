@@ -611,6 +611,10 @@ type putStored struct {
 	// updates one instead of writing beside it. Absent when the write updated, when the bundle holds
 	// nothing near, and never on a write that changed nothing.
 	Near *nearView `json:"near,omitempty"`
+	// Warning stands beside near when a concept of it is at the bound of a near-duplicate or closer in the vector
+	// mode alone: the ids and the scores of those, the nearest first, and a sentence. A warning, never a refusal:
+	// the write is stored.
+	Warning *storeWarning `json:"warning,omitempty"`
 }
 
 type putOutput struct {
@@ -1793,6 +1797,7 @@ func (s *Server) fitList(out *putOutput) {
 	for i := len(out.Stored) - 1; i >= 0 && !s.fits(out); i-- {
 		if n := out.Stored[i].Near; n != nil && len(n.Related) > 0 {
 			*out.Stored[i].Near = nearView{Mode: n.Mode, Fallback: nearCutReason, Related: []nearHit{}}
+			out.Stored[i].Warning = nil // the warning is the mirror's: it goes with the hits it was read from
 		}
 	}
 	if !s.fits(out) {
@@ -1822,7 +1827,7 @@ func (s *Server) storedOf(ctx context.Context, tok *store.Token, v *service.Conc
 	st := putStored{Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
 	st.Lint = s.lintCounts(v)
 	if created {
-		st.Near = s.storeNear(ctx, tok, v)
+		st.Near, st.Warning = s.storeNear(ctx, tok, v)
 	}
 	return st
 }
