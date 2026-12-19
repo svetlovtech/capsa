@@ -43,8 +43,9 @@ names is exit 2; a database an env file alone names is no second door (the comma
 
 Every call of a tool carries `server`: the name of one server of the file.
 
-- With several servers, a call without `server` — or with a name the file does not have — is refused before
-  anything is sent: an `isError` answer naming what was asked and the file's names.
+- With several servers, a call without `server` — to any tool but `memory_search`, which asks every server
+  ([§8](#8-several-servers-at-once)) — or with a name the file does not have, is refused before anything is sent: an
+  `isError` answer naming what was asked and the file's names.
 - With one server alone, `server` is never needed: the call goes to it, and a `server` naming it is accepted.
 - **Before the call is sent, `server` is taken out of the arguments: no server sees it.**
 
@@ -74,7 +75,10 @@ server's pages followed until its list is whole.
   and output schemas and its annotations; the order is the first server's, then what only the others have, in
   their order.
 - To every tool's `inputSchema` the hub adds the property `server` — a string, described («The server of this
-  call, by its name: work, home») — and with several servers adds it to `required`.
+  call, by its name: work, home») — and with several servers adds it to `required`, of every tool but
+  `memory_search`: its `server` is described in its two forms and is not required — a search that names none asks
+  every server ([§8](#8-several-servers-at-once)). `memory_whoami` and `memory_health` say in their description that
+  `all` is taken.
 - **With one server the catalog is the server's own**: `{"tools": […]}` with every tool exactly as the server
   listed it, no tool re-described and no `server` added.
 - A server that does not answer contributes nothing and is named nowhere; with one server that does not
@@ -117,12 +121,43 @@ by its word.
 The end of stdin ends the hub (exit 0): what is in flight is dropped. The hub sets no timeout of its own.
 Diagnostics go to stderr; nothing of the protocol, no token and no content reaches them.
 
-## 8. What is not built
+## 8. Several servers at once
+
+Three reads ask every server at once: `memory_search`, `memory_whoami` and `memory_health` take `server: "all"`; and
+while the file names several servers **a search that names no `server` asks all** — every server is the search's
+default. With one server `all` is that one, and the call is carried as every call is.
+
+- **Each server is asked the same call once**, in parallel, eight at a time at the most: the arguments as they came,
+  `server` taken out. The hub posts a call again never.
+- **A search answers one list** — the search's own shape, which a client parses as before, with `mode: "federated"`
+  and two differences. Every hit carries `server`. And `servers` holds one entry a server asked, in the file's order:
+  `{server, mode, hits, low_confidence, truncated, hits_dropped, has_more, fallback_reason?, fallback?, reranker?, error?}`
+  — its own words as it sent them. `hits` is how many it answered, `hits_dropped` how many of its hits the one list
+  left out, `has_more` that its answer carried a cursor.
+- **The order is round-robin**: the first hit of each answering server in the file's order, then the second of each,
+  and so on — each server's hits in the order it gave them. No score crosses a server: the models differ, and the hub
+  ranks nothing and diversifies nothing.
+- The list is cut to the call's `limit` when the call names one — each server answered under it, and the one list is
+  cut to it again; with none named the hub cuts nothing, each server having answered its own default — and then to the
+  hub's byte budget, 32 KiB: whole hits from the end. `truncated` is true then, and the top-level `hits_dropped`
+  counts what the hub dropped.
+- `low_confidence` is true only when every answering server says so.
+- **One page, no cursor**: a federated search never answers `next_cursor`. A server with more says so in its entry
+  (`has_more`), and its next page is asked from that server by name.
+- **Never a silent server**: one not reached, refusing the call or answering an `isError` is an entry with its error —
+  the server's words, or the hub's («not carried», or the outcome unknown: the same two a one-server call answers,
+  [§3](#3-the-routing)). One server failing does not fail the call; the call is an `isError` only when every server
+  failed, its text naming each.
+- `memory_whoami` and `memory_health` with `all` answer `{servers: [{server, …the server's answer as it came…}]}`
+  in the file's order — or `{server, error}` for one that failed; an entry the byte budget took is named under
+  `dropped`. Asked of one server by name, both are carried as every call is.
+
+## 9. What is not built
 
 | Not built | Why |
 |---|---|
 | A stream of events (`events/stream`) | A stream is one server's; the hub swallows the client's notifications and initialises no server. Connect to that server's `/mcp` for the Events extension. |
-| A page across servers | A cursor is one server's: a list that pages over several is a design of its own, not this slice. |
+| A page across servers | A cursor is one server's: a federated search answers one page and no cursor — a server with more is asked for it by name ([§8](#8-several-servers-at-once)); a list that pages over several is a design of its own. |
 | The hub behind a URL | A door others reach needs a token of its own and a say over who reaches what: that is a server, with its rights, not a client's process. |
 | A claim across servers | A lease is one server's: a task is claimed where it lives, and no lease spans two. |
 | A tool renamed by its server | The union is by name as the server lists it; the hub renames nothing. Two servers that list one name differently are described by the first, and a call to the second is sent as the first described it. |

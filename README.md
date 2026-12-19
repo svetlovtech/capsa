@@ -181,7 +181,7 @@ A client can also run a process of capsa: `capsa mcp` is the bridge — the stdi
 }
 ```
 
-Several servers behind one entry are `capsa hub`: the file `CAPSA_SERVERS_FILE` names them — `name`, `url` and the variable of each token, never the token — and a call names its server as `server`; the hub carries it there alone and answers as that server answered, `tools/list` being the union of their catalogs ([docs/hub.md](docs/hub.md)). The entry is a client's local server running `capsa hub`:
+Several servers behind one entry are `capsa hub`: the file `CAPSA_SERVERS_FILE` names them — `name`, `url` and the variable of each token, never the token — and a call names its server as `server`; the hub carries it there alone and answers as that server answered, `tools/list` being the union of their catalogs — and a search that names no server, or any of `memory_search`, `memory_whoami` and `memory_health` with `server: "all"`, asks every server at once: a search answers one list, each hit with its server ([docs/hub.md](docs/hub.md)). The entry is a client's local server running `capsa hub`:
 
 ```json
 {
