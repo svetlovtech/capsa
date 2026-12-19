@@ -57,7 +57,11 @@ writer; `notifications/cancelled` closes that call's stream and its answer is no
 **A server not reached answers its calls with an `isError` naming it** — the hub's own text, the one answer of
 one server that is not the server's — and the next call tries again: a connection whose posting failed is
 made again. A server that refuses its token mid-run answers the same way, and one line on stderr names the
-variable `token_env` named, never its value.
+variable `token_env` named, never its value. **A connection that ends before the answer of a call came answers
+that call with an `isError` naming the server**: the call's outcome is unknown — a read may be sent again by the
+client, the outcome of a write stays unknown — and the hub posts no call again. A call of the revision, whose
+`_meta` names the protocol version, is answered by the client library itself, an error for its id, and that
+answer is written as it came.
 
 ## 4. The catalog
 
@@ -100,8 +104,9 @@ file's order —
 {"name":"home","url":"http://127.0.0.1:8116","reached":false,"token":"unknown"}
 ```
 
-`token` is `active` or `refused` when the server was reached, `unknown` when it was not. Exit 0 when every
-server answered, 1 when one did not.
+`reached` is true for a ping's answer alone: `token` is then `active` or `refused`. A ping answered with a
+status that is not 2xx, with nothing, with an error or with a body that is cut leaves `reached: false` and
+`token: unknown`. Exit 0 when every server answered, 1 when one did not, naming it.
 
 ## 7. The end
 
