@@ -1353,9 +1353,14 @@ back in view in a turn at the next frame.
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
 of its own while its two listings hold their rows: the page counts
 `/api/admin/audit` and `/api/admin/queries` (a page of 1,000 each) and asks
-`GET /api/admin/pulse?days=` only when a listing is cut at its page or answers
-403 to a bundle-restricted admin token — with one exception, below. Identifiers
-and counters only, never a query's text. The timeline is a lane a kind and a column
+`GET /api/admin/pulse?days=` only when a listing is cut at its page, opens at
+the heads of several logs (a base in a database of its own: no row and a
+`next_cursor` — the answer that says a baseline, never an error) or answers 403
+to a bundle-restricted admin token — with one exception, below. Identifiers
+and counters only, never a query's text. **The timeline's number is the server's
+whenever the listing cannot count the window**, and the listing's rows alone when
+they are the window's whole: the page never shows no write beside a server that
+counted them. The timeline is a lane a kind and a column
 a day on a square-root scale; the heat map is weekday × hour, the count as the fill
 and the share that came back empty as the danger ink from the top of the cell;
 under them two lines, the latency's p50 and p95 an hour, with the empty share on
@@ -1372,7 +1377,7 @@ the window with its searches, the empty ones and the two latencies of that day
 alone; `bundles`, the busiest ten and one row for the rest; `tokens`, the busiest
 eight and one row for the rest. **The block's one exception to the page's
 economy:** when the page does not hold the route's answer — both listings held
-their rows — the block asks `GET /api/admin/pulse?days=` once, when the section
+the window's rows — the block asks `GET /api/admin/pulse?days=` once, when the section
 mounts; a cut listing or a user's session already has it. Until the answer comes
 the block says it is counting; a refusal is one line — the API's `detail` with its
 status — and the rest of the page stands. A day before the answer's `oldest` — the
@@ -1388,7 +1393,30 @@ all — three closed until a keyboard opens them. What it leaves out: a write th
 changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
 
-**Freshness** is Pulse's third block, under the two: what share of the documents
+**Days that stand out** is Pulse's third block, under the two sections that carry
+its marks: the last week's days whose writes, or whose empty answers, stand out
+against the four weeks before. The rule is arithmetic and nothing else — a day
+stands out when its count is at least 5 and more than 3 times the mean of the same
+weekday in the four weeks before it (a week against the mean of the four before:
+the week is the rhythm of a team's work, and four weeks make a mean one busy week
+cannot carry alone); with a mean of 0 the day stands out as «none the four weeks
+before». No score, no probability and no rate is computed, named or claimed: a
+count, a mean and the ratio, to one decimal. The block asks
+`GET /api/admin/pulse?days=35` once more when the page loads and again with
+«Refresh» — four whole weeks and the week they judge; the page's own listings and
+their window are kept as they are, and no route and no statement changes. Only the
+last seven days are judged, the newest first; a window shorter than 35 days judges
+nothing, and a listing the walk cut is not judged and says so. The words are a
+`role="status"` line a series: «Writes — Thu 17 Dec: 312 against a mean of 41
+(7.6×)», «Misses — Fri 18 Dec: 44, none the four weeks before»; with nothing
+standing out, «No day stands out against the four weeks before»; with a window too
+short, «Four weeks before are needed to judge a week». A day that stands out
+carries a ring on its cell in the timeline (`pulse-ring`) and a tick on its point
+in the day lines (`pulse-mark`), in a surface's muted ink — no colour of good or
+bad, as the trends' lines rule; the marks are `aria-hidden`, and the block's lines
+are their text. A refusal is one line in the block, and the rest of the page stands.
+
+**Freshness** is Pulse's fourth block, under the three: what share of the documents
 stand past their `stale_after`. It is measured, never counted on the page — the block asks
 `GET /api/admin/pulse/freshness` once when the page loads, and again with «Refresh»; the two
 listings above stand as they were. The share stands as a percentage beside its words («9% —

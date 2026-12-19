@@ -88,13 +88,20 @@ func fitInto[T any](s *Server, build func() any, rows *[]T) bool {
 // not fit loses rows from its end, and the caller's cursor sends the client
 // after the last row kept.
 func fitRows[T any](s *Server, rows []T, build func([]T) any) []T {
-	if s.fits(build(rows)) {
+	return fitRowsTo(s.opts.MaxResultBytes, rows, build)
+}
+
+// fitRowsTo is fitRows under a byte budget given — the hub's is not a Server's. Nothing else is
+// read of the budget: a caller with one and no server fits its rows here.
+func fitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
+	fits := func(v any) bool { return jsonBytes(v) <= maxBytes }
+	if fits(build(rows)) {
 		return rows
 	}
 	lo, hi := 0, len(rows) // the answer only grows with the row count
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if s.fits(build(rows[:mid])) {
+		if fits(build(rows[:mid])) {
 			lo = mid
 		} else {
 			hi = mid - 1

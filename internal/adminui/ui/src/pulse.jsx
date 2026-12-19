@@ -5,17 +5,22 @@ import { icon } from './icons.jsx'
 import { Failure, Loading, View, When, dayKey } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Link } from './router.jsx'
+import { ANOMALY_DAYS, anomalies, standOutWords } from './pulse-anomalies.js'
 import './pulse.css'
 
 // The pulse: is the memory alive — who writes, when, how much — and what do
 // the queries fail to find. The last N days (UTC), counted off the two
 // listings whose rows the page shows under the canvas (/api/admin/audit and
 // /api/admin/queries, a page of LIMIT rows each); when a listing is cut at
-// its limit, or a restricted token may not read it, the counts come from
-// /api/admin/pulse — the server's own count of the token's bundles. The page
-// costs no request beyond its two listings unless one is cut — with one
-// exception: «The queries by day» reads its three lists from that route
-// alone, and asks it once when the page does not hold its answer yet.
+// its limit, opens at the heads of several logs — a base in a database of
+// its own: no row and a cursor —, or a restricted token may not read it, the
+// counts come from /api/admin/pulse — the server's own count of the token's
+// bundles. The timeline's number is the server's whenever the listing cannot
+// count the window: the page never shows no write beside a server that
+// counted them. The page costs no request beyond its two listings unless one
+// of the three stands — with one exception: «The queries by day» reads its
+// three lists from that route alone, and asks it once when the page does not
+// hold its answer yet.
 //
 // What is drawn is identifiers and counters: never a query's text. A search's
 // row carries its tool, mode, latency and count; the text the listing holds
@@ -109,28 +114,36 @@ function countQueries(rows, days) {
 }
 
 // loadPulse reads the two listings and counts them; the server counts when a
-// listing is cut or may not be read. The listings are the installation's: with
-// `listings` false — a user's session, which is not answered them — neither is
-// asked and capsa counts alone: /pulse answers a session over the bases it is
-// given.
+// listing is cut, opens at the heads of several logs or may not be read. The
+// listings are the installation's: with `listings` false — a user's session,
+// which is not answered them — neither is asked and capsa counts alone: /pulse
+// answers a session over the bases it is given.
+//
+// A baseline is known by its answer, never by an error: over several logs the
+// audit listing, asked without a cursor, answers no row and next_cursor — the
+// position at every head a poll starts from — and nothing in it counts the
+// window. Its length tells nothing: a page of no row is not a window of no
+// write.
 export async function loadPulse(days, { listings = true } = {}) {
   let audit = []
   let queries = []
   let listingError = null
+  let baseline = false
   if (listings) {
     try {
       const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
       audit = a.audit || []
       queries = q.queries || []
+      baseline = audit.length === 0 && typeof a.next_cursor === 'string' && a.next_cursor !== ''
     } catch (e) {
       listingError = e
     }
   }
-  const byServer = !listings || Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
+  const byServer = !listings || Boolean(listingError) || baseline || audit.length >= LIMIT || queries.length >= LIMIT
   const pulse = byServer
     ? await api.get(`/api/admin/pulse?days=${days}`)
     : { changes: countChanges(audit, windowDays(days)), queries: countQueries(queries, windowDays(days)) }
-  return { pulse, audit, queries, listingError, byServer }
+  return { pulse, audit, queries, listingError, byServer, baseline }
 }
 
 const count = (n) => (n === undefined || n === null ? '—' : String(n))
@@ -140,8 +153,11 @@ const shortDay = (day) => day.slice(5)
 // Timeline is the change feed as a row a kind and a column a day: the count
 // as the height, on a square-root scale (a day of one import would flatten
 // the rest). A day's cell names its numbers under the pointer; a click
-// filters the rows by that day.
-export function Timeline({ counts, day, onDay }) {
+// filters the rows by that day. A day whose writes stand out against the four
+// weeks before («Days that stand out») carries a ring on its cell — a
+// surface's muted ink, drawn for the eye alone: the block's line is its text.
+const NONE = new Set()
+export function Timeline({ counts, day, onDay, marked = NONE }) {
   const lanes = counts.kinds.map((kind) => ({ kind, total: counts.days.reduce((sum, d) => sum + (d.kinds[kind] || 0), 0) }))
   const peak = Math.max(1, ...counts.days.map((d) => Math.max(0, ...Object.values(d.kinds))))
   const last = counts.days.length - 1
@@ -183,14 +199,17 @@ export function Timeline({ counts, day, onDay }) {
           >
             {counts.days.map((d) => {
               const n = d.kinds[kind] || 0
+              const stands = marked.has(d.day)
               return (
                 <span
                   key={d.day}
                   tabIndex={-1}
-                  className={`pulse-cell ${n ? '' : 'pulse-cell-zero'} ${day === d.day ? 'pulse-cell-on' : ''}`}
+                  className={`pulse-cell ${n ? '' : 'pulse-cell-zero'} ${day === d.day ? 'pulse-cell-on' : ''} ${stands ? 'pulse-cell-stands' : ''}`}
                   style={{ '--h': `${(Math.sqrt(n / peak) * 100).toFixed(1)}%` }}
                   title={`${d.day}: ${n} ${kind}`}
-                />
+                >
+                  {stands && <span className="pulse-ring" aria-hidden="true" />}
+                </span>
               )
             })}
           </div>
@@ -357,8 +376,10 @@ export const tokenName = (t) => (t.token ? t.token : t.others ? 'others' : 'no t
 // DayLines is the day's latency under the cells — p50 and p95 — with a tick a
 // day and the scale in milliseconds at the left. A path opens at the first day
 // counted that has a search, and again after every day without one: a d that
-// opens with L is refused by the browser.
-function DayLines({ rows, top }) {
+// opens with L is refused by the browser. A day whose empty answers stand out
+// against the four weeks before carries a tick on its point — muted ink, for
+// the eye alone.
+function DayLines({ rows, top, marked = NONE }) {
   // The box is drawn 702 wide — its greatest width without the border and the
   // padding — and the plot sits between the label column of the cells and
   // their scale, both shares of the width as the plot is: a tick stands under
@@ -417,6 +438,12 @@ function DayLines({ rows, top }) {
       })}
       <path className="pulse-line pulse-line-p95" d={path((r) => r.p95_ms)} />
       <path className="pulse-line" d={path((r) => r.p50_ms)} />
+      {rows.map((r, i) => {
+        if (r.out || !r.queries || !marked.has(r.day)) return null
+        const at = x(i).toFixed(1)
+        const on = y(r.p50_ms)
+        return <line key={`mark-${r.day}`} className="pulse-mark" aria-hidden="true" x1={at} x2={at} y1={on - 6} y2={on + 6} />
+      })}
     </svg>
   )
 }
@@ -487,8 +514,9 @@ export function Refusal({ error }) {
 // change of the window or a refresh draws the page again, and it mounts anew.
 // Until the answer comes the block says it is counting; when capsa refuses,
 // the block says so — the API's detail with its status — and the rest of the
-// page stands.
-export function QueriesByDay({ n, day, onDay, answer }) {
+// page stands. A day in `marked` — its empty answers stand out against the
+// four weeks before — carries a tick on its point in the day lines.
+export function QueriesByDay({ n, day, onDay, answer, marked = NONE }) {
   const [asked, setAsked] = useState(null)
   const [error, setError] = useState(null)
   useEffect(() => {
@@ -577,7 +605,7 @@ export function QueriesByDay({ n, day, onDay, answer }) {
                   0–100%
                 </span>
               </div>
-              <DayLines rows={rows} top={top} />
+              <DayLines rows={rows} top={top} marked={marked} />
             </div>
           </div>
           <ul className="pulse-legend">
@@ -669,6 +697,67 @@ export const perCent = (share) => `${Math.round(share * 1000) / 10}%`
 // how many carry a stale_after that could not be read — the clause only when some do.
 export function staleWords({ stale, documents, malformed }) {
   return `${stale} of ${documents} documents past their stale_after${malformed > 0 ? `, ${malformed} unreadable` : ''}`
+}
+
+// DaysStandOut is the block «Days that stand out»: under the writes' timeline and the day lines, a line a
+// series — the days of the last week whose writes, or whose empty answers, stand out against the four weeks
+// before, by the rule of pulse-anomalies.js: a count, a mean and the ratio, and no other figure. A day that
+// stands out carries a ring on its cell in the timeline and a tick on its point in the day lines, in a
+// surface's muted ink — no colour of good or bad; the words here are the marks' text. With nothing standing
+// out the block says so, with a window too short to judge it says that; a refusal is one line, and the rest of
+// the page stands.
+export function DaysStandOut({ found, error }) {
+  const none = found && !found.cut.writes && !found.cut.misses && found.writes.length === 0 && found.misses.length === 0
+  return (
+    <section className="pulse-block pulse-stand-out" aria-labelledby="pulse-stand-out-h">
+      <h2 id="pulse-stand-out-h">Days that stand out</h2>
+      {error ? (
+        <p className="state">
+          {error.status ? `capsa answered ${error.status} for the pulse: ` : 'capsa did not answer. '}
+          {error.detail}
+        </p>
+      ) : !found ? (
+        <p className="state" role="status">
+          The four weeks before are asked of capsa.
+        </p>
+      ) : !found.judged ? (
+        <p className="state" role="status">
+          Four weeks before are needed to judge a week.
+        </p>
+      ) : none ? (
+        <p className="state" role="status">
+          No day stands out against the four weeks before.
+        </p>
+      ) : (
+        <>
+          <p className="state" role="status">
+            {standOutWords('Writes', found.writes, found.cut.writes, 'changes')}
+          </p>
+          <p className="state" role="status">
+            {standOutWords('Misses', found.misses, found.cut.misses, 'searches')}
+          </p>
+        </>
+      )}
+    </section>
+  )
+}
+
+// useStandOut asks the pulse once more — a window of ANOMALY_DAYS, four whole weeks and the week they judge;
+// the page's own listings and their window are kept as they are — when the page loads and again with
+// «Refresh», whose loading draws the rest of the page again. It fails alone: a refusal is the block's one line.
+function useStandOut(again) {
+  const [state, setState] = useState({ answer: null, error: null })
+  useEffect(() => {
+    let live = true
+    api.get(`/api/admin/pulse?days=${ANOMALY_DAYS}`).then(
+      (a) => live && setState({ answer: a, error: null }),
+      (e) => live && setState({ answer: null, error: e }),
+    )
+    return () => {
+      live = false
+    }
+  }, [again])
+  return state
 }
 
 // Freshness is the block «Freshness»: the share of the documents past their stale_after, measured from the rows by
@@ -801,6 +890,8 @@ export default function PulseScreen({ me }) {
       live = false
     }
   }, [days, refresh, admin])
+  // The days that stand out are judged on the pulse's own window of 35 days, apart from the page's.
+  const stand = useStandOut(refresh)
 
   const setDay = (next) => {
     const url = new URL(window.location.href)
@@ -818,7 +909,7 @@ export default function PulseScreen({ me }) {
     )
   }
 
-  const { pulse, audit, queries, listingError, byServer } = data || {}
+  const { pulse, audit, queries, listingError, byServer, baseline } = data || {}
   const changes = pulse?.changes
   const hours = pulse?.queries
   const shown = (row) => !day || dayOf(row.created_at) === day
@@ -826,6 +917,11 @@ export default function PulseScreen({ me }) {
   const queryShown = (queries || []).filter(shown)
   const auditRows = auditShown.slice(0, ROWS_SHOWN)
   const queryRows = queryShown.slice(0, ROWS_SHOWN)
+  // The marks: the ring on the timeline's cell of a day whose writes stand out, the tick on the point of a day
+  // whose empty answers do — none until a window that can judge has answered.
+  const found = stand.answer ? anomalies(stand.answer) : null
+  const rings = found?.judged ? new Set(found.writes.map((r) => r.day)) : NONE
+  const ticks = found?.judged ? new Set(found.misses.map((r) => r.day)) : NONE
 
   return (
     <View title="Pulse">
@@ -865,7 +961,9 @@ export default function PulseScreen({ me }) {
             ? ' — over the bases you are given.'
             : listingError
               ? ` — the rows are an administrator’s to read (capsa answered ${listingError.status}).`
-              : ' — a listing is cut at its page.'}
+              : baseline
+                ? ' — the change feed is over several logs, and the listing opens at their heads: it holds no row to count.'
+                : ' — a listing is cut at its page.'}
           {changes?.cut ? ` The window holds more changes than capsa read: the newest ${changes.rows} are counted, from ${changes.oldest}.` : ''}
           {hours?.cut ? ` The window holds more searches than capsa read: the newest ${hours.rows} are counted, from ${hours.oldest}.` : ''}
         </p>
@@ -888,7 +986,7 @@ export default function PulseScreen({ me }) {
               </>
             )}
           </p>
-          <Timeline counts={changes} day={day} onDay={setDay} />
+          <Timeline counts={changes} day={day} onDay={setDay} marked={rings} />
           {/* Closed until asked, like the cells below: thirty days of zeros
               between the two charts kept the heat map off the first screen. */}
           <details className="pulse-cells-table">
@@ -944,7 +1042,7 @@ export default function PulseScreen({ me }) {
       {hours && (
         <section className="pulse-block" aria-labelledby="pulse-queries-h">
           <h2 id="pulse-queries-h">The queries: when, and what came back empty</h2>
-          <QueriesByDay n={days} day={day} onDay={setDay} answer={byServer && hours.days ? hours : null} />
+          <QueriesByDay n={days} day={day} onDay={setDay} answer={byServer && hours.days ? hours : null} marked={ticks} />
           <p>
             <span className="num">{count(hours.rows)}</span> searches, <span className="num">{emptyCells(hours.cells)}</span> empty (
             {pct(emptyCells(hours.cells), hours.rows)}). The fill is the count on a square-root scale; the red from the top of a cell is the share
@@ -1035,7 +1133,11 @@ export default function PulseScreen({ me }) {
         </section>
       )}
 
-      {/* The third block: the documents' freshness, asked of the server on its own — the two listings above
+      {/* The block of the marks: the days of the last week that stand out against the four weeks before, judged
+          on a window of the pulse's own — the timeline and the day lines above carry its marks. */}
+      <DaysStandOut found={found} error={stand.error} />
+
+      {/* The fourth block: the documents' freshness, asked of the server on its own — the three blocks above
           stand as they were, and the block fails alone. */}
       <FreshnessBlock />
 

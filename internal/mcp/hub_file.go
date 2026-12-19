@@ -57,8 +57,9 @@ type HubServer struct {
 
 // ReadHubServers reads the hub's file: its servers in the file's order, each with the token of the
 // variable it names — lookup answers a variable's value as the hub reads its settings. A token is
-// never in the file: a key the file does not know is refused with the key named. Every error is a
-// *HubFileError naming the server and its field, never a value.
+// never in the file: a key the file does not know is refused with the key named. No server is named
+// `all`: the word asks every server at once. Every error is a *HubFileError naming the server and
+// its field, never a value.
 func ReadHubServers(path string, lookup func(string) string) ([]HubServer, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -163,6 +164,11 @@ func readHubServer(i int, entry map[string]json.RawMessage, lookup func(string) 
 	}
 	if !hubName.MatchString(s.Name) {
 		return HubServer{}, hubFileErrorf("%s: %s: name must match [a-z][a-z0-9-]{0,31}", ServersFileEnv, who)
+	}
+	if s.Name == allServers {
+		// The word asks every server at once: a server so named would never be asked alone.
+		return HubServer{}, hubFileErrorf("%s: %s: name is not the hub's own word %q — it asks every server at once, never one: name this server otherwise",
+			ServersFileEnv, who, allServers)
 	}
 	if s.URL, err = hubField(entry, who, "url"); err != nil {
 		return HubServer{}, err
