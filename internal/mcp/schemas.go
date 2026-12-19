@@ -275,9 +275,11 @@ const editSchema = `{
     "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Replace a literal text inside the section: as bytes, case-sensitive, across lines; never the heading or the frontmatter. Takes replace_with, nothing else"},
     "replace_with": {"type": "string", "maxLength": 4194304, "description": "What find becomes, up to 4194304 bytes — the bound of a request; \"\" removes it. find must stand once in the section, else name all"},
     "all": {"type": "boolean", "description": "Replace every occurrence of find in the section; without it find must stand exactly once"},
+    "set": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string", "maxLength": 4194304}, "description": "Set one key of the frontmatter: {key: value}, one key of at most 256 characters; the value is one line as you write it and capsa quotes nothing. An existing key's line is replaced, a new key is added as the last line. Alone: no section operation"},
+    "clear": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Remove this key of the frontmatter with the lines of its block value; the key must exist. Alone: no section operation"},
     "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}` + `
   },
-  "required": ["bundle", "path", "section"],
+  "required": ["bundle", "path"],
   "additionalProperties": false
 }`
 

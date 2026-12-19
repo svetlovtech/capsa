@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
 
 // Edit is a section-level change to the body of a concept: the text under one heading is replaced, or a
-// section is appended, deleted or renamed. The frontmatter is left as it is.
+// section is appended, deleted or renamed — the frontmatter is left as it is —, or one key of the frontmatter
+// is set or cleared as a line edit (Set, Clear), which leaves the body as it is.
 type Edit struct {
 	// Section names the section by its heading text, matched case-insensitively at any level; "Parent > Child"
 	// names the one meant, and a name that addresses more than one section is refused as ambiguous. With
@@ -40,12 +45,25 @@ type Edit struct {
 	// Replaced is what a substitute answered — how many occurrences it changed, one or more.
 	// EditConcept sets it; it is 0 for the other operations.
 	Replaced int `json:"-"`
+	// Set gives one key of the frontmatter a value: exactly one entry, and the value is written as the
+	// caller wrote it — one line `key: value`, quoted by nobody and re-marshalled by nobody. The key's
+	// line is replaced where it stands; a key the frontmatter lacks is added as the block's last line.
+	// It takes no section's operation and not Clear.
+	Set map[string]string `json:"set"`
+	// Clear removes from the frontmatter the key it names, with the indented lines of a block value
+	// under it. Empty is no clear. The frontmatter must have the key.
+	Clear string `json:"clear"`
+	// Key is the frontmatter's key a set or a clear addressed. EditConcept sets it; it is empty for
+	// the other operations.
+	Key string `json:"-"`
 }
 
 var (
 	// ErrInvalidSection marks an edit that cannot be made: two operations at
 	// once, a heading with no text or of more than one line, a name that
-	// addresses several sections, an append or a rename that would double a heading.
+	// addresses several sections, an append or a rename that would double a heading,
+	// and a frontmatter key that is the model's, is not there to be cleared, or a value
+	// that leaves the block unparsable.
 	ErrInvalidSection = errors.New("capsa: invalid section")
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
@@ -74,9 +92,10 @@ func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
 // identifiers only). changed is false when the body reads the same after the edit; the expected version
 // is still checked. A replace changes the text under the heading up to its first subsection; a delete
 // takes the subsections with it; a rename keeps the text and changes the heading; a substitute changes one literal
-// text inside the section and nothing else. The frontmatter is
-// never touched; when the file carries `verified` events and the body changed, `generated.at` is stamped
-// anew, so the concept reads as unverified until a person confirms it again.
+// text inside the section and nothing else; a set or a clear changes one line of the frontmatter and nothing of the
+// body. The five section operations never touch the frontmatter; when the file carries `verified` events and the
+// content changed, `generated.at` is stamped anew, so the concept reads as unverified until a person confirms it
+// again — as on every write that changes a file under a badge.
 func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, e *Edit, opts ...WriteOption) (*ConceptView, bool, error) {
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
@@ -89,7 +108,7 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, false, err
 	}
-	e.Replaced = info.replaced
+	e.Replaced, e.Key = info.replaced, info.key
 	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs(store.ActionConceptEdit, editDetail(info)))...)
 	if v != nil {
 		v.Changed = changed // the same answer as the second return value
@@ -98,11 +117,12 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 }
 
 // editInfo says what an edit did: its operation, the position of the heading among the body's headings (1-based; 0 for an append)
-// and, for a substitute, how many occurrences changed.
+// and, for a substitute, how many occurrences changed; for a frontmatter operation, the key.
 type editInfo struct {
 	op       string
 	heading  int
 	replaced int
+	key      string
 }
 
 // editableConcept is the concept a section edit addresses: its bundle must exist (an edit creates nothing),
@@ -164,6 +184,9 @@ func editDetail(info editInfo) map[string]any {
 	if info.heading > 0 {
 		detail["heading"] = info.heading
 	}
+	if info.op == opFrontmatter {
+		detail["key"] = info.key // the key, never the value
+	}
 	if info.op == opSubstitute {
 		detail["replaced"] = info.replaced // a count, never a text
 	}
@@ -180,6 +203,9 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 	if !ok {
 		return "", editInfo{}, ErrInvalidConcept
 	}
+	if e.frontmatterOp() {
+		return frontmatterEdit(front, body, e)
+	}
 	o := okf.SplitSections(body)
 	nl := bodyLineBreak(body)
 	if e.Append {
@@ -193,6 +219,9 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 func checkEdit(e *Edit) error {
 	if e == nil {
 		return fmt.Errorf("%w: no edit given", ErrInvalidSection)
+	}
+	if e.frontmatterOp() {
+		return checkFrontmatter(e)
 	}
 	if e.Find != "" {
 		return checkSubstitute(e)
@@ -231,6 +260,436 @@ func checkSubstitute(e *Edit) error {
 		return fmt.Errorf("%w: the replacement is the text itself", ErrInvalidSection)
 	}
 	return nil
+}
+
+// opFrontmatter is what the answer and the audit row call a set or a clear of one key of the frontmatter.
+const opFrontmatter = "frontmatter"
+
+// frontmatterOp says whether the edit carries the frontmatter's operation: a set or a clear.
+func (e *Edit) frontmatterOp() bool { return e.Set != nil || e.Clear != "" }
+
+// notBlank says whether a string says something: not empty, not spaces only.
+func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
+
+// leaseKeys are the seven properties of a task's lease, as the task tools write them: a line edit may not.
+var leaseKeys = []string{"lease_token", "lease_holder", "lease_claimed_at", "lease_until", "lease_session", "lease_harness", "lease_machine"}
+
+// maxKeyBytes is the bound of a key of the frontmatter — a set's as a clear's: a key is short, so a refusal
+// that names it stays inside the byte budget of every answer.
+const maxKeyBytes = 256
+
+// lineBreaks are the characters YAML reads as a line break: LF, CR, NEL, LS and PS. A value is one line, and no
+// one of them lets a second key in behind it.
+const lineBreaks = "\r\n\u0085\u2028\u2029"
+
+// checkFrontmatter refuses a frontmatter operation that says two things or none — set and clear together, a set
+// with no key or with two, beside the text or the flag of another operation —, a key of the model's, a key that is
+// not a plain name, and a value of more than one line: the line edit writes one line. The model's keys keep
+// their own reasons, so they are asked first.
+func checkFrontmatter(e *Edit) error {
+	switch {
+	case e.Clear != "" && e.Set != nil:
+		return fmt.Errorf("%w: set and clear take one key each, not both", ErrInvalidSection)
+	case notBlank(e.Section) || notBlank(e.Content) || e.Append || e.Delete || notBlank(e.Rename) || e.Find != "" || e.ReplaceWith != nil || e.All:
+		return fmt.Errorf("%w: set or clear changes one key of the frontmatter: it takes no section, content, append, delete, rename, find, replace_with or all", ErrInvalidSection)
+	case e.Set != nil && len(e.Set) != 1:
+		return fmt.Errorf("%w: set takes exactly one key of the frontmatter", ErrInvalidSection)
+	}
+	key, value := e.Clear, ""
+	if e.Set != nil {
+		for k, v := range e.Set {
+			key, value = k, v
+		}
+	}
+	if err := refuseModelKey(key); err != nil {
+		return err
+	}
+	if err := refusePlainKey(key); err != nil {
+		return err
+	}
+	if strings.ContainsAny(value, lineBreaks) {
+		return fmt.Errorf("%w: the value of %s is one line, as you write it; a block is memory_store's", ErrInvalidSection, key)
+	}
+	return nil
+}
+
+// plainKeyRule is the rule of a key of the frontmatter, as a refusal says it on every door.
+const plainKeyRule = "a key of the frontmatter is a plain name: letters, digits, underscore, hyphen and dot, its first a letter, a digit or an underscore, at most 256 characters"
+
+// refusePlainKey refuses a key that is not a plain name, saying the rule — and the key when its quoted form is
+// short enough to be one: a control character is escaped four bytes wide, and a key of such bytes is not named.
+// Never a value. A key is read as the parser reads it: a quoted `"status"` or `status :` would be
+// the model's key under another spelling, `x:y` another key, and the line edit matches a plain name alone.
+func refusePlainKey(key string) error {
+	if isPlainKey(key) {
+		return nil
+	}
+	named := ""
+	if quoted := strconv.Quote(key); key != "" && len(quoted) <= maxKeyBytes {
+		named = " — " + quoted + " is not one"
+	}
+	return fmt.Errorf("%w: %s%s", ErrInvalidSection, plainKeyRule, named)
+}
+
+// isPlainKey says whether key is a plain name: not empty, at most maxKeyBytes, ASCII letters, digits, `_`, `-`
+// and `.` alone, and its first a letter, a digit or `_`.
+func isPlainKey(key string) bool {
+	if key == "" || len(key) > maxKeyBytes {
+		return false
+	}
+	for i := range len(key) {
+		if c := key[i]; !plainKeyByte(c) && (c != '-' && c != '.' || i == 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// plainKeyByte says whether c is a letter, a digit or the underscore.
+func plainKeyByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+// refuseModelKey refuses a key the model owns, with the reason: the tools that own the key write it, and a
+// line edit may not. Every other key is the author's. A record capsa keeps is the model's too: `generated` is
+// renewed on a write under a badge, so a line edit's clear of it would answer a key the stored file still
+// holds — and on a file without a badge it would forge or erase who made the document.
+func refuseModelKey(key string) error {
+	why := ""
+	switch key {
+	case "verified":
+		why = "verified is the administrator's: a person confirms a document"
+	case "generated":
+		why = "generated is the record of a document's making: memory_store stores it as the author wrote it, and capsa renews it under a badge"
+	case "type":
+		why = "type is the model's: memory_store writes a concept's type"
+	case "status":
+		why = "status is the model's: memory_deprecate retires a concept, and the task tools write a task's status"
+	case "trust_tier":
+		why = "trust_tier is the model's: memory_store writes a concept's trust tier"
+	case "superseded_by":
+		why = "superseded_by is the model's: memory_deprecate retires a concept"
+	case okf.DependsOnKey, okf.RankKey:
+		why = key + " is a task's field: the task tools write a task's fields"
+	default:
+		if slices.Contains(leaseKeys, key) {
+			why = key + " is a task's lease: the task tools write a task's fields"
+		}
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrInvalidSection, why)
+}
+
+// frontmatterEdit is the file with one key of its frontmatter set or cleared, as a line edit: the key's line is
+// replaced where it stands — its indentation and its `key:` kept, the value's bytes the caller's — and what is
+// under it goes with it: the indented lines of a block value, the items of an indentless sequence, the other
+// lines of a quoted or a block scalar; a key the frontmatter lacks is added as the block's last line, above a
+// `...` that ends the document; a clear takes the line and what is under it. Every other line of the frontmatter
+// and the whole body stand byte for byte, the file's own line endings kept. The result is parsed before it is
+// returned — the last guard: a frontmatter that no longer parses is refused naming the key — never the value,
+// which the parser's own message may quote — and nothing is written. A block the parser does not read as a
+// mapping is refused the same way, naming nothing of it. Then the guard (frontmatterGuard): the splice changed
+// one key and nothing of what the block reads.
+func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editInfo, error) {
+	key, value, set := e.Clear, "", false
+	if e.Set != nil {
+		set = true
+		for k, v := range e.Set {
+			key, value = k, v
+		}
+	}
+	verb := "clearing"
+	if set {
+		verb = "setting"
+	}
+	refused := func() error { return fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verb, key) }
+	lines := front.Lines
+	at, end, indent, err := keyLine(front, key)
+	if err != nil {
+		return "", editInfo{}, refused()
+	}
+	if !set && at < 0 {
+		return "", editInfo{}, fmt.Errorf("%w: the frontmatter has no key %q to clear", ErrInvalidSection, key)
+	}
+	before, err := fmValues(front.Text())
+	if err != nil {
+		return "", editInfo{}, refused()
+	}
+	out := make([]string, 0, len(lines)+1)
+	switch {
+	case !set:
+		out = append(out, lines[:at]...)
+		out = append(out, lines[end:]...)
+	case at < 0:
+		doc := documentEnd(lines, end)
+		out = append(out, lines[:doc]...)
+		out = append(out, rootIndent(lines)+key+": "+value+lineBreak(front.Open))
+		out = append(out, lines[doc:]...)
+	default:
+		out = append(out, lines[:at]...)
+		out = append(out, indent+key+": "+value+lineBreak(lines[at]))
+		out = append(out, lines[end:]...)
+	}
+	front.Lines = out
+	content := front.String() + body
+	if _, err := parse("", content); err != nil {
+		return "", editInfo{}, refused()
+	}
+	if err := frontmatterGuard(before, front.Text(), key, value, set); err != nil {
+		return "", editInfo{}, err
+	}
+	return content, editInfo{op: opFrontmatter, key: key}, nil
+}
+
+// fmValues is a block as a reader gets it: the mapping of its root values, decoded as a bundle's index is
+// (yaml.Unmarshal into a map) — an alias is resolved, so two blocks compare by what a reader reads. A block that
+// does not decode is an error naming nothing of it.
+func fmValues(text string) (map[string]any, error) {
+	var m map[string]any
+	if err := yaml.Unmarshal([]byte(text), &m); err != nil {
+		return nil, errNotAMapping
+	}
+	return m, nil
+}
+
+// frontmatterGuard is what makes a set or a clear true rather than hoped: after the splice every other root
+// value is what it was, a set leaves the key reading as the value reads alone — an alias, an anchor or a tag that
+// does not read the same alone is refused; the caller's text is quoted by nobody — and a clear leaves the key
+// absent; or the edit is refused, nothing written. A block that does not decode after the splice does not
+// parse, and is refused as the last guard refuses it.
+func frontmatterGuard(before map[string]any, text, key, value string, set bool) error {
+	after, err := fmValues(text)
+	if err != nil {
+		return fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verbOf(set), key)
+	}
+	for k, v := range before {
+		if w, ok := after[k]; k != key && (!ok || !reflect.DeepEqual(v, w)) {
+			return changedAnother(set, key)
+		}
+	}
+	for k := range after {
+		if k != key {
+			if _, ok := before[k]; !ok {
+				return changedAnother(set, key)
+			}
+		}
+	}
+	if set {
+		alone, err := fmValues(key + ": " + value + "\n")
+		v, ok := after[key]
+		if err != nil || !ok || !reflect.DeepEqual(v, alone[key]) {
+			return fmt.Errorf("%w: setting %q would not read as written", ErrInvalidSection, key)
+		}
+	} else if _, ok := after[key]; ok {
+		return fmt.Errorf("%w: clearing %q would not read as written", ErrInvalidSection, key)
+	}
+	return nil
+}
+
+// changedAnother is the guard's refusal of a splice that moved what another key reads — a retained blank line
+// a `|+` neighbour swallows, an anchor a value redefines.
+func changedAnother(set bool, key string) error {
+	return fmt.Errorf("%w: %s %q would change another key of the frontmatter", ErrInvalidSection, verbOf(set), key)
+}
+
+// verbOf is the operation as the guard's refusals name it.
+func verbOf(set bool) string {
+	if set {
+		return "setting"
+	}
+	return "clearing"
+}
+
+// documentEnd is the line of the block that ends its document — `...` at the block's own indentation, at or
+// after from — and the end of the block when no line does: a key added goes above it. The search starts at the
+// last pair's end, so a `...` inside a quoted scalar of that pair is no line of the document's end.
+func documentEnd(lines []string, from int) int {
+	root := rootIndent(lines)
+	for i := max(from, 0); i < len(lines); i++ {
+		if lead := leading(lines[i]); len(lead) == len(root) && isMarker(lines[i][len(lead):], "...") {
+			return i
+		}
+	}
+	return len(lines)
+}
+
+// isMarker says whether rest — a line without its indentation — is the marker alone: its text, then a space, a
+// tab or the end of the line.
+func isMarker(rest, text string) bool {
+	rest = strings.TrimRight(rest, "\r\n")
+	return strings.HasPrefix(rest, text) && (len(rest) == len(text) || rest[len(text)] == ' ' || rest[len(text)] == '\t')
+}
+
+// errNotAMapping says that the frontmatter's block is no mapping the YAML parser reads: it does not decode, it is
+// empty, or it is a sequence or a scalar — or a key's node stands on no line of the block. It names nothing of the
+// block: the parser's own message may quote a value.
+var errNotAMapping = errors.New("capsa: the frontmatter is not a YAML mapping")
+
+// fmPair is one pair of the frontmatter's top mapping, as the YAML parser reads the block.
+type fmPair struct {
+	name  string     // the key as the parser reads it
+	line  int        // the line of the block its key node starts on
+	plain bool       // that line is the key's own line in the plain form
+	kind  yaml.Kind  // the kind of the pair's value node
+	style yaml.Style // and its style
+}
+
+// oneLine says whether the pair's value is one line the parser reads: a scalar that is no block scalar, or an
+// alias. A comment under such a value is no line of it, wherever it is indented; a block scalar's and a
+// collection's deeper lines are theirs.
+func (p fmPair) oneLine() bool {
+	return p.kind == yaml.AliasNode || p.kind == yaml.ScalarNode && p.style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0
+}
+
+// frontmatterPairs reads the block as the YAML parser reads it: each pair of the top mapping with the line of
+// the block its key node starts on and the kind of its value. A block that does not decode as a mapping, or
+// whose key node stands on no line of the block, is an error naming nothing of it.
+func frontmatterPairs(front okf.Frontmatter) ([]fmPair, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(front.Text()), &doc); err != nil {
+		return nil, errNotAMapping
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errNotAMapping
+	}
+	root, of, lines := doc.Content[0], lineOf(front.Lines), front.Lines
+	pairs := make([]fmPair, 0, len(root.Content)/2)
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		k, v, line := root.Content[i], root.Content[i+1], -1
+		if k.Line >= 1 && k.Line <= len(of) {
+			line = of[k.Line-1]
+		}
+		if line < 0 {
+			return nil, errNotAMapping
+		}
+		plain := k.Kind == yaml.ScalarNode && keyIsLine(lines[line][len(leading(lines[line])):], k.Value)
+		pairs = append(pairs, fmPair{name: k.Value, line: line, plain: plain, kind: v.Kind, style: v.Style})
+	}
+	return pairs, nil
+}
+
+// lineOf maps the lines of the YAML scanner to the lines of the block: of[L-1] is the index of the block's
+// line where the scanner's line L — a node's Line — starts, and -1 where none does. A line of the block is one
+// line to the scanner, and more when it carries a line break of another kind inside it.
+func lineOf(lines []string) []int {
+	of := make([]int, 0, len(lines))
+	for i, line := range lines {
+		of = append(of, i)
+		for range scannerLines(line) - 1 {
+			of = append(of, -1)
+		}
+	}
+	return of
+}
+
+// scannerLines is how many lines the YAML scanner reads in a line of the block — it reads each with a line feed
+// at its end: one, and one more for every line break inside it: a carriage return alone, NEL, LS or PS.
+func scannerLines(line string) int {
+	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r") + "\n"
+	n := 0
+	for i := 0; i < len(line); i++ {
+		switch {
+		case line[i] == '\r':
+			if i+1 < len(line) && line[i+1] == '\n' {
+				i++
+			}
+			n++
+		case line[i] == '\n':
+			n++
+		case strings.HasPrefix(line[i:], "\u0085"), strings.HasPrefix(line[i:], "\u2028"), strings.HasPrefix(line[i:], "\u2029"):
+			n++
+		}
+	}
+	return n
+}
+
+// keyLine finds a frontmatter key's own line among the lines of its block — the line the YAML parser gives its
+// key node, written in the plain form — and where what is under it ends (pairEnd). The parser's nodes say the
+// keys and never the shape of a line: a line inside a quoted scalar that reads like a key is no key's. at is -1
+// when the parser has no such key at the root, or when its key node sits on a line that is not the plain form —
+// quoted, a space before its colon, beside the key of its own pair's line —; and end is then the last pair's
+// end, where a new key's search for the document's end starts.
+func keyLine(front okf.Frontmatter, key string) (at, end int, indent string, err error) {
+	pairs, err := frontmatterPairs(front)
+	if err != nil {
+		return -1, 0, "", err
+	}
+	lines := front.Lines
+	at, end = -1, pairEnd(pairs, lines, len(pairs)-1)
+	for i, p := range pairs {
+		if p.name != key || !p.plain || i+1 < len(pairs) && pairs[i+1].line <= p.line {
+			continue
+		}
+		at, indent, end = p.line, leading(lines[p.line]), pairEnd(pairs, lines, i)
+		break
+	}
+	return at, end, indent, nil
+}
+
+// pairEnd is where the value of the pair i ends: the line before the next pair's key node, or the end of the
+// block, without the lines that end it (precedesNextKey) — they are the next key's own and stay. No pair (i
+// below zero) ends at the block's first line. The document's end ends the last pair's span wherever a comment
+// stands after it: a line indented deeper after `...` is no line of the value, though the trim from the end
+// stops at such a line under a block scalar.
+func pairEnd(pairs []fmPair, lines []string, i int) int {
+	if i < 0 {
+		return 0
+	}
+	end := len(lines)
+	if i+1 < len(pairs) {
+		end = pairs[i+1].line
+	} else if doc := documentEnd(lines, pairs[i].line+1); doc < end {
+		end = doc
+	}
+	root := rootIndent(lines)
+	for end > pairs[i].line+1 && precedesNextKey(lines[end-1], root, pairs[i].oneLine()) {
+		end--
+	}
+	return end
+}
+
+// keyIsLine says whether rest — a line without its indentation — is the key's own line: the key, its colon, and
+// after the colon a space, a tab or the end of the line. `x:y` is the line of another key.
+func keyIsLine(rest, key string) bool {
+	if !strings.HasPrefix(rest, key+":") {
+		return false
+	}
+	after := strings.TrimRight(rest[len(key)+1:], "\r\n")
+	return after == "" || after[0] == ' ' || after[0] == '\t'
+}
+
+// precedesNextKey says whether a line at the end of a key's span is the next key's own rather than the value's:
+// blank; the document's end (`...`) or the `?` that opens the next pair's explicit key, each at the block's own
+// indentation; or a comment — under a value of one line (oneLine) wherever it is indented, and under any other
+// value indented no deeper than the block's keys: its deeper lines are the value's.
+func precedesNextKey(line, root string, oneLine bool) bool {
+	lead := leading(line)
+	rest := strings.TrimRight(line[len(lead):], "\r\n")
+	switch {
+	case rest == "":
+		return true
+	case strings.HasPrefix(rest, "#"):
+		return oneLine || len(lead) <= len(root)
+	case len(lead) == len(root):
+		return isMarker(rest, "...") || isMarker(rest, "?")
+	}
+	return false
+}
+
+// leading is a line's indentation: its spaces and tabs.
+func leading(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
+
+// rootIndent is the indentation of a frontmatter block's own keys: that of its first line that is neither
+// blank nor a comment.
+func rootIndent(lines []string) string {
+	for _, line := range lines {
+		if rest := line[len(leading(line)):]; strings.TrimSpace(rest) != "" && !strings.HasPrefix(rest, "#") {
+			return leading(line)
+		}
+	}
+	return ""
 }
 
 // substituteSection is the body with every occurrence of e.Find replaced by e.ReplaceWith in the own text of section

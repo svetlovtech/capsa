@@ -359,7 +359,7 @@ func TestSchemas(t *testing.T) {
 		want   []string
 	}{
 		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
-		"edit":         {editSchema, []string{"all", "append", keyBundle, keyContent, "delete", fieldExpectedVersion, "find", keyPath, "rename", "replace_with", "section"}},
+		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", keyPath, "rename", "replace_with", "section", "set"}},
 		toolTaskCreate: {taskCreateSchema, []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
 	} {
 		var schema struct {
@@ -1721,8 +1721,9 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Ghost","content":"x"}`), "Error: memory_edit: capsa: section not found: \"Ghost\"")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/missing","section":"X","content":"x"}`), "not found")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
-	// The schema refuses the rest before the handler.
-	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`), "section")
+	// A call that names no operation is the handler's — the schema requires bundle and path alone; the rest
+	// the schema refuses before it.
+	assert.Equal(t, "Error: memory_edit: a replace needs the section's new text in content", e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`))
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
 
@@ -1796,6 +1797,184 @@ func TestMemoryEditSubstitute(t *testing.T) {
 	assert.Equal(t, 1, schema.Properties["find"].MinLength)
 	assert.Equal(t, 4096, schema.Properties["find"].MaxLength)
 	assert.Equal(t, maxRequestBytes, schema.Properties["replace_with"].MaxLength, "the bound of a body is the bound of the request that carries it")
+}
+
+// memory_edit sets or clears one key of the frontmatter: the answer says op frontmatter and the key, the five
+// operations' answers carry no key, and every refusal names the key or the reason — never a value. The schema
+// holds set to one key of a string value and clear to a string of 1 to 256 characters.
+func TestMemoryEditFrontmatter(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	file := "---\ntype: How-to\ntitle: Restore\nstale_after: 2026-03-01\ntags:\n  - a\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	call := `{"bundle":"ops","path":"runbooks/restore",`
+	edit := func(args string) map[string]any { return e.must(toolMemoryEdit, call+args+`}`) }
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+	const takes = "Error: memory_edit: capsa: invalid section: set or clear changes one key of the frontmatter: it takes no section, content, append, delete, rename, find, replace_with or all"
+
+	// The refusals come first and write nothing: a key or a reason — never a value.
+	for args, want := range map[string]string{
+		`"set":{"stale_after":"2027-01-01"},"section":"Backup"`:      takes,
+		`"clear":"tags","append":true,"section":"New","content":"x"`: takes,
+		`"clear":"tags","find":"a","replace_with":"b","section":"X"`: takes,
+		`"set":{"stale_after":"2027-01-01"},"clear":"tags"`:          "Error: memory_edit: capsa: invalid section: set and clear take one key each, not both",
+		`"set":{"x-reviewer":"a\nb"}`:                                "Error: memory_edit: capsa: invalid section: the value of x-reviewer is one line, as you write it; a block is memory_store's",
+		`"set":{"verified":"human:bob"}`:                             "Error: memory_edit: capsa: invalid section: verified is the administrator's: a person confirms a document",
+		`"set":{"generated":"human:bob"}`:                            "Error: memory_edit: capsa: invalid section: generated is the record of a document's making: memory_store stores it as the author wrote it, and capsa renews it under a badge",
+		`"set":{"status":"stable"}`:                                  "Error: memory_edit: capsa: invalid section: status is the model's: memory_deprecate retires a concept, and the task tools write a task's status",
+		`"set":{"x-capsa-rank":"3"}`:                                 "Error: memory_edit: capsa: invalid section: x-capsa-rank is a task's field: the task tools write a task's fields",
+		`"clear":"lease_until"`:                                      "Error: memory_edit: capsa: invalid section: lease_until is a task's lease: the task tools write a task's fields",
+		`"clear":"ghost"`:                                            `Error: memory_edit: capsa: invalid section: the frontmatter has no key "ghost" to clear`,
+		`"set":{"x-broken":"[unterminated zz-quiet-value"}`:          `Error: memory_edit: capsa: frontmatter does not parse after setting "x-broken"`,
+		`"set":{"\"status\"":"deprecated"}`:                          "Error: memory_edit: capsa: invalid section: " + plainKeyRule + ` — "\"status\"" is not one`,
+		`"set":{"status ":"deprecated"}`:                             "Error: memory_edit: capsa: invalid section: " + plainKeyRule + ` — "status " is not one`,
+		`"clear":"tags "`:                                            "Error: memory_edit: capsa: invalid section: " + plainKeyRule + ` — "tags " is not one`,
+		`"set":{"x-note":"one\u0085status: deprecated"}`:             "Error: memory_edit: capsa: invalid section: the value of x-note is one line, as you write it; a block is memory_store's",
+		`"set":{"x-note":"one\u2028status: deprecated"}`:             "Error: memory_edit: capsa: invalid section: the value of x-note is one line, as you write it; a block is memory_store's",
+	} {
+		t.Run(args, func(t *testing.T) {
+			got := e.fails(toolMemoryEdit, call+args+`}`)
+			assert.Contains(t, got, want)
+			assert.NotContains(t, got, "zz-quiet-value", "a refusal carries no value")
+			assert.NotContains(t, got, "[unterminated", "a refusal carries no value")
+			assert.NotContains(t, got, "deprecated", "a refusal carries no value")
+		})
+	}
+	assert.Equal(t, file, content(), "a refused set writes nothing")
+	assert.NotContains(t, content(), "status: deprecated", "a status behind a line break never reaches the file")
+
+	// A key past the bound is refused by the rule and not named: the answer stays inside the byte budget.
+	long := e.fails(toolMemoryEdit, call+`"set":{"`+strings.Repeat("k", 40000)+`":"v"}`+`}`)
+	assert.Contains(t, long, "Error: memory_edit: capsa: invalid section: "+plainKeyRule)
+	assert.Less(t, len(long), 512, "no answer echoes a key of 40000 characters")
+	// A key whose quoted form is past the bound is not named: a control character is escaped four bytes wide.
+	nul := e.fails(toolMemoryEdit, call+`"set":{"`+strings.Repeat("\\u0000", 256)+`":"v"}`+`}`)
+	assert.Contains(t, nul, "Error: memory_edit: capsa: invalid section: "+plainKeyRule)
+	assert.NotContains(t, nul, "x00", "a key whose quoted form is past the bound is not named")
+	assert.Less(t, len(nul), 512)
+	assert.Equal(t, file, content(), "and nothing is written")
+
+	// Set in place: the line where it stands; every other byte stands.
+	r := edit(`"set":{"stale_after":"2027-01-01"}`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "frontmatter", "key": "stale_after"}, r)
+	stamped := strings.Replace(file, "stale_after: 2026-03-01\n", "stale_after: 2027-01-01\n", 1)
+	assert.Equal(t, stamped, content(), "every other byte stands")
+
+	// A retried set lands the line already there: no version.
+	r = edit(`"set":{"stale_after":"2027-01-01"}`)
+	assert.Equal(t, false, r["changed"])
+	assert.EqualValues(t, 2, r[keyVersion])
+
+	// A new key as the last line, before the closing delimiter.
+	r = edit(`"set":{"x-reviewer":"ops"}`)
+	assert.Equal(t, "x-reviewer", r["key"])
+	assert.Equal(t, "frontmatter", r["op"])
+	assert.Equal(t, strings.Replace(stamped, "  - a\n---", "  - a\nx-reviewer: ops\n---", 1), content())
+
+	// A block value cleared with its lines; the expected version honoured.
+	r = edit(`"clear":"tags","expected_version":3`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(4), "changed": true, "op": "frontmatter", "key": "tags"}, r)
+	assert.Equal(t, strings.Replace(stamped, "tags:\n  - a\n", "x-reviewer: ops\n", 1), content())
+
+	// A key's line is the line the parser gives its node: `title: secret` inside the scalar of another key is no
+	// key — a set adds it as the block's last line, the scalar standing byte for byte, and a clear is refused.
+	const quoted = "---\ntype: How-to\nx-quoted: \"hello\ntitle: secret\nend\"\nowner: team\n---\n# Quoted\n\nText.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/quoted","content":`+js(quoted)+`}`)
+	at := `{"bundle":"ops","path":"runbooks/quoted",`
+	quotedNow := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/quoted"}`)["content"].(string)
+	}
+	assert.Contains(t, e.fails(toolMemoryEdit, at+`"clear":"title"}`), `the frontmatter has no key "title" to clear`)
+	assert.Equal(t, quoted, quotedNow(), "the refused clear writes nothing")
+	r = e.must(toolMemoryEdit, at+`"set":{"title":"changed"}}`)
+	assert.Equal(t, [4]any{opsBundle, "runbooks/quoted", float64(2), true}, [4]any{r[keyBundle], r[keyPath], r[keyVersion], r["changed"]})
+	assert.Equal(t, [2]any{"frontmatter", "title"}, [2]any{r["op"], r["key"]})
+	assert.Equal(t, strings.Replace(quoted, "owner: team\n---", "owner: team\ntitle: changed\n---", 1), quotedNow(), "the scalar stands byte for byte, and the key is the block's last line")
+	r = e.must(toolMemoryEdit, at+`"set":{"x-quoted":"plain"}}`)
+	assert.Equal(t, "x-quoted", r["key"])
+	assert.Equal(t, "---\ntype: How-to\nx-quoted: plain\nowner: team\ntitle: changed\n---\n# Quoted\n\nText.\n", quotedNow(), "the scalar's lines are replaced with its key's line")
+
+	// The guard: after the splice every other key reads as it did and the key as the caller wrote it, or the edit
+	// is refused — an error naming the key, never a value — and nothing is written.
+	const keep = "---\ntype: How-to\ndescription: |+\n  Keep\nx: old\n\nowner: team\n---\n# Keep\n\nText.\n"
+	const anchor = "---\ntype: How-to\nowner: &g team\nx: old\ntitle: *g\n---\n# Anchor\n\nText.\n"
+	const ended = "---\ntype: How-to\nx: old\n...\n---\n# End\n\nText.\n"
+	for path, text := range map[string]string{"runbooks/kept": keep, "runbooks/anchored": anchor, "runbooks/ended": ended} {
+		e.must(toolMemoryStore, `{"bundle":"ops","path":"`+path+`","content":`+js(text)+`}`)
+	}
+	now := func(path string) string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"`+path+`"}`)["content"].(string)
+	}
+	for _, c := range []struct{ path, args, want string }{
+		{"runbooks/kept", `"clear":"x"`, `Error: memory_edit: capsa: invalid section: clearing "x" would change another key of the frontmatter`},
+		{"runbooks/anchored", `"set":{"x":"&g revised"}`, `Error: memory_edit: capsa: invalid section: setting "x" would change another key of the frontmatter`},
+		{"runbooks/anchored", `"set":{"x":"*g"}`, `Error: memory_edit: capsa: invalid section: setting "x" would not read as written`},
+	} {
+		got := e.fails(toolMemoryEdit, `{"bundle":"ops","path":"`+c.path+`",`+c.args+`}`)
+		assert.Contains(t, got, c.want)
+		for _, value := range []string{"Keep", "team", "old", "revised"} {
+			assert.NotContains(t, got, value, "a refusal names the key and never a value")
+		}
+	}
+	assert.Equal(t, keep, now("runbooks/kept"), "a refused clear writes nothing")
+	assert.Equal(t, anchor, now("runbooks/anchored"), "and a refused set")
+
+	// A new key lands above the document's end, and the last key's clear leaves the end standing.
+	r = e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/ended","set":{"x":"new"}}`)
+	assert.Equal(t, [4]any{opsBundle, "runbooks/ended", float64(2), true}, [4]any{r[keyBundle], r[keyPath], r[keyVersion], r["changed"]})
+	assert.Equal(t, [2]any{"frontmatter", "x"}, [2]any{r["op"], r["key"]})
+	assert.Equal(t, "---\ntype: How-to\nx: new\n...\n---\n# End\n\nText.\n", now("runbooks/ended"))
+	r = e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/ended","clear":"x"}`)
+	assert.Equal(t, [2]any{float64(3), true}, [2]any{r[keyVersion], r["changed"]})
+	assert.Equal(t, "---\ntype: How-to\n...\n---\n# End\n\nText.\n", now("runbooks/ended"))
+
+	// The document's end ends the span of a block scalar too: a comment indented deeper after it stays.
+	const after = "---\ntype: How-to\nx: |\n  old\n...\n  # keep\n---\n# End\n\nText.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/after","content":`+js(after)+`}`)
+	r = e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/after","clear":"x"}`)
+	assert.Equal(t, [2]any{"x", true}, [2]any{r["key"], r["changed"]})
+	assert.Equal(t, "---\ntype: How-to\n...\n  # keep\n---\n# End\n\nText.\n", now("runbooks/after"))
+	e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/after","set":{"x":"new"}}`)
+	assert.Equal(t, "---\ntype: How-to\nx: new\n...\n  # keep\n---\n# End\n\nText.\n", now("runbooks/after"), "an absent key lands above the document's end")
+
+	// The five operations answer as before: no key stands in their answer.
+	r = edit(`"section":"Backup","content":"Take two backups first."`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(5), "changed": true, "op": "replace"}, r)
+
+	// A task's frontmatter is the task tools'.
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"guarded"}`)
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"tasks/guarded","clear":"x-capsa-rank"}`), "Error: memory_edit: tasks/guarded is a task: its frontmatter is written by the task tools (task_update; task_create), not memory_edit")
+	assert.Contains(t, f.endpoint(t, f.plain[tokenReader]).fails(toolMemoryEdit, call+`"set":{"title":"x"}}`), `no "write" scope`)
+
+	// The schema's bounds: set is one key of a string value; clear is a string of 1 to 256 characters.
+	for args, name := range map[string]string{
+		`"set":{"title":"x","tags":"y"}`: "set",
+		`"set":{}`:                       "set",
+		`"set":{"title":1}`:              "set",
+		`"clear":""`:                     "clear",
+		`"clear":"` + strings.Repeat("x", 257) + `"`: "clear",
+	} {
+		assert.Contains(t, e.fails(toolMemoryEdit, call+args+`}`), name)
+	}
+	var schema struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			MinProperties int    `json:"minProperties"`
+			MaxProperties int    `json:"maxProperties"`
+			MinLength     int    `json:"minLength"`
+			MaxLength     int    `json:"maxLength"`
+			Description   string `json:"description"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(editSchema), &schema))
+	assert.Equal(t, []string{"bundle", "path"}, schema.Required, "a frontmatter key is set without a section")
+	assert.Equal(t, [2]int{1, 1}, [2]int{schema.Properties["set"].MinProperties, schema.Properties["set"].MaxProperties})
+	assert.Equal(t, [2]int{1, 256}, [2]int{schema.Properties["clear"].MinLength, schema.Properties["clear"].MaxLength})
+	// A key's bound is written where a value's is: no schema keyword names it for a property's name,
+	// so the description says it — the bound the handler refuses by, without echoing the key.
+	assert.Contains(t, schema.Properties["set"].Description, fmt.Sprintf("one key of at most %d characters", maxKeyBytes))
 }
 
 // memory_deprecate takes expected_version: a stale one is refused with both

@@ -134,8 +134,8 @@ var (
 	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version, or substitute one literal text inside it (find, replace_with); the frontmatter stays. " +
-			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
+		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version, or substitute one literal text inside it (find, replace_with); or set or clear one frontmatter key (set, clear). " +
+			"Does not edit a task (task_update). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
 	}
@@ -643,6 +643,10 @@ type editInput struct {
 	ReplaceWith *string `json:"replace_with"`
 	// All replaces every occurrence of Find.
 	All bool `json:"all"`
+	// Set gives one key of the frontmatter its value, as the caller wrote it; nil when absent.
+	Set map[string]string `json:"set"`
+	// Clear removes the key of the frontmatter it names; empty: absent.
+	Clear string `json:"clear"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
 }
@@ -655,10 +659,12 @@ type editOutput struct {
 	Path    string `json:"path"`
 	Version int    `json:"version"`
 	Changed bool   `json:"changed"`
-	// Op is what was done: replace, append, delete, rename or substitute.
+	// Op is what was done: replace, append, delete, rename, substitute or frontmatter.
 	Op string `json:"op"`
 	// Replaced is how many occurrences a substitute changed, one or more; absent on the other operations.
 	Replaced int `json:"replaced,omitempty"`
+	// Key is the frontmatter's key a set or a clear addressed; absent on the other operations.
+	Key string `json:"key,omitempty"`
 	// Lint is as on memory_store: what the linter found in the file as the
 	// edit left it, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
@@ -1882,8 +1888,8 @@ func (s *Server) restore(ctx context.Context, _ *gomcp.CallToolRequest, in resto
 	return nil, out, nil
 }
 
-// edit replaces, appends, deletes, renames — or substitutes a text inside — one section. The combinations the schema
-// cannot refuse are refused here, before anything is read.
+// edit replaces, appends, deletes, renames — or substitutes a text inside — one section, or sets or clears one
+// key of the frontmatter. The combinations the schema cannot refuse are refused here, before anything is read.
 func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out editOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
@@ -1899,13 +1905,13 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	}
 	ed := &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
-		Find: in.Find, ReplaceWith: in.ReplaceWith, All: in.All,
+		Find: in.Find, ReplaceWith: in.ReplaceWith, All: in.All, Set: in.Set, Clear: in.Clear,
 	}
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, ed, opts...)
 	if res := s.editFailure(ctx, &in, err); res != nil {
 		return res, out, nil
 	}
-	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed, Replaced: ed.Replaced}
+	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed, Replaced: ed.Replaced, Key: ed.Key}
 	out.Lint = s.lintCounts(v)
 	out.Op = editOperation(&in)
 	return nil, out, nil
@@ -1917,6 +1923,9 @@ func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
 // refuseEdit is the answer to an edit the schema cannot refuse — two operations at once, or text
 // where there must be none and none where there must be text; nil for an edit that says one thing.
 func refuseEdit(in *editInput) *gomcp.CallToolResult {
+	if in.frontmatterOp() {
+		return refuseEditFrontmatter(in)
+	}
 	if res := refuseEditOps(in); res != nil {
 		return res
 	}
@@ -1927,6 +1936,65 @@ func refuseEdit(in *editInput) *gomcp.CallToolResult {
 		return invalid("memory_edit", "capsa: invalid section: all replaces every occurrence of a text: name it in find")
 	}
 	return refuseEditText(in)
+}
+
+// frontmatterOp says whether the call carries the frontmatter's operation: a set or a clear.
+func (in *editInput) frontmatterOp() bool { return in.Set != nil || in.Clear != "" }
+
+// refuseEditFrontmatter refuses a set or a clear the schema cannot refuse — set and clear together, beside the
+// text or the flag of a section's operation, a set with no key or with two, a key that is not a plain name and a
+// value of more than one line. The texts are the service's, so one call answers alike on every door, and a value
+// is echoed nowhere; a key is named only when its quoted form is short: the answer stays inside the byte budget. The
+// model's keys and a key the frontmatter lacks are read first: the service refuses them.
+func refuseEditFrontmatter(in *editInput) *gomcp.CallToolResult {
+	switch {
+	case notBlank(in.Clear) && in.Set != nil:
+		return invalid("memory_edit", "capsa: invalid section: set and clear take one key each, not both")
+	case notBlank(in.Section) || notBlank(in.Content) || in.Append || in.Delete || notBlank(in.Rename) || in.Find != "" || in.ReplaceWith != nil || in.All:
+		return invalid("memory_edit", "capsa: invalid section: set or clear changes one key of the frontmatter: it takes no section, content, append, delete, rename, find, replace_with or all")
+	case in.Set != nil && len(in.Set) != 1:
+		return invalid("memory_edit", "capsa: invalid section: set takes exactly one key of the frontmatter")
+	}
+	key, value := in.Clear, ""
+	if in.Set != nil {
+		for k, v := range in.Set {
+			key, value = k, v
+		}
+	}
+	if !isPlainKey(key) {
+		named := ""
+		if quoted := strconv.Quote(key); key != "" && len(quoted) <= maxKeyBytes {
+			named = " — " + quoted + " is not one"
+		}
+		return invalid("memory_edit", "capsa: invalid section: %s%s", plainKeyRule, named)
+	}
+	if strings.ContainsAny(value, lineBreaks) {
+		return invalid("memory_edit", "capsa: invalid section: the value of %s is one line, as you write it; a block is memory_store's", key)
+	}
+	return nil
+}
+
+// maxKeyBytes, plainKeyRule, lineBreaks and isPlainKey are the service's checkFrontmatter's, word for word: the
+// bound of a key of the frontmatter, the rule a refusal names, the characters YAML reads as a line break, and the
+// plain name a key is — not empty, at most 256 characters, ASCII letters, digits, `_`, `-` and `.` alone, its
+// first a letter, a digit or `_`.
+const (
+	maxKeyBytes  = 256
+	plainKeyRule = "a key of the frontmatter is a plain name: letters, digits, underscore, hyphen and dot, its first a letter, a digit or an underscore, at most 256 characters"
+	lineBreaks   = "\r\n\u0085\u2028\u2029"
+)
+
+func isPlainKey(key string) bool {
+	if key == "" || len(key) > maxKeyBytes {
+		return false
+	}
+	for i := range len(key) {
+		word := key[i] >= 'a' && key[i] <= 'z' || key[i] >= 'A' && key[i] <= 'Z' || key[i] >= '0' && key[i] <= '9' || key[i] == '_'
+		if !word && (key[i] != '-' && key[i] != '.' || i == 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // refuseEditFind refuses a substitute the schema cannot refuse — the texts are the service's, so one call answers
@@ -1979,6 +2047,9 @@ func refuseEditText(in *editInput) *gomcp.CallToolResult {
 func (s *Server) editFailure(ctx context.Context, in *editInput, err error) *gomcp.CallToolResult {
 	switch {
 	case errors.Is(err, service.ErrTaskBody):
+		if in.frontmatterOp() {
+			return invalid("memory_edit", "%s is a task: its frontmatter is written by the task tools (task_update; task_create), not memory_edit", in.Path)
+		}
 		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path)
 	case errors.Is(err, store.ErrNotFound):
 		return s.notFound(ctx, "memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
@@ -1989,9 +2060,11 @@ func (s *Server) editFailure(ctx context.Context, in *editInput, err error) *gom
 }
 
 // editOperation names what the edit did, for the answer: an append, a
-// delete, a rename, a substitute — and a replace, which carries no flag of its own.
+// delete, a rename, a substitute, a frontmatter operation — and a replace, which carries no flag of its own.
 func editOperation(in *editInput) string {
 	switch {
+	case in.frontmatterOp():
+		return "frontmatter"
 	case in.Append:
 		return "append"
 	case in.Delete:
