@@ -97,6 +97,8 @@ type Server struct {
 	prunedJournalAt time.Time
 	// prunedVersionsAt: when the worker last ran the versions' retention; the worker's goroutine alone touches it.
 	prunedVersionsAt time.Time
+	// purgedTrashAt: when the worker last ran the trash's purge; the worker's goroutine alone touches it.
+	purgedTrashAt time.Time
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
 	// and the event streams (docs/mcp.md §6a) read the feed on it.
 	feed *feedsignal.Signal
@@ -454,8 +456,8 @@ func (s *Server) CloseBaseStores() error {
 // done: the janitors always — the lease one only while the tasks plugin is on
 // —, the plugins' rows read again, the normalised words of the chunks that
 // wait for them, the pending chunks and the near edges when there is a
-// provider, and the fold and the retentions — the query log's, the journal's, and the versions' when a setting
-// names how many are kept. The first pass runs at start, so a
+// provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
+// how many are kept — and the trash's purge when CAPSA_TRASH_DAYS names its days. The first pass runs at start, so a
 // restart releases what ran out while the server was down. The
 // release check runs beside it on a schedule of its own — a minute after the
 // start, then once a day — in a goroutine that ends with the same ctx.
@@ -476,6 +478,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.pruneQueryLog(ctx)
 		s.pruneJournal(ctx)
 		s.pruneVersions(ctx)
+		s.purgeTrash(ctx)
 		s.reloadPlugins(ctx)
 		if first {
 			s.relinkOnce(ctx)
@@ -601,6 +604,37 @@ func (s *Server) noteNoUser(ctx context.Context) {
 		return
 	}
 	s.logger.Warn("capsa: no user can sign in to the console; make the first with `capsa user add --login NAME`")
+}
+
+// purgeTrash is the trash's purge, run while CAPSA_TRASH_DAYS names a number: one bounded request in each
+// database — the home's and every base's — deleting for good the concepts in the trash whose delete is older
+// than that many days, with an audit row each; a concept a live lease sits on waits for the lease to run out.
+// Never more often than once an hour after a pass; a pass that came back full goes on at the worker's next
+// pass. With the setting at 0 — a Config built by hand; the loader refuses it — the pass does not run and
+// nothing is purged. A failure is one line and never stops the worker.
+func (s *Server) purgeTrash(ctx context.Context) {
+	days := s.cfg.TrashDays
+	if days <= 0 || (!s.purgedTrashAt.IsZero() && time.Since(s.purgedTrashAt) < queryLogPruneInterval) {
+		return
+	}
+	s.purgedTrashAt = time.Now()
+	gone, more, err := s.svc.PurgeTrash(ctx, time.Now().Add(-time.Duration(days)*24*time.Hour))
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: purging the trash", "error", err)
+		}
+		return
+	}
+	for _, g := range gone {
+		base := g.Slug
+		if base == "" {
+			base = "home" // the home's database, where many bases stand: the count is the database's
+		}
+		s.logger.Info("capsa: concepts purged", "count", g.Purged, "held", g.Held, "base", base)
+	}
+	if more {
+		s.purgedTrashAt = time.Time{} // concepts older than the bound still stand: the next pass of the worker goes on
+	}
 }
 
 // relinkOnce is the relink pass at start, for a write that stopped between its
