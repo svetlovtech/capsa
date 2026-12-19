@@ -365,7 +365,7 @@ func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	fm := map[string]any{
 		"type":            DocumentType,
 		"title":           title,
-		"description":     firstProseLine(text),
+		"description":     FirstProseLine(text),
 		"status":          StatusStable,
 		"generated":       map[string]any{"by": "process:memory-import", "at": now.UTC().Format(time.RFC3339)},
 		"x-memory-source": id + ".md",
@@ -403,7 +403,7 @@ func WrapSource(id, dir, title, text, sha256, reader string, now time.Time) *Con
 	fm := map[string]any{
 		"type":          DocumentType,
 		"title":         title,
-		"description":   firstProseLine(text),
+		"description":   FirstProseLine(text),
 		"status":        StatusStable,
 		"generated":     map[string]any{"by": FileReader, "at": now.UTC().Format(time.RFC3339)},
 		SourceSHAKey:    sha256,
@@ -419,8 +419,12 @@ func WrapSource(id, dir, title, text, sha256, reader string, now time.Time) *Con
 	return c
 }
 
-// firstProseLine is the first line of the body that reads as text: not blank, not a heading, not a table row, not code, cut to 200 runes.
-func firstProseLine(text string) string {
+// FirstProseLine is the first line of the body that reads as text: not blank, not a heading, not a table
+// row, not an image, not inside a fence; the list's and the quote's markers are trimmed, and the line is cut
+// to 200 runes. Three things read it: WrapDocument and WrapSource write it as a description, the linter's
+// fix offers it as one, and a read shows it in place of a description the frontmatter has none of. A body
+// with no line of prose answers "".
+func FirstProseLine(text string) string {
 	inFence := false
 	for line := range strings.SplitSeq(normaliseLineEnds(text), "\n") {
 		t := strings.TrimSpace(line)

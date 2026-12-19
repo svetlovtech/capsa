@@ -100,7 +100,7 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 			cosine = &sc
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
-			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
+			Description: shownDescription(h.Description, h.BodyHead), Status: h.Status, TrustTier: h.TrustTier,
 			Stale:          h.StaleAt(start),
 			Heading:        h.Heading,
 			Text:           h.Text,
@@ -113,6 +113,7 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 			EmbeddingModel: h.EmbeddingModel,
 			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
+		h.BodyHead = "" // the head is content: cleared once its line of prose is shown
 	}
 	res.LowConfidence = lowConfidenceOf(st)
 	if st.similar {
