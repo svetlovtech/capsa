@@ -347,12 +347,16 @@ func plainKeyByte(c byte) bool {
 }
 
 // refuseModelKey refuses a key the model owns, with the reason: the tools that own the key write it, and a
-// line edit may not. Every other key is the author's.
+// line edit may not. Every other key is the author's. A record capsa keeps is the model's too: `generated` is
+// renewed on a write under a badge, so a line edit's clear of it would answer a key the stored file still
+// holds — and on a file without a badge it would forge or erase who made the document.
 func refuseModelKey(key string) error {
 	why := ""
 	switch key {
 	case "verified":
 		why = "verified is the administrator's: a person confirms a document"
+	case "generated":
+		why = "generated is the record of a document's making: memory_store stores it as the author wrote it, and capsa renews it under a badge"
 	case "type":
 		why = "type is the model's: memory_store writes a concept's type"
 	case "status":

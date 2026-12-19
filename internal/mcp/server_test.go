@@ -1822,6 +1822,7 @@ func TestMemoryEditFrontmatter(t *testing.T) {
 		`"set":{"stale_after":"2027-01-01"},"clear":"tags"`:          "Error: memory_edit: capsa: invalid section: set and clear take one key each, not both",
 		`"set":{"x-reviewer":"a\nb"}`:                                "Error: memory_edit: capsa: invalid section: the value of x-reviewer is one line, as you write it; a block is memory_store's",
 		`"set":{"verified":"human:bob"}`:                             "Error: memory_edit: capsa: invalid section: verified is the administrator's: a person confirms a document",
+		`"set":{"generated":"human:bob"}`:                            "Error: memory_edit: capsa: invalid section: generated is the record of a document's making: memory_store stores it as the author wrote it, and capsa renews it under a badge",
 		`"set":{"status":"stable"}`:                                  "Error: memory_edit: capsa: invalid section: status is the model's: memory_deprecate retires a concept, and the task tools write a task's status",
 		`"set":{"x-capsa-rank":"3"}`:                                 "Error: memory_edit: capsa: invalid section: x-capsa-rank is a task's field: the task tools write a task's fields",
 		`"clear":"lease_until"`:                                      "Error: memory_edit: capsa: invalid section: lease_until is a task's lease: the task tools write a task's fields",

@@ -800,13 +800,14 @@ func TestEditConceptFrontmatter(t *testing.T) {
 			"", false, 0, "", ErrInvalidSection, "set takes exactly one key of the frontmatter"},
 	}
 	// Every key of the model's is refused by name, with its reason.
-	models := make([]tc, 0, 14)
+	models := make([]tc, 0, 15)
 	for _, m := range []struct{ key, why string }{
 		{"type", "type is the model's: memory_store writes a concept's type"},
 		{"status", "status is the model's: memory_deprecate retires a concept, and the task tools write a task's status"},
 		{"trust_tier", "trust_tier is the model's: memory_store writes a concept's trust tier"},
 		{"superseded_by", "superseded_by is the model's: memory_deprecate retires a concept"},
 		{"verified", "verified is the administrator's: a person confirms a document"},
+		{"generated", "generated is the record of a document's making: memory_store stores it as the author wrote it, and capsa renews it under a badge"},
 		{"x-capsa-depends-on", "x-capsa-depends-on is a task's field: the task tools write a task's fields"},
 		{"x-capsa-rank", "x-capsa-rank is a task's field: the task tools write a task's fields"},
 		{"lease_token", "lease_token is a task's lease: the task tools write a task's fields"},
