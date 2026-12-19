@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,8 @@ import (
 )
 
 // Edit is a section-level change to the body of a concept: the text under one heading is replaced, or a
-// section is appended, deleted or renamed. The frontmatter is left as it is.
+// section is appended, deleted or renamed — the frontmatter is left as it is —, or one key of the frontmatter
+// is set or cleared as a line edit (Set, Clear), which leaves the body as it is.
 type Edit struct {
 	// Section names the section by its heading text, matched case-insensitively at any level; "Parent > Child"
 	// names the one meant, and a name that addresses more than one section is refused as ambiguous. With
@@ -40,12 +42,25 @@ type Edit struct {
 	// Replaced is what a substitute answered — how many occurrences it changed, one or more.
 	// EditConcept sets it; it is 0 for the other operations.
 	Replaced int `json:"-"`
+	// Set gives one key of the frontmatter a value: exactly one entry, and the value is written as the
+	// caller wrote it — one line `key: value`, quoted by nobody and re-marshalled by nobody. The key's
+	// line is replaced where it stands; a key the frontmatter lacks is added as the block's last line.
+	// It takes no section's operation and not Clear.
+	Set map[string]string `json:"set"`
+	// Clear removes from the frontmatter the key it names, with the indented lines of a block value
+	// under it. Empty is no clear. The frontmatter must have the key.
+	Clear string `json:"clear"`
+	// Key is the frontmatter's key a set or a clear addressed. EditConcept sets it; it is empty for
+	// the other operations.
+	Key string `json:"-"`
 }
 
 var (
 	// ErrInvalidSection marks an edit that cannot be made: two operations at
 	// once, a heading with no text or of more than one line, a name that
-	// addresses several sections, an append or a rename that would double a heading.
+	// addresses several sections, an append or a rename that would double a heading,
+	// and a frontmatter key that is the model's, is not there to be cleared, or a value
+	// that leaves the block unparsable.
 	ErrInvalidSection = errors.New("capsa: invalid section")
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
@@ -74,9 +89,10 @@ func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
 // identifiers only). changed is false when the body reads the same after the edit; the expected version
 // is still checked. A replace changes the text under the heading up to its first subsection; a delete
 // takes the subsections with it; a rename keeps the text and changes the heading; a substitute changes one literal
-// text inside the section and nothing else. The frontmatter is
-// never touched; when the file carries `verified` events and the body changed, `generated.at` is stamped
-// anew, so the concept reads as unverified until a person confirms it again.
+// text inside the section and nothing else; a set or a clear changes one line of the frontmatter and nothing of the
+// body. The five section operations never touch the frontmatter; when the file carries `verified` events and the
+// content changed, `generated.at` is stamped anew, so the concept reads as unverified until a person confirms it
+// again — as on every write that changes a file under a badge.
 func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, e *Edit, opts ...WriteOption) (*ConceptView, bool, error) {
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
@@ -89,7 +105,7 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, false, err
 	}
-	e.Replaced = info.replaced
+	e.Replaced, e.Key = info.replaced, info.key
 	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs(store.ActionConceptEdit, editDetail(info)))...)
 	if v != nil {
 		v.Changed = changed // the same answer as the second return value
@@ -98,11 +114,12 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 }
 
 // editInfo says what an edit did: its operation, the position of the heading among the body's headings (1-based; 0 for an append)
-// and, for a substitute, how many occurrences changed.
+// and, for a substitute, how many occurrences changed; for a frontmatter operation, the key.
 type editInfo struct {
 	op       string
 	heading  int
 	replaced int
+	key      string
 }
 
 // editableConcept is the concept a section edit addresses: its bundle must exist (an edit creates nothing),
@@ -164,6 +181,9 @@ func editDetail(info editInfo) map[string]any {
 	if info.heading > 0 {
 		detail["heading"] = info.heading
 	}
+	if info.op == opFrontmatter {
+		detail["key"] = info.key // the key, never the value
+	}
 	if info.op == opSubstitute {
 		detail["replaced"] = info.replaced // a count, never a text
 	}
@@ -180,6 +200,9 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 	if !ok {
 		return "", editInfo{}, ErrInvalidConcept
 	}
+	if e.frontmatterOp() {
+		return frontmatterEdit(front, body, e)
+	}
 	o := okf.SplitSections(body)
 	nl := bodyLineBreak(body)
 	if e.Append {
@@ -193,6 +216,9 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 func checkEdit(e *Edit) error {
 	if e == nil {
 		return fmt.Errorf("%w: no edit given", ErrInvalidSection)
+	}
+	if e.frontmatterOp() {
+		return checkFrontmatter(e)
 	}
 	if e.Find != "" {
 		return checkSubstitute(e)
@@ -231,6 +257,163 @@ func checkSubstitute(e *Edit) error {
 		return fmt.Errorf("%w: the replacement is the text itself", ErrInvalidSection)
 	}
 	return nil
+}
+
+// opFrontmatter is what the answer and the audit row call a set or a clear of one key of the frontmatter.
+const opFrontmatter = "frontmatter"
+
+// frontmatterOp says whether the edit carries the frontmatter's operation: a set or a clear.
+func (e *Edit) frontmatterOp() bool { return e.Set != nil || e.Clear != "" }
+
+// notBlank says whether a string says something: not empty, not spaces only.
+func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
+
+// leaseKeys are the seven properties of a task's lease, as the task tools write them: a line edit may not.
+var leaseKeys = []string{"lease_token", "lease_holder", "lease_claimed_at", "lease_until", "lease_session", "lease_harness", "lease_machine"}
+
+// checkFrontmatter refuses a frontmatter operation that says two things or none — set and clear together, a set
+// with no key or with two, beside the text or the flag of another operation —, a key of the model's, and a key
+// or a value of more than one line: the line edit writes one line.
+func checkFrontmatter(e *Edit) error {
+	switch {
+	case e.Clear != "" && e.Set != nil:
+		return fmt.Errorf("%w: set and clear take one key each, not both", ErrInvalidSection)
+	case notBlank(e.Section) || notBlank(e.Content) || e.Append || e.Delete || notBlank(e.Rename) || e.Find != "" || e.ReplaceWith != nil || e.All:
+		return fmt.Errorf("%w: set or clear changes one key of the frontmatter: it takes no section, content, append, delete, rename, find, replace_with or all", ErrInvalidSection)
+	case e.Set != nil && len(e.Set) != 1:
+		return fmt.Errorf("%w: set takes exactly one key of the frontmatter", ErrInvalidSection)
+	}
+	key, value := e.Clear, ""
+	if e.Set != nil {
+		for k, v := range e.Set {
+			key, value = k, v
+		}
+	}
+	if err := refuseModelKey(key); err != nil {
+		return err
+	}
+	switch {
+	case key == "" || strings.ContainsAny(key, "\r\n"):
+		return fmt.Errorf("%w: a key of the frontmatter is one line and not empty", ErrInvalidSection)
+	case strings.ContainsAny(value, "\r\n"):
+		return fmt.Errorf("%w: the value of %s is one line, as you write it; a block is memory_store's", ErrInvalidSection, key)
+	}
+	return nil
+}
+
+// refuseModelKey refuses a key the model owns, with the reason: the tools that own the key write it, and a
+// line edit may not. Every other key is the author's.
+func refuseModelKey(key string) error {
+	why := ""
+	switch key {
+	case "verified":
+		why = "verified is the administrator's: a person confirms a document"
+	case "type":
+		why = "type is the model's: memory_store writes a concept's type"
+	case "status":
+		why = "status is the model's: memory_deprecate retires a concept, and the task tools write a task's status"
+	case "trust_tier":
+		why = "trust_tier is the model's: memory_store writes a concept's trust tier"
+	case "superseded_by":
+		why = "superseded_by is the model's: memory_deprecate retires a concept"
+	case okf.DependsOnKey, okf.RankKey:
+		why = key + " is a task's field: the task tools write a task's fields"
+	default:
+		if slices.Contains(leaseKeys, key) {
+			why = key + " is a task's lease: the task tools write a task's fields"
+		}
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrInvalidSection, why)
+}
+
+// frontmatterEdit is the file with one key of its frontmatter set or cleared, as a line edit: the key's line is
+// replaced where it stands — its indentation and its `key:` kept, the value's bytes the caller's — and the
+// indented lines of a block value under it go with it; a key the frontmatter lacks is added as the block's last
+// line; a clear takes the line and the block's lines. Every other line of the frontmatter and the whole body
+// stand byte for byte, the file's own line endings kept. The result is parsed before it is returned: a
+// frontmatter that no longer parses is refused naming the key — never the value, which the parser's own
+// message may quote — and nothing is written.
+func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editInfo, error) {
+	key, value, set := e.Clear, "", false
+	if e.Set != nil {
+		set = true
+		for k, v := range e.Set {
+			key, value = k, v
+		}
+	}
+	lines := front.Lines
+	at, end, indent := keyLine(lines, key)
+	if !set && at < 0 {
+		return "", editInfo{}, fmt.Errorf("%w: the frontmatter has no key %q to clear", ErrInvalidSection, key)
+	}
+	out := make([]string, 0, len(lines)+1)
+	switch {
+	case !set:
+		out = append(out, lines[:at]...)
+		out = append(out, lines[end:]...)
+	case at < 0:
+		out = append(out, lines...)
+		out = append(out, rootIndent(lines)+key+": "+value+lineBreak(front.Open))
+	default:
+		out = append(out, lines[:at]...)
+		out = append(out, indent+key+": "+value+lineBreak(lines[at]))
+		out = append(out, lines[end:]...)
+	}
+	front.Lines = out
+	content := front.String() + body
+	if _, err := parse("", content); err != nil {
+		verb := "clearing"
+		if set {
+			verb = "setting"
+		}
+		return "", editInfo{}, fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verb, key)
+	}
+	return content, editInfo{op: opFrontmatter, key: key}, nil
+}
+
+// keyLine finds a frontmatter key's own line among the lines of its block — the key at the indentation of
+// the block's own keys, a colon right after it — and where what is under it ends: the first line after it
+// that is neither blank nor indented deeper. at is -1 when no line is the key's; a key written another way
+// — quoted, a space before its colon — is no line of this edit.
+func keyLine(lines []string, key string) (at, end int, indent string) {
+	at = -1
+	root := rootIndent(lines)
+	for i, line := range lines {
+		if lead := leading(line); lead == root && strings.HasPrefix(line[len(lead):], key+":") {
+			at, indent, end = i, lead, i+1
+			break
+		}
+	}
+	if at < 0 {
+		return at, end, indent
+	}
+	for j := at + 1; j < len(lines); j++ {
+		switch {
+		case strings.TrimSpace(lines[j]) == "": // blank: the block's when an indented line follows it
+		case len(leading(lines[j])) > len(indent):
+			end = j + 1
+		default:
+			return at, end, indent
+		}
+	}
+	return at, end, indent
+}
+
+// leading is a line's indentation: its spaces and tabs.
+func leading(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
+
+// rootIndent is the indentation of a frontmatter block's own keys: that of its first line that is neither
+// blank nor a comment.
+func rootIndent(lines []string) string {
+	for _, line := range lines {
+		if rest := line[len(leading(line)):]; strings.TrimSpace(rest) != "" && !strings.HasPrefix(rest, "#") {
+			return leading(line)
+		}
+	}
+	return ""
 }
 
 // substituteSection is the body with every occurrence of e.Find replaced by e.ReplaceWith in the own text of section

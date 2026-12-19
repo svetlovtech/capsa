@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -704,6 +705,160 @@ func TestEditConceptSubstituteRefusesATask(t *testing.T) {
 	require.ErrorIs(t, err, ErrTaskBody)
 	assert.Nil(t, v)
 	assert.Zero(t, e.Replaced)
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
+}
+
+// One key of the frontmatter is set or cleared as a line edit: the key's line where it stands, a new key as the
+// block's last line, a block value's lines with its key; every other line of the frontmatter and the whole body
+// byte for byte. A refusal names the key or the reason — never a value — and writes nothing.
+func TestEditConceptFrontmatter(t *testing.T) {
+	const file = "---\ntype: Note\ntitle: Sub\nstale_after: 2026-03-01\ntags:\n  - a\n  - b\nsources:\n  - resource: https://example.test/x\n    note: first\nx-owner: team\n---\n# Sub\n\n## Setup\n\nInstall the CLI first.\n"
+	const takes = "set or clear changes one key of the frontmatter: it takes no section"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	with := func(s string) *string { return &s }
+	type tc struct {
+		name    string
+		edit    *Edit
+		opts    []WriteOption
+		want    string // the whole file after the edit; empty when refused
+		changed bool
+		version int
+		key     string // the key the audit row names
+		refused error
+		inErr   string
+	}
+	edited := strings.Replace
+	cases := []tc{
+		{"an existing key in place", &Edit{Set: one("stale_after", "2027-01-01")}, nil,
+			edited(file, "stale_after: 2026-03-01\n", "stale_after: 2027-01-01\n", 1), true, 2, "stale_after", nil, ""},
+		{"a quoted value as the caller wrote it", &Edit{Set: one("title", `"Sub: revised"`)}, nil,
+			edited(file, "title: Sub\n", "title: \"Sub: revised\"\n", 1), true, 2, "title", nil, ""},
+		{"a flow list takes the block's lines", &Edit{Set: one("tags", "[a, b]")}, nil,
+			edited(file, "tags:\n  - a\n  - b\n", "tags: [a, b]\n", 1), true, 2, "tags", nil, ""},
+		{"a new key as the last line", &Edit{Set: one("x-reviewer", "zz-quiet-value")}, nil,
+			edited(file, "x-owner: team\n---", "x-owner: team\nx-reviewer: zz-quiet-value\n---", 1), true, 2, "x-reviewer", nil, ""},
+		{"a scalar cleared", &Edit{Clear: "stale_after"}, nil,
+			edited(file, "stale_after: 2026-03-01\n", "", 1), true, 2, "stale_after", nil, ""},
+		{"a block value cleared with its lines", &Edit{Clear: "sources"}, nil,
+			edited(file, "sources:\n  - resource: https://example.test/x\n    note: first\n", "", 1), true, 2, "sources", nil, ""},
+		{"a retried set changes nothing", &Edit{Set: one("stale_after", "2026-03-01")}, nil,
+			file, false, 1, "stale_after", nil, ""},
+		{"the expected version honoured", &Edit{Set: one("x-owner", "crew")}, []WriteOption{ExpectVersion(1)},
+			edited(file, "x-owner: team", "x-owner: crew", 1), true, 2, "x-owner", nil, ""},
+		{"a stale expected version", &Edit{Set: one("x-owner", "crew")}, []WriteOption{ExpectVersion(7)},
+			"", false, 0, "", ErrVersionConflict, "is at version 1, not 7"},
+		{"a clear of a key the frontmatter lacks", &Edit{Clear: "ghost"}, nil,
+			"", false, 0, "", ErrInvalidSection, `the frontmatter has no key "ghost" to clear`},
+		{"the model's verified, cleared", &Edit{Clear: "verified"}, nil,
+			"", false, 0, "", ErrInvalidSection, "verified is the administrator's: a person confirms a document"},
+		{"a value that breaks the YAML", &Edit{Set: one("x-broken", "[unterminated")}, nil,
+			"", false, 0, "", ErrMalformedFrontmatter, `capsa: frontmatter does not parse after setting "x-broken"`},
+		{"a value of two lines", &Edit{Set: one("title", "a\nb")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of title is one line"},
+		{"an empty key", &Edit{Set: one("", "x")}, nil,
+			"", false, 0, "", ErrInvalidSection, "a key of the frontmatter is one line and not empty"},
+		{"a key of two lines", &Edit{Set: one("a\nb", "x")}, nil,
+			"", false, 0, "", ErrInvalidSection, "a key of the frontmatter is one line and not empty"},
+		{"set beside section", &Edit{Section: fixtureSetup, Set: one("title", "x")}, nil,
+			"", false, 0, "", ErrInvalidSection, takes},
+		{"clear beside append", &Edit{Section: "New", Append: true, Clear: "tags"}, nil,
+			"", false, 0, "", ErrInvalidSection, takes},
+		{"clear beside find", &Edit{Section: fixtureSetup, Find: "a", ReplaceWith: with("b"), Clear: "tags"}, nil,
+			"", false, 0, "", ErrInvalidSection, takes},
+		{"set and clear together", &Edit{Set: one("title", "x"), Clear: "tags"}, nil,
+			"", false, 0, "", ErrInvalidSection, "set and clear take one key each, not both"},
+		{"set with no key", &Edit{Set: map[string]string{}}, nil,
+			"", false, 0, "", ErrInvalidSection, "set takes exactly one key of the frontmatter"},
+		{"set with two keys", &Edit{Set: map[string]string{"title": "x", "tags": "y"}}, nil,
+			"", false, 0, "", ErrInvalidSection, "set takes exactly one key of the frontmatter"},
+	}
+	// Every key of the model's is refused by name, with its reason.
+	for _, m := range []struct{ key, why string }{
+		{"type", "type is the model's: memory_store writes a concept's type"},
+		{"status", "status is the model's: memory_deprecate retires a concept, and the task tools write a task's status"},
+		{"trust_tier", "trust_tier is the model's: memory_store writes a concept's trust tier"},
+		{"superseded_by", "superseded_by is the model's: memory_deprecate retires a concept"},
+		{"verified", "verified is the administrator's: a person confirms a document"},
+		{"x-capsa-depends-on", "x-capsa-depends-on is a task's field: the task tools write a task's fields"},
+		{"x-capsa-rank", "x-capsa-rank is a task's field: the task tools write a task's fields"},
+		{"lease_token", "lease_token is a task's lease: the task tools write a task's fields"},
+		{"lease_holder", "lease_holder is a task's lease: the task tools write a task's fields"},
+		{"lease_claimed_at", "lease_claimed_at is a task's lease: the task tools write a task's fields"},
+		{"lease_until", "lease_until is a task's lease: the task tools write a task's fields"},
+		{"lease_session", "lease_session is a task's lease: the task tools write a task's fields"},
+		{"lease_harness", "lease_harness is a task's lease: the task tools write a task's fields"},
+		{"lease_machine", "lease_machine is a task's lease: the task tools write a task's fields"},
+	} {
+		cases = append(cases, tc{"the model's " + m.key, &Edit{Set: one(m.key, "x")}, nil, "", false, 0, "", ErrInvalidSection, m.why})
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "fm/" + strconv.Itoa(i)
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit, c.opts...)
+			if c.refused != nil {
+				require.ErrorIs(t, err, c.refused)
+				assert.ErrorContains(t, err, c.inErr)
+				assert.NotContains(t, err.Error(), "[unterminated", "a refusal never carries the value")
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, file, after.Content, "a refusal writes nothing")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, c.changed, changed)
+			assert.Equal(t, c.want, v.Content, "the whole file, byte for byte")
+			assert.Equal(t, c.version, v.Version)
+			assert.Equal(t, c.key, c.edit.Key, "the key reaches the caller through the edit")
+			row := mustAudit(t, repo, "concept.edit", path)
+			assert.Equal(t, "frontmatter", mustKey(t, row.Detail, "op"))
+			assert.Equal(t, c.key, mustKey(t, row.Detail, "key"))
+			assert.Equal(t, c.changed, mustKey(t, row.Detail, "changed"))
+			assert.EqualValues(t, c.version, mustKey(t, row.Detail, "version"))
+			assert.NotContains(t, string(row.Detail), "zz-quiet-value", "the row carries the key, never the value")
+			assert.NotContains(t, string(row.Detail), "2027-01-01", "the row carries the key, never the value")
+		})
+	}
+}
+
+// In a file written with CRLF a key set in place and a key added keep the file's own line endings, and the
+// body comes back as it was.
+func TestEditConceptFrontmatterCRLF(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const file = "---\ntype: Note\ntitle: T\n---\n# T\n\nText.\n"
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "win", crlf(file))
+	require.NoError(t, err)
+	e := &Edit{Set: map[string]string{"title": "U"}}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, "title", e.Key)
+	assert.Equal(t, crlf(strings.Replace(file, "title: T\n", "title: U\n", 1)), v.Content, "a line set in place keeps its own break")
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "win", &Edit{Set: map[string]string{"x-new": "1"}})
+	require.NoError(t, err)
+	assert.Equal(t, crlf(strings.Replace(file, "title: T\n", "title: U\nx-new: 1\n", 1)), v.Content, "a line added takes the file's")
+	assert.True(t, onlyCRLF(v.Content))
+}
+
+// A Task's document is the task tools': its frontmatter is refused as its body is, before anything of it is read.
+func TestEditConceptFrontmatterRefusesATask(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	_, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded key"})
+	require.NoError(t, err)
+	rows := len(auditEntries(t, repo))
+	for _, e := range []*Edit{{Set: map[string]string{"x-owner": "team"}}, {Clear: "x-capsa-rank"}} {
+		v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded-key", e)
+		require.ErrorIs(t, err, ErrTaskBody)
+		assert.Nil(t, v)
+		assert.Empty(t, e.Key)
+	}
 	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
 }
 
