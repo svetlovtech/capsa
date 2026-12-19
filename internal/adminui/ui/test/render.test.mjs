@@ -970,13 +970,19 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bundle.newDocuments(null), /Reading…/, 'the read on its way')
 
   // Leases that ran out: none, over a task in progress that holds no lease; a lease that ran out — held by whom since when and
-  // when it ran out —, a lane past its page, and a bundle whose board was not read; the listing itself not read.
+  // when it ran out —, a lane past its page, and a bundle whose board was not read; the listing itself not read. A lane cut
+  // by its page says so with rows or without them: the same board, cut, never says that no lease ran out.
   const ranLease = { holder: 'worker-7', claimed_at: '2026-12-18T09:00:00Z', expires_at: '2026-12-18T10:00:00Z' }
   const attentionBoard = (slug, cards, more = false) => ({ bundle: slug, total: cards.length, lanes: [{ lane: 'attention', count: cards.length, cards, more, attention: { in_progress: cards.length } }] })
-  const quietLeases = bundle.expiredLeases({ bundles: [{ slug: 'notes' }], answers: new Map([['notes', { data: attentionBoard('notes', [{ path: 'tasks/nobody', status: 'in_progress' }]) }]]) })
+  const noLease = [{ path: 'tasks/nobody', status: 'in_progress' }]
+  const ofNotes = (data) => ({ bundles: [{ slug: 'notes' }], answers: new Map([['notes', { data }]]) })
+  const quietLeases = bundle.expiredLeases(ofNotes(attentionBoard('notes', noLease)))
   assert.match(quietLeases, /<h2 id="today-leases">Leases that ran out<\/h2>/)
   assert.match(quietLeases, /<p class="muted">No lease has run out\.<\/p>/)
-  assert.doesNotMatch(quietLeases, /today-counts|today-work|Try again|Reading/)
+  assert.doesNotMatch(quietLeases, /today-counts|today-work|Try again|Reading|today-caption/)
+  const cutLeases = bundle.expiredLeases(ofNotes(attentionBoard('notes', noLease, true)))
+  assert.match(cutLeases, /<p class="muted today-caption">Counted over the cards the boards answer — a lane holds more than this card reads\.<\/p>/, 'a lane cut by its page is said with no row among the cards answered')
+  assert.doesNotMatch(cutLeases, /No lease has run out|today-counts|today-work/, 'a board read in part is no complete empty answer')
   const ran = bundle.expiredLeases({
     bundles: [{ slug: 'notes' }, { slug: 'ops' }],
     answers: new Map([['notes', { data: attentionBoard('notes', [{ path: 'tasks/one', title: 'One', status: 'in_progress', health: 'ran_out', lease: ranLease }], true) }], ['ops', { error: { status: 404, detail: 'The tasks plugin is off.' } }]]),

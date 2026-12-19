@@ -178,8 +178,8 @@ export function NewDocuments({ admin }) {
 
 // ExpiredLeasesCard is the card of the leases that ran out and were not released, from every bundle's board: the count,
 // the rows — the title, the bundle, held by whom since when and when the lease ran out — and, where a lane holds more
-// than the card reads, the line that says the count is of the cards answered. A bundle whose board was not read is named
-// in one line; the others stand.
+// than the card reads, the line that says the count is of the cards answered — with rows or without them: a board read
+// in part never says that no lease ran out. A bundle whose board was not read is named in one line; the others stand.
 export function ExpiredLeasesCard({ q }) {
   const { listed, list, answered, failed, pending } = ofBundles(q)
   const quiet = listed && !pending && failed.length === 0
@@ -218,12 +218,12 @@ export function ExpiredLeasesCard({ q }) {
               </li>
             ))}
           </ol>
-          {partial && <p className="muted today-caption">{PARTIAL_LEASES}</p>}
         </>
       )}
+      {partial && <p className="muted today-caption">{PARTIAL_LEASES}</p>}
       {failed.length > 0 && <Unread failed={failed} what="its board was not read" />}
       {pending && <p className="muted">Reading the boards…</p>}
-      {quiet && rows.length === 0 && <p className="muted">{QUIET_LEASES}</p>}
+      {quiet && rows.length === 0 && !partial && <p className="muted">{QUIET_LEASES}</p>}
       {failed.length > 0 && (
         <button type="button" className="btn btn-quiet" onClick={q.again}>
           {icon('refresh')}Try again

@@ -148,7 +148,9 @@ boards answered and the newest three, the latest to run out first: the title,
 the bundle, held by whom since when and when the lease ran out, each a way to
 its bundle's board. A lane of Needs a look — where such a task stands — that
 holds more cards than the card reads is named in a line under the rows, for
-the count may be short of the lane's. **Stale concepts** stand third: every
+the count may be short of the lane's — and the line stands alone when no row
+is among the cards answered: a board read in part never says that no lease ran
+out. **Stale concepts** stand third: every
 bundle's hygiene is read, the bundles with a stale concept are named, the
 worst first, with the count over them, each a way to its hygiene, and
 «Review» goes to the review. Each card loads on its own; a mount reads and
