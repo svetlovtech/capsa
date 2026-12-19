@@ -5,7 +5,8 @@ import { icon } from './icons.jsx'
 import { Failure, Loading, View, When, dayKey } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Link } from './router.jsx'
-import { ANOMALY_DAYS, anomalies, standOutWords } from './pulse-anomalies.js'
+import { ANOMALY_DAYS, anomalies, dayWords, standOutWords } from './pulse-anomalies.js'
+import { browseTo } from './reader.jsx'
 import './pulse.css'
 
 // The pulse: is the memory alive — who writes, when, how much — and what do
@@ -863,6 +864,87 @@ export function FreshnessBlock() {
   return <Freshness answer={answer} error={error} />
 }
 
+// growthWords is a document's reads in the list: the last closed week against the week before, the ratio to one
+// decimal at the most; «new in the last closed week» where the week before had none — a ratio against
+// nothing is not a number —; and where the week before was not recorded, the count and the words that say so.
+// The interval named is the last closed week, never «this week»: the week still open is not measured. The
+// last week is always five reads or more, so the word is «reads».
+export function growthWords(r) {
+  if (r.new) return `${r.reads_last_week} reads, new in the last closed week`
+  if (r.growth != null) return `${r.reads_last_week} reads against ${r.reads_week_before} (×${r.growth})`
+  return `${r.reads_last_week} reads; the week before is not measured`
+}
+
+// Growing is the block «Growing fastest»: the documents read more in the last closed week than in the one before,
+// measured from the record of the weeks the server keeps (GET /api/admin/pulse/growth) — the rows in the route's
+// order, a name over its path as one link to the document in Browse, the bundle's slug, and the reads in words. A
+// document stands here from five reads; the page computes nothing. Before two closed weeks stand, the words say so;
+// ready with nothing, they say that too. A refusal is one line in the block, and the block fails alone.
+export function Growing({ answer, error }) {
+  const rows = answer?.rows ?? []
+  const first = rows[0]
+  return (
+    <section className="pulse-block pulse-growing" aria-labelledby="pulse-growing-h">
+      <h2 id="pulse-growing-h">Growing fastest</h2>
+      {error ? (
+        <p className="state">
+          {error.status ? `capsa answered ${error.status} for the growth: ` : 'capsa did not answer. '}
+          {error.detail}
+        </p>
+      ) : !answer ? (
+        <p className="state" role="status">
+          The growth is asked of capsa.
+        </p>
+      ) : !answer.ready ? (
+        <p className="state" role="status">
+          Two closed weeks are needed.
+        </p>
+      ) : rows.length === 0 ? (
+        <p className="state" role="status">
+          No document was read five times in the last closed week.
+        </p>
+      ) : (
+        <>
+          <p className="state">
+            Reads of the week of <time dateTime={first.weeks.last}>{dayWords(first.weeks.last)}</time> against the week
+            before; a document stands here from five reads.
+          </p>
+          <ol className="pulse-growing-list">
+            {rows.map((r) => (
+              <li key={r.bundle + '/' + r.path} className="pulse-growing-row">
+                <Link to={browseTo(r.bundle, r.path)} className="pulse-doc">
+                  <span className="pulse-doc-name">{r.title || r.path}</span>
+                  {r.title && <span className="mono pulse-doc-path">{r.path}</span>}
+                  <span className="pulse-doc-base">{r.bundle}</span>
+                </Link>
+                <span className="num pulse-doc-reads">{growthWords(r)}</span>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </section>
+  )
+}
+
+// GrowingBlock asks the server for the growth once, when it mounts, as the freshness's block does: it stands
+// whatever it answered, takes no loading of its own, and the page's Refresh is what asks it again.
+export function GrowingBlock() {
+  const [answer, setAnswer] = useState(null)
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    let live = true
+    api.get('/api/admin/pulse/growth?inspect=true').then(
+      (a) => live && setAnswer(a),
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+  return <Growing answer={answer} error={error} />
+}
+
 export default function PulseScreen({ me }) {
   // The two listings are the installation's: a user's session is not asked them, and capsa counts over the bases it is given.
   const admin = isAdmin(me)
@@ -1140,6 +1222,10 @@ export default function PulseScreen({ me }) {
       {/* The fourth block: the documents' freshness, asked of the server on its own — the three blocks above
           stand as they were, and the block fails alone. */}
       <FreshnessBlock />
+
+      {/* The fifth block: the documents that grow fastest, read week over week from the record the worker makes —
+          asked of the server on its own, as the freshness is, and failing alone. */}
+      <GrowingBlock />
 
       {/* The rows are the two listings — the installation's, an administrator's to read. A user sees
       the figures and the timeline over the bases they are given, and the feed on the Logs screen. */}

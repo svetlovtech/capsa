@@ -55,6 +55,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 		`INSERT INTO near_edges (src_id, dst_id, score, embedding_model) VALUES (7, 8, 0.5, 'fake')`,
 		`INSERT INTO task_notes (id, concept_id, at, data) OVERRIDING SYSTEM VALUE VALUES (21, 7, now(), '{}'::jsonb)`,
 		`INSERT INTO concept_reads (concept_id, shown_vector) VALUES (7, 5)`,
+		`INSERT INTO concept_reads_weekly (concept_id, week, opened) VALUES (7, '2026-12-07', 2)`,
 		`INSERT INTO blobs (bundle_id, sha256, size, media_type, content) VALUES ('b1', repeat('a', 64), 5, 'text/plain', '\x0102030405'::bytea)`,
 		`INSERT INTO review_marks (bundle_id, path, note_version, mark, sources, marked_by, marked_at)
 		VALUES ('b1', 'x', 3, 'confirmed', '[{"path":"y","version":1}]'::jsonb, 'admin:ada', now())`,
@@ -88,7 +89,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, before, len(baseTables), "every table that holds a base's rows is counted")
 	assert.Equal(t, map[string]int64{"bundles": 1, "concepts": 2, "chunks": 1, "versions": 2, "tags": 1, "concept_tags": 1,
-		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "blobs": 1, "review_marks": 1, "audit_log": 1}, before)
+		"links": 1, "near_edges": 1, "task_notes": 1, "concept_reads": 1, "concept_reads_weekly": 1, "blobs": 1, "review_marks": 1, "audit_log": 1}, before)
 	assert.Equal(t, before, got, "the copy answers what it wrote")
 	assert.Equal(t, before, after, "the other database holds what the home holds")
 
@@ -676,7 +677,7 @@ func TestACountAndARelinkThatWaitedForABaseMoveAnswerMoved(t *testing.T) {
 	delta := []store.ReadDelta{{ConceptID: 7, Opened: 1}}
 	src := store.RelinkSource{Key: "one/x", Version: 3}
 	done := make(chan error, 2)
-	go func() { done <- s.GrowReads(ctx, delta) }()
+	go func() { done <- s.GrowReads(ctx, delta, weekOfReads) }()
 	go func() {
 		_, _, err := s.RelinkTo(ctx, src, nil)
 		done <- err
@@ -698,7 +699,7 @@ func TestACountAndARelinkThatWaitedForABaseMoveAnswerMoved(t *testing.T) {
 		require.ErrorIs(t, <-done, store.ErrMoved)
 	}
 
-	assert.ErrorIs(t, s.GrowReads(ctx, delta), store.ErrMoved, "a count that comes after answers before anything is read")
+	assert.ErrorIs(t, s.GrowReads(ctx, delta, weekOfReads), store.ErrMoved, "a count that comes after answers before anything is read")
 	_, relinked, err := s.RelinkTo(ctx, src, nil)
 	assert.ErrorIs(t, err, store.ErrMoved)
 	assert.False(t, relinked)
@@ -720,7 +721,7 @@ func TestAMoveWaitsForACountThatBeganBeforeItAndCarriesIt(t *testing.T) {
 	require.NoError(t, err)
 
 	counted := make(chan error, 1)
-	go func() { counted <- s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 3}}) }()
+	go func() { counted <- s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 3}}, weekOfReads) }()
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.MigrateBase(ctx, &store.Bundle{ID: "b1", Slug: "one"}, dsn, open, store.AuditRow{Actor: "cli:migrate", Action: "bundle.migrate"})
@@ -762,7 +763,7 @@ func TestAMoveWaitsForACountThatBeganBeforeItAndCarriesIt(t *testing.T) {
 	var left int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concept_reads`).Scan(&left))
 	assert.Zero(t, left)
-	require.NoError(t, s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 1}}))
+	require.NoError(t, s.GrowReads(ctx, []store.ReadDelta{{ConceptID: 7, Opened: 1}}, weekOfReads))
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM concept_reads`).Scan(&left))
 	assert.Zero(t, left, "no count of the base lands in the home")
 	_, relinked, err := s.RelinkTo(ctx, store.RelinkSource{Key: "one/x", Version: 3}, nil)

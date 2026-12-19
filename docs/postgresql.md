@@ -1561,6 +1561,52 @@ guarded statements, one a task, each checked against the rank that was read.
 
 ## 10. The rest
 
+### The record of the weeks (`0026_reads_weekly.sql`)
+
+`concept_reads_weekly` is a record of a week: a concept's reads in that week —
+the four counters of `concept_reads`: `shown_vector`, `shown_word`, `shown_w`,
+`opened` —, the week named by its Monday at midnight UTC (`week`). The key is
+`(concept_id, week)`; a concept's delete takes its rows with it, as the
+counters' own; an index on the week alone serves every statement that names
+one. The table is a base's: a move copies its rows with the base's.
+
+- **The write.** Each read writes its own week's row. `GrowReads`, in the same
+  transaction and under the same guard as the counters — the guard of a write
+  of a base's rows —, adds the same deltas to the row of the concept and of
+  the week the caller names, `store.WeekStart` of the service's clock: grown
+  where it stands, made where it does not. A delta of nothing makes no row, and
+  a move in flight grows neither statement's row; two writers of one row leave
+  the sum of their deltas. No snapshot is taken and no week is half written.
+- **The pass.** The worker prunes the record at the start and not more often
+  than once an hour: in every database the rows of a week older than eight,
+  the last closed week among them. It writes no row. The prune is idempotent,
+  and one that failed is the next pass's.
+- **The growth.** `ReadsGrowth` reads two weeks: the last closed and the one
+  before it. A document's reads in the last closed week are its own row of
+  that week, as the service's `use` weighs them — `opened * 1000 + shown_w`, in
+  thousandths —; the week before's reads are its own row of that week where one
+  stands, and none where it does not or it stands at nothing: the document is
+   new, and no ratio is taken against nothing. A document whose reads in the
+   last closed week stand at or under the week before's is in no row — the
+   list is of documents read more; the statement filters so before it is cut.
+   The record's first
+  week in a database — `min(week)`, with whether a row stands — is answered
+  beside the rows, and a week before it is not measured. The readiness is the
+  coverage of the record, never a row in each of the two weeks: a week with no
+  read leaves no row, so a database is ready whose record began at or before
+  the week before the last closed one, and its last closed week with no read
+  answers ready and no row; one whose record began in the last closed week or
+  later is left out of the list. The order — the new by their reads, then the
+  ratios, the greatest first, then the not measured by their reads, by the
+  bundle's slug and the path among equals, in bytes — never by the id — is
+  taken by the statement before it is cut to five
+  hundred rows, so a document the order puts first is never removed by the
+  bound; the service writes the same rule again over the pages of several
+  databases, so a page cut there is cut in the same place. A Task and a concept in the trash are in no row, and the token's
+  restriction is the statement's filter.
+- **No audit row.** The record is use, not knowledge: a read writes no row of
+  the feed and grows no counter, as the counters do not.
+
 ### The near edges
 
 A concept's near edges are the three concepts of its bundle nearest to it by the

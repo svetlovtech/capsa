@@ -283,9 +283,20 @@ type Store interface {
 	// store as this interface, never to one store's concrete type.
 	Grow(ctx context.Context, deltas []usage.Delta) error
 	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
-	GrowReads(ctx context.Context, deltas []ReadDelta, opts ...SendOption) error
+	// GrowReads adds each delta to the row of its concept and — in the same transaction, under the same guard — to
+	// the concept's row of the record of the weeks for the week the caller names, a Monday by WeekStart: the read
+	// writes its own week. A delta of nothing makes no row. No audit row, no feed.
+	GrowReads(ctx context.Context, deltas []ReadDelta, week time.Time, opts ...SendOption) error
 	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
+	// PruneReadsWeekly deletes the rows of a week before before, and answers how many went.
+	PruneReadsWeekly(ctx context.Context, before time.Time) (int, error)
+	// ReadsGrowth lists the documents whose reads in the week last — its own row of that week, Use in thousandths —
+	// are minReads or more, each beside its own row of the week before where one stands: in the growth's order — the
+	// new by their reads, then those with a ratio, the greatest first, then those whose week before is not measured —
+	// at most limit, the order taken before the cut. A Task and a concept in the trash are in no row. bundleIDs is
+	// the statement's filter. Beside them: whether a row of the record stands, and its first week.
+	ReadsGrowth(ctx context.Context, last, before time.Time, minReads, limit int, bundleIDs []string) ([]WeekReads, WeeksStanding, error)
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)
 	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error

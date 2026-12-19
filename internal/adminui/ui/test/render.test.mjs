@@ -46,7 +46,8 @@ import './globals.mjs'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { Shell } from '../../src/shell.jsx'
-import { DaysStandOut, Freshness, perCent, QueriesByDay, staleWords, Timeline } from '../../src/pulse.jsx'
+import { DaysStandOut, Freshness, Growing, growthWords, perCent, QueriesByDay, staleWords, Timeline } from '../../src/pulse.jsx'
+export { growthWords }
 import BoardTable, { ViewControl } from '../../src/board-table.jsx'
 import { queryOf } from '../../src/board-table.js'
 import { MissList } from '../../src/misses.jsx'
@@ -134,6 +135,9 @@ export function render(me, route) {
 }
 export function freshness(props) {
   return renderToString(createElement(Freshness, props)).replaceAll('<!-- -->', '')
+}
+export function growing(props) {
+  return renderToString(createElement(Growing, props)).replaceAll('<!-- -->', '')
 }
 // «Days that stand out» on Pulse, the block rendered alone with what its ask answers; no effect runs.
 export function standOut(props) {
@@ -282,6 +286,47 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(loader, /useEffect\(\(\) => \{[\s\S]*api\.get\('\/api\/admin\/pulse\/freshness\?inspect=true'\)[\s\S]*\}, \[\]\)/)
   assert.doesNotMatch(loader, /refresh/)
   assert.match(pulse, /<FreshnessBlock \/>\n/)
+
+  // «Growing fastest» on Pulse — the block rendered alone with what its ask answers, for each session as the
+  // screens above are: with a ratio, new in the last closed week, a week before that is not measured; not
+  // ready; ready and nothing. The block takes nothing of the session, and its words are the same four times.
+  // The rows are invented, in the route's order; the page computes nothing and dresses no ratio against nothing.
+  const weeks = { last: '2026-12-07', before: '2026-11-30' }
+  const grew = { ready: true, rows: [
+    { bundle: 'ops', path: 'run/on-call', title: 'On call', reads_last_week: 31, reads_week_before: 12, growth: 2.6, new: false, weeks },
+    { bundle: 'notes', path: 'notes/trail-head', title: '', reads_last_week: 7, reads_week_before: null, growth: null, new: true, weeks },
+    { bundle: 'ops', path: 'run/deploy', title: 'Deploy', reads_last_week: 5.5, reads_week_before: null, growth: null, new: false, weeks },
+  ] }
+  for (const [who] of SESSIONS) {
+    const drawn = bundle.growing({ answer: grew })
+    assert.match(drawn, /<h2 id="pulse-growing-h">Growing fastest<\/h2>/)
+    assert.match(drawn, /Reads of the week of <time dateTime="2026-12-07">Mon 7 Dec<\/time> against the week before; a document stands here from five reads\./)
+    assert.equal((drawn.match(/class="pulse-growing-row"/g) || []).length, 3, `${who}: a row a document, in the route's order`)
+    assert.match(drawn, /<a href="\/admin\/browse\/ops\/run\/on-call" class="pulse-doc">/, 'a row is a link to its document in Browse')
+    assert.match(drawn, /<span class="pulse-doc-name">On call<\/span><span class="mono pulse-doc-path">run\/on-call<\/span><span class="pulse-doc-base">ops<\/span>/, 'the name over its path, the base under them')
+    assert.match(drawn, /<span class="num pulse-doc-reads">31 reads against 12 \(×2\.6\)<\/span>/)
+    assert.match(drawn, /<span class="pulse-doc-name">notes\/trail-head<\/span><span class="pulse-doc-base">notes<\/span>/, 'a document without a title is named by its path, once')
+    assert.match(drawn, /<span class="num pulse-doc-reads">7 reads, new in the last closed week<\/span>/)
+    assert.match(drawn, /<span class="num pulse-doc-reads">5\.5 reads; the week before is not measured<\/span>/)
+    assert.doesNotMatch(drawn, /NaN|undefined|null|Infinity/, 'no ratio is dressed against nothing')
+    const notReady = bundle.growing({ answer: { ready: false, reason: 'two closed weeks are needed', rows: [] } })
+    assert.match(notReady, /class="state" role="status">Two closed weeks are needed\./)
+    assert.doesNotMatch(notReady, /pulse-growing-list/)
+    const nothing = bundle.growing({ answer: { ready: true, rows: [] } })
+    assert.match(nothing, /class="state" role="status">No document was read five times in the last closed week\./)
+    assert.equal((nothing.match(/class="state"/g) || []).length, 1, `${who}: one line, and no list`)
+    assert.doesNotMatch(nothing, /pulse-growing-list/)
+  }
+  assert.match(bundle.growing({ error: { status: 403, detail: 'no' } }), /capsa answered 403 for the growth: no/)
+  assert.match(bundle.growing({ error: { status: 0, detail: 'away' } }), /capsa did not answer\. away/)
+  assert.match(bundle.growing({}), /The growth is asked of capsa\./)
+  assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: 4, growth: 1.5 }), '6 reads against 4 (×1.5)')
+  assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: 0, growth: null, new: true }), '6 reads, new in the last closed week')
+  assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: null, growth: null, new: false }), '6 reads; the week before is not measured')
+  const growingLoader = pulse.slice(pulse.indexOf('export function GrowingBlock('), pulse.indexOf('export default function PulseScreen('))
+  assert.match(growingLoader, /useEffect\(\(\) => \{[\s\S]*api\.get\('\/api\/admin\/pulse\/growth\?inspect=true'\)[\s\S]*\}, \[\]\)/)
+  assert.doesNotMatch(growingLoader, /refresh/)
+  assert.match(pulse, /<FreshnessBlock \/>\n\n[\s\S]*<GrowingBlock \/>\n/, 'under the freshness, the fifth block')
 
   // «Days that stand out» on Pulse — the block rendered alone with what its ask answers, for each session as the
   // screens above are: with two lines, with none, with a window too short; refused and loading. The block takes
