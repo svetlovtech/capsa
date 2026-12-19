@@ -78,7 +78,8 @@ func Hub(ctx context.Context, in io.Reader, out io.Writer, opts HubOptions) erro
 }
 
 // Check asks each server once, in parallel, whether it is there and its token is active: one answer
-// a server, in the file's order. A server that was not reached says token `unknown`.
+// a server, in the file's order. A server is reached by a ping's answer alone — its token active or
+// refused; any other outcome is a server not reached, which says token `unknown`.
 func Check(ctx context.Context, opts HubOptions) ([]HubCheck, error) {
 	h := newHub(opts)
 	rows := make([]HubCheck, len(h.peers))
@@ -96,9 +97,9 @@ func Check(ctx context.Context, opts HubOptions) ([]HubCheck, error) {
 				rows[i].Reached, rows[i].Token = true, "active"
 			case tokenRefused:
 				rows[i].Reached, rows[i].Token = true, "refused"
-			case notReached, pingFailed:
 			default:
-				rows[i].Reached = true // the server took the request and answered otherwise
+				// Not reached: the two answers above are the ones the document names. A ping that
+				// failed, a status that is not 2xx, an error or no answer leave the row as it began.
 			}
 		})
 	}

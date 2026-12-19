@@ -53,6 +53,8 @@ type spoke struct {
 	refuse atomic.Int32
 	// answerCall, when set, answers a call to a tool in the spoke's place.
 	answerCall func(w http.ResponseWriter, id string)
+	// answerPing, when set, answers a ping in the spoke's place.
+	answerPing func(w http.ResponseWriter, id string)
 }
 
 func newSpoke(t *testing.T, catalog string) *spoke {
@@ -91,6 +93,8 @@ func (s *spoke) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, `{"detail":"not admitted"}`)
 	case msg.ID == nil:
 		w.WriteHeader(http.StatusAccepted)
+	case msg.Method == "ping" && s.answerPing != nil:
+		s.answerPing(w, string(msg.ID))
 	case msg.Method == "ping":
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, msg.ID)
 	case msg.Method == "tools/list":
@@ -483,4 +487,32 @@ func TestHubCheck(t *testing.T) {
 		{Name: "away", URL: away.URL, Reached: false, Token: "unknown"},
 		{Name: "grumpy", URL: grumpy.URL, Reached: true, Token: "refused"},
 	}, rows)
+}
+
+// A server is reached by a ping's answer alone — its token active or refused. A ping answered by a
+// status that is not 2xx, by nothing, by a body that is cut or by an error message is a server not
+// reached: its row says so, and --check exits 1.
+func TestHubCheckCountsAPingsAnswerAlone(t *testing.T) {
+	cut := func(w http.ResponseWriter, id string) {
+		w.Header().Set("Content-Length", "200")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":`, id)
+	}
+	silent := newSpoke(t, homeCatalog)
+	silent.answerPing = func(w http.ResponseWriter, _ string) { w.WriteHeader(http.StatusAccepted) }
+	broken := newSpoke(t, homeCatalog)
+	broken.answerPing = cut
+	cross := newSpoke(t, homeCatalog)
+	cross.answerPing = func(w http.ResponseWriter, id string) {
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no ping here"}}`, id)
+	}
+	unwell := newSpoke(t, homeCatalog)
+	unwell.refuse.Store(http.StatusInternalServerError)
+	rows, err := Check(context.Background(), HubOptions{Servers: []HubServer{
+		silent.server("silent"), broken.server("broken"), cross.server("cross"), unwell.server("unwell"),
+	}})
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	for i, name := range []string{"silent", "broken", "cross", "unwell"} {
+		assert.Equal(t, HubCheck{Name: name, URL: rows[i].URL, Reached: false, Token: "unknown"}, rows[i])
+	}
 }
