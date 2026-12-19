@@ -55,7 +55,7 @@ func (c *cli) throughHub(load func() error) (hubDoor, error) {
 		// the configuration but the file, and a logger for its diagnostics.
 		c.cfg = capsa.Config{ServersFile: file}
 		c.logger = c.cfg.NewLogger()
-		return d, nil
+		return d, nil //nolint:nilerr // the environment's file stands: the load's error is dropped
 	}
 	if database == "" {
 		c.cfg.DatabaseURL = "" // the command opens none

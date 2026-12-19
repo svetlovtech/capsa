@@ -343,7 +343,7 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 	// answered it already, or the client cancelled it.
 	cancelled := callCtx.Err() != nil
 	if err != nil && f.key != "" && !h.b.takeCall(f.key) {
-		return nil //nolint:nilerr // the client cancelled this call, or the connection's end answered it
+		return nil // the client cancelled this call, or the connection's end answered it
 	}
 	switch {
 	case err == nil, cancelled:
