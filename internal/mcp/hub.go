@@ -616,10 +616,13 @@ func (h *hub) withServer(tool json.RawMessage) json.RawMessage {
 			schema = map[string]json.RawMessage{}
 		}
 	}
-	var properties map[string]json.RawMessage
+	// The map is the hub's before the decode: a schema that has no properties, or names null,
+	// gets one all the same.
+	properties := map[string]json.RawMessage{}
 	if len(schema["properties"]) > 0 {
-		if json.Unmarshal(schema["properties"], &properties) != nil || properties == nil {
-			properties = map[string]json.RawMessage{}
+		var decoded map[string]json.RawMessage
+		if json.Unmarshal(schema["properties"], &decoded) == nil && decoded != nil {
+			properties = decoded
 		}
 	}
 	properties[serverArg], _ = json.Marshal(map[string]string{

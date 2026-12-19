@@ -318,6 +318,24 @@ func TestHubCatalogIsTheUnion(t *testing.T) {
 	home.awaitCalls(t, "tools/list", 1)
 }
 
+// A tool whose inputSchema has no properties — `{"type":"object"}` alone, a struct's empty input —
+// or names null gets `server` all the same: the map is made before the decode, and nothing panics.
+func TestHubCatalogASchemaWithoutProperties(t *testing.T) {
+	work := newSpoke(t, `[{"name":"bare","description":"no properties","inputSchema":{"type":"object"}},
+		{"name":"nulled","inputSchema":{"type":"object","properties":null,"required":null}}]`)
+	home := newSpoke(t, homeCatalog)
+	s := startHub(t, nil, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`)
+	tools := catalogOf(t, s.out.await(t, 1)[0])
+	require.Len(t, tools, 4, "the two of work, then what only home has")
+	for _, tool := range tools[:2] {
+		assert.Equal(t, []string{"server"}, tool.InputSchema.Required, tool.Name)
+		assert.Equal(t, "string", tool.InputSchema.Properties["server"].Type, tool.Name)
+		assert.Equal(t, "The server of this call, by its name: work, home", tool.InputSchema.Properties["server"].Description)
+	}
+	require.NoError(t, s.end())
+}
+
 func TestHubCatalogOfTheServersThatAnswer(t *testing.T) {
 	work, away := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
 	away.Close()
