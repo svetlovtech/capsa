@@ -184,7 +184,7 @@ func fieldOf(entry map[string]json.RawMessage, key string) (string, bool) {
 func hubAddress(who, address string) error {
 	u, err := url.Parse(address)
 	switch {
-	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
 		return hubFileErrorf("%s: %s: url must be a base address with the scheme http or https and a host (http://127.0.0.1:8116, https://capsa.example.com)",
 			ServersFileEnv, who)
 	case u.User != nil:

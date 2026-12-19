@@ -82,6 +82,8 @@ func TestHubFileRefused(t *testing.T) {
 			wants: []string{`server "work" stands twice`}, never: []string{"other.example.com"}},
 		{name: "a bad url", body: `{"servers":[{"name":"work","url":"capsa.example.com/mcp","token_env":"CAPSA_TOKEN_WORK"}]}`,
 			wants: []string{`server "work": url must be a base address`}, never: []string{"capsa.example.com/mcp"}},
+		{name: "a port and no host", body: `{"servers":[{"name":"work","url":"http://:8116","token_env":"CAPSA_TOKEN_WORK"}]}`,
+			wants: []string{`server "work": url must be a base address with the scheme http or https and a host`}},
 		{name: "a url with user information", body: `{"servers":[{"name":"work","url":"https://u:p@capsa.example.com","token_env":"CAPSA_TOKEN_WORK"}]}`,
 			wants: []string{`server "work": url must not carry user information`}, never: []string{"u:p"}},
 		{name: "a url with a path", body: `{"servers":[{"name":"work","url":"https://capsa.example.com/mcp","token_env":"CAPSA_TOKEN_WORK"}]}`,
