@@ -658,7 +658,10 @@ func clientNames() []string {
 }
 
 // mcpAddress is the URL a remote client reaches the server on: --url, or
-// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as 127.0.0.1.
+// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as 127.0.0.1. The
+// address built here is warned of as --url's is: a concrete host over plain http gets
+// the cleartext line, and the token is minted as to-day — a wildcard bind and a loopback
+// name are loopback, and keep their own warning alone.
 func mcpAddress(flag, addr string) (u string, warnings []string) {
 	if flag != "" {
 		return flag, urlWarnings(flag)
@@ -681,7 +684,8 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	case bearer.LoopbackName(host):
 		warnings = append(warnings, fmt.Sprintf("the server listens on %s: a client on another machine cannot reach it at this URL — pass --url with an address it can reach, behind TLS", addr))
 	}
-	return "http://" + target + "/mcp", warnings
+	u = "http://" + target + "/mcp"
+	return u, append(warnings, urlWarnings(u)...)
 }
 
 // urlWarnings warns of a plain http address to a host that is not loopback. An address that does not

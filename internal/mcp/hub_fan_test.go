@@ -362,12 +362,14 @@ func TestHubWhoamiAndHealthAskEveryServer(t *testing.T) {
 }
 
 // The catalog: the search's `server` leaves `required` and is described in its two forms; the
-// other two name `all` and keep `server` in `required`. The instructions say the search asks every
-// server.
+// other two name `all` and keep `server` in `required`, and so do the two that answer one page. The
+// instructions say the search asks every server.
 func TestHubFanCatalogAndInstructions(t *testing.T) {
 	catalog := `[{"name":"memory_search","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},
 		{"name":"memory_whoami","inputSchema":{"type":"object","properties":{}}},
-		{"name":"memory_health","inputSchema":{"type":"object","properties":{}}}]`
+		{"name":"memory_health","inputSchema":{"type":"object","properties":{}}},
+		{"name":"memory_changes","inputSchema":{"type":"object","properties":{}}},
+		{"name":"memory_list","inputSchema":{"type":"object","properties":{}}}]`
 	work, home := newSpoke(t, catalog), newSpoke(t, homeCatalog)
 	s := startHub(t, nil, work.server("work"), home.server("home"))
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}`,
@@ -385,6 +387,10 @@ func TestHubFanCatalogAndInstructions(t *testing.T) {
 	assert.Contains(t, search.InputSchema.Properties["server"].Description, `"all", which asks every server at once and answers one list`)
 	for _, name := range []string{"memory_whoami", "memory_health"} {
 		assert.Contains(t, byName[name].InputSchema.Properties["server"].Description, `"all", which asks every server at once`, name)
+		assert.Contains(t, byName[name].InputSchema.Required, "server", name)
+	}
+	for _, name := range []string{"memory_changes", "memory_list"} {
+		assert.Contains(t, byName[name].InputSchema.Properties["server"].Description, `"all", which asks every server at once and answers one page`, name)
 		assert.Contains(t, byName[name].InputSchema.Required, "server", name)
 	}
 	require.NoError(t, s.end())
