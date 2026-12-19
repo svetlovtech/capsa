@@ -402,3 +402,28 @@ func TestContextCutCountsFromTheChunk(t *testing.T) {
 	assert.LessOrEqual(t, jsonBytes(c), budget, "the answer stands within its budget")
 	assert.True(t, c.Truncated)
 }
+
+// A passage's size does not grow with its cap — a whole one carries no marker — so the cap that fits is
+// read from the breakpoints down, never by halves alone: halves from the middle meet a cap where the
+// longer passage is cut and marked, refuse it and settle below caps that fit.
+func TestContextCapReadFromTheBreakpoints(t *testing.T) {
+	long, short := strings.Repeat("a", 100), strings.Repeat("b", 51)
+	texts := []string{long, short}
+	whole := contextOutput{Truncated: true, Documents: []documentView{{Path: "notes/one", Passage: long}, {Path: "notes/two", Passage: short}}}
+	at := func(n int) contextOutput {
+		c := whole
+		c.Documents = slices.Clone(whole.Documents)
+		c.Documents[0].Passage, c.Documents[1].Passage = packPassage(long, n), packPassage(short, n)
+		return c
+	}
+	// A remaining budget of 120 bytes for the two passages: the largest cap under it is 53.
+	budget := jsonBytes(at(53))
+	assert.Greater(t, jsonBytes(at(54)), budget)
+	assert.LessOrEqual(t, jsonBytes(at(51)), budget, "51 fits: the short passage whole")
+	assert.Greater(t, jsonBytes(at(50)), budget, "50 does not: both cut, both marked")
+	c := whole
+	New(nil, &Options{Version: testVersion, MaxResultBytes: budget}).fitContext(&c, texts, defaultPassageBytes)
+	assert.Equal(t, strings.Repeat("a", 53)+" …(+47 bytes)", c.Documents[0].Passage, "the largest cap that fits, not the 46 the halves alone settle at")
+	assert.Equal(t, short, c.Documents[1].Passage, "the short passage stands whole")
+	assert.LessOrEqual(t, jsonBytes(c), budget)
+}

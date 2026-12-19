@@ -309,17 +309,41 @@ func (s *Server) fitContext(out *contextOutput, texts []string, passageBytes int
 		}
 		return c
 	}
-	// The largest cap that fits: the answer only grows with it.
-	lo, hi := 0, longest
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if s.fits(cutTo(mid)) {
-			lo = mid
-		} else {
-			hi = mid - 1
+	// The largest cap that fits. A passage's size does not grow with its cap — a cut one ends in a
+	// marker and a whole one does not — so a search by halves alone could step over a cap that fits and
+	// cut more than the budget asks. The breakpoints are tried from the largest down: every whole length
+	// and the byte below it, zero the last. Between two of them the answer only grows with the cap, and
+	// there it is found by halves.
+	points := []int{0}
+	for _, w := range whole {
+		if w > 0 {
+			points = append(points, w, w-1)
 		}
 	}
-	*out = cutTo(lo)
+	slices.Sort(points)
+	points = slices.Compact(points)
+	above := longest + 1 // the smallest cap known not to fit: none, past the largest
+	cap := 0
+	for i := len(points) - 1; i >= 0; i-- {
+		p := points[i]
+		if !s.fits(cutTo(p)) {
+			above = p
+			continue
+		}
+		// p fits and above does not: the largest cap that fits stands between them.
+		lo, hi := p, above-1
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if s.fits(cutTo(mid)) {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		cap = lo
+		break
+	}
+	*out = cutTo(cap)
 	if s.fits(out) {
 		return
 	}
