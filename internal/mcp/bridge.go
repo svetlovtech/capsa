@@ -154,6 +154,10 @@ type replyKey struct{}
 // reply is what the server answered a request: filled by the carrier.
 type reply struct {
 	status int
+	// neverLeft: the request made no connection — a dial failed — so nothing of it was sent. The
+	// carrier marks it before the SDK answers the posting's failure: the reader of a hub's
+	// connection, woken by another call, holds no error to classify and reads this.
+	neverLeft bool
 	// got: the headers arrived. stream: the answer is an SSE stream, which a cancellation closes.
 	got, stream bool
 	// body is the answer as it came when the status is not 2xx.
@@ -189,6 +193,13 @@ func (c *carrier) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp, err := c.base.RoundTrip(req)
 	if err != nil {
+		// Known here first: no connection was made. Said on the call's reply, under the mutex it is
+		// read by, before the SDK fails the connection and before Write answers.
+		if rep, _ := req.Context().Value(replyKey{}).(*reply); rep != nil {
+			c.b.mu.Lock()
+			rep.neverLeft = neverLeft(err)
+			c.b.mu.Unlock()
+		}
 		return nil, err //nolint:wrapcheck // a RoundTripper's error is the client's to word
 	}
 	rep, _ := req.Context().Value(replyKey{}).(*reply)

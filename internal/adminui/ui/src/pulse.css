@@ -470,6 +470,21 @@ circle.pulse-dot {
   }
 }
 
+/* «Days that stand out»: the ring on the cell of a day whose writes stand out in the timeline, and the tick
+   on the point of a day whose empty answers do in the day lines — a surface's muted ink, no colour of good or
+   bad. The marks are the eye's alone (aria-hidden): the block's lines are their text. */
+.pulse-ring {
+  position: absolute;
+  inset: 0 1px;
+  border: 1px solid var(--color-muted);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.pulse-mark {
+  stroke: var(--color-muted);
+  stroke-width: 2;
+}
+
 /* «Freshness»: a bar of two inks — the stale part of a document's stale_after in a surface's muted ink over the
    track, no colour of good or bad — and under it the bases, a row a base: its name over its slug, both a link to
    its Browse. The bar is the share of the words beside it, and is drawn only with a document to measure. */
