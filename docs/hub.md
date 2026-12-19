@@ -176,9 +176,9 @@ server is asked once and the hub answers **one page and one cursor**, which a cl
   that order: the first rows that the call's page size and the hub's byte budget hold, whole rows from the end.
 - **The page's keys are a server's**, and each page carries `servers` — one entry a server asked, in the file's order:
   `{server, rows, more, error?}` — `rows` how many of its rows the page keeps, `more` whether its walk goes on,
-  `error` the server's words, or the hub's, when it failed. `memory_changes` answers `changes` and `has_more`;
-  `memory_list` answers `concepts` and `next_cursor` alone, as a server does — present while more follows, absent at the
-  end; `events/poll` answers `events`, `cursor`, `hasMore`, `truncated` and `nextPollMs` — the last the largest any
+  `error` the server's words, or the hub's, when it failed. `memory_changes` answers `changes`, `next_cursor` and
+  `has_more`; `memory_list` answers `concepts` and `next_cursor` alone, as a server does — present while more follows,
+  absent at the end; `events/poll` answers `events`, `cursor`, `hasMore`, `truncated` and `nextPollMs` — the last the largest any
   server asked for, and `truncated` true when the page keeps fewer rows than the servers answered: they follow on the
   next page.
 - **A page size named is a share a server.** When the call names its size (`limit`, `limit`, `maxEvents`) the hub sends
@@ -187,18 +187,29 @@ server is asked once and the hub answers **one page and one cursor**, which a cl
   the budget's cut stands. The other arguments go to a server as they came, `server` taken out.
 - **The cursor is the hub's** — `next_cursor`, `cursor` for `events/poll`: opaque, the base64url of a JSON object, as a
   server's is made. It names a position a server — the server's own `next_cursor` when every row it answered stands in
-  the page, the cursor the call sent it otherwise — and the page size the continuation sends it. **A continuation asks
-  only the servers that have more**, each from its own position; a server that has no more is not asked again, and a
-  server the cursor does not name — added to the file since — is not asked on it: a new call takes it in from the start.
-- **After a page a server is whole, cut or untouched.** Whole — every row it answered is in the page: asked again only
-  if it said more follows, from its own next. Cut — some of its rows are in the page and some stand past the cut: asked
+  the page, the cursor the call sent it otherwise — and the page size the continuation sends it. **A continuation while
+  some server has more is a walk: it asks those alone**, each from its own position; a server that has no more is not
+  asked by it, and a server the cursor does not name — added to the file since — is not asked at all: a new call takes
+  it in from the start.
+- **After a page a server is whole, cut or untouched.** Whole — every row it answered is in the page: asked by a walk
+  again only if it said more follows, from its own next, and by a poll from that place. Cut — some of its rows are in
+  the page and some stand past the cut: asked
   again from the cursor the call sent it, with the rows this page kept as its page size. Untouched — it answered rows
   and none reached the page: asked again from the cursor the call sent it, with the page size it was asked. **A row may
   repeat once, after a cut; none is ever lost**, and the walk keeps the merged order — a reader that marks its place by
   the last stamp is right.
+- **A feed's cursor is a position — a poll.** `memory_changes` and `events/poll` answer their cursor at the end of a
+  walk too, with `has_more` (`hasMore`) false: it carries **every server's place** — the servers of the last page by their
+  own next, and those that finished on an earlier page by the place they finished at — none with more. A cursor with no
+  more is not a promise of more: it is where the walk stands. **The next call with it asks every server from its place**
+  and answers what is new since — one page, merged as above, and a new cursor: a poll. **A first call that opens a
+  baseline** — no cursor, no `since` — answers the empty page and the cursor of the baselines, every server's head, so
+  the next call with it sees every row stored since. A server that fails on a poll keeps the cursor the call sent it,
+  with more, and is asked again. The listing keeps the walk's rule alone — a cursor while more stands, none at the end:
+  a listing is walked, not polled.
 - **A failed server is never silent and never a walk's end.** One not reached, refusing the call or answering an
-  `isError` is its entry with its error ([§3](#3-the-routing)), and a continuation asks it again. The call is an
-  `isError` only when every server failed, its text naming each.
+  `isError` is its entry with its error ([§3](#3-the-routing)), and a continuation asks it again with the cursor and the
+  page size the call sent it. The call is an `isError` only when every server failed, its text naming each.
 - **The cursor is bound to its call.** The tool's name and the arguments a server's cursor binds — the listing's
   filters, the feed's `bundle` and `path` — are in it. A cursor sent to another tool, with other arguments, or beside
   an opening of its own (`since`, `since_time`, another `cursor`) is refused before any server is asked, never
@@ -211,7 +222,6 @@ server is asked once and the hub answers **one page and one cursor**, which a cl
 | Not built | Why |
 |---|---|
 | A stream of events (`events/stream`) | A stream is one server's; the hub swallows the client's notifications and initialises no server. Connect to that server's `/mcp` for the Events extension. |
-| A feed polled for what is new | The hub's cursor is a walk's: at the end of a walk none is answered, and a call that starts anew opens as a server's does — a baseline at the head for `events/poll`. A client that polls a feed for what is new asks the server by name. |
 | The hub behind a URL | A door others reach needs a token of its own and a say over who reaches what: that is a server, with its rights, not a client's process. |
 | A claim across servers | A lease is one server's: a task is claimed where it lives, and no lease spans two. |
 | A tool renamed by its server | The union is by name as the server lists it; the hub renames nothing. Two servers that list one name differently are described by the first, and a call to the second is sent as the first described it. |
