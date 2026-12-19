@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,7 +47,8 @@ func threeNotes(t *testing.T) (*fixture, *endpoint) {
 	} {
 		f.put(t, opsBundle, c.path, "---\ntype: Note\ntitle: "+strings.ToUpper(c.path[len(c.path)-1:])+"\n---\n# "+strings.ToUpper(c.path[len(c.path)-1:])+"\n\n"+strings.Repeat(c.text, 200))
 	}
-	return f, f.endpoint(t, f.plain[tokenReader])
+	e := f.endpoint(t, f.plain[tokenReader])
+	return f, e
 }
 
 // memory_get with paths reads several documents of the one bundle in one call: one entry per path, in
@@ -218,7 +220,7 @@ func TestMemoryGetListHeldByTheBudget(t *testing.T) {
 	assert.Equal(t, []any{"notes/c"}, got["dropped_paths"], "named in order")
 	assert.Equal(t, true, got["truncated"])
 	// The rest is asked again with offset — the cut entry's own.
-	assert.Equal(t, rows[1]["content"].(string)[len(part):], e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b","offset":`+fmt.Sprint(intOf(cut[1]["next_offset"]))+`,"inspect":true}`)["content"])
+	assert.Equal(t, rows[1]["content"].(string)[len(part):], e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b","offset":`+strconv.Itoa(intOf(cut[1]["next_offset"]))+`,"inspect":true}`)["content"])
 
 	// Cut to nothing: the entry is dropped with the rest, the first stands whole. The budget is looked
 	// for from the small side: the first whole with the two names reserved, no byte for the second.
@@ -272,7 +274,7 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 		require.NoError(t, err)
 		return page.Journal
 	}
-	before := []map[string]any{}
+	before := make([]map[string]any, 0, 3)
 	for _, p := range []string{"notes/a", "notes/b", "notes/c"} {
 		before = append(before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"`+p+`","inspect":true}`)))
 	}

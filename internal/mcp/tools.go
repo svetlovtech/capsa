@@ -466,12 +466,9 @@ type documentOutput struct {
 }
 
 // newDocument is a document's answer as an entry of the list.
-func newDocument(c conceptOutput) documentOutput {
-	return documentOutput{conceptOutput: &c, Bundle: c.Bundle, Path: c.Path, Section: c.Section}
+func newDocument(c *conceptOutput) documentOutput {
+	return documentOutput{conceptOutput: c, Bundle: c.Bundle, Path: c.Path, Section: c.Section}
 }
-
-// isError says the entry is one that could not be read.
-func (d documentOutput) isError() bool { return d.conceptOutput == nil }
 
 // nearEdgeView is one of a concept's nearest concepts, by their vectors: its
 // path, title and the cosine of the two.
@@ -1147,10 +1144,10 @@ func (s *Server) countRead(ctx context.Context, in *getInput, d *readDoc) {
 // answer is the document's answer under a byte budget: the outline when one is asked, the content window
 // otherwise — the server's own budget, or what it leaves to a list's entry. The budget is the readers'
 // whole state, so the server is made anew with it: a copy of the server would carry its lock.
-func answer(s *Server, max int, d *readDoc) conceptOutput {
-	if max != s.opts.MaxResultBytes {
+func answer(s *Server, budget int, d *readDoc) conceptOutput {
+	if budget != s.opts.MaxResultBytes {
 		small := &Server{opts: s.opts}
-		small.opts.MaxResultBytes = max
+		small.opts.MaxResultBytes = budget
 		s = small
 	}
 	if d.outline {
@@ -1174,7 +1171,7 @@ func refusedRead(err error) bool {
 // reserved, as the answer names them when they are dropped: the answer that stands is never larger than
 // the one measured. An entry that cannot be read stands in its place with error, and counts no opening.
 func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (getOutput, *gomcp.CallToolResult) {
-	out := getOutput{conceptOutput: conceptOutput{Bundle: in.Bundle}}
+	out := getOutput{Bundle: in.Bundle}
 	asks := in.listAsks()
 	kept := make([]documentOutput, 0, len(asks))
 	for i, ask := range asks {
@@ -1195,15 +1192,17 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 			break
 		}
 		s.countRead(ctx, in, d)
-		if entry := newDocument(answer(s, s.opts.MaxResultBytes, d)); s.fits(s.listAnswer(in, kept, entry, dropped)) {
+		whole := answer(s, s.opts.MaxResultBytes, d)
+		if entry := newDocument(&whole); s.fits(s.listAnswer(in, kept, entry, dropped)) {
 			kept = append(kept, entry)
 			continue
 		}
 		// Nothing whole fits: what is left of the budget, once the entries kept and the dropped keys are
 		// counted, is this entry's own budget — the same cut a single call makes under a smaller one.
 		if room := s.opts.MaxResultBytes - s.listRest(in, kept, rest); room > 0 {
-			entry := newDocument(answer(s, room, d))
-			if !emptied(*entry.conceptOutput) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
+			cut := answer(s, room, d)
+			entry := newDocument(&cut)
+			if !emptied(entry.conceptOutput) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
 				kept = append(kept, entry)
 				out.Truncated = true
 				out.Dropped, out.DroppedPaths = len(rest), dropped
@@ -1227,7 +1226,7 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 
 // listAnswer is the list as it would stand: the entries kept, entry at their end, and the dropped keys.
 func (s *Server) listAnswer(in *getInput, kept []documentOutput, entry documentOutput, dropped []string) getOutput {
-	out := getOutput{conceptOutput: conceptOutput{Bundle: in.Bundle, Truncated: len(dropped) > 0}, Documents: make([]documentOutput, 0, len(kept)+1)}
+	out := getOutput{Bundle: in.Bundle, Truncated: len(dropped) > 0, Documents: make([]documentOutput, 0, len(kept)+1)}
 	out.Documents = append(out.Documents, kept...)
 	out.Documents = append(out.Documents, entry)
 	out.Dropped, out.DroppedPaths = len(dropped), dropped
@@ -1237,7 +1236,7 @@ func (s *Server) listAnswer(in *getInput, kept []documentOutput, entry documentO
 // listRest is what the answer takes without the entry being measured: its keys, the entries kept and
 // the dropped keys naming the entries after it — and the byte of the comma the entry will need.
 func (s *Server) listRest(in *getInput, kept []documentOutput, rest []getAsk) int {
-	out := getOutput{conceptOutput: conceptOutput{Bundle: in.Bundle, Truncated: true}, Documents: kept, Dropped: len(rest), DroppedPaths: namesOf(rest)}
+	out := getOutput{Bundle: in.Bundle, Truncated: true, Documents: kept, Dropped: len(rest), DroppedPaths: namesOf(rest)}
 	return jsonBytes(out) + min(1, len(kept))
 }
 
@@ -1255,7 +1254,7 @@ func namesOf(asks []getAsk) []string {
 
 // emptied says a cut entry holds nothing of what was asked: no byte of its content, no heading of its
 // outline — it is dropped, as the entries after it.
-func emptied(c conceptOutput) bool {
+func emptied(c *conceptOutput) bool {
 	if c.Outline != nil {
 		return len(c.Outline) == 0 && c.Truncated
 	}
