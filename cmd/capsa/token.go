@@ -462,9 +462,18 @@ func bridgeAddress(addr string) string {
 }
 
 // baseAddress is the address of /mcp without its path: the base address a server is named by — as a
-// stdio entry hands it the bridge, and as the hub's file wants it.
+// stdio entry hands it the bridge, and as the hub's file wants it. /mcp is taken off the path alone, so
+// a host called mcp keeps its name; any other path stays, and an address that does not parse is given
+// on as it came — the file's rules and the bridge's check refuse it there.
 func baseAddress(u string) string {
-	return strings.TrimSuffix(u, "/"+mcpCommand)
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	if path := strings.TrimSuffix(parsed.Path, "/"); path == "/"+mcpCommand {
+		parsed.Path, parsed.RawPath = "", ""
+	}
+	return parsed.String()
 }
 
 // hubNote is what the document's note says of a server's line: the variable to set the token to, and

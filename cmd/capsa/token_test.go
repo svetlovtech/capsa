@@ -251,6 +251,18 @@ func TestTokenCreateHubLine(t *testing.T) {
 	assert.Equal(t, map[string]any{"name": "my-lab", urlKey: "https://capsa.example.com", "token_env": "CAPSA_TOKEN_MY_LAB"}, got[keyHub])
 	assert.Equal(t, 1, strings.Count(out.stdout, got[cmdToken].(string)))
 	assert.NotContains(t, out.stderr, warnEveryInterface, "--url stands over CAPSA_HTTP_ADDR")
+
+	// /mcp is taken off the path alone: a host called mcp keeps its name, with the path after it or without.
+	for _, tt := range []struct{ name, flag, want string }{
+		{"with-the-path-and-a-slash", "http://mcp/mcp/", "http://mcp"},
+		{"with-the-path", "http://mcp/mcp", "http://mcp"},
+		{"the-host-alone", "http://mcp", "http://mcp"},
+	} {
+		code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, tt.name, flagHub, "mcp", flagURL, tt.flag)
+		require.Equal(t, exitOK, code, out.stderr)
+		got = mustJSON(t, out)
+		assert.Equal(t, map[string]any{"name": "mcp", urlKey: tt.want, "token_env": "CAPSA_TOKEN_MCP"}, got[keyHub], tt.flag)
+	}
 }
 
 // mustJSONArray reads a list printed by printJSON.
