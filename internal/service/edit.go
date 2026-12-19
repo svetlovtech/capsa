@@ -238,12 +238,12 @@ func checkSubstitute(e *Edit) error {
 // lines; the heading line and the other sections are never searched, and nothing else moves. Without All the text must
 // stand exactly once, with it at least once; the count is what changed. A refusal names the section and the count, never
 // a text.
-func substituteSection(body string, o *okf.Outline, i int, e *Edit, nl string) (string, int, error) {
+func substituteSection(body string, o *okf.Outline, i int, e *Edit, nl string) (out string, n int, err error) {
 	sec := o.At(i)
 	from, to := sec.Start+sec.HeadingLen, o.End(i)
 	find, with := fileBreak(e.Find, nl), fileBreak(*e.ReplaceWith, nl)
 	name := strings.TrimSpace(e.Section)
-	n := strings.Count(body[from:to], find)
+	n = strings.Count(body[from:to], find)
 	switch {
 	case n == 0:
 		return "", 0, fmt.Errorf("%w: the text stands 0 times in the section %q; memory_get with section returns it as it is written", ErrTextNotFound, name)

@@ -594,7 +594,7 @@ func TestEditConceptUnchanged(t *testing.T) {
 // names the section and the count, never a text, and writes nothing.
 func TestEditConceptSubstitutes(t *testing.T) {
 	const file = "---\ntype: Note\ntitle: Sub\n---\n# Sub\n\n## Setup\n\nInstall the CLI first.\nThen run it once.\n\n### Prerequisites\n\nA terminal.\n\n## Notes\n\nThe CLI again.\n"
-	const listed = "---\ntype: Note\n---\n# List\n\n## Items\n\nab ab ab\n\n### Under\n\nab\n"
+	const listed = "---\ntype: Note\n---\n# List\n\n## Items\n\nax bx ax bx\nax\n\n### Under\n\nzz\n"
 	with := func(s string) *string { return &s }
 	edited := strings.Replace
 	for _, c := range []struct {
@@ -610,9 +610,9 @@ func TestEditConceptSubstitutes(t *testing.T) {
 	}{
 		{"once", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, nil,
 			edited(file, "Install the CLI first.", "Install capsa first.", 1), 1, 2, nil, ""},
-		{"three with all", listed, &Edit{Section: "Items", Find: "ab", ReplaceWith: with("c"), All: true}, nil,
-			edited(listed, "ab ab ab", "c c c", 1), 3, 2, nil, ""},
-		{"twice without all", listed, &Edit{Section: "Items", Find: "b a", ReplaceWith: with("x")}, nil,
+		{"three with all", listed, &Edit{Section: "Items", Find: "ax", ReplaceWith: with("c"), All: true}, nil,
+			edited(listed, "ax bx ax bx\nax", "c bx c bx\nc", 1), 3, 2, nil, ""},
+		{"twice without all", listed, &Edit{Section: "Items", Find: "x b", ReplaceWith: with("x")}, nil,
 			"", 0, 0, ErrInvalidSection, `the text stands 2 times in the section "Items"; name all: true to replace every one`},
 		{"nowhere", file, &Edit{Section: fixtureSetup, Find: "ghost", ReplaceWith: with("x")}, nil,
 			"", 0, 0, ErrTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
