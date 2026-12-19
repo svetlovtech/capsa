@@ -46,6 +46,10 @@ type HubOptions struct {
 	// MaxResultBytes is the hub's byte budget for the answer of a call asked of several servers;
 	// 0: DefaultMaxResultBytes. A call to one server is carried as it came, whatever its size.
 	MaxResultBytes int
+	// Nonce is inside the id of every request the hub makes to a server for a call asked of
+	// several, so that no client names one: random at the start when empty — sixteen bytes as
+	// hex — and never sent to the client.
+	Nonce string
 }
 
 // HubCheck is one server's answer to the probe of the start, as `capsa hub --check` prints it.
@@ -66,6 +70,12 @@ type HubCheck struct {
 // does not answer is one line on stderr, and the hub goes on with the servers that answered; none
 // answered is an error. The end of in ends the hub: what is in flight is dropped.
 func Hub(ctx context.Context, in io.Reader, out io.Writer, opts HubOptions) error {
+	if opts.Nonce == "" {
+		var err error
+		if opts.Nonce, err = newNonce(); err != nil {
+			return err
+		}
+	}
 	h := newHub(opts)
 	for _, p := range h.peers {
 		conn, err := dial(ctx, p.server.URL, p.server.Token, h.who, h.b)
@@ -123,6 +133,9 @@ type hub struct {
 	byName map[string]*peer
 	// maxResultBytes is HubOptions.MaxResultBytes; maxBytes answers the budget.
 	maxResultBytes int
+	// nonce is HubOptions.Nonce: inside the id of every fanned request, and the mark by which
+	// the hub knows one.
+	nonce string
 	// fanMu guards fans: the calls asked of several servers, in flight by the key of their request
 	// to a server. fanSem holds the places of the eight asked at once.
 	fanMu  sync.Mutex
@@ -156,7 +169,7 @@ func newHub(opts HubOptions) *hub {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	h := &hub{logger: opts.Logger, version: opts.Version, maxResultBytes: opts.MaxResultBytes,
+	h := &hub{logger: opts.Logger, version: opts.Version, maxResultBytes: opts.MaxResultBytes, nonce: opts.Nonce,
 		byName: make(map[string]*peer, len(opts.Servers)), fans: map[string]chan fanAnswer{}, fanSem: make(chan struct{}, maxFanOut)}
 	h.b = &bridge{logger: opts.Logger, inFlight: map[string]*pending{}, hub: h}
 	h.who = whoOf(opts.Logger, envCaller())
@@ -289,8 +302,8 @@ func (h *hub) readPeer(ctx context.Context, p *peer, outbound chan []byte, stop 
 		}
 		if resp, ok := msg.(*jsonrpc.Response); ok {
 			p.arrived(resp.ID)
-			if h.fanDeliver(resp.ID, fanAnswer{resp: resp}) {
-				continue // a call asked of several servers: its answer is composed once every server's came
+			if h.fanDeliver(resp.ID, fanAnswer{resp: resp}) || h.fanBorn(resp.ID) {
+				continue // a fanned request's answer: composed once every server's came, or written never — its waiter left
 			}
 			if !h.b.answerArrived(resp.ID) {
 				continue
@@ -395,8 +408,8 @@ func (h *hub) call(ctx, callCtx context.Context, f *flight, req *jsonrpc.Request
 // outcome of a call whose answer did not come is unknown, and the client is told so.
 func (h *hub) ended(p *peer, taken []jsonrpc.ID, outbound chan<- []byte) {
 	for _, id := range taken {
-		if h.fanDeliver(id, fanAnswer{hubText: endedCallText(p.server)}) {
-			continue // a call asked of several servers: its answer is composed once every server's came
+		if h.fanDeliver(id, fanAnswer{hubText: endedCallText(p.server)}) || h.fanBorn(id) {
+			continue // a fanned request's answer: composed once every server's came, or written never — its waiter left
 		}
 		if h.b.takeCall(idKey(id)) {
 			h.answer(id, endedCall(p.server), outbound)

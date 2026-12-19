@@ -459,3 +459,60 @@ func TestHubFanRefusesABudgetTooNarrowForTheEntries(t *testing.T) {
 	assert.Equal(t, []string{"work:w1", "home:h1"}, fanWalk(out))
 	require.NoError(t, s.end())
 }
+
+// No two pairs of a client's id and a server's name make one id: `x` asked of `work-home` and
+// `x-work` asked of `home` are two requests with a waiter each, and each call is answered.
+func TestHubFanTwoPairsAreTwoAnswers(t *testing.T) {
+	workHome, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	workHome.answerCall = searchOf([]string{fanHit("wh")}, "")
+	home.answerCall = searchOf([]string{fanHit("h")}, "")
+	s := startHub(t, nil, workHome.server("work-home"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":"x","method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`,
+		`{"jsonrpc":"2.0","id":"x-work","method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	got := s.out.await(t, 2)
+	require.Len(t, got, 2, "each call is answered once")
+	byID := answersByID(t, got, 2)
+	for _, id := range []string{"x", "x-work"} {
+		out, _, isError := fanned(t, byID[id])
+		assert.False(t, isError, id)
+		assert.Len(t, out["hits"], 2, id)
+	}
+	require.NoError(t, s.end())
+}
+
+// A client's id that spells what a fanned request's id would is an ordinary call: the hub's own
+// id carries a nonce no client is given. While a search of the client's id it spells is in
+// flight, the call is carried to the server it names and answered as it came, and the search is
+// answered after it.
+func TestHubFanAClientsIDIsNoFannedOne(t *testing.T) {
+	release := make(chan struct{})
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	work.answerCall = func(w http.ResponseWriter, id string) {
+		if id == `"capsa-hub-fan-s5-work"` { // the client's own call
+			answeredWith(`{"name":"the work token"}`)(w, id)
+			return
+		}
+		<-release
+		searchOf([]string{fanHit("w1")}, "")(w, id)
+	}
+	home.answerCall = func(w http.ResponseWriter, id string) {
+		<-release
+		searchOf([]string{fanHit("h1")}, "")(w, id)
+	}
+	s := startHub(t, nil, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	work.awaitCalls(t, "tools/call", 1) // the search is asked of work: its waiter stands
+	home.awaitCalls(t, "tools/call", 1)
+	say := func(tool string) {
+		s.say(`{"jsonrpc":"2.0","id":"capsa-hub-fan-s5-work","method":"tools/call","params":{"name":"` + tool + `","arguments":{"server":"work"}}}`)
+	}
+	say("memory_whoami")
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"capsa-hub-fan-s5-work","result":{"content":[{"type":"text","text":"as text"}],"structuredContent":{"name":"the work token"}}}`,
+		s.out.await(t, 1)[0], "the client's call is answered as it came")
+	close(release)
+	byID := answersByID(t, s.out.await(t, 2), 2)
+	out, _, isError := fanned(t, byID["5"])
+	assert.False(t, isError)
+	assert.Equal(t, []string{"work:w1", "home:h1"}, fanWalk(out))
+	require.NoError(t, s.end())
+}

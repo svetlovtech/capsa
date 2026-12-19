@@ -9,6 +9,8 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,8 +26,7 @@ const (
 	allServers = "all"
 	// maxFanOut bounds the servers a fanned call asks at once.
 	maxFanOut = 8
-	// hubFanID begins the id of a fanned call's request to a server: the client's key and the
-	// server's name after it, so that each answer is told from the others and from the client's.
+	// hubFanID begins the id of a fanned call's request to a server (fanID).
 	hubFanID = "capsa-hub-fan-"
 	// fanMode is the `mode` of a federated search's answer.
 	fanMode = "federated"
@@ -129,11 +130,31 @@ type fanAnswer struct {
 	hubText string
 }
 
-// fanID is the id of a fanned call's request to one server; its key is what the hub's notes and
-// the peer's calls stand under, as for any call.
-func fanID(id jsonrpc.ID, server string) jsonrpc.ID {
-	key, _ := jsonrpc.MakeID(hubFanID + idKey(id) + "-" + server)
-	return key
+// fanID is the id of a fanned call's request to one server: the hub's nonce, then the length of
+// the client's key and the key, then the server's name. The length makes no two pairs of a key and
+// a name one id, and the nonce — the hub's own, made at its start and never sent — makes it one
+// no client names. Its key is what the hub's notes and the peer's calls stand under, as for any
+// call.
+func (h *hub) fanID(id jsonrpc.ID, server string) jsonrpc.ID {
+	key := idKey(id)
+	born, _ := jsonrpc.MakeID(fmt.Sprintf("%s%s-%d-%s-%s", hubFanID, h.nonce, len(key), key, server))
+	return born
+}
+
+// fanBorn: the id is one the hub made for a fanned request — it begins with the hub's nonce, which
+// no client is given — and so is no call of the client's, whatever a client sends under it.
+func (h *hub) fanBorn(id jsonrpc.ID) bool {
+	s, ok := id.Raw().(string)
+	return ok && strings.HasPrefix(s, hubFanID+h.nonce+"-")
+}
+
+// newNonce is the hub's nonce: sixteen random bytes as hex.
+func newNonce() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("the hub's nonce: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 // fanNote, fanForget and fanDeliver are the hub's notes of the fanned calls in flight, by the key
@@ -200,7 +221,7 @@ func (h *hub) fan(ctx, callCtx context.Context, req *jsonrpc.Request, plan *fanP
 	}
 	for i, p := range plan.peers {
 		fc.waits[i] = make(chan fanAnswer, 1)
-		h.fanNote(idKey(fanID(fc.id, p.server.Name)), fc.waits[i])
+		h.fanNote(idKey(h.fanID(fc.id, p.server.Name)), fc.waits[i])
 	}
 	for i, p := range plan.peers {
 		go fc.ask(ctx, callCtx, i, p, plan.posted)
@@ -231,7 +252,7 @@ func (fc *fanCall) empty() any {
 func (fc *fanCall) ask(ctx, callCtx context.Context, i int, p *peer, posted *jsonrpc.Request) {
 	fc.h.fanSem <- struct{}{}
 	defer func() { <-fc.h.fanSem }()
-	id := fanID(fc.id, p.server.Name)
+	id := fc.h.fanID(fc.id, p.server.Name)
 	key := idKey(id)
 	call := &jsonrpc.Request{ID: id, Method: posted.Method, Params: posted.Params}
 	rep := &reply{}
