@@ -181,7 +181,7 @@ A client can also run a process of capsa: `capsa mcp` is the bridge — the stdi
 }
 ```
 
-Several servers behind one entry are `capsa hub`: the file `CAPSA_SERVERS_FILE` names them — `name`, `url` and the variable of each token, never the token — and a call names its server as `server`; the hub carries it there alone and answers as that server answered, `tools/list` being the union of their catalogs ([docs/hub.md](docs/hub.md)). A server's line for the file is minted where the server runs: `capsa token create --hub work` prints it beside the token, with the variable to set the token to, checked by the file's own rules before the token is made ([docs/hub.md](docs/hub.md), §1). The entry is a client's local server running `capsa hub`:
+Several servers behind one entry are `capsa hub`: the file `CAPSA_SERVERS_FILE` names them — `name`, `url` and the variable of each token, never the token — and a call names its server as `server`; the hub carries it there alone and answers as that server answered, `tools/list` being the union of their catalogs ([docs/hub.md](docs/hub.md)). A server's line for the file is minted where the server runs: `capsa token create --name hub-work --hub work --url <the address the hub reaches this server at>` prints it beside the token, with the variable to set the token to, checked by the file's own rules before the token is made ([docs/hub.md](docs/hub.md), §1). The entry is a client's local server running `capsa hub`:
 
 ```json
 {
