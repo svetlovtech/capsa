@@ -428,3 +428,67 @@ func TestWorkerMakesTheNormalisedWordsOfTheChunksThatWait(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, stats.WordsWaiting, "after the pass")
 }
+
+// The worker purges the trash as it keeps the logs: with CAPSA_TRASH_DAYS naming thirty days, the concept in
+// the trash whose delete is thirty-one days old goes for good — its audit row stands under the pass's actor —
+// and the one deleted a moment ago stays; the line says a count and a base, never a path. A Config that names
+// no day — built by hand — purges nothing.
+func TestWorkerPurgesTheTrash(t *testing.T) {
+	const passed = "capsa: no user can sign in to the console" // the first pass's line, written after the purge
+	for _, tt := range []struct {
+		name   string
+		days   int
+		purged bool
+	}{{"thirty days: the older goes, the younger stays", 30, true}, {"no day named: nothing is purged", 0, false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, db, _ := teststore.StoreOnDB(t)
+			srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, TrashDays: tt.days}, nil)
+			logs := logSignal(make(chan string, 64))
+			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+			ctx := t.Context()
+			b, err := st.UpsertBundle(ctx, "kb", "Knowledge", "what we know", "0.3", nil)
+			require.NoError(t, err)
+			for _, path := range []string{"old/gone", "old/stays"} {
+				sum := sha256.Sum256([]byte(path))
+				in := &store.Concept{BundleID: b.ID, Path: path, Type: "Note", Title: "A note", Status: okf.StatusStable,
+					Content: path, ContentHash: hex.EncodeToString(sum[:])}
+				_, err := st.UpsertConceptIn(ctx, in, b, "seeder", store.WriteOptions{})
+				require.NoError(t, err)
+				_, err = st.TrashConcept(ctx, b.ID, path, store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+				require.NoError(t, err)
+			}
+			_, err = db.ExecContext(ctx, `UPDATE concepts SET deleted_at = now() - interval '31 days' WHERE path = 'old/gone'`)
+			require.NoError(t, err)
+
+			run, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); _ = srv.RunWorker(run) }()
+			logs.waitLog(t, passed)
+			cancel()
+			<-done
+			for {
+				select { // drain: no line carries a path
+				case msg := <-logs:
+					assert.NotContains(t, msg, "old/", "no log line carries a path")
+				default:
+					goto drained
+				}
+			}
+		drained:
+			rows := func(query string) int {
+				var n int
+				require.NoError(t, db.QueryRowContext(ctx, query).Scan(&n))
+				return n
+			}
+			gone := rows(`SELECT count(*) FROM concepts WHERE path = 'old/gone'`)
+			if tt.purged {
+				assert.Zero(t, gone, "the concept older than the setting's days is purged")
+				assert.Equal(t, 1, rows(`SELECT count(*) FROM audit_log WHERE action = 'concept.purge' AND data->>'actor' = 'process:trash-purge'`), "one row, under the pass's actor")
+			} else {
+				assert.Equal(t, 1, gone, "no day named: nothing is purged")
+				assert.Zero(t, rows(`SELECT count(*) FROM audit_log WHERE action = 'concept.purge'`))
+			}
+			assert.Equal(t, 1, rows(`SELECT count(*) FROM concepts WHERE path = 'old/stays'`), "the concept deleted a moment ago stays")
+		})
+	}
+}

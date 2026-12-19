@@ -43,6 +43,7 @@ const (
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
 	defaultJournalRetentionDays  = 90
+	defaultTrashDays             = 30
 	maxVersionsKeep              = 1000
 	defaultFileMaxMB             = 50
 	maxFileMaxMB                 = 1024
@@ -107,6 +108,10 @@ const envDatabaseURL = "CAPSA_DATABASE_URL"
 // bridge from stdio to its /mcp, and no database is opened. It is no secret: it may not carry user information.
 const envServerURL = "CAPSA_SERVER_URL"
 
+// envServersFile names the hub's file (CAPSA_SERVERS_FILE): the capsa servers `capsa hub` carries a client's stdio to,
+// each with the name of the variable its token is read from. The token is never in the file.
+const envServersFile = "CAPSA_SERVERS_FILE"
+
 // The first administrator is a setting: CAPSA_ADMIN_LOGIN (admin by default) names the account and
 // CAPSA_ADMIN_PASSWORD its password; at every start the server asserts the account against them. The
 // password unset names no account, and nothing is asserted.
@@ -151,6 +156,9 @@ type Config struct {
 	// ServerURL is the capsa server this binary is the client of (CAPSA_SERVER_URL): a base address — a scheme,
 	// a host and a port at most. Set alone, no database is opened and `capsa mcp` is the bridge to its /mcp.
 	ServerURL string
+	// ServersFile is the hub's file (CAPSA_SERVERS_FILE): the servers `capsa hub` carries stdio to. It names a path of
+	// this machine: an export to another machine does not carry it.
+	ServersFile string
 	// Databases are the other PostgreSQL databases of the installation (CAPSA_DATABASES), in the order named: each
 	// meant for content — nothing is stored in or read from one yet — at the connection string that is its own
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
@@ -246,6 +254,10 @@ type Config struct {
 	// JournalRetentionDays is how many days the journal keeps a call: the worker deletes the rows older
 	// than this. 0 keeps every row.
 	JournalRetentionDays int
+	// TrashDays is how many days a deleted concept stays in the trash (CAPSA_TRASH_DAYS; 30 by default, 1 to
+	// 3650): the worker purges what is older — its chunks, its links and its versions go with it, for good. A
+	// hand-built Config's 0 runs no purge.
+	TrashDays int
 	// VersionsKeep is how many versions of a concept are kept, the current one among them
 	// (CAPSA_VERSIONS_KEEP): the worker deletes the older ones. 0 keeps every version — the default.
 	VersionsKeep int
@@ -465,6 +477,7 @@ func defaultConfig() Config {
 	return Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		ServerURL:                  strings.TrimSpace(os.Getenv(envServerURL)),
+		ServersFile:                strings.TrimSpace(os.Getenv(envServersFile)),
 		AdminLogin:                 envOr(envAdminLogin, defaultAdminLogin),
 		AdminPassword:              os.Getenv(envAdminPassword),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
@@ -485,6 +498,7 @@ func defaultConfig() Config {
 		TaskLease:                  defaultTaskLease,
 		QueryLogRetentionDays:      defaultQueryLogRetentionDays,
 		JournalRetentionDays:       defaultJournalRetentionDays,
+		TrashDays:                  defaultTrashDays,
 		FileMaxMB:                  defaultFileMaxMB,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
@@ -674,6 +688,15 @@ func (c *Config) readWorker() error {
 		return err
 	}
 	c.JournalRetentionDays = journalDays
+	// The trash keeps a deleted concept at least a day: a purge on the day of the delete is not offered.
+	trashDays, err := intEnv("CAPSA_TRASH_DAYS", defaultTrashDays)
+	if err != nil {
+		return err
+	}
+	if trashDays < 1 || trashDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_TRASH_DAYS must be from 1 to %d, got %d", maxQueryLogRetentionDays, trashDays)
+	}
+	c.TrashDays = trashDays
 	keep, err := intEnv("CAPSA_VERSIONS_KEEP", 0)
 	if err != nil {
 		return err
@@ -964,8 +987,8 @@ func (c *Config) validateDoor() error {
 			return fmt.Errorf("%s was removed: capsa stores on PostgreSQL; name %s (a postgres:// address)", name, envDatabaseURL)
 		}
 	}
-	if c.DatabaseURL == "" && c.ServerURL == "" {
-		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server this binary is the client of")
+	if c.DatabaseURL == "" && c.ServerURL == "" && c.ServersFile == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server, or " + envServersFile + " names the servers, this binary is the client of")
 	}
 	if c.DatabaseURL != "" {
 		if err := postgres.CheckURL(c.DatabaseURL); err != nil {
@@ -983,11 +1006,11 @@ func (c *Config) validateServerURL() error {
 	}
 	u, err := url.Parse(c.ServerURL)
 	switch {
-	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
 		return fmt.Errorf("%s must be a base address with the scheme http or https and a host (http://127.0.0.1:8116, https://capsa.example.com)", envServerURL)
 	case u.User != nil:
 		return fmt.Errorf("%s must not carry user information: the token is set apart, in CAPSA_TOKEN", envServerURL)
-	case u.Path != "" || u.RawQuery != "" || u.Fragment != "":
+	case u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(c.ServerURL, "?#"):
 		return fmt.Errorf("%s must name the server alone: no path, no query, no fragment", envServerURL)
 	}
 	return nil
@@ -1134,6 +1157,10 @@ func (c *Config) validateRetention() error {
 	// The journal's retention has the query log's bound.
 	if c.JournalRetentionDays < 0 || c.JournalRetentionDays > maxQueryLogRetentionDays {
 		return fmt.Errorf("CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.JournalRetentionDays)
+	}
+	// The trash's days have the same ten years for their bound; a hand-built Config's 0 runs no purge.
+	if c.TrashDays < 0 || c.TrashDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_TRASH_DAYS must be from 1 to %d, got %d", maxQueryLogRetentionDays, c.TrashDays)
 	}
 	return nil
 }
@@ -1541,6 +1568,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		StandTemplate:         c.templateDoor(st),
 		TextPDFCommand:        c.TextPDFCommand,
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
+		TrashDays:             c.TrashDays,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

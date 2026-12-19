@@ -57,7 +57,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(
 		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
 		newIndexCmd(c), newStatsCmd(c), newVersionCmd(),
-		newLintCmd(c), newMCPCmd(c), newConfigCmd(c), newEvalCmd(c),
+		newLintCmd(c), newMCPCmd(c), newHubCmd(c), newConfigCmd(c), newEvalCmd(c),
 		newUserCmd(c), newInitCmd(c), newHookCmd(c),
 		newBackupCmd(c), newRestoreCmd(c), newExampleCmd(c), newMigrateBasesCmd(c), newWatchCmd(c), newPluginCmd(c),
 	)
