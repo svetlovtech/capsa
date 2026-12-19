@@ -291,27 +291,21 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // screens above are: with a ratio, new in the last closed week, a week before that is not measured; not
   // ready; ready and nothing. The block takes nothing of the session, and its words are the same four times.
   // The rows are invented, in the route's order; the page computes nothing and dresses no ratio against nothing.
-  // A path is drawn a segment a box, under a name and as the name of a document without one, so it breaks after a
-  // slash alone; the slug stands in a box of its own that wraps nothing.
   const weeks = { last: '2026-12-07', before: '2026-11-30' }
   const grew = { ready: true, rows: [
     { bundle: 'ops', path: 'run/on-call', title: 'On call', reads_last_week: 31, reads_week_before: 12, growth: 2.6, new: false, weeks },
     { bundle: 'notes', path: 'notes/trail-head', title: '', reads_last_week: 7, reads_week_before: null, growth: null, new: true, weeks },
     { bundle: 'ops', path: 'run/deploy', title: 'Deploy', reads_last_week: 5.5, reads_week_before: null, growth: null, new: false, weeks },
   ] }
-  const segments = (p) => p.split('/').map((seg) => `<span class="pulse-seg">${seg}</span>`).join('/')
   for (const [who] of SESSIONS) {
     const drawn = bundle.growing({ answer: grew })
     assert.match(drawn, /<h2 id="pulse-growing-h">Growing fastest<\/h2>/)
     assert.match(drawn, /Reads of the week of <time dateTime="2026-12-07">Mon 7 Dec<\/time> against the week before; a document stands here from five reads\./)
     assert.equal((drawn.match(/class="pulse-growing-row"/g) || []).length, 3, `${who}: a row a document, in the route's order`)
     assert.match(drawn, /<a href="\/admin\/browse\/ops\/run\/on-call" class="pulse-doc">/, 'a row is a link to its document in Browse')
-    assert.match(drawn, new RegExp(`<span class="pulse-doc-name">On call</span><span class="mono pulse-doc-path">${segments('run/on-call')}</span><span class="pulse-doc-base">ops</span>`), 'the name over its path — a segment a box —, the base under them')
+    assert.match(drawn, /<span class="pulse-doc-name">On call<\/span><span class="mono pulse-doc-path">run\/on-call<\/span><span class="pulse-doc-base">ops<\/span>/, 'the name over its path, the base under them')
     assert.match(drawn, /<span class="num pulse-doc-reads">31 reads against 12 \(×2\.6\)<\/span>/)
-    assert.match(drawn, new RegExp(`<span class="pulse-doc-name is-path">${segments('notes/trail-head')}</span><span class="pulse-doc-base">notes</span>`), 'a document without a title is named by its path, once — as its segments')
-    assert.doesNotMatch(drawn, /class="pulse-doc-name is-path">[^<]*\//, 'no path stands whole where its segments are drawn')
-    assert.doesNotMatch(drawn, /class="mono pulse-doc-path">[^<]*\//, 'and none under a name')
-    assert.equal((drawn.match(/class="pulse-seg">notes<\/span>/g) || []).length, 1, 'a document without a title is named by its path, once')
+    assert.match(drawn, /<span class="pulse-doc-name">notes\/trail-head<\/span><span class="pulse-doc-base">notes<\/span>/, 'a document without a title is named by its path, once')
     assert.match(drawn, /<span class="num pulse-doc-reads">7 reads, new in the last closed week<\/span>/)
     assert.match(drawn, /<span class="num pulse-doc-reads">5\.5 reads; the week before is not measured<\/span>/)
     assert.doesNotMatch(drawn, /NaN|undefined|null|Infinity/, 'no ratio is dressed against nothing')

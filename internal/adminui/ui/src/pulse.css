@@ -517,9 +517,8 @@ circle.pulse-dot {
   font-size: var(--type-data);
 }
 /* «Growing fastest»: a row a document — its name over its path, a link to the document in Browse, the base's slug
-   under them — and its reads at the row's end, whole at every width. The name's column gives way: a title wraps
-   inside its words, a path breaks between its segments alone, a segment wider than the column scrolls inside its
-   box, and the slug never breaks — so the page widens by nothing at 390. */
+   under them — and its reads at the row's end, whole at every width. The name's column gives way: a path breaks
+   between its segments and a segment wider than the column inside it, so the page widens by nothing at 390. */
 .pulse-growing-list {
   margin: var(--space-2) 0 0;
   padding: 0;
@@ -545,34 +544,11 @@ circle.pulse-dot {
 .pulse-doc-name {
   overflow-wrap: break-word;
 }
-/* A document without a title is named by its path, and the path under a name is the same path: the name then breaks
-   between its segments alone, as the path does. */
-.pulse-doc-name.is-path,
-.pulse-doc-path {
-  overflow-wrap: normal;
-  word-break: normal;
-}
-.pulse-doc-path {
-  color: var(--color-muted);
-  font-size: var(--type-data);
-}
-/* A segment of a path is a box that cannot break inside: a hyphen or a dot in it is a place a line may break, so
-   the box wraps nothing. A segment wider than the column scrolls inside its box. */
-.pulse-seg {
-  display: inline-block;
-  max-width: 100%;
-  overflow-x: auto;
-  white-space: nowrap;
-  text-decoration: inherit;
-  vertical-align: bottom;
-}
-/* The base's slug is an identifier: it never breaks, and one wider than the column is contained inside its own box. */
+.pulse-doc-path,
 .pulse-doc-base {
   color: var(--color-muted);
   font-size: var(--type-data);
-  max-width: 100%;
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 .pulse-doc-reads {
   white-space: nowrap;

@@ -1448,10 +1448,8 @@ holds no row — the block says «Two closed weeks are needed»; a record that b
 earlier covers a week with no read, and ready with nothing the block says «No
 document was read five times in the last closed week».
 A refusal is one line — the API's `detail` with its status — and the block fails
-alone. The name's column gives way: a path breaks between its segments and never
-inside one — under a name, and as the name of a document without one, each
-segment a box of its own as the Journal draws it — and the base's slug never
-breaks; the reads stay whole, and the page widens by nothing at 390.
+alone. The name's column gives way to a long path; the reads stay whole, and the
+page widens by nothing at 390.
 
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
 is the gallery — every base a card with a still of its own galaxy, the whole card
