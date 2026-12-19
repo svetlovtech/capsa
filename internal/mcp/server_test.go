@@ -1721,8 +1721,9 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Ghost","content":"x"}`), "Error: memory_edit: capsa: section not found: \"Ghost\"")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/missing","section":"X","content":"x"}`), "not found")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
-	// The schema refuses the rest before the handler.
-	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`), "section")
+	// A call that names no operation is the handler's — the schema requires bundle and path alone; the rest
+	// the schema refuses before it.
+	assert.Equal(t, "Error: memory_edit: a replace needs the section's new text in content", e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`))
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
 
@@ -1796,6 +1797,100 @@ func TestMemoryEditSubstitute(t *testing.T) {
 	assert.Equal(t, 1, schema.Properties["find"].MinLength)
 	assert.Equal(t, 4096, schema.Properties["find"].MaxLength)
 	assert.Equal(t, maxRequestBytes, schema.Properties["replace_with"].MaxLength, "the bound of a body is the bound of the request that carries it")
+}
+
+// memory_edit sets or clears one key of the frontmatter: the answer says op frontmatter and the key, the five
+// operations' answers carry no key, and every refusal names the key or the reason — never a value. The schema
+// holds set to one key of a string value and clear to a string of 1 to 256 characters.
+func TestMemoryEditFrontmatter(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	file := "---\ntype: How-to\ntitle: Restore\nstale_after: 2026-03-01\ntags:\n  - a\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	call := `{"bundle":"ops","path":"runbooks/restore",`
+	edit := func(args string) map[string]any { return e.must(toolMemoryEdit, call+args+`}`) }
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+	const takes = "Error: memory_edit: capsa: invalid section: set or clear changes one key of the frontmatter: it takes no section, content, append, delete, rename, find, replace_with or all"
+
+	// The refusals come first and write nothing: a key or a reason — never a value.
+	for args, want := range map[string]string{
+		`"set":{"stale_after":"2027-01-01"},"section":"Backup"`:      takes,
+		`"clear":"tags","append":true,"section":"New","content":"x"`: takes,
+		`"clear":"tags","find":"a","replace_with":"b","section":"X"`: takes,
+		`"set":{"stale_after":"2027-01-01"},"clear":"tags"`:          "Error: memory_edit: capsa: invalid section: set and clear take one key each, not both",
+		`"set":{"x-reviewer":"a\nb"}`:                                "Error: memory_edit: capsa: invalid section: the value of x-reviewer is one line, as you write it; a block is memory_store's",
+		`"set":{"verified":"human:bob"}`:                             "Error: memory_edit: capsa: invalid section: verified is the administrator's: a person confirms a document",
+		`"set":{"status":"stable"}`:                                  "Error: memory_edit: capsa: invalid section: status is the model's: memory_deprecate retires a concept, and the task tools write a task's status",
+		`"set":{"x-capsa-rank":"3"}`:                                 "Error: memory_edit: capsa: invalid section: x-capsa-rank is a task's field: the task tools write a task's fields",
+		`"clear":"lease_until"`:                                      "Error: memory_edit: capsa: invalid section: lease_until is a task's lease: the task tools write a task's fields",
+		`"clear":"ghost"`:                                            `Error: memory_edit: capsa: invalid section: the frontmatter has no key "ghost" to clear`,
+		`"set":{"x-broken":"[unterminated zz-quiet-value"}`:          `Error: memory_edit: capsa: frontmatter does not parse after setting "x-broken"`,
+	} {
+		t.Run(args, func(t *testing.T) {
+			got := e.fails(toolMemoryEdit, call+args+`}`)
+			assert.Contains(t, got, want)
+			assert.NotContains(t, got, "zz-quiet-value", "a refusal carries no value")
+			assert.NotContains(t, got, "[unterminated", "a refusal carries no value")
+		})
+	}
+	assert.Equal(t, file, content(), "a refused set writes nothing")
+
+	// Set in place: the line where it stands; every other byte stands.
+	r := edit(`"set":{"stale_after":"2027-01-01"}`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "frontmatter", "key": "stale_after"}, r)
+	stamped := strings.Replace(file, "stale_after: 2026-03-01\n", "stale_after: 2027-01-01\n", 1)
+	assert.Equal(t, stamped, content(), "every other byte stands")
+
+	// A retried set lands the line already there: no version.
+	r = edit(`"set":{"stale_after":"2027-01-01"}`)
+	assert.Equal(t, false, r["changed"])
+	assert.EqualValues(t, 2, r[keyVersion])
+
+	// A new key as the last line, before the closing delimiter.
+	r = edit(`"set":{"x-reviewer":"ops"}`)
+	assert.Equal(t, "x-reviewer", r["key"])
+	assert.Equal(t, "frontmatter", r["op"])
+	assert.Equal(t, strings.Replace(stamped, "  - a\n---", "  - a\nx-reviewer: ops\n---", 1), content())
+
+	// A block value cleared with its lines; the expected version honoured.
+	r = edit(`"clear":"tags","expected_version":3`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(4), "changed": true, "op": "frontmatter", "key": "tags"}, r)
+	assert.Equal(t, strings.Replace(stamped, "tags:\n  - a\n", "x-reviewer: ops\n", 1), content())
+
+	// The five operations answer as before: no key stands in their answer.
+	r = edit(`"section":"Backup","content":"Take two backups first."`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(5), "changed": true, "op": "replace"}, r)
+
+	// A task's frontmatter is the task tools'.
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"guarded"}`)
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"tasks/guarded","clear":"x-capsa-rank"}`), "Error: memory_edit: tasks/guarded is a task: its frontmatter is written by the task tools (task_update; task_create), not memory_edit")
+	assert.Contains(t, f.endpoint(t, f.plain[tokenReader]).fails(toolMemoryEdit, call+`"set":{"title":"x"}}`), `no "write" scope`)
+
+	// The schema's bounds: set is one key of a string value; clear is a string of 1 to 256 characters.
+	for args, name := range map[string]string{
+		`"set":{"title":"x","tags":"y"}`: "set",
+		`"set":{}`:                       "set",
+		`"set":{"title":1}`:              "set",
+		`"clear":""`:                     "clear",
+		`"clear":"` + strings.Repeat("x", 257) + `"`: "clear",
+	} {
+		assert.Contains(t, e.fails(toolMemoryEdit, call+args+`}`), name)
+	}
+	var schema struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			MinProperties int `json:"minProperties"`
+			MaxProperties int `json:"maxProperties"`
+			MinLength     int `json:"minLength"`
+			MaxLength     int `json:"maxLength"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(editSchema), &schema))
+	assert.Equal(t, []string{"bundle", "path"}, schema.Required, "a frontmatter key is set without a section")
+	assert.Equal(t, [2]int{1, 1}, [2]int{schema.Properties["set"].MinProperties, schema.Properties["set"].MaxProperties})
+	assert.Equal(t, [2]int{1, 256}, [2]int{schema.Properties["clear"].MinLength, schema.Properties["clear"].MaxLength})
 }
 
 // memory_deprecate takes expected_version: a stale one is refused with both
