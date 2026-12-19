@@ -80,7 +80,7 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envAdminLogin, envAdminPassword,
+var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envServersFile, envAdminLogin, envAdminPassword,
 	"CAPSA_HTTP_ADDR", envLogLevel, envLogFormat, bearer.EnvTrustedProxies,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
@@ -317,6 +317,23 @@ func TestServerURLConfig(t *testing.T) {
 	assert.NoError(t, cfg.OneDoor(), "a database alone is one door")
 }
 
+// The hub's file alone loads: a third door, the hub's — `capsa hub` reads it and opens no database.
+// Beside a server the configuration loads alike; the two together are `capsa hub`'s to refuse.
+func TestServersFileConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envServersFile, "/srv/capsa/servers.json")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err, "the hub's file alone loads")
+	assert.Equal(t, "/srv/capsa/servers.json", cfg.ServersFile)
+	assert.Empty(t, cfg.DatabaseURL)
+	assert.Empty(t, cfg.ServerURL)
+	t.Setenv(envServerURL, "http://127.0.0.1:8116")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:8116", cfg.ServerURL)
+	assert.Equal(t, "/srv/capsa/servers.json", cfg.ServersFile)
+}
+
 // wordOfMouth is the password of the one address of a test that carries user information.
 const wordOfMouth = "word-of-mouth"
 
@@ -328,11 +345,17 @@ func TestServerURLShape(t *testing.T) {
 		{"a path", "http://127.0.0.1:8116/mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		{"a trailing slash", "https://capsa.example.com/", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		{"a query", "https://capsa.example.com?x=1", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		// A delimiter alone leaves no query and no fragment to see: the /mcp the client appends
+		// would land in the one or in the other. It is refused wherever it stands.
+		{"an empty query", "https://capsa.example.com?", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"an empty fragment", "https://capsa.example.com#", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"a fragment", "https://capsa.example.com#mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		// The address is made of pieces: a fixture must not read as a credential.
 		{"user information", "https://agent:" + wordOfMouth + "@capsa.example.com", "CAPSA_SERVER_URL must not carry user information: the token is set apart, in CAPSA_TOKEN"},
 		{"no scheme", "capsa.example.com/mcp", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"another scheme", "ftp://capsa.example.com", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"no host", "https://?x=1", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+		{"a port and no host", "http://:8116", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"not a port", "http://127.0.0.1:eight", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
