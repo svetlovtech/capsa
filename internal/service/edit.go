@@ -271,9 +271,18 @@ func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
 // leaseKeys are the seven properties of a task's lease, as the task tools write them: a line edit may not.
 var leaseKeys = []string{"lease_token", "lease_holder", "lease_claimed_at", "lease_until", "lease_session", "lease_harness", "lease_machine"}
 
+// maxKeyBytes is the bound of a key of the frontmatter — a set's as a clear's: a key is short, so a refusal
+// that names it stays inside the byte budget of every answer.
+const maxKeyBytes = 256
+
+// lineBreaks are the characters YAML reads as a line break: LF, CR, NEL, LS and PS. A value is one line, and no
+// one of them lets a second key in behind it.
+const lineBreaks = "\r\n\u0085\u2028\u2029"
+
 // checkFrontmatter refuses a frontmatter operation that says two things or none — set and clear together, a set
-// with no key or with two, beside the text or the flag of another operation —, a key of the model's, and a key
-// or a value of more than one line: the line edit writes one line.
+// with no key or with two, beside the text or the flag of another operation —, a key of the model's, a key that is
+// not a plain name, and a value of more than one line: the line edit writes one line. The model's keys keep
+// their own reasons, so they are asked first.
 func checkFrontmatter(e *Edit) error {
 	switch {
 	case e.Clear != "" && e.Set != nil:
@@ -292,13 +301,49 @@ func checkFrontmatter(e *Edit) error {
 	if err := refuseModelKey(key); err != nil {
 		return err
 	}
-	switch {
-	case key == "" || strings.ContainsAny(key, "\r\n"):
-		return fmt.Errorf("%w: a key of the frontmatter is one line and not empty", ErrInvalidSection)
-	case strings.ContainsAny(value, "\r\n"):
+	if err := refusePlainKey(key); err != nil {
+		return err
+	}
+	if strings.ContainsAny(value, lineBreaks) {
 		return fmt.Errorf("%w: the value of %s is one line, as you write it; a block is memory_store's", ErrInvalidSection, key)
 	}
 	return nil
+}
+
+// plainKeyRule is the rule of a key of the frontmatter, as a refusal says it on every door.
+const plainKeyRule = "a key of the frontmatter is a plain name: letters, digits, underscore, hyphen and dot, its first a letter, a digit or an underscore, at most 256 characters"
+
+// refusePlainKey refuses a key that is not a plain name, saying the rule — and the key when it is short enough
+// to be one; never a value. A key is read as the parser reads it: a quoted `"status"` or `status :` would be
+// the model's key under another spelling, `x:y` another key, and the line edit matches a plain name alone.
+func refusePlainKey(key string) error {
+	if isPlainKey(key) {
+		return nil
+	}
+	named := ""
+	if key != "" && len(key) <= maxKeyBytes {
+		named = " — " + strconv.Quote(key) + " is not one"
+	}
+	return fmt.Errorf("%w: %s%s", ErrInvalidSection, plainKeyRule, named)
+}
+
+// isPlainKey says whether key is a plain name: not empty, at most maxKeyBytes, ASCII letters, digits, `_`, `-`
+// and `.` alone, and its first a letter, a digit or `_`.
+func isPlainKey(key string) bool {
+	if key == "" || len(key) > maxKeyBytes {
+		return false
+	}
+	for i := range len(key) {
+		if c := key[i]; !plainKeyByte(c) && (c != '-' && c != '.' || i == 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// plainKeyByte says whether c is a letter, a digit or the underscore.
+func plainKeyByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
 }
 
 // refuseModelKey refuses a key the model owns, with the reason: the tools that own the key write it, and a
@@ -331,11 +376,11 @@ func refuseModelKey(key string) error {
 
 // frontmatterEdit is the file with one key of its frontmatter set or cleared, as a line edit: the key's line is
 // replaced where it stands — its indentation and its `key:` kept, the value's bytes the caller's — and the
-// indented lines of a block value under it go with it; a key the frontmatter lacks is added as the block's last
-// line; a clear takes the line and the block's lines. Every other line of the frontmatter and the whole body
-// stand byte for byte, the file's own line endings kept. The result is parsed before it is returned: a
-// frontmatter that no longer parses is refused naming the key — never the value, which the parser's own
-// message may quote — and nothing is written.
+// indented lines of a block value under it go with it, the items of an indentless sequence too; a key the
+// frontmatter lacks is added as the block's last line; a clear takes the line and the block's lines. Every other
+// line of the frontmatter and the whole body stand byte for byte, the file's own line endings kept. The result
+// is parsed before it is returned — the last guard: a frontmatter that no longer parses is refused naming the
+// key — never the value, which the parser's own message may quote — and nothing is written.
 func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editInfo, error) {
 	key, value, set := e.Clear, "", false
 	if e.Set != nil {
@@ -375,14 +420,15 @@ func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editI
 }
 
 // keyLine finds a frontmatter key's own line among the lines of its block — the key at the indentation of
-// the block's own keys, a colon right after it — and where what is under it ends: the first line after it
-// that is neither blank nor indented deeper. at is -1 when no line is the key's; a key written another way
-// — quoted, a space before its colon — is no line of this edit.
+// the block's own keys, its colon the separator — and where what is under it ends: the first line after it
+// that is neither blank, nor indented deeper, nor — when the key's line carries no value — an item of an
+// indentless sequence at the key's own indentation. at is -1 when no line is the key's; a key written another
+// way — quoted, a space before its colon, `x:y` beside `x` — is no line of this edit.
 func keyLine(lines []string, key string) (at, end int, indent string) {
 	at = -1
 	root := rootIndent(lines)
 	for i, line := range lines {
-		if lead := leading(line); lead == root && strings.HasPrefix(line[len(lead):], key+":") {
+		if lead := leading(line); lead == root && keyIsLine(line[len(lead):], key) {
 			at, indent, end = i, lead, i+1
 			break
 		}
@@ -390,16 +436,45 @@ func keyLine(lines []string, key string) (at, end int, indent string) {
 	if at < 0 {
 		return at, end, indent
 	}
+	items := noValueOnKeyLine(lines[at], len(indent)+len(key)+1)
 	for j := at + 1; j < len(lines); j++ {
 		switch {
-		case strings.TrimSpace(lines[j]) == "": // blank: the block's when an indented line follows it
-		case len(leading(lines[j])) > len(indent):
+		case strings.TrimSpace(lines[j]) == "": // blank: the block's when an indented line or an item follows it
+		case len(leading(lines[j])) > len(indent), items && indentlessItem(lines[j], indent):
 			end = j + 1
 		default:
 			return at, end, indent
 		}
 	}
 	return at, end, indent
+}
+
+// keyIsLine says whether rest — a line without its indentation — is the key's own line: the key, its colon, and
+// after the colon a space, a tab or the end of the line. `x:y` is the line of another key.
+func keyIsLine(rest, key string) bool {
+	if !strings.HasPrefix(rest, key+":") {
+		return false
+	}
+	after := strings.TrimRight(rest[len(key)+1:], "\r\n")
+	return after == "" || after[0] == ' ' || after[0] == '\t'
+}
+
+// noValueOnKeyLine says whether a key's line carries no value: after its colon — at colon, past it — spaces and
+// tabs alone, or a comment. The block's value then stands on the lines under it, an indentless sequence among.
+func noValueOnKeyLine(line string, colon int) bool {
+	after := strings.TrimRight(line[colon:], "\r\n")
+	after = strings.TrimLeft(after, " \t")
+	return after == "" || after[0] == '#'
+}
+
+// indentlessItem says whether a line is an item of an indentless sequence at the key's own indentation: `-` alone, or
+// `-` followed by a space or a tab.
+func indentlessItem(line, indent string) bool {
+	if leading(line) != indent {
+		return false
+	}
+	rest := strings.TrimRight(line[len(indent):], "\r\n")
+	return rest == "-" || len(rest) > 1 && rest[0] == '-' && (rest[1] == ' ' || rest[1] == '\t')
 }
 
 // leading is a line's indentation: its spaces and tabs.

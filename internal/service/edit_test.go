@@ -757,9 +757,35 @@ func TestEditConceptFrontmatter(t *testing.T) {
 		{"a value of two lines", &Edit{Set: one("title", "a\nb")}, nil,
 			"", false, 0, "", ErrInvalidSection, "the value of title is one line"},
 		{"an empty key", &Edit{Set: one("", "x")}, nil,
-			"", false, 0, "", ErrInvalidSection, "a key of the frontmatter is one line and not empty"},
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
 		{"a key of two lines", &Edit{Set: one("a\nb", "x")}, nil,
-			"", false, 0, "", ErrInvalidSection, "a key of the frontmatter is one line and not empty"},
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		// A key is a plain name: the model's key under another spelling, a space, a colon, a long key.
+		{"a quoted model key", &Edit{Set: one("\"status\"", "deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "\"status\"" is not one`},
+		{"a space before the colon", &Edit{Set: one("status ", "deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "status " is not one`},
+		{"two names and a colon", &Edit{Set: one("x:y", "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "x:y" is not one`},
+		{"a hyphen first", &Edit{Set: one("-x", "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a key outside ASCII", &Edit{Set: one("ключ", "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a key of 257 characters", &Edit{Set: one(strings.Repeat("k", 257), "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a clear whose key is not a plain name", &Edit{Clear: "tags "}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "tags " is not one`},
+		// Every line break YAML reads is refused in a value: a status behind one never reaches the file.
+		{"a value with NEL", &Edit{Set: one("x-note", "one\u0085status: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a value with LS", &Edit{Set: one("x-note", "one\u2028status: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a value with PS", &Edit{Set: one("x-note", "one\u2029status: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a value with CR", &Edit{Set: one("x-note", "one\rstatus: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a key of 256 characters", &Edit{Set: one(strings.Repeat("k", 256), "v")}, nil,
+			edited(file, "x-owner: team\n---", "x-owner: team\n"+strings.Repeat("k", 256)+": v\n---", 1), true, 2, strings.Repeat("k", 256), nil, ""},
 		{"set beside section", &Edit{Section: fixtureSetup, Set: one("title", "x")}, nil,
 			"", false, 0, "", ErrInvalidSection, takes},
 		{"clear beside append", &Edit{Section: "New", Append: true, Clear: "tags"}, nil,
@@ -807,10 +833,13 @@ func TestEditConceptFrontmatter(t *testing.T) {
 				require.ErrorIs(t, err, c.refused)
 				assert.ErrorContains(t, err, c.inErr)
 				assert.NotContains(t, err.Error(), "[unterminated", "a refusal never carries the value")
+				assert.Less(t, len(err.Error()), 512, "a refusal is short: inside the byte budget of every answer")
+				assert.NotContains(t, err.Error(), "kkkk", "a key past the bound is not named")
 				assert.Nil(t, v)
 				after, err := repo.GetConcept(t.Context(), b.ID, path)
 				require.NoError(t, err)
 				assert.Equal(t, file, after.Content, "a refusal writes nothing")
+				assert.NotContains(t, after.Content, "status: deprecated", "a status behind a line break never reaches the file")
 				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
 				return
 			}
@@ -847,6 +876,87 @@ func TestEditConceptFrontmatterCRLF(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, crlf(strings.Replace(file, "title: T\n", "title: U\nx-new: 1\n", 1)), v.Content, "a line added takes the file's")
 	assert.True(t, onlyCRLF(v.Content))
+}
+
+// A key's line is the whole key, and an indentless sequence is the key's value. `x:y` beside `x` is another key's
+// line — a clear of x takes x's line alone and a set of x leaves x:y standing —; a frontmatter whose `tags:`
+// carries its items at the key's own indentation, after a blank line too, is editable: a set replaces the line and
+// takes the items with it, a clear takes both, and a sibling key at the same indentation ends the span.
+func TestEditConceptFrontmatterWholeKeyAndIndentless(t *testing.T) {
+	const file = "---\ntype: Note\nx: 1\nx:y: keep\ntags:\n- a\n- b\n\n- c\nowner: team\n---\n# T\n\nText.\n"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	cases := []struct {
+		name string
+		edit *Edit
+		want string
+		key  string
+	}{
+		{"a set of x leaves x:y standing", &Edit{Set: one("x", "2")},
+			strings.Replace(file, "x: 1\n", "x: 2\n", 1), "x"},
+		{"a clear of x takes x's line alone", &Edit{Clear: "x"},
+			strings.Replace(file, "x: 1\n", "", 1), "x"},
+		{"a set of tags takes the items with the line", &Edit{Set: one("tags", "[a, b, c]")},
+			strings.Replace(file, "tags:\n- a\n- b\n\n- c\n", "tags: [a, b, c]\n", 1), "tags"},
+		{"a clear of tags takes the line and the items", &Edit{Clear: "tags"},
+			strings.Replace(file, "tags:\n- a\n- b\n\n- c\n", "", 1), "tags"},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "span/" + strconv.Itoa(i)
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, c.want, v.Content, "the whole file, byte for byte")
+			assert.Equal(t, c.key, c.edit.Key)
+			after, err := repo.GetConcept(t.Context(), b.ID, path)
+			require.NoError(t, err)
+			assert.Equal(t, "Note", after.Type)
+			assert.Len(t, auditEntries(t, repo), rows+1, "one audit row")
+			assert.Equal(t, c.key, mustKey(t, mustAudit(t, repo, "concept.edit", path).Detail, "key"))
+		})
+	}
+}
+
+// A key of the frontmatter is a plain name — the bound and the alphabet, as both doors name them; a refusal
+// names a key inside the bound and never one past it.
+func TestPlainKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"a": true, "_a": true, "9": true, "x-capsa-rank": true, "a.b": true, "A1_.-": true,
+		strings.Repeat("k", 256): true,
+		"":                       false, strings.Repeat("k", 257): false, "-a": false, ".a": false, "a b": false, "a:b": false,
+		`"a"`: false, "ключ": false, "a\nb": false, "a\u0085b": false, "a/b": false,
+	} {
+		assert.Equal(t, want, isPlainKey(key), "%q", key)
+	}
+	assert.NoError(t, refusePlainKey("x-owner"))
+	assert.EqualError(t, refusePlainKey("\"status\""), "capsa: invalid section: "+plainKeyRule+` — "\"status\"" is not one`)
+	assert.EqualError(t, refusePlainKey(""), "capsa: invalid section: "+plainKeyRule)
+	err := refusePlainKey(strings.Repeat("k", 40000))
+	assert.ErrorIs(t, err, ErrInvalidSection)
+	assert.Less(t, len(err.Error()), 256, "the answer stays inside the byte budget")
+	assert.NotContains(t, err.Error(), "kkkk", "a key past the bound is not named")
+}
+
+// keyLine ends a key's span at a sibling, at a line at its indentation that is no item, and takes an indentless
+// sequence when the key's own line carries no value — the line's comment and its blank lines with it.
+func TestKeyLine(t *testing.T) {
+	got := func(lines []string, key string) [3]any {
+		at, end, indent := keyLine(lines, key)
+		return [3]any{at, end, indent}
+	}
+	assert.Equal(t, [3]any{2, 7, ""}, got([]string{"# lead\n", "a: 1\n", "tags: # a comment\n", "- x\n", "  - y\n", "\n", "- z\n", "b: 2\n"}, "tags"),
+		"the items, after a blank line too, are the key's; the sibling ends the span")
+	assert.Equal(t, [3]any{3, 4, ""}, got([]string{"a: 1\n", "tags:\n", "- x\n", "b: 2\n", "- late\n"}, "b"),
+		"a key whose line carries a value takes no item: the final parse refuses such a file")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: 1\n", "x:y: keep\n"}, "x"), "the colon is the separator: x:y is another key")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: 1\r\n", "x:y: keep\r\n"}, "x"), "the same in a file written with CRLF")
+	assert.Equal(t, -1, got([]string{"x:y: keep\n"}, "x")[0], "no line of the key")
 }
 
 // A Task's document is the task tools': its frontmatter is refused as its body is, before anything of it is read.
