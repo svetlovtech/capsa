@@ -420,8 +420,9 @@ type fanSearch struct {
 
 // search composes the one list: each server's hits in the order it gave them, round-robin in the
 // file's order — no score crosses a server — cut to the call's limit and then to the hub's byte
-// budget, whole hits from the end. A failed server is an entry with its error; every one failed is
-// an isError.
+// budget, whole hits from the end. A search is known by its `mode`: an answer without one — an
+// empty object, null, a list of hits alone — is a server that answered what is not a search. A
+// failed server is an entry with its error; every one failed is an isError.
 func (fc *fanCall) search() (*fanSearch, bool) {
 	entries := make([]fanServer, len(fc.rows))
 	lists := make([][]map[string]any, len(fc.rows))
@@ -433,7 +434,7 @@ func (fc *fanCall) search() (*fanSearch, bool) {
 		switch {
 		case !ok:
 			e.Error = said
-		case json.Unmarshal(out, &s) != nil:
+		case json.Unmarshal(out, &s) != nil || s.Mode == "":
 			e.Error = "the server answered what is not a search"
 		default:
 			e.Mode, e.LowConfidence, e.Truncated = s.Mode, s.LowConfidence, s.Truncated

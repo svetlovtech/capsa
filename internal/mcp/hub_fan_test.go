@@ -376,3 +376,35 @@ func TestHubFanWithOneServer(t *testing.T) {
 	calls := only.awaitCalls(t, "tools/call", 1)
 	assert.JSONEq(t, `{"name":"memory_search","arguments":{"query":"one"}}`, string(calls[0].params))
 }
+
+// A server's answer is a search by its `mode` alone: an empty object, null and a list of hits
+// without one — which decode into an empty search — are an entry with its error, never a server
+// counted answering with no hit.
+func TestHubFanAnswerWithoutAModeIsNotASearch(t *testing.T) {
+	for _, tt := range []struct{ name, result string }{
+		{name: "an empty object", result: `{"content":[],"structuredContent":{}}`},
+		{name: "null as the text", result: `{"content":[{"type":"text","text":"null"}]}`},
+		{name: "hits without a mode", result: `{"structuredContent":{"hits":[]}}`},
+		{name: "a mode alone", result: `{"structuredContent":{"mode":"vector"}}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+			work.answerCall = searchOf(nil, "")
+			home.answerCall = func(w http.ResponseWriter, id string) {
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, id, tt.result)
+			}
+			s := startHub(t, nil, work.server("work"), home.server("home"))
+			s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"server":"all","query":"q"}}}`)
+			out, _, isError := fanned(t, s.out.await(t, 1)[0])
+			assert.False(t, isError, "work answered a search")
+			entry := fanEntriesOf(t, out)["home"]
+			require.NotNil(t, entry)
+			if tt.name == "a mode alone" {
+				assert.Equal(t, map[string]any{"server": "home", "mode": "vector", "hits": float64(0), "low_confidence": false}, entry)
+			} else {
+				assert.Equal(t, "the server answered what is not a search", entry["error"])
+			}
+			require.NoError(t, s.end())
+		})
+	}
+}
