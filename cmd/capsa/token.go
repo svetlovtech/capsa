@@ -58,7 +58,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			"the variable the token is set to before the line is pasted under servers.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, tokenExpires, apply, hubName)
+			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, tokenExpires, apply)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry
@@ -71,8 +71,8 @@ func newTokenCmd(c *cli) *cobra.Command {
 				entry = e
 			}
 			var line *mcp.HubLine
-			if hubName != "" {
-				// Nor for a line the hub's file would refuse.
+			if cmd.Flags().Changed(hubFlag) {
+				// Nor for a line the hub's file would refuse — a name supplied and empty among them.
 				l, err := planHubLine(hubName, mcpURL, c)
 				if err != nil {
 					return fmt.Errorf("token create: %w", err)
@@ -202,11 +202,16 @@ func tokenLines(tokens []store.Token) []tokenLine {
 	return out
 }
 
+// hubFlag is the flag that asks for a server's line for the hub's file. It is read by its presence:
+// a name supplied and empty is the file's refusal, never an ordinary token.
+const hubFlag = "hub"
+
 // tokenCreatePreRun answers a mistake in the flags before any configuration is read. The two documents
 // are asked apart: a client's entry (--client) and a server's line for the hub's file (--hub), whose
-// --url is the server's address.
-func (c *cli) tokenCreatePreRun(_ *cobra.Command, clientName, transport *string, mcpURL, tokenTools, tokenExpires string, apply bool, hub string) error {
-	if hub == "" {
+// --url is the server's address. --hub is asked by its presence: an empty name is no way to ask for an
+// ordinary token.
+func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools, tokenExpires string, apply bool) error {
+	if !cmd.Flags().Changed(hubFlag) {
 		if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
 			return err
 		}

@@ -206,6 +206,7 @@ func TestTokenCreateHubLine(t *testing.T) {
 		want string
 	}{
 		{"a name the file refuses", []string{flagHub, "Bad_Name"}, "name must match [a-z][a-z0-9-]{0,31}"},
+		{"a name supplied and empty", []string{flagHub, ""}, "name must match [a-z][a-z0-9-]{0,31}"},
 		{"an address with no host", []string{flagHub, "work", flagURL, "http://:8116"}, "url must be a base address with the scheme http or https and a host"},
 		{"an address with a path", []string{flagHub, "work", flagURL, "https://capsa.example.com/api"}, "url must name the server alone"},
 		{"a client's entry beside it", []string{flagHub, "work", flagClient, clientOpencode}, "--hub goes alone: a client's entry"},
@@ -222,6 +223,11 @@ func TestTokenCreateHubLine(t *testing.T) {
 	code, out := runArgs(t, cmdToken, cmdTokenList)
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Empty(t, mustJSONArray(t, out), "a refused flag minted no token")
+
+	// --hub is asked by its presence: absent, the document is the ordinary one, with no line in it.
+	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "plain")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.NotContains(t, mustJSON(t, out), keyHub, "no line asked, none printed")
 
 	code, out = runArgs(t, cmdToken, cmdTokenCreate, flagName, "agent", flagHub, "work")
 	require.Equal(t, exitOK, code, out.stderr)
