@@ -46,6 +46,8 @@ type Config struct {
 	Reranker rerank.Provider
 	// RerankCandidates is how many concepts the reranker sees — the best chunk of each (0 = 20).
 	RerankCandidates int
+	// ConnectionPage is the most changes one pass of a connection reads (0 = 100).
+	ConnectionPage int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
 	// RerankWords is whether the configured reranker orders the answer of the word search and RerankVector
@@ -182,6 +184,9 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
+	}
+	if cfg.ConnectionPage <= 0 {
+		cfg.ConnectionPage = defaultConnectionPage
 	}
 	// The protected login is compared as it is stored: in lowercase, without the space around it.
 	if cfg.EnvAdmin != "" {

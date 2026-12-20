@@ -25,8 +25,8 @@ import (
 const (
 	// ConnectionActor is who the pass writes through and as whom its audit rows stand.
 	ConnectionActor = "worker:connection"
-	// connectionPage is the most changes one pass of a connection reads.
-	connectionPage = 100
+	// defaultConnectionPage is the most changes one pass of a connection reads unless the setting names another.
+	defaultConnectionPage = 100
 	// connectionInterval is when the next pass is due after one that kept its cursor.
 	connectionInterval = time.Minute
 	// A refusal's delay doubles from a minute to an hour.
@@ -299,6 +299,14 @@ func (s *Service) sourceOptions(c *store.Connection) source.Options {
 	return source.Options{Root: c.Root, MaxBytes: int64(c.MaxMB) << 20, MimeTypes: c.MimeTypes, Client: s.sourceClient}
 }
 
+// connectionPage is the setting's page, CAPSA_CONNECTION_PAGE.
+func (s *Service) connectionPage() int {
+	if s.cfg.ConnectionPage > 0 {
+		return s.cfg.ConnectionPage
+	}
+	return defaultConnectionPage
+}
+
 // ConnectionCounts are what one pass of a connection changed.
 type ConnectionCounts struct {
 	Changes int `json:"changes"`
@@ -372,7 +380,7 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 		}
 		return counts, "", wrap("connection source", err)
 	}
-	changes, cursor, err := src.Changes(ctx, c.Cursor, connectionPage)
+	changes, cursor, err := src.Changes(ctx, c.Cursor, s.connectionPage())
 	if err != nil {
 		switch {
 		case errors.Is(err, source.ErrCredential):
