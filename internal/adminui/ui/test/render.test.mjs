@@ -56,6 +56,7 @@ import { Overview } from '../../src/home.jsx'
 import { Card as GalleryCard } from '../../src/gallery.jsx'
 import { Row as JournalRow } from '../../src/journal.jsx'
 import { Row as TrashRow } from '../../src/trash.jsx'
+import { Hit } from '../../src/search.jsx'
 import { browseTo } from '../../src/reader.jsx'
 import { InspectSwitch } from '../../src/inspect.jsx'
 import { setInspect } from '../../src/inspect.js'
@@ -104,6 +105,11 @@ export function galleryCard(read, layout, given = true) {
   return renderToString(
     createElement(GalleryCard, { card: { slug: 'notes', title: 'The notes', given }, index: 0, watch: () => () => {}, onRetry() {}, read, layout }),
   ).replaceAll('<!-- -->', '')
+}
+// A hit of the Search, as the screen draws it for the query that ran — and, given, for an answer whose read of
+// the counters failed; no effect runs.
+export function hit(hit, query, unavailable = false) {
+  return renderToString(createElement(Hit, { hit, place: 1, query, onMore() {}, unavailable })).replaceAll('<!-- -->', '')
 }
 export function source(answer) {
   return renderToString(createElement(Source, { source: answer })).replaceAll('<!-- -->', '')
@@ -1339,4 +1345,36 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bellFailed, /This group could not be read/)
   assert.match(bellFailed, /Try again/)
   assert.doesNotMatch(bellFailed, /Nothing to see/)
+
+  // A hit of the Search: its snippet with the query's terms marked — children of the text, never a markup string —
+  // the whole passage under «More» where the snippet is a part of it, the counters of the document where a row
+  // stands, «never opened» where none does and «Counters unavailable» where the answer says the read failed. Every
+  // word below is invented for the test.
+  const hit = {
+    bundle: 'notes', path: 'dir/run', type: 'Note', title: 'Run', status: 'stable', trust_tier: 'unverified', version: 1, ord: 0,
+    source: 'word', score: 0.42, text: 'To restore the base, run the script. Then read the log.', heading: 'Restore',
+    snippet: 'To restore the base, run the script.',
+    reads: { opened: 3, shown: 9, use: 3.012 },
+  }
+  const html = bundle.hit(hit, 'restore RUN')
+  assert.match(html, /<p class="hit-text">To <mark>restore<\/mark> the base, <mark>run<\/mark> the script\.<\/p>/)
+  assert.doesNotMatch(html, /<mark>Then/, 'the passage is not marked: the snippet alone is')
+  assert.match(html, /<details class="hit-more"><summary>More<\/summary><p class="hit-text">To restore the base, run the script\. Then read the log\.<\/p><\/details>/, 'the whole passage stands under More')
+  assert.match(html, /<span class="hit-reads">opened 3 · shown 9 · use 3\.012<\/span>/)
+  // No counter stands: «never opened»; a snippet that is the whole passage has no More; a term of another case is not
+  // the text's own: a hit that holds none of the terms is marked nowhere.
+  const bare = { ...hit, reads: undefined, snippet: hit.text }
+  const plain = bundle.hit(bare, 'lighthouse')
+  assert.match(plain, /<span class="hit-reads">never opened<\/span>/)
+  assert.doesNotMatch(plain, /<mark/, 'a hit of the vector leg may hold none of the terms: no mark, the snippet as it is')
+  assert.doesNotMatch(plain, /hit-more/, 'no More where the snippet is the whole passage')
+  // The read of the counters failed: the hit stays, its snippet marked, and its counters are said unavailable — never
+  // «never opened», which a successful read alone may say.
+  const unread = bundle.hit(bare, 'restore', true)
+  assert.match(unread, /<span class="hit-reads">Counters unavailable<\/span>/)
+  assert.doesNotMatch(unread, /never opened/)
+  assert.match(unread, /<mark>restore<\/mark>/, 'the hit is kept with its marks')
+  // A term is text, never markup: a query that spells a tag marks nothing and renders nothing of its own.
+  assert.doesNotMatch(bundle.hit(hit, '<b>restore</b>'), /<b>|&lt;b&gt;/, 'the query’s letters alone are terms: b and restore, the tag never rendered')
 })
+

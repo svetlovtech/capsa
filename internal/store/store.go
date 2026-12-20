@@ -291,6 +291,10 @@ type Store interface {
 	// writes its own week. A delta of nothing makes no row. No audit row, no feed.
 	GrowReads(ctx context.Context, deltas []ReadDelta, week time.Time, opts ...SendOption) error
 	ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]Reads, error)
+	// PathReads is ConceptReads by the path: the reads of each live concept of the bundle at a path of the list that
+	// has a row, by its path — one statement, however many paths are asked. A concept never read, one in the trash and
+	// a path of another bundle are absent. No audit row, no counter: nothing is written.
+	PathReads(ctx context.Context, bundleID string, paths []string) (map[string]Reads, error)
 	ListConceptsByReads(ctx context.Context, slug string, q ReadQuery, after ReadCursor, limit int) ([]ConceptWithReads, error)
 	// PruneReadsWeekly deletes the rows of a week before before, and answers how many went.
 	PruneReadsWeekly(ctx context.Context, before time.Time) (int, error)
