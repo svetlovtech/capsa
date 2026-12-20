@@ -1594,7 +1594,11 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()
 	}
-	return service.New(st, provider, logger, svcCfg), nil
+	svc := service.New(st, provider, logger, svcCfg)
+	// The file store of an asset's bytes is named here and opened at the first upload: unset, an upload is
+	// refused by name and nothing else changes.
+	svc.SetFileDir(c.FilesDir)
+	return svc, nil
 }
 
 // openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with

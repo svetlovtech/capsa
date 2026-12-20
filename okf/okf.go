@@ -397,6 +397,47 @@ const (
 // file, never a model.
 const FileReader = "process:file"
 
+// AssetSHAKey, AssetMimeKey and AssetSourceKey are an asset's keys for the file it is: the SHA-256 of the bytes
+// a file store holds, the media type the reader of them named, and who wrote the row — upload, or connection.
+// The Document's keys are the model; the facts the worker asks by stand in the table of the assets.
+const (
+	AssetSHAKey    = "x-capsa-asset-sha256"
+	AssetMimeKey   = "x-capsa-asset-mime"
+	AssetSourceKey = "x-capsa-asset-source"
+)
+
+// AssetUpload and AssetConnection name who wrote an asset's row, as AssetSourceKey carries it.
+const (
+	AssetUpload     = "upload"
+	AssetConnection = "connection"
+)
+
+// WrapAsset turns a file's text — as a reader answers it, empty for a picture — into an asset: a concept of the
+// type Asset, a title, a description from the first prose line, and the file's facts in the frontmatter. The
+// concept's text is the file's; its bytes are a file store's, never the database's.
+func WrapAsset(id, dir, title, text, sha256, mediaType, source string) *Concept {
+	if title == "" {
+		title = path.Base(id)
+	}
+	fm := map[string]any{
+		"type":         AssetType,
+		"title":        title,
+		"description":  FirstProseLine(text),
+		"status":       StatusStable,
+		AssetSHAKey:    sha256,
+		AssetMimeKey:   mediaType,
+		AssetSourceKey: source,
+	}
+	head, _ := yaml.Marshal(fm)
+	content := "---\n" + string(head) + "---\n\n" + strings.TrimPrefix(normaliseLineEnds(text), "\n")
+	c, err := ParseConcept(id, dir, []byte(content))
+	if err != nil {
+		// A synthesized frontmatter with plain values cannot fail to parse.
+		panic("okf: wrap asset: " + err.Error())
+	}
+	return c
+}
+
 // WrapSource turns a document's text — as a reader answers it — into a Document, as WrapDocument does a plain
 // file's: a title, a description from the first prose line, `generated` by the door that stored the file, and
 // the source's hash and the reader's name in the frontmatter. The text is the body as it is. An empty title is
