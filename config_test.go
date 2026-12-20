@@ -211,6 +211,33 @@ func TestFileMaxConfig(t *testing.T) {
 	}
 }
 
+// The bound is the service's too: the door's refusal by a declared length and its count of a stream are the
+// store's bound, one setting — CAPSA_FILE_MAX_MB as the configuration read it, and the service's own default
+// (service.DefaultFileMaxBytes) when the Config was built by hand and names none.
+func TestTheFileBoundIsTheServices(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
+	for _, c := range []struct {
+		mb   string
+		want int64
+	}{
+		{"", 50 << 20},
+		{"100", 100 << 20},
+	} {
+		t.Setenv("CAPSA_FILE_MAX_MB", c.mb)
+		cfg, _, err := LoadConfigFrom("")
+		require.NoError(t, err, "CAPSA_FILE_MAX_MB=%q", c.mb)
+		cfg.DatabasePerBase = false // the service asks a store for the bases it stands; this one is nil
+		svc, err := cfg.NewService(nil, nil, slog.New(slog.DiscardHandler))
+		require.NoError(t, err, "CAPSA_FILE_MAX_MB=%q", c.mb)
+		assert.EqualValues(t, c.want, svc.FileMaxBytes(), "CAPSA_FILE_MAX_MB=%q", c.mb)
+	}
+
+	svc, err := (&Config{}).NewService(nil, nil, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	assert.EqualValues(t, 50<<20, svc.FileMaxBytes(), "a Config built by hand names no bound: the service's default")
+}
+
 // CAPSA_TEXT_PDF_COMMAND names the program that reads a PDF's text: its words apart. Unset and blank are no
 // reader — a PDF is stored as written.
 func TestTextPDFCommandConfig(t *testing.T) {

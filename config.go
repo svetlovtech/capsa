@@ -1634,6 +1634,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		TextPDFCommand:        c.TextPDFCommand,
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
 		TrashDays:             c.TrashDays,
+		FileMaxBytes:          c.FileMaxBytes(),
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

@@ -252,7 +252,11 @@ key proves the bytes, never who may read them.
 - **The policy** gives the bucket to capsa's two credentials alone, for the
   three calls it makes — read, write and delete under the keys — and to
   nobody else: no anonymous access, no public read, no other account. On a
-  stand-in of the S3 API the same rule is its own to write.
+  stand-in of the S3 API the same rule is its own to write. One permission
+  more stands on the bucket itself, `s3:ListBucket`: without it the service
+  answers the `HEAD` of a missing object with 403 and not 404, and the
+  store — which takes a 403 for the refusal it is — ends a new hash's write
+  there.
 - **The credentials' home** is the env file `capsa init` writes, `0600`, as
   every setting's: `CAPSA_S3_ACCESS_KEY_ID` and `CAPSA_S3_SECRET_ACCESS_KEY`
   beside `CAPSA_S3_BUCKET`. capsa masks both wherever it quotes a setting,
