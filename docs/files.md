@@ -438,11 +438,18 @@ under `write` — beside the door of a Document (`PUT /bundles/{slug}/files/{pat
 **A read.** `memory_file(path)`: the facts, the text within the byte budget,
 and the way to the bytes — `sha256`, the size, the mime and the link; and
 `memory_get` of the asset's concept as any concept's. The HTTP door: `GET
-/api/v1/bundles/{slug}/files/{id}` under `read` answers the facts; with
+/api/v1/bundles/{slug}/assets/{path}` under `read` answers the facts; with
 `?content=1` the bytes — fetched on demand when the store holds them not — the
-content type from the mime, `Content-Disposition: attachment`, a CSP as strict
-as the console's and `X-Content-Type-Options: nosniff`; HTML and SVG as an
-attachment always, the rule of the door of a Document. **The bytes over MCP as
+content type from the mime, a CSP as strict as the console's and
+`X-Content-Type-Options: nosniff`; the `Content-Disposition` is the door of a
+Document's own: inline for the console's list alone — a PDF, a PNG, a JPEG, a
+GIF, a WebP and a plain text — an attachment for every other type, HTML and
+SVG always. **The path is the concept's, not an id:** the Document's door holds
+`/bundles/{slug}/files/{sha256}` under the shape named here first, and one
+lookup — the row by the concept's path — serves the tool and the door. **What
+stands:** the tool, the door and the two counters of `capsa stats`
+(`assets_unread`, `image_unembedded`); the fetch on demand waits for a
+connection's store. **The bytes over MCP as
 a resource: not in v1** — a resource is a third shape of an answer beside text
 and a structured output, and the HTTP door serves an agent that runs on the
 host; the design names it for after the asset and the local store are built.
