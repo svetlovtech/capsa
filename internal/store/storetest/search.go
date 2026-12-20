@@ -325,6 +325,39 @@ func Search(t *testing.T, newStore Factory) {
 		}
 	})
 
+	// A combining mark is measured against the engine, never presumed: the console marks a term where it stands
+	// whole — a run of letters and digits — and its rule is the word search's. Measured (2026-12-20): with the words as
+	// written, the engine keeps the mark in the term — `कि` and `की` are two words, and `cafe` with its decomposed
+	// accent is not `cafe`. Under the normalisation, the default, the terms are the product's own — runs of letters and
+	// digits, as the console's are — and the mark separates: `की` and `क` find the chunk of `कि`, and `cafe` the chunk
+	// of `cafe` with its accent.
+	t.Run("a combining mark against the engine", func(t *testing.T) {
+		for _, c := range []struct {
+			norm      bool
+			query     string
+			foundPath string
+		}{
+			{false, "कि", "hindi"}, {false, "की", ""}, {false, "क", ""},
+			{false, "cafe\u0301", "cafe"}, {false, "cafe", ""},
+			{true, "कि", "hindi"}, {true, "की", "hindi"}, {true, "क", "hindi"},
+			{true, "cafe\u0301", "cafe"}, {true, "cafe", "cafe"},
+		} {
+			r := newStore(t)
+			r.SetNormalisedWords(c.norm)
+			ctx := t.Context()
+			kb := seedBundle(t, r, "kb")
+			seedConcept(t, r, kb, &concept{path: "hindi", chunks: []store.ChunkInput{{Text: "यह कि एक नोट है"}}})
+			seedConcept(t, r, kb, &concept{path: "cafe", chunks: []store.ChunkInput{{Text: "le cafe\u0301 est ouvert"}}})
+			hits, err := r.SearchFTS(ctx, c.query, &store.Filter{}, 10)
+			require.NoError(t, err, c.query)
+			if c.foundPath == "" {
+				assert.Empty(t, hits, "norm=%v: %q finds no chunk", c.norm, c.query)
+				continue
+			}
+			assert.Equal(t, []string{c.foundPath}, hitPaths(hits), "norm=%v: %q", c.norm, c.query)
+		}
+	})
+
 	// The ranking is BM25: a chunk carrying a query's word twice outranks one
 	// carrying it once, and a chunk carrying both of the query's words outranks
 	// one carrying one of them. The match is a disjunction. The limit is the

@@ -159,10 +159,10 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// with a little on each hit, never a second one. The agent's copy is
 	// counted apart — it is the agent's bytes, shown as they are. The page's
 	// hits carry the passage, so the part is measured against the agent's
-	// answer that names it: 2 692 B against 1 620 B on 2026-12-16 (the
-	// bound: 3 440). It was measured against the agent's whole text while
-	// that carried the passages — 2 362 B with every key named; the search
-	// answers a listing now, 988 B here, and the page's part did not shrink
-	// with it.
+	// answer that names it: 3 300 B against 1 620 B on 2026-12-20 (the
+	// bound: 3 440) — each hit's three counters are part of the explanation.
+	// It was measured against the agent's whole text while that carried the
+	// passages — 2 362 B with every key named; the search answers a listing
+	// now, 988 B here, and the page's part did not shrink with it.
 	assert.Less(t, wide, 2*passage+200, "the playground's own part stays under twice the agent's text")
 }

@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -239,6 +241,64 @@ func Reads(t *testing.T, newStore Factory) {
 			for _, w := range ways {
 				assert.Equal(t, w.want, readPathsOf(walk(t, r, "use", w.q, 1)), "paged by 1")
 				assert.Equal(t, w.want, readPathsOf(walk(t, r, "use", w.q, 2)), "paged by 2")
+			}
+		})
+
+		t.Run("the reads of a bundle's paths: a row for a path that has one, none for the rest", func(t *testing.T) {
+			r := newStore(t)
+			ctx := t.Context()
+			b := seedBundle(t, r, "paths")
+			other := seedBundle(t, r, "paths-other")
+			read := seedFull(t, r, b, &conceptSpec{path: "read", typ: typeNote})
+			gone := seedFull(t, r, b, &conceptSpec{path: "gone", typ: typeNote})
+			theirs := seedFull(t, r, other, &conceptSpec{path: "theirs", typ: typeNote})
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: read, ShownWord: 2, ShownW: 750, Opened: 1}}, weekOfReads, store.Unawaited()))
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: theirs, Opened: 5}}, weekOfReads, store.Unawaited()))
+			_, err := r.TrashConcept(ctx, b.ID, "gone", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})
+			require.NoError(t, err)
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: gone, Opened: 1}}, weekOfReads, store.Unawaited()))
+
+			empty, err := r.PathReads(ctx, b.ID, nil)
+			require.NoError(t, err)
+			assert.Empty(t, empty, "no path asked is no row")
+
+			rows, err := r.PathReads(ctx, b.ID, []string{"read", "quiet", "gone", "theirs", "not-there", "read"})
+			require.NoError(t, err)
+			assert.Len(t, rows, 1, "one path has a row: never read, in the trash, of another bundle and not there answer none")
+			assert.Equal(t, readsOf(t, r, read), rows["read"], "the same counts and stamps as by the id")
+			assert.Equal(t, int64(2), rows["read"].ShownWord)
+			assert.Equal(t, int64(750), rows["read"].ShownW)
+			assert.Equal(t, int64(1), rows["read"].Opened)
+			require.NotNil(t, rows["read"].LastOpenedAt)
+
+			theirRows, err := r.PathReads(ctx, other.ID, []string{"theirs", "read"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"theirs"}, slices.Sorted(maps.Keys(theirRows)), "the bundle's alone: the other bundle's read path is not its")
+			assert.Equal(t, int64(5), theirRows["theirs"].Opened)
+
+			// Fifty paths are one call's answer: the rows of all that were read, and no page to follow.
+			ids := make([]int64, 0, 50)
+			paths := make([]string, 0, 50)
+			for i := range 50 {
+				paths = append(paths, fmt.Sprintf("many/%02d", i))
+				ids = append(ids, seedFull(t, r, b, &conceptSpec{path: paths[i], typ: typeNote}))
+			}
+			deltas := make([]store.ReadDelta, 0, 50)
+			for i, id := range ids {
+				if i%2 == 0 {
+					deltas = append(deltas, store.ReadDelta{ConceptID: id, ShownVector: 1, ShownW: 1000})
+				}
+			}
+			require.NoError(t, r.GrowReads(ctx, deltas, weekOfReads, store.Unawaited()))
+			many, err := r.PathReads(ctx, b.ID, paths)
+			require.NoError(t, err)
+			assert.Len(t, many, 25, "every other one was read, and the answer is whole")
+			for i := range 50 {
+				if i%2 == 0 {
+					assert.Contains(t, many, paths[i])
+				} else {
+					assert.NotContains(t, many, paths[i])
+				}
 			}
 		})
 

@@ -120,6 +120,49 @@ func scanReads(scan func(dest ...any) error) (int64, store.Reads, error) {
 	return id, r, nil
 }
 
+// pathReadsSQL is the one statement of PathReads: the rows of a bundle's live concepts at the paths asked. The join
+// reads concepts by the bundle and the path, and concept_reads by the concept's id.
+const pathReadsSQL = `SELECT c.path, r.shown_vector, r.shown_word, r.shown_w, r.opened, r.last_shown_at, r.last_opened_at
+FROM concept_reads r JOIN concepts c ON c.id = r.concept_id AND c.deleted_at IS NULL WHERE c.bundle_id = $1 AND c.path = ANY($2)`
+
+// PathReads is ConceptReads by the path: the reads of each live concept of the bundle at a path of the list that has
+// a row, by the path as the store keeps it — one statement, however many paths are asked. A concept without a row —
+// never read —, one in the trash and a path of another bundle are absent: the caller reads no row as never read.
+func (s *Store) PathReads(ctx context.Context, bundleID string, paths []string) (map[string]store.Reads, error) {
+	out := make(map[string]store.Reads, len(paths))
+	if len(paths) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, pathReadsSQL, bundleID, paths)
+	if err != nil {
+		return nil, fmt.Errorf("concept reads: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			path          string
+			r             store.Reads
+			shown, opened sql.Null[time.Time]
+		)
+		if err := rows.Scan(&path, &r.ShownVector, &r.ShownWord, &r.ShownW, &r.Opened, &shown, &opened); err != nil {
+			return nil, fmt.Errorf("concept reads: %w", mapErr(err))
+		}
+		if shown.Valid {
+			at := utc(shown.V)
+			r.LastShownAt = &at
+		}
+		if opened.Valid {
+			at := utc(opened.V)
+			r.LastOpenedAt = &at
+		}
+		out[path] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("concept reads: %w", mapErr(err))
+	}
+	return out, nil
+}
+
 // ConceptReads returns the reads of each concept of the list that has a row, by its id. A concept without a row —
 // never read — is absent from the answer, and so is one in the trash.
 func (s *Store) ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]store.Reads, error) {
