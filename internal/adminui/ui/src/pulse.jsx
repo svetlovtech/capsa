@@ -7,6 +7,7 @@ import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Link } from './router.jsx'
 import { ANOMALY_DAYS, anomalies, dayWords, standOutWords } from './pulse-anomalies.js'
 import { browseTo } from './reader.jsx'
+import { pathSegments } from './path-segments.jsx'
 import './pulse.css'
 
 // The pulse: is the memory alive — who writes, when, how much — and what do
@@ -913,8 +914,8 @@ export function Growing({ answer, error }) {
             {rows.map((r) => (
               <li key={r.bundle + '/' + r.path} className="pulse-growing-row">
                 <Link to={browseTo(r.bundle, r.path)} className="pulse-doc">
-                  <span className="pulse-doc-name">{r.title || r.path}</span>
-                  {r.title && <span className="mono pulse-doc-path">{r.path}</span>}
+                  <span className="pulse-doc-name">{r.title || pathSegments(r.path, 'pulse-doc-seg')}</span>
+                  {r.title && <span className="mono pulse-doc-path">{pathSegments(r.path, 'pulse-doc-seg')}</span>}
                   <span className="pulse-doc-base">{r.bundle}</span>
                 </Link>
                 <span className="num pulse-doc-reads">{growthWords(r)}</span>

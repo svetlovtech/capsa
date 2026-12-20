@@ -311,9 +311,9 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     assert.match(drawn, /Reads of the week of <time dateTime="2026-12-07">Mon 7 Dec<\/time> against the week before; a document stands here from five reads\./)
     assert.equal((drawn.match(/class="pulse-growing-row"/g) || []).length, 3, `${who}: a row a document, in the route's order`)
     assert.match(drawn, /<a href="\/admin\/browse\/ops\/run\/on-call" class="pulse-doc">/, 'a row is a link to its document in Browse')
-    assert.match(drawn, /<span class="pulse-doc-name">On call<\/span><span class="mono pulse-doc-path">run\/on-call<\/span><span class="pulse-doc-base">ops<\/span>/, 'the name over its path, the base under them')
+    assert.match(drawn, /<span class="pulse-doc-name">On call<\/span><span class="mono pulse-doc-path"><span class="pulse-doc-seg">run<\/span>\/<span class="pulse-doc-seg">on-call<\/span><\/span><span class="pulse-doc-base">ops<\/span>/, 'the name over its path — a segment a box — and the base under them')
     assert.match(drawn, /<span class="num pulse-doc-reads">31 reads against 12 \(×2\.6\)<\/span>/)
-    assert.match(drawn, /<span class="pulse-doc-name">notes\/trail-head<\/span><span class="pulse-doc-base">notes<\/span>/, 'a document without a title is named by its path, once')
+    assert.match(drawn, /<span class="pulse-doc-name"><span class="pulse-doc-seg">notes<\/span>\/<span class="pulse-doc-seg">trail-head<\/span><\/span><span class="pulse-doc-base">notes<\/span>/, 'a document without a title is named by its path, once — its segments as boxes')
     assert.match(drawn, /<span class="num pulse-doc-reads">7 reads, new in the last closed week<\/span>/)
     assert.match(drawn, /<span class="num pulse-doc-reads">5\.5 reads; the week before is not measured<\/span>/)
     assert.doesNotMatch(drawn, /NaN|undefined|null|Infinity/, 'no ratio is dressed against nothing')
@@ -331,6 +331,20 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: 4, growth: 1.5 }), '6 reads against 4 (×1.5)')
   assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: 0, growth: null, new: true }), '6 reads, new in the last closed week')
   assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: null, growth: null, new: false }), '6 reads; the week before is not measured')
+  // The growth rows draw a path as the Journal does (DESIGN.md: a path breaks between its segments and never
+  // inside one, a slug never breaks): the helper is one definition both pages import, a segment cuts no
+  // character and is contained when wider than the row, and the base's slug scrolls inside its box.
+  const pulseCss = readFileSync(path.join(ui, 'src', 'pulse.css'), 'utf8')
+  assert.match(pulseCss, /\.pulse-doc-path \{\n  overflow-wrap: normal;\n  word-break: normal;\n/)
+  assert.match(pulseCss, /\.pulse-doc-seg \{\n  display: inline-block;\n  max-width: 100%;\n  overflow-x: auto;\n  white-space: nowrap;\n/)
+  assert.match(pulseCss, /\.pulse-doc-base \{\n  overflow-x: auto;\n  white-space: nowrap;\n/)
+  const shared = readFileSync(path.join(ui, 'src', 'path-segments.jsx'), 'utf8')
+  assert.equal((shared.match(/export function pathSegments\(/g) || []).length, 1, 'the helper is defined once')
+  for (const page of ['journal.jsx', 'pulse.jsx']) {
+    const source = readFileSync(path.join(ui, 'src', page), 'utf8')
+    assert.match(source, /import \{ pathSegments \} from '\.\/path-segments\.jsx'/, `${page}: the helper is imported`)
+    assert.doesNotMatch(source, /const pathSegments/, `${page}: no definition of its own`)
+  }
   const growingLoader = pulse.slice(pulse.indexOf('export function GrowingBlock('), pulse.indexOf('export default function PulseScreen('))
   assert.match(growingLoader, /useEffect\(\(\) => \{[\s\S]*api\.get\('\/api\/admin\/pulse\/growth\?inspect=true'\)[\s\S]*\}, \[\]\)/)
   assert.doesNotMatch(growingLoader, /refresh/)
