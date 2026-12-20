@@ -42,12 +42,15 @@ func TestWorkerRunsTheTasksPassesOnlyWhileThePluginIsOn(t *testing.T) {
 		return got.Status
 	}
 
-	// Off: the janitor's pass and the ranks' leave the lease where it is.
+	// Off: the list of a tick is built without the plugin's two passes — the janitor's and the ranks' — and a
+	// walked tick leaves the lease where it is.
 	held := ranOut("held")
 	_, err = srv.svc.SetPlugin(t.Context(), "cli:test", plugin.Tasks.ID, false)
 	require.NoError(t, err)
-	srv.releaseExpiredTasks(t.Context())
-	srv.fillRanksOnce(t.Context())
+	off := passNames(srv.workerPasses(true))
+	assert.NotContains(t, off, "release-expired-tasks")
+	assert.NotContains(t, off, "fill-task-ranks")
+	srv.tick(t.Context(), true)
 	assert.Equal(t, okf.TaskInProgress, status(held), "a lease that ran out is kept while the plugin is off")
 
 	ctx, cancel := context.WithCancel(context.Background())
