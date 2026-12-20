@@ -24,6 +24,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/filestore"
+	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/source/gdrive"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -1647,7 +1649,15 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		return nil, fmt.Errorf("the file store: %w", err)
 	}
 	svc.SetFileStore(fs)
+	svc.SetSources(sourceRegistry())
 	return svc, nil
+}
+
+// sourceRegistry is the providers a connection is made with — one registry an installation, gdrive to-day.
+func sourceRegistry() *source.Registry {
+	r := &source.Registry{}
+	r.Register(gdrive.Name, gdrive.Build)
+	return r
 }
 
 // openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with
