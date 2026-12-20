@@ -26,6 +26,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/fetch"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -280,67 +281,31 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 
 // The tool groups (CAPSA_TOOLS): the configuration decides what an agent sees, and a token's
 // scopes decide what it may call. A token's catalog is the installation's groups met with its
-// own (docs/mcp.md §3).
+// own (docs/mcp.md §3). The names, the default list and the parser of a group list are the
+// registry's — a plugin owns a group by its name — and are re-declared here under the names the
+// door has always read.
 const (
-	GroupMemory = "memory"
-	GroupTasks  = "tasks"
-	GroupLint   = "lint"
-	// GroupLiteral is the literal search (memory_grep), off by default: an empty CAPSA_TOOLS is every
-	// group but this one, and a list names it to turn it on. A token may carry it as its own group.
-	GroupLiteral = "literal"
-	// GroupCore is the core profile, within memory: the tools every agent needs. A list holding
-	// both is memory.
-	GroupCore = "core"
+	GroupMemory  = plugin.GroupMemory
+	GroupTasks   = plugin.GroupTasks
+	GroupLint    = plugin.GroupLint
+	GroupLiteral = plugin.GroupLiteral
+	GroupCore    = plugin.GroupCore
 )
 
 // AllGroups is every group that is on by default, in the order they are documented; the literal
 // group is not among them.
-var AllGroups = []string{GroupMemory, GroupTasks, GroupLint}
+var AllGroups = plugin.AllGroups
 
 // groupNames is every name a group list may hold: the groups and core.
 var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
-
-// A tool group that left capsa is an unknown group like any other, and the message says it
-// was removed — never silently.
-const (
-	removedGroupSkills      = "skills"
-	removedGroupConsolidate = "consolidate"
-)
 
 // groups is an enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off, only narrowed to core.
 type groups []string
 
-// ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): a comma-separated
-// allow-list of the groups and of core. An unknown name is refused, the order does not matter,
-// a duplicate is dropped, and an empty value means every group that is on by default. Memory is
-// always on unless the list narrows it to core.
-func ParseGroups(s string) ([]string, error) {
-	seen := map[string]bool{}
-	for name := range strings.SplitSeq(s, ",") {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		switch name {
-		case removedGroupSkills:
-			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
-		case removedGroupConsolidate:
-			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(groupNames, ", "))
-		}
-		if !slices.Contains(groupNames, name) {
-			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))
-		}
-		seen[name] = true
-	}
-	if len(seen) == 0 {
-		return slices.Clone(AllGroups), nil
-	}
-	if !seen[GroupCore] {
-		seen[GroupMemory] = true // memory is always on, unless the list narrows it to core
-	}
-	return slices.Sorted(maps.Keys(seen)), nil
-}
+// ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): the registry's parser,
+// re-exported.
+func ParseGroups(s string) ([]string, error) { return plugin.ParseGroups(s) } //nolint:wrapcheck // a re-export: the refusal is the registry's, text for text
 
 // normalizeGroups is ParseGroups' rule for a hand-built Options, without its refusal: the
 // configuration was validated before it got here.

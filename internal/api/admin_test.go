@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
-	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -530,7 +530,7 @@ func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 		{"core", "core"},
 		{"tasks,literal", "memory,tasks,literal"},
 	} {
-		groups, err := mcp.ParseGroups(c.variable)
+		groups, err := plugin.ParseGroups(c.variable)
 		require.NoError(t, err)
 		svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
 		h := http.NewServeMux()

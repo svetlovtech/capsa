@@ -211,7 +211,7 @@ func TestListingBudget(t *testing.T) {
 		for i := range 50 {
 			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "n", Status: statusStable,
 				TrustTier: tierUnverified, Text: strings.Repeat("слово ", 400), Score: 0.5, Version: 1}
-			out.Hits = append(out.Hits, hitView{Hit: h, keep: projection(fields)})
+			out.Hits = append(out.Hits, newHitView(&h, projection(fields)))
 		}
 		return out
 	}

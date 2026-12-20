@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -386,7 +386,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 			line := aWriter(key)
 			status, detail := ask(rt.method, Prefix+onDoor, session, "")
 			switch {
-			case rt.group == mcp.GroupTasks:
+			case rt.group == plugin.GroupTasks:
 				// A route of the group the grant leaves out: 403 — naming the group where the level lets them in.
 				assert.Equal(t, http.StatusForbidden, status, "the session on %s, a route of the group left out: %s", key, detail)
 				if line == allowed {
@@ -406,7 +406,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 			}
 			// The token: the admin scope stands, and the door answers for the group.
 			status, detail = ask(rt.method, Prefix+onDoor, "", plaintext)
-			if rt.group == mcp.GroupTasks {
+			if rt.group == plugin.GroupTasks {
 				assert.Equal(t, http.StatusForbidden, status, "the token on %s: %s", key, detail)
 				assert.Contains(t, detail, `"tasks"`, "the token on %s: the refusal names the group", key)
 			} else {
@@ -415,7 +415,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		}
 		if rt.v1 {
 			status, detail := ask(rt.method, V1Prefix+onDoor, "", plaintext)
-			if rt.group == mcp.GroupTasks {
+			if rt.group == plugin.GroupTasks {
 				assert.Equal(t, http.StatusForbidden, status, "the token on /api/v1 %s: %s", key, detail)
 				assert.Contains(t, detail, `"tasks"`, "the token on /api/v1 %s: the refusal names the group", key)
 			} else {
