@@ -74,10 +74,11 @@ const announceBases = `SELECT c.bundle_id FROM concepts c
 		AND c.lease_until <= $2::timestamptz + (c.lease_until - c.lease_claimed_at) / 3
 	ORDER BY c.lease_until, c.id LIMIT $1`
 
-// announceTableLock is the table's lock before any row of the page: the one the guarded statement asks for, taken
+// announceLockTable is the table's lock before any row of the page: the one the guarded statement asks for, taken
 // first. Under a move's SHARE on the tables the pass waits here, holding the bases' shares and no row — the
-// delete of a move never waits for a row this pass holds.
-const announceTableLock = `LOCK TABLE concepts IN ROW EXCLUSIVE MODE`
+// delete of a move never waits for a row this pass holds. A lock of a table, not an advisory one: its name does
+// not end in Lock, the suffix of the advisory keys' rows (lockKeys), which TestAdvisoryLockKeysAreApart holds.
+const announceLockTable = `LOCK TABLE concepts IN ROW EXCLUSIVE MODE`
 
 // announceOne is the guarded statement of one lease: the stamp is set while the task still holds the lease the page
 // read — the token, and the lease's generation, its end and its start as the page read them: a lease released and
@@ -198,7 +199,7 @@ func (s *Store) AnnounceTaskLeases(ctx context.Context, limit int, third time.Du
 		if len(held) == 0 {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, announceTableLock); err != nil {
+		if _, err := tx.ExecContext(ctx, announceLockTable); err != nil {
 			return fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		page, err := announcePage(ctx, tx, limit, now, third)
