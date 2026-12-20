@@ -15,18 +15,21 @@ import (
 func Changes(t *testing.T, newStore Factory) {
 	t.Helper()
 
-	// The kinds the feed shows are one list — twenty-six, each once, an upload's file.put and the janitor's
-	// task.lease_soon among them — and a whole bundle's actions are changes
+	// The kinds the feed shows are one list — thirty-two, each once, an upload's file.put, a connection's rows and the
+	// janitor's task.lease_soon among them — and a whole bundle's actions are changes
 	// too, with no path. Two documents state the number in words (docs/mcp.md §6 and §6a).
 	t.Run("the feed's kinds are one list", func(t *testing.T) {
 		kinds := store.ChangeKinds()
-		require.Len(t, kinds, 27)
+		require.Len(t, kinds, 32)
 		seen := make(map[string]bool, len(kinds))
 		for _, kind := range kinds {
 			assert.False(t, seen[kind], "%s is listed once", kind)
 			seen[kind] = true
 		}
 		assert.True(t, seen["asset.upsert"], "a connection's pass writing an asset's concept is a change, as a file put is")
+		for _, kind := range []string{"file.fetch", "connection.create", "connection.update", "connection.delete", "connection.sync"} {
+			assert.True(t, seen[kind], "a file fetched and a connection's own writes are changes of the feed")
+		}
 		for _, kind := range []string{"bundle.import", "bundle.delete", "bundle.migrate"} {
 			assert.True(t, seen[kind], "a whole bundle's action is a change too")
 		}

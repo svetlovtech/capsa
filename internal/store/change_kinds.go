@@ -119,6 +119,11 @@ const (
 // `asset.upsert` is a connection's pass writing the concept of a file the folder holds — a new one pending, a
 // changed one pending anew, or one gone before the pass trashes it. It is a concept's own write, as `file.put` is.
 //
+// `file.fetch` and the four of a connection — `connection.create`, `connection.update`, `connection.delete` and
+// `connection.sync` — are the files' changes an agent reading the feed is told of: a file's bytes fetched on
+// demand, and a connection made, changed, dropped, and a pass that kept a cursor after changes stood. A connection's
+// row names the connection by its id where a concept's names its path, and no version.
+//
 // // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
@@ -130,6 +135,7 @@ const (
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
 	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut, ActionAssetUpsert,
+	ActionFileFetch, ActionConnectionCreate, ActionConnectionUpdate, ActionConnectionDelete, ActionConnectionSync,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder, ActionTaskLeaseSoon,
 	ActionSkillPut, ActionSkillReplaceFiles,

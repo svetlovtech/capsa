@@ -112,6 +112,15 @@ func aConnectionIsMadeWithItsSecretAndReadBackWithoutIt(t *testing.T, newStore F
 	assert.NotContains(t, entries[0].Path+string(entries[0].Detail), "Papers", "never the title: identifiers alone")
 	assert.JSONEq(t, `{"provider":"gdrive"}`, string(entries[0].Detail))
 	assert.NotContains(t, string(entries[0].Detail), "fixture-refresh-token", "never the secret")
+
+	// The write is a change of the feed, read as the feed answers it and not only as the log keeps it.
+	page, _, err := r.Changes(ctx, 0, 10, nil)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	assert.Equal(t, store.ActionConnectionCreate, page[0].Kind)
+	assert.Equal(t, "kb", page[0].Bundle)
+	assert.Equal(t, ref, page[0].Path, "the id again, and no title")
+	assert.Zero(t, page[0].Version, "no concept was written")
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
