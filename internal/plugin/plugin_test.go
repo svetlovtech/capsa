@@ -226,6 +226,9 @@ func TestARegisteredPluginSGroupIsAGroup(t *testing.T) {
 
 	require.Error(t, Register(Info{ID: "upper", Group: "Tickets"}, fakeExt{}), "a group is lower case")
 	require.Error(t, Register(Info{ID: "spaced", Group: "two words"}, fakeExt{}), "a group has no space in it")
+	// The grammar, not a parser: a colon is a grant's own separator (`slug:level:groups`), so no group is
+	// named with one — the registry refuses it, and every door reads a group's name whole.
+	require.Error(t, Register(Info{ID: "versioned", Group: "tickets:v2"}, fakeExt{}), "a group has no colon in it")
 	// A group that left capsa is nobody's: a plugin owning it would own a group no list selects, and
 	// the lists keep saying it was removed.
 	for _, gone := range []string{removedGroupSkills, removedGroupConsolidate} {

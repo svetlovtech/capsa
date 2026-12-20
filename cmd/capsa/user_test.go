@@ -284,6 +284,7 @@ func TestGrantList(t *testing.T) {
 		"ops:write:lint,beta:read":   "",
 		"ops:write:lint,beta":        "beta",
 		"ops:write:lint,skills,beta": "skills",
+		"ops:write:tickets:v2":       "tickets:v2", // the whole name: a group's name has no colon
 	} {
 		name, bad := refusedGroup(list)
 		assert.Equal(t, want != "", bad, "%q", list)
@@ -350,6 +351,9 @@ func TestUserRolesAndBundles(t *testing.T) {
 		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:skills", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "skills"`},
 		{[]string{cmdUser, "bundles", "alice", "ops:write:tasks,beta"}, `takes a tool group memory, tasks, lint, core or literal, not "beta"`},
 		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:tasks,beta", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "beta"`},
+		// A group's name has no colon: the grant's separator is its own, and the name is refused whole.
+		{[]string{cmdUser, "bundles", "alice", "ops:write:tickets:v2"}, `takes a tool group memory, tasks, lint, core or literal, not "tickets:v2"`},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:tickets:v2", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "tickets:v2"`},
 	} {
 		code, out = runArgs(t, c.args...)
 		assert.Equal(t, exitUsage, code, "%v: %s", c.args, out.stderr)

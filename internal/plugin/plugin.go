@@ -63,7 +63,7 @@ func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the con
 		return fmt.Errorf("plugin id %q is reserved: %s is CAPSA_PLUGINS' word for no plugin at all", info.ID, noneList)
 	}
 	if info.Group != "" && !isGroupName(info.Group) {
-		return fmt.Errorf("plugin group %q is not a group's name: lower case, with no space and no comma", info.Group)
+		return fmt.Errorf("plugin group %q is not a group's name: lower case, with no space, no comma and no colon", info.Group)
 	}
 	// A group that left capsa is refused as removed, whatever the registry holds: a plugin owning it would
 	// own a group no list can select.
@@ -217,10 +217,13 @@ func DefaultGroups() []string {
 	return out
 }
 
-// isGroupName says whether name is a group's name as a list reads one: lower case, with no whitespace
-// and no comma — the separators of a list.
+// isGroupName says whether name is a group's name as a list reads one: lower case, with no whitespace,
+// no comma and no colon — the separators of a list and of a grant. A plugin's group is granted as
+// `slug:level:groups`, so a colon in it would be read as a grant's own.
 func isGroupName(name string) bool {
-	return name != "" && name == strings.ToLower(name) && strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) < 0
+	return name != "" && name == strings.ToLower(name) && strings.IndexFunc(name, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ',' || r == ':'
+	}) < 0
 }
 
 // A tool group that left capsa is an unknown group like any other, and the message says it
