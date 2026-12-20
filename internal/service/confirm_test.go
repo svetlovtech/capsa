@@ -169,6 +169,20 @@ func TestVerifiedToday(t *testing.T) {
 	assert.False(t, verifiedToday("body\n", "", "human:alice", confirmNow))
 }
 
+// A generation stamped the second before midnight and a clock two seconds behind it: the event lands one second
+// after the stamp, on the next day. Its day is the stamp's — the retry made to-day is the day's no-op, so neither a
+// second event nor a conflict — and a confirmation the next noon is a new event.
+func TestVerifiedTodayAcrossMidnight(t *testing.T) {
+	const file = "---\ntype: Note\ngenerated: { by: capsa/agent, at: 2026-12-20T23:59:59Z }\n---\nbody\n"
+	clock := time.Date(2026, 12, 20, 23, 59, 58, 0, time.UTC)
+	out, err := confirmedContent(file, okf.Event{By: "human:alice", At: verificationAt(clock, file, "notes"), HasAt: true}, false, clock)
+	require.NoError(t, err)
+	assert.Contains(t, out, "at: 2026-12-21T00:00:00Z", "the event lands on the next day")
+	assert.True(t, verifiedToday(out, "", "human:alice", clock.Add(time.Second)), "the retry to-day is the day's no-op")
+	assert.False(t, verifiedToday(out, "", "human:bob", clock.Add(time.Second)), "for another actor it is none")
+	assert.False(t, verifiedToday(out, "", "human:alice", clock.Add(12*time.Hour)), "the next noon is a new event")
+}
+
 // A confirmation on a stable concept: the event names the login and the hour, the version grows by one, the row is
 // concept.verify under the token's name, the text under the badge is the same and no generation is stamped — the tier
 // is human-reviewed. The same login the same day is a no-op whatever version is named; another login writes again.
