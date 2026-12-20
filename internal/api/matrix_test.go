@@ -95,6 +95,7 @@ var matrixOf = map[string]string{
 	"PUT /bundles/{slug}/files/{path...}":       aBaseAtWrite,
 	"POST /bundles/{slug}/files":                aBaseAtWrite,
 	"GET /bundles/{slug}/files/{sha256}":        aBaseAtRead,
+	"GET /bundles/{slug}/assets/{path...}":      aBaseAtRead,
 	"GET /bundles/{slug}/versions/{path...}":    aBaseAtRead,
 	"GET /bundles/{slug}/version/{n}/{path...}": aBaseAtRead,
 	"GET /bundles/{slug}/succession/{path...}":  aBaseAtRead,
