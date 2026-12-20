@@ -647,6 +647,10 @@ type editInput struct {
 	Set map[string]string `json:"set"`
 	// Clear removes the key of the frontmatter it names; empty: absent.
 	Clear string `json:"clear"`
+	// Move carries the section's block up, down or — with Under — under another parent; empty: absent.
+	Move string `json:"move"`
+	// Under is the new parent's heading, as Section names one; it goes with Move "under" alone; empty: absent.
+	Under string `json:"under"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
 }
@@ -659,10 +663,13 @@ type editOutput struct {
 	Path    string `json:"path"`
 	Version int    `json:"version"`
 	Changed bool   `json:"changed"`
-	// Op is what was done: replace, append, delete, rename, substitute or frontmatter.
+	// Op is what was done: replace, append, delete, rename, substitute, frontmatter or move.
 	Op string `json:"op"`
 	// Replaced is how many occurrences a substitute changed, one or more; absent on the other operations.
 	Replaced int `json:"replaced,omitempty"`
+	// Renamed is what a move answered: the heading paths that changed, the moved section first and its
+	// subsections after; absent on the other operations and on a move that changed no path.
+	Renamed []service.RenamedPath `json:"renamed,omitempty"`
 	// Key is the frontmatter's key a set or a clear addressed; absent on the other operations.
 	Key string `json:"key,omitempty"`
 	// Lint is as on memory_store: what the linter found in the file as the
@@ -1888,8 +1895,8 @@ func (s *Server) restore(ctx context.Context, _ *gomcp.CallToolRequest, in resto
 	return nil, out, nil
 }
 
-// edit replaces, appends, deletes, renames — or substitutes a text inside — one section, or sets or clears one
-// key of the frontmatter. The combinations the schema cannot refuse are refused here, before anything is read.
+// edit replaces, appends, deletes, renames — or substitutes a text inside — one section, moves its block up,
+// down or under another parent, or sets or clears one key of the frontmatter. The combinations the schema cannot refuse are refused here, before anything is read.
 func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out editOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
@@ -1906,12 +1913,13 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	ed := &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
 		Find: in.Find, ReplaceWith: in.ReplaceWith, All: in.All, Set: in.Set, Clear: in.Clear,
+		Move: in.Move, Under: in.Under,
 	}
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, ed, opts...)
 	if res := s.editFailure(ctx, &in, err); res != nil {
 		return res, out, nil
 	}
-	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed, Replaced: ed.Replaced, Key: ed.Key}
+	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed, Replaced: ed.Replaced, Key: ed.Key, Renamed: ed.Renamed}
 	out.Lint = s.lintCounts(v)
 	out.Op = editOperation(&in)
 	return nil, out, nil
@@ -1923,6 +1931,9 @@ func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
 // refuseEdit is the answer to an edit the schema cannot refuse — two operations at once, or text
 // where there must be none and none where there must be text; nil for an edit that says one thing.
 func refuseEdit(in *editInput) *gomcp.CallToolResult {
+	if in.moveOp() {
+		return refuseEditMove(in)
+	}
 	if in.frontmatterOp() {
 		return refuseEditFrontmatter(in)
 	}
@@ -1940,6 +1951,30 @@ func refuseEdit(in *editInput) *gomcp.CallToolResult {
 
 // frontmatterOp says whether the call carries the frontmatter's operation: a set or a clear.
 func (in *editInput) frontmatterOp() bool { return in.Set != nil || in.Clear != "" }
+
+// moveOp says whether the call carries a move: a move or a new parent.
+func (in *editInput) moveOp() bool { return in.Move != "" || in.Under != "" }
+
+// refuseEditMove refuses a move the schema cannot refuse — the texts are the service's, so one call answers
+// alike on every door: a move without its section, a move that is not one of the three, a new parent beside up
+// or down and none beside under, and a move beside the argument of another operation. Nothing is read first.
+func refuseEditMove(in *editInput) *gomcp.CallToolResult {
+	switch {
+	case !notBlank(in.Section):
+		return invalid("memory_edit", "capsa: invalid section: a move needs the section's heading in section")
+	case in.Move == "":
+		return invalid("memory_edit", `capsa: invalid section: under names the parent of move "under": name move`)
+	case in.Move != "up" && in.Move != "down" && in.Move != "under":
+		return invalid("memory_edit", "capsa: invalid section: move is up, down or under")
+	case in.Move != "under" && strings.TrimSpace(in.Under) != "":
+		return invalid("memory_edit", `capsa: invalid section: up and down take no under — it names the parent of move "under"`)
+	case in.Move == "under" && strings.TrimSpace(in.Under) == "":
+		return invalid("memory_edit", `capsa: invalid section: move "under" needs the new parent's heading in under`)
+	case notBlank(in.Content) || in.Append || in.Delete || notBlank(in.Rename) || in.Find != "" || in.ReplaceWith != nil || in.All || in.Set != nil || in.Clear != "":
+		return invalid("memory_edit", "capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear")
+	}
+	return nil
+}
 
 // refuseEditFrontmatter refuses a set or a clear the schema cannot refuse — set and clear together, beside the
 // text or the flag of a section's operation, a set with no key or with two, a key that is not a plain name and a
@@ -2060,9 +2095,11 @@ func (s *Server) editFailure(ctx context.Context, in *editInput, err error) *gom
 }
 
 // editOperation names what the edit did, for the answer: an append, a
-// delete, a rename, a substitute, a frontmatter operation — and a replace, which carries no flag of its own.
+// delete, a rename, a substitute, a frontmatter operation, a move — and a replace, which carries no flag of its own.
 func editOperation(in *editInput) string {
 	switch {
+	case in.moveOp():
+		return "move"
 	case in.frontmatterOp():
 		return "frontmatter"
 	case in.Append:

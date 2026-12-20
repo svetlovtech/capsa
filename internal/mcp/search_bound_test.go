@@ -161,9 +161,20 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	// replace_with joined them with the substitute, and its clear with the frontmatter's operation.
 	assert.Equal(t, 12, bounded, "the bounded arguments of the writer's catalog")
 
+	// under carries no maxLength, as rename does: its bound is the request's own, and on this door the body
+	// stands over it before an argument is read — the answer names that bound, never a word of the value.
+	over := marker + strings.Repeat("a", maxRequestBytes)
+	args, err := json.Marshal(map[string]string{"bundle": "ops", "path": "runbooks/restore", "section": "Backup", "move": "under", "under": over})
+	require.NoError(t, err)
+	status, raw := e.request("tools/call", `{"name":"`+toolMemoryEdit+`","arguments":`+string(args)+`}`)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, status, "memory_edit.under")
+	assert.Contains(t, raw, strconv.Itoa(maxRequestBytes), "memory_edit.under: the answer names the request's bound")
+	assert.NotContains(t, raw, marker, "memory_edit.under: the answer carries no word of the value")
+
 	// The one bound the HTTP door cannot reach is the argument's own where no body bound stands: over the
 	// in-memory transport a replace_with past the request's bound is refused before the SDK reads it, naming
-	// its length and the bound — never a word of the value.
+	// its length and the bound — never a word of the value. under is not asked of here: it carries no
+	// maxLength, and this transport has no bound of a body — nothing refuses its length in memory.
 	t.Run("in memory", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		ct, st := mcp.NewInMemoryTransports()

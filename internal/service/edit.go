@@ -56,6 +56,23 @@ type Edit struct {
 	// Key is the frontmatter's key a set or a clear addressed. EditConcept sets it; it is empty for
 	// the other operations.
 	Key string `json:"-"`
+	// Move carries the section's block — its heading, its own text and its subsections — to another place:
+	// "up" trades places with the previous sibling, "down" with the next, "under" makes it the last child
+	// of the section Under names. It takes no other operation argument. A move is relative: up twice
+	// moves twice.
+	Move string `json:"move"`
+	// Under is the new parent's heading, named as Section names one; it goes with Move "under" alone.
+	Under string `json:"under"`
+	// Renamed is what a move answered — the heading paths that changed, the moved section first and its
+	// subsections after. EditConcept sets it; it is nil for the other operations and for a move that
+	// changes no path.
+	Renamed []RenamedPath `json:"-"`
+}
+
+// RenamedPath is a heading's path as a caller names it, "Parent > Child", before a move and after it.
+type RenamedPath struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 var (
@@ -108,7 +125,7 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, false, err
 	}
-	e.Replaced, e.Key = info.replaced, info.key
+	e.Replaced, e.Key, e.Renamed = info.replaced, info.key, info.renamed
 	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs(store.ActionConceptEdit, editDetail(info)))...)
 	if v != nil {
 		v.Changed = changed // the same answer as the second return value
@@ -123,6 +140,7 @@ type editInfo struct {
 	heading  int
 	replaced int
 	key      string
+	renamed  []RenamedPath
 }
 
 // editableConcept is the concept a section edit addresses: its bundle must exist (an edit creates nothing),
@@ -190,6 +208,9 @@ func editDetail(info editInfo) map[string]any {
 	if info.op == opSubstitute {
 		detail["replaced"] = info.replaced // a count, never a text
 	}
+	if info.op == opMove {
+		detail["renamed"] = len(info.renamed) // a count, never a text
+	}
 	return detail
 }
 
@@ -211,6 +232,9 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 	if e.Append {
 		return appendEdit(content, front, body, o, e, nl)
 	}
+	if e.moveOp() {
+		return moveEdit(front, body, o, e, nl)
+	}
 	return editSection(front, body, o, e, nl)
 }
 
@@ -219,6 +243,9 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 func checkEdit(e *Edit) error {
 	if e == nil {
 		return fmt.Errorf("%w: no edit given", ErrInvalidSection)
+	}
+	if e.moveOp() {
+		return checkMove(e)
 	}
 	if e.frontmatterOp() {
 		return checkFrontmatter(e)
@@ -895,3 +922,175 @@ func appendedHeading(written string, o *okf.Outline) (level int, title string, e
 	}
 	return o.DocumentLevel(), s, nil
 }
+
+// opMove is what the answer and the audit row call a move.
+const opMove = "move"
+
+// moveOp says whether the edit carries a move: a move or a new parent.
+func (e *Edit) moveOp() bool { return e.Move != "" || e.Under != "" }
+
+// checkMove refuses a move that says two things or none: no section, a move that is not one of the three,
+// a new parent without the move that takes one, under beside up or down, under without a parent, and a move
+// beside the argument of another operation.
+func checkMove(e *Edit) error {
+	switch {
+	case !notBlank(e.Section):
+		return fmt.Errorf("%w: a move needs the section's heading in section", ErrInvalidSection)
+	case e.Move == "":
+		return fmt.Errorf("%w: under names the parent of move \"under\": name move", ErrInvalidSection)
+	case e.Move != "up" && e.Move != "down" && e.Move != "under":
+		return fmt.Errorf("%w: move is up, down or under", ErrInvalidSection)
+	case e.Move != "under" && strings.TrimSpace(e.Under) != "":
+		return fmt.Errorf("%w: up and down take no under — it names the parent of move \"under\"", ErrInvalidSection)
+	case e.Move == "under" && strings.TrimSpace(e.Under) == "":
+		return fmt.Errorf("%w: move \"under\" needs the new parent's heading in under", ErrInvalidSection)
+	case notBlank(e.Content) || e.Append || e.Delete || notBlank(e.Rename) || e.Find != "" || e.ReplaceWith != nil || e.All || e.Set != nil || e.Clear != "":
+		return fmt.Errorf("%w: a move takes no content, append, delete, rename, find, replace_with, set or clear", ErrInvalidSection)
+	}
+	return nil
+}
+
+// moveEdit is an edit that carries the section's block to another place: up, down or under the parent the
+// caller names. The frontmatter is left as it is.
+func moveEdit(front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
+	i, heading, err := addressedSection(o, e.Section)
+	if err != nil {
+		return "", editInfo{}, err
+	}
+	out, renamed, err := movedBody(body, o, i, e, nl)
+	if err != nil {
+		return "", editInfo{}, err
+	}
+	return front.String() + out, editInfo{op: opMove, heading: heading, renamed: renamed}, nil
+}
+
+// movedBody is the body with section i's block — its heading line, its own text and its subsections — in
+// another place, and the paths of the headings whose breadcrumb changed, the moved section first and its
+// subsections after; nil when none changed. up and down trade the block with its sibling — the nearest
+// section of the same level, which is under the same parent or the search meets a heading that ends the
+// parent first — and change no byte of it. under makes the block the last child of the section named as the
+// parent: the moved heading takes the parent's level plus one, and each subsection's shifts by as many
+// levels, its text kept; the block that was the parent's last child already is given back as it stands. The
+// blank lines between blocks stay where they are — a block travels without the line breaks that follow it,
+// and one blank line separates an inserted block from the text before it and from the text after it — and the
+// body's end is kept.
+func movedBody(body string, o *okf.Outline, i int, e *Edit, nl string) (out string, renamed []RenamedPath, err error) {
+	sec, from, to := o.At(i), o.At(i).Start, o.SubtreeEnd(i)
+	if e.Move != "under" {
+		out, err := swappedBody(body, o, i, e.Move == "up")
+		return out, nil, err
+	}
+	p, _, err := addressedSection(o, e.Under)
+	if err != nil {
+		return "", nil, err
+	}
+	parent := o.At(p)
+	if p == i || p > i && parent.Start < to {
+		return "", nil, fmt.Errorf("%w: a section does not go under itself or under its own subsection", ErrInvalidSection)
+	}
+	delta := parent.Level + 1 - sec.Level
+	for j := i; j < o.Len() && o.At(j).Start < to; j++ {
+		if o.At(j).Level+delta > maxHeadingLevel {
+			if j == i {
+				return "", nil, fmt.Errorf("%w: %q is at the sixth level: a section under it would be the seventh", ErrInvalidSection, strings.TrimSpace(e.Under))
+			}
+			return "", nil, fmt.Errorf("%w: moving %q would put a heading under it past the sixth level", ErrInvalidSection, strings.TrimSpace(e.Section))
+		}
+	}
+	if delta == 0 && o.SubtreeEnd(p) == to {
+		return body, nil, nil // already the last child of its own parent
+	}
+	same := slices.Equal(parent.Breadcrumb, sec.Breadcrumb[:len(sec.Breadcrumb)-1])
+	var block strings.Builder
+	for j := i; j < o.Len() && o.At(j).Start < to; j++ {
+		heading, bc := o.At(j), o.At(j).Breadcrumb
+		block.WriteString(body[from:heading.Start])
+		if delta == 0 {
+			block.WriteString(body[heading.Start : heading.Start+heading.HeadingLen])
+		} else {
+			block.WriteString(shiftedHeading(body, heading, heading.Level+delta))
+		}
+		if !same {
+			renamed = append(renamed, RenamedPath{From: strings.Join(bc, " > "), To: strings.Join(append(slices.Clone(parent.Breadcrumb), bc[len(sec.Breadcrumb)-1:]...), " > ")})
+		}
+		from = heading.Start + heading.HeadingLen
+	}
+	block.WriteString(body[from:solidEnd(body, to)])
+	rest := body[:sec.Start] + body[to:]
+	at := o.SubtreeEnd(p)
+	if at >= to {
+		at -= to - sec.Start // the block was taken out before the place
+	}
+	head := rest[:at]
+	if head != "" {
+		if !strings.HasSuffix(head, nl) {
+			head += nl
+		}
+		if !strings.HasSuffix(head, nl+nl) {
+			head += nl // a blank line after what precedes it
+		}
+	}
+	out = head + block.String()
+	if at < len(rest) {
+		out += nl + nl // a blank line before what follows
+	}
+	out += rest[at:]
+	out = strings.TrimRight(out, "\r\n") + endRun(body)
+	if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
+		heading, where := placeOf(bc)
+		return "", nil, fmt.Errorf("%w: moving it would make a second heading %q %s; name another parent", ErrInvalidSection, heading, where)
+	}
+	return out, renamed, nil
+}
+
+// maxHeadingLevel is the deepest a heading goes: six hashes.
+const maxHeadingLevel = 6
+
+// swappedBody is the body with section i's block traded with the sibling above it (up) or below it (down):
+// the nearest section of the same level, which is a section under the same parent — the search stops at a
+// heading of the same or a higher level, and one of another level means there is no sibling there. Each block
+// travels without the line breaks that follow it, and those between the two stay between them.
+func swappedBody(body string, o *okf.Outline, i int, up bool) (string, error) {
+	level := o.At(i).Level
+	var a int
+	if up {
+		for a = i - 1; a >= 0 && o.At(a).Level > level; {
+			a--
+		}
+		if a < 0 || o.At(a).Level != level {
+			return "", fmt.Errorf("%w: the section has none above it at its level", ErrInvalidSection)
+		}
+	} else {
+		for a = i + 1; a < o.Len() && (o.At(a).Level <= 0 || o.At(a).Level > level); {
+			a++
+		}
+		if a >= o.Len() || o.At(a).Level != level {
+			return "", fmt.Errorf("%w: the section has none below it at its level", ErrInvalidSection)
+		}
+	}
+	if !up {
+		a, i = i, a // the block above and the one below
+	}
+	start, mid, end := o.At(a).Start, o.At(i).Start, o.SubtreeEnd(i)
+	first := body[start:solidEnd(body, mid)]
+	second := body[mid:solidEnd(body, end)]
+	return body[:start] + second + body[solidEnd(body, mid):mid] + first + body[solidEnd(body, end):], nil
+}
+
+// shiftedHeading is a heading line at another level, written as renameSection writes one: the hashes, a
+// space, the title and the line break the line had.
+func shiftedHeading(body string, sec okf.Section, level int) string {
+	line := body[sec.Start : sec.Start+sec.HeadingLen]
+	return strings.Repeat("#", level) + " " + sec.Title + line[len(strings.TrimRight(line, "\r\n")):]
+}
+
+// solidEnd is where the text before at ends: at less the line breaks that end it.
+func solidEnd(body string, at int) int {
+	for at > 0 && (body[at-1] == '\r' || body[at-1] == '\n') {
+		at--
+	}
+	return at
+}
+
+// endRun is the line breaks a body ends with.
+func endRun(body string) string { return body[solidEnd(body, len(body)):] }
