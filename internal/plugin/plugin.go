@@ -207,9 +207,6 @@ func DefaultGroups() []string {
 	return out
 }
 
-// groupNames is GroupNames under the package's own name.
-func groupNames() []string { return GroupNames() }
-
 // isGroupName says whether name is a group's name as a list reads one: lower case, with no whitespace
 // and no comma — the separators of a list.
 func isGroupName(name string) bool {
@@ -230,7 +227,7 @@ const (
 // list narrows it to core.
 func ParseGroups(s string) ([]string, error) {
 	seen := map[string]bool{}
-	names := groupNames()
+	names := GroupNames()
 	for name := range strings.SplitSeq(s, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
