@@ -480,6 +480,31 @@ them, so a base with nothing in its trash exports as it did. `POST
 /bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing
 purges the trash yet.
 
+**A token's webhook is delivered behind the feed's cursor, by the worker's
+pass (2026-12-20).** A token may name a webhook, and every change the token
+may read is posted to it. Three things were chosen against the obvious, each
+for a rule the tree already holds. First, no outbox in the write's request: a
+write carries its audit row and nothing else, and the feed is the audit log —
+so the delivery reads the feed behind a cursor the token keeps
+(`webhook_cursor`), on the worker's ticker, in a janitor's place that needs no
+provider. The write waits for no post and its request is as it was; a receiver
+that is down slows nothing, and the pass is bounded — at most 50 changes a
+token, a post's timeout of ten seconds, five attempts a change, the next one
+in 1, 5, 15 and 60 minutes, and after the fifth the change is given up: the
+cursor moves past it and the token's delivery says so. Second, the signing
+secret is the token's own, minted with it and kept beside the address, and
+the signature is HMAC-SHA256 over `<timestamp>.<body>`: a server-wide secret
+would make one webhook's leak the leak of every one, and would put a key in
+the configuration, which no setting takes — and a token's secret, shown once
+like the token, goes with the token and changes with the address alone. The
+payload is the feed's row and nothing more because the feed carries
+identifiers, and nothing more is there to send: a title or a body never
+enters a post. Third, loopback and private addresses are refused, by the
+literal and by what the host resolves to at the check: the post is made by the
+server, from the server's own place in its network, so a webhook to a private
+address would be the one door by which a token makes capsa speak to a host
+the network keeps from the outside.
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP
