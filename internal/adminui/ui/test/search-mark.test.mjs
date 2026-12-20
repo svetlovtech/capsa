@@ -43,8 +43,11 @@ test('at most fifty marks', () => {
   assert.equal(rest.split('word').length - 1, 10, 'the rest stand unmarked, in the text as it is')
 })
 
-test('the counters in words, and «never opened» where no row stands', () => {
+test('the counters in words, «never opened» where no row stands and «Counters unavailable» where the read failed', () => {
   assert.equal(readWords(undefined), 'never opened')
   assert.equal(readWords(null), 'never opened')
-  assert.equal(readWords({ opened: 3, shown_vector: 4, shown_word: 5, use: 3.012 }), 'opened 3 · shown 9 · use 3.012')
+  assert.equal(readWords({ opened: 3, shown: 9, use: 3.012 }), 'opened 3 · shown 9 · use 3.012')
+  // A read that failed is said apart from a successful read that found no row — whatever a hit carries.
+  assert.equal(readWords(undefined, true), 'Counters unavailable')
+  assert.equal(readWords({ opened: 3, shown: 9, use: 3.012 }, true), 'Counters unavailable')
 })

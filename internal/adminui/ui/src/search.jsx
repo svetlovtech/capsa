@@ -44,8 +44,10 @@ const number = (n, digits = 3) => (typeof n === 'number' ? n.toFixed(digits) : '
 
 // Hit is one hit of a leg: its place, the scores, the chip of its leg — and its snippet with the query's
 // terms marked (search-mark.js), the whole passage under «More» where the snippet is a part of it, and the
-// document's counters of use beside its path — «never opened» where none stand. Exported for the render test.
-export function Hit({ hit, place, onMore, query }) {
+// document's counters of use beside its path — «never opened» where none stand, and «Counters unavailable»
+// where the answer says the read failed (unavailable: the answer's reads_unavailable). Exported for the render
+// test.
+export function Hit({ hit, place, onMore, query, unavailable }) {
   // The snippet is marked as React children, never as an HTML string: a mark is the term as the snippet holds it.
   const snippet = piecesOf(hit.snippet, query)
   return (
@@ -73,7 +75,7 @@ export function Hit({ hit, place, onMore, query }) {
           <span className="hit-path">
             {hit.bundle}/{hit.path}
           </span>
-          <span className="hit-reads">{readWords(hit.reads)}</span>
+          <span className="hit-reads">{readWords(hit.reads, unavailable)}</span>
           <span>
             {hit.type} · {hit.status} · {hit.trust_tier} · v{hit.version} · chunk {hit.ord}
           </span>
@@ -127,7 +129,14 @@ function Leg({ leg, state, onMore, onOpen }) {
           ) : (
             <ol className="hits" onClick={onOpen}>
               {res.hits.map((hit, i) => (
-                <Hit key={`${hit.bundle}/${hit.path}/${hit.ord}`} hit={hit} place={i + 1} onMore={onMore} query={state.query} />
+                <Hit
+                  key={`${hit.bundle}/${hit.path}/${hit.ord}`}
+                  hit={hit}
+                  place={i + 1}
+                  onMore={onMore}
+                  query={state.query}
+                  unavailable={res.reads_unavailable}
+                />
               ))}
             </ol>
           )}

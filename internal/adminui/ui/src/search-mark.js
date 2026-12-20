@@ -48,9 +48,12 @@ export function piecesOf(text, query) {
 }
 
 // readWords is a hit's counters in words: how many times the document was opened, how many times a search's
-// answer showed it — by both legs — and use, a direct read weighed like one first place. «Never opened» where
-// no row stands: a document never read has no counters.
-export function readWords(reads) {
+// answer showed it — by both legs — and use, a direct read weighed like one first place. «Never opened» where a
+// successful read found no row: a document never read has no counters. «Counters unavailable» where the read
+// failed (the answer's `reads_unavailable`): no hit carries its counters then, and a count that could not be read
+// is never «never opened».
+export function readWords(reads, unavailable = false) {
+  if (unavailable) return 'Counters unavailable'
   if (!reads) return 'never opened'
-  return `opened ${reads.opened} · shown ${reads.shown_vector + reads.shown_word} · use ${reads.use}`
+  return `opened ${reads.opened} · shown ${reads.shown} · use ${reads.use}`
 }
