@@ -1446,7 +1446,7 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
     { path: 'a/3', outcome: 'failed', reason: 'a/3: capsa answered 403 — no' },
   ]
   const after = bundle.massBar({ count: 0, mass: { verdict: 'current', queue: ['a/1', 'a/2', 'a/3', 'a/4'], items: [], answers, running: false } })
-  assert.match(after, /1 written · 1 already · 1 failed/)
+  assert.match(after, /1 written · 1 already · 1 failed · 1 left/, 'a stopped run names how many are left')
   assert.match(after, /Gone or changed since, skipped: a\/2/, 'a document gone or changed since is skipped and named')
   assert.match(after, /First failure — a\/3: capsa answered 403 — no/)
   assert.match(after, /Continue with the rest/)
@@ -1511,7 +1511,12 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   assert.equal(bundle.walker.step(1), null, 'and the walker’s next is none')
   assert.equal(bundle.nextOf([{ path: 'howto/run' }, { path: 'howto/walk' }], 'howto/run').path, 'howto/walk')
   assert.match(page, /const byRows = curator && here\?\.kind !== 'catalogue'/, 'in the mode the walk follows the catalogue’s rows, the walker’s list only where it is the catalogue')
-  assert.match(page, /const next = byRows \? nextOf\(listed, path\) : null/, 'the next document of the rows as the screen holds them')
+  // The rows are read when the answer comes — from the ref the catalogue writes after each of its commit — never
+  // from the rows the request started under: a sort reversed while it waited sent the walk by the old order.
+  assert.match(page, /if \(rowsRef\) rowsRef\.current = q\.data \? rows : null/, 'the catalogue keeps the rows as the screen holds them')
+  assert.match(page, /rowsRef=\{listed\}/)
+  assert.match(page, /const next = byRows \? nextOf\(listed\.current, path\) : null/, 'the next document of the rows as they stand at the answer')
+  assert.doesNotMatch(page, /onVerdict\(written, line, listed\)/, 'no closure over the rows at the start')
   assert.match(page, /const target = byRows \? \(next && \{ bundle: slug, path: next\.path }\) : walker\.step\(1\)/)
   // A mass dispatches the snapshot its confirmation opened with — never a lookup in the rows, which a reload
   // under the dialog empties for a moment.
@@ -1526,6 +1531,13 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   assert.match(page, /answers: \[\.\.\.\(before\?\.answers \|\| \[\]\), \.\.\.changed, \.\.\.answers\]/, 'the figures of a run that goes on are the mass’s, not the rest’s alone')
   assert.match(page, /const run = asked\.started \? mass : null/, 'a dialog that asks shows no earlier run')
   assert.doesNotMatch(page, /rows\.find\(\(c\) => c\.path === p\)\?\.version/, 'no version is read from the rows at the confirm')
+  // A route change that leaves the screen that showed a running mass — browser Back to another section unmounts
+  // Bundle under the modal — stops the run: the request in flight ends, no next one goes, and the answers stay in the
+  // bundle's own record, the bar carrying the rest with «Continue with the rest» when the mode is entered again.
+  assert.match(page, /runMass\(fresh, ask, \(soFar\) => show\(soFar, true\), \(\) => !alive\.current\)/, 'the run asks after each answer whether its screen stands')
+  assert.match(page, /alive\.current = curator/, 'it stands while the mode is on the screen')
+  assert.match(page, /useState\(\(\) => masses\.get\(slug\) \|\| null\)/, 'a mass left behind is the bar’s when the mode is entered again')
+  assert.match(page, /if \(next\) masses\.set\(slug, next\)/, 'and every tick of it is kept')
   // A refusal of Stale or of either Duplicate way renders inside its dialog; the line on the bar is the
   // immediate Current's alone.
   const staleDialog = page.slice(page.indexOf('{text && asked.verdict === STALE && ('), page.indexOf('{text && asked.verdict === DUPLICATE && ('))

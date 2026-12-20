@@ -1017,7 +1017,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
 // a function of the rows the listing read and the way to a folder: the base
 // at a glance (Glance). To the function the rows are null while the listing
 // is read or has failed — its line is the list's own.
-function Catalogue({ slug, current, refreshKey, head, children, curator = false, admin = false, onCurator, checked, onCheck, mass, onMass, onResume, link = (r) => r }) {
+function Catalogue({ slug, current, refreshKey, head, children, curator = false, admin = false, onCurator, checked, onCheck, mass, onMass, onResume, rowsRef, link = (r) => r }) {
   const [typed, setTyped] = useState(() => queryParam('prefix'))
   // The mass's one confirmation: the verdict and the checked rows it takes, in the catalogue's order; started,
   // the dialog is the run's — it stays until the run stops or ends and the administrator closes it.
@@ -1084,6 +1084,11 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
   useEffect(() => {
     walker.drawn({ kind: 'catalogue', slug, items: rows.map((c) => ({ bundle: slug, path: c.path })) })
   }, [slug, order])
+  // The rows as the screen holds them stand in Bundle's ref after every commit: the walk after a verdict reads
+  // them when the answer comes, never the rows its request started under.
+  useEffect(() => {
+    if (rowsRef) rowsRef.current = q.data ? rows : null
+  })
   return (
     <div className="catalogue-frame">
       <div className="cat-bar">
@@ -1401,11 +1406,12 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
 
 // MassDialog is the mass's own. It opens as the one confirmation — the count, the first five paths and what
 // each write does (massDialog), in the catalogue's order — and from the confirm it is the run's lifetime:
-// it stays open and locked while its requests go, a modal over the screen, so no way off this page unmounts
-// the catalogue under the run and no count is lost; its body is the live figures — written, already (gone or
-// changed since, each named), failed — and at a stop the first failure with the way on. Close is enabled only
-// at a stop or at the end. Before the confirm the run on the bar, if one stands, is an earlier mass's and is
-// not shown.
+// it stays open and locked while its requests go, a modal over the screen, so no click unmounts the catalogue under
+// the run and no count is lost; its body is the live figures — written, already (gone or changed since, each
+// named), failed — and at a stop the first failure with the way on. Close is enabled only at a stop or at the end.
+// Browser Back still leaves the screen under the modal: the run stops there, after the request in flight, and its
+// answers stay — the rest is the bar's when the mode is entered again (Bundle, masses). Before the confirm the run
+// on the bar, if one stands, is an earlier mass's and is not shown.
 export function MassDialog({ asked, mass, onClose, onConfirm, onContinue }) {
   const text = massDialog(asked.verdict, asked.paths)
   const run = asked.started ? mass : null
@@ -1493,7 +1499,11 @@ export function MassBar({ count, mass, onMass, onResume, onClear }) {
   const gone = skipped(mass.answers)
   return (
     <div className="curator-mass" role="status" aria-busy={mass.running || undefined}>
-      <span className="curator-count">{barWords(mass.answers)}</span>
+      {/* A run stopped with a rest names how many are left; the rest is what «Continue with the rest» takes. */}
+      <span className="curator-count">
+        {barWords(mass.answers)}
+        {!mass.running && rest.length > 0 ? ` · ${rest.length} left` : ''}
+      </span>
       {gone.length > 0 && <span className="curator-skipped">Gone or changed since, skipped: {gone.map((a) => a.path).join(', ')}</span>}
       {failure && <span className="curator-fail">First failure — {failure.reason}</span>}
       {!mass.running && rest.length > 0 && (
@@ -1659,6 +1669,11 @@ function Glance({ slug, rows, prefix, goFolder, may, why, onNew, refreshKey }) {
   )
 }
 
+// The masses, one record a bundle — the queue, the answers, whether it runs — kept for its screen: a run stopped
+// by a route change that left the screen stays here with the rest, and the bar carries it when the mode is entered
+// again. The session's own; nothing of it reaches the server.
+const masses = new Map()
+
 // Bundle is one bundle: the bar, then the catalogue and a concept beside it,
 // under the screen's h1. A write the screen made reaches the catalogue through
 // refreshKey, and its line is kept here: a new concept changes the route.
@@ -1682,8 +1697,25 @@ function Bundle({ slug, path, me }) {
   // stops or ends. A run that goes on from a stop takes the mass before it
   // (before): the figures and the first failure stay the mass's own, never the
   // rest's alone.
+  // The mass stands in the bundle's own record (masses, below): a route change
+  // that leaves the screen that showed it — Back to another section under a
+  // running mass, a modal's equal — stops the run, and its answers stay with
+  // the rest, which the bar carries when the mode is entered again: nothing
+  // runs unobserved and nothing is lost. alive says whether that screen stands.
   const [checked, setChecked] = useState(() => new Set())
-  const [mass, setMass] = useState(null)
+  const [mass, setMassState] = useState(() => masses.get(slug) || null)
+  const setMass = (next) => {
+    if (next) masses.set(slug, next)
+    else masses.delete(slug)
+    setMassState(next)
+  }
+  const alive = useRef(curator)
+  useEffect(() => {
+    alive.current = curator
+    return () => {
+      alive.current = false
+    }
+  }, [curator])
   const startMass = async (verdict, items, before = null) => {
     // Every item is the snapshot the confirmation opened with — a path and the version the screen read then —
     // and one with no version is never asked: it stands among the answers as changed from the start, with no
@@ -1703,7 +1735,8 @@ function Bundle({ slug, path, me }) {
     const show = (answers, running) =>
       setMass({ verdict, queue, items: [...(before?.items || []), ...asked], answers: [...(before?.answers || []), ...changed, ...answers], running })
     show([], true)
-    const answers = await runMass(fresh, ask, (soFar) => show(soFar, true))
+    // The request in flight ends; where the screen that showed the run has left, no next one goes.
+    const answers = await runMass(fresh, ask, (soFar) => show(soFar, true), () => !alive.current)
     show(answers, false)
     setRefreshKey((n) => n + 1)
   }
@@ -1724,14 +1757,18 @@ function Bundle({ slug, path, me }) {
     setRefreshKey((n) => n + 1)
     if (saved && saved !== path) navigate(to(browseTo(slug, saved)))
   }
+  // listed is the catalogue's rows as the screen holds them — Catalogue writes them after each of its commits —
+  // read when a verdict's answer comes: a sort reversed while the request waited sends the walk by the order shown.
+  const listed = useRef(null)
   // onVerdict is a verdict written on the open document: its line over the
-  // next document of the catalogue as the screen holds it — sorted and
-  // filtered — or, outside the mode, over the page's own next from the list
-  // that opened it; over itself where none stands. In the mode the walker's
-  // list is followed only where it is the catalogue: after a reload, or from
-  // Search, no list of the catalogue stands, and the walk goes on by the rows
-  // alone. The document leaves the checked.
-  const onVerdict = (written, line, listed) => {
+  // next document of the catalogue as the screen holds it when the answer
+  // comes — sorted and filtered, read from the rows as they stand then, never
+  // the rows the request started under — or, outside the mode, over the page's
+  // own next from the list that opened it; over itself where none stands. In
+  // the mode the walker's list is followed only where it is the catalogue:
+  // after a reload, or from Search, no list of the catalogue stands, and the
+  // walk goes on by the rows alone. The document leaves the checked.
+  const onVerdict = (written, line) => {
     setNotice(line)
     setRefreshKey((n) => n + 1)
     setChecked((prev) => {
@@ -1741,7 +1778,7 @@ function Bundle({ slug, path, me }) {
     })
     const here = walker.place({ bundle: slug, path })
     const byRows = curator && here?.kind !== 'catalogue'
-    const next = byRows ? nextOf(listed, path) : null
+    const next = byRows ? nextOf(listed.current, path) : null
     const target = byRows ? (next && { bundle: slug, path: next.path }) : walker.step(1)
     if (target) navigate(to(browseTo(target.bundle, target.path)))
   }
@@ -1759,7 +1796,7 @@ function Bundle({ slug, path, me }) {
     // The document is a function of the rows the listing read — null while they are read or have failed. In the
     // mode they are the open document's: the next of a mass, the versions of a merge and the paths of a field are
     // theirs; outside it the pane asks for none.
-    main = (rows, goFolder, prefix, listed) => (
+    main = (rows, goFolder, prefix) => (
       <ConceptPane
         key={`${slug}/${path}`}
         slug={slug}
@@ -1772,7 +1809,7 @@ function Bundle({ slug, path, me }) {
         curator={curator}
         rows={rows || []}
         keep={to}
-        onVerdict={(written, line) => onVerdict(written, line, listed)}
+        onVerdict={onVerdict}
         onEdit={() => setEditAt(path)}
         onEditEnd={() => setEditAt(null)}
         onSaved={onSaved}
@@ -1813,6 +1850,7 @@ function Bundle({ slug, path, me }) {
           onCurator={setCurator}
           checked={checked}
           onCheck={(p) => setChecked((prev) => toggleChecked(prev, p))}
+          rowsRef={listed}
           mass={mass}
           onMass={(verdict, items) => (verdict ? startMass(verdict, items) : setMass(null))}
           onResume={() => mass && startMass(mass.verdict, restItems(mass), mass)}

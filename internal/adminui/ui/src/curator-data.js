@@ -171,14 +171,16 @@ export function reasonOf(error, path) {
 }
 
 // runMass asks each path in turn, in the order given, and tells onStep the answers so far after each.
-// ask(path) answers { outcome, reason? }. A failure ends the run where it stands; the rest is restOf.
-export async function runMass(paths, ask, onStep = () => {}) {
+// ask(path) answers { outcome, reason? }. A failure ends the run where it stands; the rest is restOf. So does
+// gone — asked after each answer: the screen that showed the run left under the request in flight, which has
+// ended; no next one goes, and the answers are returned as they stand.
+export async function runMass(paths, ask, onStep = () => {}, gone = () => false) {
   const answers = []
   for (const path of Array.isArray(paths) ? paths : []) {
     const a = (await ask(path)) || { outcome: FAILED, reason: `${path}: no answer` }
     answers.push({ path, outcome: a.outcome, reason: a.reason || null, answer: a.answer })
     onStep([...answers])
-    if (a.outcome === FAILED) break
+    if (a.outcome === FAILED || gone()) break
   }
   return answers
 }

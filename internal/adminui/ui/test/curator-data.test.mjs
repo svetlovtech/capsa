@@ -128,6 +128,17 @@ test('the fold: written, already and failed; a failure stops the run and the res
   const steps = []
   await runMass(['a/1'], async () => ({ outcome: WRITTEN }), (soFar) => steps.push(soFar.length))
   assert.deepEqual(steps, [1], 'the bar is told after each answer')
+  // A run whose screen left under it — Back to another section, or out of the mode — stops where the request in
+  // flight ended: no next one goes, and the answers stand, so the rest is what «Continue with the rest» takes.
+  const leftAsked = []
+  const leftAnswers = await runMass(['a/1', 'a/2', 'a/3'], async (p) => {
+    leftAsked.push(p)
+    return { outcome: WRITTEN }
+  }, () => {}, () => leftAsked.length >= 2)
+  assert.deepEqual(leftAsked, ['a/1', 'a/2'], 'the request in flight ended; no next one went')
+  assert.deepEqual(leftAnswers.map((a) => a.path), ['a/1', 'a/2'], 'the answers before it stay')
+  assert.deepEqual(restOf(['a/1', 'a/2', 'a/3'], leftAnswers), ['a/3'], 'the rest is carried')
+  assert.equal(firstFailure(leftAnswers), null, 'a stop is not a failure')
   // What «Continue with the rest» takes: the mass's items whose path no answer names — the failed one is answered,
   // so it is not asked again; nothing where the run stands whole or no mass stands.
   const items = ['a/1', 'a/2', 'a/3', 'a/4'].map((path, i) => ({ path, version: i + 1 }))
