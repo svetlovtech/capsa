@@ -265,7 +265,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order, skipped, bounds := s.registerTools(sdk, set, eff, nil)
+	order, skipped, bounds := s.registerTools(sdk, set, eff, s.extensionLines())
 	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
@@ -399,10 +399,10 @@ func scopesOf(tok *store.Token) scopes {
 	return set
 }
 
-// registerTools walks the table — the built-in groups' rows, then the extensions' (ext; none
-// stands until a plugin's group brings its own) — and adds the tools the group set and the
-// scopes both allow, returning them in the order tools/list answers them, with the tools the
-// scopes leave out and the scope each needs. A tool of a group the set does not hold is an
+// registerTools walks the table — the built-in groups' rows, then the extensions' (ext) — and
+// adds the tools the group set and the scopes both allow, returning them in the order
+// tools/list answers them, with the tools the scopes leave out and the scope each needs. A tool
+// of a group the set does not hold — a plugin off, or a group CAPSA_TOOLS leaves out — is an
 // unknown tool on this server.
 func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []toolLine) (order []string, skipped map[string]string, bounds argumentBounds) {
 	skipped = map[string]string{}
@@ -421,6 +421,22 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []
 	// memory_whoami is not gated: it is every valid token's, whatever the groups — after the table.
 	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
 	return order, skipped, bounds
+}
+
+// extensionLines is the extensions' rows of the table: the Tools of every registered extension
+// that gives a group (ToolGroup), from a plugin that is on as the door reads a plugin — the same
+// resolution effective makes of the catalog's groups; a server without a service reads no plugin
+// as off. Their gating is registerTools': by the group and by the scope, as a built-in's.
+func (s *Server) extensionLines() []toolLine {
+	var lines []toolLine
+	for _, entry := range plugin.All {
+		ext, ok := entry.Ext.(ToolGroup)
+		if !ok || (s.svc != nil && !s.svc.PluginOn(entry.ID)) {
+			continue
+		}
+		lines = append(lines, ext.Tools()...)
+	}
+	return lines
 }
 
 // inGroups says whether the group set holds the row's tool: its own group, or the core group
