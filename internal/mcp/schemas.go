@@ -160,6 +160,21 @@ const putSchema = `{
   }, "else": {"required": ["path", "content"], "properties": {"items": false}}}]
 }`
 
+// fileSchema is memory_file's input: a bundle and the path of an asset — the concept's, as memory_attach
+// answered it, bare as memory_get's own (docs/mcp.md §6: a parameter carries a description only for a call
+// an agent got wrong) — with the window of a text the byte budget cut.
+const fileSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string", "minLength": 1},
+    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset into the text; next_offset of a truncated answer"},
+    "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of text in this answer"}
+  },
+  "required": ["bundle", "path"],
+  "additionalProperties": false
+}`
+
 // attachSchema is memory_attach's input: a bundle and one source of three — a URL, a path under the roots,
 // or bytes — the handler refuses the two together, and none: what the schema could not. With bytes the path
 // is required, and is the file's name under the bundle.

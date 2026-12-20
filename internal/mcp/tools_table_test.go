@@ -28,8 +28,8 @@ func TestTheToolsTableIsOneRowATool(t *testing.T) {
 		}
 		require.True(t, seen[tool.Name], "%s has a row", tool.Name)
 	}
-	// Twenty-one gated tools: thirteen of memory, one of literal, two of lint, five of tasks.
-	require.Len(t, lines, 21)
+	// Twenty-two gated tools: fourteen of memory, one of literal, two of lint, five of tasks.
+	require.Len(t, lines, 22)
 }
 
 // A scope's bit and its string meet in one place: the string derives from the bit, and a set of
