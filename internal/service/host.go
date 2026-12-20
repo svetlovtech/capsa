@@ -17,14 +17,9 @@ import (
 // The service is the Host.
 var _ sdk.Host = (*Service)(nil)
 
-// callerOf is the view a plugin reads of a token: never the hash, never a secret.
-func callerOf(tok *store.Token) sdk.Caller {
-	return sdk.Caller{ID: tok.ID, Name: tok.Name, Scopes: tok.Scopes, BundleIDs: tok.BundleIDs}
-}
-
 // tokenOf is the token a caller names, as the service's own checks read it: the scopes, the restriction,
 // the id and the name. Nothing else of a stored token is rebuilt — a plugin's write needs none of it.
-func tokenOf(c sdk.Caller) *store.Token {
+func tokenOf(c *sdk.Caller) *store.Token {
 	return &store.Token{ID: c.ID, Name: c.Name, Scopes: c.Scopes, BundleIDs: c.BundleIDs, AllBundles: len(c.BundleIDs) == 0}
 }
 
@@ -38,9 +33,9 @@ func bundleOf(b *store.Bundle) sdk.Bundle {
 // caller's restriction, and must be the one the caller named by its id — a bundle made anew under the
 // slug, or renamed, answers as an unknown one. The concept is stored by its file (ID and Content), as
 // every door stores it: the conditions are the plugin's (sdk.WriteOptions), the row's actor the caller's.
-func (s *Service) Put(ctx context.Context, c sdk.Caller, b sdk.Bundle, concept okf.Concept, o sdk.WriteOptions) (sdk.WriteResult, error) {
+func (s *Service) Put(ctx context.Context, c sdk.Caller, b sdk.Bundle, concept okf.Concept, o sdk.WriteOptions) (sdk.WriteResult, error) { //nolint:gocritic // the contract's signature (sdk.Host): a plugin hands a caller and a bundle by value
 	var out sdk.WriteResult
-	tok := tokenOf(c)
+	tok := tokenOf(&c)
 	stored, err := s.bundle(ctx, b.Slug)
 	if err != nil {
 		return out, err
@@ -93,12 +88,12 @@ func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
 
 // BundleFor is the bundle a slug names under the caller's restriction: an unknown one and a foreign one
 // answer alike (visible).
-func (s *Service) BundleFor(ctx context.Context, c sdk.Caller, slug string) (sdk.Bundle, error) {
+func (s *Service) BundleFor(ctx context.Context, c sdk.Caller, slug string) (sdk.Bundle, error) { //nolint:gocritic // the contract's signature (sdk.Host)
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return sdk.Bundle{}, err
 	}
-	if err := visible(tokenOf(c), b); err != nil {
+	if err := visible(tokenOf(&c), b); err != nil {
 		return sdk.Bundle{}, err
 	}
 	return bundleOf(b), nil
@@ -106,14 +101,14 @@ func (s *Service) BundleFor(ctx context.Context, c sdk.Caller, slug string) (sdk
 
 // FilterFor is the search's filter as the service makes it for the caller (filterOf), with nothing of a
 // query in it: BundleIDs are the token's alone, and a plugin narrows the rest.
-func (s *Service) FilterFor(c sdk.Caller) sdk.Filter {
-	return filterOf(&Query{}, tokenOf(c))
+func (s *Service) FilterFor(c sdk.Caller) sdk.Filter { //nolint:gocritic // the contract's signature (sdk.Host)
+	return filterOf(&Query{}, tokenOf(&c))
 }
 
 // Audit is the one best-effort row (audit): identifiers only, the actor the caller's. The row stands in
 // the store of the bundle's own database when the base has one, as the writes of that base do; with no
 // bundle named, in the home's.
-func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) {
+func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) { //nolint:gocritic // the contract's signature (sdk.Host)
 	s.audit(ctx, s.auditRepo(ctx, bundleID), c.ID, c.Name, action, bundleID, path, detail)
 }
 

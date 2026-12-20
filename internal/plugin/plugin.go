@@ -12,6 +12,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // noneList is CAPSA_PLUGINS' word for no plugin at all: an empty list that
@@ -30,8 +32,66 @@ var Tasks = Info{
 	Section: "/board",
 }
 
-// All is every plugin, in the order the console lists them.
-var All = []Info{Tasks}
+// All is every plugin, in the order the console lists them. A plugin whose code stays in the core carries no
+// extension yet; one registered (Register) carries it beside its Info.
+var All = []Entry{{Info: Tasks}}
+
+// Entry is one plugin of the registry: its Info, and its Extension — nil until the plugin's code is
+// registered. The extension is held from the start whatever the plugin's state: its Rules are read by
+// the search and the listings whichever way the plugin is set (docs/plugins-contract.md §1.4).
+type Entry struct {
+	Info
+	Ext sdk.Extension
+}
+
+// Register adds a plugin to the registry with its extension, at the end of the console's order: the
+// composition root's call, once a process. An id a plugin has is refused, and so is an upper-case one:
+// an id is stable and lower case.
+func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the contract names an Info by value: a plugin hands its entry as it writes it
+	if info.ID == "" || info.ID != strings.ToLower(info.ID) {
+		return fmt.Errorf("plugin id %q is not a lower-case id", info.ID)
+	}
+	if _, ok := Lookup(info.ID); ok {
+		return fmt.Errorf("plugin %q is registered twice", info.ID)
+	}
+	All = append(All, Entry{Info: info, Ext: ext})
+	return nil
+}
+
+// Unregister takes the plugin of an id out of the registry: a test's way to leave the registry as it
+// found it. False for an id no plugin has, and for the core's own entries — the first one stands.
+func Unregister(id string) bool {
+	for i, p := range All {
+		if p.ID == id && i > 0 {
+			All = slices.Delete(slices.Clone(All), i, i+1)
+			return true
+		}
+	}
+	return false
+}
+
+// Extension answers the extension the plugin of an id registered; false for an id no plugin has, and for
+// one whose code carries none.
+func Extension(id string) (sdk.Extension, bool) {
+	for _, p := range All {
+		if p.ID == id && p.Ext != nil {
+			return p.Ext, true
+		}
+	}
+	return nil, false
+}
+
+// Rules are the type rules of every registered extension, in the registry's order — the table the search
+// and the listings read, whichever way a plugin is set.
+func Rules() []sdk.TypeRule {
+	var out []sdk.TypeRule
+	for _, p := range All {
+		if p.Ext != nil {
+			out = append(out, p.Ext.Rules()...)
+		}
+	}
+	return out
+}
 
 // Info is one plugin's entry in the registry.
 type Info struct {
@@ -57,7 +117,7 @@ type Info struct {
 func Lookup(id string) (Info, bool) {
 	for _, p := range All {
 		if p.ID == id {
-			return p, true
+			return p.Info, true
 		}
 	}
 	return Info{}, false
@@ -71,7 +131,7 @@ func OfGroup(group string) (Info, bool) {
 	}
 	for _, p := range All {
 		if p.Group == group {
-			return p, true
+			return p.Info, true
 		}
 	}
 	return Info{}, false
@@ -181,7 +241,16 @@ func ids() []string {
 // true: the configuration is the whole truth, and the console cannot change
 // it. An id in `stored` that no plugin has is ignored.
 func Resolve(configured []string, stored map[string]bool) (on map[string]bool, fixed bool) {
-	return resolveFrom(All, configured, stored)
+	return resolveFrom(infos(), configured, stored)
+}
+
+// infos is the registry's entries as the Infos the rule and the listings read.
+func infos() []Info {
+	out := make([]Info, 0, len(All))
+	for _, p := range All {
+		out = append(out, p.Info)
+	}
+	return out
 }
 
 // resolveFrom is Resolve's rule over a list: the registry's, or one a test

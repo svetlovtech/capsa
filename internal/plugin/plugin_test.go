@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 func TestParse(t *testing.T) {
@@ -125,7 +127,8 @@ func TestResolveReadsTheRegistry(t *testing.T) {
 func TestRegistry(t *testing.T) {
 	t.Parallel()
 	require.Len(t, All, 1)
-	require.Equal(t, Tasks, All[0])
+	require.Equal(t, Tasks, All[0].Info)
+	require.Nil(t, All[0].Ext, "the tasks plugin registers no extension yet: its code stays in the core")
 	for _, p := range All {
 		require.Equal(t, strings.ToLower(p.ID), p.ID, "an id is lower case: %q", p.ID)
 		require.NotEmpty(t, p.Title)
@@ -134,7 +137,7 @@ func TestRegistry(t *testing.T) {
 		if p.Group != "" {
 			got, ok := OfGroup(p.Group)
 			require.True(t, ok)
-			require.Equal(t, p, got, "one plugin owns a group")
+			require.Equal(t, p.Info, got, "one plugin owns a group")
 		}
 	}
 
@@ -153,4 +156,40 @@ func TestRegistry(t *testing.T) {
 	got, ok = OfGroup(Tasks.Group)
 	require.True(t, ok)
 	require.Equal(t, Tasks, got)
+}
+
+// fakeExt is a plugin of the tests: an extension with one type's rule, registered beside the core's entry
+// and taken out again.
+type fakeExt struct{ rules []sdk.TypeRule }
+
+func (f fakeExt) Rules() []sdk.TypeRule { return f.rules }
+
+// The registry registers an extension beside its Info and holds its rules from the start: the entry answers
+// by Extension, the rules join Rules, and the state of the plugin is not asked — a plugin off keeps its rules.
+// An id a plugin has is refused, and so is an upper-case one; Unregister leaves the registry as it was, and
+// never takes the core's own entry.
+func TestRegisterHoldsTheExtensionAndItsRules(t *testing.T) {
+	rule := sdk.TypeRule{Type: "Ticket", Statuses: []string{"open", "done"}, Current: false, Leased: true}
+	info := Info{ID: "fake", Title: "Fake", Summary: "a plugin of the tests", Default: false, Group: "", Section: "/fake"}
+	t.Cleanup(func() { require.True(t, Unregister("fake")) })
+	require.NoError(t, Register(info, fakeExt{rules: []sdk.TypeRule{rule}}))
+	require.Len(t, All, 2)
+	got, ok := Lookup("fake")
+	require.True(t, ok)
+	require.Equal(t, info, got)
+	ext, ok := Extension("fake")
+	require.True(t, ok)
+	require.Equal(t, []sdk.TypeRule{rule}, ext.Rules())
+	require.Equal(t, []sdk.TypeRule{rule}, Rules())
+	_, ok = Extension(Tasks.ID)
+	require.False(t, ok, "a plugin whose code carries no extension answers none")
+
+	require.Error(t, Register(info, fakeExt{}), "an id a plugin has is refused")
+	require.Error(t, Register(Info{ID: "Fake"}, fakeExt{}), "an id is lower case")
+	require.Error(t, Register(Info{ID: ""}, fakeExt{}), "an id is named")
+
+	// Off, the rules stand: the registry keeps them whatever the state.
+	on, _ := Resolve([]string{Tasks.ID}, nil)
+	require.False(t, on["fake"])
+	require.Equal(t, []sdk.TypeRule{rule}, Rules())
 }

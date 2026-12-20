@@ -80,9 +80,29 @@ func (p clockPlugin) use(ctx context.Context, id, slug, path, action string) (sd
 	return res, nil
 }
 
-// TestThePluginCompiles is the file's own end: a plugin written as the contract asks is a plugin.
+// stubHost is a Host written outside the core — a test double's shape, as a plugin's own test writes one.
+type stubHost struct{}
+
+func (stubHost) Put(context.Context, sdk.Caller, sdk.Bundle, okf.Concept, sdk.WriteOptions) (sdk.WriteResult, error) {
+	return sdk.WriteResult{ID: 1, Changed: true, Version: 1, Created: true}, nil
+}
+func (stubHost) BundleFor(context.Context, sdk.Caller, string) (sdk.Bundle, error) {
+	return sdk.Bundle{ID: "b", Slug: "notes"}, nil
+}
+func (stubHost) FilterFor(sdk.Caller) sdk.Filter                                       { return sdk.Filter{} }
+func (stubHost) Audit(context.Context, sdk.Caller, string, string, string, sdk.Detail) {}
+func (stubHost) Embed() sdk.Embedder                                                   { return nil }
+func (stubHost) Wake()                                                                 {}
+func (stubHost) Fit(any) bool                                                          { return true }
+
+// TestThePluginCompiles is the file's own end: a plugin written as the contract asks is a plugin, and
+// its use of the contract runs against a Host written outside the core.
 func TestThePluginCompiles(t *testing.T) {
-	require.NotNil(t, clockPlugin{})
+	p := clockPlugin{host: stubHost{}}
+	require.Nil(t, p.Rules())
+	res, err := p.use(t.Context(), "tok", "notes", "tasks/one", "task.create")
+	require.NoError(t, err)
+	require.True(t, res.Created)
 }
 
 // TestTheCompatibilityFileNamesTheContract holds that the file grows with the contract: every method of
@@ -97,14 +117,12 @@ func TestTheCompatibilityFileNamesTheContract(t *testing.T) {
 		reflect.TypeFor[sdk.AuditRow](),
 	} {
 		if typ.Kind() == reflect.Interface {
-			for i := 0; i < typ.NumMethod(); i++ {
-				m := typ.Method(i).Name
-				require.Contains(t, named, m, "%s.%s is named in the compatibility file", typ, m)
+			for m := range typ.Methods() {
+				require.Contains(t, named, m.Name, "%s.%s is named in the compatibility file", typ, m.Name)
 			}
 			continue
 		}
-		for i := 0; i < typ.NumField(); i++ {
-			f := typ.Field(i)
+		for f := range typ.Fields() {
 			require.Contains(t, named, f.Name, "%s.%s is named in the compatibility file", typ, f.Name)
 		}
 	}
