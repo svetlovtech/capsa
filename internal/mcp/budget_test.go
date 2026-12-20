@@ -144,7 +144,7 @@ func TestAFitThatCannotEncodeFitsNothingUnderEveryBudget(t *testing.T) {
 	huge := New(nil, &Options{MaxResultBytes: 1 << 30})
 	assert.Greater(t, jsonBytes(make(chan int)), 1<<30, "the measure is over every budget")
 	assert.False(t, huge.fits(math.NaN()), "the budget is large and the answer still does not fit")
-	assert.Equal(t, []int{}, fitRowsTo(1<<30, []int{1}, func(rows []int) any { return math.NaN() }), "a page of answers that do not encode keeps no row")
+	assert.Equal(t, []int{}, fitRowsTo(1<<30, []int{1}, func([]int) any { return math.NaN() }), "a page of answers that do not encode keeps no row")
 	assert.True(t, huge.fits("fits"), "an answer that encodes is measured as before")
 	assert.Equal(t, jsonBytes(map[string]string{"a": "<"}), jsonBytes(map[string]string{"a": "<"}), "the size is the JSON's: < is six bytes")
 }
