@@ -116,3 +116,18 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, names, mustNames(t, ticketer), "on again, the tools are back")
 }
+
+// The rows answer to the set the catalog's key is made of, and to nothing else: one read of the plugins'
+// state stands behind both. The function reads no registry again — a plugin's state is in the set or it is
+// not, and the same set gates the rows.
+func TestTheExtensionsRowsAnswerToTheCatalogSKey(t *testing.T) {
+	info := plugin.Info{ID: "fake", Title: "Fake", Summary: "a plugin of the tests", Group: fakeGroup, Section: "/fake"}
+	require.NoError(t, plugin.Register(info, fakeTools{}))
+	t.Cleanup(func() { require.True(t, plugin.Unregister(info.ID)) })
+
+	s := &Server{}
+	with := s.extensionLines(groups{GroupMemory, fakeGroup})
+	require.Len(t, with, 1, "the set that names the group holds the plugin's row")
+	require.Equal(t, "fake_ping", with[0].tool.Name)
+	require.Empty(t, s.extensionLines(groups{GroupMemory}), "a set without the group holds none of it")
+}

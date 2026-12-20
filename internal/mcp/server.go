@@ -265,7 +265,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order, skipped, bounds := s.registerTools(sdk, set, eff, s.extensionLines())
+	order, skipped, bounds := s.registerTools(sdk, set, eff, s.extensionLines(eff))
 	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
@@ -423,15 +423,16 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []
 	return order, skipped, bounds
 }
 
-// extensionLines is the extensions' rows of the table: the Tools of every registered extension
-// that gives a group (ToolGroup), from a plugin that is on as the door reads a plugin — the same
-// resolution effective makes of the catalog's groups; a server without a service reads no plugin
-// as off. Their gating is registerTools': by the group and by the scope, as a built-in's.
-func (s *Server) extensionLines() []toolLine {
+// extensionLines is the extensions' rows of the table: the Tools of every registered extension that gives
+// a group (ToolGroup) whose group the effective set holds — the same set the catalog's key is made of, read
+// once. A second read of the plugins' state here could find a plugin turned off after the key was made,
+// and cache a catalog without its tools under the key that names its group. Their gating is registerTools':
+// by the scope, as a built-in's.
+func (s *Server) extensionLines(eff groups) []toolLine {
 	var lines []toolLine
 	for _, entry := range plugin.All {
 		ext, ok := entry.Ext.(ToolGroup)
-		if !ok || (s.svc != nil && !s.svc.PluginOn(entry.ID)) {
+		if !ok || !eff.has(entry.Group) {
 			continue
 		}
 		lines = append(lines, ext.Tools()...)
