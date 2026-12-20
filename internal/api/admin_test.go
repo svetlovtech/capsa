@@ -22,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -1398,5 +1399,30 @@ func TestAdminConceptAnswersTitledNeighbors(t *testing.T) {
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		assert.Equal(t, []any{map[string]any{"path": "notes/b", "title": "B", "type": "Note", "kind": "link", "out": true}}, r.obj()["neighbors"], path)
 		assert.Contains(t, r.raw, want, "%s: path, title, type, kind, out", path)
+	}
+}
+
+// A unique index's refusal is 409 by the store's type — store.UniqueViolationError, as mapErr makes it for any
+// index — alone and under a wrap that keeps the chain (%w: the store's own, the service's wrap). The arm once
+// matched the words "unique constraint" of a message, and no error of the store carries them: the driver's message
+// is dropped at the boundary, so the refusal answered 500. An error of another class stays 500, and the words
+// alone — an error that says them without the type — match nothing.
+func TestErrorStatusAUniqueViolationIs409ByItsType(t *testing.T) {
+	violation := &store.UniqueViolationError{Index: "token.hash", Err: &postgres.Error{SQLState: "23505", Constraint: "token.hash"}}
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"the store's error alone", violation, http.StatusConflict},
+		{"under a wrap that keeps the chain", fmt.Errorf("create token: %w", violation), http.StatusConflict},
+		{"under two wraps", fmt.Errorf("mint: %w", fmt.Errorf("create token: %w", violation)), http.StatusConflict},
+		{"another class of the server's refusal", &postgres.Error{SQLState: "23503", Constraint: "tokens_user_id_fkey"}, http.StatusInternalServerError},
+		{"the words without the type", errors.New("ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)"), http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, errorStatus(tc.err))
+		})
 	}
 }

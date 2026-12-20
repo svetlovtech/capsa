@@ -215,8 +215,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Empty(t, res.Hits, "not current knowledge is not searched")
 	res, err = svc.Search(t.Context(), reader, &Query{Text: "playbook", Bundle: "kb", IncludeNotCurrent: true})
 	require.NoError(t, err)
-	require.Len(t, res.Hits, 1)
-	assert.Equal(t, taskPathDeployThing, res.Hits[0].Path, "unless asked for")
+	assert.Empty(t, res.Hits, "never a hit: the filter asks the type, the not-current asked for or not")
 
 	tasks, next, err := svc.ListTasks(t.Context(), reader, "kb", TaskFilter{})
 	require.NoError(t, err)
