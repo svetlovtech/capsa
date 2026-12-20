@@ -226,6 +226,13 @@ func TestARegisteredPluginSGroupIsAGroup(t *testing.T) {
 
 	require.Error(t, Register(Info{ID: "upper", Group: "Tickets"}, fakeExt{}), "a group is lower case")
 	require.Error(t, Register(Info{ID: "spaced", Group: "two words"}, fakeExt{}), "a group has no space in it")
+	// A group that left capsa is nobody's: a plugin owning it would own a group no list selects, and
+	// the lists keep saying it was removed.
+	for _, gone := range []string{removedGroupSkills, removedGroupConsolidate} {
+		require.Error(t, Register(Info{ID: gone + "-again", Group: gone}, fakeExt{}), "a group that left capsa is refused at Register: %q", gone)
+		_, err = ParseGroups(gone)
+		require.ErrorContains(t, err, "unknown tool group \""+gone+"\" (the "+gone+" group was removed: ", "the message is the removed group's")
+	}
 	require.Len(t, All, 2, "a refused registration adds no entry")
 
 	require.True(t, Unregister(tickets.ID))

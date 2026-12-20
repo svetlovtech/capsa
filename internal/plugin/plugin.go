@@ -50,8 +50,8 @@ type Entry struct {
 // an id is stable and lower case. So is an id with a comma or a whitespace in it: CAPSA_PLUGINS is a list
 // of ids apart by commas and trimmed, which could not name it. So is `none`: it is CAPSA_PLUGINS' word for
 // no plugin at all, and a plugin under it could be set by no setting. A group is a group's name — lower
-// case, no separator of a list or of a grant in it — for a registered plugin's group is what the group
-// lists accept from then on (ParseGroups).
+// case, no separator of a list or of a grant in it, and never a group that left capsa — for a registered
+// plugin's group is what the group lists accept from then on (ParseGroups).
 func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the contract names an Info by value: a plugin hands its entry as it writes it
 	if info.ID == "" || info.ID != strings.ToLower(info.ID) {
 		return fmt.Errorf("plugin id %q is not a lower-case id", info.ID)
@@ -64,6 +64,11 @@ func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the con
 	}
 	if info.Group != "" && !isGroupName(info.Group) {
 		return fmt.Errorf("plugin group %q is not a group's name: lower case, with no space and no comma", info.Group)
+	}
+	// A group that left capsa is refused as removed, whatever the registry holds: a plugin owning it would
+	// own a group no list can select.
+	if info.Group == removedGroupSkills || info.Group == removedGroupConsolidate {
+		return fmt.Errorf("plugin group %q is a group that left capsa: no list selects it, and no plugin owns it", info.Group)
 	}
 	if _, ok := Lookup(info.ID); ok {
 		return fmt.Errorf("plugin %q is registered twice", info.ID)
