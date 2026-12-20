@@ -1731,9 +1731,8 @@ function Bundle({ slug, path, me }) {
   return (
     <View title="Browse">
       <ScreenSwitch screens={MEMORY_SCREENS} />
-      {given && (
-        <Catalogue
-          slug={slug}
+      {given && <Catalogue
+        slug={slug}
           current={path}
           refreshKey={refreshKey}
           head={head}
@@ -1746,9 +1745,8 @@ function Bundle({ slug, path, me }) {
           onMass={(verdict, items) => (verdict ? startMass(verdict, items) : setMass(null))}
           link={to}
         >
-          {main}
-        </Catalogue>
-      )}
+        {main}
+      </Catalogue>}
       {!given && (
         <div className="catalogue-frame">
           <div className="cat-bar">{head}</div>
