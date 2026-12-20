@@ -179,11 +179,14 @@ func TestDeprecateManyCap(t *testing.T) {
 
 // deprecateRaceStore stands between the confirm's listing and its writes: once, after the listing answered, it does
 // what another writer may — through the service, as a writer does —; and armed after a write, it makes the view's
-// read after that write fail once. Every other method is the store's own.
+// read after that write fail once, and with breakRows the first read of a row after it too. Every other method is
+// the store's own.
 type deprecateRaceStore struct {
 	store.Store
 	afterListing func()
 	armed        bool
+	breakRows    bool
+	rowArmed     bool
 }
 
 func (d *deprecateRaceStore) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) ([]store.PathRow, int, error) {
@@ -204,10 +207,19 @@ func (d *deprecateRaceStore) ListNeighbors(ctx context.Context, conceptID int64)
 	return d.Store.ListNeighbors(ctx, conceptID)
 }
 
+func (d *deprecateRaceStore) StoredConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+	if d.rowArmed {
+		d.rowArmed = false
+		return nil, errors.New("the row's read broke")
+	}
+	return d.Store.StoredConceptOf(ctx, b, path)
+}
+
 func (d *deprecateRaceStore) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's own signature takes the options by value
 	res, err := d.Store.UpsertConceptIn(ctx, c, b, actor, o)
 	if err == nil && o.Audit != nil && o.Audit.Action == store.ActionConceptDeprecate {
 		d.armed = true
+		d.rowArmed = d.breakRows
 	}
 	return res, err
 }
@@ -251,21 +263,31 @@ func TestDeprecateManyStopsAtWhatChangedSinceTheListing(t *testing.T) {
 	}
 }
 
-// A write the store committed is written, whatever became of the view read after it: counted in deprecated, named in
-// paths, and the run goes on to the next concept.
+// A write the store committed is written, whatever became of the view read after it and of a row's read: known by
+// the store's own result, never by a later read — counted in deprecated, named in paths, and the run goes on.
 func TestDeprecateManyCountsACommittedWriteWhoseViewFailed(t *testing.T) {
-	svc, writer, repo, f := newEditor(t)
-	seedDeprecate(t, svc, writer, f.slug, 0)
-	svc.repo = &deprecateRaceStore{Store: repo}
-	res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, Tags: []string{"old"}}, true)
-	require.NoError(t, err)
-	assert.Nil(t, res.Stopped, "the run went on")
-	assert.Equal(t, 3, res.Deprecated, "the write whose view failed counts as written")
-	assert.Equal(t, []string{"facts/beta", "facts/stale", "howto/run"}, res.Paths)
-	assert.Equal(t, 1, res.Already)
-	for _, p := range []string{"facts/beta", "facts/stale", "howto/run"} {
-		v := mustGet(t, svc, writer, f.slug, p)
-		assert.Equal(t, "deprecated", v.Status, p)
-		assert.Equal(t, 2, v.Version, p)
+	for _, tc := range []struct {
+		name      string
+		breakRows bool
+	}{
+		{"the view's read fails", false},
+		{"the view's read fails and a row's read after it", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			seedDeprecate(t, svc, writer, f.slug, 0)
+			svc.repo = &deprecateRaceStore{Store: repo, breakRows: tc.breakRows}
+			res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, Tags: []string{"old"}}, true)
+			require.NoError(t, err)
+			assert.Nil(t, res.Stopped, "the run went on")
+			assert.Equal(t, 3, res.Deprecated, "the write whose view failed counts as written")
+			assert.Equal(t, []string{"facts/beta", "facts/stale", "howto/run"}, res.Paths)
+			assert.Equal(t, 1, res.Already)
+			for _, p := range []string{"facts/beta", "facts/stale", "howto/run"} {
+				v := mustGet(t, svc, writer, f.slug, p)
+				assert.Equal(t, "deprecated", v.Status, p)
+				assert.Equal(t, 2, v.Version, p)
+			}
+		})
 	}
 }

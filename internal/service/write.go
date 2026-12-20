@@ -311,10 +311,21 @@ func (s *Service) leaseHeldOn(ctx context.Context, repo store.Store, c *store.Co
 // and stores that as a new version. ExpectVersion is checked as on PutConcept. Deprecating a concept
 // that is deprecated already changes nothing (Changed false).
 func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
+	v, _, err := s.deprecateConceptResult(ctx, tok, slug, conceptPath, supersededBy, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// deprecateConceptResult is DeprecateConcept with the store's result beside the view: a write the store committed
+// is known by that result when the view read after it fails, never by a later read (DeprecateMany counts by it).
+func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, store.UpsertConceptResult, error) {
+	var res store.UpsertConceptResult
 	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 1 {
 		// "Must not exist" on a deprecation is a contradiction: the concept is
 		// what is being deprecated.
-		return nil, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
+		return nil, res, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
@@ -325,15 +336,12 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 	}
 	c, err := s.GetConcept(ctx, tok, slug, p)
 	if err != nil {
-		return nil, err
+		return nil, res, err
 	}
 	content, err := setFrontmatterKeys(c.Content, map[string]string{"status": "deprecated", "superseded_by": supersededBy})
 	if err != nil {
-		return nil, fmt.Errorf("deprecate %s: %w", p, err)
+		return nil, res, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
-	if err != nil {
-		return nil, err
-	}
-	return v, nil
+	v, _, res, err := s.putConceptResult(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
+	return v, res, err
 }

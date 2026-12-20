@@ -139,22 +139,23 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 		}
 		// The version the listing read is the write's expected one: a concept replaced since is a conflict, and the
 		// run stops there.
-		v, err := s.DeprecateConcept(ctx, tok, b.Slug, row.Path, "", ExpectVersion(row.Version))
-		if err != nil {
-			// The commit is known apart from the view: a write the store committed — the row deprecated at the next
-			// version — is written, whatever became of the view read after it.
-			if landed, rerr := repo.StoredConceptOf(ctx, b, row.Path); rerr == nil && landed.Status == okf.StatusDeprecated && landed.Version == row.Version+1 {
-				written = append(written, row.Path)
-				unviewed++
-				continue
-			}
+		v, landed, err := s.deprecateConceptResult(ctx, tok, b.Slug, row.Path, "", ExpectVersion(row.Version))
+		switch {
+		case err != nil && !landed.Changed:
+			// The store refused the write, or failed it: nothing landed, and the run stops at the path.
 			failure, stoppedAt = err, row.Path
-			break
-		}
-		if v.Changed {
+		case err != nil:
+			// The store committed the write and the view read after it failed: written all the same — the commit is
+			// known by the store's own result, never by a later read — and the run goes on.
+			unviewed++
 			written = append(written, row.Path)
-		} else {
+		case v.Changed:
+			written = append(written, row.Path)
+		default:
 			res.Already++
+		}
+		if failure != nil {
+			break
 		}
 	}
 	if unviewed > 0 {
