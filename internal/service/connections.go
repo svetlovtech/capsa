@@ -71,6 +71,24 @@ func (s *Service) Connection(ctx context.Context, tok *store.Token, slug string,
 	return s.connectionOf(ctx, repo, b, id)
 }
 
+// ConnectionInput is a connection as a door takes it: the settings whole, the provider at the make, and the
+// secret where one is given — the JSON the provider's page asks for, pasted by an administrator; at a change an
+// absent one leaves the secret as it stands.
+type ConnectionInput struct {
+	Provider  string          `json:"provider"`
+	Title     string          `json:"title"`
+	Root      string          `json:"root"`
+	MimeTypes []string        `json:"mime_types"`
+	MaxMB     int             `json:"max_mb"`
+	State     string          `json:"state"`
+	Secret    json.RawMessage `json:"secret"`
+}
+
+func (in *ConnectionInput) row() *store.Connection {
+	return &store.Connection{Provider: in.Provider, Title: in.Title, Root: in.Root, MimeTypes: in.MimeTypes,
+		MaxMB: in.MaxMB, State: in.State}
+}
+
 // FillFrom completes a change's body where the door takes it in part: what the body leaves out stays as the
 // connection's — the title, the root, the mime types (an empty list is given as one), the bound and the state.
 func (in *ConnectionInput) FillFrom(cur *store.Connection) {
@@ -89,24 +107,6 @@ func (in *ConnectionInput) FillFrom(cur *store.Connection) {
 	if in.State == "" {
 		in.State = cur.State
 	}
-}
-
-// ConnectionInput is a connection as a door takes it: the settings whole, the provider at the make, and the
-// secret where one is given — the JSON the provider's page asks for, pasted by an administrator; at a change an
-// absent one leaves the secret as it stands.
-type ConnectionInput struct {
-	Provider  string          `json:"provider"`
-	Title     string          `json:"title"`
-	Root      string          `json:"root"`
-	MimeTypes []string        `json:"mime_types"`
-	MaxMB     int             `json:"max_mb"`
-	State     string          `json:"state"`
-	Secret    json.RawMessage `json:"secret"`
-}
-
-func (in *ConnectionInput) row() *store.Connection {
-	return &store.Connection{Provider: in.Provider, Title: in.Title, Root: in.Root, MimeTypes: in.MimeTypes,
-		MaxMB: in.MaxMB, State: in.State}
 }
 
 // mayAdmin is the service's own check of the admin scope: the doors of a connection are the admin API's alone.
