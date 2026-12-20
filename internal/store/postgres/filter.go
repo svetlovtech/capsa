@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The one statement of store.Filter. The two searches and the grep read a chunk through its concept's row, named c,
@@ -46,10 +47,15 @@ func allowedBundles(f *store.Filter) (ids []string, ok bool) {
 	return []string{f.BundleID}, slices.Contains(f.BundleIDs, f.BundleID)
 }
 
-// filter appends the condition of the filter on the concept's row: the allowed bundles, the type, the statuses —
-// draft and stable unless the rest is asked for — the path prefix, the created range, the updated range, the
-// excluded paths, the source, the generated range, the tags and the frontmatter's keys. What the filter does
-// not name is not written, so a search without it has no dead comparison to plan around.
+// filter appends the condition of the filter on the concept's row: the allowed bundles, the type, a Task never,
+// the statuses — draft and stable unless the rest is asked for — the path prefix, the created range, the updated
+// range, the excluded paths, the source, the generated range, the tags and the frontmatter's keys. What the
+// filter does not name is not written, so a search without it has no dead comparison to plan around.
+//
+// A Task is excluded by its type and not by its status alone: a Task is not current knowledge whatever status it
+// stands at, the not-current asked for or not, and the vocabulary reads one stored at stable — which an absent
+// status reads as — as an open task, so the status clause let it through. A filter that names the Task's own type
+// keeps nothing: the two clauses contradict.
 func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if len(allowed) > 0 {
 		b.sql += ` AND c.bundle_id = ANY(` + b.param(allowed) + `::text[])`
@@ -60,6 +66,7 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if !f.IncludeNotCurrent {
 		b.sql += ` AND c.status = ANY(` + b.param(currentStatuses) + `::text[])`
 	}
+	b.sql += ` AND c.type <> ` + b.param(okf.TaskType)
 	if len(f.Statuses) > 0 {
 		b.sql += ` AND c.status = ANY(` + b.param(f.Statuses) + `::text[])`
 	}
