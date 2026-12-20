@@ -480,6 +480,24 @@ them, so a base with nothing in its trash exports as it did. `POST
 /bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing
 purges the trash yet.
 
+**The plugin contract is one method, and its stability is a test's, not a
+version's (2026-12-20).** A plugin implements one required method — `Rules`,
+the types it brings, as data the registry holds from the start — and every
+other contribution of it is an optional interface that the door mounting it
+asserts by type; the core offers one small `Host` whose every method names an
+invariant that stays the core's: the lease on a write and the audit row, the
+token's bundle restriction, the search's filter, the byte budget, the ledger.
+The contract is a package of the main module (`sdk/`), versioned with the
+binary, and what holds it is the one method, a conformance suite over every
+built-in plugin and the fake `Host`, and a compatibility file that must
+compile unchanged. Rejected: a six-method `Extension`, where the next kind of
+contribution breaks every plugin; a nested module with `sdk/vX.Y.Z` tags — a
+compiled-in plugin is built with its binary, so the tag describes what the
+tree already has, while the module costs a second root, a tag or a replace
+before every release, and under a v0 product promises nothing by the modules
+reference; and an out-of-process plugin, by the `plugin` package's own
+warnings. The contract, the seams in their order and the tasks' migration:
+[plugins-contract.md](plugins-contract.md).
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

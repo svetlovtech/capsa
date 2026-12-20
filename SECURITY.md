@@ -171,6 +171,13 @@ itself, so a chunk is findable by its words from the moment it is written.
   administrator's alone: the command line's, a bearer of the `admin` scope and an administrator's session.
   Turning a plugin on or off is an administrator's alone too
   (`PUT /api/admin/plugins/{id}`), and the change feed has its row.
+  A plugin runs in the process with the binary's rights: it is compiled in,
+  and the boundary between it and the core is the contract's types, not a
+  sandbox — a plugin writes through the core's one write, under the caller's
+  token and its restriction, and reads through the core's filter; it never
+  speaks to the database. A plugin is trusted as its code is trusted, and
+  none enters a binary but one built from the tree that carries it
+  ([docs/plugins-contract.md](docs/plugins-contract.md)).
   Who makes a token for whom is in [docs/roles.md](docs/roles.md).
 - Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}`;
   a revoked token answers 403 from then on. Revoking twice is not an error,
