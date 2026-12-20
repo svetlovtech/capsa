@@ -299,12 +299,13 @@ func TestV1BundleRestriction(t *testing.T) {
 // token is 401.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
-	// The tree's index of /api/v1: 18 reads and 18 writes — the trash's listing, GET /bundles/{slug}/trash,
-	// among the reads; the upload of a file as an asset, POST /bundles/{slug}/files, among the writes.
+	// The tree's index of /api/v1: 19 reads and 18 writes — the trash's listing, GET /bundles/{slug}/trash,
+	// and an asset's read, GET /bundles/{slug}/assets/{path}, among the reads; the upload of a file as an
+	// asset, POST /bundles/{slug}/files, among the writes.
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 18, 18}, {"reader", f.reader, 18, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 18, 18}} {
+	}{{"full", f.full, 19, 18}, {"reader", f.reader, 19, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 19, 18}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
