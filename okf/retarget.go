@@ -32,13 +32,29 @@ func RewriteTargets(content, dir string, target TargetFunc) (out string, changed
 	return out, n
 }
 
+// RewriteLinks rewrites in place the targets of the links in a body that is not a whole file — a block carried from
+// one document into another: every inline link's, never an image's, and every reference definition's, as
+// RewriteTargets does a file's. The targets are read from dir, the directory of the document the block stood in; a
+// target's anchor, the text of a link and every other byte stay. How many targets changed is the second answer.
+func RewriteLinks(body, dir string, target TargetFunc) (out string, changed int) {
+	return rewriteBodyLinks(body, dir, target)
+}
+
 // rewriteBodyTargets rewrites the targets of the links in the body of a concept's file.
 func rewriteBodyTargets(content, dir string, target TargetFunc) (out string, changed int) {
 	sp, ok := findFrontmatter(content)
 	if !ok {
 		return content, 0
 	}
-	body := content[sp.body:]
+	body, changed := rewriteBodyLinks(content[sp.body:], dir, target)
+	if changed == 0 {
+		return content, 0
+	}
+	return content[:sp.body] + body, changed
+}
+
+// rewriteBodyLinks rewrites the targets of a body's links, in place and from the last span back.
+func rewriteBodyLinks(body, dir string, target TargetFunc) (out string, changed int) {
 	var edits []targetSpan
 	take := func(start, end int, asWritten string) {
 		path, anchor := cutAnchor(asWritten)
@@ -56,7 +72,7 @@ func rewriteBodyTargets(content, dir string, target TargetFunc) (out string, cha
 		take(m[2], m[3], body[m[2]:m[3]])
 	}
 	if len(edits) == 0 {
-		return content, 0
+		return body, 0
 	}
 	slices.SortFunc(edits, func(a, b targetSpan) int { return a.start - b.start })
 	kept, last := 0, 0
@@ -71,7 +87,7 @@ func rewriteBodyTargets(content, dir string, target TargetFunc) (out string, cha
 		body = body[:e.start] + e.text + body[e.end:]
 	}
 	// The spans are applied from the last one back, so the ones before keep their offsets.
-	return content[:sp.body] + body, kept
+	return body, kept
 }
 
 // cutAnchor divides a target as a file writes it: the path and the anchor with its "#", empty when there is none.

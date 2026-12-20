@@ -12,6 +12,7 @@ const (
 	ActionConceptDelete    = "concept.delete"
 	ActionConceptRestore   = "concept.restore"
 	ActionConceptMove      = "concept.move"
+	ActionConceptMerge     = "concept.merge"
 	ActionConceptPurge     = "concept.purge"
 
 	ActionTaskCreate   = "task.create"
@@ -83,6 +84,10 @@ const (
 // to name the new one — a row each — and the move's own row with `complete`, false when the run stopped after it changed
 // something. The old path's row to the trash is the delete's.
 //
+// `concept.merge` is two documents joined: the kept one written with the dropped one's blocks, every document that
+// named the dropped path written to name the kept one — the move's rows — and the dropped one deprecated. The merge's own
+// row carries `complete`, false when the run stopped after it changed something. A frontmatter is never merged.
+//
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
@@ -93,7 +98,7 @@ const (
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
-	ActionConceptMove,
+	ActionConceptMove, ActionConceptMerge,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
 	ActionSkillPut, ActionSkillReplaceFiles,

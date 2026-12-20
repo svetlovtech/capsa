@@ -62,7 +62,7 @@ Four lines close an install; [docs/hardening.md](docs/hardening.md) says what ea
 - `docker compose ps`, `ss -ltn`: the console's port and the database's published one on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
 - `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one knowledge base.
 - `capsa user list`: the console's login; without one, `capsa user add`.
-- `capsa doctor`: `storage` without a `warn` — the data is on a volume, backed up as the guide says.
+- `capsa doctor`: `storage` without a `warn`.
 
 ## The first five minutes
 
@@ -92,6 +92,7 @@ It becomes the bundle `kb` — all in one, mounted into the container. `pending_
 - `memory_deprecate` (`write`): retires a concept.
 - `memory_restore` (`write`): back from the trash.
 - `memory_move` (`write`): renames a document, links carried.
+- `memory_merge` (`write`): joins two documents, links carried.
 - `memory_attach` (`write`): a file becomes a Document.
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task.

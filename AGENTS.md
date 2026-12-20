@@ -629,7 +629,10 @@ on `main`.
 10. Memory is stored while the session lives — `skills/capsa-checkpoint` is
     the procedure — and no queue is built or planned: the episode log stays
     gone. `memory_move` renames a document and carries every link to it, the
-    old path to the trash; `memory_restore` brings a concept back from there; a
+    old path to the trash; `memory_merge` joins two documents — the kept one
+    takes the dropped one's blocks, every link to the dropped one finds the
+    kept one, and the dropped one is deprecated naming it;
+    `memory_restore` brings a concept back from there; a
     version's restore is not planned, by choice: `memory_get` reads a version
     (`version`) and a write stores what was read. capsa forgets nothing; the
     agent curates (`skills/capsa-curate`).

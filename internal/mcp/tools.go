@@ -67,6 +67,9 @@ var (
 	// moved renames a document and loses nothing — the old path is in the trash, as a delete leaves it — and it is
 	// not idempotent: a move made again finds no old path.
 	moved = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
+	// merged joins two documents and loses nothing — the dropped one is deprecated, not deleted — and the kept one's
+	// frontmatter is its own; it is not idempotent: a run that stopped is taken up by the same call.
+	merged = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
 	// restored brings something back and loses nothing, as every write that makes a version; it is not
 	// idempotent: a path that is live again answers the write's conflict.
 	restored = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
@@ -127,6 +130,14 @@ var (
 			"A standing target or a Task is refused.",
 		Annotations: &moved,
 		InputSchema: json.RawMessage(moveSchema),
+	}
+	mergeTool = &gomcp.Tool{
+		Name: "memory_merge",
+		Description: "Two documents say the same thing: name the kept and the dropped one. " +
+			"It takes the dropped one's sections it lacks; every link, superseded_by or task dependency naming the dropped path is rewritten. " +
+			"The dropped one is deprecated, not deleted. A Task is refused; a frontmatter is never merged.",
+		Annotations: &merged,
+		InputSchema: json.RawMessage(mergeSchema),
 	}
 	restoreTool = &gomcp.Tool{
 		Name: "memory_restore",
@@ -738,6 +749,29 @@ type moveOutput struct {
 	Version  int    `json:"version"`
 	Relinked int    `json:"relinked"`
 	// Lint is as on memory_store: what the linter found in the moved file, absent when nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
+}
+
+// mergeInput is memory_merge's input: the bundle, the path kept and the path dropped.
+type mergeInput struct {
+	Bundle string `json:"bundle"`
+	Keep   string `json:"keep"`
+	Drop   string `json:"drop"`
+	// ExpectedVersion is nil when absent; the schema's minimum is 1.
+	ExpectedVersion *int `json:"expected_version"`
+}
+
+// mergeOutput is what a merge answers: the two paths, the kept path's version, how many blocks it took, the heading
+// paths it already had, and how many other documents were written to name the kept path.
+type mergeOutput struct {
+	Bundle   string   `json:"bundle"`
+	Keep     string   `json:"keep"`
+	Drop     string   `json:"drop"`
+	Version  int      `json:"version"`
+	Sections int      `json:"sections"`
+	Standing []string `json:"standing"`
+	Relinked int      `json:"relinked"`
+	// Lint is as on memory_store: what the linter found in the kept file, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
@@ -1966,6 +2000,49 @@ func (s *Server) moveConflict(from, to string, err error) error {
 		return fmt.Errorf("the target %s stands, at version %d; memory_get reads it — name another path", service.NormalizePath(to), conflict.Stored)
 	}
 	return s.conflict(from, err)
+}
+
+// merge joins two documents by the service's door, which writes every audit row itself: the tool adds none. A path
+// not there is as an unknown one — the one the service names, read again; a version conflict is worded as every write's;
+// every other refusal is the service's own words: a path that is not a concept's, a Task as either side, a document
+// naming the dropped concept by a field a merge does not rewrite. A run that stopped after it changed something is the
+// service's error too, and the same call again takes the merge up.
+func (s *Server) merge(ctx context.Context, _ *gomcp.CallToolRequest, in mergeInput) (*gomcp.CallToolResult, mergeOutput, error) {
+	var out mergeOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	opts, err := writeOptions(in.ExpectedVersion)
+	if err != nil {
+		return invalid("memory_merge", "%v", err), out, nil
+	}
+	r, err := s.svc.MergeConcept(ctx, tok, in.Bundle, in.Keep, in.Drop, opts...)
+	if err != nil {
+		if res := s.mergeNotFound(ctx, in, err); res != nil {
+			return res, out, nil
+		}
+		return fail("memory_merge", s.conflict(service.NormalizePath(in.Keep), err)), out, nil
+	}
+	out = mergeOutput{Bundle: r.Bundle, Keep: r.Keep, Drop: r.Drop, Version: r.Version, Sections: r.Sections, Standing: r.Standing, Relinked: r.Relinked}
+	if out.Standing == nil {
+		out.Standing = []string{}
+	}
+	out.Lint = s.lintCounts(&service.ConceptView{Path: r.Keep, Content: r.Content})
+	return nil, out, nil
+}
+
+// mergeNotFound words a merge's not-found: the dropped path is read again when the service's error is a not-found, so
+// the path that is not there is the one named — the kept one when both stand. Any other error answers nil.
+func (s *Server) mergeNotFound(ctx context.Context, in mergeInput, err error) *gomcp.CallToolResult {
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	missing := in.Keep
+	if _, readErr := s.svc.GetConcept(ctx, s.token(ctx), in.Bundle, in.Drop); readErr != nil && errors.Is(readErr, store.ErrNotFound) {
+		missing = in.Drop
+	}
+	return s.notFound(ctx, "memory_merge", in.Bundle, missing, "memory_search or memory_list shows the paths of "+in.Bundle, err)
 }
 
 // edit replaces, appends, deletes, renames — or substitutes a text inside — one section, moves its block up,
