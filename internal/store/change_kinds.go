@@ -68,6 +68,19 @@ const (
 	// ActionFilePut is a file attached to a bundle as an asset — the concept's own write, the row of the assets
 	// beside it and the bytes in a file store. The detail carries the path and the hash.
 	ActionFilePut = "file.put"
+	// ActionFileFetch is a file fetched from its connection on demand: the asset's id and the hash.
+	ActionFileFetch = "file.fetch"
+	// ActionAssetUpsert is the concept's own write of a change a connection's pass found: the asset's id and its
+	// state, never a file's name.
+	ActionAssetUpsert = "asset.upsert"
+
+	// ActionConnectionCreate, ActionConnectionUpdate, ActionConnectionDelete and ActionConnectionSync are a
+	// connection's — made, changed, dropped, and a pass that kept a cursor after changes stood. The detail carries
+	// the connection's id and the counts; never a credential, a root or a file's name.
+	ActionConnectionCreate = "connection.create"
+	ActionConnectionUpdate = "connection.update"
+	ActionConnectionDelete = "connection.delete"
+	ActionConnectionSync   = "connection.sync"
 )
 
 // changeActions are the actions the change feed shows: what changed the

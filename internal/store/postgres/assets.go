@@ -80,16 +80,17 @@ type scanner interface {
 func scanAsset(sc scanner) (*store.Asset, error) {
 	var a store.Asset
 	var ext, kind, name, p, mt, state string
-	var sourceHash, link sql.NullString
+	var sourceHash, sum, link sql.NullString
 	var modified, fetched, read, embedded, next sql.NullTime
-	err := sc.Scan(&a.ID, &a.ConceptID, &a.ConnectionID, &ext, &kind, &name, &p, &mt, &a.Size, &sourceHash, &a.SHA256,
+	err := sc.Scan(&a.ID, &a.ConceptID, &a.ConnectionID, &ext, &kind, &name, &p, &mt, &a.Size, &sourceHash, &sum,
 		&modified, &link, &state, &a.Attempts, &next, &a.CreatedAt, &a.UpdatedAt, &fetched, &read, &embedded)
 	if err != nil {
 		// As it came: sql.ErrNoRows is the caller's to read before any mapping.
 		return nil, fmt.Errorf("scan asset: %w", err)
 	}
 	a.ExternalID, a.Kind, a.Name, a.Path, a.MediaType, a.State = ext, kind, name, p, mt, state
-	a.SourceHash, a.Link = sourceHash.String, link.String
+	// sha256 is NULL until a connection's file is fetched: an upload's is written with its row.
+	a.SourceHash, a.SHA256, a.Link = sourceHash.String, sum.String, link.String
 	a.ModifiedAt, a.FetchedAt, a.ReadAt, a.EmbeddedAt = nullableTime(modified), nullableTime(fetched), nullableTime(read), nullableTime(embedded)
 	a.NextAttemptAt = nullableTime(next)
 	return &a, nil
