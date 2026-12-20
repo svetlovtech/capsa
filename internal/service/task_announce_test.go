@@ -248,3 +248,25 @@ func TestLeaseSoonOfALeaseMadeUnderAShorterSetting(t *testing.T) {
 	third, _ := leaseSoonDetail(t, f, taskPathA)
 	assert.Equal(t, int64(100), third, "the lease's own third, not the setting's")
 }
+
+// The page's clock is the server's, never the process's: a process whose clock led the server's by more than the
+// third would read every lease as outside its window and announce nothing. The service's clock — the seam a test
+// sets — leads the server's, the host's here, by a third and a second; the lease stands on the server's clock and
+// is announced inside its third.
+func TestLeaseSoonIsJudgedByTheServersClock(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 900 * time.Second})
+	f.svc.now = func() time.Time { return time.Now().Add(300*time.Second + time.Second) }
+	worker := token(t, f.svc, store.ScopeWrite)
+	_, err := f.svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: taskPathA, Title: "a"})
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
+	require.NoError(t, err)
+
+	// Two hundred and fifty seconds stand of nine hundred: inside the third.
+	f.leaseSince(t, 650*time.Second, 250*time.Second)
+	_, err = f.svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, leaseSoonRows(t, f.repo), "announced on the server's clock")
+	_, announced := announcedOf(t, f, taskPathA)
+	assert.True(t, announced, "the stamp")
+}

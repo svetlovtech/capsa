@@ -28,13 +28,15 @@ import (
 // page is ordered by the lease's end, lowest first: the one that runs out first is announced first. A task in the
 // trash is not in it.
 //
-// The page is a read, and its clock is a parameter: $now is the process's clock, read once at the call, and the
-// bounds of the third stand beside it — the leases ending above it and within the third. Two parameters make a
-// range the planner asks of the janitor's index on the lease's end (tasks_by_lease_end); the server's current clock
-// in their place is read row by row and leaves the index aside. The server's clock decides in the guarded write
-// (announceOne), which runs on what the page answered. A lease that ran out between the page's clock and the
-// statement is refused there; the window narrows and does not close — between the guard's reading and the commit a
-// lease can still run out.
+// The page is a read, and its clock is a parameter: $now is the server's clock, read once in the transaction
+// before the page (announceClock) and bound beside the third — the leases ending above it and within the third.
+// Two parameters make a range the planner asks of the janitor's index on the lease's end (tasks_by_lease_end); the
+// server's current clock in their place is read row by row and leaves the index aside. The clock is the server's,
+// never the process's: the guarded statement judges on the server's clock, and a process whose clock led it by
+// more than the third would read every lease as outside its window and hand the statement nothing. The server's
+// current clock decides in the guarded write (announceOne), which runs on what the page answered. A lease that ran
+// out between the page's clock and the statement is refused there; the window narrows and does not close — between
+// the guard's reading and the commit a lease can still run out.
 //
 // The page locks the rows it answers (FOR UPDATE OF c SKIP LOCKED): a candidate another transaction holds is
 // skipped this pass and taken the next, and the guarded statement that follows, in the same transaction, reads its
@@ -42,6 +44,13 @@ import (
 // statement that waited for a lock held and released without a write goes on with the clock it read before the
 // wait. Alongside the lease's end the page reads its start: the two name the lease's generation, which the
 // guarded statement compares.
+//
+// The locks are taken in the repository's order — a base's row before a table, a table before a row (moveBase):
+// the bases of the candidates are read without a lock and held FOR SHARE first (holdBase), then the table's own
+// lock, then the page's rows, then the guarded statement. A base's move holds the base's row FOR UPDATE and then
+// the tables under SHARE, and deletes the base's rows under it; a page that locked a row before the table's lock
+// and then asked for it would stand in a cycle with that delete. A base moved since the read, or gone, is left
+// out of this pass with its rows; under the table's lock no row is held while the pass waits for a move's SHARE.
 const announceColumns = `SELECT c.id, c.path, c.bundle_id, b.slug, COALESCE(c.lease_holder, ''), c.lease_token,
 		c.lease_until, c.lease_claimed_at
 	FROM concepts c JOIN bundles b ON b.id = c.bundle_id
@@ -50,6 +59,25 @@ const announceColumns = `SELECT c.id, c.path, c.bundle_id, b.slug, COALESCE(c.le
 		AND c.lease_until > $2::timestamptz AND c.lease_until <= $2::timestamptz + $3::double precision * interval '1 second'
 		AND c.lease_until <= $2::timestamptz + (c.lease_until - c.lease_claimed_at) / 3
 	ORDER BY c.lease_until, c.id LIMIT $1 FOR UPDATE OF c SKIP LOCKED`
+
+// announceClock is the page's clock: the server's, read once in the transaction before the page and bound to it
+// as a parameter — the bounds stay constants for the planner, as the page's plan pins.
+const announceClock = `SELECT clock_timestamp()`
+
+// announceBases is the page without its lock and without its rows: the candidates' bases alone, in the page's
+// range, order and bound. A plain read takes ACCESS SHARE alone, which a move's SHARE on the tables does not
+// refuse, so the bases are known before any is held; the page runs again, under its locks, over those that stand.
+const announceBases = `SELECT c.bundle_id FROM concepts c
+	WHERE c.type = 'Task' AND c.deleted_at IS NULL AND c.status = 'in_progress'
+		AND c.lease_token IS NOT NULL AND c.lease_announced_at IS NULL
+		AND c.lease_until > $2::timestamptz AND c.lease_until <= $2::timestamptz + $3::double precision * interval '1 second'
+		AND c.lease_until <= $2::timestamptz + (c.lease_until - c.lease_claimed_at) / 3
+	ORDER BY c.lease_until, c.id LIMIT $1`
+
+// announceTableLock is the table's lock before any row of the page: the one the guarded statement asks for, taken
+// first. Under a move's SHARE on the tables the pass waits here, holding the bases' shares and no row — the
+// delete of a move never waits for a row this pass holds.
+const announceTableLock = `LOCK TABLE concepts IN ROW EXCLUSIVE MODE`
 
 // announceOne is the guarded statement of one lease: the stamp is set while the task still holds the lease the page
 // read — the token, and the lease's generation, its end and its start as the page read them: a lease released and
@@ -96,27 +124,92 @@ func announcePage(ctx context.Context, tx *sql.Tx, limit int, now time.Time, thi
 	return page, mapErr(rows.Err())
 }
 
+// announceClockOf reads the page's clock on the server: one statement, in the page's transaction and before it.
+func announceClockOf(ctx context.Context, tx *sql.Tx) (time.Time, error) {
+	var now time.Time
+	if err := tx.QueryRowContext(ctx, announceClock).Scan(&now); err != nil {
+		return time.Time{}, mapErr(err)
+	}
+	return now.UTC(), nil
+}
+
+// holdAnnounceBases holds the base of every candidate of the page as each write of a base's rows holds it: the
+// registry's row FOR SHARE (holdBase), before the table's lock and before any row. A base moved since the read, or
+// gone, is left out of this pass with its rows — the store of the database it names announces them. Answers the
+// bases that stand, by id.
+func holdAnnounceBases(ctx context.Context, tx *sql.Tx, limit int, now time.Time, third time.Duration) (map[string]bool, error) {
+	ids, err := func() ([]string, error) {
+		rows, err := tx.QueryContext(ctx, announceBases, limit, now, third.Seconds())
+		if err != nil {
+			return nil, mapErr(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return nil, mapErr(err)
+			}
+			ids = append(ids, id)
+		}
+		return ids, mapErr(rows.Err())
+	}()
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if _, seen := held[id]; seen {
+			continue
+		}
+		err := holdBase(ctx, tx, id)
+		stands := err == nil
+		if err != nil && !errors.Is(err, store.ErrMoved) && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		held[id] = stands
+	}
+	return held, nil
+}
+
 // AnnounceTaskLeases is the janitor's announcement, at most limit leases a call, each inside the third the service
-// passes — a third of the lease's length, the setting's. The page's clock is the process's, read once here: it
-// chooses the candidates, and the server's clock decides on each. The stamp and the row are one request: every
-// stamp of the call and every row stand in one transaction, so a row that cannot be written leaves every stamp
-// unset and the next pass announces again — never an announcement the feed does not carry. A lease renewed,
-// released or taken again since the read is not announced: the page holds its row, and its statement writes
-// nothing. A call answers the leases it announced, lowest end first.
+// passes — a third of the lease's length, the setting's. The page's clock is the server's, read once in the
+// transaction before the page: it chooses the candidates, and the server's current clock decides on each. The
+// bases of the candidates are held first, then the table, then the rows (announceColumns). The stamp and the row
+// are one request: every stamp of the call and every row stand in one transaction, so a row that cannot be written
+// leaves every stamp unset and the next pass announces again — never an announcement the feed does not carry. A
+// lease renewed, released or taken again since the read is not announced: the page holds its row, and its
+// statement writes nothing. A call answers the leases it announced, lowest end first.
 func (s *Store) AnnounceTaskLeases(ctx context.Context, limit int, third time.Duration, audit store.AuditRow) ([]store.AnnouncedLease, error) {
 	out := []store.AnnouncedLease{}
 	if limit <= 0 || third <= 0 {
 		return out, nil
 	}
-	now := time.Now().UTC()
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		const op = "announce task leases"
+		now, err := announceClockOf(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+		held, err := holdAnnounceBases(ctx, tx, limit, now, third)
+		if err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+		if len(held) == 0 {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, announceTableLock); err != nil {
+			return fmt.Errorf("%s: %w", op, mapErr(err))
+		}
 		page, err := announcePage(ctx, tx, limit, now, third)
 		if err != nil {
 			return fmt.Errorf("%s: %w", op, err)
 		}
 		for i := range page {
 			c := &page[i]
+			if !held[c.bundleID] {
+				continue // a base this pass does not hold: its rows are taken the next pass
+			}
 			var (
 				until       time.Time
 				left, bound int64

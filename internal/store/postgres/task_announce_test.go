@@ -225,3 +225,97 @@ func TestAnAnnouncementNamesTheLeaseByItsGeneration(t *testing.T) {
 	assert.Equal(t, int64(20), bound)
 	assert.LessOrEqual(t, left, int64(20))
 }
+
+// A holder of SHARE on concepts — the lock a base's move takes before it deletes the base's rows — is waited for
+// by the pass at the table's lock, with no row of the page held: the pass takes its locks in the repository's
+// order, a base's row, then the table, then a row, so a move's delete never waits for a row the pass holds while
+// the pass waits for the move's SHARE. One connection holds the table and writes nothing; the store's pass runs on
+// another and waits; the holder locks the candidate's row itself — free, since the pass holds none — and ends; the
+// pass announces. No interval is measured: the wait ends on a state the server reports, and only a server that
+// answers nothing runs it out.
+func TestTheAnnouncementsPassWaitsForTheTablesLockWithNoRowHeld(t *testing.T) {
+	s, db := storeOnItsDatabase(t)
+	ctx := t.Context()
+	b, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", nil)
+	require.NoError(t, err)
+	id := aClaimedTask(t, s, b)
+	// Three hundred seconds' length, a hundred standing: inside the lease's own third and the setting's.
+	leaseSince(t, db, id, 200*time.Second, 100*time.Second)
+	audit := store.AuditRow{Actor: "janitor"}
+
+	holder, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback() }()
+	_, err = holder.ExecContext(ctx, `LOCK TABLE concepts IN SHARE MODE`)
+	require.NoError(t, err)
+	var pid int
+	require.NoError(t, holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+
+	var announced []store.AnnouncedLease
+	done := make(chan error, 1)
+	go func() {
+		got, err := s.AnnounceTaskLeases(ctx, 10, announceThird, audit)
+		announced = got
+		done <- err
+	}()
+	awaitBlockedBy(t, db, pid, done)
+
+	// The candidate's row is free while the pass waits: it holds its base's share and no row.
+	var locked int64
+	require.NoError(t, holder.QueryRowContext(ctx, `SELECT id FROM concepts WHERE id = $1 FOR UPDATE NOWAIT`, id).Scan(&locked),
+		"the pass holds no row of the page while it waits for the table")
+	require.NoError(t, holder.Commit())
+
+	require.NoError(t, <-done)
+	require.Len(t, announced, 1, "announced once the holder ended")
+	assert.Equal(t, id, announced[0].ConceptID)
+	assert.Equal(t, 1, announcements(t, s))
+}
+
+// The pass holds a candidate's base before its row, as every write of a base's rows does: a move — the base's row
+// FOR UPDATE, then the tables under SHARE, the move's own locks — is waited for at the base's row, again with no
+// row of the page held. A move that commits and names a database takes the base out of this pass, and nothing is
+// announced here: the base's own store announces its leases. No deadlock on either side.
+func TestABaseMovedWhileTheAnnouncementsPassRunsIsLeftOut(t *testing.T) {
+	s, db := storeOnItsDatabase(t)
+	ctx := t.Context()
+	b, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", nil)
+	require.NoError(t, err)
+	id := aClaimedTask(t, s, b)
+	leaseSince(t, db, id, 200*time.Second, 100*time.Second)
+	audit := store.AuditRow{Actor: "janitor"}
+
+	holder, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback() }()
+	var named *string
+	require.NoError(t, holder.QueryRowContext(ctx, `SELECT database FROM bundles WHERE id = $1 FOR UPDATE`, b.ID).Scan(&named))
+	_, err = holder.ExecContext(ctx, `LOCK TABLE `+heldTables+` IN SHARE MODE`)
+	require.NoError(t, err)
+	var pid int
+	require.NoError(t, holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+
+	var announced []store.AnnouncedLease
+	done := make(chan error, 1)
+	go func() {
+		got, err := s.AnnounceTaskLeases(ctx, 10, announceThird, audit)
+		announced = got
+		done <- err
+	}()
+	awaitBlockedBy(t, db, pid, done)
+
+	// The move commits: the base names a database of its own.
+	var locked int64
+	require.NoError(t, holder.QueryRowContext(ctx, `SELECT id FROM concepts WHERE id = $1 FOR UPDATE NOWAIT`, id).Scan(&locked),
+		"the pass holds no row of the page while it waits for the base")
+	_, err = holder.ExecContext(ctx, `UPDATE bundles SET database = 'b_moved' WHERE id = $1`, b.ID)
+	require.NoError(t, err)
+	require.NoError(t, holder.Commit())
+
+	require.NoError(t, <-done)
+	assert.Empty(t, announced, "a base that moved is not this store's to announce")
+	var stamp sql.NullTime
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT lease_announced_at FROM concepts WHERE id = $1`, id).Scan(&stamp))
+	assert.False(t, stamp.Valid, "no stamp")
+	assert.Zero(t, announcements(t, s), "no row of the feed")
+}
