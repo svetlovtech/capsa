@@ -27,7 +27,7 @@ func TestConfigS3IsAStoreByItsSettings(t *testing.T) {
 		{"the bucket serves", whole, nil, "the-bucket", "", true},
 		{"the directory serves", map[string]string{"CAPSA_FILES_DIR": "<tmp>"}, nil, "", "<tmp>", true},
 		{"both named is refused, neither taken", func() map[string]string {
-			m := map[string]string{"CAPSA_FILES_DIR": "/capsa/files"}
+			m := map[string]string{"CAPSA_FILES_DIR": "<tmp>/files"}
 			maps.Copy(m, whole)
 			return m
 		}(), []string{"CAPSA_S3_BUCKET", "CAPSA_FILES_DIR", "one"}, "", "", false},
@@ -70,6 +70,10 @@ func TestConfigS3IsAStoreByItsSettings(t *testing.T) {
 			require.NotNil(t, fs)
 			_, isS3 := fs.(*filestore.S3)
 			assert.Equal(t, c.bucket != "", isS3, "the bucket is the S3 store, the directory the local one")
+			// The local store's root is closed before the test's directory goes: on Windows an open root keeps it.
+			if l, ok := fs.(*filestore.Local); ok {
+				t.Cleanup(func() { _ = l.Close() })
+			}
 		})
 	}
 	// The refusals of the store's own check are the same the configuration meets.
