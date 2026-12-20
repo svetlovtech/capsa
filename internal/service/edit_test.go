@@ -1103,6 +1103,40 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 	}
 }
 
+// Two decoded values read the same as reflect.DeepEqual reads them, but a NaN is equal to another NaN — under
+// a map and under a slice too — and to nothing else.
+func TestEqualValues(t *testing.T) {
+	type tc struct {
+		name string
+		a, b string // two blocks, decoded
+		same bool
+	}
+	for _, c := range []tc{
+		{"two NaNs", "x: .nan\n", "x: .nan\n", true},
+		{"a NaN under a map", "x:\n  a: .nan\n", "x:\n  a: .nan\n", true},
+		{"a NaN under a slice", "x: [1, .nan, 2]\n", "x: [1, .nan, 2]\n", true},
+		{"a NaN against a number", "x: .nan\n", "x: 1\n", false},
+		{"a NaN under a map against a number", "x:\n  a: .nan\n", "x:\n  a: 1\n", false},
+		{"a NaN against the word", "x: .nan\n", "x: nan\n", false},
+		{"a NaN against an infinity", "x: .nan\n", "x: .inf\n", false},
+		{"a NaN against nothing", "x: .nan\n", "y: .nan\n", false},
+		{"two maps of another order", "x: 1\ny: two\n", "y: two\nx: 1\n", true},
+		{"a key more", "x: 1\n", "x: 1\ny: 2\n", false},
+		{"a number changed under a map", "x:\n  a: 1\n", "x:\n  a: 2\n", false},
+		{"a text and a number of the same digits", "x: 1\n", "x: \"1\"\n", false},
+		{"a list shorter", "x: [1, 2]\n", "x: [1]\n", false},
+		{"two empty blocks", "", "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, err := fmValues(c.a)
+			require.NoError(t, err)
+			b, err := fmValues(c.b)
+			require.NoError(t, err)
+			assert.Equal(t, c.same, equalValues(a, b))
+		})
+	}
+}
+
 // A key of the frontmatter is a plain name — the bound and the alphabet, as both doors name them; a refusal
 // names a key inside the bound and never one past it.
 func TestPlainKey(t *testing.T) {
@@ -1173,6 +1207,15 @@ func TestKeyLine(t *testing.T) {
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: one\n", "  # keep me\n", "b: two\n"}, "a"), "a comment under a plain scalar ends the span wherever it is indented")
 	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a: |\n", "  # keep me\n", "b: two\n"}, "a"), "a block scalar's deeper lines are its own")
 	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: Note\n", "a:\n", "- x\n", "  # keep me\n", "b: two\n"}, "a"), "and a sequence's")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "  #end\"\n", "y: 2\n"}, "x"),
+		"a quoted scalar of two lines keeps its last line, though it reads like a comment")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "  #end\"\n"}, "x"), "and as the last pair, without the document's end")
+	assert.Equal(t, [3]any{1, 4, "  "}, got([]string{"  type: Note\n", "  x: \"hello\n", "  ...\n", "  end\"\n"}, "x"),
+		"a ... inside a quoted scalar is content: the document does not end there")
+	assert.Equal(t, [3]any{0, 2, ""}, got([]string{"x: \"hello\n", "world\"\n", "...\n", "# after\n"}, "x"),
+		"a real ... after a quoted scalar of two lines ends the span, a comment after it too")
+	assert.Equal(t, [3]any{0, 2, ""}, got([]string{"x: \"hello\n", "  #end\"\n", "...\n"}, "x"),
+		"and after one whose last line reads like a comment")
 	_, end, _, err := keyLine(okf.Frontmatter{Lines: []string{"a: 1\n", "b:\n", "- x\n", "# about\n", "...\n"}}, "x")
 	require.NoError(t, err)
 	assert.Equal(t, 3, end, "an absent key ends at the last pair's end: the document's end is looked for after it")
