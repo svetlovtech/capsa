@@ -225,3 +225,12 @@ func JSONBytes(v any) int {
 	}
 	return len(raw)
 }
+
+// FitsBudget says whether v stands under a byte budget — the size of its JSON encoding against
+// the budget. A value that does not encode fits nothing, whatever the budget: the refusal is
+// the encoding's own, never a size compared, so a budget of math.MaxInt — which a configuration
+// permits — refuses it too.
+func FitsBudget(v any, budget int) bool {
+	raw, err := json.Marshal(v)
+	return err == nil && len(raw) <= budget
+}

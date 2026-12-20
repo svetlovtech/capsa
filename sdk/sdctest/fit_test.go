@@ -1,6 +1,7 @@
 package sdctest
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,4 +19,9 @@ func TestAnAnswerThatDoesNotEncodeFitsNothingUnderTheLargestBudget(t *testing.T)
 
 	h.budget = sdk.BudgetBytes
 	require.True(t, h.Fit(sdk.WriteResult{ID: 1, Version: 1}), "an answer that encodes stands under the budget")
+
+	// The largest budget a configuration permits: no size is over it, and the refusal is the encoding's own.
+	h.budget = math.MaxInt
+	require.False(t, h.Fit(make(chan int)), "under a budget of math.MaxInt too")
+	require.True(t, h.Fit(sdk.WriteResult{ID: 1, Version: 1}), "an answer that encodes stands under it")
 }

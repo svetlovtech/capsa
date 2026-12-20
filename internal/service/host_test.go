@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -102,6 +103,14 @@ func TestTheServiceIsTheHost(t *testing.T) {
 	require.NotPanics(t, func() { svc.Wake() })
 	require.True(t, svc.Fit(sdk.WriteResult{}))
 	require.False(t, svc.Fit(make([]byte, sdk.BudgetBytes)))
+}
+
+// Under the largest budget a configuration permits no size is over the budget, and a value that does not
+// encode fits nothing all the same: the refusal is the encoding's own, never a size compared.
+func TestFitRefusesWhatDoesNotEncodeUnderTheLargestBudget(t *testing.T) {
+	svc := &Service{cfg: Config{MaxResultBytes: math.MaxInt}}
+	require.False(t, svc.Fit(make(chan int)), "math.MaxInt is the measure of what does not encode, and still it fits nothing")
+	require.True(t, svc.Fit(sdk.WriteResult{ID: 1, Version: 1}), "an answer that encodes stands under it")
 }
 
 // A plugin's write stands under the bundle's policy whatever lease rule it sets: AnyLeaseRefuses takes the

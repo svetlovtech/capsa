@@ -80,6 +80,7 @@ func (p *clockPlugin) use(ctx context.Context, id, slug, path, action string) (s
 	if p.host.Fit(res) {
 		_ = sdk.BudgetBytes
 		_ = sdk.JSONBytes(res)
+		_ = sdk.FitsBudget(res, sdk.BudgetBytes)
 	}
 	return res, nil
 }

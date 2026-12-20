@@ -181,8 +181,8 @@ func (s *Service) Wake() {
 	}
 }
 
-// Fit says whether an answer stands under the byte budget, by its JSON encoding — the measure of every
-// door's budget.
+// Fit says whether an answer stands under the byte budget — the measure of every door's budget. A value that
+// does not encode fits nothing whatever the budget: sdk.FitsBudget refuses it by the encoding, never by a size.
 func (s *Service) Fit(v any) bool {
-	return sdk.JSONBytes(v) <= s.cfg.MaxResultBytes
+	return sdk.FitsBudget(v, s.cfg.MaxResultBytes)
 }

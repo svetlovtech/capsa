@@ -240,8 +240,9 @@ func (h *Host) Wake() {
 	h.wakes++
 }
 
-// Fit says whether v stands under the fake's byte budget.
-func (h *Host) Fit(v any) bool { return sdk.JSONBytes(v) <= h.budget }
+// Fit says whether v stands under the fake's byte budget: a value that does not encode fits nothing,
+// whatever the budget.
+func (h *Host) Fit(v any) bool { return sdk.FitsBudget(v, h.budget) }
 
 func (h *Host) log(msg string, kv ...any) { h.logger.Debug(msg, kv...) }
 
