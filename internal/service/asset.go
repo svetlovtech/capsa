@@ -21,10 +21,15 @@ import (
 // Empty: no store is set, and an upload is refused with filestore.ErrNoStore before a byte is read.
 func (s *Service) SetFileDir(dir string) { s.fileDir = dir }
 
+// SetFileStore names the store the configuration opened — a bucket or a directory, one store an installation —
+// in place of a directory opened at the first upload. Nil is no store.
+func (s *Service) SetFileStore(fs filestore.Store) { s.fileStore = fs }
+
 // ErrAssetStore wraps filestore.ErrNoStore as the service's answer of an upload with no store set.
 var ErrAssetStore = filestore.ErrNoStore
 
-// assetStore is the file store, opened once: the directory is capsa's alone and its bound CAPSA_FILE_MAX_MB.
+// assetStore is the file store: the one the configuration set, else a directory opened at the first upload —
+// capsa's alone, under the bound CAPSA_FILE_MAX_MB.
 func (s *Service) assetStore() (filestore.Store, error) {
 	if s.fileStore != nil {
 		return s.fileStore, nil

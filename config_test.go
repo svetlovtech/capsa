@@ -86,7 +86,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_INDEX_BUILD_MEM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
@@ -209,6 +209,33 @@ func TestFileMaxConfig(t *testing.T) {
 			assert.Contains(t, refusal(t, map[string]string{"CAPSA_FILE_MAX_MB": tc.mb}), tc.want)
 		})
 	}
+}
+
+// The bound is the service's too: the door's refusal by a declared length and its count of a stream are the
+// store's bound, one setting — CAPSA_FILE_MAX_MB as the configuration read it, and the service's own default
+// (service.DefaultFileMaxBytes) when the Config was built by hand and names none.
+func TestTheFileBoundIsTheServices(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
+	for _, c := range []struct {
+		mb   string
+		want int64
+	}{
+		{"", 50 << 20},
+		{"100", 100 << 20},
+	} {
+		t.Setenv("CAPSA_FILE_MAX_MB", c.mb)
+		cfg, _, err := LoadConfigFrom("")
+		require.NoError(t, err, "CAPSA_FILE_MAX_MB=%q", c.mb)
+		cfg.DatabasePerBase = false // the service asks a store for the bases it stands; this one is nil
+		svc, err := cfg.NewService(nil, nil, slog.New(slog.DiscardHandler))
+		require.NoError(t, err, "CAPSA_FILE_MAX_MB=%q", c.mb)
+		assert.EqualValues(t, c.want, svc.FileMaxBytes(), "CAPSA_FILE_MAX_MB=%q", c.mb)
+	}
+
+	svc, err := (&Config{}).NewService(nil, nil, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	assert.EqualValues(t, 50<<20, svc.FileMaxBytes(), "a Config built by hand names no bound: the service's default")
 }
 
 // CAPSA_TEXT_PDF_COMMAND names the program that reads a PDF's text: its words apart. Unset and blank are no
