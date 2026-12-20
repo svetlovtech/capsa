@@ -145,6 +145,13 @@ type Store interface {
 	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
+	// ListConceptPaths names the live concepts a filter keeps, in path order, and how many it keeps in all: rows are the
+	// first limit of them (under one, every one), count every one — each with the version it stands at, its status and
+	// its type, what a write of the listing carries and checks. The filter is the searches' own statement on the
+	// concept's row, the stale filter included; Statuses asks it for concepts by status, under IncludeNotCurrent the
+	// deprecated ones. A Task is never among the rows. The bundle asked for and the token's restriction hold as in
+	// every search mode: a bundle outside it keeps nothing.
+	ListConceptPaths(ctx context.Context, f *Filter, limit int) (rows []PathRow, count int, err error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
