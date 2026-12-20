@@ -72,13 +72,20 @@ var (
 	ErrUnknownProvider = errors.New("capsa: no such source provider")
 	// ErrInvalidSecret is a secret the provider cannot read: refused before any request is sent.
 	ErrInvalidSecret = errors.New("capsa: the source's credential is not well-formed")
+	// ErrInvalidOptions is a connection's setting a provider cannot take — a root not written as the provider
+	// names a folder: refused before any request is sent.
+	ErrInvalidOptions = errors.New("capsa: the connection's settings are not ones the source takes")
+	// ErrTooLarge is a file over the connection's size bound, said before a byte flows: never a row, never a
+	// fetch's answer.
+	ErrTooLarge = errors.New("capsa: the file is over the connection's bound")
 )
 
-// Options are a connection's settings as a provider takes them: the root folder as the provider names it and
-// the size bound of a file in bytes.
+// Options are a connection's settings as a provider takes them: the root folder as the provider names it, the
+// size bound of a file in bytes and the media types the connection takes — empty, every type.
 type Options struct {
-	Root     string
-	MaxBytes int64
+	Root      string
+	MaxBytes  int64
+	MimeTypes []string
 	// Client is the one the provider talks by; nil is the provider's default with its timeout.
 	Client *http.Client
 }
