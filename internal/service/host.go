@@ -46,6 +46,12 @@ func (s *Service) Put(ctx context.Context, c sdk.Caller, b sdk.Bundle, concept o
 	if b.ID == "" || stored.ID != b.ID {
 		return out, fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
 	}
+	// The bundle's policy stands before the write whatever lease rule the plugin sets: the janitor's
+	// exemption is the janitor's own, and a plugin's write into a read-only bundle is refused as every
+	// door's is.
+	if err := writable(stored); err != nil {
+		return out, err
+	}
 	opts, err := writeOptionsOf(o)
 	if err != nil {
 		return out, err

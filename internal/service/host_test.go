@@ -99,3 +99,29 @@ func TestTheServiceIsTheHost(t *testing.T) {
 	require.True(t, svc.Fit(sdk.WriteResult{}))
 	require.False(t, svc.Fit(make([]byte, sdk.BudgetBytes)))
 }
+
+// A plugin's write stands under the bundle's policy whatever lease rule it sets: AnyLeaseRefuses takes the
+// janitor's rule, and the janitor's exemption from a read-only bundle is the janitor's own. The write is
+// refused with the policy and nothing is written — no row, no concept.
+func TestAPluginsWriteIntoAReadOnlyBundleIsRefused(t *testing.T) {
+	svc, _, _ := readOnlySvc(t)
+	b, err := svc.bundle(t.Context(), "kb")
+	require.NoError(t, err)
+	caller := sdk.Caller{ID: "tok-plugin", Name: "plugin", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	tok := tokenOf(&caller)
+	head, err := svc.Changes(t.Context(), tok, nil, "kb", 0)
+	require.NoError(t, err)
+	for name, o := range map[string]sdk.WriteOptions{
+		"under the janitor's rule, AnyLeaseRefuses": {AnyLeaseRefuses: true},
+		"as any door's": {},
+	} {
+		_, err := svc.Put(t.Context(), caller, bundleOf(b), okf.Concept{ID: "notes/plugin", Content: playbookFile()}, o)
+		require.ErrorIs(t, err, ErrReadOnly, name)
+		require.ErrorIs(t, err, ErrForbidden, "%s: 403 on the admin API", name)
+	}
+	page, err := svc.Changes(t.Context(), tok, &head.Next, "kb", 0)
+	require.NoError(t, err)
+	require.Empty(t, page.Changes, "a refusal writes no row")
+	_, err = svc.GetConcept(t.Context(), tok, "kb", "notes/plugin")
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored")
+}
