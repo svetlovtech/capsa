@@ -164,3 +164,87 @@ func TestLeaseSoonIsPostedToAWebhook(t *testing.T) {
 	require.Equal(t, 3, rec.count(), "the creation, the claim and the announcement, in order")
 	require.Equal(t, store.ActionTaskLeaseSoon, rec.at(2).event)
 }
+
+// leaseSince moves a task's lease as the clock left it: claimedAgo is the time since the claim, untilIn what stands
+// of the lease — a renewal moves its end and keeps its start — and the server's clock reads the rest.
+func (f serviceFixture) leaseSince(t *testing.T, conceptPath string, claimedAgo, untilIn time.Duration) {
+	t.Helper()
+	_, err := f.db.ExecContext(t.Context(),
+		`UPDATE concepts SET lease_claimed_at = now() - $2::double precision * interval '1 second',
+			lease_until = now() + $3::double precision * interval '1 second' WHERE key = $1`,
+		f.slug+"/"+conceptPath, claimedAgo.Seconds(), untilIn.Seconds())
+	require.NoError(t, err)
+}
+
+// leaseSoonDetail is what the feed's row of a task's announcement says of the lease: the third it crossed and the
+// seconds that stood.
+func leaseSoonDetail(t *testing.T, f serviceFixture, conceptPath string) (third, left int64) {
+	t.Helper()
+	row := auditOf(auditEntries(t, f.repo), store.ActionTaskLeaseSoon, conceptPath)
+	require.NotNil(t, row, "the announcement's row")
+	var detail struct {
+		Third int64 `json:"third"`
+		Left  int64 `json:"seconds_left"`
+	}
+	require.NoError(t, json.Unmarshal(row.Detail, &detail))
+	return detail.Third, detail.Left
+}
+
+// The third is of the lease's length — the setting's — never of the time since the claim. A lease of 900 s claimed
+// a thousand seconds ago and renewed four hundred seconds ago has five hundred left: more than its own third, though
+// a third of the time since the claim, and the janitor announces nothing. Inside the renewed lease's own third it is
+// announced once, and the row names the third it crossed: three hundred, not five hundred.
+func TestLeaseSoonIsAnnouncedByTheLeasesLength(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 900 * time.Second})
+	worker := token(t, f.svc, store.ScopeWrite)
+	_, err := f.svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: taskPathA, Title: "a"})
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
+	require.NoError(t, err)
+	_, err = f.svc.RenewTask(t.Context(), worker, f.slug, taskPathA)
+	require.NoError(t, err)
+
+	f.leaseSince(t, taskPathA, 1000*time.Second, 500*time.Second)
+	_, err = f.svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, leaseSoonRows(t, f.repo), "five hundred left: the time since the claim is not the length")
+	_, announced := announcedOf(t, f, taskPathA)
+	assert.False(t, announced, "no stamp")
+
+	f.leaseSince(t, taskPathA, 1000*time.Second, 290*time.Second)
+	_, err = f.svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, leaseSoonRows(t, f.repo), "inside the renewed lease's own third")
+	_, announced = announcedOf(t, f, taskPathA)
+	assert.True(t, announced, "the stamp")
+	third, left := leaseSoonDetail(t, f, taskPathA)
+	assert.Equal(t, int64(300), third, "a third of the setting, not of the time since the claim")
+	assert.LessOrEqual(t, left, int64(290))
+}
+
+// A lease made under a shorter setting — the process restarted with a longer one — is not announced before its own
+// last third: never renewed, its row shows its length exactly, and the third the service passes is capped by it.
+// Inside its own third it is announced, and the row's third is its own.
+func TestLeaseSoonOfALeaseMadeUnderAShorterSetting(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 900 * time.Second})
+	worker := token(t, f.svc, store.ScopeWrite)
+	_, err := f.svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: taskPathA, Title: "a"})
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
+	require.NoError(t, err)
+
+	// A lease of 300 s claimed a hundred seconds ago: two hundred stand, its own third is a hundred, and two
+	// hundred is inside the third of the setting in force — and not inside the lease's.
+	f.leaseSince(t, taskPathA, 100*time.Second, 200*time.Second)
+	_, err = f.svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, leaseSoonRows(t, f.repo), "not before the lease's own last third")
+
+	// The same lease, two hundred and fifty seconds after its claim: fifty stand.
+	f.leaseSince(t, taskPathA, 250*time.Second, 50*time.Second)
+	_, err = f.svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, leaseSoonRows(t, f.repo), "inside its own third")
+	third, _ := leaseSoonDetail(t, f, taskPathA)
+	assert.Equal(t, int64(100), third, "the lease's own third, not the setting's")
+}

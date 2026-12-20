@@ -40,8 +40,10 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 			}
 		}
 		// The announcement beside the release, on the same ticker: a live lease inside its last third is told of
-		// once, by a row of the feed. It writes no Task and holds no lease up.
-		if _, err := repo.AnnounceTaskLeases(ctx, taskJanitorBatch, store.AuditRow{Actor: JanitorActor}); err != nil {
+		// once, by a row of the feed. It writes no Task and holds no lease up. The third is of the lease's length —
+		// the setting a claim and a renewal are made under, the service's to pass — never of the time since the
+		// claim, which a renewal leaves behind.
+		if _, err := repo.AnnounceTaskLeases(ctx, taskJanitorBatch, s.lease()/3, store.AuditRow{Actor: JanitorActor}); err != nil {
 			return wrap("announce task leases", err)
 		}
 		return nil

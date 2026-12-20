@@ -710,7 +710,8 @@ type AnnouncedLease struct {
 	Path      string
 	Holder    string
 	// LeaseUntil is when the lease runs out; SecondsLeft what stood of it at the announcement; Third the
-	// bound it crossed — a third of the lease's length, in seconds.
+	// bound it crossed — a third of the lease's length, in seconds: the one the service passed, or the less
+	// the row showed of a lease made under a shorter setting.
 	LeaseUntil  time.Time
 	SecondsLeft int64
 	Third       int64
