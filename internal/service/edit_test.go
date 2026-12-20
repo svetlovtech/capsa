@@ -1039,6 +1039,8 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 	const anchorNan = "type: Note\nowner: &g .nan\nx: old\ntitle: *g\n"
 	const quotedComment = "type: Note\nx: \"hello\n  #end\"\n"
 	const quotedDots = "  type: Note\n  x: \"hello\n  ...\n  end\"\n"
+	const quotedKeep = "type: Note\nx: \"hello\nworld\"\n  # keep\nowner: team\n"
+	const botNanKeys = "type: Note\nowner: &g {.nan: A, .NaN: A}\nx: old\ntitle: *g\n"
 	cases := []tc{
 		{"a blank line a |+ neighbour swallows: the clear is refused", keep, &Edit{Clear: "x"},
 			"", `clearing "x" would change another key of the frontmatter`},
@@ -1100,6 +1102,31 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 			"---\ntype: Note\n...\n" + body, ""},
 		{"a real ... after a quoted scalar whose last line reads like a comment", quotedComment + "...\n# keep\n", &Edit{Set: one("x", "new")},
 			"---\ntype: Note\nx: new\n...\n# keep\n" + body, ""},
+		// The second review: a value's last line is found through the parser — a comment after a closed quoted
+		// scalar stays, as the base kept it; a closing quote that reads like a comment, at the block's own
+		// indentation, is the value's.
+		{"a comment after a closed quoted scalar: a set leaves it", quotedKeep, &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n  # keep\nowner: team\n" + body, ""},
+		{"a comment after a closed quoted scalar: a clear leaves it", quotedKeep, &Edit{Clear: "x"},
+			"---\ntype: Note\n  # keep\nowner: team\n" + body, ""},
+		{"a closing quote at the block's own indentation, reading like a comment: a set takes it whole", "type: Note\nx: \"hello\n#end\"\ny: 2\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\ny: 2\n" + body, ""},
+		{"a closing quote at the block's own indentation, reading like a comment: a clear takes it whole", "type: Note\nx: \"hello\n#end\"\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\ny: 2\n" + body, ""},
+		{"a comment-like line inside the quotes, a comment after them: a clear", "type: Note\nx: \"hello\n  # in\"\n  # keep\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n  # keep\ny: 2\n" + body, ""},
+		{"a block scalar's deeper comment is content, one after it at the block's indentation stays: a clear", "type: Note\nx: |\n  old\n  # in\n# after\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n# after\ny: 2\n" + body, ""},
+		{"an indentless sequence: a comment after its last item stays under a clear", "type: Note\nx:\n- a\n- b\n  # keep\n\nowner: team\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n  # keep\n\nowner: team\n" + body, ""},
+		{"an indentless sequence: a comment after its last item stays under a set", "type: Note\nx:\n- a\n- b\n  # keep\n\nowner: team\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n  # keep\n\nowner: team\n" + body, ""},
+		// A NaN key is never marked: two of them read as two keys, and a mapping that has one cannot be compared —
+		// the edit beside it is refused, as a change of another key is, and nothing is written.
+		{"a NaN key is not marked: a set that would fold another key's mapping is refused", botNanKeys, &Edit{Set: one("x", "&g {.nan: A}")},
+			"", `setting "x" would change another key of the frontmatter`},
+		{"a mapping with a NaN key cannot be compared: a plain set beside it is refused", botNanKeys, &Edit{Set: one("x", "plain")},
+			"", `setting "x" would change another key of the frontmatter`},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1143,7 +1170,7 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 }
 
 // Two decoded values read the same as reflect.DeepEqual reads them, but a NaN is equal to another NaN — under
-// a map and under a slice too — and to nothing else.
+// a map and under a slice too — and to nothing else. A NaN key is never marked: it is equal to nothing.
 func TestEqualValues(t *testing.T) {
 	type tc struct {
 		name string
@@ -1165,6 +1192,8 @@ func TestEqualValues(t *testing.T) {
 		{"a text and a number of the same digits", "x: 1\n", "x: \"1\"\n", false},
 		{"a list shorter", "x: [1, 2]\n", "x: [1]\n", false},
 		{"two empty blocks", "", "", true},
+		{"two mappings with a NaN key, read twice", "x: {.nan: A}\n", "x: {.nan: A}\n", false},
+		{"two mappings of two NaN keys", "x: {.nan: A, .NaN: A}\n", "x: {.nan: A}\n", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, err := fmValues(c.a)
@@ -1222,6 +1251,22 @@ func TestKeyLine(t *testing.T) {
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: 1\n", "x:y: keep\n"}, "x"), "the colon is the separator: x:y is another key")
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: 1\r\n", "x:y: keep\r\n"}, "x"), "the same in a file written with CRLF")
 
+	// The second review's frontmatter: the value's last line is found through the parser, never assumed at the
+	// key's line — a comment after a closed quoted scalar stays, a closing quote that reads like a comment at
+	// the block's own indentation is the value's, and a `...` inside the quotes is content.
+	assert.Equal(t, [3]any{1, 2, ""}, got([]string{"type: Note\n", "x: \"hello\nworld\"\n", "  # keep\n", "owner: team\n"}, "x"),
+		"a comment after a closed quoted scalar of two lines is outside the span")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "#end\"\n", "y: 2\n"}, "x"),
+		"a closing quote at the block's own indentation, reading like a comment, ends the value")
+	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: Note\n", "x: \"hello\n", "?\n", "  end\"\n", "  # keep\n", "y: 2\n"}, "x"),
+		"a ? inside the quotes is content; the comment after the value stays")
+	assert.Equal(t, [3]any{1, 5, ""}, got([]string{"type: Note\n", "x: |+\n", "  a\n", "\n", "\n", "y: 2\n"}, "x"),
+		"the blank lines a |+ keeps are the value's")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: |\n", "  a\n", "# after\n", "y: 2\n"}, "x"),
+		"a comment at the block's own indentation after a block scalar stays")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: [a,\n", " b]\n", "  # keep\n", "y: 2\n"}, "x"),
+		"a flow collection of two lines is the value's, and the comment after it is not")
+
 	// The bot's frontmatter: `title: secret` is a line inside the scalar of x, not a key.
 	bot := []string{"type: Note\n", "x: \"hello\n", "title: secret\n", "end\"\n"}
 	assert.Equal(t, -1, got(bot, "title")[0], "a line inside a quoted scalar is no key's")
@@ -1233,9 +1278,8 @@ func TestKeyLine(t *testing.T) {
 		"the second line is inside the scalar, whatever it reads like")
 	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: \"a\u2028b\"\n", "x: \"hello\n", "x: 1\n", "end\"\n", "z: 1\n"}, "x"),
 		"a line break of another kind inside a line is a line to the scanner, and the nodes stay on their lines")
-	quoted, _, _, err := keyLine(okf.Frontmatter{Lines: []string{"\"title\": a\n", "title: b\n", "x: 1\n"}}, "title")
-	require.NoError(t, err)
-	assert.Equal(t, 1, quoted, "a quoted twin is no line of the key: the plain one is")
+	_, _, _, err := keyLine(okf.Frontmatter{Lines: []string{"\"title\": a\n", "title: b\n", "x: 1\n"}}, "title")
+	require.ErrorIs(t, err, errNotAMapping, "a quoted twin beside its plain one is one key read twice: no mapping the guard reads")
 	assert.Equal(t, -1, got([]string{"\"title\": a\n", "x: 1\n"}, "title")[0], "a quoted key is left where it stands")
 	assert.Equal(t, -1, got([]string{"title : a\n", "x: 1\n"}, "title")[0], "a space before the colon is not the plain form")
 	assert.Equal(t, -1, got([]string{"x:y: keep\n"}, "x")[0], "no line of the key")
@@ -1245,7 +1289,8 @@ func TestKeyLine(t *testing.T) {
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: old\n", "?\n", "  owner\n", ": team\n"}, "x"), "the next pair's ? is the next pair's")
 	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: one\n", "  # keep me\n", "b: two\n"}, "a"), "a comment under a plain scalar ends the span wherever it is indented")
 	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a: |\n", "  # keep me\n", "b: two\n"}, "a"), "a block scalar's deeper lines are its own")
-	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: Note\n", "a:\n", "- x\n", "  # keep me\n", "b: two\n"}, "a"), "and a sequence's")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a:\n", "- x\n", "  # keep me\n", "b: two\n"}, "a"),
+		"a comment after a sequence's last item is no line of the value's, wherever it is indented")
 	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "  #end\"\n", "y: 2\n"}, "x"),
 		"a quoted scalar of two lines keeps its last line, though it reads like a comment")
 	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "  #end\"\n"}, "x"), "and as the last pair, without the document's end")
