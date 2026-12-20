@@ -16,10 +16,12 @@ var janitorToken = &store.Token{Name: JanitorActor, Scopes: []string{store.Scope
 
 // ReleaseExpiredTasks is the janitor: every in_progress task whose lease ran
 // out — or that has no lease at all — goes back to open, as a new version
-// written by JanitorActor. The leases are expired in every database — the
-// home's first, then every base that has a database, one after another
-// (walkDatabases) — and a task is read and written through the store of its
-// base. Returns how many tasks went back, over every database.
+// written by JanitorActor. The same pass announces the live leases inside
+// their last third — a row task.lease_soon each, once (AnnounceTaskLeases).
+// The leases are read in every database — the home's first, then every base
+// that has a database, one after another (walkDatabases) — and a task is read
+// and written through the store of its base. Returns how many tasks went back,
+// over every database.
 func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 	released := 0
 	err := s.walkDatabases(ctx, "task_leases", func(ctx context.Context, repo store.Store, _ string) error {
@@ -36,6 +38,11 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 				released++
 				countsOf().releases.With(releaseExpired).Inc()
 			}
+		}
+		// The announcement beside the release, on the same ticker: a live lease inside its last third is told of
+		// once, by a row of the feed. It writes no Task and holds no lease up.
+		if _, err := repo.AnnounceTaskLeases(ctx, taskJanitorBatch, store.AuditRow{Actor: JanitorActor}); err != nil {
+			return wrap("announce task leases", err)
 		}
 		return nil
 	})
