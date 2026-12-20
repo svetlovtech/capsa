@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/filetext"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -158,6 +159,10 @@ type Service struct {
 	pluginSet atomic.Pointer[pluginSet]
 	// files reads a stored file's text (PutFile); nil: one of the configuration's, made at the first read.
 	files *filetext.Reader
+	// fileDir is CAPSA_FILES_DIR as the configuration named it, and fileStore the store it opens — made at
+	// the first upload of an asset (asset.go). Both empty: no store is set, and an upload is refused by name.
+	fileDir   string
+	fileStore filestore.Store
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index

@@ -101,7 +101,29 @@ changes by a cursor, and a file is fetched when an agent asks, never on a
 write's path. This half answers eight questions; each answer names the file and
 the line of the tree it stands on, read on 2026-12-20, and a claim about a
 provider, a model or a library carries the day of its lookup or says «not
-looked up». The code is a sketch: nothing of it is built.
+looked up». The code is a sketch, and what stands of it is named here (read on
+2026-12-20): **§8's first half is built.** The three tables
+(`0028_assets.sql`, `connections`, `connection_secrets` and `assets`, the last
+alone written); the `Store` of a directory under `CAPSA_FILES_DIR`
+(`internal/filestore`), content-addressed by the SHA-256 through an `os.Root`,
+a `Put` of a hash it holds writing nothing; the type `Asset` beside
+`DocumentType` in `okf`; an upload by both doors — `memory_attach` with
+`content_base64`, `path` the file's name under the bundle and `mime_type`
+beside it, and `POST /api/v1/bundles/{slug}/files` as multipart — and the
+ingestion of §5's text: the reader's text is the concept's body,
+`okf.ChunkBody` the chunker, the worker the vectors. An asset's row rides its
+concept's own write (`store.WriteOptions.Asset`, before the audit row and under
+the concept's guards), so a refused write leaves no half an asset; the audit
+row is `file.put`. **An asset is current knowledge:** written `status: stable`,
+found by `memory_search` and listed by `memory_list` as a concept of its type
+is, and `memory_get` reads it as any concept's. Its state is `read` at an
+upload, whatever the format: a picture is one chunk of an empty text, sent to
+no text model — its chunk pending, its vector a multimodal model's (§8's last
+row) — and a format no reader takes is stored with its facts alone and no
+chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
+`?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the S3
+store, the sources and their connections, the console's page, an image's
+vector.
 
 ### 1. The asset
 

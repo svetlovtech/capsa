@@ -67,6 +67,9 @@ type opDoc struct {
 	// body under the client's Content-Type, a GET answers them under the blob's type — application/octet-stream
 	// in the document, whichever the blob's.
 	bytesDoc string
+	// multipartDoc is set when the operation takes a file's upload as a multipart body in place of JSON: a POST
+	// takes it under multipart/form-data — the first part that names a file is the file.
+	multipartDoc string
 	// noContent says the operation answers 204 with no body beside its answer: a line whose answer depends on a
 	// parameter and carries nothing when the parameter is absent.
 	noContent bool
@@ -201,6 +204,12 @@ func operationBody(rt *route) (*yaml.Node, error) {
 			return nil, nil
 		}
 		return requiredBinary(mimeGzip, importBodyDoc), nil
+	}
+	if rt.doc.multipartDoc != "" {
+		if rt.method != http.MethodPost {
+			return nil, nil
+		}
+		return requiredBinary(mimeMultipart, rt.doc.multipartDoc), nil
 	}
 	if rt.doc.bytesDoc != "" {
 		if rt.method != http.MethodPut {

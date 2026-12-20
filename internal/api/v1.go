@@ -233,6 +233,10 @@ func (h *Handler) routes() []route {
 		both("PUT", "/bundles/{slug}/files/{path...}", store.ScopeWrite, h.putFile, &opDoc{summary: "A file stored as written under the bundle, its text read without a model and stored as a Document", kind: "bundles",
 			status: http.StatusCreated, answer: reflect.TypeFor[*service.File](), bytesDoc: fileBodyDoc,
 			refuses: "a stream that ends before the length it declared; 413 a file over CAPSA_FILE_MAX_MB, nothing stored; 415 multipart or a format no reader takes, named"}),
+		// A file goes in as an asset: multipart, its bytes in the file store, its text a concept of the type Asset (assets.go).
+		both("POST", "/bundles/{slug}/files", store.ScopeWrite, h.postFile, &opDoc{summary: "A file uploaded as an asset: its bytes in the file store by their SHA-256, its text read without a model and stored as a concept of the type Asset", kind: "bundles",
+			status: http.StatusCreated, answer: reflect.TypeFor[*service.Asset](), multipartDoc: assetBodyDoc,
+			refuses: "413 the body over CAPSA_FILE_MAX_MB, nothing stored; 415 a body that is not multipart; 503 no file store set (CAPSA_FILES_DIR)"}),
 		both("GET", "/bundles/{slug}/files/{sha256}", store.ScopeRead, h.getFile, &opDoc{summary: "A stored file's bytes as written, by its SHA-256", kind: "bundles", bytesDoc: fileAnswerDoc,
 			refuses: "a hash that is not 64 lower-case hex characters"}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,

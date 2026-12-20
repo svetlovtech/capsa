@@ -181,6 +181,9 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, revived bool, err error) {
 	b := *bp
 	defer func() { *bp = b }()
+	if err := assetOf(&o, c); err != nil {
+		return res, read, false, err
+	}
 	key := b.Slug + "/" + c.Path
 	_, _, paths := linkRows(key, o.Links)
 	d := conceptDataOf(c, paths)
@@ -239,6 +242,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				return res, read, false, err
 			}
 			id, b = made, bundle
+			if o.Asset != nil {
+				if err := insertAsset(ctx, tx, id, o.Asset); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
 		case stored.ContentHash == c.ContentHash && o.ExpectedVersion > 0 && read < o.ExpectedVersion:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
 		case stored.ContentHash == c.ContentHash && !stored.Trashed:
@@ -269,6 +277,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				return res, read, false, err
 			}
 			id = stored.ID
+			if o.Asset != nil {
+				if err := upsertAsset(ctx, tx, id, o.Asset); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
 			if handoff != "" {
 				// After the version, before the audit row: the write's guards are the note's.
 				note, err := addHandoff(ctx, tx, id, o.Audit.TokenID, handoff)

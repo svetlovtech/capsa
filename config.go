@@ -236,6 +236,10 @@ type Config struct {
 	// FileRoots are the absolute paths CAPSA_FILE_ROOTS names, the directories memory_attach may read a file from by
 	// its path. Empty, a file goes in by its URL alone.
 	FileRoots []string
+	// FilesDir is the directory CAPSA_FILES_DIR names: the file store, where the bytes of a bundle's assets
+	// live by their SHA-256 (docs/files.md). Empty: no store is set, and an upload of bytes is refused by name;
+	// the Documents' sources are the database's, as they were.
+	FilesDir string
 	// IndexBuildMem is the memory the build of the vector index takes for itself alone
 	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
 	// any case and sent as the server spells it. Unset, the server's own value stands.
@@ -456,6 +460,7 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readTextPDF,
 		(*Config).readFetchAllow,
 		(*Config).readFileRoots,
+		(*Config).readFilesDir,
 		(*Config).readWorker,
 		(*Config).readRerank,
 		(*Config).readUpdateCheck,
@@ -640,6 +645,22 @@ func (c *Config) readFileRoots() error {
 		return fmt.Errorf("CAPSA_FILE_ROOTS: %w", err)
 	}
 	c.FileRoots = roots
+	return nil
+}
+
+// readFilesDir reads CAPSA_FILES_DIR: the absolute path of the file store. Unset or empty: none is set and an
+// upload of bytes is refused by name. A path that is not absolute is refused at the load; the directory is
+// made where it stands not, by the store when the server opens it.
+func (c *Config) readFilesDir() error {
+	dir := strings.TrimSpace(os.Getenv("CAPSA_FILES_DIR"))
+	if dir == "" {
+		c.FilesDir = ""
+		return nil
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("CAPSA_FILES_DIR: %q is not an absolute path", dir)
+	}
+	c.FilesDir = filepath.Clean(dir)
 	return nil
 }
 
@@ -1573,7 +1594,11 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()
 	}
-	return service.New(st, provider, logger, svcCfg), nil
+	svc := service.New(st, provider, logger, svcCfg)
+	// The file store of an asset's bytes is named here and opened at the first upload: unset, an upload is
+	// refused by name and nothing else changes.
+	svc.SetFileDir(c.FilesDir)
+	return svc, nil
 }
 
 // openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with

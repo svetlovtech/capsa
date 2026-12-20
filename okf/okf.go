@@ -349,6 +349,11 @@ func (c *Concept) IsCurrent() bool {
 // DocumentType is the type WrapDocument gives a plain markdown file.
 const DocumentType = "Document"
 
+// AssetType is the type of an asset: a file of a bundle whose text's chunks and vectors are a concept's and
+// whose bytes live in a file store (docs/files.md). An asset is current knowledge as a Document is: the
+// searches find it and memory_list lists it.
+const AssetType = "Asset"
+
 // WrapDocument turns a plain markdown file (no OKF frontmatter) into a concept: frontmatter with a type, a
 // title from the first ATX heading (or the path), a description from the first prose line, and `generated` by
 // the importing process. Such a concept is a projection of a document that is not maintained as OKF (a README,
@@ -391,6 +396,47 @@ const (
 // FileReader is what `generated.by` names when a Document was made from a file's text: the door that stored the
 // file, never a model.
 const FileReader = "process:file"
+
+// AssetSHAKey, AssetMimeKey and AssetSourceKey are an asset's keys for the file it is: the SHA-256 of the bytes
+// a file store holds, the media type the reader of them named, and who wrote the row — upload, or connection.
+// The Document's keys are the model; the facts the worker asks by stand in the table of the assets.
+const (
+	AssetSHAKey    = "x-capsa-asset-sha256"
+	AssetMimeKey   = "x-capsa-asset-mime"
+	AssetSourceKey = "x-capsa-asset-source"
+)
+
+// AssetUpload and AssetConnection name who wrote an asset's row, as AssetSourceKey carries it.
+const (
+	AssetUpload     = "upload"
+	AssetConnection = "connection"
+)
+
+// WrapAsset turns a file's text — as a reader answers it, empty for a picture — into an asset: a concept of the
+// type Asset, a title, a description from the first prose line, and the file's facts in the frontmatter. The
+// concept's text is the file's; its bytes are a file store's, never the database's.
+func WrapAsset(id, dir, title, text, sha256, mediaType, source string) *Concept {
+	if title == "" {
+		title = path.Base(id)
+	}
+	fm := map[string]any{
+		"type":         AssetType,
+		"title":        title,
+		"description":  FirstProseLine(text),
+		"status":       StatusStable,
+		AssetSHAKey:    sha256,
+		AssetMimeKey:   mediaType,
+		AssetSourceKey: source,
+	}
+	head, _ := yaml.Marshal(fm)
+	content := "---\n" + string(head) + "---\n\n" + strings.TrimPrefix(normaliseLineEnds(text), "\n")
+	c, err := ParseConcept(id, dir, []byte(content))
+	if err != nil {
+		// A synthesized frontmatter with plain values cannot fail to parse.
+		panic("okf: wrap asset: " + err.Error())
+	}
+	return c
+}
 
 // WrapSource turns a document's text — as a reader answers it — into a Document, as WrapDocument does a plain
 // file's: a title, a description from the first prose line, `generated` by the door that stored the file, and
