@@ -1328,7 +1328,9 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const bellCut = bundle.panel({ centre: { ...bellNone, imports: { rows: [], more: true, error: null } }, counts: { leases: 0, imports: 0, misses: 0, total: 0 } })
   assert.doesNotMatch(bellCut, /Nothing to see/, 'a cut group keeps the global empty state away')
   assert.match(bellCut, /More in the journal · <a[^>]*href="\/admin\/journal"/, 'a cut group keeps its notice and its screen link')
-  assert.match(bellCut, /Nothing in the last 7 days\./, 'the two whole groups keep their line')
+  // The cut group's own line says what it covered — the part of the window that was read — never the window.
+  assert.match(bellCut, /Nothing in the part of the last 7 days that was read: the page was cut inside the window\./)
+  assert.equal(bellCut.match(/Nothing in the last 7 days\./g)?.length, 2, 'the line of a whole window stands for the two whole groups alone')
   assert.doesNotMatch(bellEmpty, /<h3/, 'the empty state stands alone: no group is drawn under it')
   assert.match(bellEmpty, /<button type="button" class="btn btn-primary" disabled="">Mark all seen<\/button>/)
   assert.doesNotMatch(bellEmpty, /href="\/admin\/logs"/, 'an empty group links to no screen')

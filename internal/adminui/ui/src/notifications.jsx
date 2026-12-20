@@ -110,7 +110,13 @@ function Group({ id, title, to, moreWords, group, seen, onRetry }) {
           </button>
         </p>
       ) : rows.length === 0 ? (
-        <p className="state">Nothing in the last {WINDOW_DAYS} days.</p>
+        // A cut page that kept no row says what it covered: the part of the
+        // window it read, never the window.
+        <p className="state">
+          {group?.more
+            ? `Nothing in the part of the last ${WINDOW_DAYS} days that was read: the page was cut inside the window.`
+            : `Nothing in the last ${WINDOW_DAYS} days.`}
+        </p>
       ) : (
         <ul className="notifications-list">
           {rows.map((row) => (
