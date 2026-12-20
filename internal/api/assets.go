@@ -94,8 +94,9 @@ func assetError(err error, limit int64) error {
 const assetBytesDoc = "With content=1 the asset's bytes as the file store holds them, under the mime type the row names; Content-Length is " +
 	"absent — the size is the row's. X-Content-Type-Options: nosniff stands on the answer, the console's own Content-Security-Policy, and " +
 	"Content-Disposition goes by the rule of a Document's source: inline for a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text alone, " +
-	"an attachment named by the sha256 for every other type — an HTML and an SVG always. A row with no hash yet, or a blob the store holds " +
-	"not, is 404 naming it; no file store set is 503 naming CAPSA_FILES_DIR."
+	"an attachment named by the sha256 for every other type — an HTML and an SVG always. An asset of a connection whose bytes were never fetched is fetched from the source on " +
+	"that ask — counted under the connection's bound and CAPSA_FILE_MAX_MB, stored by its hash, its sha256 written, the audit row file.fetch — and answered; a source that refuses is 503, a file it has no longer 404, a file over the bound 413. " +
+	"A row with no hash otherwise, or a blob the store holds not, is 404 naming it; no file store set is 503 naming CAPSA_FILES_DIR."
 
 // getAsset is the read of an asset by its concept's path: the row of the assets, or — with ?content=1 —
 // its bytes, streamed from the file store under the row's hash: nothing of the request reaches a path. The

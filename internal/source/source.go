@@ -1,0 +1,135 @@
+// Package source is the one interface of an integration that follows a folder at a provider: its changes
+// answered page by page behind a cursor the caller keeps, and a file fetched by its id when an agent asks for it
+// (docs/files.md §3). A provider is a package of its own — gdrive, dropbox, yandex — that stands a Source under
+// the registry by name; the service builds one from a connection's row and its secret, and nothing here knows a
+// store, a service or a setting. The package imports the standard library alone.
+package source
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"time"
+)
+
+// Change is one thing a source says of a file: seen for the first time, changed, or gone (Deleted). The hash is
+// as the source gives it and empty where it gives none; the path is the file's as the source knows it.
+type Change struct {
+	ExternalID string
+	Name       string
+	Path       string
+	MediaType  string
+	Size       int64
+	Hash       string
+	ModifiedAt time.Time
+	Deleted    bool
+	Link       string
+}
+
+// Ref names a file at the source: what a fetch asks by — the connection's root and the provider's id of the file.
+type Ref struct {
+	Root       string
+	ExternalID string
+	Name       string
+}
+
+// Facts are what a fetch answers beside the stream: what the provider said of the file with its bytes. The caller
+// counts the stream and decides by its own hash; the size here is the declared one.
+type Facts struct {
+	Name       string
+	MediaType  string
+	Size       int64
+	ModifiedAt time.Time
+	Link       string
+}
+
+// Source is a provider's folder: Changes walks the change log behind a cursor, Fetch answers a file's bytes.
+// The stream is the caller's to close and to count.
+type Source interface {
+	// Changes answers at most n changes after the cursor and the cursor to keep. An empty cursor is a
+	// connection's first pass: the provider says what it answers there. A page that refused is ErrRefused; a
+	// credential the provider refused is ErrCredential — and the error says never more than the status.
+	Changes(ctx context.Context, cursor string, n int) ([]Change, string, error)
+	// Fetch answers the bytes and the facts; the stream is counted by the caller.
+	Fetch(ctx context.Context, ref Ref) (io.ReadCloser, Facts, error)
+}
+
+// The refusals a source answers, told apart by the caller's pass: the error carries a status alone — never a
+// body, a credential or a file's name.
+var (
+	// ErrRefused is a page or a file the provider did not answer now: a 429, a 5xx, a timeout. The pass ends
+	// and the connection's backoff grows.
+	ErrRefused = errors.New("capsa: the source refused the request")
+	// ErrCredential is a credential the provider refused — a token that ran out and cannot be renewed. The
+	// connection is marked refused until a hand changes its secret.
+	ErrCredential = errors.New("capsa: the source refused the credential")
+	// ErrUnknownFile is a file the source no longer has: the asset is gone.
+	ErrUnknownFile = errors.New("capsa: the source has no such file")
+	// ErrUnknownProvider is a name no provider stands under in the registry.
+	ErrUnknownProvider = errors.New("capsa: no such source provider")
+	// ErrInvalidSecret is a secret the provider cannot read: refused before any request is sent.
+	ErrInvalidSecret = errors.New("capsa: the source's credential is not well-formed")
+	// ErrInvalidOptions is a connection's setting a provider cannot take — a root not written as the provider
+	// names a folder: refused before any request is sent.
+	ErrInvalidOptions = errors.New("capsa: the connection's settings are not ones the source takes")
+	// ErrTooLarge is a file over the connection's size bound, said before a byte flows: never a row, never a
+	// fetch's answer.
+	ErrTooLarge = errors.New("capsa: the file is over the connection's bound")
+)
+
+// Options are a connection's settings as a provider takes them: the root folder as the provider names it, the
+// size bound of a file in bytes and the media types the connection takes — empty, every type.
+type Options struct {
+	Root      string
+	MaxBytes  int64
+	MimeTypes []string
+	// Client is the one the provider talks by; nil is the provider's default with its timeout.
+	Client *http.Client
+}
+
+// Build stands a connection's Source up from its settings and its secret — the JSON text the connection keeps,
+// read by the service in the one method that calls the provider and handed to the build alone.
+type Build func(o Options, secret json.RawMessage) (Source, error)
+
+// Registry is the providers by name: gdrive to-day; dropbox and yandex as their steps stand them. The zero value
+// is an empty registry.
+type Registry struct {
+	providers map[string]Build
+}
+
+// Register stands a provider under its name, over one that stood there.
+func (r *Registry) Register(name string, b Build) {
+	if r.providers == nil {
+		r.providers = map[string]Build{}
+	}
+	r.providers[name] = b
+}
+
+// Names answers the providers registered, in order.
+func (r *Registry) Names() []string {
+	names := make([]string, 0, len(r.providers))
+	for name := range r.providers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Has says whether a provider stands under the name.
+func (r *Registry) Has(name string) bool {
+	_, ok := r.providers[name]
+	return ok
+}
+
+// Build answers the connection's Source: the provider's own error is answered as it is — ErrInvalidSecret
+// before any request — and a name nothing stands under is ErrUnknownProvider.
+func (r *Registry) Build(name string, o Options, secret json.RawMessage) (Source, error) {
+	b, ok := r.providers[name]
+	if !ok {
+		return nil, ErrUnknownProvider
+	}
+	return b(o, secret)
+}

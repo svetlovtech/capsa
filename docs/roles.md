@@ -50,6 +50,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Plugins: see which are on, turn one | yes: `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}` — 409 while `CAPSA_PLUGINS` names the plugins, for the configuration is the whole truth ([plugins](plugins.md)) | no (403) | `admin` |
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | A token's webhook: set, change or clear | yes: `PUT /api/admin/tokens/{id}/webhook`; an empty `url` clears | no (403) | `admin` |
+| A connection of a base — a folder of a provider followed: see, make, change, drop, sync now | yes: `GET` and `POST /api/admin/bundles/{slug}/connections`, `PATCH` and `DELETE …/connections/{id}`, `POST …/connections/{id}/sync` — the secret in no answer | no (403); a base not given is 404 | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, the documents first written over the last days (`GET /recent`), each number of Home beside last week's (`GET /trends`), usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
 | What the agents asked and did not find (`GET /api/admin/queries/misses`, `GET /api/v1/queries/misses`) | yes: every base | yes: over the bases they are given | `read`, or `admin`: over the bases the token is given |

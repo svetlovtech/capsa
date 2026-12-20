@@ -139,6 +139,7 @@ var configSettings = []setting{
 		note: "reranking: whether a configured reranker orders the answer of the vector search"},
 	{name: "CAPSA_RERANK_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.RerankTimeout) }, scope: shared},
 	{name: "CAPSA_RERANK_CANDIDATES", value: func(c *capsa.Config) string { return strconv.Itoa(c.RerankCandidates) }, scope: shared},
+	{name: "CAPSA_CONNECTION_PAGE", value: func(c *capsa.Config) string { return strconv.Itoa(c.ConnectionPage) }, scope: shared},
 	{name: "CAPSA_RERANK_MIN_SCORE", value: func(c *capsa.Config) string {
 		return strconv.FormatFloat(float64(c.RerankMinScore), 'g', -1, 32)
 	}, scope: shared},

@@ -280,6 +280,37 @@ type Store interface {
 	// whole database, and a concept in the trash is not counted.
 	CountAssetsUnread(ctx context.Context) (int64, error)
 	CountImagesUnembedded(ctx context.Context) (int64, error)
+	// The connections — a folder of a provider one bundle's files are followed by (docs/files.md §4). The doors'
+	// writes — CreateConnection, UpdateConnection, DeleteConnection — take their audit row and write it last, in
+	// the write's own transaction; a view answers the row without the secret (Connection) and the secret is read by
+	// ConnectionSecret alone. ListConnections answers a bundle's rows by id, ConnectionsDue a page of the active
+	// ones whose next pass is due, by next_pass_at and id, at most limit rows (ConnectionPageLimit when none is
+	// named). The pass's writes: ConnectionSynced moves the cursor under the cursor the pass read — one guarded
+	// statement, false when the row is no longer there to move — and writes the audit row it is given only where
+	// it landed; ConnectionFailed grows the failures in a row and moves the next pass by the delay;
+	// ConnectionRefused marks a credential the provider refused; ConnectionDue is a hand's «sync now», the next
+	// pass at once. AssetByExternal is the asset a connection knows by the provider's id of the file, with its
+	// concept's path and version — what a pass finds a change by.
+	CreateConnection(ctx context.Context, c *Connection, secret string, audit AuditRow) (*Connection, error)
+	UpdateConnection(ctx context.Context, id int64, c *Connection, secret string, audit AuditRow) (*Connection, error)
+	DeleteConnection(ctx context.Context, id int64, audit AuditRow) error
+	ListConnections(ctx context.Context, bundleID string) ([]Connection, error)
+	GetConnection(ctx context.Context, id int64) (*Connection, error)
+	ConnectionSecret(ctx context.Context, id int64) (string, error)
+	ConnectionsDue(ctx context.Context, now time.Time, limit int) ([]Connection, error)
+	ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *AuditRow) (bool, error)
+	ConnectionFailed(ctx context.Context, id int64, delay time.Duration) error
+	ConnectionRefused(ctx context.Context, id int64) error
+	ConnectionDue(ctx context.Context, id int64) error
+	// AssetFetched is a fetch on demand's write: the sha256 of the asset under a concept's path and its state at
+	// read, under the hash the asker read ("" a row that had none) and the state pending — one guarded statement,
+	// as a cursor is: false when the row is no longer as it was read, another ask having fetched it first, and
+	// the audit row it is given is written only where it landed. An unknown path is ErrNotFound.
+	AssetFetched(ctx context.Context, b *Bundle, path, expect, sha256 string, audit AuditRow) (bool, error)
+	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
+	// BundleByID is a bundle's row by its id — the pass of the connections reads it to write into the bundle a
+	// connection is bound to. An unknown id is ErrNotFound.
+	BundleByID(ctx context.Context, id string) (*Bundle, error)
 	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
 	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
 	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,

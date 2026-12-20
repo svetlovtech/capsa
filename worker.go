@@ -108,6 +108,9 @@ func (s *Server) allPasses(first bool) []workerPass {
 		{name: "release-expired-tasks", plugin: plugin.Tasks.ID, bound: janitorBound, run: s.releaseExpiredTasks},
 		{name: "expire-sessions", bound: passBound, run: s.expireSessions},
 		{name: "deliver-webhooks", bound: deliveryBound, run: s.deliverWebhooks},
+		// The connections' page and its writes: a cut leaves the rest to the next pass, which reads the page
+		// again — the cursor is moved by a page that stood whole.
+		{name: "sync-connections", bound: passBound, run: s.syncConnections},
 		// The idle stores of the bases are closed under no context: a store nobody holds is the process's own to
 		// close. Its bound is the walk's alone.
 		{name: "close-idle-base-stores", bound: passBound, run: s.closeIdleBaseStores},
@@ -356,6 +359,23 @@ func (s *Server) deliverWebhooks(ctx context.Context) error {
 	}
 	if st.Posted > 0 || st.Failed > 0 {
 		s.logger.Info("capsa: webhooks delivered", "tokens", st.Tokens, "posted", st.Posted, "failed", st.Failed, "given_up", st.GivenUp)
+	}
+	return nil
+}
+
+// syncConnections is one pass of the connections: the connections due — active, their next pass at or before
+// now — read one page of changes each behind the cursor they keep and write them as the assets' rows, in every
+// database. The bytes are never fetched here — an agent's ask does. A provider's refusal is the connection's
+// own backoff, counted; an error of the store is one line, and the next pass reads the page again.
+func (s *Server) syncConnections(ctx context.Context) error {
+	st, err := s.svc.ConnectionPass(ctx)
+	if err != nil {
+		s.failed(ctx, "capsa: the connections' pass", err)
+		return stopped(ctx)
+	}
+	if st.Changes > 0 || st.Failed > 0 || st.Refused > 0 || st.Skipped > 0 {
+		s.logger.Info("capsa: connections synced", "connections", st.Connections, "changes", st.Changes, "created", st.Created,
+			"updated", st.Updated, "gone", st.Gone, "failed", st.Failed, "refused", st.Refused, "skipped", st.Skipped)
 	}
 	return nil
 }

@@ -402,7 +402,8 @@ type Change struct {
 	// At is when the change was written.
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
-	// concept.delete, concept.restore, file.put, task.create, task.claim, task.complete, task.fail,
+	// concept.delete, concept.restore, file.put, asset.upsert, file.fetch, connection.create, connection.update,
+	// connection.delete, connection.sync, task.create, task.claim, task.complete, task.fail,
 	// task.release, task.lease_soon, bundle.import, bundle.delete, bundle.migrate,
 	// plugin.enable, plugin.disable —
 	// and, for a row of a past build only, skill.put, skill.replace_files
