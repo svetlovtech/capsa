@@ -94,15 +94,21 @@ every link does.
 **The bell** gathers what an administrator should see first, from three routes
 that stand and over the last seven days: a task whose lease ran out and the
 janitor put back to open (the change feed's newest page), an import that
-changed something and then failed (the journal's rows of the import route whose
-status is an error) and a question the agents keep asking that finds nothing
-(the misses' first page). It stands in the top bar for a session whose rail
+answered an error (the journal's rows of the import route whose status is an
+error — a status, never a claim that something changed) and a question the
+agents keep asking that finds little or nothing (the misses' first page). It stands in the top bar for a session whose rail
 names the three screens it leads to. The count is of the rows not yet seen —
 none, and the bell is quiet; the label names the count either way. The panel is
 the browser's own dialog: the focus stays in it, Escape closes it and it
 returns to the bell. Each row says what happened and when, with identifiers and
 the misses' words alone, and links to its screen — the task on the board, the
 journal, the misses page; a page that was cut inside the window says «more».
+The journal's cursor runs one way, so its window is read by widening the start
+step by step, five pages at most; when the cap stops the read inside the
+window the group is cut and keeps its notice — the empty state, which stands
+for three whole groups alone, never covers a window the read did not reach. A
+link the console takes closes the panel; a click the browser takes elsewhere,
+and one the leave guard refuses, leaves it open.
 The routes are read once when the shell mounts and again when the panel opens,
 never on a timer. Seen is the browser's memory alone — a key by the login and
 the row's key, never a miss's words — and «Mark all seen» empties the count;
