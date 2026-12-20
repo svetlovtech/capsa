@@ -181,6 +181,15 @@ func (c *Checks) write(t *testing.T) {
 	res, err = c.Host.Put(ctx, x, b, okf.Concept{ID: other, Type: typ, Content: File(typ, status, "nowhere")}, sdk.WriteOptions{MustNotExist: true})
 	require.NoError(t, err, "the bundle that refused the foreign caller's write holds nothing of it")
 	require.True(t, res.Created)
+
+	// The type is the file's as the production parser reads it — a comment beside the key leaves it the
+	// leased type —, so a file written so is refused under another caller's lease like any other.
+	commented := "---\ntype: " + typ + " # the type, a comment beside it\nstatus: " + status + "\n---\nthe fourth body " + BodyMarker + "\n"
+	c.SeatLease(t, other, y.ID)
+	stood = len(c.Log.Rows())
+	_, err = c.Host.Put(ctx, x, b, okf.Concept{ID: other, Type: typ, Content: commented}, sdk.WriteOptions{})
+	require.Error(t, err, "a leased type read from the file is refused under another caller's lease")
+	require.Len(t, c.Log.Rows(), stood, "a refused write writes no row")
 }
 
 // isRow reads one audit row: the caller's token and actor, the action, the bundle and the path, and a

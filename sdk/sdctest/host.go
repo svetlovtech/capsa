@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/svetlovtech/capsa/okf"
@@ -163,10 +162,8 @@ func (h *Host) write(c sdk.Caller, b sdk.Bundle, in okf.Concept, o sdk.WriteOpti
 		return sdk.WriteResult{ID: cur.id, Version: cur.version}, nil
 	}
 	rule := sdk.TypeRule{}
-	for _, r := range h.rules {
-		if r.Type == typeOf(in.Content) {
-			rule = r
-		}
+	if p, err := okf.ParseConcept(in.ID, "", []byte(in.Content)); err == nil {
+		rule = h.ruleOf(p.Type) // the file's type as the production parser reads it: a comment beside it, a quoted key
 	}
 	except, refuseAny := o.ExceptLeaseOf, o.AnyLeaseRefuses
 	if rule.Leased && except == "" && !refuseAny {
@@ -253,21 +250,14 @@ func mayWrite(c *sdk.Caller) bool {
 	return slices.Contains(c.Scopes, "write") || slices.Contains(c.Scopes, "admin")
 }
 
-// typeOf is the type a file names in its frontmatter.
-func typeOf(content string) string {
-	lines := strings.Split(content, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return ""
-	}
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			break
-		}
-		if v, ok := strings.CutPrefix(line, "type:"); ok {
-			return strings.Trim(strings.TrimSpace(v), `"'`)
+// ruleOf is the type rule of a type the rules name; the zero rule for one they do not.
+func (h *Host) ruleOf(typ string) sdk.TypeRule {
+	for _, r := range h.rules {
+		if r.Type == typ {
+			return r
 		}
 	}
-	return ""
+	return sdk.TypeRule{}
 }
 
 // Extension is a plugin written as the contract asks: Extension and Hosted,
