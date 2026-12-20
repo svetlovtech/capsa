@@ -129,3 +129,34 @@ func TestAPluginsWriteIntoAReadOnlyBundleIsRefused(t *testing.T) {
 	_, err = svc.GetConcept(t.Context(), tok, "kb", "notes/plugin")
 	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored")
 }
+
+// A plugin's write that is create-only and names a stored version disagrees with itself — a concept at that
+// version is there, and create-only refuses one that is — and is refused before anything is written: no row,
+// no concept. Each condition alone stands.
+func TestAPluginsWriteNamesOneVersionsCondition(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := New(f.repo, nil, slog.New(slog.DiscardHandler), Config{})
+	_, err := svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	b := f.base(t)
+	caller := sdk.Caller{ID: "tok-plugin", Name: "plugin", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	tok := tokenOf(&caller)
+	head, err := svc.Changes(t.Context(), tok, nil, f.slug, 0)
+	require.NoError(t, err)
+	concept := okf.Concept{ID: "notes/plugin", Content: playbookFile()}
+
+	_, err = svc.Put(t.Context(), caller, bundleOf(b), concept, sdk.WriteOptions{MustNotExist: true, ExpectedVersion: 1})
+	require.ErrorIs(t, err, ErrInvalidVersion, "create-only against a stored version is refused")
+	page, err := svc.Changes(t.Context(), tok, &head.Next, f.slug, 0)
+	require.NoError(t, err)
+	require.Empty(t, page.Changes, "a refusal writes no row")
+	_, err = svc.GetConcept(t.Context(), tok, f.slug, concept.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored")
+
+	res, err := svc.Put(t.Context(), caller, bundleOf(b), concept, sdk.WriteOptions{MustNotExist: true})
+	require.NoError(t, err, "create-only alone stands")
+	require.True(t, res.Created)
+	res, err = svc.Put(t.Context(), caller, bundleOf(b), concept, sdk.WriteOptions{ExpectedVersion: 1})
+	require.NoError(t, err, "the expected version alone stands")
+	require.False(t, res.Changed, "an unchanged write is a no-op")
+}

@@ -67,6 +67,9 @@ func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
 	if o.ExpectedVersion < 0 {
 		return nil, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.ExpectedVersion)
 	}
+	if o.MustNotExist && o.ExpectedVersion > 0 {
+		return nil, fmt.Errorf("%w: create-only with the expected version %d; the two conditions disagree — a concept at that version is there, and create-only refuses one that is", ErrInvalidVersion, o.ExpectedVersion)
+	}
 	var opts []WriteOption
 	switch {
 	case o.MustNotExist:
