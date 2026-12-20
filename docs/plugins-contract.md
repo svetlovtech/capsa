@@ -314,6 +314,9 @@ first.** The rows are cut before PGN3, in this order:
    bit and a string — and whose closure is one shape by generics (`:467`). One
    row of a table is one type; a plugin's group appends its rows. First, for
    it is the smallest and proves the method. Pinned by `TestCatalogRatchet`.
+   **The seam stands:** the table is `toolLines` in `internal/mcp/tools_table.go`
+   — one row a tool, its scope's bit alone — and `registerTools` walks it, the
+   extensions' rows after the built-ins' through its last argument (none stands).
 2. **ARC6 — the worker's list.** `RunWorker` (`server.go:467`) names fifteen
    calls in one loop, the tasks' janitor first (`:477`), and two passes are
    gated by hand (`:687`, `:704`). A `Pass` is a value — its cadence, its own

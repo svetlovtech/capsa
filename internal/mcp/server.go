@@ -265,7 +265,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order, skipped, bounds := s.registerTools(sdk, set, eff)
+	order, skipped, bounds := s.registerTools(sdk, set, eff, nil)
 	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
@@ -372,59 +372,56 @@ const (
 	scWrite
 )
 
+// name is the scope's string — the one a token without it is refused with. The table carries the
+// bit alone: this is the one place a bit and its string meet.
+func (s scopes) name() string {
+	switch s {
+	case scRead:
+		return store.ScopeRead
+	case scWrite:
+		return store.ScopeWrite
+	}
+	return ""
+}
+
 func scopesOf(tok *store.Token) scopes {
 	var set scopes
-	for sc, bit := range map[string]scopes{store.ScopeRead: scRead, store.ScopeWrite: scWrite} {
-		if tok != nil && tok.HasScope(sc) {
+	for _, bit := range []scopes{scRead, scWrite} {
+		if tok != nil && tok.HasScope(bit.name()) {
 			set |= bit
 		}
 	}
 	return set
 }
 
-// registerTools adds the tools the group set and the scopes both allow and returns them in the
-// order tools/list answers them, with the tools the scopes leave out and the scope each needs.
-// A tool of a group the set does not hold is an unknown tool on this server.
-func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order []string, skipped map[string]string, bounds argumentBounds) {
+// registerTools walks the table — the built-in groups' rows, then the extensions' (ext; none
+// stands until a plugin's group brings its own) — and adds the tools the group set and the
+// scopes both allow, returning them in the order tools/list answers them, with the tools the
+// scopes leave out and the scope each needs. A tool of a group the set does not hold is an
+// unknown tool on this server.
+func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []toolLine) (order []string, skipped map[string]string, bounds argumentBounds) {
 	skipped = map[string]string{}
 	bounds = newArgumentBounds()
-	listed := func(core bool, group string) bool { return eff.has(group) || (core && eff.has(GroupCore)) }
-	add := func(core bool, bit scopes, scope, group, name string, t *gomcp.Tool, register func()) {
-		if !listed(core, group) {
-			return
+	for _, line := range append(s.toolLines(), ext...) {
+		if !inGroups(eff, line) {
+			continue
 		}
-		if set&bit == 0 {
-			skipped[name] = scope
-			bounds.read(t) // its call is a row too: the row names the bundle the tool's schema defines
-			return
+		if set&line.scope == 0 {
+			skipped[line.tool.Name] = line.scope.name()
+			bounds.read(line.tool) // its call is a row too: the row names the bundle the tool's schema defines
+			continue
 		}
-		register()
+		line.register(&order, bounds, sdk)
 	}
-	add(true, scRead, store.ScopeRead, GroupMemory, searchTool.Name, searchTool, func() { addTool(&order, bounds, sdk, searchTool, s.search) })
-	add(false, scRead, store.ScopeRead, GroupMemory, contextTool.Name, contextTool, func() { addTool(&order, bounds, sdk, contextTool, s.pack) })
-	add(true, scRead, store.ScopeRead, GroupMemory, getTool.Name, getTool, func() { addTool(&order, bounds, sdk, getTool, s.get) })
-	add(false, scRead, store.ScopeRead, GroupMemory, fileTool.Name, fileTool, func() { addTool(&order, bounds, sdk, fileTool, s.file) })
-	add(true, scRead, store.ScopeRead, GroupMemory, linksTool.Name, linksTool, func() { addTool(&order, bounds, sdk, linksTool, s.links) })
-	add(false, scRead, store.ScopeRead, GroupMemory, listTool.Name, listTool, func() { addTool(&order, bounds, sdk, listTool, s.list) })
-	add(false, scRead, store.ScopeRead, GroupMemory, changesTool.Name, changesTool, func() { addTool(&order, bounds, sdk, changesTool, s.changes) })
-	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, editTool, func() { addTool(&order, bounds, sdk, editTool, s.edit) })
-	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, putTool, func() { addTool(&order, bounds, sdk, putTool, s.put) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, attachTool.Name, attachTool, func() { addTool(&order, bounds, sdk, attachTool, s.attach) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, deprecateTool, func() { addTool(&order, bounds, sdk, deprecateTool, s.deprecate) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, moveTool.Name, moveTool, func() { addTool(&order, bounds, sdk, moveTool, s.move) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, mergeTool.Name, mergeTool, func() { addTool(&order, bounds, sdk, mergeTool, s.merge) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, restoreTool.Name, restoreTool, func() { addTool(&order, bounds, sdk, restoreTool, s.restore) })
-	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, grepTool, func() { addTool(&order, bounds, sdk, grepTool, s.grep) })
-	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, lintTool, func() { addTool(&order, bounds, sdk, lintTool, s.lint) })
-	add(false, scRead, store.ScopeRead, GroupLint, healthTool.Name, healthTool, func() { addTool(&order, bounds, sdk, healthTool, s.health) })
-	add(false, scRead, store.ScopeRead, GroupTasks, taskListTool.Name, taskListTool, func() { addTool(&order, bounds, sdk, taskListTool, s.taskList) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, taskClaimTool, func() { addTool(&order, bounds, sdk, taskClaimTool, s.taskClaim) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, taskCreateTool, func() { addTool(&order, bounds, sdk, taskCreateTool, s.taskCreate) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, taskUpdateTool, func() { addTool(&order, bounds, sdk, taskUpdateTool, s.taskUpdate) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, taskNoteTool, func() { addTool(&order, bounds, sdk, taskNoteTool, s.taskNote) })
-	// memory_whoami is not gated: it is every valid token's, whatever the groups.
+	// memory_whoami is not gated: it is every valid token's, whatever the groups — after the table.
 	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
 	return order, skipped, bounds
+}
+
+// inGroups says whether the group set holds the row's tool: its own group, or the core group
+// for a core tool.
+func inGroups(eff groups, line toolLine) bool {
+	return eff.has(line.group) || (line.core && eff.has(GroupCore))
 }
 
 // addTool registers one tool under its handler and records its place. Its output schema is the
