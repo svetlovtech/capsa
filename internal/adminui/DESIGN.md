@@ -578,7 +578,7 @@ wall time. A row whose call read one concept — `memory_get`, or the GET of one
 concept's file — shows the key of the concept its read found under the call's
 name, a link to the concept: the path's segments a box each (text nodes, each
 segment encoded on its own), breaking between the segments alone and never
-inside one. A key ending in `.md` — a concept whose file is `one.md.md` —
+inside one — `pathSegments`, the helper the growth rows of Pulse import too. A key ending in `.md` — a concept whose file is `one.md.md` —
 opens that concept: the link names its file's address, the route that stays
 is the key, and the browser's reads name it the same way (`addressOf`); a row
 whose call found none shows nothing there. No row carries a
@@ -1458,7 +1458,10 @@ at the most: its name over its path, both one link to the document in Browse, th
 base's slug under them, and at the row's end the reads in words — «31 reads against
 12 (×2.6)»; «7 reads, new in the last closed week» where the week before had
 none, and no ratio is dressed against nothing; «6 reads; the week before is not
-measured» for a week before the record's first. The words name the last closed
+measured» for a week before the record's first. The path — and the name where it
+stands for a missing title — is the Journal's: a segment a box, breaking after a
+slash alone and never inside one, a segment wider than the row scrolling inside
+its box; the slug never breaks. The words name the last closed
 week, never «this week»: the week still open is not measured. Where no database's
 record covers the two closed weeks — it began in the last closed week or later, or
 holds no row — the block says «Two closed weeks are needed»; a record that began
