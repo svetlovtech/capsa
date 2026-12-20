@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
-	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/searchshape"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -89,7 +89,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	// The agent's answer: what memory_search shapes from the service's Result (its explanation is
 	// `json:"-"`), before the tool's byte budget fits it — the same shaping the tool goes through. A
 	// client's library orders the keys its own way.
-	agent, err := json.Marshal(mcp.SearchAnswer(out, nil))
+	agent, err := json.Marshal(searchshape.Answer(out, nil))
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -119,7 +119,7 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 // searchV1 is the search of /api/v1: the service's Result as it stands, each
 // hit with its passage — none of the playground's explanation is v1's shape.
 // It is not the answer memory_search gives: the tool shapes the same Result
-// into a listing (SearchAnswer), the document the console's search page shows
+// into a listing (searchshape.Answer), the document the console's search page shows
 // as the agent's answer, and asks the service for twenty hits where this
 // route, with no limit, is answered the service's default.
 func (h *Handler) searchV1(w http.ResponseWriter, r *http.Request) {

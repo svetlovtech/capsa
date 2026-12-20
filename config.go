@@ -523,7 +523,7 @@ func (c *Config) readMCP() error {
 	if c.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
 		return err
 	}
-	if c.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
+	if c.Tools, err = plugin.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	if c.Plugins, err = plugin.Parse(os.Getenv("CAPSA_PLUGINS")); err != nil {
@@ -1195,7 +1195,7 @@ func (c *Config) validateMCP() error {
 	if _, err := c.InstructionsText(); err != nil {
 		return err
 	}
-	if _, err := mcp.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
+	if _, err := plugin.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	if _, err := plugin.Parse(strings.Join(c.Plugins, ",")); err != nil {

@@ -15,21 +15,46 @@ import (
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/svetlovtech/capsa/internal/searchshape"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// The shape of a search's answer is the leaf's (internal/searchshape): the
+// console's search page reads the same shaping over the HTTP door. The names
+// the door's code and its tests stand on are the leaf's, re-declared here.
+//
 // The keys the hit, the slim row and the listing row share by name alone.
-const fieldPath = "path"
+const (
+	fieldPath    = searchshape.FieldPath
+	fieldStatus  = searchshape.FieldStatus
+	fieldTitle   = searchshape.FieldTitle
+	fieldType    = searchshape.FieldType
+	fieldVersion = searchshape.FieldVersion
 
-const fieldStatus = "status"
+	fieldText = searchshape.FieldText // a hit's passage: the chunk the search matched
 
-const fieldTitle = "title"
+	fieldSnippet = searchshape.FieldSnippet
+	fieldLinks   = searchshape.FieldLinks
+	fieldTags    = searchshape.FieldTags
+	fieldUpdated = searchshape.FieldUpdated
+)
 
-const fieldType = "type"
+var (
+	hitKeys     = searchshape.HitKeys
+	listingKeys = searchshape.ListingKeys
+	projection  = searchshape.Projection
+	project     = searchshape.Project
+	titleOf     = searchshape.TitleOf
+	hitViews    = searchshape.Hits
+	newHitView  = searchshape.NewHit
+)
 
-const fieldVersion = "version"
+type (
+	searchOutput = searchshape.Output
+	hitView      = searchshape.Hit
+)
 
 // changesTool is memory_changes: the feed of what changed, for a client that caches and
 // refetches exactly what moved. A base named is read in its own log, wherever it lives — the home's, or the
@@ -266,111 +291,6 @@ type searchInput struct {
 	Where map[string]string `json:"where"`
 	// Fields projects each hit to the named keys; empty is the listing — every key but the passage.
 	Fields []string `json:"fields"`
-}
-
-// hitView is a search hit as the answer carries it: the service's hit, whole or projected to the
-// keys the caller named (project). The derived output schema stays the full hit: a partial
-// object validates because the schema of the catalog carries no `required`.
-type hitView struct {
-	service.Hit
-	keep map[string]bool
-}
-
-// MarshalJSON is the whole hit, or only the keys `fields` named.
-func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
-	return project(h.Hit, hitKeys, h.keep)
-}
-
-// hitKeys are a hit's keys: the schema's enum and what a projection may name.
-var hitKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "heading", fieldText, "score", fieldVersion,
-	fieldSnippet, fieldLinks, fieldTags, fieldUpdated}
-
-// fieldText is a hit's passage: the chunk the search matched.
-const fieldText = "text"
-
-// The four keys beside the passage: a line or two of the chunk about the match (snippet), the concept's links both
-// ways (links), its tags (tags) and the time of its last change (updated).
-const (
-	fieldSnippet = "snippet"
-	fieldLinks   = "links"
-	fieldTags    = "tags"
-	fieldUpdated = "updated"
-)
-
-// listingKeys are a hit's keys but the passage. A search asked for no `fields` answers them: an
-// agent chooses among the titles, the ids and where the match is, then reads the concepts it
-// needs — one memory_get each — instead of paying for eight passages to read two.
-var listingKeys = slices.DeleteFunc(slices.Clone(hitKeys), func(key string) bool { return key == fieldText })
-
-// projection is the `fields` argument turned into a set: nil for every key.
-func projection(fields []string) map[string]bool {
-	if len(fields) == 0 {
-		return nil
-	}
-	keep := make(map[string]bool, len(fields))
-	for _, key := range fields {
-		keep[key] = true
-	}
-	return keep
-}
-
-// project encodes v whole when keep is nil, else as the object of only its
-// named keys — in the order of keys, which is the type's own.
-func project(v any, keys []string, keep map[string]bool) ([]byte, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("project: %w", err)
-	}
-	if keep == nil {
-		return raw, nil
-	}
-	var all map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &all); err != nil {
-		return nil, fmt.Errorf("project: %w", err)
-	}
-	var b strings.Builder
-	b.WriteByte('{')
-	first := true
-	for _, key := range keys {
-		value, there := all[key]
-		if !there || !keep[key] {
-			continue // a key the type left out (omitempty) is left out here too
-		}
-		if !first {
-			b.WriteByte(',')
-		}
-		first = false
-		b.WriteString(strconv.Quote(key))
-		b.WriteByte(':')
-		b.Write(value)
-	}
-	b.WriteByte('}')
-	return []byte(b.String()), nil
-}
-
-// searchOutput is the service's answer, declared field for field in its order, plus the budget's
-// word: shortened chunk texts, and — when even their metadata was too much — the hits left out,
-// counted.
-type searchOutput struct {
-	Mode          string    `json:"mode"`
-	Hits          []hitView `json:"hits"`
-	LowConfidence bool      `json:"low_confidence"`
-	Fallback      string    `json:"fallback_reason,omitempty"`
-	// Similar names the fallback that answered, "similar": the word search found no row and the
-	// chunks nearest to the query answer in their place. Absent when a search answered.
-	Similar  string `json:"fallback,omitempty"`
-	Reranker string `json:"reranker,omitempty"`
-	// Truncated says the answer was cut to fit the byte budget.
-	Truncated bool `json:"truncated,omitempty"`
-	// HitsDropped is how many of the lowest-ranked hits were left out; a
-	// shortened text ends with a marker saying how many bytes were cut.
-	HitsDropped int `json:"hits_dropped,omitempty"`
-	// Filtered is how many candidates the stale filter took out before the answer was chosen:
-	// a short answer after many is the candidate pool's end.
-	Filtered int `json:"filtered,omitempty"`
-	// QueryRunes is how many characters the query had when it was over the bound and was cut to
-	// its first MaxQueryRunes before the search; absent when it was searched whole.
-	QueryRunes int `json:"query_runes,omitempty" jsonschema:"how many characters the query had when it was over the server's bound and was searched as its first ones; absent when it was searched whole"`
 }
 
 type getInput struct {
@@ -943,22 +863,14 @@ func searchLimit(given int) int {
 }
 
 // SearchAnswer is a search's answer as memory_search shapes it, before the
-// byte budget: the service's result as the tool's document — the listing by
-// default (every key of a hit but the passage), the keys fields names when
-// they are given, and a title that is never empty. The console's copy of what
-// the agent gets is made by it too: one shaping, two doors.
+// byte budget: the leaf's shaping (searchshape.Answer), answered as any.
 func SearchAnswer(r *service.Result, fields []string) any { return shapedSearch(r, fields) }
 
-// shapedSearch is the one shaping of a search's answer. No fields named is
-// the listing: every key but the passage, which comes when fields names text.
+// shapedSearch is the one shaping of a search's answer, the leaf's: no fields
+// named is the listing — every key but the passage, which comes when fields
+// names text.
 func shapedSearch(r *service.Result, fields []string) searchOutput {
-	out := searchOutput{Mode: r.Mode, Hits: make([]hitView, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
-	keep := projection(fields)
-	if keep == nil {
-		keep = projection(listingKeys)
-	}
-	out.Hits = hitViews(r.Hits, keep)
-	return out
+	return searchshape.Answer(r, fields)
 }
 
 // createdRange reads a search's four bounds, created_after, created_before, updated_after and
@@ -1072,47 +984,22 @@ func (s *Server) fitSearch(out *searchOutput) {
 // that keeps it, and a hit whose chunk gave one.
 func carriesSnippet(hits []hitView) bool {
 	for i := range hits {
-		if (hits[i].keep == nil || hits[i].keep[fieldSnippet]) && hits[i].Snippet != "" {
+		if hits[i].Keeps(fieldSnippet) && hits[i].Snippet != "" {
 			return true
 		}
 	}
 	return false
-}
-
-// hitViews is the service's hits as the answer carries them: each with a
-// title that is never empty, projected to the keys keep names.
-func hitViews(hits []service.Hit, keep map[string]bool) []hitView {
-	out := make([]hitView, 0, len(hits))
-	for i := range hits {
-		h := hits[i]
-		h.Title = titleOf(h.Title, h.Path)
-		if h.Tags == nil {
-			h.Tags = []string{} // an answer's tags are an array, empty when the concept has none
-		}
-		out = append(out, hitView{Hit: h, keep: keep})
-	}
-	return out
 }
 
 // carriesText says whether the answer's hits carry the passage: a projection
 // that keeps text — or no projection at all, the whole hit.
 func carriesText(hits []hitView) bool {
 	for i := range hits {
-		if hits[i].keep == nil || hits[i].keep[fieldText] {
+		if hits[i].Keeps(fieldText) {
 			return true
 		}
 	}
 	return false
-}
-
-// titleOf is a concept's title as an answer carries it: the frontmatter's,
-// else the last segment of the path — a title is never empty in an answer of
-// memory_search, memory_get and memory_list. The store's title is untouched.
-func titleOf(title, path string) string {
-	if notBlank(title) {
-		return title
-	}
-	return path[strings.LastIndex(path, "/")+1:]
 }
 
 // cutMarker ends a shortened text, saying how many bytes were left out.
