@@ -70,7 +70,7 @@ export function setLeaveGuard(fn) {
 
 // Link is a link first — it works without the router's JavaScript path — and
 // a route change under the normal click. A modified click is the browser's.
-export function Link({ to, children, ...rest }) {
+export function Link({ to, children, onNavigate, ...rest }) {
   const navigate = useContext(NavContext)
   return (
     <a
@@ -79,6 +79,9 @@ export function Link({ to, children, ...rest }) {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
         if (leaveGuard && !leaveGuard()) return
+        // onNavigate is the accepted-navigation signal: a caller hands something over here and nowhere
+        // earlier — a modified click is the browser's, and a refused navigation leaves it be.
+        if (onNavigate) onNavigate(to)
         navigate(to)
       }}
       {...rest}

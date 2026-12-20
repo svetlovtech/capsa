@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { FILES_SHOWN, MISS_CAVEAT, askOf, attemptLine, canKeep, caseKeep, caseLine, caseUrl, casesUrl, conceptUrl, conceptsUrl, fileLine, filesOf, handOff, headingsOf, joined, legsOf, missUrl, previewOf, sentence, takeAsk } from '../src/misses-data.js'
+import { FILES_SHOWN, MISS_CAVEAT, askOf, attemptLine, canKeep, caseKeep, caseLine, caseUrl, casesUrl, conceptUrl, conceptsUrl, fileLine, filesOf, handOff, headingsOf, joined, legsOf, missUrl, onAsk, previewOf, sentence, takeAsk } from '../src/misses-data.js'
 
 const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 
@@ -41,6 +41,16 @@ test('a row asks the playground with its own base, never the picker’s', () => 
   handOff({ query: 'roll back', mode: 'fts', bundle: 'guide' })
   assert.deepEqual(takeAsk(), ask)
   assert.equal(takeAsk(), null, 'taken once')
+  // A screen that stands mounted already takes the ask as it arrives, and nothing then waits for a later mount.
+  const arrived = []
+  const end = onAsk((handed) => arrived.push(handed))
+  handOff({ query: 'roll back', mode: 'fts', bundle: 'guide' })
+  assert.deepEqual(arrived, [ask])
+  assert.equal(takeAsk(), null, 'nothing waits for a mount')
+  end()
+  handOff({ query: 'roll back', mode: 'fts', bundle: 'guide' })
+  assert.equal(arrived.length, 1, 'the listening ended')
+  assert.deepEqual(takeAsk(), ask, 'and the ask waits again')
   assert.deepEqual(legsOf(''), ['vector', 'word'])
   assert.equal(missUrl(30, 20, 'c-2'), '/api/admin/queries/misses?days=30&limit=20&cursor=c-2')
 })

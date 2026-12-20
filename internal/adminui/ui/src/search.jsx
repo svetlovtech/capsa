@@ -7,7 +7,7 @@ import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
 import Misses from './misses.jsx'
-import { MISS_DAYS, askOf, takeAsk } from './misses-data.js'
+import { MISS_DAYS, askOf, onAsk, takeAsk } from './misses-data.js'
 import * as walker from './walker.js'
 import { InspectSwitch, useInspect } from './inspect.jsx'
 import { withInspect } from './inspect.js'
@@ -273,6 +273,29 @@ export default function SearchScreen({ me }) {
   useEffect(() => {
     if (ask) run(ask.text, ask.legs)
   }, [])
+
+  // An ask handed while this screen stands mounted — from the bell's panel,
+  // open over the screen it leads to — runs as the first mount's does: the
+  // words, the legs logged and the base go to the fields and the search is
+  // asked at once, over a result the screen restores from the way back as over
+  // none. The listener stands whatever the screen restored: the ref keeps the
+  // latest `run`, with the reranker and the limit as they stand now, and a
+  // search in flight is ended by it as by a request of the user's own.
+  const latestRun = useRef(null)
+  latestRun.current = run
+  useEffect(
+    () =>
+      onAsk((handed) => {
+        setText(handed.text)
+        setLegs(handed.legs)
+        setBundle(handed.bundle)
+        // The ask replaces whatever a lookup of the log left: its failure and its retry, or its refusal.
+        setReplayError(null)
+        setDenied(false)
+        latestRun.current(handed.text, handed.legs, undefined, handed.bundle)
+      }),
+    [],
+  )
 
   // A row of the block under the hits: its words run here, in the legs its
   // search was logged with and in its own base — the picker then shows the
