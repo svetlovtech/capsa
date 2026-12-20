@@ -309,6 +309,14 @@ type ConceptContent struct {
 }
 
 // Filter narrows a search.
+// PathRow is a concept the listing by a filter names: its path, the version it stands at, its status and its type.
+type PathRow struct {
+	Path    string
+	Version int
+	Status  string
+	Type    string
+}
+
 type Filter struct {
 	// BundleID limits to one bundle ("" = every bundle).
 	BundleID string
@@ -323,6 +331,10 @@ type Filter struct {
 	// IncludeNotCurrent also returns deprecated concepts and concepts of an
 	// unknown status; current knowledge is draft and stable (OKF §5.4).
 	IncludeNotCurrent bool
+	// Statuses limits to the concepts whose status is one of them; nil names none, and the
+	// currency rule alone holds. The listing by a filter asks it, under IncludeNotCurrent,
+	// for the concepts a status stands at — the deprecated ones a retirement counts.
+	Statuses []string
 	// BundleIDs limits to these bundles regardless of BundleID: the bundle
 	// restriction of the calling token, which must hold in every search mode
 	// whether or not the request names a bundle. nil means no restriction.

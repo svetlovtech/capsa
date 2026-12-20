@@ -15,13 +15,7 @@ import (
 // restriction belongs to the filter — BundleIDs is the token's in every database asked —, never to a branch that
 // resolves a bundle name.
 func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, everyBase, error) {
-	filter := store.Filter{
-		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
-		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
-		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore,
-		ExcludePathPrefixes: q.ExcludePathPrefixes, Source: q.Source, GeneratedAfter: q.GeneratedAfter, GeneratedBefore: q.GeneratedBefore,
-		Where: q.Where,
-	}
+	filter := filterOf(q, tok)
 	if !q.Stale.Valid() {
 		return filter, everyBase{}, ErrInvalidStale
 	}
@@ -46,6 +40,18 @@ func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Quer
 	}
 	filter.BundleID = b.ID
 	return filter, everyBase{repos: []store.Store{repo}, holds: []func(){done}}, nil
+}
+
+// filterOf is the one filter both legs of a search read through, and the listing a retirement by a filter reads: every
+// choosing argument of the query as the store's Filter, the token's restriction among them.
+func filterOf(q *Query, tok *store.Token) store.Filter {
+	return store.Filter{
+		Type: q.Type, Tags: q.Tags, TagsAll: q.TagsAll, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs,
+		PathPrefix: q.PathPrefix, Stale: q.Stale, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore,
+		UpdatedAfter: q.UpdatedAfter, UpdatedBefore: q.UpdatedBefore,
+		ExcludePathPrefixes: q.ExcludePathPrefixes, Source: q.Source, GeneratedAfter: q.GeneratedAfter, GeneratedBefore: q.GeneratedBefore,
+		Where: q.Where,
+	}
 }
 
 // everyBase is the databases a read asks, each once. A read that names a base holds its one store from its first use to

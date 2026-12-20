@@ -60,6 +60,9 @@ func (b *stmt) filter(f *store.Filter, allowed []string) {
 	if !f.IncludeNotCurrent {
 		b.sql += ` AND c.status = ANY(` + b.param(currentStatuses) + `::text[])`
 	}
+	if len(f.Statuses) > 0 {
+		b.sql += ` AND c.status = ANY(` + b.param(f.Statuses) + `::text[])`
+	}
 	if f.PathPrefix != "" {
 		b.sql += ` AND starts_with(c.path, ` + b.param(f.PathPrefix) + `)`
 	}
