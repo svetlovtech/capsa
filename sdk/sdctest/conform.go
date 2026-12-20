@@ -220,7 +220,7 @@ func (c *Checks) budget(t *testing.T) {
 	require.Equal(t, budget, sdk.JSONBytes(strings.Repeat("a", budget-2)), "the measure is the JSON encoding")
 	require.True(t, c.Host.Fit(strings.Repeat("a", budget-2)))
 	require.False(t, c.Host.Fit(strings.Repeat("a", budget-1)), "an answer over the budget is not returned whole")
-	require.False(t, c.Host.Fit(make(chan int)), "an answer that does not encode stands under no budget")
+	require.False(t, c.Host.Fit(make(chan int)), "an answer that does not encode fits nothing, whatever the budget")
 }
 
 // audit is check 6: the best-effort row carries the identifiers given and the caller's own — no text.

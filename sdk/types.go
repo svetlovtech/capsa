@@ -3,6 +3,7 @@ package sdk
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"time"
 )
 
@@ -218,8 +219,9 @@ const BudgetBytes = 32 << 10
 func JSONBytes(v any) int {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		// An answer that does not encode fits nothing.
-		return 1 << 30
+		// An answer that does not encode fits nothing: the largest size there is, over every budget
+		// a configuration permits.
+		return math.MaxInt
 	}
 	return len(raw)
 }
