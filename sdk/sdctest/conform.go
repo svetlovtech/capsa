@@ -166,6 +166,10 @@ func (c *Checks) write(t *testing.T) {
 		_, err = c.Host.Put(ctx, x, b, third, o)
 		require.Error(t, err, "a lease of another token refuses the write")
 	}
+	// A leased concept replaced by a type that is not leased is a change of it all the same: the stored
+	// type keeps its rule, and another caller's lease refuses the write.
+	_, err = c.Host.Put(ctx, x, b, okf.Concept{ID: path, Type: "Note", Content: File("Note", "stable", "a note in its place "+BodyMarker)}, sdk.WriteOptions{})
+	require.Error(t, err, "a leased concept replaced by another type is refused under another caller's lease")
 	require.Len(t, c.Log.Rows(), stood, "a refused write writes no row")
 	res, err = c.Host.Put(ctx, y, b, third, sdk.WriteOptions{ExceptLeaseOf: y.ID, Audit: &sdk.AuditRow{Action: "probe.transition"}})
 	require.NoError(t, err, "the holder's own write lands")
@@ -189,14 +193,6 @@ func (c *Checks) write(t *testing.T) {
 	stood = len(c.Log.Rows())
 	_, err = c.Host.Put(ctx, x, b, okf.Concept{ID: other, Type: typ, Content: commented}, sdk.WriteOptions{})
 	require.Error(t, err, "a leased type read from the file is refused under another caller's lease")
-	require.Len(t, c.Log.Rows(), stood, "a refused write writes no row")
-
-	// A leased concept replaced by a type that is not leased is a change of it all the same: the stored
-	// type keeps its rule, and another caller's lease refuses the write.
-	c.SeatLease(t, path, y.ID)
-	stood = len(c.Log.Rows())
-	_, err = c.Host.Put(ctx, x, b, okf.Concept{ID: path, Type: "Note", Content: File("Note", "stable", "a note in its place "+BodyMarker)}, sdk.WriteOptions{})
-	require.Error(t, err, "a leased concept replaced by another type is refused under another caller's lease")
 	require.Len(t, c.Log.Rows(), stood, "a refused write writes no row")
 }
 
