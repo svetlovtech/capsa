@@ -363,12 +363,18 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrInvalidMerge), errors.Is(err, service.ErrNotVerifiable),
 		errors.Is(err, store.ErrInvalidConnection), errors.Is(err, source.ErrInvalidSecret), errors.Is(err, source.ErrInvalidOptions), // a connection's facts, its secret or its settings
-		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
-		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
-		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),
-		errors.Is(err, service.ErrUnknownPlugin),  // a plugin named by an id no plugin has
 		errors.Is(err, service.ErrEvalCaseNoBase): // a keep from a logged search that asked every base
 		status = http.StatusBadRequest
+	case errors.Is(err, source.ErrUnknownFile):
+		// A file the source has no longer: as unknown, until the next pass marks it gone.
+		status = http.StatusNotFound
+	case errors.Is(err, source.ErrTooLarge):
+		// A file over its connection's bound, said before a byte is stored.
+		status = http.StatusRequestEntityTooLarge
+	case errors.Is(err, source.ErrRefused), errors.Is(err, source.ErrCredential):
+		// The provider did not answer a fetch, or refused the connection's credential: nothing was stored, and
+		// the next ask comes again — the connection's own pass records the refusal.
+		status = http.StatusServiceUnavailable
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
 		errors.Is(err, store.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),

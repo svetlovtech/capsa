@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -305,4 +307,78 @@ func TestRefusedByRule(t *testing.T) {
 	assert.True(t, refusedByRule(ErrInvalidPath))
 	assert.False(t, refusedByRule(errors.New("the store's")))
 	assert.False(t, refusedByRule(nil))
+}
+
+// A fetch on demand: the asset's bytes are not in the pass's way; the first ask fetches the file from the source,
+// counts it under the connection's bound, stores it by its hash and writes the row's sha256 under the guard of
+// the ask's read; the second ask opens the store and asks the source nothing. A file the source lost answers as
+// unknown and stores nothing. A with-the-server test: the pass and the ask write.
+func TestConnectionAssetIsFetchedOnDemand(t *testing.T) {
+	f := newConnectionFixture(t)
+	f.svc.SetFileDir(t.TempDir())
+	b, err := f.svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	f.fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{
+		f.driveFile("f1", "notes.txt", "12", "aa"), f.driveFile("f2", "gone.txt", "3", "cc"),
+	}}})
+	f.fake.SetFiles(map[string]gdrivetest.File{
+		"f1": {ID: "f1", Name: "notes.txt", MimeType: "text/plain", Size: "12", MD5: "aa", Parents: []string{"root-folder"}},
+	}, map[string][]byte{"f1": []byte("hello, drive")})
+	c := f.connect(t)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	a, p, _ := f.asset(t, c.ID, "f1")
+	assert.Empty(t, a.SHA256, "the pass fetched nothing")
+	media := 0
+	for _, line := range f.fake.Calls() {
+		if strings.Contains(line, "alt=media") {
+			media++
+		}
+	}
+	assert.Zero(t, media, "no media was asked in the pass")
+
+	// The first ask: fetched, stored, the row written; the bytes are the file's.
+	row, rc, err := f.svc.OpenAsset(t.Context(), f.tok, f.slug, p)
+	require.NoError(t, err)
+	got, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, "hello, drive", string(got))
+	assert.Equal(t, store.AssetRead, row.State)
+	sum := sha256.Sum256([]byte("hello, drive"))
+	assert.Equal(t, hex.EncodeToString(sum[:]), row.SHA256)
+	kept, err := f.repo.GetAsset(t.Context(), b, p)
+	require.NoError(t, err)
+	assert.Equal(t, row.SHA256, kept.SHA256)
+	assert.Equal(t, store.AssetRead, kept.State)
+	media = 0
+	for _, line := range f.fake.Calls() {
+		if strings.Contains(line, "alt=media") {
+			media++
+		}
+	}
+	assert.Equal(t, 1, media, "the ask fetched the media once")
+
+	// The second ask: the store's, and the source is asked nothing more.
+	_, rc, err = f.svc.OpenAsset(t.Context(), f.tok, f.slug, p)
+	require.NoError(t, err)
+	got, err = io.ReadAll(rc)
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, "hello, drive", string(got))
+	media = 0
+	for _, line := range f.fake.Calls() {
+		if strings.Contains(line, "alt=media") {
+			media++
+		}
+	}
+	assert.Equal(t, 1, media, "the second ask opened the store")
+
+	// A file the source has no more: unknown, and nothing stored.
+	_, gone, _ := f.asset(t, c.ID, "f2")
+	_, _, err = f.svc.OpenAsset(t.Context(), f.tok, f.slug, gone)
+	assert.ErrorIs(t, err, source.ErrUnknownFile, "the source has no such file: %v", err)
+	lost, err := f.repo.GetAsset(t.Context(), b, gone)
+	require.NoError(t, err)
+	assert.Empty(t, lost.SHA256, "nothing was written for it")
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,9 +29,10 @@ func TestConnectionRoutes(t *testing.T) {
 	fake := gdrivetest.New("start-1")
 	t.Cleanup(fake.Close)
 	svc.SetSourceClient(gdrivetest.Client(fake))
-	fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{
-		{ID: "f1", Name: "notes.txt", MimeType: "text/plain", Size: "12", MD5: "aa", Parents: []string{"root-folder"}},
-	}}})
+	theFile := gdrivetest.File{ID: "f1", Name: "notes.txt", MimeType: "text/plain", Size: "12", MD5: "aa", Parents: []string{"root-folder"}}
+	fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{theFile}}})
+	fake.SetFiles(map[string]gdrivetest.File{"f1": theFile}, map[string][]byte{"f1": []byte("hello, drive")})
+	svc.SetFileDir(t.TempDir())
 	for _, slug := range []string{slugOps, slugBeta} {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"`+slug+`","title":"T"}`).status)
 	}
@@ -86,6 +88,22 @@ func TestConnectionRoutes(t *testing.T) {
 	assert.EqualValues(t, 1, r.obj()["created"], r.raw)
 	assert.EqualValues(t, 1, r.obj()["changes"], r.raw)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "POST", "/api/admin/bundles/ops/connections/999/sync", admin, "").status)
+
+	// The fetch on demand through the read door: the first ask fetches the file from the source and stores it;
+	// the second opens the store and asks the source nothing.
+	const bytes = "/api/admin/bundles/ops/assets/notes?content=1"
+	r = call(t, h, methodGET, bytes, admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "hello, drive", r.raw)
+	assert.Equal(t, 1, mediaAsks(fake))
+	r = call(t, h, methodGET, bytes, admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "hello, drive", r.raw)
+	assert.Equal(t, 1, mediaAsks(fake), "the second ask opened the store")
+	r = call(t, h, methodGET, "/api/admin/bundles/ops/assets/notes", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "read", r.obj()["state"], "the row says the bytes are in the store")
+	assert.Len(t, r.obj()["sha256"], 64)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "PATCH", "/api/admin/bundles/ops/connections/no", admin, `{}`).status)
 
 	// The token's restriction: a foreign bundle is as an unknown one, on every line; its own is open.
@@ -120,4 +138,15 @@ func TestConnectionRoutes(t *testing.T) {
 
 func itoa(n int64) string {
 	return strconv.FormatInt(n, 10)
+}
+
+// mediaAsks counts how often the provider was asked for a file's bytes.
+func mediaAsks(f *gdrivetest.Fake) int {
+	n := 0
+	for _, line := range f.Calls() {
+		if strings.Contains(line, "alt=media") {
+			n++
+		}
+	}
+	return n
 }

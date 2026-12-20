@@ -335,6 +335,51 @@ func (s *Store) ConnectionDue(ctx context.Context, id int64) error {
 	return notFoundUnlessOne(res, "connection due")
 }
 
+// AssetFetched is Store.AssetFetched: a fetch on demand's write, under the hash the asker read and the state
+// pending — one guarded statement. A row another ask fetched first changes nothing and answers false: the bytes
+// are the store's by their hash, so the asker opens them all the same. The audit row is written in the same
+// transaction, last, and only where the write landed; the feed's reader is woken once it has committed.
+func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, expect, sha256 string, audit store.AuditRow) (bool, error) {
+	landed, written := false, false
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		var id int64
+		err := tx.QueryRowContext(ctx, `UPDATE assets a SET sha256 = $1, state = $2, fetched_at = now(), updated_at = now()
+			FROM concepts c
+			WHERE c.id = a.concept_id AND c.deleted_at IS NULL AND c.bundle_id = $3 AND c.path = $4
+				AND a.sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND a.state = $6
+			RETURNING a.id`, sha256, store.AssetRead, b.ID, path, expect, store.AssetPending).Scan(&id)
+		switch {
+		case err == nil:
+			landed = true
+		case errors.Is(err, sql.ErrNoRows):
+			// The row is there and no longer as it was read, or it is not there: asked apart.
+			var stands int
+			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM assets a JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
+				WHERE c.bundle_id = $1 AND c.path = $2`, b.ID, path).Scan(&stands); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return store.ErrNotFound
+				}
+				return fmt.Errorf("asset fetched: %w", mapErr(err))
+			}
+			return nil
+		default:
+			return fmt.Errorf("asset fetched: %w", mapErr(err))
+		}
+		if err := auditRow(ctx, tx, audit, b, connectionRef(id), audit.Extra); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if written {
+		s.wakeFeed()
+	}
+	return landed, nil
+}
+
 // notFoundUnlessOne reads a statement's count: one row is the write, none is ErrNotFound.
 func notFoundUnlessOne(res sql.Result, what string) error {
 	n, err := res.RowsAffected()
