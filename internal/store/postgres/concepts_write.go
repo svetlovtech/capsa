@@ -153,6 +153,12 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		res, read, revived, err = s.writeIn(ctx, tx, c, &b, draft, actor, o, handoff)
 		return err
 	})
+	if err != nil {
+		// A result is the store's answer when it stands without an error: a write the transaction did not commit —
+		// refused in it, or failed at its commit — answers nothing beside the error, and whether it landed is
+		// read of nothing else.
+		res = store.UpsertConceptResult{}
+	}
 	if o.Audit != nil {
 		// A refused write carries its audit row too (the row is the request's last entry, under
 		// the same condition), so it changed the feed as a landed write did.
