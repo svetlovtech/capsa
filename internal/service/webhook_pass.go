@@ -61,7 +61,7 @@ var errWebhookDialRefused = errors.New("a webhook is never posted to a loopback 
 func webhookDialControl(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		return err
+		return fmt.Errorf("webhook dial: %w", err)
 	}
 	if ip := net.ParseIP(host); ip != nil && refusedWebhookIP(ip) {
 		return errWebhookDialRefused
@@ -112,7 +112,7 @@ func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 	}
 	for i := range due {
 		if err := ctx.Err(); err != nil {
-			return out, err
+			return out, fmt.Errorf("webhook pass: %w", err)
 		}
 		tok := &due[i]
 		if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
@@ -143,7 +143,8 @@ func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *Web
 		s.webhookWarn(err, "the feed was not read", tok.Name)
 		return
 	}
-	for _, ch := range rows {
+	for i := range rows {
+		ch := &rows[i]
 		status, err := s.postWebhook(ctx, tok, ch)
 		if err != nil {
 			attempts := tok.WebhookAttempts + 1
@@ -178,16 +179,16 @@ func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *Web
 // `<timestamp>.<body>`. The answer is the status the receiver gave (0 when none answered) and whether the post
 // was taken. A failure's error may carry the address (a client's does): it is never logged, and the pass logs
 // the status and the token's name.
-func (s *Service) postWebhook(ctx context.Context, tok *store.Token, ch store.Change) (int, error) {
+func (s *Service) postWebhook(ctx context.Context, tok *store.Token, ch *store.Change) (int, error) {
 	body, err := json.Marshal(WebhookEvent{
 		Cursor: ch.Cursor, At: ch.At, Kind: ch.Kind, Actor: ch.Actor, Bundle: ch.Bundle, Path: ch.Path, Version: ch.Version,
 	})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("webhook body: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tok.WebhookURL, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("webhook request: %w", err)
 	}
 	ts := s.now().Unix()
 	req.Header.Set("Content-Type", "application/json")
@@ -196,7 +197,7 @@ func (s *Service) postWebhook(ctx context.Context, tok *store.Token, ch store.Ch
 	req.Header.Set(HeaderWebhookSignature, signWebhook(tok.WebhookSecret, ts, body))
 	res, err := s.webhookClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("webhook post: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, webhookDiscard))

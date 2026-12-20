@@ -165,14 +165,14 @@ func (f *deliveryFixture) write(bundle, path string) {
 // assertSigned checks one post against the fixture: the signature is the HMAC-SHA256 the test computes itself over
 // `<timestamp>.<body>` under the secret, the event is the kind, and the body is the feed's row — seven keys, and
 // neither mark of the concept.
-func (f *deliveryFixture) assertSigned(p aPost, kind string) map[string]any {
+func (f *deliveryFixture) assertSigned(p aPost) map[string]any {
 	f.t.Helper()
 	mac := hmac.New(sha256.New, []byte(fixtureWebhookSecret()))
 	mac.Write([]byte(p.timestamp))
 	mac.Write([]byte("."))
 	mac.Write([]byte(p.body))
 	require.Equal(f.t, "sha256="+hex.EncodeToString(mac.Sum(nil)), p.signature, "the signature over <timestamp>.<body>")
-	require.Equal(f.t, kind, p.event)
+	require.Equal(f.t, store.ActionConceptPut, p.event)
 	require.Equal(f.t, f.clock.Unix(), jsonInt(p.timestamp), "the timestamp is the clock's unix seconds")
 	require.NotContains(f.t, p.body, headingMark)
 	require.NotContains(f.t, p.body, bodyMark)
@@ -210,8 +210,8 @@ func TestWebhookDelivery(t *testing.T) {
 		st = f.pass()
 		require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 2}, st)
 		require.Equal(t, 2, f.rec.count())
-		first := f.assertSigned(f.rec.at(0), "concept.put")
-		second := f.assertSigned(f.rec.at(1), "concept.put")
+		first := f.assertSigned(f.rec.at(0))
+		second := f.assertSigned(f.rec.at(1))
 		require.Equal(t, "notes/one", first["path"])
 		require.Equal(t, "notes/two", second["path"])
 		require.Less(t, first["cursor"], second["cursor"], "in order")
@@ -238,7 +238,7 @@ func TestWebhookDelivery(t *testing.T) {
 		require.Zero(t, f.rec.count())
 		f.write("other", "notes/there")
 		require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, f.pass())
-		body := f.assertSigned(f.rec.at(0), "concept.put")
+		body := f.assertSigned(f.rec.at(0))
 		require.Equal(t, "other", body["bundle"])
 	})
 
@@ -297,7 +297,7 @@ func TestWebhookDelivery(t *testing.T) {
 		f := newDeliveryFixture(t, func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) }).withWebhook()
 		f.pass()
 		f.write(fixtureOps, "notes/lost")
-		for i := 0; i < webhookMaxAttempts; i++ {
+		for i := range webhookMaxAttempts {
 			f.clock = f.clock.Add(2 * time.Hour)
 			require.Equal(t, 1, f.pass().Failed, "attempt %d", i+1)
 		}
@@ -310,7 +310,7 @@ func TestWebhookDelivery(t *testing.T) {
 		st := f.pass()
 		require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st, "the change after is posted; nothing is given up again")
 		require.Equal(t, 1, f.rec.count())
-		body := f.assertSigned(f.rec.at(0), "concept.put")
+		body := f.assertSigned(f.rec.at(0))
 		require.Equal(t, "notes/after", body["path"])
 	})
 
@@ -318,7 +318,7 @@ func TestWebhookDelivery(t *testing.T) {
 		f := newDeliveryFixture(t, nil).withWebhook()
 		f.pass()
 		const total = WebhookPassChanges + 5
-		for i := 0; i < total; i++ {
+		for i := range total {
 			f.write(fixtureOps, "notes/many-"+strconv.Itoa(i))
 		}
 		st := f.pass()
@@ -390,5 +390,8 @@ func TestProductionWebhookClientRefusesLoopback(t *testing.T) {
 	require.NoError(t, err)
 	res, err := newWebhookClient().Do(req)
 	require.Error(t, err, "a loopback address is refused at the dial")
+	if res != nil {
+		_ = res.Body.Close()
+	}
 	require.Nil(t, res)
 }
