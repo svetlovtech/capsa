@@ -628,10 +628,11 @@ on `main`.
 9. stdio transport — done (`capsa mcp`).
 10. Memory is stored while the session lives — `skills/capsa-checkpoint` is
     the procedure — and no queue is built or planned: the episode log stays
-    gone. `memory_restore` brings a concept back from the trash; a version's
-    restore is not planned, by choice: `memory_get` reads a version (`version`)
-    and a write stores what was read. capsa forgets nothing; the agent curates
-    (`skills/capsa-curate`).
+    gone. `memory_move` renames a document and carries every link to it, the
+    old path to the trash; `memory_restore` brings a concept back from there; a
+    version's restore is not planned, by choice: `memory_get` reads a version
+    (`version`) and a write stores what was read. capsa forgets nothing; the
+    agent curates (`skills/capsa-curate`).
 11. The data's protection is the host's: [docs/hardening.md](docs/hardening.md).
 12. Native loading, after 0.3.0: Skills over MCP, if anyone asks for them —
     design.md §7's rejection of MCP resources is reversed for that extension
