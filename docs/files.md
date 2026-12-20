@@ -298,7 +298,20 @@ Per provider, from its own documentation:
   ([Retrieve changes](https://developers.google.com/workspace/drive/api/guides/manage-changes),
   read on 2026-12-20). `changes.watch` subscribes to the change log and
   «notifications don't contain details about the changes» — a wake-up alone
-  (the same page). Push through Pub/Sub: not looked up.
+  (the same page). **Push through Pub/Sub is not in v1:** it needs a public
+  push endpoint a personal installation behind a loopback has not — the pass
+  follows by its cursor and `next_pass_at`, and «sync now» is the person's
+  wake-up. **What stands** (`internal/source/gdrive`, its fake
+  `gdrivetest`): the first pass lists the folder behind the start token
+  (`files.list`, `q='<root>' in parents and trashed = false`), then keeps the
+  start token and walks `changes.list`; a file's path is its name alone —
+  `parents` are ids, never names; a file is fetched by `files/{id}?alt=media`;
+  the credential is a refresh token with the application's id and secret
+  (`{"client_id","client_secret","refresh_token"}` in `connection_secrets`),
+  exchanged at `https://oauth2.googleapis.com/token` and kept in memory for its
+  `expires_in` ([the OAuth page for web servers](https://developers.google.com/identity/protocols/oauth2/web-server),
+  read 2026-12-20). A file is filtered before it is a row — the provider's own
+  formats, a type the connection takes not, a size over the bound.
 - **Dropbox** — `list_folder` and its cursor: the page tells to call
   `list_folder/continue` «to get the latest changes for each user», keeping the
   latest cursor per account; the webhook is a `POST` whose body names the
@@ -377,8 +390,8 @@ bundle-restricted token gets the 404 of a foreign bundle through
 | `POST /api/admin/bundles/{slug}/connections/{id}/sync` | sync now: `next_pass_at` to now, the pass run in line and its counts answered |
 
 A webhook's own route — a provider's `POST`, outside the bearer as the login's
-routes are, under the signature and the challenge — is the Google Drive step's and the
-Dropbox step's to place, with the provider's page.
+routes are, under the signature and the challenge — is the Dropbox step's to
+place, with the provider's page; Google Drive's pass needs none.
 
 ### 5. Ingestion
 
@@ -503,7 +516,7 @@ piece re-reads them the day it starts, and binds its code to them.
 |---|---|---|
 | The asset and the local store | the three tables, the store of the directory, an upload, the text, the vectors, `memory_file`, the two HTTP doors — two steps if the first grows past one | nothing that blocks: to-day a family is a file of `internal/store/` and its implementation on PostgreSQL, in the same pull request; the day the composed store lands, the family becomes a store of its own |
 | S3 as a store | a second `filestore.Store` | none — outside `store.Store`, behind the interface of answer 2 |
-| Google Drive as a source | `source.Source` over the `changes` feed, its pass | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
+| Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source | `source.Source` over `list_folder`, its pass, the webhook's route | the worker's list, and the webhook's route pattern (#1071) |
 | Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
 | The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
