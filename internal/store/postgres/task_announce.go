@@ -80,7 +80,7 @@ func (s *Store) AnnounceTaskLeases(ctx context.Context, limit int, third time.Du
 				continue // renewed, released or taken again since the read
 			}
 			if err != nil {
-				return fmt.Errorf("%s: %w", op, err)
+				return fmt.Errorf("%s: %w", op, mapErr(err))
 			}
 			a := store.AnnouncedLease{ConceptID: c.id, BundleID: c.bundleID, Slug: c.slug, Path: c.path, Holder: c.holder,
 				LeaseUntil: utc(until), SecondsLeft: left, Third: bound}
