@@ -581,7 +581,37 @@ type Token struct {
 	// it with the row, and the service cuts the token's rights by it. Nil on the installation's token and on
 	// every read but that one. Never serialized: a transport answers what it is admitted to, never this.
 	Account *TokenAccount `json:"-"`
+	// Webhook is the token's webhook as every answer shows it — nil, the property absent as on every token made
+	// before it was recorded, when the token names none. The address's host alone and the delivery's state: never
+	// the address whole, never the secret.
+	Webhook *TokenWebhook `json:"webhook,omitempty"`
+	// The webhook's own columns, as the row holds them. Never serialized: a transport answers Webhook alone, and
+	// the secret is the service's to show once.
+	WebhookURL           string     `json:"-"`
+	WebhookSecret        string     `json:"-"`
+	WebhookCursor        *int64     `json:"-"`
+	WebhookAttempts      int        `json:"-"`
+	WebhookNextAttemptAt *time.Time `json:"-"`
+	WebhookLastStatus    *int       `json:"-"`
+	WebhookFailingSince  *time.Time `json:"-"`
+	WebhookGivenUp       int64      `json:"-"`
 }
+
+// TokenWebhook is a token's webhook as every answer shows it: the host of its address alone, whether a signing
+// secret stands beside it, and the delivery's state — the changes waiting after the cursor, the last status the
+// receiver answered, since when the delivery fails and how many changes were given up. A view never answers more
+// of a webhook than this.
+type TokenWebhook struct {
+	Host         string     `json:"host"`
+	Secret       bool       `json:"secret"`
+	Pending      int64      `json:"pending"`
+	LastStatus   *int       `json:"last_status,omitempty"`
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+	GivenUp      int64      `json:"given_up"`
+}
+
+// HasWebhook says whether the token names a webhook: an address stands on its row.
+func (t *Token) HasWebhook() bool { return t.WebhookURL != "" }
 
 // TokenAccount is the account a token is made for, as the one read of a request finds it: the role, whether it
 // is disabled, and the grants as they stand there — each with the base's id and slug, the level and the tool
