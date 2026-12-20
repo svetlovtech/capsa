@@ -189,7 +189,7 @@ func (s *S3) Put(ctx context.Context, sum string, size int64, r io.Reader) error
 func verified(sum string, size int64, r io.Reader) (io.ReadSeeker, func(), error) {
 	done := func() {}
 	if rs, ok := r.(io.ReadSeeker); ok {
-		if err := check(rs, nil, sum, size); err != nil {
+		if err := verify(rs, nil, sum, size); err != nil {
 			return nil, done, err
 		}
 		if _, err := rs.Seek(-size, io.SeekCurrent); err != nil {
@@ -205,7 +205,7 @@ func verified(sum string, size int64, r io.Reader) (io.ReadSeeker, func(), error
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 	}
-	if err := check(r, f, sum, size); err != nil {
+	if err := verify(r, f, sum, size); err != nil {
 		done()
 		return nil, done, err
 	}
@@ -216,9 +216,9 @@ func verified(sum string, size int64, r io.Reader) (io.ReadSeeker, func(), error
 	return f, done, nil
 }
 
-// check reads exactly size bytes of r — into w when one is given, and into the hash always — and checks
+// verify reads exactly size bytes of r — into w when one is given, and into the hash always — and checks
 // them against the hash: exactly the declared count, no byte more, and the SHA-256 of it all is the name.
-func check(r io.Reader, w io.Writer, sum string, size int64) error {
+func verify(r io.Reader, w io.Writer, sum string, size int64) error {
 	h := sha256.New()
 	var dst io.Writer = h
 	if w != nil {

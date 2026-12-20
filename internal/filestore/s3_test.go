@@ -141,8 +141,6 @@ func sumBytes(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToStrin
 // a stream that is no seeker: the store's Put takes an io.Reader.
 type plainReader struct{ io.Reader }
 
-func o(v S3Options) *S3Options { return &v }
-
 func openS3(t *testing.T, o *S3Options, bound int64) *S3 {
 	t.Helper()
 	s, err := NewS3(o, bound)
@@ -152,7 +150,7 @@ func openS3(t *testing.T, o *S3Options, bound int64) *S3 {
 
 func TestS3RoundTrip(t *testing.T) {
 	f := newFakeS3(t)
-	s := openS3(t, o(f.options()), 0)
+	s := openS3(t, new(f.options()), 0)
 	ctx := context.Background()
 	for _, b := range [][]byte{[]byte("hello, bucket"), {}, bytes.Repeat([]byte("x"), 1<<16)} {
 		sum := sumBytes(b)
@@ -175,7 +173,7 @@ func TestS3RoundTrip(t *testing.T) {
 
 func TestS3AKnownHashWritesNothing(t *testing.T) {
 	f := newFakeS3(t)
-	s := openS3(t, o(f.options()), 0)
+	s := openS3(t, new(f.options()), 0)
 	b := []byte("once")
 	sum := sumBytes(b)
 	require.NoError(t, s.Put(context.Background(), sum, int64(len(b)), bytes.NewReader(b)))
@@ -214,7 +212,7 @@ func TestS3PutRefusesWhatIsNotItsHash(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeS3(t)
-			s := openS3(t, o(f.options()), 10)
+			s := openS3(t, new(f.options()), 10)
 			err := s.Put(context.Background(), c.sum, c.size, plainReader{c.give})
 			require.Error(t, err)
 			if c.sized {
@@ -232,7 +230,7 @@ func TestS3PutRefusesWhatIsNotItsHash(t *testing.T) {
 
 func TestS3PutSpoolsAStreamThatCannotSeek(t *testing.T) {
 	f := newFakeS3(t)
-	s := openS3(t, o(f.options()), 0)
+	s := openS3(t, new(f.options()), 0)
 	b := []byte("spooled, then sent")
 	sum := sumBytes(b)
 	require.NoError(t, s.Put(context.Background(), sum, int64(len(b)), plainReader{io.LimitReader(bytes.NewReader(append(b, '!')), int64(len(b)))}))
@@ -264,7 +262,7 @@ func TestS3PutIsSentUnderItsChecksum(t *testing.T) {
 
 func TestS3Delete(t *testing.T) {
 	f := newFakeS3(t)
-	s := openS3(t, o(f.options()), 0)
+	s := openS3(t, new(f.options()), 0)
 	ctx := context.Background()
 	b := []byte("gone")
 	sum := sumBytes(b)
@@ -329,7 +327,7 @@ func TestNewS3RefusesByName(t *testing.T) {
 			assert.NotContains(t, err.Error(), ":b@", "a password never reaches an error")
 		})
 	}
-	s := openS3(t, o(f.options()), 7<<20)
+	s := openS3(t, new(f.options()), 7<<20)
 	assert.Equal(t, int64(7<<20), s.Max())
 	_, err := NewS3(&S3Options{}, 0)
 	assert.ErrorIs(t, err, ErrNoBucket)
@@ -337,7 +335,7 @@ func TestNewS3RefusesByName(t *testing.T) {
 
 func TestS3MapsTheServiceAnswer(t *testing.T) {
 	f := newFakeS3(t)
-	s := openS3(t, o(f.options()), 0)
+	s := openS3(t, new(f.options()), 0)
 	ctx := context.Background()
 	sum := sumBytes([]byte("none"))
 	_, err := s.Stat(ctx, sum)
@@ -374,7 +372,7 @@ func TestS3MapsTheServiceAnswer(t *testing.T) {
 
 func TestS3ACallThatEnded(t *testing.T) {
 	f := newFakeS3(t)
-	s := openS3(t, o(f.options()), 0)
+	s := openS3(t, new(f.options()), 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := s.Put(ctx, sumBytes([]byte("four")), 4, bytes.NewReader([]byte("four")))
