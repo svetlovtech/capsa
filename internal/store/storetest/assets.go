@@ -30,6 +30,42 @@ func Assets(t *testing.T, newStore Factory) {
 		theAssetRowGoesWithTheConceptForGood(t, newStore)
 	})
 	t.Run("the waiting are a page by their next attempt", func(t *testing.T) { theWaitingAssetsAreAPage(t, newStore) })
+	t.Run("the assets are counted unread and unembedded", func(t *testing.T) { theAssetsAreCountedUnreadAndUnembedded(t, newStore) })
+}
+
+// theAssetsAreCountedUnreadAndUnembedded: one asset at read with no chunk — a format no reader took — is
+// counted unread, and one whose chunk is a picture's, of an empty text, unembedded; a text with its chunks
+// is in neither, and a concept in the trash in neither.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theAssetsAreCountedUnreadAndUnembedded(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/none", ""), b, "tok",
+		store.WriteOptions{Asset: upload("files/none", assetSum(1), 1, store.AssetRead)})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/one", ""), b, "tok",
+		store.WriteOptions{Chunks: []store.ChunkInput{{Text: ""}}, Asset: upload("shots/one", assetSum(2), 1, store.AssetRead)})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "notes/text", "a text"), b, "tok",
+		store.WriteOptions{Chunks: []store.ChunkInput{{Text: "a text"}}, Asset: upload("notes/text", assetSum(3), 1, store.AssetRead)})
+	require.NoError(t, err)
+
+	unread, err := r.CountAssetsUnread(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), unread, "the format no reader took alone")
+	images, err := r.CountImagesUnembedded(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), images, "the picture alone")
+
+	// A concept in the trash is in neither count.
+	_, err = r.TrashConcept(ctx, b.ID, "files/none", store.WriteOptions{ExpectedVersion: res.Version},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	unread, err = r.CountAssetsUnread(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, unread, "the one at read with no chunk is in the trash")
 }
 
 // assetConcept is a concept of the type Asset under a path, its body the given one.
