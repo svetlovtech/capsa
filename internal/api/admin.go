@@ -17,6 +17,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/updatecheck"
 )
@@ -361,6 +362,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidWebhook), // an address under the rule of a webhook (service.validWebhook)
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrInvalidMerge), errors.Is(err, service.ErrNotVerifiable),
+		errors.Is(err, store.ErrInvalidConnection), errors.Is(err, source.ErrInvalidSecret), errors.Is(err, source.ErrInvalidOptions), // a connection's facts, its secret or its settings
 		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),

@@ -335,6 +335,12 @@ func (h *Handler) routes() []route {
 		forAnySession("DELETE", "/tokens/{id}", h.revokeToken),
 		// A token's webhook — set, changed or cleared: an administrator's alone (tokens.go).
 		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook),
+		// A connection — a folder of a provider one bundle's files are followed by: the admin API's alone (connections.go).
+		adminOnly("GET", "/bundles/{slug}/connections", h.listConnections),
+		adminOnly("POST", "/bundles/{slug}/connections", h.createConnection),
+		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection),
+		adminOnly("DELETE", "/bundles/{slug}/connections/{id}", h.deleteConnection),
+		adminOnly("POST", "/bundles/{slug}/connections/{id}/sync", h.syncConnection),
 		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
 		adminOnly("GET", "/users", h.listUsers),
 		adminOnly("POST", "/users", h.createUser),

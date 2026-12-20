@@ -62,6 +62,35 @@ func (s *Service) SetSources(r *source.Registry) { s.sources = r }
 // to the provider's hosts alone. Set before a pass runs.
 func (s *Service) SetSourceClient(c *http.Client) { s.sourceClient = c }
 
+// Connection answers one connection of a bundle — its row without the secret; another bundle's as an unknown one.
+func (s *Service) Connection(ctx context.Context, tok *store.Token, slug string, id int64) (*store.Connection, error) {
+	repo, b, err := s.connectionBundle(ctx, tok, slug, false)
+	if err != nil {
+		return nil, err
+	}
+	return s.connectionOf(ctx, repo, b, id)
+}
+
+// FillFrom completes a change's body where the door takes it in part: what the body leaves out stays as the
+// connection's — the title, the root, the mime types (an empty list is given as one), the bound and the state.
+func (in *ConnectionInput) FillFrom(cur *store.Connection) {
+	if in.Title == "" {
+		in.Title = cur.Title
+	}
+	if in.Root == "" {
+		in.Root = cur.Root
+	}
+	if in.MimeTypes == nil {
+		in.MimeTypes = cur.MimeTypes
+	}
+	if in.MaxMB == 0 {
+		in.MaxMB = cur.MaxMB
+	}
+	if in.State == "" {
+		in.State = cur.State
+	}
+}
+
 // ConnectionInput is a connection as a door takes it: the settings whole, the provider at the make, and the
 // secret where one is given — the JSON the provider's page asks for, pasted by an administrator; at a change an
 // absent one leaves the secret as it stands.
