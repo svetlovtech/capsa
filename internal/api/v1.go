@@ -239,6 +239,10 @@ func (h *Handler) routes() []route {
 			refuses: "413 the body over CAPSA_FILE_MAX_MB, nothing stored; 415 a body that is not multipart; 503 no file store set (CAPSA_FILES_DIR)"}),
 		both("GET", "/bundles/{slug}/files/{sha256}", store.ScopeRead, h.getFile, &opDoc{summary: "A stored file's bytes as written, by its SHA-256", kind: "bundles", bytesDoc: fileAnswerDoc,
 			refuses: "a hash that is not 64 lower-case hex characters"}),
+		// An asset comes back by its concept's path: its row, or with content=1 its bytes from the file store (assets.go).
+		both("GET", "/bundles/{slug}/assets/{path...}", store.ScopeRead, h.getAsset, &opDoc{summary: "An asset's row by its concept's path; with content=1 its bytes", kind: "bundles", answer: reflect.TypeFor[*store.Asset](), bytesDoc: assetBytesDoc,
+			query:   []queryDoc{{"content", typeBoolean, "1: the asset's bytes as the file store holds them; absent: the asset's row. Any other value is refused"}},
+			refuses: "a content that is neither absent nor 1"}),
 		both("PUT", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.putConcept, &opDoc{summary: "A concept's whole file, stored", kind: kindConcepts, status: http.StatusCreated,
 			body: reflect.TypeFor[conceptPutBody](), answer: reflect.TypeFor[conceptPutView]()}),
 		// The restore names its kind before the path, as the versions and the chunks do: the mux cannot follow a

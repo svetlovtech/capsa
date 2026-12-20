@@ -121,6 +121,28 @@ func TestOpenAPIDocumentNamesTheEmptyAnswerOfADelete(t *testing.T) {
 	assert.Contains(t, kept, "content", "and carries the concept")
 }
 
+// An asset's door answers its row as JSON and, with content=1, its bytes: the document declares the two
+// under one status, and its path is the concept's — not a file's name, which the Document's put takes alone.
+func TestOpenAPIDocumentNamesTheBytesBesideTheRow(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	paths := doc["paths"].(map[string]any)
+	asset, _ := paths["/api/v1/bundles/{slug}/assets/{path}"].(map[string]any)["get"].(map[string]any)
+	require.NotNil(t, asset, "the asset's door is in the document")
+	content := asset["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	require.Contains(t, content, mimeJSON, "the row")
+	require.Contains(t, content, mimeOctetStream, "the bytes beside it")
+	for _, p := range asset["parameters"].([]any) {
+		if param := p.(map[string]any); param["name"] == "path" {
+			assert.Contains(t, param["description"], "the concept's path")
+		}
+	}
+	file, _ := paths["/api/v1/bundles/{slug}/files/{sha256}"].(map[string]any)["get"].(map[string]any)
+	content = file["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	assert.Contains(t, content, mimeOctetStream, "a stored file answers bytes alone")
+	assert.NotContains(t, content, mimeJSON)
+}
+
 // TestRouteTable pins the table against the two APIs: every line is under
 // /api/admin; a line of /api/v1 carries the least scope that fits it —
 // read for a read, write for a write — and a document with an answer; a
@@ -180,10 +202,10 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	// 36 is the tree's count: every line of /api/v1, among them the trash's listing on both doors and the
-	// upload of a file as an asset.
-	require.Equal(t, 36, v1, "the lines of /api/v1")
-	require.Len(t, ids, 36, "an operation id a line")
+	// 37 is the tree's count: every line of /api/v1, among them the trash's listing on both doors, the
+	// upload of a file as an asset and the asset's read door.
+	require.Equal(t, 37, v1, "the lines of /api/v1")
+	require.Len(t, ids, 37, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

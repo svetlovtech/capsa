@@ -102,6 +102,8 @@ func TestV1Routes(t *testing.T) {
 		"PUT /bundles/{slug}/concepts/{path...}": http.StatusOK,
 		// the walk's path is no hash: a stored file is asked for by 64 hex characters
 		"GET /bundles/{slug}/files/{sha256}": http.StatusBadRequest,
+		// the seeded concept is no asset: a path that is not one answers the not-found of a concept
+		"GET /bundles/{slug}/assets/{path...}": http.StatusNotFound,
 		// a task that is done is neither open nor in progress: an invalid request
 		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
 		// the seeded concept is live: a restore is the write's conflict
@@ -261,6 +263,7 @@ func TestV1BundleRestriction(t *testing.T) {
 		"POST /bundles/{slug}/restore/{path...}", "GET /bundles/{slug}/trash",
 		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
 		"PUT /bundles/{slug}/files/{path...}", "GET /bundles/{slug}/files/{sha256}", "POST /bundles/{slug}/files",
+		"GET /bundles/{slug}/assets/{path...}",
 		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/review",
 		"GET /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim",
 		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
@@ -269,7 +272,7 @@ func TestV1BundleRestriction(t *testing.T) {
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 32, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 33, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
@@ -296,12 +299,13 @@ func TestV1BundleRestriction(t *testing.T) {
 // token is 401.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
-	// The tree's index of /api/v1: 18 reads and 18 writes — the trash's listing, GET /bundles/{slug}/trash,
-	// among the reads; the upload of a file as an asset, POST /bundles/{slug}/files, among the writes.
+	// The tree's index of /api/v1: 19 reads and 18 writes — the trash's listing, GET /bundles/{slug}/trash,
+	// and an asset's read, GET /bundles/{slug}/assets/{path}, among the reads; the upload of a file as an
+	// asset, POST /bundles/{slug}/files, among the writes.
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 18, 18}, {"reader", f.reader, 18, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 18, 18}} {
+	}{{"full", f.full, 19, 18}, {"reader", f.reader, 19, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 19, 18}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)

@@ -120,7 +120,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	assert.Contains(t, reader.fails(toolMemoryStore, `{"bundle":"ops","path":"x","content":"c"}`), `this token (reader-lean) has no "write" scope`)
 
 	// A token without the field sees the installation's: twenty-one tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 21)
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 22)
 
 	// The installation's groups are met with the token's: a group the
 	// installation leaves out is on no token's listing.

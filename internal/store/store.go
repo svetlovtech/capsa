@@ -274,6 +274,12 @@ type Store interface {
 	// when none is named). The row itself is written by the concept's write alone (WriteOptions.Asset).
 	GetAsset(ctx context.Context, b *Bundle, path string) (*Asset, error)
 	AssetsWaiting(ctx context.Context, after *AssetCursor, limit int) ([]Asset, error)
+	// CountAssetsUnread is how many assets of the database stand at read with no chunk — a format no
+	// reader took: stored with its facts alone. CountImagesUnembedded is how many carry a picture's
+	// chunk, of an empty text, with no vector: made by a multimodal model, not a text's. Both are of the
+	// whole database, and a concept in the trash is not counted.
+	CountAssetsUnread(ctx context.Context) (int64, error)
+	CountImagesUnembedded(ctx context.Context) (int64, error)
 	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
 	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
 	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,

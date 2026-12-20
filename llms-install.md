@@ -41,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` their commands add it: `opencode`, `claude-code`, `codex`. The token is in neither command line nor file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. As a client of a server, `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` their commands add it: `opencode`, `claude-code`, `codex`. The token is in neither command line nor file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. As a server's client, `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
@@ -79,6 +79,7 @@ It becomes the bundle `kb` — all in one, mounted into the container. `pending_
 - `memory_search` (`read`): finds by meaning or by words; a listing.
 - `memory_context` (`read`): a context pack: hits, passages, links.
 - `memory_get` (`read`): a concept, `outline`, `paths`, `sections`; `inspect` reads uncounted.
+- `memory_file` (`read`): a stored file's facts and text.
 - `memory_links` (`read`): a concept's links: titles and ids, both ways.
 - `memory_list` (`read`): lists a bundle's concepts.
 - `memory_changes` (`read`): every write's feed.

@@ -160,10 +160,12 @@ func operation(rt *route) (*yaml.Node, error) {
 }
 
 // pathDoc is what the document says of a path parameter: a file's line says of its name and of its hash
-// what they are there, the rest is the common text.
-func pathDoc(doc *opDoc, name string) string {
+// what they are there, the rest is the common text — a line that answers a row with a query beside its
+// bytes (an asset's door) takes the concept's path, as any concept's line does.
+func pathDoc(rt *route, name string) string {
+	doc := rt.doc
 	switch {
-	case doc.bytesDoc == "":
+	case doc.bytesDoc == "" || doc.answer != nil && rt.method == http.MethodGet:
 	case name == "path":
 		return "the file's name under the bundle; the Document's path is it with its extension taken off"
 	case name == "sha256":
@@ -177,7 +179,7 @@ func pathDoc(doc *opDoc, name string) string {
 func operationParameters(rt *route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
-		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt.doc, name)))
+		params.Content = append(params.Content, parameter(name, paramInPath, pathParamType(name), pathDoc(rt, name)))
 	}
 	for _, q := range rt.doc.query {
 		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
@@ -241,8 +243,8 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
 		return binaryAnswer(rt), nil
 	}
-	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet {
-		return bytesAnswer(rt.doc.summary, mimeOctetStream, fileAnswerDoc, errorDescription(rt.doc)), nil
+	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet && rt.doc.answer == nil {
+		return bytesAnswer(rt.doc.summary, mimeOctetStream, rt.doc.bytesDoc, errorDescription(rt.doc)), nil
 	}
 	if rt.doc.answer == nil {
 		return nil, errors.New("the document needs the answer's type")
@@ -255,9 +257,14 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 	if status == 0 {
 		status = 200
 	}
+	content := ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})
+	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet {
+		// A line whose answer depends on a query: the row as JSON, and the bytes beside it (an asset's door).
+		content.Content = append(content.Content, ystr(mimeOctetStream), ymap(nodePair{keySchema, binarySchema(rt.doc.bytesDoc)}))
+	}
 	answers := []nodePair{{strconv.Itoa(status), ymap(
 		nodePair{keyDescription, ystr(rt.doc.summary)},
-		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})},
+		nodePair{keyContent, content},
 	)}}
 	if rt.doc.noContent {
 		answers = append(answers, nodePair{"204", ymap(nodePair{keyDescription, ystr(noContentDoc)})})

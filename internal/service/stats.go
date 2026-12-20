@@ -27,6 +27,11 @@ type Stats struct {
 	// normalisation (CAPSA_FTS_NORM) was off and not reached by the worker's pass or `capsa index` yet; found
 	// through their text meanwhile. Zero with the setting off, when no pass runs.
 	WordsWaiting int64 `json:"words_waiting"`
+	// AssetsUnread counts the assets at read with no chunk — a format no reader took, stored with its
+	// facts alone. ImagesUnembedded counts the assets whose chunk is a picture's, of an empty text, with
+	// no vector: made by a multimodal model, not a text's. Both over every database, as NearWaiting.
+	AssetsUnread     int64 `json:"assets_unread"`
+	ImagesUnembedded int64 `json:"image_unembedded"`
 	// Blobs is what the databases hold of blobs — how many, and their bytes. A blob no concept cites stays:
 	// no prune of blobs is built.
 	Blobs store.BlobSizes `json:"blobs"`
@@ -64,12 +69,24 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
+	unread, err := sum(ctx, s, "assets_unread", func(ctx context.Context, repo store.Store) (int64, error) {
+		return repo.CountAssetsUnread(ctx)
+	})
+	if err != nil {
+		return nil, wrap("assets unread", err)
+	}
+	images, err := sum(ctx, s, "image_unembedded", func(ctx context.Context, repo store.Store) (int64, error) {
+		return repo.CountImagesUnembedded(ctx)
+	})
+	if err != nil {
+		return nil, wrap("images unembedded", err)
+	}
 	blobs, err := s.blobSizes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
-		WordsWaiting: words, Blobs: blobs, Resends: s.repo.Resends()}, nil
+		WordsWaiting: words, AssetsUnread: unread, ImagesUnembedded: images, Blobs: blobs, Resends: s.repo.Resends()}, nil
 }
 
 // blobSizes is what every database holds of blobs — one count a database, the home's first, and the sum of the two
