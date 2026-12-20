@@ -213,6 +213,20 @@ const moveSchema = `{
   "additionalProperties": false
 }`
 
+// mergeSchema is memory_merge's input: a bundle and the two paths of one bundle's documents — the one kept and the one
+// dropped, named as memory_get names a path — and the kept path's expected version, as every write takes one.
+const mergeSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "keep": {"type": "string"},
+    "drop": {"type": "string"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the kept path's stored version; absent: no check"}
+  },
+  "required": ["bundle", "keep", "drop"],
+  "additionalProperties": false
+}`
+
 // expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
 // n must be the stored version. A deprecation or an edit makes no sense for a concept that does not
 // exist, so their properties have a minimum of 1.

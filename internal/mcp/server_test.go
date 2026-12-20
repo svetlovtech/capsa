@@ -231,7 +231,8 @@ var bare = map[string]bool{
 	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, keyContent: true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
 	"section": true, "version": true, "path_prefix": true, "stale": true, "items": true,
-	"to": true, // the new path of a move, as path names the old one
+	"to":   true,               // the new path of a move, as path names the old one
+	"keep": true, "drop": true, // the two paths of a merge: the one kept and the one dropped
 }
 
 // readTools are the tools a host may auto-approve.
@@ -246,9 +247,9 @@ func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
 		tokenReader: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
-		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore,
+		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
-		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore,
+		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -310,7 +311,7 @@ func TestSchemas(t *testing.T) {
 		"search": searchSchema, "get": getSchema, "list": listSchema, keyPut: putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
 		toolTaskCreate: taskCreateSchema, toolTaskList: taskListSchema, toolTaskClaim: taskClaimSchema, toolTaskUpdate: taskUpdateSchema, toolTaskNote: taskNoteSchema,
-		"changes": changesSchema, "move": moveSchema,
+		"changes": changesSchema, "move": moveSchema, "merge": mergeSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
@@ -340,7 +341,7 @@ func TestSchemas(t *testing.T) {
 	// expected_version means one thing on every write: memory_store takes the
 	// three states (0 creates only); a deprecation or an edit of what does
 	// not exist makes no sense, so theirs starts at 1.
-	for name, schema := range map[string]string{keyPut: putSchema, "deprecate": deprecateSchema, "edit": editSchema, "move": moveSchema} {
+	for name, schema := range map[string]string{keyPut: putSchema, "deprecate": deprecateSchema, "edit": editSchema, "move": moveSchema, "merge": mergeSchema} {
 		var s map[string]any
 		require.NoError(t, json.Unmarshal([]byte(schema), &s), name)
 		prop := s["properties"].(map[string]any)[fieldExpectedVersion].(map[string]any)
@@ -474,15 +475,15 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore, toolMemoryWhoami}
+	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only":    {GroupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:12:12]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:13:13]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
 		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore,
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -503,8 +504,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, twenty tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 20)
+	// Nothing given: every group, twenty-one tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 21)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -2380,7 +2381,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 20, "the writer's tools")
+			require.Len(t, tools.Tools, 21, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
@@ -2947,6 +2948,82 @@ func TestMemoryMoveIsUnknownOutsideItsGroup(t *testing.T) {
 	e := &endpoint{t: t, url: served(t, core), token: f.plain[tokenAdmin]}
 	assert.NotContains(t, mustNames(t, e), toolMemoryMove)
 	status, unknown := e.rpc("tools/call", `{"name":"`+toolMemoryMove+`","arguments":{"bundle":"ops","path":"notes/a","to":"notes/b"}}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, -32602, unknown.Error.Code)
+	assert.Contains(t, unknown.Error.Message, "unknown tool")
+}
+
+// memory_merge joins two documents by the service's door: the kept one takes the dropped one's blocks, every document
+// that named the dropped path is written to name the kept one, and the dropped one is deprecated pointing at the kept.
+// The answer is identifiers and counts: the two paths, the kept path's version, how many blocks were taken, the heading
+// paths the kept one had and how many documents were rewritten — never a content.
+func TestMemoryMerge(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "runbooks/restore", "---\ntype: Playbook\ntitle: Restore\ndescription: How to restore\n---\n# Restore\n\nSteps here.\n")
+	f.put(t, opsBundle, "notes/restore-old", "---\ntype: Note\ntitle: Restore old\n---\nOld intro.\n\n# Restore\n\nThe kept text stands.\n\n# Checks\n\n- [x] one\n")
+	f.put(t, opsBundle, "notes/linker", "---\ntype: Note\ntitle: Linker\n---\n[old](../notes/restore-old.md)\n")
+	f.put(t, opsBundle, "a/b/deep", "---\ntype: Note\ntitle: Deep\n---\nSee [old](../../notes/restore-old.md).\n")
+
+	got := writer.must(toolMemoryMerge, `{"bundle":"ops","keep":"runbooks/restore","drop":"notes/restore-old"}`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, "keep": "runbooks/restore", "drop": "notes/restore-old", "version": float64(2),
+		"sections": float64(2), "standing": []any{"Restore"}, "relinked": float64(2)}, got)
+	kept := writer.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)
+	assert.Equal(t, "---\ntype: Playbook\ntitle: Restore\ndescription: How to restore\n---\n# Restore\n\nSteps here.\n\nOld intro.\n\n# Checks\n\n- [x] one\n", kept[keyContent])
+	assert.EqualValues(t, 2, kept["version"])
+	assert.Contains(t, writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/linker"}`)[keyContent], "[old](../notes/../runbooks/restore.md)", "a linker's target names the kept path, written the way the old one was")
+	dropped := writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/restore-old"}`)
+	assert.Equal(t, "deprecated", dropped[keyStatus])
+	assert.Contains(t, dropped[keyContent], "superseded_by: /runbooks/restore.md\n")
+	assert.NotContains(t, writer.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/restore"}`), "notes/restore-old", "a deprecated concept leaves the listing")
+	feed := writer.must(toolMemoryChanges, `{"since":0,"bundle":"ops"}`)
+	assert.Equal(t, 2, kindsOf(feed, "concept.merge", "runbooks/restore"), "the kept document's write and the merge's summary — the tool adds none")
+	assert.Equal(t, 1, kindsOf(feed, "concept.move", "notes/linker"), "the linkers' rows are the move's")
+	assert.Equal(t, 1, kindsOf(feed, "concept.move", "a/b/deep"))
+}
+
+// The refusals of memory_merge, in the house's forms: every one an isError naming no value of a document, and the
+// schema's before the handler reads the call.
+func TestMemoryMergeRefusesAsTheDoorDoes(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: A\n---\nA private sentence.\n")
+	f.put(t, opsBundle, "notes/b", "---\ntype: Note\ntitle: B\n---\nAnother private sentence.\n")
+	f.put(t, opsBundle, "tasks/t", "---\ntype: Task\ntitle: A task\nstatus: open\n---\nDo it.\n")
+	const call = `{"bundle":"ops","keep":"notes/a","drop":"`
+
+	assert.Equal(t, "Error: memory_merge: capsa: invalid merge: notes/a is named twice", writer.fails(toolMemoryMerge, call+`notes/a"}`))
+	assert.Contains(t, writer.fails(toolMemoryMerge, call+`notes/ghost"}`), "Error: memory_merge: not found: ops/notes/ghost; memory_search or memory_list shows the paths of ops")
+	assert.Contains(t, writer.fails(toolMemoryMerge, `{"bundle":"ops","keep":"notes/ghost","drop":"notes/b"}`), "Error: memory_merge: not found: ops/notes/ghost; memory_search or memory_list shows the paths of ops")
+	assert.Equal(t, "Error: memory_merge: capsa: invalid merge: tasks/t is a task; its body is the task tools' to write", writer.fails(toolMemoryMerge, `{"bundle":"ops","keep":"tasks/t","drop":"notes/b"}`))
+	assert.Equal(t, "Error: memory_merge: capsa: invalid merge: tasks/t is a task; its body is the task tools' to write", writer.fails(toolMemoryMerge, call+`tasks/t"}`))
+	assert.Equal(t, "Error: memory_merge: notes/a is at version 1, not 3; memory_get it, then write with expected_version 1", writer.fails(toolMemoryMerge, call+`notes/b","expected_version":3}`))
+	assert.Equal(t, "Error: memory_merge: capsa: invalid concept path: escapes the bundle", writer.fails(toolMemoryMerge, call+`../notes/new"}`), "a path outside the bundle is not a concept's")
+	assert.Contains(t, reader(t, f).fails(toolMemoryMerge, call+`notes/b"}`), `this token (reader) has no "write" scope`)
+	assert.Contains(t, writer.fails(toolMemoryMerge, `{"bundle":"ghost","keep":"notes/a","drop":"notes/b"}`), "Error: memory_merge: capsa: bundle not found: ghost; memory_whoami lists the bundles this token may read")
+	for _, text := range []string{writer.fails(toolMemoryMerge, call+`notes/a"}`), writer.fails(toolMemoryMerge, call+`notes/b","bunde":"y"}`)} {
+		assert.NotContains(t, text, "private sentence", "a refusal names no content")
+	}
+
+	// The schema refuses what the service's door does not take: `drop` is required, a version starts at 1, no other key.
+	assert.Contains(t, writer.fails(toolMemoryMerge, `{"bundle":"ops","keep":"notes/a"}`), "drop")
+	assert.Contains(t, writer.fails(toolMemoryMerge, call+`notes/b","expected_version":0}`), "expected_version")
+	assert.Contains(t, writer.fails(toolMemoryMerge, call+`notes/b","bunde":"y"}`), "bunde")
+
+	// A refusal wrote nothing: the two concepts stand as they were and the feed has no merge.
+	assert.EqualValues(t, 1, writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)["version"])
+	assert.Equal(t, "Note", writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b"}`)[keyType])
+	assert.Zero(t, kindsOf(writer.must(toolMemoryChanges, `{"since":0,"bundle":"ops"}`), "concept.merge", "notes/a"))
+}
+
+// The tool is of the memory group and not of the core set: on a server of the core alone it is an unknown tool,
+// as every tool of a group the configuration leaves out.
+func TestMemoryMergeIsUnknownOutsideItsGroup(t *testing.T) {
+	f := newFixture(t)
+	core := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupCore}})
+	e := &endpoint{t: t, url: served(t, core), token: f.plain[tokenAdmin]}
+	assert.NotContains(t, mustNames(t, e), toolMemoryMerge)
+	status, unknown := e.rpc("tools/call", `{"name":"`+toolMemoryMerge+`","arguments":{"bundle":"ops","keep":"notes/a","drop":"notes/b"}}`)
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, -32602, unknown.Error.Code)
 	assert.Contains(t, unknown.Error.Message, "unknown tool")
