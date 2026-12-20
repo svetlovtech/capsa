@@ -187,7 +187,15 @@ type deprecateRaceStore struct {
 	armed        bool
 	breakRows    bool
 	rowArmed     bool
+	// loseAnswer makes the next write of a deprecation answer as a commit whose answer did not arrive: the store's
+	// own write stands when writeThrough is set, and a result — Changed, as the store once answered beside a
+	// failed commit — comes back beside the error, where nobody reads it.
+	loseAnswer   bool
+	writeThrough bool
 }
+
+// errAnswerLost is a store call that failed with its answer lost: the commit may have stood or not.
+var errAnswerLost = errors.New("the connection closed before the commit's answer")
 
 func (d *deprecateRaceStore) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) ([]store.PathRow, int, error) {
 	rows, count, err := d.Store.ListConceptPaths(ctx, f, limit)
@@ -216,6 +224,13 @@ func (d *deprecateRaceStore) StoredConceptOf(ctx context.Context, b *store.Bundl
 }
 
 func (d *deprecateRaceStore) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's own signature takes the options by value
+	if d.loseAnswer && o.Audit != nil && o.Audit.Action == store.ActionConceptDeprecate {
+		d.loseAnswer = false
+		if d.writeThrough {
+			_, _ = d.Store.UpsertConceptIn(ctx, c, b, actor, o)
+		}
+		return store.UpsertConceptResult{Changed: true, Version: c.Version + 1}, errAnswerLost
+	}
 	res, err := d.Store.UpsertConceptIn(ctx, c, b, actor, o)
 	if err == nil && o.Audit != nil && o.Audit.Action == store.ActionConceptDeprecate {
 		d.armed = true
@@ -252,6 +267,7 @@ func TestDeprecateManyStopsAtWhatChangedSinceTheListing(t *testing.T) {
 			require.NotNil(t, res.Stopped, "the run stops at the changed concept")
 			assert.Equal(t, "facts/stale", res.Stopped.Path)
 			assert.Contains(t, res.Stopped.Reason, tc.reason)
+			assert.NotContains(t, res.Stopped.Reason, "did not arrive", "a refusal says in its own words that nothing was written")
 			assert.Equal(t, []string{"facts/beta"}, res.Paths, "the one before it in the listing's order was written")
 			assert.Equal(t, 1, res.Deprecated)
 			assert.Equal(t, 1, res.Already, "the one deprecated before the confirm is counted by its status")
@@ -290,4 +306,73 @@ func TestDeprecateManyCountsACommittedWriteWhoseViewFailed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A write whose store call failed ends the run at its path, and nothing of a result beside the error is read: the
+// concept is not counted in deprecated, whether the commit stood or it did not, and the reason says that the
+// store's answer did not arrive — the dry run says where the concept stands. What stands after it is not written.
+func TestDeprecateManyStopsAtAWriteWhoseAnswerDidNotArrive(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stands bool
+	}{
+		{"the commit stood and its answer was lost", true},
+		{"the commit failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			seedDeprecate(t, svc, writer, f.slug, 0)
+			svc.repo = &deprecateRaceStore{Store: repo, loseAnswer: true, writeThrough: tc.stands}
+			res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, Tags: []string{"old"}}, true)
+			require.NoError(t, err)
+			require.NotNil(t, res.Stopped, "the run stops at the write")
+			assert.Equal(t, "facts/beta", res.Stopped.Path, "the first path of the listing's order")
+			assert.Equal(t, "put concept: "+errAnswerLost.Error()+"; the store's answer did not arrive; the dry run says where the concept stands", res.Stopped.Reason)
+			assert.Equal(t, 0, res.Deprecated, "a result beside the error is nobody's to read")
+			assert.Equal(t, []string{}, res.Paths)
+			assert.Equal(t, 1, res.Already)
+			after := mustGet(t, svc, writer, f.slug, "howto/run")
+			assert.Equal(t, 1, after.Version, "what stands after the stopped path was not written")
+			assert.Equal(t, okf.StatusStable, after.Status)
+			// The dry run reads where the concept stands.
+			svc.repo = repo
+			dry, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, Tags: []string{"old"}}, false)
+			require.NoError(t, err)
+			beta := mustGet(t, svc, writer, f.slug, "facts/beta")
+			if tc.stands {
+				assert.Equal(t, 2, dry.Count, "the write the store committed")
+				assert.Equal(t, "deprecated", beta.Status)
+			} else {
+				assert.Equal(t, 3, dry.Count, "the commit that failed wrote nothing")
+				assert.Equal(t, okf.StatusStable, beta.Status)
+			}
+		})
+	}
+}
+
+// The one-concept form's answer and errors change by nothing: a view that fails after the committed write answers
+// the view's error in its words, the write standing; a store call that fails answers its error, and no result
+// stands beside it.
+func TestDeprecateConceptAnswersAsBefore(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	seedDeprecate(t, svc, writer, f.slug, 0)
+	race := &deprecateRaceStore{Store: repo}
+	svc.repo = race
+	_, err := svc.DeprecateConcept(t.Context(), writer, f.slug, "facts/beta", "")
+	assert.EqualError(t, err, "neighbors of facts/beta: the view's read broke")
+	var unread *viewUnreadError
+	assert.ErrorAs(t, err, &unread, "said apart: the store committed the write")
+	beta := mustGet(t, svc, writer, f.slug, "facts/beta")
+	assert.Equal(t, 2, beta.Version, "the write stands")
+	assert.Equal(t, "deprecated", beta.Status)
+
+	race.loseAnswer = true
+	v, err := svc.DeprecateConcept(t.Context(), writer, f.slug, "facts/stale", "")
+	assert.EqualError(t, err, "put concept: "+errAnswerLost.Error())
+	assert.Nil(t, v)
+	race.loseAnswer = true
+	v, res, err := svc.deprecateConceptResult(t.Context(), writer, f.slug, "facts/stale", "")
+	assert.EqualError(t, err, "put concept: "+errAnswerLost.Error())
+	assert.Nil(t, v)
+	assert.Equal(t, store.UpsertConceptResult{}, res, "no result beside the error")
 }

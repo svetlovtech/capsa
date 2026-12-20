@@ -38,8 +38,8 @@ type DeprecateStop struct {
 // current concepts the filter keeps, Paths the first of them in the store's order, Truncated true when Count stands
 // over those named, and Cap the number one confirm retires at the most. With confirm, Deprecated is how many the
 // store committed, Already how many under the filter stood deprecated when the confirm began, Paths the first
-// written, and Stopped the write that failed — a concept replaced since the listing, a Task met under a path —;
-// nil when every one was written.
+// written, and Stopped the write that failed — a concept replaced since the listing, a Task met under a path, a
+// store call whose answer did not arrive —; nil when every one was written.
 type DeprecateManyResult struct {
 	Bundle     string         `json:"bundle"`
 	Count      int            `json:"count"`
@@ -64,8 +64,10 @@ func (q *Query) filters() bool {
 // among them — and names the first paths. With confirm every concept the filter keeps at that moment is deprecated,
 // each through DeprecateConcept with no replacement under the version the listing read: its own version and its own
 // audit row, in the listing's order; a write that fails ends the run there and the answer names it, and the same
-// confirm again retires the rest. A write the store committed counts as written when the view read after it fails. A
-// filter that keeps more than DeprecateCap is refused before anything is written. The refusals write nothing: a
+// confirm again retires the rest. A write the store committed counts as written when the view read after it fails;
+// a write whose store call failed stops the run — a refusal in its own words, and any other failure with the
+// write's outcome unknown, the reason saying so. A filter that keeps more than DeprecateCap is refused before
+// anything is written. The refusals write nothing: a
 // token without write, a bundle the token may not touch or that is read-only, a query that names no filter, the
 // type Task — a task's status is the task tools' to write. No model is called.
 func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query, confirm bool) (*DeprecateManyResult, error) {
@@ -139,23 +141,24 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 		}
 		// The version the listing read is the write's expected one: a concept replaced since is a conflict, and the
 		// run stops there.
-		v, landed, err := s.deprecateConceptResult(ctx, tok, b.Slug, row.Path, "", ExpectVersion(row.Version))
-		switch {
-		case err != nil && !landed.Changed:
-			// The store refused the write, or failed it: nothing landed, and the run stops at the path.
+		_, landed, err := s.deprecateConceptResult(ctx, tok, b.Slug, row.Path, "", ExpectVersion(row.Version))
+		var unread *viewUnreadError
+		if err != nil && !errors.As(err, &unread) {
+			// The store's call failed: it refused the write, or its answer did not arrive. The run stops at the
+			// path, and landed is nobody's to read — a result is read only where the store answered without an
+			// error.
 			failure, stoppedAt = err, row.Path
-		case err != nil:
-			// The store committed the write and the view read after it failed: written all the same — the commit is
-			// known by the store's own result, never by a later read — and the run goes on.
-			unviewed++
-			written = append(written, row.Path)
-		case v.Changed:
-			written = append(written, row.Path)
-		default:
-			res.Already++
-		}
-		if failure != nil {
 			break
+		}
+		if err != nil {
+			// The store committed the write — landed is its answer, under no error — and the view read after it
+			// failed: written all the same, and the run goes on.
+			unviewed++
+		}
+		if landed.Changed {
+			written = append(written, row.Path)
+		} else {
+			res.Already++
 		}
 	}
 	if unviewed > 0 {
@@ -166,7 +169,26 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 		res.Paths = res.Paths[:deprecateShown]
 	}
 	if failure != nil {
-		res.Stopped = &DeprecateStop{Path: stoppedAt, Reason: failure.Error()}
+		res.Stopped = &DeprecateStop{Path: stoppedAt, Reason: stopReason(failure)}
 	}
 	return res, nil
+}
+
+// stopReason words the end of a run at a write whose store call failed. A refusal the contract names says in its
+// own words that nothing was written. Any other failure — a commit whose answer did not come back — leaves the
+// write's outcome unknown, and the reason says so: the dry run reads where the concept stands.
+func stopReason(err error) string {
+	if refused(err) {
+		return err.Error()
+	}
+	return err.Error() + "; the store's answer did not arrive; the dry run says where the concept stands"
+}
+
+// refused says whether a write's error is a refusal the contract names — the store's guards and the service's,
+// each saying that nothing was written — against a failure whose answer did not arrive.
+func refused(err error) bool {
+	return errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) || errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, store.ErrMoved) || errors.Is(err, ErrReadOnly) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNoBundle) ||
+		errors.Is(err, ErrInvalidVersion) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrMalformedFrontmatter) ||
+		errors.Is(err, ErrTaskBody) || errors.Is(err, ErrInvalidDeprecate)
 }

@@ -44,11 +44,24 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 	}
 	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o)
 	if err != nil {
-		return nil, false, res, err
+		// The store's call failed — it refused, or its answer did not arrive: the commit's outcome is the error's to
+		// say — and a result is read only where the store answered without one.
+		return nil, false, store.UpsertConceptResult{}, err
 	}
 	v, created, err := s.written(ctx, b, row, res)
-	return v, created, res, err
+	if err != nil {
+		// The store committed the write and the view read after it failed: said apart, the view's error carried.
+		return v, created, res, &viewUnreadError{err}
+	}
+	return v, created, res, nil
 }
+
+// viewUnreadError is the failure of the view read after a write the store committed: the write stands, the result
+// beside the error is the store's own, and the error carries the view's — its words, its sentinels.
+type viewUnreadError struct{ err error }
+
+func (e *viewUnreadError) Error() string { return e.err.Error() }
+func (e *viewUnreadError) Unwrap() error { return e.err }
 
 // writeAttempts bounds the optimistic write: a pre-read that went stale is read
 // again and decided again this many times, then it answers the conflict.
@@ -123,7 +136,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		// An unchecked write that met another: read again, decide again.
 	}
 	if err != nil {
-		return nil, nil, res, s.writeAnswer(ctx, repo, tok, stored, err)
+		return nil, nil, store.UpsertConceptResult{}, s.writeAnswer(ctx, repo, tok, stored, err)
 	}
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
 }
