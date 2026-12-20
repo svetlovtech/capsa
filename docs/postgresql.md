@@ -1267,9 +1267,11 @@ the account the read below brings with the token.
 | --- | --- | --- |
 | `CreateTokenWithGroups`, `CreateTokenWithExpiry`, `CreateTokenFor` | one transaction: `INSERT … RETURNING`, then the audit row; the last writes `user_id`, NULL for the other two | `token.name`, `token.hash`, `users_pkey` (the reference) |
 | `GetTokenByHash` | one statement: `FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.hash = $1`, and a subselect over `user_bundles` for the account's grants as they stand | `token.hash`, `users_pkey`, `user_bundles_pkey` |
-| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1` | `tokens_pkey`, `token.name` |
-| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1` | `tokens_newest_first`, `users_pkey` |
+| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1`; then `ChangesPending` once, on a token that names a webhook with a cursor | `tokens_pkey`, `token.name` |
+| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1`; the rows are closed before `ChangesPending` is asked, once a token that names a webhook with a cursor | `tokens_newest_first`, `users_pkey` |
 | `RevokeToken` | one transaction: `SELECT … FOR UPDATE`, one guarded `UPDATE`, then the audit row | `tokens_pkey` |
+| `SetTokenWebhook` | one transaction: `UPDATE … WHERE id = $1 AND revoked_at IS NULL RETURNING`, then the audit row (`token.webhook`) | `tokens_pkey` |
+| `ClearTokenWebhook` | one transaction: `SELECT webhook_url IS NOT NULL … FOR UPDATE`, the `UPDATE` alone where a webhook stands, then the audit row (`token.webhook`) | `tokens_pkey` |
 | `ReleaseTokenName` | one guarded `UPDATE` | `tokens_pkey` |
 | `TouchToken` | `UPDATE … WHERE id = $1` | `tokens_pkey` |
 
@@ -1560,6 +1562,42 @@ guarded statements, one a task, each checked against the rank that was read.
 | `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 
 ## 10. The rest
+
+### The token's webhook (`0027_token_webhook.sql`)
+
+A token's webhook is eight columns of its row: the address (`webhook_url`), the
+secret (`webhook_secret`), the cursor (`webhook_cursor`) and the delivery's
+state — `webhook_attempts`, `webhook_next_attempt_at`, `webhook_last_status`,
+`webhook_failing_since` and `webhook_given_up`. Nothing is backfilled: a token
+made before the migration has them NULL or at their default, and names no
+webhook. The address and the secret are read and written here alone; every
+answer carries the host of the address and whether a secret stands, never the
+secret itself.
+
+- **The set and the clear.** `SetTokenWebhook` writes the address and a new
+  secret on a live token, in one transaction with its audit row (`token.webhook`);
+  the delivery starts over. `ClearTokenWebhook` reads the row under `FOR
+  UPDATE`, as the revoke does: of two clears at once the second reads what the
+  first left and writes no row, and a token with no webhook is left as it is.
+  Neither is a change of the feed.
+- **The cursor** is the number of the last change posted or given up. NULL is a
+  webhook not placed: the worker's pass puts it at the head of the feed before
+  the first post (`WebhookPlaced`), and nothing is pending it until then.
+- **The delivery's state** is the worker's pass's alone to write. `WebhookDue`
+  lists the live tokens whose webhook is due, the oldest first. `WebhookDelivered`
+  moves the cursor and clears the failure. `WebhookFailed` keeps the cursor,
+  counts the attempt and sets the next; a next attempt NULL gives the change up
+  — the cursor moves to it, and the count of the given up grows once: a
+  repeated call for the same change finds the cursor there and counts it no
+  more. Each stands on a token that still names a webhook; one cleared or gone
+  under the post answers `ErrNotFound`.
+- **The changes pending.** `ChangesPending` counts the feed's rows after a
+  cursor, in the token's bundles — a count, never a page. The reads that answer
+  a listing and one token make it, one statement a token that names a webhook
+  with a cursor, and never the gate's read of a request. `ListTokens` closes its
+  rows before it asks: a count asked while the rows were open held one
+  connection of the pool waiting for another, and as many listings at once as
+  the pool holds connections waited for each other.
 
 ### The record of the weeks (`0026_reads_weekly.sql`)
 

@@ -49,6 +49,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Make an admin, demote one (never the last) | `PUT /api/admin/users/{login}/role`, or `capsa user role` | no (403) | `admin` |
 | Plugins: see which are on, turn one | yes: `GET /api/admin/plugins` and `PUT /api/admin/plugins/{id}` — 409 while `CAPSA_PLUGINS` names the plugins, for the configuration is the whole truth ([plugins](plugins.md)) | no (403) | `admin` |
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
+| A token's webhook: set, change or clear | yes: `PUT /api/admin/tokens/{id}/webhook`; an empty `url` clears | no (403) | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, the documents first written over the last days (`GET /recent`), each number of Home beside last week's (`GET /trends`), usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
 | What the agents asked and did not find (`GET /api/admin/queries/misses`, `GET /api/v1/queries/misses`) | yes: every base | yes: over the bases they are given | `read`, or `admin`: over the bases the token is given |
@@ -119,7 +120,10 @@ account. **The listing and the revoke:** a session that is not an administrator'
 another's but an administrator. **The installation's tokens, bound to no account, are an administrator's
 alone**: the command line's, a bearer of the `admin` scope, and an administrator's session; a bearer that is
 not an administrator's reaches no token route. The audit rows `token.create` and `token.revoke` carry the
-account's id and, for a token made for another, who made it — identifiers, never a value.
+account's id and, for a token made for another, who made it — identifiers, never a value. **A webhook** is
+named at a mint — the `webhook` of `POST /api/admin/tokens`, on any token the session may make — and set,
+changed or cleared after by an administrator's session alone; its row is `token.webhook`, and the secret is
+shown the once.
 
 ## The routes
 
@@ -131,7 +135,7 @@ cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
 |---|---|---|
-| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the recent documents (`GET /recent`) and their week against the one before (`GET /trends`), the query log, the audit log, the journal, the users' six routes, the plugins' two routes, the reviewed set's three routes |
+| The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the recent documents (`GET /recent`) and their week against the one before (`GET /trends`), the query log, the audit log, the journal, the users' six routes, the plugins' two routes, a token's webhook (`PUT /tokens/{id}/webhook`), the reviewed set's three routes |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base |
 | A base, at read | every member given the base; a base not given is 404 | the concepts, the trash, the versions, the chunks, the succession of a concept, the lint report, the hygiene, the review, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a file stored as written (`PUT …/files/{path}`), a stored file by its hash (`GET …/files/{sha256}`), a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
