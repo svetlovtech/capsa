@@ -19,8 +19,8 @@ import { Link, NavContext, addressOf, setLeaveGuard } from './router.jsx'
 import { byStatus, byType, foldersOf } from './glance-data.js'
 import {
   ALREADY, barWords, checkedIn, clean, dialogOf, DUPLICATE, firstFailure, lineOf, MASS, massDialog, mayCheck,
-  massItems, nextOf, outcomeOf, reasonOf, requestOf, restItems, restOf, runMass, skipped, snapshotted, standing, stateWords,
-  STALE, tally, toggleChecked, twinsOf, CURRENT, VERDICTS, WRITTEN,
+  massItems, massOf, nextOf, outcomeOf, putMass, reasonOf, requestOf, restItems, restOf, runMass, skipped, snapshotted, standing, stateWords,
+  STALE, tally, toggleChecked, twinsOf, CURRENT, VERDICTS, watchMass, WRITTEN,
 } from './curator-data.js'
 import { asksSuccession, chainLine, stopLine, successionURL } from './succession-data.js'
 import { targetOf } from './logs.jsx'
@@ -1410,7 +1410,7 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
 // the run and no count is lost; its body is the live figures — written, already (gone or changed since, each
 // named), failed — and at a stop the first failure with the way on. Close is enabled only at a stop or at the end.
 // Browser Back still leaves the screen under the modal: the run stops there, after the request in flight, and its
-// answers stay — the rest is the bar's when the mode is entered again (Bundle, masses). Before the confirm the run
+// answers stay — the rest is the bar's when the mode is entered again (curator-data.js, masses). Before the confirm the run
 // on the bar, if one stands, is an earlier mass's and is not shown.
 export function MassDialog({ asked, mass, onClose, onConfirm, onContinue }) {
   const text = massDialog(asked.verdict, asked.paths)
@@ -1669,11 +1669,6 @@ function Glance({ slug, rows, prefix, goFolder, may, why, onNew, refreshKey }) {
   )
 }
 
-// The masses, one record a bundle — the queue, the answers, whether it runs — kept for its screen: a run stopped
-// by a route change that left the screen stays here with the rest, and the bar carries it when the mode is entered
-// again. The session's own; nothing of it reaches the server.
-const masses = new Map()
-
 // Bundle is one bundle: the bar, then the catalogue and a concept beside it,
 // under the screen's h1. A write the screen made reaches the catalogue through
 // refreshKey, and its line is kept here: a new concept changes the route.
@@ -1697,18 +1692,17 @@ function Bundle({ slug, path, me }) {
   // stops or ends. A run that goes on from a stop takes the mass before it
   // (before): the figures and the first failure stay the mass's own, never the
   // rest's alone.
-  // The mass stands in the bundle's own record (masses, below): a route change
+  // The mass stands in the bundle's own record (curator-data.js, masses): a route change
   // that leaves the screen that showed it — Back to another section under a
   // running mass, a modal's equal — stops the run, and its answers stay with
   // the rest, which the bar carries when the mode is entered again: nothing
-  // runs unobserved and nothing is lost. alive says whether that screen stands.
+  // runs unobserved and nothing is lost. A Bundle mounted while the run's
+  // request is in flight — Forward inside one request — reads the record as it
+  // stands and is told of every write after it, as the screen that began the
+  // run was. alive says whether that screen stands.
   const [checked, setChecked] = useState(() => new Set())
-  const [mass, setMassState] = useState(() => masses.get(slug) || null)
-  const setMass = (next) => {
-    if (next) masses.set(slug, next)
-    else masses.delete(slug)
-    setMassState(next)
-  }
+  const mass = useSyncExternalStore(watchMass, () => massOf(slug), () => massOf(slug))
+  const setMass = (next) => putMass(slug, next)
   const alive = useRef(curator)
   useEffect(() => {
     alive.current = curator

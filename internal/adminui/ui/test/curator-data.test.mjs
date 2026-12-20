@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  ALREADY, barWords, checkedIn, clean, CURRENT, dialogOf, DUPLICATE, firstFailure, lineOf, massDialog, MASS, massItems, mayCheck,
-  nextOf, outcomeOf, reasonOf, requestOf, restItems, restOf, runMass, skipped, snapshotted, standing, STALE, stateWords, tally,
-  toggleChecked, twinsOf, VERDICTS, WRITTEN,
+  ALREADY, barWords, checkedIn, clean, CURRENT, dialogOf, DUPLICATE, firstFailure, lineOf, massDialog, MASS, massItems, massOf, mayCheck,
+  nextOf, outcomeOf, putMass, reasonOf, requestOf, restItems, restOf, runMass, skipped, snapshotted, standing, STALE, stateWords, tally,
+  toggleChecked, twinsOf, VERDICTS, watchMass, WRITTEN,
 } from '../src/curator-data.js'
 
 const keyOf = (p) => p.split('/').map(encodeURIComponent).join('/')
@@ -145,6 +145,36 @@ test('the fold: written, already and failed; a failure stops the run and the res
   assert.deepEqual(restItems({ queue: ['a/1', 'a/2', 'a/3', 'a/4'], items, answers }), [{ path: 'a/4', version: 4 }])
   assert.deepEqual(restItems({ queue: ['a/1'], items, answers: [{ path: 'a/1', outcome: WRITTEN }] }), [])
   assert.deepEqual(restItems(null), [])
+  // Back and Forward inside one request: the screen that comes back while the request is in flight reads the record
+  // running and is told of every write after it — the answer of the request in flight and the end that the run begun
+  // under the screen that left writes — so its bar carries the figures and the rest; a screen that left is told no more.
+  let letGo
+  const inFlight = new Promise((release) => {
+    letGo = release
+  })
+  putMass('notes', { verdict: CURRENT, queue: ['a/1', 'a/2'], items, answers: [], running: true })
+  const told = []
+  const screen = () => {
+    const mine = []
+    told.push(mine)
+    return [mine, watchMass((slug, record) => mine.push(record ? record.running : null))]
+  }
+  const [stayed, leftBehind] = screen()
+  const gone = runMass(['a/1', 'a/2'], () => inFlight, (soFar) => putMass('notes', { answers: soFar, running: true }), () => true)
+  const [returned, comeBack] = screen()
+  letGo({ outcome: WRITTEN })
+  const stopped = await gone
+  putMass('notes', { verdict: CURRENT, queue: ['a/1', 'a/2'], items, answers: stopped, running: false })
+  assert.deepEqual(stopped.map((a) => a.path), ['a/1'], 'the run stopped after the request in flight')
+  assert.deepEqual(stayed, [true, false], 'the screen that stayed is told the answer and the end')
+  assert.deepEqual(returned, [true, false], 'and the screen that came back inside the request, the same')
+  assert.deepEqual(restItems(massOf('notes')), [{ path: 'a/2', version: 2 }], 'the record carries the rest for the bar that came back')
+  comeBack()
+  putMass('notes', null)
+  assert.deepEqual(returned, [true, false], 'a screen that left is told no more')
+  assert.deepEqual(stayed, [true, false, null], 'the one that stays is told the drop')
+  assert.equal(massOf('notes'), null, 'and the record is dropped')
+  leftBehind()
   assert.equal(reasonOf({ status: 403, detail: 'no' }, 'a/1'), 'a/1: capsa answered 403 — no')
   assert.equal(reasonOf({ status: 0 }, 'a/1'), 'a/1: capsa answered 0 — HTTP 0.')
 })

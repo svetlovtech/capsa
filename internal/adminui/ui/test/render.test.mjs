@@ -1536,8 +1536,8 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   // bundle's own record, the bar carrying the rest with «Continue with the rest» when the mode is entered again.
   assert.match(page, /runMass\(fresh, ask, \(soFar\) => show\(soFar, true\), \(\) => !alive\.current\)/, 'the run asks after each answer whether its screen stands')
   assert.match(page, /alive\.current = curator/, 'it stands while the mode is on the screen')
-  assert.match(page, /useState\(\(\) => masses\.get\(slug\) \|\| null\)/, 'a mass left behind is the bar’s when the mode is entered again')
-  assert.match(page, /if \(next\) masses\.set\(slug, next\)/, 'and every tick of it is kept')
+  assert.match(page, /useSyncExternalStore\(watchMass, \(\) => massOf\(slug\), \(\) => massOf\(slug\)\)/, 'a Bundle reads the record as it stands when it mounts — a mass left behind, or one whose request is still in flight — and is told of every write after')
+  assert.match(page, /const setMass = \(next\) => putMass\(slug, next\)/, 'and every tick of it is kept and told')
   // A refusal of Stale or of either Duplicate way renders inside its dialog; the line on the bar is the
   // immediate Current's alone.
   const staleDialog = page.slice(page.indexOf('{text && asked.verdict === STALE && ('), page.indexOf('{text && asked.verdict === DUPLICATE && ('))

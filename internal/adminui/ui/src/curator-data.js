@@ -218,6 +218,35 @@ export function restItems(mass) {
   return (Array.isArray(mass?.items) ? mass.items : []).filter((i) => rest.includes(i.path))
 }
 
+// The masses, one record a bundle — the queue, the answers, whether it runs — kept for the screen that shows them.
+// A run stopped by a route change that left its screen stays here with the rest, and the bar carries it when the
+// mode is entered again. A screen mounted while a run's request is still in flight — Back and Forward inside one
+// request — reads the record as it stands and is told of every write after it, as the screen that began the run was:
+// the figures and the rest reach the screen that came back, never the one that left alone. The session's own;
+// nothing of it reaches the server.
+const masses = new Map()
+const watching = new Set()
+
+// massOf is a bundle's record, or null.
+export const massOf = (slug) => masses.get(slug) || null
+
+// watchMass is told of every write of a record: the slug and the record as it stands, null when it is dropped.
+export function watchMass(fn) {
+  watching.add(fn)
+  return () => {
+    watching.delete(fn)
+  }
+}
+
+// putMass writes a bundle's record — null drops it — and tells every watching screen.
+export function putMass(slug, mass) {
+  const next = mass || null
+  if (next) masses.set(slug, next)
+  else masses.delete(slug)
+  for (const fn of watching) fn(slug, next)
+  return next
+}
+
 // stateWords is the open document's standing in the bar: stale, deprecated, or current.
 export function stateWords(view) {
   if (!view) return ''
