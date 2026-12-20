@@ -28,6 +28,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/source/gdrive"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
@@ -300,6 +302,8 @@ type Config struct {
 	RerankTimeout time.Duration
 	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
+	// ConnectionPage is the most changes one pass of a connection reads from its provider (0 = 100; 1 to 1000).
+	ConnectionPage int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
 	// EmbeddingsUSDPerMTok is the price the embeddings' tokens are estimated at, in USD per million
@@ -479,6 +483,7 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readS3,
 		(*Config).readWorker,
 		(*Config).readRerank,
+		(*Config).readConnections,
 		(*Config).readUpdateCheck,
 		(*Config).readTrustedProxies,
 	} {
@@ -528,6 +533,7 @@ func defaultConfig() Config {
 		RerankWords:                true,
 		RerankTimeout:              rerank.DefaultTimeout,
 		RerankCandidates:           defaultRerankCandidates,
+		ConnectionPage:             defaultConnectionPage,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
 	}
@@ -761,6 +767,28 @@ func (c *Config) readWorker() error {
 	}
 	c.VersionsKeep = keep
 	return c.validateVersionsKeep()
+}
+
+// defaultConnectionPage is the most changes one pass of a connection reads unless CAPSA_CONNECTION_PAGE names
+// another; maxConnectionPage is the most the setting takes.
+const (
+	defaultConnectionPage = 100
+	maxConnectionPage     = 1000
+)
+
+// readConnections reads the connections' page: a number from 1 to a thousand; 0 keeps the default.
+func (c *Config) readConnections() error {
+	page, err := intEnv("CAPSA_CONNECTION_PAGE", defaultConnectionPage)
+	if err != nil {
+		return err
+	}
+	if page > maxConnectionPage {
+		return fmt.Errorf("CAPSA_CONNECTION_PAGE: at most %d, got %d", maxConnectionPage, page)
+	}
+	if page > 0 {
+		c.ConnectionPage = page
+	}
+	return nil
 }
 
 func (c *Config) readRerank() error {
@@ -1624,7 +1652,8 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	}
 	svcCfg := service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
-		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
+		ConnectionPage: c.ConnectionPage,
+		RerankWords:    c.RerankWords, RerankVector: c.RerankVector,
 		Tools: c.Tools, Plugins: c.Plugins,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
@@ -1647,7 +1676,15 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		return nil, fmt.Errorf("the file store: %w", err)
 	}
 	svc.SetFileStore(fs)
+	svc.SetSources(sourceRegistry())
 	return svc, nil
+}
+
+// sourceRegistry is the providers a connection is made with — one registry an installation, gdrive to-day.
+func sourceRegistry() *source.Registry {
+	r := &source.Registry{}
+	r.Register(gdrive.Name, gdrive.Build)
+	return r
 }
 
 // openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with

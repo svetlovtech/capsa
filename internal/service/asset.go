@@ -156,6 +156,12 @@ func (s *Service) readAssetText(ctx context.Context, name string, src *spooled) 
 // a multimodal model's, not this step's. What the write meets is decided as a concept write's is, as a
 // Document's file is: an unchecked write, sent again into the base's database when the base moved.
 func (s *Service) writeAsset(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, picture bool, in *store.AssetInput, sum string, text FileText) (*Asset, error) {
+	return s.writeAssetAs(ctx, tok, b, p, c, picture, in, sum, text, store.ActionFilePut)
+}
+
+// writeAssetAs is writeAsset under a given action: an upload's file.put, or a connection's pass with asset.upsert
+// (connections.go) — whose row carries no hash yet, so the detail names none.
+func (s *Service) writeAssetAs(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, picture bool, in *store.AssetInput, sum string, text FileText, action string) (*Asset, error) {
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, err
@@ -176,8 +182,10 @@ func (s *Service) writeAsset(ctx context.Context, tok *store.Token, b *store.Bun
 			if so.Audit.Extra == nil {
 				so.Audit.Extra = map[string]any{}
 			}
-			so.Audit.Extra["sha256"] = sum
-			so.Audit.Action = store.ActionFilePut
+			if sum != "" {
+				so.Audit.Extra["sha256"] = sum
+			}
+			so.Audit.Action = action
 			res, werr := repo.UpsertConceptIn(ctx, row, b, tok.Name, so)
 			if werr == nil {
 				if _, _, err := s.written(ctx, b, row, res, picture); err != nil {

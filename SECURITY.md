@@ -267,6 +267,19 @@ itself, so a chunk is findable by its words from the moment it is written.
   pass, five attempts a change with a backoff, and a change given up moves the
   cursor past it and is counted on the token.
 
+**A connection's credential never leaves the database but for the provider.**
+A source's connection (Google Drive to-day) keeps what its provider is called
+with — a refresh token with the application's id and secret — in
+`connection_secrets`, protected as the database's own disk is
+([docs/hardening.md](docs/hardening.md)): the service reads it in the one
+method that builds the provider's source, and it is in no listing, no log
+line, no error and no answer. The source's client talks to the provider's
+documented hosts alone — nothing a request or a file carries names a host. A
+file's bytes are fetched when an agent asks for them at the read door, never
+in the pass and never on a write's path, counted as they flow under the
+connection's bound and `CAPSA_FILE_MAX_MB`, stored by their hash and refused
+whole when the stream is not what the pass read.
+
 ## The console's login and sessions
 
 A person signs in with a login and a password and gets a session in a cookie.

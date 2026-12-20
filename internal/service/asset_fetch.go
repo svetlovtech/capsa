@@ -1,0 +1,85 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/svetlovtech/capsa/internal/filestore"
+	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The fetch on demand (docs/files.md §3): the bytes of a connection's file are fetched when an agent asks for
+// them — never in the pass, never on a write's path. The stream is counted as it flows, under the connection's
+// bound and the service's own, the bytes are stored by their hash, the asset's sha256 is written under the
+// guard of the asker's read — two asks of one asset store once — and the audit row file.fetch stands with
+// identifiers alone. The next ask opens the store.
+
+// fetchAsset is the way to the bytes of an asset of a connection that were never fetched: the connection's
+// Source built from its row and its secret (sourceOf, the one read), the file fetched by its ref, spooled
+// under the lesser of the two bounds and stored. A file whose size is not the one the pass read is refused
+// whole — it changed at the source, and the next pass writes its facts; nothing is stored. The answer is
+// the store's, by the hash: the row as this ask leaves it and the stream.
+// conceptPath is the concept's path: the asset's own Path is the file's name, another thing.
+func (s *Service) fetchAsset(ctx context.Context, tok *store.Token, b *store.Bundle, repo store.Store, a *store.Asset, conceptPath string) (*store.Asset, io.ReadCloser, error) {
+	c, err := repo.GetConnection(ctx, *a.ConnectionID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the asset's connection: %w", err)
+	}
+	src, err := s.sourceOf(ctx, repo, c)
+	if err != nil {
+		return nil, nil, &policyError{reason: "the connection's source could not be built: " + err.Error(), cause: source.ErrInvalidSecret}
+	}
+	rc, facts, err := src.Fetch(ctx, source.Ref{Root: c.Root, ExternalID: a.ExternalID, Name: a.Name})
+	if err != nil {
+		return nil, nil, &policyError{reason: "the source did not answer the file: " + err.Error(), cause: err}
+	}
+	defer rc.Close()
+	fs, err := s.assetStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	file, err := spoolBounded(rc, facts.Size, mediaTypeOf(a.MediaType), min(int64(c.MaxMB)<<20, s.FileMaxBytes()))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.close()
+	if file.size != a.Size {
+		return nil, nil, fmt.Errorf("%w: the file at the source is no longer the size the pass read; the next pass writes its facts", ErrVersionConflict)
+	}
+	if err := file.rewind(); err != nil {
+		return nil, nil, err
+	}
+	if err := fs.Put(ctx, file.sum, file.size, file.f); err != nil {
+		return nil, nil, fmt.Errorf("fetch asset: the store: %w", err)
+	}
+	// The guard is the row as the asker read it: no hash, pending. Another ask that landed first answers false,
+	// and the bytes are the store's by their hash all the same.
+	if _, err := repo.AssetFetched(ctx, b, conceptPath, "", file.sum, store.AuditRow{TokenID: tok.ID, Actor: tok.Name,
+		Action: store.ActionFileFetch, Extra: map[string]any{"sha256": file.sum}}); err != nil {
+		return nil, nil, fmt.Errorf("asset fetched: %w", err)
+	}
+	out := *a
+	out.SHA256, out.State = file.sum, store.AssetRead
+	stream, err := s.openStored(ctx, fs, out.SHA256, conceptPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open asset: %w", err)
+	}
+	return &out, stream, nil
+}
+
+// openStored is the file store's stream under a hash: a blob the store holds not is ErrAssetBytes, named by
+// the asset's path; the store's own failure is itself.
+func (s *Service) openStored(ctx context.Context, fs filestore.Store, sha256, path string) (io.ReadCloser, error) {
+	rc, err := fs.Open(ctx, sha256)
+	switch {
+	case err == nil:
+		return rc, nil
+	case errors.Is(err, store.ErrNotFound):
+		return nil, fmt.Errorf("%w: the store holds nothing under the hash of the asset %s", ErrAssetBytes, path)
+	default:
+		return nil, fmt.Errorf("open asset: the store: %w", err)
+	}
+}

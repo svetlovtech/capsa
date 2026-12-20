@@ -16,6 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/filetext"
 	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -45,6 +46,8 @@ type Config struct {
 	Reranker rerank.Provider
 	// RerankCandidates is how many concepts the reranker sees — the best chunk of each (0 = 20).
 	RerankCandidates int
+	// ConnectionPage is the most changes one pass of a connection reads (0 = 100).
+	ConnectionPage int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
 	// RerankWords is whether the configured reranker orders the answer of the word search and RerankVector
@@ -163,6 +166,11 @@ type Service struct {
 	// the first upload of an asset (asset.go). Both empty: no store is set, and an upload is refused by name.
 	fileDir   string
 	fileStore filestore.Store
+	// sources is the registry of the providers a connection's Source is built by (connections.go): nil, no
+	// provider is known and no connection is made. sourceClient is the one they talk by — a test's own; nil, each
+	// provider's default, to the provider's hosts alone.
+	sources      *source.Registry
+	sourceClient *http.Client
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index
@@ -176,6 +184,9 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
+	}
+	if cfg.ConnectionPage <= 0 {
+		cfg.ConnectionPage = defaultConnectionPage
 	}
 	// The protected login is compared as it is stored: in lowercase, without the space around it.
 	if cfg.EnvAdmin != "" {

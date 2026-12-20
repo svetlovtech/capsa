@@ -68,6 +68,19 @@ const (
 	// ActionFilePut is a file attached to a bundle as an asset — the concept's own write, the row of the assets
 	// beside it and the bytes in a file store. The detail carries the path and the hash.
 	ActionFilePut = "file.put"
+	// ActionFileFetch is a file fetched from its connection on demand: the asset's id and the hash.
+	ActionFileFetch = "file.fetch"
+	// ActionAssetUpsert is the concept's own write of a change a connection's pass found: the asset's id and its
+	// state, never a file's name.
+	ActionAssetUpsert = "asset.upsert"
+
+	// ActionConnectionCreate, ActionConnectionUpdate, ActionConnectionDelete and ActionConnectionSync are a
+	// connection's — made, changed, dropped, and a pass that kept a cursor after changes stood. The detail carries
+	// the connection's id and the counts; never a credential, a root or a file's name.
+	ActionConnectionCreate = "connection.create"
+	ActionConnectionUpdate = "connection.update"
+	ActionConnectionDelete = "connection.delete"
+	ActionConnectionSync   = "connection.sync"
 )
 
 // changeActions are the actions the change feed shows: what changed the
@@ -103,7 +116,15 @@ const (
 // `concept.verify` is a person confirming a document current from the console: a `verified` event written into its
 // frontmatter, and `stale_after` a year ahead where the document was stale. Its row carries the verifier alone.
 //
-// `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
+// `asset.upsert` is a connection's pass writing the concept of a file the folder holds — a new one pending, a
+// changed one pending anew, or one gone before the pass trashes it. It is a concept's own write, as `file.put` is.
+//
+// `file.fetch` and the four of a connection — `connection.create`, `connection.update`, `connection.delete` and
+// `connection.sync` — are the files' changes an agent reading the feed is told of: a file's bytes fetched on
+// demand, and a connection made, changed, dropped, and a pass that kept a cursor after changes stood. A connection's
+// row names the connection by its id where a concept's names its path, and no version.
+//
+// // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
 // error.
@@ -113,7 +134,8 @@ const (
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
-	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut,
+	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut, ActionAssetUpsert,
+	ActionFileFetch, ActionConnectionCreate, ActionConnectionUpdate, ActionConnectionDelete, ActionConnectionSync,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder, ActionTaskLeaseSoon,
 	ActionSkillPut, ActionSkillReplaceFiles,

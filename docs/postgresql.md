@@ -517,14 +517,17 @@ read as before.
   the first moved it names as one that has a database, and it drops no
   database under another run's hands. A base's move is one
   request. In the home's transaction the base's row in the registry is taken
-  `FOR UPDATE` first and the ten tables that hold the base's rows in `SHARE`
-  mode after it, so every write in flight has ended before a row is read and
-  none begins: the rows are one snapshot. Every row of the base moves — its own
-  row, the concepts with their chunks, vectors and words, the versions, the
-  tags, the links, the near edges, the notes, the leases and the ranks, the
-  reads and the audit rows — under the ids they had, written into the new
-  database in one transaction of its own. There the identity sequences
-  (`concepts`, `tags`, `task_notes`) start one past the greatest id moved. The
+  `FOR UPDATE` first and every table that holds the base's rows but the audit
+  log in `SHARE` mode after it, so every write in flight has ended before a row
+  is read and none begins: the rows are one snapshot. Every row of the base
+  moves — its own row, the concepts with their chunks, vectors and words, the
+  versions, the tags, the links, the near edges, the notes, the leases and the
+  ranks, the reads, the blobs, the review's marks, the connections with their
+  secrets, the assets and the audit rows — under the ids they had, written into
+  the new database in one transaction of its own. There the sequences of the
+  numbered tables start one past the greatest id moved: the identity ones
+  (`concepts`, `tags`, `task_notes`) and the serial ones, of the assets and the
+  connections. The
   audit log has no sequence: its next number is read under a lock, so the
   move's row, `bundle.migrate`, stands in both logs under one number — the
   home's next. The base's counter starts above the home's head at the move, no
@@ -1605,6 +1608,33 @@ method that calls the provider and in no answer.
   trash, an unknown path and a concept with no row answer `ErrNotFound` alike.
   `scanAsset` reads the nullable columns into the row's pointers and nothing
   of a file: the row is names, a hash and stamps — never a text.
+
+### The connections (`0028_assets.sql`, `0030_connections.sql`)
+
+The tables are `0028`'s: `connections` — a bundle's row, `UNIQUE (bundle_id, title)`, its settings as the
+design's columns and the pass's `cursor`, `next_pass_at`, `backoff` and `state` — and `connection_secrets`, one
+JSON a connection under `ON DELETE CASCADE`. `0030` adds `cursor_at` — when the cursor last moved, NULL until a
+pass kept one; the age alone is in a view, never the value — and the partial index `connections_due` on
+`(next_pass_at, id) WHERE state = 'active'`, the page of the due.
+
+- **The doors' writes.** `CreateConnection`, `UpdateConnection` and `DeleteConnection` take their audit row
+  (`connection.create`, `connection.update`, `connection.delete` — the identifier alone) and write it last, in
+  the write's own transaction: the secret is written with the row — the make's, and a change's where one is
+  given — and a refusal writes nothing. A title the bundle's another connection's is `store.ErrExists`, as
+  `TakenTitleError`. A drop leaves the assets: `connection_id` becomes NULL by `ON DELETE SET NULL`.
+- **The one read of the secret.** `ConnectionSecret` answers the JSON to the service's `sourceOf` alone;
+  `ListConnections`, `GetConnection` and `ConnectionsDue` never touch `connection_secrets`.
+- **The pass.** `ConnectionsDue` is one statement over `connections_due`, at most `ConnectionPageLimit` rows by
+  `next_pass_at` and `id`. `ConnectionSynced` moves the cursor under the cursor the pass read — `WHERE id = $1
+  AND cursor = $4`, one statement, as a claim is: a second replica's write of the same page changes nothing and
+  answers false — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
+  is written only where it landed. `ConnectionFailed` grows `backoff` and moves `next_pass_at` by the service's
+  doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now». `AssetByExternal` finds the
+  asset a change names by `(connection_id, external_id)`, with its concept's path and version.
+- **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
+  asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
+  answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row
+  `file.fetch` (the asset's id and the hash) is written only where it landed; an unknown path is `ErrNotFound`.
 
 ### The announcement of a lease (`0029_lease_announced.sql`)
 

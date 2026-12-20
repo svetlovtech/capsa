@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -54,11 +53,22 @@ func (s *Service) GetAsset(ctx context.Context, tok *store.Token, slug, path str
 // closes the stream. The rights are asked first, then the row; the store is opened by the hash alone —
 // nothing of a request reaches a path. A row with no hash and a blob the store holds not answer
 // ErrAssetBytes (store.ErrNotFound); no store set answers ErrAssetStore, as an upload's refusal does. A
-// source's asset is fetched on demand at the store's Open, nowhere else.
+// source's asset whose bytes were never fetched is fetched on this ask, and nowhere else (asset_fetch.go).
 func (s *Service) OpenAsset(ctx context.Context, tok *store.Token, slug, path string) (*store.Asset, io.ReadCloser, error) {
 	a, err := s.GetAsset(ctx, tok, slug, path)
 	if err != nil {
 		return nil, nil, err
+	}
+	if a.Kind == store.AssetConnection && a.State == store.AssetPending && a.SHA256 == "" && a.ConnectionID != nil {
+		b, err := s.bundle(ctx, slug)
+		if err != nil {
+			return nil, nil, err
+		}
+		repo, err := s.storeOf(ctx, b)
+		if err != nil {
+			return nil, nil, err
+		}
+		return s.fetchAsset(ctx, tok, b, repo, a, NormalizePath(path))
 	}
 	if a.SHA256 == "" {
 		return nil, nil, fmt.Errorf("%w: the asset %s has no hash yet", ErrAssetBytes, a.Path)
@@ -67,13 +77,9 @@ func (s *Service) OpenAsset(ctx context.Context, tok *store.Token, slug, path st
 	if err != nil {
 		return nil, nil, err
 	}
-	rc, err := fs.Open(ctx, a.SHA256)
-	switch {
-	case err == nil:
-		return a, rc, nil
-	case errors.Is(err, store.ErrNotFound):
-		return nil, nil, fmt.Errorf("%w: the store holds nothing under the hash of the asset %s", ErrAssetBytes, a.Path)
-	default:
-		return nil, nil, fmt.Errorf("open asset: the store: %w", err)
+	rc, err := s.openStored(ctx, fs, a.SHA256, a.Path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open asset: %w", err)
 	}
+	return a, rc, nil
 }
