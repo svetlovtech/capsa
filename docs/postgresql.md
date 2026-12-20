@@ -1564,7 +1564,49 @@ guarded statements, one a task, each checked against the rank that was read.
 
 ## 10. The rest
 
-### The announcement of a lease (`0028_lease_announced.sql`)
+### The assets (`0028_assets.sql`)
+
+Three tables carry a bundle's files beyond a Document's source
+([docs/files.md](files.md)): `assets`, `connections` and
+`connection_secrets`. The last two are made with their family and written by
+no code — a connection is built by its own step over the provider's own page;
+their columns are the design's, and the secret stands in the database whose
+protection is the host's ([hardening.md](hardening.md)), read by the one
+method that calls the provider and in no answer.
+
+- **`assets` hangs facts under a concept of the type Asset.** `concept_id`
+  references `concepts` with `ON DELETE CASCADE`: the concept goes, and its
+  row with it — the trash takes nothing of it, a purge takes both.
+  `assets_concept` is UNIQUE on `concept_id`: one row for one concept.
+  `connection_id` references `connections` with `ON DELETE SET NULL`, and
+  `(connection_id, external_id)` is UNIQUE — the key a source knows a file by.
+  The bytes are never in the table: `sha256` names them in the file store
+  (`internal/filestore`). The stamps are `timestamptz(3)`, as the tree's are.
+- **The row rides the concept's own write.** `store.WriteOptions.Asset` carries
+  an `AssetInput`; `assetOf` refuses, before anything is sent, one on a concept
+  of another type and one ill-formed (`store.ErrInvalidAsset`). In
+  `concepts_write.go`'s `writeIn` the create lane runs `insertAsset` — one
+  `INSERT … RETURNING id`; a row that stands for the concept is a unique
+  violation, the store's error by its SQLSTATE — and the changed lane runs
+  `upsertAsset`, the same statement with `ON CONFLICT (concept_id) DO UPDATE`:
+  the facts set anew, `fetched_at` moved where the hash changed, the attempts
+  and the read's stamps cleared. Both stand last of the lanes and before
+  `auditRow`, under the concept's guards: **a refused write leaves no half an
+  asset**, and a write that changes nothing writes no row — the row stands as
+  it was. In a list (`UpsertConceptsIn`) one refused item stores none.
+- **The waiting page.** `assets_waiting` is a partial index on
+  `(state, next_attempt_at) WHERE state IN ('pending', 'failed')` — the two
+  states an attempt waits in. `AssetsWaiting` asks of it with one statement, a
+  keyset page after a cursor `(next_attempt_at, id)` in that order; the write
+  sets `next_attempt_at` with a waiting state, so a waiting row always has it.
+  An `EXPLAIN` test pins that the index serves the page.
+- **The read.** `GetAsset` is one statement — the row joined to its concept
+  under `deleted_at IS NULL`, by the bundle and the path — and a concept in the
+  trash, an unknown path and a concept with no row answer `ErrNotFound` alike.
+  `scanAsset` reads the nullable columns into the row's pointers and nothing
+  of a file: the row is names, a hash and stamps — never a text.
+
+### The announcement of a lease (`0029_lease_announced.sql`)
 
 `lease_announced_at` is one column of `concepts`: when the janitor announced
 that the lease is about to run out, once a lease. NULL is a lease not announced

@@ -265,6 +265,13 @@ type Store interface {
 	// caller sends the whole write again. The write's handoff is asked before a byte is read.
 	PutBlobConcept(ctx context.Context, b *Bundle, sha256 string, size int64, mediaType string, r io.Reader, audit *AuditRow, w ConceptWrite, actor string) (*BlobMeta, UpsertConceptResult, error)
 	BlobMeta(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, error)
+	// GetAsset answers the row of the assets under a concept's path — the concept live and of the type
+	// Asset; a concept in the trash, an unknown path and a concept with no row answer ErrNotFound alike.
+	// AssetsWaiting answers one page of the assets whose state waits (pending, failed), by their next
+	// attempt and their id, after the cursor (nil: the first row), at most limit rows (AssetPageLimit
+	// when none is named). The row itself is written by the concept's write alone (WriteOptions.Asset).
+	GetAsset(ctx context.Context, b *Bundle, path string) (*Asset, error)
+	AssetsWaiting(ctx context.Context, after *AssetCursor, limit int) ([]Asset, error)
 	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
 	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
 	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,

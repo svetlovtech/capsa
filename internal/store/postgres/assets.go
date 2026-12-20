@@ -1,0 +1,148 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// The asset's row, written by the concept's own write (concepts_write.go): in the create lane an insert, in the
+// changed lane an upsert by the concept — one row for one concept — and never in a write that changes nothing,
+// where the row stands as it was. Last of the lanes and before the audit row: a refused write leaves no row.
+
+// assetOf refuses, before anything is sent, an asset the write carries on a concept of another type and one
+// whose facts are not well-formed.
+func assetOf(o *store.WriteOptions, c *store.Concept) error {
+	if o.Asset == nil {
+		return nil
+	}
+	if c.Type != okf.AssetType {
+		return fmt.Errorf("%w: the concept %s is of the type %s, not %s", store.ErrInvalidAsset, c.Path, c.Type, okf.AssetType)
+	}
+	if err := o.Asset.Check(); err != nil {
+		return fmt.Errorf("%w: the concept %s", err, c.Path)
+	}
+	return nil
+}
+
+// putAsset is the row's statement: the concept's facts under the server's clock. fetched_at is written where
+// the bytes' hash is known, and the next attempt where the state waits. With conflict, a row that stands is
+// set anew — the changed lane; without, it is the write's refusal.
+func putAsset(conflict bool) string {
+	//nolint:dupword // the server's clock is written twice on purpose
+	q := `INSERT INTO assets (concept_id, connection_id, external_id, kind, name, path, media_type, size, source_hash, sha256,
+		modified_at, link, state, next_attempt_at, created_at, updated_at, fetched_at)
+	VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8, nullif($9, ''), nullif($10, ''), $11, nullif($12, ''), $13,
+		CASE WHEN $13 IN ('pending', 'failed') THEN now() END, now(), now(), CASE WHEN $10 <> '' THEN now() END)`
+	if !conflict {
+		return q
+	}
+	return q + ` ON CONFLICT (concept_id) DO UPDATE SET connection_id = EXCLUDED.connection_id, external_id = EXCLUDED.external_id,
+		kind = EXCLUDED.kind, name = EXCLUDED.name, path = EXCLUDED.path, media_type = EXCLUDED.media_type, size = EXCLUDED.size,
+		source_hash = EXCLUDED.source_hash, sha256 = EXCLUDED.sha256, modified_at = EXCLUDED.modified_at, link = EXCLUDED.link,
+		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
+		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
+		attempts = 0, read_at = NULL, embedded_at = NULL`
+}
+
+func assetArgs(id int64, a *store.AssetInput) []any {
+	return []any{id, a.ConnectionID, a.ExternalID, a.Kind, a.Name, a.Path, a.MediaType, a.Size, a.SourceHash, a.SHA256,
+		a.ModifiedAt, a.Link, a.State}
+}
+
+// insertAsset is the create lane's row. A row that stands for the concept is a unique violation — the store's
+// error, by its SQLSTATE.
+func insertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
+	return mapErr(tx.QueryRowContext(ctx, putAsset(false)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
+}
+
+// upsertAsset is the changed lane's row: the facts set anew under the concept.
+func upsertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
+	return mapErr(tx.QueryRowContext(ctx, putAsset(true)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
+}
+
+// assetColumns is a row of the assets as GetAsset and AssetsWaiting read it.
+const assetColumns = `a.id, a.concept_id, a.connection_id, a.external_id, a.kind, a.name, a.path, a.media_type, a.size,
+	a.source_hash, a.sha256, a.modified_at, a.link, a.state, a.attempts, a.next_attempt_at, a.created_at, a.updated_at, a.fetched_at,
+	a.read_at, a.embedded_at`
+
+// scanner is what a row and rows have alike: one row's Scan.
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+// scanAsset reads one row of the assets: the nullable columns into the asset's pointers, and nothing of a file.
+func scanAsset(sc scanner) (*store.Asset, error) {
+	var a store.Asset
+	var ext, kind, name, p, mt, state string
+	var sourceHash, link sql.NullString
+	var modified, fetched, read, embedded, next sql.NullTime
+	err := sc.Scan(&a.ID, &a.ConceptID, &a.ConnectionID, &ext, &kind, &name, &p, &mt, &a.Size, &sourceHash, &a.SHA256,
+		&modified, &link, &state, &a.Attempts, &next, &a.CreatedAt, &a.UpdatedAt, &fetched, &read, &embedded)
+	if err != nil {
+		// As it came: sql.ErrNoRows is the caller's to read before any mapping.
+		return nil, fmt.Errorf("scan asset: %w", err)
+	}
+	a.ExternalID, a.Kind, a.Name, a.Path, a.MediaType, a.State = ext, kind, name, p, mt, state
+	a.SourceHash, a.Link = sourceHash.String, link.String
+	a.ModifiedAt, a.FetchedAt, a.ReadAt, a.EmbeddedAt = nullableTime(modified), nullableTime(fetched), nullableTime(read), nullableTime(embedded)
+	a.NextAttemptAt = nullableTime(next)
+	return &a, nil
+}
+
+// nullableTime answers a nullable timestamp as the asset's column does: nil where the row holds NULL.
+func nullableTime(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	at := utc(t.Time)
+	return &at
+}
+
+// GetAsset is Store.GetAsset: the row of the asset under a concept's path. A concept in the trash, an unknown
+// path and a concept with no row of the assets answer ErrNotFound alike.
+func (s *Store) GetAsset(ctx context.Context, b *store.Bundle, path string) (*store.Asset, error) {
+	a, err := scanAsset(s.db.QueryRowContext(ctx, `SELECT `+assetColumns+` FROM assets a
+		JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
+		WHERE c.bundle_id = $1 AND c.path = $2`, b.ID, path))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, store.ErrNotFound
+	case err != nil:
+		return nil, fmt.Errorf("get asset: %w", mapErr(err))
+	}
+	return a, nil
+}
+
+// AssetsWaiting is Store.AssetsWaiting: a page of the assets that wait for the worker, by their next attempt
+// and their id, after the cursor — the order the partial index serves. A waiting row always has its next
+// attempt: the write sets it with the state.
+func (s *Store) AssetsWaiting(ctx context.Context, after *store.AssetCursor, limit int) ([]store.Asset, error) {
+	if limit <= 0 || limit > store.AssetPageLimit {
+		limit = store.AssetPageLimit
+	}
+	at, id := time.Unix(0, 0), int64(0)
+	if after != nil {
+		at, id = after.NextAttemptAt, after.ID
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+assetColumns+` FROM assets a WHERE a.state IN ('pending', 'failed')
+		AND (a.next_attempt_at, a.id) > ($1::timestamptz, $2) ORDER BY a.next_attempt_at, a.id LIMIT $3`, at, id, limit)
+	if err != nil {
+		return nil, fmt.Errorf("assets waiting: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var out []store.Asset
+	for rows.Next() {
+		a, err := scanAsset(rows)
+		if err != nil {
+			return nil, fmt.Errorf("assets waiting: %w", mapErr(err))
+		}
+		out = append(out, *a)
+	}
+	return out, mapErr(rows.Err())
+}

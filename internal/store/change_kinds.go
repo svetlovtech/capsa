@@ -64,6 +64,10 @@ const (
 	ActionMemberRemove = "member.remove"
 
 	ActionBlobPut = "blob.put"
+
+	// ActionFilePut is a file attached to a bundle as an asset — the concept's own write, the row of the assets
+	// beside it and the bytes in a file store. The detail carries the path and the hash.
+	ActionFilePut = "file.put"
 )
 
 // changeActions are the actions the change feed shows: what changed the
@@ -109,7 +113,7 @@ const (
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
-	ActionConceptMove, ActionConceptMerge, ActionConceptVerify,
+	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder, ActionTaskLeaseSoon,
 	ActionSkillPut, ActionSkillReplaceFiles,

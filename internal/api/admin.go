@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/httpx"
@@ -340,6 +339,7 @@ func errorStatus(err error) int {
 	if code, ok := httpx.StatusCodeOf(err); ok {
 		status = code // 413 for an oversized body, 422 for a malformed one, 415 for another content type
 	}
+	var violated *store.UniqueViolationError
 	switch {
 	case errors.Is(err, store.ErrBlobTooLarge):
 		// A file over CAPSA_FILE_MAX_MB: refused whole, and the detail says the size and the bound.
@@ -374,14 +374,15 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrSourcePath),
 		errors.Is(err, service.ErrPluginFixed): // CAPSA_PLUGINS names the plugins: the console cannot turn one
 		status = http.StatusConflict
+	case errors.As(err, &violated):
+		// A unique index refused a value: known by the store's type, which names the index alone — the driver's
+		// message, with the refused value in its detail, never leaves the store, so no words can be matched.
+		status = http.StatusConflict
 	case errors.Is(err, service.ErrBaseDatabase),
 		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):
 		// A base in a database of its own whose database cannot be opened — its row stands; and one that cannot be
 		// made, for a right the role lacks or the template missing: the server's state, not the token's rights.
 		status = http.StatusServiceUnavailable
-	}
-	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
-		status = http.StatusConflict
 	}
 	return status
 }
