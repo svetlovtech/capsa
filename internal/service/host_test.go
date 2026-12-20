@@ -39,12 +39,15 @@ func (r auditRows) Rows() []sdctest.Row {
 	for rows.Next() {
 		var row sdctest.Row
 		var bundleID, path *string
+		// The row's data comes as its JSON: the driver hands bytes, and sql scans none into a struct.
+		var raw json.RawMessage
+		require.NoError(r.t, rows.Scan(&row.Action, &bundleID, &path, &raw))
 		var data struct {
 			Token  string          `json:"token"`
 			Actor  string          `json:"actor"`
 			Detail json.RawMessage `json:"detail"`
 		}
-		require.NoError(r.t, rows.Scan(&row.Action, &bundleID, &path, &data))
+		require.NoError(r.t, json.Unmarshal(raw, &data))
 		require.NoError(r.t, json.Unmarshal(data.Detail, &row.Detail))
 		row.TokenID, row.Actor = data.Token, data.Actor
 		if bundleID != nil {
