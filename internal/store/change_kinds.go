@@ -11,6 +11,7 @@ const (
 	ActionConceptDeprecate = "concept.deprecate"
 	ActionConceptDelete    = "concept.delete"
 	ActionConceptRestore   = "concept.restore"
+	ActionConceptMove      = "concept.move"
 	ActionConceptPurge     = "concept.purge"
 
 	ActionTaskCreate   = "task.create"
@@ -78,6 +79,10 @@ const (
 // own. Its row stands in both logs under one number — the home's next — and
 // carries identifiers and counts alone.
 //
+// `concept.move` is a document renamed: the concept at its new path and every document that named the old path, written
+// to name the new one — a row each — and the move's own row with `complete`, false when the run stopped after it changed
+// something. The old path's row to the trash is the delete's.
+//
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
@@ -88,6 +93,7 @@ const (
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
+	ActionConceptMove,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
 	ActionSkillPut, ActionSkillReplaceFiles,
