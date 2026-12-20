@@ -174,17 +174,45 @@ const attachSchema = `{
   "additionalProperties": false
 }`
 
-const deprecateSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
-    "path": {"type": "string"},
-    "superseded_by": {"type": "string", "description": "The replacing concept, if any"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}
-  },
-  "required": ["bundle", "path"],
-  "additionalProperties": false
-}`
+// deprecateChoosing are memory_search's arguments that choose concepts: the filter a retirement by a family reads, each
+// with the search's own entry — the same name, the same bounds, the same meaning; never a second spelling.
+var deprecateChoosing = []string{"type", "tags", "tags_match", "path_prefix", "stale", "created_after", "created_before", "updated_after",
+	"updated_before", "exclude_path_prefixes", "source", "generated_after", "generated_before", "where"}
+
+// deprecateSchema is memory_deprecate's input: two forms of one call. One concept — a bundle and its path, with
+// superseded_by and expected_version; or a filter — the bundle and memory_search's choosing arguments, with confirm:
+// absent, a dry run; true, the write. The schema requires the bundle alone: which form a call takes is the handler's to
+// read, and its to refuse when the two are mixed. The properties are written in the name's order, as the pack's are.
+var deprecateSchema = deprecateSchemaOf()
+
+func deprecateSchemaOf() string {
+	var search struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(searchSchema), &search); err != nil {
+		panic("memory_search's input schema: " + err.Error()) // a constant of this package
+	}
+	properties := map[string]json.RawMessage{
+		"bundle":           json.RawMessage(`{"type":"string"}`),
+		"path":             json.RawMessage(`{"type":"string"}`),
+		"superseded_by":    json.RawMessage(`{"type":"string","description":"The replacing concept, if any: one concept's form alone"}`),
+		"expected_version": json.RawMessage(`{"type":"integer","minimum":1,"description":"Must be the stored version; absent: no check. One concept's form alone: by a filter the version is read as each concept stands"}`),
+		"confirm":          json.RawMessage(`{"type":"boolean","description":"With a filter: absent is a dry run — the count and the first 20 paths, nothing written; true deprecates every concept the filter keeps, each its own version — at most 200 in one call"}`),
+	}
+	for _, name := range deprecateChoosing {
+		properties[name] = search.Properties[name]
+	}
+	raw, err := json.Marshal(struct {
+		Type                 string                     `json:"type"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+		Required             []string                   `json:"required"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+	}{"object", properties, []string{"bundle"}, false})
+	if err != nil {
+		panic("memory_deprecate's input schema: " + err.Error()) // the properties encode, as the search's did
+	}
+	return string(raw)
+}
 
 // restoreSchema is memory_restore's input: a bundle and the path of a concept in the trash — nothing else, as the
 // service's door takes nothing else.
