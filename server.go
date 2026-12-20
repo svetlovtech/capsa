@@ -456,7 +456,7 @@ func (s *Server) CloseBaseStores() error {
 
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always — the lease one only while the tasks plugin is on
-// —, the plugins' rows read again, the normalised words of the chunks that
+// —, the webhooks' delivery, the plugins' rows read again, the normalised words of the chunks that
 // wait for them, the pending chunks and the near edges when there is a
 // provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
 // how many are kept — the trash's purge when CAPSA_TRASH_DAYS names its days, and the record of the
@@ -476,6 +476,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
 		s.expireSessions(ctx)
+		s.deliverWebhooks(ctx)
 		s.svc.CloseIdleBaseStores()
 		s.foldQueryLog(ctx)
 		s.pruneQueryLog(ctx)
@@ -724,6 +725,23 @@ func (s *Server) reloadPlugins(ctx context.Context) {
 		return
 	}
 	_ = s.svc.ReloadPlugins(ctx)
+}
+
+// deliverWebhooks is one pass of the webhooks' delivery: the changes after each token's cursor are posted to
+// the webhook it names, signed, identifiers alone. It needs no provider — a janitor's place — and a write
+// waits for none of it: the pass reads the feed behind the cursor the token keeps. A failure is one line of
+// counts and the token's name, and the next pass comes again under the backoff.
+func (s *Server) deliverWebhooks(ctx context.Context) {
+	st, err := s.svc.WebhookPass(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: the webhooks' pass", "error", err)
+		}
+		return
+	}
+	if st.Posted > 0 || st.Failed > 0 {
+		s.logger.Info("capsa: webhooks delivered", "tokens", st.Tokens, "posted", st.Posted, "failed", st.Failed, "given_up", st.GivenUp)
+	}
 }
 
 // expireSessions is one pass of the session janitor; it needs no provider.

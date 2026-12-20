@@ -235,6 +235,37 @@ itself, so a chunk is findable by its words from the moment it is written.
 - Token names are 1–100 characters, may recur, and are shown in logs and in
   the audit log: `id` tells two tokens of one name apart, and every audit row
   carries both. Name tokens after their owner (`agent`, `bob-laptop`).
+- **A token may name a webhook, and a change is posted to it — identifiers
+  alone.** A token is made with an HTTPS address (`capsa token create --webhook
+  URL`), and the address is changed or cleared afterwards (`PUT
+  /api/admin/tokens/{id}/webhook` with `{"url": …}`, or `{}` to clear; `admin`
+  alone). What the receiver gets is the change feed's own row and nothing more
+  — `{cursor, at, kind, actor, bundle, path, version}` — never a title, a body,
+  a query or a secret. The post is `POST`, JSON, with three headers:
+  `X-Capsa-Event` (the kind), `X-Capsa-Timestamp` (Unix seconds) and
+  `X-Capsa-Signature: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>`
+  under the webhook's secret. The secret is 32 random bytes in hex, minted with
+  the token, shown once — beside the token at its creation, and once at a
+  change — and kept beside the address in the database, protected as the
+  database's own disk is ([docs/hardening.md](docs/hardening.md)): no setting
+  takes a key, and the secret is the token's own, never a server-wide one. A
+  receiver verifies the signature with the secret it was shown and
+  refuses an old timestamp. A listing shows the address's host and whether a
+  secret stands — never the secret. The address is refused unless it is
+  `https` with a host, a port of 443 or none, no userinfo and no fragment — and
+  loopback and private addresses are refused, by the literal and by what the
+  host resolves to at the check (`localhost`, `127.0.0.0/8`, `::1`, the RFC
+  1918 ranges, link-local, unique-local): a webhook is never a door back into
+  the server's own network. **An operator must know two things.** A webhook
+  sees the change feed of the bundles its token may read — the token's
+  restriction and the currency rule hold as on every read, and the token's own
+  writes are posted too — so the receiver is told everything an audit of those
+  bundles would tell. And a leaked secret lets an attacker forge posts to the
+  receiver; it reads nothing, and the remedy is to clear the address and set it
+  again, which mints a new secret. A write waits for no post: the delivery is
+  the worker's pass, behind a cursor the token keeps — at most 50 changes a
+  pass, five attempts a change with a backoff, and a change given up moves the
+  cursor past it and is counted on the token.
 
 ## The console's login and sessions
 
@@ -434,6 +465,37 @@ the name. Every sentence of this section is held by a test, in
   alone changes a task somebody held: it removes the lease that ran out before
   the write, which then runs under the same rule.
 
+## A bundle's files beyond a Document's source: the design's boundaries
+
+[docs/files.md](docs/files.md) designs an asset — a file whose facts, text
+chunks and vectors are in capsa and whose bytes are in a file store — and a
+connection that follows a folder at a provider. Nothing of it is built; the
+paragraphs bind the steps that build each piece, and each re-reads them the
+day it starts.
+
+- **SSRF.** A fetch follows the provider's API hosts alone: a source is built
+  from the connection's provider, never from a URL a file carries, and a link
+  the source gives is answered as text, never followed. The S3 client talks to
+  the endpoint the setting names. The local store opens a path under
+  `CAPSA_FILES_DIR` through an `os.Root`, and a hash that is not 64 lower-case
+  hex characters is refused before a path is made — nothing of a request
+  reaches a file's name but a hash the bytes proved.
+- **A served file.** The content type is the asset's own, as the reader of its
+  bytes named it — never a client's. The route answers a file as an attachment
+  under a name it makes; HTML and SVG never inline, `X-Content-Type-Options:
+  nosniff` always, a CSP as strict as the console's.
+- **The credentials' home.** A connection's credentials live in the database,
+  in a table of their own — as a token's name and a webhook's secret do — and
+  in no listing, log line or answer: the service reads them in the one method
+  that calls the provider. Their protection is the database's, which is the
+  host's ([docs/hardening.md](docs/hardening.md)); a backup carries them as it
+  carries the tokens.
+- **The bytes.** A file store's protection is the host's — a directory on an
+  encrypted volume, a bucket under the account's own policy
+  ([docs/hardening.md](docs/hardening.md)). A hash proves the bytes, never who
+  may read them: the door of a file is behind the token's scope and its bundle
+  restriction on every route, as a concept's read is.
+
 ## Operational guidance
 
 [Protect an installation](docs/hardening.md) is the guide for the person who runs capsa and
@@ -546,6 +608,8 @@ reads are counts and stamps.
 The journal stores identifiers alone — a call's token, tool or route, slug,
 the key of the one concept a call reads, outcome and wall time — and nothing
 else a call carried.
+A webhook's delivery logs counts, statuses and the token's name — never a
+body, never the secret, and never the address beyond its host.
 
 ## Scope of this policy
 

@@ -41,6 +41,10 @@ const (
 
 	ActionTokenCreate = "token.create"
 	ActionTokenRevoke = "token.revoke"
+	// ActionTokenWebhook is a token's webhook set, changed or cleared — the host of the address in the detail,
+	// never the address whole and never the secret. Like the tokens' other actions it is an audit row and not a
+	// change of the feed.
+	ActionTokenWebhook = "token.webhook"
 
 	ActionSessionLogin  = "session.login"
 	ActionSessionLogout = "session.logout"

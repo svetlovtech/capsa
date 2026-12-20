@@ -22,6 +22,9 @@ type MintRequest struct {
 	Bundles   []string
 	Tools     []string
 	ExpiresAt *time.Time
+	// Webhook is the address a change the token may read is posted to — empty is none. It stands under the
+	// rule of validWebhook, read before anything is written, and its secret is answered with the token's value.
+	Webhook string
 }
 
 // MintToken makes a token under the ruling:
@@ -135,6 +138,10 @@ func (s *Service) mintForAccount(ctx context.Context, minter *store.Session, act
 		return "", nil, mintRefused(m.req.name, err)
 	}
 	tok.UserLogin = m.acc.Login
+	tok, err = s.attachWebhook(ctx, actor, tok, m.req.webhook)
+	if err != nil {
+		return "", nil, err
+	}
 	return plaintext, tok, nil
 }
 

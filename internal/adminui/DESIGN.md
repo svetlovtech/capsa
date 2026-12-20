@@ -22,7 +22,7 @@ to paths, titles, changes and controls.
 | (a) is the search any good for Y | Search |
 | (b) find what is stored about X | Search: the concepts, which the agent's tool answers |
 | (c) what is moving, what is next and what needs a person | Tasks: `/board` is every bundle's tasks in one Board, a bundle's own under it |
-| (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
+| (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles; a webhook's address a field in the mint form and in the Webhook dialog — an administrator's alone, refused under its field as given when the rule refuses it |
 | (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
 | (f) who called which tool and route, with which token, and what answered | Journal |
 | (g) which feature is on; turning one | System — Plugins: a switch a plugin; one turned off keeps its data |

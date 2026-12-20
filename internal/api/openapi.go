@@ -116,8 +116,8 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 const documentIntro = "The routes of /api/v1, each behind the least scope that fits it: read for a read, " +
 	"write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on every route, " +
 	"like an unknown one. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
-	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, webhooks, and the " +
-	"console's session cookie. A route marked planned is in this document and on no server yet."
+	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, a token's webhook (the admin " +
+	"API's alone), and the console's session cookie. A route marked planned is in this document and on no server yet."
 
 // operation is one operation of the document, from its line of the table:
 // its id, summary, tag and security; the parameters of its pattern and of

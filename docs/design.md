@@ -480,6 +480,48 @@ them, so a base with nothing in its trash exports as it did. `POST
 /bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing
 purges the trash yet.
 
+**A token's webhook is delivered behind the feed's cursor, by the worker's
+pass (2026-12-20).** A token may name a webhook, and every change the token
+may read is posted to it. Three things were chosen against the obvious, each
+for a rule the tree already holds. First, no outbox in the write's request: a
+write carries its audit row and nothing else, and the feed is the audit log —
+so the delivery reads the feed behind a cursor the token keeps
+(`webhook_cursor`), on the worker's ticker, in a janitor's place that needs no
+provider. The write waits for no post and its request is as it was; a receiver
+that is down slows nothing, and the pass is bounded — at most 50 changes a
+token, a post's timeout of ten seconds, five attempts a change, the next one
+in 1, 5, 15 and 60 minutes, and after the fifth the change is given up: the
+cursor moves past it and the token's delivery says so. Second, the signing
+secret is the token's own, minted with it and kept beside the address, and
+the signature is HMAC-SHA256 over `<timestamp>.<body>`: a server-wide secret
+would make one webhook's leak the leak of every one, and would put a key in
+the configuration, which no setting takes — and a token's secret, shown once
+like the token, goes with the token and changes with the address alone. The
+payload is the feed's row and nothing more because the feed carries
+identifiers, and nothing more is there to send: a title or a body never
+enters a post. Third, loopback and private addresses are refused, by the
+literal and by what the host resolves to at the check: the post is made by the
+server, from the server's own place in its network, so a webhook to a private
+address would be the one door by which a token makes capsa speak to a host
+the network keeps from the outside.
+
+2026-12-20 — **A bundle's files beyond a Document's source are designed, not
+built** ([files.md](files.md), the second half). An asset is a concept of the
+type `Asset`: its facts in a table of its own, its text's chunks and their
+vectors in `chunks` as every concept's — one vector index and one word index,
+the bundle restriction and the page of the pending served with no second copy —
+and its bytes in a file store, never in the database: the local directory under
+`CAPSA_FILES_DIR` and S3 behind one interface, a blob content-addressed by its
+SHA-256 and bounded by `CAPSA_FILE_MAX_MB` alone, a stream counted as it flows.
+A connection is bound to one bundle; a source follows a folder by a cursor the
+database keeps, a pass of the worker reads a page of its changes with a backoff,
+and a provider's webhook is a wake-up alone. A file is fetched when an agent
+asks and never on a write's path. Rejected: a table of an asset's chunks of
+their own (two indexes to keep in step); the bytes in the database (a base of
+pictures would make its dump theirs); a credentials file a setting names (a
+connection is made from the console and its token refreshed by the worker —
+a file would need a write's path and a reload of its own).
+
 **The plugin contract is one method, and its stability is a test's, not a
 version's (2026-12-20).** A plugin implements one required method — `Rules`,
 the types it brings, as data the registry holds from the start — and every
