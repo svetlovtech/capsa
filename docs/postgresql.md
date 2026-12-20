@@ -517,14 +517,17 @@ read as before.
   the first moved it names as one that has a database, and it drops no
   database under another run's hands. A base's move is one
   request. In the home's transaction the base's row in the registry is taken
-  `FOR UPDATE` first and the ten tables that hold the base's rows in `SHARE`
-  mode after it, so every write in flight has ended before a row is read and
-  none begins: the rows are one snapshot. Every row of the base moves — its own
-  row, the concepts with their chunks, vectors and words, the versions, the
-  tags, the links, the near edges, the notes, the leases and the ranks, the
-  reads and the audit rows — under the ids they had, written into the new
-  database in one transaction of its own. There the identity sequences
-  (`concepts`, `tags`, `task_notes`) start one past the greatest id moved. The
+  `FOR UPDATE` first and every table that holds the base's rows but the audit
+  log in `SHARE` mode after it, so every write in flight has ended before a row
+  is read and none begins: the rows are one snapshot. Every row of the base
+  moves — its own row, the concepts with their chunks, vectors and words, the
+  versions, the tags, the links, the near edges, the notes, the leases and the
+  ranks, the reads, the blobs, the review's marks, the connections with their
+  secrets, the assets and the audit rows — under the ids they had, written into
+  the new database in one transaction of its own. There the sequences of the
+  numbered tables start one past the greatest id moved: the identity ones
+  (`concepts`, `tags`, `task_notes`) and the serial ones, of the assets and the
+  connections. The
   audit log has no sequence: its next number is read under a lock, so the
   move's row, `bundle.migrate`, stands in both logs under one number — the
   home's next. The base's counter starts above the home's head at the move, no

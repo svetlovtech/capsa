@@ -32,9 +32,10 @@ type baseTable struct {
 const ofConcept = `concept_id IN (SELECT id FROM concepts WHERE bundle_id = $1)`
 
 // baseTables is every table of the schema that holds a base's rows, in the order a copy writes them: a parent before
-// what hangs under it, as the foreign keys ask. Every other table is the installation's and stays in the home. No
-// column is listed here: a copy reads a table's columns from the catalog, so a column a migration adds is moved with
-// its table.
+// what hangs under it, as the foreign keys ask — an asset after the concepts and the connections it may name. Every
+// other table is the installation's and stays in the home. No column is listed here: a copy reads a table's columns
+// from the catalog, so a column a migration adds is moved with its table. The audit log is last: the move holds every
+// other table of the list under one statement (heldTables) and the log apart, under the audit's lock.
 var baseTables = []baseTable{
 	{"bundles", `id = $1`},
 	{"concepts", `bundle_id = $1`},
@@ -49,6 +50,9 @@ var baseTables = []baseTable{
 	{"concept_reads_weekly", ofConcept},
 	{"blobs", `bundle_id = $1`},
 	{"review_marks", `bundle_id = $1`},
+	{"connections", `bundle_id = $1`},
+	{"connection_secrets", `connection_id IN (SELECT id FROM connections WHERE bundle_id = $1)`},
+	{"assets", ofConcept},
 	{"audit_log", `bundle_id = $1`},
 }
 
@@ -294,11 +298,11 @@ func copyBaseTable(ctx context.Context, home, dst *sql.Conn, t baseTable) (int64
 	return rows, nil
 }
 
-// setBaseSequences puts every identity sequence of the tables a copy wrote one past the greatest id they hold in the
+// setBaseSequences puts every sequence of the tables a copy wrote one past the greatest id they hold in the
 // database it runs in — a COPY takes an id as written and moves no sequence —, or back to its first number when the
 // table is empty. The next row written there takes a number no moved row has.
 func setBaseSequences(ctx context.Context, tx *sql.Tx) error {
-	columns, err := identityColumns(ctx, tx)
+	columns, err := sequencedColumns(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -313,27 +317,31 @@ func setBaseSequences(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// identityColumns is every identity column of the tables that hold a base's rows: the table and the column, in the
-// order of the tables' names.
-func identityColumns(ctx context.Context, q querier) ([][2]string, error) {
+// sequencedColumns is every column of the tables that hold a base's rows whose number a sequence gives: the table and
+// the column, in the order of the tables' names. An identity's is one, and so is a serial's — the way before
+// identities, in which the assets' and the connections' ids are made; pg_get_serial_sequence names the sequence of
+// either, and a serial left out would hand a moved row's number to the next row written in the base's database.
+func sequencedColumns(ctx context.Context, q querier) ([][2]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.relname, a.attname FROM pg_attribute a
 		JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity <> ''
+		LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+		WHERE n.nspname = current_schema() AND c.relname = ANY($1::text[]) AND a.attnum > 0 AND NOT a.attisdropped
+			AND (a.attidentity <> '' OR pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%')
 		ORDER BY c.relname`, baseTableNames())
 	if err != nil {
-		return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
+		return nil, fmt.Errorf("the sequenced columns of a base's tables: %w", mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
 	var out [][2]string
 	for rows.Next() {
 		var table, column string
 		if err := rows.Scan(&table, &column); err != nil {
-			return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
+			return nil, fmt.Errorf("the sequenced columns of a base's tables: %w", mapErr(err))
 		}
 		out = append(out, [2]string{table, column})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("the identity columns of a base's tables: %w", mapErr(err))
+		return nil, fmt.Errorf("the sequenced columns of a base's tables: %w", mapErr(err))
 	}
 	return out, nil
 }
@@ -711,14 +719,18 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 		return fmt.Errorf("the commit of the base's database: %w", mapErr(err))
 	}
 
-	// The home forgets: the base's concepts with all that hangs under them, its blobs and its review's marks —
-	// which hang under the base alone — and the audit rows that moved — every one below the move's number, which
-	// are the ones the copy read. The base's own row stays: the registry's.
+	// The home forgets: the base's concepts with all that hangs under them — its assets among them —, its blobs, its
+	// review's marks and its connections with their secrets — which hang under the base alone — and the audit rows
+	// that moved — every one below the move's number, which are the ones the copy read. The base's own row stays: the
+	// registry's.
 	// The move's row is written before the old ones are forgotten: auditRow takes one past the greatest number
 	// standing, and the base's rows are often the home's head — once they are gone the row would take a lower
 	// number than the one the base's database wrote.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE bundle_id = $1`, b.ID); err != nil {
 		return fmt.Errorf("the home forgets the base: %w", mapErr(err))
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE bundle_id = $1`, b.ID); err != nil {
+		return fmt.Errorf("the home forgets the connections: %w", mapErr(err))
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM blobs WHERE bundle_id = $1`, b.ID); err != nil {
 		return fmt.Errorf("the home forgets the blobs: %w", mapErr(err))
