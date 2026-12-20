@@ -118,31 +118,31 @@ func verificationAt(now time.Time, content, dir string) time.Time {
 }
 
 // verifiedToday says whether the file already carries the actor's event of this day (UTC): a second one would say
-// nothing the first did not. The day is the request's, and an event standing a second after the stored generation's
-// stamp — put there by verificationAt — is of the stamp's day: it may have crossed midnight while its request was
-// made to-day, and the retry finds it still; the next day's confirmation is a new event. A file that does not parse
-// has none.
+// nothing the first did not. An event is this request's when its `at` stands on the request's day — a confirmation at
+// the day's first second over a stamp at yesterday's last lands there — or when it stands a second after the stored
+// generation's stamp (put there by verificationAt) and the stamp is of the request's day — a confirmation made before
+// midnight and advanced into to-morrow. The file carries `by` and `at` alone and nothing in it tells the two apart,
+// so the retry finds its event under either reading. A file that does not parse has none.
 func verifiedToday(content, dir, by string, now time.Time) bool {
 	c, err := okf.ParseConcept("", dir, []byte(content))
 	if err != nil {
 		return false
 	}
 	today := now.UTC().Format(time.DateOnly)
+	var stamp time.Time
 	var stampDay string
 	if c.Generated != nil && c.Generated.HasAt {
-		stampDay = c.Generated.At.UTC().Format(time.DateOnly)
+		stamp = c.Generated.At
+		stampDay = stamp.UTC().Format(time.DateOnly)
 	}
 	for _, e := range c.Verified {
 		if e.By != by {
 			continue
 		}
-		if stampDay != "" && e.At.Equal(c.Generated.At.Add(time.Second)) {
-			if stampDay == today {
-				return true
-			}
-			continue
-		}
 		if e.At.UTC().Format(time.DateOnly) == today {
+			return true
+		}
+		if stampDay != "" && stampDay == today && e.At.Equal(stamp.Add(time.Second)) {
 			return true
 		}
 	}

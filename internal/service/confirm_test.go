@@ -170,27 +170,32 @@ func TestVerifiedToday(t *testing.T) {
 }
 
 // A generation stamped the second before midnight and a clock two seconds behind it: the event lands one second
-// after the stamp, on the next day. Its day is the stamp's — the retry made to-day is the day's no-op, so neither a
-// second event nor a conflict — and a confirmation the next noon is a new event.
+// after the stamp, on the next day. The retry made to-day finds it — a second after the stamp of to-day — so neither
+// a second event nor a conflict; on the next day it stands on the request's day, and the first confirmation is again
+// the day's no-op; the noon of the day after is a new event.
 func TestVerifiedTodayAcrossMidnight(t *testing.T) {
 	const file = "---\ntype: Note\ngenerated: { by: capsa/agent, at: 2026-12-20T23:59:59Z }\n---\nbody\n"
 	clock := time.Date(2026, 12, 20, 23, 59, 58, 0, time.UTC)
 	out, err := confirmedContent(file, okf.Event{By: "human:alice", At: verificationAt(clock, file, "notes"), HasAt: true}, false, clock)
 	require.NoError(t, err)
 	assert.Contains(t, out, "at: 2026-12-21T00:00:00Z", "the event lands on the next day")
-	assert.True(t, verifiedToday(out, "", "human:alice", clock.Add(time.Second)), "the retry to-day is the day's no-op")
+	assert.True(t, verifiedToday(out, "", "human:alice", clock.Add(time.Second)), "the retry to-day is the day's no-op: a second after to-day's stamp")
 	assert.False(t, verifiedToday(out, "", "human:bob", clock.Add(time.Second)), "for another actor it is none")
-	assert.False(t, verifiedToday(out, "", "human:alice", clock.Add(12*time.Hour)), "the next noon is a new event")
+	assert.True(t, verifiedToday(out, "", "human:alice", clock.Add(12*time.Hour)), "and on the day it landed on it is that day's no-op: it stands on the request's day")
+	assert.False(t, verifiedToday(out, "", "human:alice", clock.Add(36*time.Hour)), "the noon of the day after is a new event")
 
 	// The day's first second after a stamp at the day's last: the request is made on the new day, and its event stands
 	// at 00:00:00 — the clock's second and the stamp's second after are one — the same event a request made at 23:59:58
-	// leaves. It is of the stamp's day by the ruling, and the retry on the new day is the new day's confirmation: the
-	// file carries `by` and `at` alone, and nothing in it tells the two requests apart.
+	// leaves. The file carries `by` and `at` alone and nothing in it tells the two requests apart: the event is read
+	// both ways at once, and the retry on the new day — the stamp is yesterday's — finds it on its own day.
 	first := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	again, err := confirmedContent(file, okf.Event{By: "human:alice", At: verificationAt(first, file, "notes"), HasAt: true}, false, first)
 	require.NoError(t, err)
 	assert.Equal(t, out, again, "the same event as a request made the second before midnight leaves")
-	assert.False(t, verifiedToday(again, "", "human:alice", first.Add(time.Second)), "the retry on the new day is the new day's confirmation, as ruled")
+	assert.True(t, verifiedToday(again, "", "human:alice", first.Add(time.Second)), "the retry on the new day is the day's no-op: the event stands on the request's day")
+	assert.True(t, verifiedToday(again, "", "human:alice", first.Add(12*time.Hour)), "and at that day's noon")
+	assert.False(t, verifiedToday(again, "", "human:alice", first.Add(36*time.Hour)), "the noon of the day after is a new event")
+	assert.False(t, verifiedToday(again, "", "human:bob", first.Add(time.Second)), "for another actor it is none")
 }
 
 // A confirmation on a stable concept: the event names the login and the hour, the version grows by one, the row is
