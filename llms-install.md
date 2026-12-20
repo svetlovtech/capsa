@@ -4,7 +4,7 @@ capsa is a memory and knowledge base for AI agents. An agent searches it by mean
 
 Whoever reaches the database as capsa's role reads all, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
-The tables, search by meaning (pgvector) and search by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
+The tables, search by meaning (pgvector) and by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
 
 ## Install
 
@@ -14,7 +14,7 @@ capsa example --dir ~/kb
 capsa init --docker --bundle ~/kb --slug kb --client opencode --apply
 ```
 
-`capsa example` writes a small bundle — three fictional concepts; `capsa init` starts the database and capsa by Docker Compose, makes the console's login and two tokens (`admin`, `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
+`capsa example` writes three fictional concepts; `capsa init` starts the database and capsa by Docker Compose, makes the console's login and two tokens (`admin`, `agent`, shown once). It imports the directory and hands the client the token; where 5432 is taken, `--database-port` names one.
 
 All in one, `docker run -d --name capsa -p 127.0.0.1:8116:8116 -e POSTGRES_PASSWORD=<a password> -e CAPSA_ADMIN_PASSWORD=<a password> -v capsa-data:/var/lib/postgresql/data --stop-timeout 60 ghcr.io/svetlovtech/capsa-standalone:latest` — the database and capsa in one container: no binary, no `capsa init`; the client's address is `http://127.0.0.1:8116/mcp`; its commands run through `docker exec capsa /usr/local/bin/standalone-entrypoint.sh …`.
 
@@ -41,7 +41,7 @@ Commands read the default home's env file (`~/.config/capsa/.env`) with no `ENV_
 capsa token create --name <client>-<user> --scopes read,write --client opencode --apply
 ```
 
-The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` the client's command adds it, for `opencode`, `claude-code` and `codex`. The token is in neither command line nor file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. The binary is a client of a server: `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
+The answer carries the entry with its token, for `opencode`, `claude-code`, `cursor`, `codex` and `claude-desktop`. With `--apply` their commands add it: `opencode`, `claude-code`, `codex`. The token is in neither command line nor file: set it in the environment. All in one, `--apply` finds no client: its `client_config` goes in by hand. `codex` over `--transport stdio` has no reference: the token is in both. As a client of a server, `capsa mcp` with `CAPSA_SERVER_URL` and `CAPSA_TOKEN` bridges stdio to it; `capsa import` and `capsa export` carry a bundle. By hand, Cursor, Windsurf and Cline:
 
 ```json
 {
@@ -91,6 +91,7 @@ It becomes the bundle `kb` — all in one, mounted into the container. `pending_
 - `memory_edit` (`write`): edits one section.
 - `memory_deprecate` (`write`): retires a concept.
 - `memory_restore` (`write`): back from the trash.
+- `memory_move` (`write`): renames a document, links carried.
 - `memory_attach` (`write`): a file becomes a Document.
 - `task_create` (`write`): creates a task.
 - `task_claim` (`write`): claims a task.

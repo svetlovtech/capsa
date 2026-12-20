@@ -280,4 +280,30 @@ func Links(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, n, "made again, they are as many: the pass made none")
 	})
+
+	// The linkers of a concept are the live concepts whose edges reach it, each once by the kind of its edge, in path order
+	// then by kind, with the version and the file the read saw; a concept in the trash links nothing.
+	t.Run("the linkers of a concept are the live concepts whose edges reach it", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		c := seedConcept(t, r, kb, &concept{path: pathC, typ: typeNote, content: "c\n"})
+		d := seedConcept(t, r, kb, &concept{path: pathD, typ: typeNote, content: "d\n", links: []store.LinkInput{{Kind: kindLink, Path: pathC}}})
+		gone := seedConcept(t, r, kb, &concept{path: "e", typ: typeNote, content: "e\n", links: []store.LinkInput{{Kind: kindLink, Path: pathC}}})
+		a := seedConcept(t, r, kb, &concept{path: pathA, typ: typeNote, content: "---\ntype: Note\n---\n[c](c)\n",
+			links: []store.LinkInput{{Kind: kindLink, Path: pathC}, {Kind: kindSource, Path: pathC}}})
+		_, err := r.TrashConcept(ctx, kb.ID, "e", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})
+		require.NoError(t, err)
+
+		rows, err := r.LinkersTo(ctx, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []store.Inbound{
+			{ID: a.ID, Path: pathA, Version: 1, Kind: kindLink, Content: "---\ntype: Note\n---\n[c](c)\n"},
+			{ID: a.ID, Path: pathA, Version: 1, Kind: kindSource, Content: "---\ntype: Note\n---\n[c](c)\n"},
+			{ID: d.ID, Path: pathD, Version: 1, Kind: kindLink, Content: "d\n"},
+		}, rows, "a twice by its two kinds, then d; e in the trash is left out")
+		rows, err = r.LinkersTo(ctx, gone.ID)
+		require.NoError(t, err)
+		assert.Empty(t, rows, "a concept in the trash is linked by nobody: its linkers are read of a live one")
+	})
 }

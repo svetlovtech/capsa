@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin, isScreen, landsOn, roleInWords, screensOf, sectionsFor } from './access.js'
+import { isAdmin, isScreen, landsOn, roleInWords, screensOf, sectionsFor, seesNotifications } from './access.js'
 import { icon } from './icons.jsx'
 import { Link, NavContext, replaceRoute } from './router.jsx'
 import { Dialog, Failure, View } from './ui.jsx'
@@ -25,6 +25,7 @@ import ApiScreen from './api.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
 import { BarNews, FootRelease, useRelease } from './release.jsx'
+import { Bell } from './notifications.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
@@ -288,6 +289,8 @@ export function Shell({ me, onSignOut, route }) {
           </p>
           <BarNews release={release} />
           <p className="instance">{icon('system')}{window.location.host}</p>
+          {/* The bell stands where the session's rail names its three screens (access.js). */}
+          {seesNotifications(me, SECTIONS, GROUPS) && <Bell me={me} />}
           <button type="button" className="btn quick-find" aria-label="Find a concept or screen" onClick={() => {
             setMenuOpen(false)
             setPalette(true)

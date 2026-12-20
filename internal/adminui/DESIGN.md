@@ -72,7 +72,7 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
-offers Find on every screen. A switcher below the introduction connects
+offers Find on every screen, and the bell beside it. A switcher below the introduction connects
 sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review · Trash**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
@@ -90,6 +90,33 @@ and on the other keyboard's layout (кгт is `run`). The index is kept in memor
 sixty seconds and nothing in the browser. The arrows walk the rows, Enter opens,
 Escape closes and returns the focus; a choice goes through the leave guard, as
 every link does.
+
+**The bell** gathers what an administrator should see first, from three routes
+that stand and over the last seven days: a task whose lease ran out and the
+janitor put back to open (the change feed's newest page), an import that
+answered an error (the journal's rows of the import route whose status is an
+error — a status, never a claim that something changed) and a question the
+agents keep asking that finds little or nothing (the misses' first page). It stands in the top bar for a session whose rail
+names the three screens it leads to. The count is of the rows not yet seen —
+none, and the bell is quiet; the label names the count either way. The panel is
+the browser's own dialog: the focus stays in it, Escape closes it and it
+returns to the bell. Each row says what happened and when, with identifiers and
+the misses' words alone, and links to its screen — the task on the board, the
+journal, the misses page; a page that was cut inside the window says «more».
+The journal's cursor runs one way, so its window is read by widening the start
+step by step, five pages at most; when the cap stops the read inside the
+window the group is cut and keeps its notice — the empty state, which stands
+for three whole groups alone, never covers a window the read did not reach. A
+link the console takes closes the panel; a click the browser takes elsewhere,
+and one the leave guard refuses, leaves it open. A miss's words go to the
+Search screen through the page's memory alone: a screen already open takes them
+as they arrive and runs the search at once, over a result it restores from the
+way back as over none. A cut group that kept no row says what it read — the
+part of the window — never that the window is empty.
+The routes are read once when the shell mounts and again when the panel opens,
+never on a timer. Seen is the browser's memory alone — a key by the login and
+the row's key, never a miss's words — and «Mark all seen» empties the count;
+nothing is written to the server. The empty state names the window.
 
 ## The screens
 
@@ -561,7 +588,7 @@ wall time. A row whose call read one concept — `memory_get`, or the GET of one
 concept's file — shows the key of the concept its read found under the call's
 name, a link to the concept: the path's segments a box each (text nodes, each
 segment encoded on its own), breaking between the segments alone and never
-inside one. A key ending in `.md` — a concept whose file is `one.md.md` —
+inside one — `pathSegments`, the helper the growth rows of Pulse import too. A key ending in `.md` — a concept whose file is `one.md.md` —
 opens that concept: the link names its file's address, the route that stays
 is the key, and the browser's reads name it the same way (`addressOf`); a row
 whose call found none shows nothing there. No row carries a
@@ -1441,7 +1468,10 @@ at the most: its name over its path, both one link to the document in Browse, th
 base's slug under them, and at the row's end the reads in words — «31 reads against
 12 (×2.6)»; «7 reads, new in the last closed week» where the week before had
 none, and no ratio is dressed against nothing; «6 reads; the week before is not
-measured» for a week before the record's first. The words name the last closed
+measured» for a week before the record's first. The path — and the name where it
+stands for a missing title — is the Journal's: a segment a box, breaking after a
+slash alone and never inside one, a segment wider than the row scrolling inside
+its box; the slug never breaks. The words name the last closed
 week, never «this week»: the week still open is not measured. Where no database's
 record covers the two closed weeks — it began in the last closed week or later, or
 holds no row — the block says «Two closed weeks are needed»; a record that began

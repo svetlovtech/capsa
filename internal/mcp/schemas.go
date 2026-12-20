@@ -198,6 +198,21 @@ const restoreSchema = `{
   "additionalProperties": false
 }`
 
+// moveSchema is memory_move's input: a bundle, the concept's old path and its new one — named as memory_get
+// names a path — and the old path's expected version, as every write takes one. The new path is the same
+// bundle's: a slash-separated path, never a URL.
+const moveSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "to": {"type": "string"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the old path's stored version; absent: no check"}
+  },
+  "required": ["bundle", "path", "to"],
+  "additionalProperties": false
+}`
+
 // expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
 // n must be the stored version. A deprecation or an edit makes no sense for a concept that does not
 // exist, so their properties have a minimum of 1.
@@ -275,8 +290,10 @@ const editSchema = `{
     "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Replace a literal text inside the section: as bytes, case-sensitive, across lines; never the heading or the frontmatter. Takes replace_with, nothing else"},
     "replace_with": {"type": "string", "maxLength": 4194304, "description": "What find becomes, up to 4194304 bytes — the bound of a request; \"\" removes it. find must stand once in the section, else name all"},
     "all": {"type": "boolean", "description": "Replace every occurrence of find in the section; without it find must stand exactly once"},
-    "set": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string", "maxLength": 4194304}, "description": "Set one key of the frontmatter: {key: value}, one key of at most 256 characters; the value is one line as you write it and capsa quotes nothing. An existing key's line is replaced, a new key is added as the last line. Alone: no section operation"},
+    "set": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string", "maxLength": 4194304}, "description": "Set one key of the frontmatter: {key: value}, one key of at most 256 characters, a plain name; the value is one line as you write it and capsa quotes nothing. An existing key's line is replaced, a new key is added as the last line. Alone: no section operation"},
     "clear": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Remove this key of the frontmatter with the lines of its block value; the key must exist. Alone: no section operation"},
+    "move": {"type": "string", "enum": ["up", "down", "under"], "description": "Move the section's block — its heading, its text and its subsections — up or down: it trades places with the previous or the next sibling; under: it becomes the last child of the heading in under. Relative: up twice moves twice. Alone: no other operation argument"},
+    "under": {"type": "string", "description": "With move under: the new parent's heading, as section names one; the moved heading takes the parent's level plus one"},
     "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}` + `
   },
   "required": ["bundle", "path"],

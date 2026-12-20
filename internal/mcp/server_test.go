@@ -231,6 +231,7 @@ var bare = map[string]bool{
 	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, keyContent: true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
 	"section": true, "version": true, "path_prefix": true, "stale": true, "items": true,
+	"to": true, // the new path of a move, as path names the old one
 }
 
 // readTools are the tools a host may auto-approve.
@@ -245,9 +246,9 @@ func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
 		tokenReader: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolOKFLint, toolMemoryHealth, toolTaskList, toolMemoryWhoami},
-		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryRestore,
+		tokenWriter: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
-		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryRestore,
+		tokenAdmin: {toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore,
 			toolOKFLint, toolMemoryHealth, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -309,7 +310,7 @@ func TestSchemas(t *testing.T) {
 		"search": searchSchema, "get": getSchema, "list": listSchema, keyPut: putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
 		toolTaskCreate: taskCreateSchema, toolTaskList: taskListSchema, toolTaskClaim: taskClaimSchema, toolTaskUpdate: taskUpdateSchema, toolTaskNote: taskNoteSchema,
-		"changes": changesSchema,
+		"changes": changesSchema, "move": moveSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
@@ -339,7 +340,7 @@ func TestSchemas(t *testing.T) {
 	// expected_version means one thing on every write: memory_store takes the
 	// three states (0 creates only); a deprecation or an edit of what does
 	// not exist makes no sense, so theirs starts at 1.
-	for name, schema := range map[string]string{keyPut: putSchema, "deprecate": deprecateSchema, "edit": editSchema} {
+	for name, schema := range map[string]string{keyPut: putSchema, "deprecate": deprecateSchema, "edit": editSchema, "move": moveSchema} {
 		var s map[string]any
 		require.NoError(t, json.Unmarshal([]byte(schema), &s), name)
 		prop := s["properties"].(map[string]any)[fieldExpectedVersion].(map[string]any)
@@ -359,7 +360,7 @@ func TestSchemas(t *testing.T) {
 		want   []string
 	}{
 		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
-		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", keyPath, "rename", "replace_with", "section", "set"}},
+		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", "move", keyPath, "rename", "replace_with", "section", "set", "under"}},
 		toolTaskCreate: {taskCreateSchema, []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
 	} {
 		var schema struct {
@@ -473,15 +474,15 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryRestore, toolMemoryWhoami}
+	memory := []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only":    {GroupMemory, memory},
-		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:11:11]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:12:12]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
 		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
-		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryRestore,
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -502,8 +503,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
-	// Nothing given: every group, nineteen tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 19)
+	// Nothing given: every group, twenty tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 20)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -2379,7 +2380,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 19, "the writer's tools")
+			require.Len(t, tools.Tools, 20, "the writer's tools")
 			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
@@ -2799,4 +2800,154 @@ func TestSearchIsNarrowedToACreatedRange(t *testing.T) {
 	} {
 		assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+arg+`}`), "Error: memory_search: created_", name)
 	}
+}
+
+// memory_edit moves a section's block: down and up trade it with its sibling as it stands and change no
+// path, under makes it the last child of the parent named — the headings shifted, the answer's renamed paths in
+// order — and under the parent it already is the last child of changes nothing. Every refusal is an error
+// naming the reason, and nothing is written.
+func TestMemoryEditMoves(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n\n## Verify\n\nCheck the row counts.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	call := `{"bundle":"ops","path":"runbooks/restore",`
+	edit := func(args string) map[string]any { return e.must(toolMemoryEdit, call+args+`}`) }
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	r := edit(`"section":"Rollback","move":"down"`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "move"}, r)
+	assert.Equal(t, "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Verify\n\nCheck the row counts.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n", content(), "the block lands below its sibling with its subsection, as it stood")
+
+	r = edit(`"section":"Rollback","move":"up"`)
+	assert.EqualValues(t, 3, r[keyVersion])
+	assert.Equal(t, true, r["changed"])
+	assert.Equal(t, "move", r["op"])
+	assert.NotContains(t, r, "renamed", "up and down change no path")
+	assert.True(t, strings.HasSuffix(content(), "## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n\n## Verify\n\nCheck the row counts.\n"), "up moves the block back: %q", content())
+
+	r = edit(`"section":"Rollback","move":"under","under":"Verify"`)
+	assert.EqualValues(t, 4, r[keyVersion])
+	assert.Equal(t, []any{
+		map[string]any{"from": "Restore > Rollback", "to": "Restore > Verify > Rollback"},
+		map[string]any{"from": "Restore > Rollback > Notes", "to": "Restore > Verify > Rollback > Notes"},
+	}, r["renamed"], "the moved section first, its subsection after")
+	assert.Equal(t, "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Verify\n\nCheck the row counts.\n\n### Rollback\n\nRun the rollback script.\n\n#### Notes\n\nSlow on large sets.\n", content(), "one level deeper, the subsection shifted with it, the frontmatter as it was")
+
+	// Under the parent it is already the last child of: nothing changes and no version is written.
+	before := content()
+	r = edit(`"section":"Verify","move":"under","under":"Restore"`)
+	assert.Equal(t, false, r["changed"])
+	assert.EqualValues(t, 4, r[keyVersion])
+	assert.NotContains(t, r, "renamed")
+	assert.Equal(t, before, content())
+
+	// The refusals: the handler's before anything is read, the service's with the body as it stands —
+	// an error each, and the version unmoved.
+	for args, want := range map[string]string{
+		`"move":"up"`: "Error: memory_edit: capsa: invalid section: a move needs the section's heading in section",
+		`"section":"Backup","move":"up","under":"Verify"`:              `Error: memory_edit: capsa: invalid section: up and down take no under — it names the parent of move "under"`,
+		`"section":"Backup","under":"Verify"`:                          `Error: memory_edit: capsa: invalid section: under names the parent of move "under": name move`,
+		`"section":"Backup","move":"under"`:                            `Error: memory_edit: capsa: invalid section: move "under" needs the new parent's heading in under`,
+		`"section":"Backup","move":"up","content":"x"`:                 "Error: memory_edit: capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		`"section":"Backup","move":"up","set":{"owner":"ops"}`:         "Error: memory_edit: capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		`"section":"Backup","move":"up","under":" "`:                   "Error: memory_edit: capsa: invalid section: the section has none above it at its level", // a blank parent is as none
+		`"section":"Backup","move":"up"`:                               "Error: memory_edit: capsa: invalid section: the section has none above it at its level",
+		`"section":"Verify","move":"down"`:                             "Error: memory_edit: capsa: invalid section: the section has none below it at its level",
+		`"section":"Rollback > Notes","move":"up"`:                     "Error: memory_edit: capsa: invalid section: the section has none above it at its level",
+		`"section":"Verify","move":"under","under":"Verify"`:           "Error: memory_edit: capsa: invalid section: a section does not go under itself or under its own subsection",
+		`"section":"Verify","move":"under","under":"Rollback > Notes"`: "Error: memory_edit: capsa: invalid section: a section does not go under itself or under its own subsection",
+		`"section":"Backup","move":"under","under":"Nowhere"`:          `Error: memory_edit: capsa: section not found: "Nowhere"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`,
+	} {
+		t.Run(args, func(t *testing.T) {
+			assert.Contains(t, e.fails(toolMemoryEdit, call+args+`}`), want)
+			assert.EqualValues(t, 4, e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)[keyVersion], "nothing was written")
+		})
+	}
+	// A move that is not one of the three is the schema's to refuse — its enum — before the handler reads the call.
+	assert.Contains(t, e.fails(toolMemoryEdit, call+`"section":"Backup","move":"sideways"}`), "enum: sideways does not equal any of: [up down under]")
+}
+
+// memory_move renames a document by the service's door: the concept at its new path, every document that named the
+// old path written to name the new one, and the old path in the trash. The answer is identifiers and counts: the
+// two paths, the new path's version and how many documents were rewritten — never a content.
+func TestMemoryMove(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "runbooks/restore", "---\ntype: Playbook\ntitle: Restore\ndescription: How to restore\n---\n# Restore\n\nSee [backup](./backup.md).\n")
+	f.put(t, opsBundle, "runbooks/backup", "---\ntype: Note\ntitle: Backup\n---\nbackup\n")
+	f.put(t, opsBundle, "notes/linker", "---\ntype: Note\ntitle: Linker\n---\n[restore](../runbooks/restore.md)\n")
+	f.put(t, opsBundle, "a/b/deep", "---\ntype: Note\ntitle: Deep\n---\nSee [restore](../../runbooks/restore.md) and [abs](/runbooks/restore.md).\n")
+
+	got := writer.must(toolMemoryMove, `{"bundle":"ops","path":"runbooks/restore","to":"runbooks/disaster/restore"}`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, "from": "runbooks/restore", "to": "runbooks/disaster/restore", "version": float64(1), "relinked": float64(2)}, got)
+	for _, absent := range []string{keyContent, "How to restore", "status", "changed"} {
+		assert.NotContains(t, got, absent)
+	}
+	moved := writer.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/disaster/restore"}`)
+	assert.Equal(t, float64(1), moved["version"])
+	assert.Contains(t, moved[keyContent], "[backup](../backup.md)", "the moved file's own relative target is made true from the new directory")
+	assert.Contains(t, writer.fails(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`), "Error: memory_get: not found: ops/runbooks/restore", "the old path is in the trash: as an unknown one")
+	assert.Contains(t, writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/linker"}`)[keyContent], "[restore](../runbooks/disaster/restore.md)")
+	assert.Contains(t, writer.must(toolMemoryGet, `{"bundle":"ops","path":"a/b/deep"}`)[keyContent], "[restore](../../runbooks/disaster/restore.md) and [abs](/runbooks/disaster/restore.md)")
+	assert.EqualValues(t, 2, writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/linker"}`)["version"], "a linker is its own write")
+
+	// The feed: the move's own row with its detail, and the rows of the linkers.
+	feed := writer.must(toolMemoryChanges, `{"since":0,"bundle":"ops"}`)
+	moves := 0
+	for _, r := range feed["changes"].([]any) {
+		row := r.(map[string]any)
+		if row[keyKind] == "concept.move" {
+			moves++
+		}
+	}
+	assert.Equal(t, 4, moves, "the new path's write, two linkers and the move's summary — the tool adds none")
+	assert.Equal(t, 1, kindsOf(feed, "concept.delete", "runbooks/restore"), "the old path went the way a delete goes")
+}
+
+// The refusals of memory_move, in the house's forms: every one an isError naming no value of a document, and
+// the schema's before the handler reads the call.
+func TestMemoryMoveRefusesAsTheDoorDoes(t *testing.T) {
+	f := newFixture(t)
+	writer := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: A\n---\nA private sentence.\n")
+	f.put(t, opsBundle, "notes/b", "---\ntype: Note\ntitle: B\n---\nAnother private sentence.\n")
+	f.put(t, opsBundle, "tasks/t", "---\ntype: Task\ntitle: A task\nstatus: open\n---\nDo it.\n")
+	const call = `{"bundle":"ops","path":"notes/a","to":"`
+
+	assert.Equal(t, "Error: memory_move: the target notes/b stands, at version 1; memory_get reads it — name another path", writer.fails(toolMemoryMove, call+`notes/b"}`))
+	assert.Contains(t, writer.fails(toolMemoryMove, `{"bundle":"ops","path":"notes/ghost","to":"notes/new"}`), "Error: memory_move: not found: ops/notes/ghost; memory_search or memory_list shows the paths of ops")
+	assert.Equal(t, "Error: memory_move: capsa: invalid move: tasks/t is a task; its path is the task tools' to write", writer.fails(toolMemoryMove, `{"bundle":"ops","path":"tasks/t","to":"tasks/t2"}`))
+	assert.Equal(t, "Error: memory_move: notes/a is at version 1, not 3; memory_get it, then write with expected_version 1", writer.fails(toolMemoryMove, `{"bundle":"ops","path":"notes/a","to":"notes/new","expected_version":3}`))
+	assert.Equal(t, "Error: memory_move: capsa: invalid concept path: escapes the bundle", writer.fails(toolMemoryMove, call+`../notes/new"}`), "a path outside the bundle is not a concept's")
+	assert.Contains(t, reader(t, f).fails(toolMemoryMove, call+`notes/new"}`), `this token (reader) has no "write" scope`)
+	assert.Contains(t, writer.fails(toolMemoryMove, `{"bundle":"ghost","path":"notes/a","to":"notes/new"}`), "Error: memory_move: capsa: bundle not found: ghost; memory_whoami lists the bundles this token may read")
+	for _, text := range []string{writer.fails(toolMemoryMove, call+`notes/b"}`), writer.fails(toolMemoryMove, call+`notes/new","bunde":"y"}`)} {
+		assert.NotContains(t, text, "private sentence", "a refusal names no content")
+	}
+
+	// The schema refuses what the service's door does not take: `to` is required, a version starts at 1, no other key.
+	assert.Contains(t, writer.fails(toolMemoryMove, `{"bundle":"ops","path":"notes/a"}`), "to")
+	assert.Contains(t, writer.fails(toolMemoryMove, `{"bundle":"ops","path":"notes/a","to":"notes/new","expected_version":0}`), "expected_version")
+	assert.Contains(t, writer.fails(toolMemoryMove, call+`notes/new","bunde":"y"}`), "bunde")
+
+	// A refusal wrote nothing: the two concepts stand as they were, the new path is not there, and the feed has no move.
+	assert.EqualValues(t, 1, writer.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`)["version"])
+	assert.Contains(t, writer.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/new"}`), "not found: ops/notes/new")
+	assert.Zero(t, kindsOf(writer.must(toolMemoryChanges, `{"since":0,"bundle":"ops"}`), "concept.move", "notes/new"))
+}
+
+// The tool is of the memory group and not of the core set: on a server of the core alone it is an unknown tool,
+// as every tool of a group the configuration leaves out.
+func TestMemoryMoveIsUnknownOutsideItsGroup(t *testing.T) {
+	f := newFixture(t)
+	core := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupCore}})
+	e := &endpoint{t: t, url: served(t, core), token: f.plain[tokenAdmin]}
+	assert.NotContains(t, mustNames(t, e), toolMemoryMove)
+	status, unknown := e.rpc("tools/call", `{"name":"`+toolMemoryMove+`","arguments":{"bundle":"ops","path":"notes/a","to":"notes/b"}}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, -32602, unknown.Error.Code)
+	assert.Contains(t, unknown.Error.Message, "unknown tool")
 }

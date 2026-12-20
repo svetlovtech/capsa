@@ -1,0 +1,75 @@
+/* The bell and its panel (notifications.jsx). The count is a badge at the bell's corner; the panel is the
+   console's dialog, its three groups each a list of lines — a new row carries a dot, a seen one none. */
+.bell {
+  position: relative;
+}
+
+.bell-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--color-fg);
+  color: var(--color-bg);
+  font-size: var(--type-data);
+  line-height: 18px;
+  text-align: center;
+}
+
+.notifications-lede {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.notifications-group {
+  margin: 0 0 var(--space-3);
+}
+
+.notifications-group h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-data);
+}
+
+.notifications-n {
+  margin-left: var(--space-2);
+}
+
+.notifications-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.notifications-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-1);
+}
+
+.notifications-list li.is-new::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-fg);
+  align-self: center;
+}
+
+.notifications-list li.is-seen {
+  color: var(--color-muted);
+}
+
+.notifications-words {
+  overflow-wrap: anywhere;
+}
+
+.notifications-more {
+  margin: var(--space-1) 0 0;
+}
