@@ -81,7 +81,7 @@ func TestTwentyHitsWithinTheBudget(t *testing.T) {
 		for i := range searchDefaultLimit {
 			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "A title of the concept", Description: description,
 				Status: statusStable, TrustTier: tierUnverified, Heading: "Where it matched", Text: text, Score: 0.5, Version: 1}
-			out.Hits = append(out.Hits, hitView{Hit: h, keep: projection(fields)})
+			out.Hits = append(out.Hits, newHitView(&h, projection(fields)))
 		}
 		return out
 	}
@@ -142,7 +142,7 @@ func TestListingWithSnippetsFitsTheBudget(t *testing.T) {
 			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "A title of the concept", Description: description,
 				Status: statusStable, TrustTier: tierUnverified, Heading: "Where it matched", Text: strings.Repeat("слово ", 400), Score: 0.5, Version: 1,
 				Snippet: snippet, Links: 2, Tags: []string{"one", "two", "three"}, Updated: "2026-12-17T12:00:00.123Z"}
-			out.Hits = append(out.Hits, hitView{Hit: h, keep: projection(listingKeys)})
+			out.Hits = append(out.Hits, newHitView(&h, projection(listingKeys)))
 		}
 		return out
 	}
@@ -223,7 +223,7 @@ func TestListingOfMixedLengthsKeepsTheLongestCap(t *testing.T) {
 			}
 			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "A title of the concept",
 				Status: statusStable, TrustTier: tierUnverified, Heading: "Where it matched", Score: 0.5, Version: 1, Snippet: snippet}
-			out.Hits = append(out.Hits, hitView{Hit: h, keep: projection(listingKeys)})
+			out.Hits = append(out.Hits, newHitView(&h, projection(listingKeys)))
 		}
 		return out
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -823,4 +824,28 @@ func TestCatalogBytesDocument(t *testing.T) {
 	assert.Equal(t, kept.InstructionsSixBytes, line[1], "%s §3a: the six rules' bytes", docsFile)
 	delete(lines, [2]string{"—", keyInstructionsSix})
 	assert.Empty(t, lines, "%s §3a: every line is a profile of the kept file", docsFile)
+}
+
+// The tool groups' names and their parser are the registry's data, re-declared by the door under the
+// names it has always read: the door's ParseGroups answers as the leaf's does — the lists and the
+// refusals' texts alike — and the default list is the leaf's.
+func TestParseGroupsIsTheRegistrys(t *testing.T) {
+	for _, in := range []string{"", "  ", ",", "tasks, memory", "core", "CORE", "memory,core", "literal", "skills", "consolidate", "bogus"} {
+		want, wantErr := plugin.ParseGroups(in)
+		got, gotErr := ParseGroups(in)
+		assert.Equal(t, want, got, "ParseGroups(%q)", in)
+		if wantErr != nil {
+			require.EqualError(t, gotErr, wantErr.Error(), "ParseGroups(%q)", in)
+		} else {
+			require.NoError(t, gotErr, "ParseGroups(%q)", in)
+		}
+	}
+	assert.Equal(t, plugin.AllGroups, AllGroups)
+	assert.ElementsMatch(t, AllGroups, []string{GroupMemory, GroupTasks, GroupLint}, "on by default: every group but literal")
+	for _, name := range []string{GroupMemory, GroupTasks, GroupLint, GroupLiteral, GroupCore} {
+		require.True(t, slices.Contains(groupNames, name), "the registry names %q", name)
+	}
+	owned, ok := plugin.OfGroup(GroupTasks)
+	require.True(t, ok, "a built-in plugin owns the tasks group by the registry's name")
+	assert.Equal(t, plugin.Tasks, owned)
 }
