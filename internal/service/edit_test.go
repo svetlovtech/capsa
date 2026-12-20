@@ -1595,3 +1595,122 @@ func TestApplyEditMoves(t *testing.T) {
 		})
 	}
 }
+
+// TestEditConceptMoves is a move through the service, on a stored concept: the audit row read through the
+// store — the operation, the heading's position before the move and a count of the paths renamed, never a
+// path or a text; a move that changes nothing writes no version; up twice moves twice and the third is
+// refused; the expected version is honoured, the same call again moves again and with the first's expected
+// version is a conflict; a Task's body is refused; a refusal writes nothing.
+func TestEditConceptMoves(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	text := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	file := moveDoc("\n", "\n")
+	put := func(path string) {
+		t.Helper()
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+		require.NoError(t, err)
+	}
+
+	// Down: the block lands below its sibling, byte for byte; the row names the operation, the position of
+	// the heading before the move and no path renamed.
+	put("runbooks/down")
+	e := &Edit{Section: "Backup", Move: "down"}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "runbooks/down", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 2, v.Version)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1"), v.Content)
+	assert.Empty(t, e.Renamed)
+	row := mustAudit(t, repo, "concept.edit", "runbooks/down")
+	assert.Equal(t, "move", mustKey(t, row.Detail, "op"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "heading"), "the second heading of the body before the move")
+	assert.EqualValues(t, 0, mustKey(t, row.Detail, "renamed"))
+	assert.Equal(t, true, mustKey(t, row.Detail, "changed"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "version"))
+	assert.Equal(t, writer.Name, row.Actor)
+
+	// Up twice moves twice — a move is relative — and the third has nothing above to trade with: refused,
+	// and nothing is written.
+	put("runbooks/up")
+	e = &Edit{Section: "Cleanup", Move: "up"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1", "", "## Verify", "", "v1", "", "### Deep", "", "d1"), v.Content)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/up")
+	assert.EqualValues(t, 3, mustKey(t, row.Detail, "heading"), "the third heading before the second move")
+	rows := len(auditEntries(t, repo))
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.EqualError(t, err, "capsa: invalid section: the section has none above it at its level")
+	assert.Nil(t, v)
+	assert.Len(t, auditEntries(t, repo), rows, "a refusal writes no audit row")
+
+	// Under a parent: the paths renamed are the answer's, the moved section first; the row carries their
+	// count and no path, no text.
+	put("runbooks/under")
+	e = &Edit{Section: "Verify", Move: "under", Under: "Cleanup"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/under", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "### Verify", "", "v1", "", "#### Deep", "", "d1"), v.Content)
+	assert.Equal(t, []RenamedPath{{From: "Restore > Verify", To: "Restore > Cleanup > Verify"}, {From: "Restore > Verify > Deep", To: "Restore > Cleanup > Verify > Deep"}}, e.Renamed)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/under")
+	assert.Equal(t, "move", mustKey(t, row.Detail, "op"))
+	assert.EqualValues(t, 3, mustKey(t, row.Detail, "heading"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "renamed"))
+	for _, word := range []string{"Restore", "Verify", "Cleanup", "Deep", "v1", "c1"} {
+		assert.NotContains(t, string(row.Detail), word, "the row carries a count, never a path or a text")
+	}
+
+	// The expected version is honoured; the same call again with the version it was sent with is a conflict
+	// — nothing moves twice by accident — and without one it moves again: a move is relative.
+	put("runbooks/retry")
+	e = &Edit{Section: "Backup", Move: "down"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e, ExpectVersion(1))
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	rows = len(auditEntries(t, repo))
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e, ExpectVersion(1))
+	require.ErrorIs(t, err, ErrVersionConflict)
+	stored, expected, ok := StoredVersion(err)
+	assert.True(t, ok)
+	assert.Equal(t, 2, stored)
+	assert.Equal(t, 1, expected)
+	assert.Len(t, auditEntries(t, repo), rows, "the retry wrote nothing")
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version, "the same call again moves again")
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1"), v.Content)
+	b, err := svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	after, err := repo.GetConcept(t.Context(), b.ID, "runbooks/retry")
+	require.NoError(t, err)
+	assert.Equal(t, v.Content, after.Content)
+
+	// Under the parent it is already the last child of: nothing changes — no version, and the row says so.
+	put("runbooks/last")
+	e = &Edit{Section: "Cleanup", Move: "under", Under: "Restore"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/last", e)
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, file, v.Content)
+	assert.Empty(t, e.Renamed)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/last")
+	assert.Equal(t, false, mustKey(t, row.Detail, "changed"))
+	assert.EqualValues(t, 0, mustKey(t, row.Detail, "renamed"))
+
+	// A Task's body is its holder's: a move is refused as every section edit is, before anything is read of it.
+	_, err = svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded"})
+	require.NoError(t, err)
+	rows = len(auditEntries(t, repo))
+	e = &Edit{Section: "Work", Move: "down"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded", e)
+	require.ErrorIs(t, err, ErrTaskBody)
+	assert.Nil(t, v)
+	assert.Empty(t, e.Renamed)
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
+}
