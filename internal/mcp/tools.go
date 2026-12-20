@@ -120,7 +120,8 @@ var (
 	deprecateTool = &gomcp.Tool{
 		Name: "memory_deprecate",
 		Description: "When a concept is wrong or replaced, retire it: status deprecated, with superseded_by. Nothing is deleted; it leaves search results. " +
-			"By a filter — memory_search's own, path absent — a dry run counts and names the first paths; confirm retires each, at most 200.",
+			"By a filter (memory_search's own narrowing arguments, no path): a dry run counts and names paths; confirm with a filter alone retires each, at most 200. " +
+			"A path takes neither.",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(deprecateSchema),
 	}
