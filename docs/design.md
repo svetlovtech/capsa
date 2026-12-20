@@ -480,6 +480,23 @@ them, so a base with nothing in its trash exports as it did. `POST
 /bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing
 purges the trash yet.
 
+2026-12-20 — **A bundle's files beyond a Document's source are designed, not
+built** ([files.md](files.md), the second half). An asset is a concept of the
+type `Asset`: its facts in a table of its own, its text's chunks and their
+vectors in `chunks` as every concept's — one vector index and one word index,
+the bundle restriction and the page of the pending served with no second copy —
+and its bytes in a file store, never in the database: the local directory under
+`CAPSA_FILES_DIR` and S3 behind one interface, a blob content-addressed by its
+SHA-256 and bounded by `CAPSA_FILE_MAX_MB` alone, a stream counted as it flows.
+A connection is bound to one bundle; a source follows a folder by a cursor the
+database keeps, a pass of the worker reads a page of its changes with a backoff,
+and a provider's webhook is a wake-up alone. A file is fetched when an agent
+asks and never on a write's path. Rejected: a table of an asset's chunks of
+their own (two indexes to keep in step); the bytes in the database (a base of
+pictures would make its dump theirs); a credentials file a setting names (a
+connection is made from the console and its token refreshed by the worker —
+a file would need a write's path and a reload of its own).
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

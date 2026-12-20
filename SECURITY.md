@@ -427,6 +427,37 @@ the name. Every sentence of this section is held by a test, in
   alone changes a task somebody held: it removes the lease that ran out before
   the write, which then runs under the same rule.
 
+## A bundle's files beyond a Document's source: the design's boundaries
+
+[docs/files.md](docs/files.md) designs an asset — a file whose facts, text
+chunks and vectors are in capsa and whose bytes are in a file store — and a
+connection that follows a folder at a provider. Nothing of it is built; the
+paragraphs bind the steps that build each piece, and each re-reads them the
+day it starts.
+
+- **SSRF.** A fetch follows the provider's API hosts alone: a source is built
+  from the connection's provider, never from a URL a file carries, and a link
+  the source gives is answered as text, never followed. The S3 client talks to
+  the endpoint the setting names. The local store opens a path under
+  `CAPSA_FILES_DIR` through an `os.Root`, and a hash that is not 64 lower-case
+  hex characters is refused before a path is made — nothing of a request
+  reaches a file's name but a hash the bytes proved.
+- **A served file.** The content type is the asset's own, as the reader of its
+  bytes named it — never a client's. The route answers a file as an attachment
+  under a name it makes; HTML and SVG never inline, `X-Content-Type-Options:
+  nosniff` always, a CSP as strict as the console's.
+- **The credentials' home.** A connection's credentials live in the database,
+  in a table of their own — as a token's name and a webhook's secret do — and
+  in no listing, log line or answer: the service reads them in the one method
+  that calls the provider. Their protection is the database's, which is the
+  host's ([docs/hardening.md](docs/hardening.md)); a backup carries them as it
+  carries the tokens.
+- **The bytes.** A file store's protection is the host's — a directory on an
+  encrypted volume, a bucket under the account's own policy
+  ([docs/hardening.md](docs/hardening.md)). A hash proves the bytes, never who
+  may read them: the door of a file is behind the token's scope and its bundle
+  restriction on every route, as a concept's read is.
+
 ## Operational guidance
 
 [Protect an installation](docs/hardening.md) is the guide for the person who runs capsa and
