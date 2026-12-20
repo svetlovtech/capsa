@@ -352,7 +352,7 @@ function MintForm({ slugs, onMinted, onError }) {
           autoComplete="off"
           spellCheck={false}
           placeholder="https://hooks.example.com/incoming"
-          aria-invalid={badWebhook || undefined}
+          aria-invalid={badWebhook ? true : undefined}
           aria-describedby={badWebhook ? 'tokens-webhook-help tokens-webhook-bad' : 'tokens-webhook-help'}
           value={webhook}
           onChange={(e) => setWebhook(e.target.value)}
@@ -705,7 +705,7 @@ function WebhookDialog({ token, shown, busy, error, onClose, onSet, onClear }) {
           autoComplete="off"
           spellCheck={false}
           placeholder="https://hooks.example.com/incoming"
-          aria-invalid={refused || undefined}
+          aria-invalid={refused ? true : undefined}
           aria-describedby={refused ? 'tokens-webhook-set-help tokens-webhook-set-bad' : 'tokens-webhook-set-help'}
           value={url}
           onChange={(e) => setUrl(e.target.value)}
