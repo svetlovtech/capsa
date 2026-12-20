@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -43,9 +44,11 @@ const (
 	groupCore   = "core"
 )
 
-// TokenGroups is every name a token's own tool groups may hold: the groups of CAPSA_TOOLS — the three that
-// are on by default and `literal`, which is not — and `core`, the tools every agent needs (docs/mcp.md
-// §3). The MCP package cannot be imported here — it imports this one — so a test there holds the lists equal.
+// TokenGroups is the built-in names of the tool groups, in the catalog's order: the groups of CAPSA_TOOLS —
+// the three that are on by default and `literal`, which is not — and `core`, the tools every agent needs
+// (docs/mcp.md §3). The names a token may hold are the registry's (plugin.GroupNames): a registered plugin's
+// group among the built-ins. The MCP package cannot be imported here — it imports this one — so a test
+// there holds the lists equal.
 var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
 
 // ToolGroups is the installation's tool groups: every group that is on, as the MCP server has them, in the
@@ -58,13 +61,13 @@ var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
 func (s *Service) ToolGroups() []string {
 	on := toolGroupsOn(s.cfg.Tools)
 	if len(on) == 0 {
-		on = TokenGroups[:3]
+		on = plugin.DefaultGroups()
 	}
 	if !slices.Contains(on, groupCore) && !slices.Contains(on, groupMemory) {
 		on = append(on, groupMemory) // memory is always on, unless the list narrows it to core
 	}
 	var out []string
-	for _, name := range TokenGroups {
+	for _, name := range plugin.GroupNames() {
 		if slices.Contains(on, name) {
 			out = append(out, name)
 		}
@@ -306,9 +309,10 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 	out := toolGroupsOn(tools)
 	slices.Sort(out)
 	out = slices.Compact(out)
+	names := plugin.GroupNames() // the registry's: a registered plugin's group is a token's too
 	for _, name := range out {
-		if !slices.Contains(TokenGroups, name) {
-			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(TokenGroups, ", "))
+		if !slices.Contains(names, name) {
+			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(names, ", "))
 		}
 	}
 	return out, nil

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/svetlovtech/capsa/sdk"
 )
@@ -47,13 +48,17 @@ type Entry struct {
 // Register adds a plugin to the registry with its extension, at the end of the console's order: the
 // composition root's call, once a process. An id a plugin has is refused, and so is an upper-case one:
 // an id is stable and lower case. So is `none`: it is CAPSA_PLUGINS' word for no plugin at all, and a
-// plugin under it could be set by no setting.
+// plugin under it could be set by no setting. A group is a group's name — lower case, no separator of a
+// list in it — for a registered plugin's group is what the group lists accept from then on (ParseGroups).
 func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the contract names an Info by value: a plugin hands its entry as it writes it
 	if info.ID == "" || info.ID != strings.ToLower(info.ID) {
 		return fmt.Errorf("plugin id %q is not a lower-case id", info.ID)
 	}
 	if info.ID == noneList {
 		return fmt.Errorf("plugin id %q is reserved: %s is CAPSA_PLUGINS' word for no plugin at all", info.ID, noneList)
+	}
+	if info.Group != "" && !isGroupName(info.Group) {
+		return fmt.Errorf("plugin group %q is not a group's name: lower case, with no space and no comma", info.Group)
 	}
 	if _, ok := Lookup(info.ID); ok {
 		return fmt.Errorf("plugin %q is registered twice", info.ID)
@@ -171,12 +176,45 @@ const (
 	GroupCore = "core"
 )
 
-// AllGroups is every group that is on by default, in the order they are documented; the literal
-// group is not among them.
+// AllGroups is every built-in group that is on by default, in the order they are documented; the
+// literal group is not among them. The default selection as the registry stands is DefaultGroups: a
+// registered plugin's group joins it when the plugin's Default says so.
 var AllGroups = []string{GroupMemory, GroupTasks, GroupLint}
 
-// groupNames is every name a group list may hold: the groups and core.
-var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
+// GroupNames is every name a group list may hold, read from the registry as it stands: the built-in
+// groups, core, and the group of every registered plugin — Register adds a plugin's group to them and
+// Unregister takes it out again.
+func GroupNames() []string {
+	out := append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
+	for _, p := range All {
+		if p.Group != "" && !slices.Contains(out, p.Group) {
+			out = append(out, p.Group)
+		}
+	}
+	return out
+}
+
+// DefaultGroups is the default selection — what an empty group list means: CAPSA_TOOLS unset, a token
+// without the field. The built-in groups on by default, then the group of every registered plugin whose
+// Default is true, in the registry's order; a plugin off by default adds none.
+func DefaultGroups() []string {
+	out := slices.Clone(AllGroups)
+	for _, p := range All {
+		if p.Group != "" && p.Default && !slices.Contains(out, p.Group) {
+			out = append(out, p.Group)
+		}
+	}
+	return out
+}
+
+// groupNames is GroupNames under the package's own name.
+func groupNames() []string { return GroupNames() }
+
+// isGroupName says whether name is a group's name as a list reads one: lower case, with no whitespace
+// and no comma — the separators of a list.
+func isGroupName(name string) bool {
+	return name != "" && name == strings.ToLower(name) && strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == ',' }) < 0
+}
 
 // A tool group that left capsa is an unknown group like any other, and the message says it
 // was removed — never silently.
@@ -186,11 +224,13 @@ const (
 )
 
 // ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): a comma-separated
-// allow-list of the groups and of core. An unknown name is refused, the order does not matter,
-// a duplicate is dropped, and an empty value means every group that is on by default. Memory is
-// always on unless the list narrows it to core.
+// allow-list of the groups and of core — the registry's names (GroupNames), a registered plugin's
+// group among them. An unknown name is refused, the order does not matter, a duplicate is dropped,
+// and an empty value means the default selection (DefaultGroups). Memory is always on unless the
+// list narrows it to core.
 func ParseGroups(s string) ([]string, error) {
 	seen := map[string]bool{}
+	names := groupNames()
 	for name := range strings.SplitSeq(s, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
@@ -198,17 +238,17 @@ func ParseGroups(s string) ([]string, error) {
 		}
 		switch name {
 		case removedGroupSkills:
-			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
+			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(names, ", "))
 		case removedGroupConsolidate:
-			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(groupNames, ", "))
+			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(names, ", "))
 		}
-		if !slices.Contains(groupNames, name) {
-			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))
+		if !slices.Contains(names, name) {
+			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(names, ", "))
 		}
 		seen[name] = true
 	}
 	if len(seen) == 0 {
-		return slices.Clone(AllGroups), nil
+		return DefaultGroups(), nil
 	}
 	if !seen[GroupCore] {
 		seen[GroupMemory] = true // memory is always on, unless the list narrows it to core

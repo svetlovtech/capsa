@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,4 +195,41 @@ func TestRegisterHoldsTheExtensionAndItsRules(t *testing.T) {
 	on, _ := Resolve([]string{Tasks.ID}, nil)
 	require.False(t, on["fake"])
 	require.Equal(t, []sdk.TypeRule{rule}, Rules())
+}
+
+// A registered plugin's group is a group the lists accept: ParseGroups names it while the plugin is
+// registered and refuses it before and after; the default selection takes it only when the plugin's
+// Default says so; a group that is not a group's name is refused at Register.
+func TestARegisteredPluginSGroupIsAGroup(t *testing.T) {
+	tickets := Info{ID: "tickets", Title: "Tickets", Summary: "a plugin of the tests", Group: "tickets", Section: "/tickets"}
+	_, err := ParseGroups("tickets")
+	require.Error(t, err, "before the plugin is registered its group is no group")
+	builtIn := []string{GroupMemory, GroupTasks, GroupLint}
+	require.Equal(t, builtIn, AllGroups)
+	require.Equal(t, builtIn, DefaultGroups(), "the built-ins' default selection")
+
+	require.NoError(t, Register(tickets, fakeExt{}))
+	got, err := ParseGroups("memory,tickets")
+	require.NoError(t, err)
+	require.Equal(t, []string{"memory", "tickets"}, got)
+	require.Equal(t, append(slices.Clone(builtIn), "core", "literal", "tickets"), GroupNames(), "the registry's names, a plugin's group last")
+	def, err := ParseGroups("")
+	require.NoError(t, err)
+	require.Equal(t, builtIn, def, "a plugin off by default adds no group to the default selection")
+
+	require.Error(t, Register(Info{ID: "upper", Group: "Tickets"}, fakeExt{}), "a group is lower case")
+	require.Error(t, Register(Info{ID: "spaced", Group: "two words"}, fakeExt{}), "a group has no space in it")
+	require.Len(t, All, 2, "a refused registration adds no entry")
+
+	require.True(t, Unregister(tickets.ID))
+	_, err = ParseGroups("tickets")
+	require.Error(t, err, "unregistered, its group is no group again")
+
+	notes := Info{ID: "notes", Title: "Notes", Summary: "a plugin of the tests", Default: true, Group: "notes", Section: "/notes"}
+	require.NoError(t, Register(notes, fakeExt{}))
+	t.Cleanup(func() { require.True(t, Unregister(notes.ID)) })
+	def, err = ParseGroups("")
+	require.NoError(t, err)
+	require.Equal(t, []string{GroupMemory, GroupTasks, GroupLint, "notes"}, def, "on by default when the plugin is")
+	require.Equal(t, append(slices.Clone(builtIn), "core", "literal", "notes"), GroupNames())
 }
