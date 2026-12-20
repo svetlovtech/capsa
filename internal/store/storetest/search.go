@@ -194,6 +194,57 @@ func Search(t *testing.T, newStore Factory) {
 	// litter at one score, and a limit that cuts the tie leaves the rows to the
 	// plan — the planner's on each statement, and not one for the statement with
 	// the prefix and the one without.
+	// A Task is never a hit, whatever status it stands at: the filter asks the type and not the status
+	// alone — a Task stored at stable is an open task to the vocabulary, and the clause of the current
+	// statuses let it through. The twin of the Tasks — a concept of another type, with the same words
+	// and the same vector — is found, so an answer without a Task is the type's doing. The grep of capsa
+	// eval asks the same filter.
+	t.Run("a Task is never a hit, whatever its status", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		for _, c := range []*concept{
+			{path: "tasks/stable", typ: okf.TaskType, status: okf.StatusStable},
+			{path: "tasks/open", typ: okf.TaskType, status: okf.TaskOpen},
+		} {
+			c.chunks = []store.ChunkInput{{Text: "velmoraquin"}}
+			seedVectors(t, r, seedConcept(t, r, kb, c), "m", unitAt(5))
+		}
+		note := seedConcept(t, r, kb, &concept{path: "notes/twin", typ: typeNote, chunks: []store.ChunkInput{{Text: "velmoraquin"}}})
+		seedVectors(t, r, note, "m", unitAt(5))
+		modes := []struct {
+			name string
+			run  func(f *store.Filter, limit int) ([]store.Hit, error)
+		}{
+			{modeVector, func(f *store.Filter, limit int) ([]store.Hit, error) {
+				f.EmbeddingModel = "m"
+				return r.SearchVector(ctx, unitAt(5), f, limit)
+			}},
+			{"words", func(f *store.Filter, limit int) ([]store.Hit, error) {
+				return r.SearchFTS(ctx, "velmoraquin", f, limit)
+			}},
+			{"grep", func(f *store.Filter, limit int) ([]store.Hit, error) {
+				return r.SearchGrep(ctx, "velmoraquin", f, limit)
+			}},
+		}
+		for _, tc := range []struct {
+			name   string
+			filter store.Filter
+			want   []string
+		}{
+			{"the default", store.Filter{}, []string{"notes/twin"}},
+			{"the not-current", store.Filter{IncludeNotCurrent: true}, []string{"notes/twin"}},
+			{"the Task's own type", store.Filter{Type: okf.TaskType}, nil},
+			{"the Task's own type, the not-current", store.Filter{Type: okf.TaskType, IncludeNotCurrent: true}, nil},
+		} {
+			for _, mode := range modes {
+				hits, err := mode.run(&tc.filter, 10)
+				require.NoError(t, err, "%s: %s", mode.name, tc.name)
+				assert.Equal(t, tc.want, sortedPaths(hits), "%s: %s", mode.name, tc.name)
+			}
+		}
+	})
+
 	t.Run("a prefix that keeps every concept changes no hit", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
