@@ -322,6 +322,10 @@ first.** The rows are cut before PGN3, in this order:
    gated by hand (`:687`, `:704`). A `Pass` is a value — its cadence, its own
    stamp, its bound, the plugin it belongs to — and the loop skips the ones
    whose plugin is off. Pinned by `server_worker_test.go`.
+   **The seam stands:** the list is `allPasses` in `worker.go` — one row a
+   pass: its name, its plugin, its stamp, its bound and its run — and
+   `workerPasses` leaves out, once a tick where the list is built, the rows
+   whose plugin is off; an extension's rows will join the same list.
 3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
    the search; the two literals and the bound parameter become the table's
    lists, built once at `Open`.
