@@ -1590,6 +1590,8 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		TextPDFCommand:        c.TextPDFCommand,
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
 		TrashDays:             c.TrashDays,
+		// The Host's byte budget is the door's (CAPSA_MCP_MAX_RESULT_BYTES): a plugin's answer is fitted by the same.
+		MaxResultBytes: c.MaxResultBytes,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()

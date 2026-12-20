@@ -1,0 +1,170 @@
+package service
+
+// The Host over the service: what the core offers a plugin (sdk.Host). No door calls it — a plugin's code does,
+// given the service as its Host by the composition root. Every method is the service's own rule under another
+// name: the one write path, visible, filterOf, the best-effort row, the provider, the wake and the byte budget.
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+	"github.com/svetlovtech/capsa/sdk"
+)
+
+// The service is the Host.
+var _ sdk.Host = (*Service)(nil)
+
+// callerOf is the view a plugin reads of a token: never the hash, never a secret.
+func callerOf(tok *store.Token) sdk.Caller {
+	return sdk.Caller{ID: tok.ID, Name: tok.Name, Scopes: tok.Scopes, BundleIDs: tok.BundleIDs}
+}
+
+// tokenOf is the token a caller names, as the service's own checks read it: the scopes, the restriction,
+// the id and the name. Nothing else of a stored token is rebuilt — a plugin's write needs none of it.
+func tokenOf(c sdk.Caller) *store.Token {
+	return &store.Token{ID: c.ID, Name: c.Name, Scopes: c.Scopes, BundleIDs: c.BundleIDs, AllBundles: len(c.BundleIDs) == 0}
+}
+
+// bundleOf is the view a plugin reads of a stored bundle.
+func bundleOf(b *store.Bundle) sdk.Bundle {
+	return sdk.Bundle{ID: b.ID, Slug: b.Slug, Title: b.Title, Description: b.Description, OKFVersion: b.OKFVersion,
+		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt}
+}
+
+// Put is the one write through the one write path: the bundle is read again by its slug, under the
+// caller's restriction, and must be the one the caller named by its id — a bundle made anew under the
+// slug, or renamed, answers as an unknown one. The concept is stored by its file (ID and Content), as
+// every door stores it: the conditions are the plugin's (sdk.WriteOptions), the row's actor the caller's.
+func (s *Service) Put(ctx context.Context, c sdk.Caller, b sdk.Bundle, concept okf.Concept, o sdk.WriteOptions) (sdk.WriteResult, error) {
+	var out sdk.WriteResult
+	tok := tokenOf(c)
+	stored, err := s.bundle(ctx, b.Slug)
+	if err != nil {
+		return out, err
+	}
+	if err := visible(tok, stored); err != nil {
+		return out, err
+	}
+	if b.ID == "" || stored.ID != b.ID {
+		return out, fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
+	}
+	opts, err := writeOptionsOf(o)
+	if err != nil {
+		return out, err
+	}
+	_, _, res, err := s.putConceptResult(ctx, tok, b.Slug, concept.ID, concept.Content, append(opts, inBundle(stored))...)
+	return sdk.WriteResult{ID: res.ID, Changed: res.Changed, Version: res.Version, Created: res.Created}, err
+}
+
+// writeOptionsOf is the service's own options for a plugin's: the version's condition, the lease rule
+// and the row. The chunks and the links are never the plugin's — the write makes them from the file.
+func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
+	if o.ExpectedVersion < 0 {
+		return nil, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.ExpectedVersion)
+	}
+	var opts []WriteOption
+	switch {
+	case o.MustNotExist:
+		opts = append(opts, ExpectVersion(0))
+	case o.ExpectedVersion > 0:
+		opts = append(opts, ExpectVersion(o.ExpectedVersion))
+	}
+	switch {
+	case o.ExceptLeaseOf != "":
+		opts = append(opts, holdingLease(o.ExceptLeaseOf))
+	case o.AnyLeaseRefuses:
+		opts = append(opts, asJanitor())
+	}
+	if o.Handoff != "" {
+		opts = append(opts, WithHandoff(o.Handoff))
+	}
+	if o.Audit != nil {
+		action := o.Audit.Action
+		if action == "" {
+			action = store.ActionConceptPut
+		}
+		opts = append(opts, auditAs(action, o.Audit.Extra))
+	}
+	return opts, nil
+}
+
+// BundleFor is the bundle a slug names under the caller's restriction: an unknown one and a foreign one
+// answer alike (visible).
+func (s *Service) BundleFor(ctx context.Context, c sdk.Caller, slug string) (sdk.Bundle, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return sdk.Bundle{}, err
+	}
+	if err := visible(tokenOf(c), b); err != nil {
+		return sdk.Bundle{}, err
+	}
+	return bundleOf(b), nil
+}
+
+// FilterFor is the search's filter as the service makes it for the caller (filterOf), with nothing of a
+// query in it: BundleIDs are the token's alone, and a plugin narrows the rest.
+func (s *Service) FilterFor(c sdk.Caller) sdk.Filter {
+	return filterOf(&Query{}, tokenOf(c))
+}
+
+// Audit is the one best-effort row (audit): identifiers only, the actor the caller's. The row stands in
+// the store of the bundle's own database when the base has one, as the writes of that base do; with no
+// bundle named, in the home's.
+func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) {
+	s.audit(ctx, s.auditRepo(ctx, bundleID), c.ID, c.Name, action, bundleID, path, detail)
+}
+
+// auditRepo is the store a best-effort row of a bundle is written to: the home's, unless the setting is on
+// and the registry names a database of the base's own.
+func (s *Service) auditRepo(ctx context.Context, bundleID string) store.Store {
+	if bundleID == "" || !s.cfg.DatabasePerBase || s.baseStores == nil {
+		return s.repo
+	}
+	rows, _, err := s.repo.BundleDatabases(ctx, []string{bundleID}, "", 2)
+	if err != nil || len(rows) == 0 || rows[0].Database == "" {
+		return s.repo
+	}
+	if st, err := s.storeOf(ctx, &rows[0].Bundle); err == nil {
+		return st
+	}
+	return s.repo
+}
+
+// Embed is the configured provider, as a plugin reads it; nil when none is.
+func (s *Service) Embed() sdk.Embedder {
+	if s.embed == nil {
+		return nil
+	}
+	return embedder{s.embed}
+}
+
+// embedder is the provider behind the sdk's Embedder: the kinds are the sdk's words.
+type embedder struct{ p embed.Provider }
+
+func (e embedder) Embed(ctx context.Context, texts []string, kind sdk.EmbedKind) ([][]float32, error) {
+	k := embed.Query
+	if kind == sdk.EmbedDocument {
+		k = embed.Document
+	}
+	return e.p.Embed(ctx, texts, k) //nolint:wrapcheck // the provider's error as the doors read it
+}
+
+func (e embedder) Dim() int     { return e.p.Dim() }
+func (e embedder) Name() string { return e.p.Name() }
+
+// Wake tells the change feed's reader that something changed, never what: the signal the server set
+// (SetWake) is pinged, as a store pings it after a write. A service nobody set the signal of wakes nobody.
+func (s *Service) Wake() {
+	if s.wake != nil {
+		s.wake.Ping()
+	}
+}
+
+// Fit says whether an answer stands under the byte budget, by its JSON encoding — the measure of every
+// door's budget.
+func (s *Service) Fit(v any) bool {
+	return sdk.JSONBytes(v) <= s.cfg.MaxResultBytes
+}
