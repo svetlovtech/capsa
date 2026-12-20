@@ -242,6 +242,10 @@ func (h *Handler) routes() []route {
 		both("POST", "/bundles/{slug}/restore/{path...}", store.ScopeWrite, h.restoreConcept, &opDoc{summary: "A concept brought back from the trash: live and readable again, its version grown by one", kind: kindConcepts,
 			answer:  reflect.TypeFor[*service.ConceptView](),
 			refuses: "404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base"}),
+		// The curator's two writes name their kind before the path, as the restore does: a document confirmed current
+		// under the console's login, and the open document merged into the one it duplicates.
+		adminOnly("POST", "/bundles/{slug}/verify/{path...}", h.verifyConcept),
+		adminOnly("POST", "/bundles/{slug}/merge/{path...}", h.mergeConcept),
 		// The trash is the base's, a literal of its own: the listing answers what the restore takes.
 		both("GET", "/bundles/{slug}/trash", store.ScopeRead, h.listTrash, &opDoc{summary: "A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it", kind: kindConcepts,
 			answer: reflect.TypeFor[trashListView](),

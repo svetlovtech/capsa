@@ -483,6 +483,33 @@ button purges**: the purge is the worker's, behind the setting. The reads carry
 `inspect=true` while the switch is on. A list, never a table: a row is a block
 on every width, and the button stands beside the facts where the width allows
 and under them where it does not.
+**Memory — Browse, the curator's mode** (`/browse/<slug>?curator=1`). A
+checklist over a bundle's catalogue, for an administrator alone: the toggle
+«Curator» stands at the right of the catalogue's filters, and a reader is shown
+no trace of it. In the mode the open document carries a bar — its standing
+(stale, deprecated, current) and three verdicts, each one click. **Current**
+confirms the document at once: `POST /api/admin/bundles/{slug}/verify/{path}`,
+a `verified` event under the console's login, a stale document given a year.
+**Stale** opens a dialog with a field over the catalogue's paths —
+`DELETE …/concepts/{path}?superseded_by=…`, deprecated and kept readable, never
+the trash. **Duplicate** names the kept one (the review's `shared_title`
+candidates first) and offers **Merge into it** (`POST …/merge/{path}`) or
+**Supersede by it**; the dialog names both paths and says what each does. A
+verdict written, the walk goes to the catalogue's next document: the list is the
+checklist, and a stale list loses the document a verdict made current. The rows
+gain a checkbox (never a Task's) and a bar, «N checked» with **Current** and
+**Stale** — never Duplicate, which names its kept one; a mass opens one
+confirmation with the count and the first five paths, then writes each document
+its own request in the catalogue's order — under that dialog, which stays,
+locked, until the run stops or ends: a modal, so no way off the page drops the
+run, and its body the live figures. At a stop the dialog names the first
+failure's path and reason with **Continue with the rest** and **Close**; Close
+is enabled only at a stop or at the end. The bar keeps the summary of the last
+run — written / already / failed, the documents gone or changed since, the
+first failure — and its **Continue with the rest** opens the dialog on the rest.
+The texts and the fold stand in
+`curator-data.js`; the style is `curator.css`, the type table's tokens alone.
+
 
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
 administrator's. `/base` is one row a base the session owns — the slug, the title,

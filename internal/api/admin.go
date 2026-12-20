@@ -329,6 +329,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 // its stats. ErrEnvAdmin — a hand's change to the administrator the environment names — is 403. The users'
 // refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
 // the last admin and a user left with no base are 409; an unknown login is 404, as store.ErrNotFound.
+// ErrInvalidMerge — a merge that cannot be made as it was asked — and ErrNotVerifiable — a confirmation whose
+// frontmatter the guard cannot keep whole — are 400.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version. ErrSourcePath — an export of a bundle where a
 // concept stands under files/<sha256>/ and a Document's source goes to files/<sha256>, refused before the
@@ -358,6 +360,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidMissesDays),
 		errors.Is(err, service.ErrInvalidWebhook), // an address under the rule of a webhook (service.validWebhook)
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
+		errors.Is(err, service.ErrInvalidMerge), errors.Is(err, service.ErrNotVerifiable),
 		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),

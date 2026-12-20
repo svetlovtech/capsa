@@ -23,7 +23,7 @@ import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/browse/notes/howto/run', '/browse/notes/howto/run?curator=1', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],
@@ -66,6 +66,10 @@ import AskCard from '../../src/replay-ask.jsx'
 import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
 import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
+import { CuratorBar, MassBar, MassDialog } from '../../src/browse.jsx'
+import { nextOf } from '../../src/curator-data.js'
+import * as walker from '../../src/walker.js'
+export { nextOf, walker }
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk, underCounts) {
   return renderToString(createElement(MissList, { data: answer, onAsk, underCounts }))
@@ -138,6 +142,22 @@ export function render(me, route) {
   window.location.pathname = '/admin' + pathname
   window.location.search = search
   return renderToString(createElement(Shell, { me, onSignOut() {}, route: pathname })).length
+}
+export function rendered(me, route) {
+  const [pathname, search = ''] = route.split('?')
+  window.location.pathname = '/admin' + pathname
+  window.location.search = search
+  return renderToString(createElement(Shell, { me, onSignOut() {}, route: pathname })).replaceAll('<!-- -->', '')
+}
+export function curatorBar(props) {
+  return renderToString(createElement(CuratorBar, { onWritten() {}, ...props })).replaceAll('<!-- -->', '')
+}
+export function massBar(props) {
+  return renderToString(createElement(MassBar, { onMass() {}, onResume() {}, onClear() {}, ...props })).replaceAll('<!-- -->', '')
+}
+// The mass's dialog as it stands while it asks, while its requests go, at a stop and at the end; no effect runs.
+export function massDialog(props) {
+  return renderToString(createElement(MassDialog, { onClose() {}, onConfirm() {}, onContinue() {}, ...props })).replaceAll('<!-- -->', '')
 }
 export function freshness(props) {
   return renderToString(createElement(Freshness, props)).replaceAll('<!-- -->', '')
@@ -1378,3 +1398,158 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(bundle.hit(hit, '<b>restore</b>'), /<b>|&lt;b&gt;/, 'the query’s letters alone are terms: b and restore, the tag never rendered')
 })
 
+// The curator's mode of Browse: the toggle is an administrator's alone, the open document's bar
+// carries the three verdicts, and the checked rows' bar the two a mass takes — then its figures.
+// The paths and the answers below are invented for the test.
+test('the curator’s mode: the toggle for an administrator and not for a reader; the bar, the checked rows’ bar', async (t) => {
+  const dir = mkdtempSync(path.join(ui, 'node_modules', '.render-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(path.join(dir, 'globals.mjs'), GLOBALS)
+  writeFileSync(path.join(dir, 'entry.mjs'), ENTRY)
+  const out = path.join(dir, 'out')
+  await build({
+    configFile: path.join(ui, 'vite.config.js'),
+    root: ui,
+    logLevel: 'silent',
+    build: { ssr: path.join(dir, 'entry.mjs'), outDir: out, emptyOutDir: true, minify: false },
+  })
+  const file = readdirSync(out).find((name) => name.endsWith('.js') || name.endsWith('.mjs'))
+  const bundle = await import(pathToFileURL(path.join(out, file)).href)
+  const admin = { login: 'ada', role: 'admin' }
+  const reader = { login: 'bo', role: 'user', bases: [{ slug: 'notes', level: 'read' }] }
+  const asAdmin = bundle.rendered(admin, '/browse/notes?curator=1')
+  assert.match(asAdmin, /Curator/, 'the toggle stands in the catalogue’s bar')
+  assert.match(asAdmin, /curator-toggle/)
+  assert.match(asAdmin, /checked=""/, 'on when the address names it')
+  assert.match(bundle.rendered(admin, '/browse/notes'), /Curator/, 'the toggle stands for an administrator outside the mode')
+  assert.doesNotMatch(bundle.rendered(reader, '/browse/notes?curator=1'), /Curator|curator/, 'a reader sees no trace of the mode')
+
+  const view = { path: 'howto/run', title: 'Run', type: 'How-to', status: 'stable', version: 4, stale: true }
+  const bar = bundle.curatorBar({ slug: 'notes', view, rows: [{ path: 'howto/walk', version: 2 }] })
+  assert.match(bar, /aria-label="Curator"/)
+  assert.match(bar, /Stale/, 'the document’s standing')
+  for (const label of ['Current', 'Stale', 'Duplicate']) assert.match(bar, new RegExp('>' + label + '<'), label)
+  assert.equal((bar.match(/<button/g) || []).length, 3, 'the verdicts alone: a dialog opens on a click, never at the render')
+  const fresh = bundle.curatorBar({ slug: 'notes', view: { ...view, stale: false }, rows: [] })
+  assert.match(fresh, /Current\./)
+
+  const empty = bundle.massBar({ count: 0, mass: null })
+  assert.match(empty, /0 checked/)
+  assert.match(empty, /Current/, 'a mass takes Current')
+  assert.match(empty, /Stale/, 'and Stale')
+  assert.doesNotMatch(empty, /Duplicate/, 'never Duplicate: each names its kept one')
+  assert.equal((empty.match(/disabled=""/g) || []).length, 2, 'nothing checked: nothing to take')
+  assert.equal((bundle.massBar({ count: 3, mass: null }).match(/disabled=""/g) || []).length, 0)
+  const answers = [
+    { path: 'a/1', outcome: 'written' },
+    { path: 'a/2', outcome: 'already' },
+    { path: 'a/3', outcome: 'failed', reason: 'a/3: capsa answered 403 — no' },
+  ]
+  const after = bundle.massBar({ count: 0, mass: { verdict: 'current', queue: ['a/1', 'a/2', 'a/3', 'a/4'], items: [], answers, running: false } })
+  assert.match(after, /1 written · 1 already · 1 failed · 1 left/, 'a stopped run names how many are left')
+  assert.match(after, /Gone or changed since, skipped: a\/2/, 'a document gone or changed since is skipped and named')
+  assert.match(after, /First failure — a\/3: capsa answered 403 — no/)
+  assert.match(after, /Continue with the rest/)
+  const over = bundle.massBar({ count: 0, mass: { verdict: 'stale', queue: ['a/1'], items: [], answers: [{ path: 'a/1', outcome: 'written' }], running: false } })
+  assert.doesNotMatch(over, /Continue with the rest/, 'nothing is left to go on with')
+  assert.match(over, /Dismiss/)
+  assert.doesNotMatch(bundle.massBar({ count: 0, mass: { queue: ['a/1'], items: [], answers: [], running: true } }), /Continue with the rest/, 'not while it runs')
+
+  // The run lives in its dialog: the confirm does not close it. While the requests go it is locked — busy, Close
+  // disabled, no way on — and its body is the live figures; at a stop the first failure stands with «Continue
+  // with the rest» and Close; at the end Close alone. A dialog that closed at its confirm left the run to go on
+  // under a page its modal no longer held, and a failure stopped it with no figure and no line to say so.
+  const asked = { verdict: 'current', paths: ['a/1', 'a/2', 'a/3'], items: [] }
+  const run = (answers, running, queue = ['a/1', 'a/2', 'a/3']) => ({ verdict: 'current', queue, items: [], answers, running })
+  const asking = bundle.massDialog({ asked, mass: null })
+  assert.match(asking, /Current — 3 documents\?/, 'the question while it asks')
+  assert.match(asking, /Do nothing/, 'the safe answer')
+  assert.match(asking, /Confirm them current/)
+  assert.doesNotMatch(asking, /aria-busy|Close|written ·/, 'no trace of a run')
+  // An earlier mass's summary stands on the bar: a dialog that asks is not that run's.
+  assert.doesNotMatch(bundle.massDialog({ asked, mass: run(answers, false) }), /written ·|Close/, 'the last run’s figures are the bar’s, not the asking dialog’s')
+  const going = bundle.massDialog({ asked: { ...asked, started: true }, mass: run(answers.slice(0, 2), true) })
+  assert.match(going, /aria-busy="true"/, 'locked while its requests go')
+  assert.match(going, /Current — 3 documents</, 'no question once it runs')
+  assert.match(going, /1 written · 1 already · 0 failed/, 'the live figures')
+  assert.match(going, /Gone or changed since, skipped: a\/2/, 'each one gone or changed since is named')
+  assert.match(going, /<button[^>]*disabled=""[^>]*>Close<\/button>/, 'Close is there and not enabled')
+  assert.doesNotMatch(going, /Continue with the rest|Do nothing|Confirm them current/, 'no way on and no way out while it runs')
+  const stopped = bundle.massDialog({ asked: { ...asked, started: true }, mass: run(answers, false, ['a/1', 'a/2', 'a/3', 'a/4']) })
+  assert.doesNotMatch(stopped, /aria-busy/, 'the lock is lifted at a stop')
+  assert.match(stopped, /First failure — a\/3: capsa answered 403 — no/, 'the first failure is told inside the dialog')
+  assert.match(stopped, /Continue with the rest/, 'and the rest is offered')
+  assert.match(stopped, /<button[^>]*autofocus=""[^>]*>Close<\/button>/, 'Close is enabled, and focused')
+  assert.equal((stopped.match(/disabled=""/g) || []).length, 0)
+  // A failure on the last document leaves nothing to go on with: the line and Close.
+  const lastFailed = bundle.massDialog({ asked: { ...asked, started: true }, mass: run(answers, false) })
+  assert.match(lastFailed, /First failure/)
+  assert.doesNotMatch(lastFailed, /Continue with the rest/, 'nothing is left to go on with')
+  const ended = bundle.massDialog({ asked: { ...asked, started: true }, mass: run([{ path: 'a/1', outcome: 'written' }], false, ['a/1']) })
+  assert.match(ended, /1 written · 0 already · 0 failed/)
+  assert.doesNotMatch(ended, /Continue with the rest|First failure|aria-busy|disabled/, 'at the end Close alone')
+  assert.match(ended, />Close<\/button>/)
+
+  // The write's shape is read in the page's source: no effect runs under the server renderer, so
+  // no render reaches a request. Stale is the DELETE route with superseded_by, never without it.
+  const page = readFileSync(path.join(ui, 'src', 'browse.jsx'), 'utf8')
+  assert.match(page, /const curator = admin && queryParam\('curator'\) === '1'/, 'the mode is an administrator’s, from the address')
+  assert.match(page, /requestOf\(verdict, slug, view\.path, \{ keyOf: encKey, version: view\.version/)
+  assert.match(page, /mayCheck\(c\) &&/, 'a Task’s row has no checkbox')
+  // A document opened without the mode renders for a reader and an administrator: the route was never among
+  // ROUTES, and the ordinary document's branch read a name it did not have — every reader's Browse crashed on
+  // a document while the tests were green.
+  for (const [who, me] of [['a reader', reader], ['an administrator', admin]]) {
+    const doc = bundle.rendered(me, '/browse/notes/howto/run')
+    assert.match(doc, /Loading howto\/run/, `${who}: the ordinary document’s first render`)
+    assert.doesNotMatch(doc, /curator-check|aria-label="Curator"/, `${who}: no trace of the mode`)
+  }
+  // After a reload no list stands — the walker has no origin and no next — and the mode's walk goes on by the
+  // catalogue's rows as the screen holds them.
+  const item = { bundle: 'notes', path: 'howto/run' }
+  assert.equal(bundle.walker.place(item), null, 'no list stands after a reload')
+  assert.equal(bundle.walker.step(1), null, 'and the walker’s next is none')
+  assert.equal(bundle.nextOf([{ path: 'howto/run' }, { path: 'howto/walk' }], 'howto/run').path, 'howto/walk')
+  assert.match(page, /const byRows = curator && here\?\.kind !== 'catalogue'/, 'in the mode the walk follows the catalogue’s rows, the walker’s list only where it is the catalogue')
+  // The rows are read when the answer comes — from the ref the catalogue writes after each of its commit — never
+  // from the rows the request started under: a sort reversed while it waited sent the walk by the old order.
+  assert.match(page, /if \(rowsRef\) rowsRef\.current = q\.data \? rows : null/, 'the catalogue keeps the rows as the screen holds them')
+  assert.match(page, /rowsRef=\{listed\}/)
+  assert.match(page, /const next = byRows \? nextOf\(listed\.current, path\) : null/, 'the next document of the rows as they stand at the answer')
+  assert.doesNotMatch(page, /onVerdict\(written, line, listed\)/, 'no closure over the rows at the start')
+  assert.match(page, /const target = byRows \? \(next && \{ bundle: slug, path: next\.path }\) : walker\.step\(1\)/)
+  // A mass dispatches the snapshot its confirmation opened with — never a lookup in the rows, which a reload
+  // under the dialog empties for a moment.
+  assert.match(page, /items: snapshotted\(marked, rows\)/, 'the snapshot is taken when the dialog opens')
+  assert.match(page, /onMass\(massAsked\.verdict, massAsked\.items\)/)
+  // The run lives in the dialog: the confirm keeps it open (started) and the run goes on under its lock.
+  const confirm = page.slice(page.indexOf('onConfirm={() => {', page.indexOf('<MassDialog')), page.indexOf('onContinue={onResume}'))
+  assert.match(confirm, /setMassAsked\(\{ \.\.\.massAsked, started: true \}\)/, 'the confirm marks the dialog the run’s')
+  assert.doesNotMatch(confirm, /setMassAsked\(null\)/, 'and does not close it')
+  assert.match(page, /locked=\{running\}/, 'locked while its requests go')
+  assert.match(page, /onResume=\{\(\) => mass && startMass\(mass\.verdict, restItems\(mass\), mass\)\}/, 'the rest goes on with the mass before it')
+  assert.match(page, /answers: \[\.\.\.\(before\?\.answers \|\| \[\]\), \.\.\.changed, \.\.\.answers\]/, 'the figures of a run that goes on are the mass’s, not the rest’s alone')
+  assert.match(page, /const run = asked\.started \? mass : null/, 'a dialog that asks shows no earlier run')
+  assert.doesNotMatch(page, /rows\.find\(\(c\) => c\.path === p\)\?\.version/, 'no version is read from the rows at the confirm')
+  // A route change that leaves the screen that showed a running mass — browser Back to another section unmounts
+  // Bundle under the modal — stops the run: the request in flight ends, no next one goes, and the answers stay in the
+  // bundle's own record, the bar carrying the rest with «Continue with the rest» when the mode is entered again.
+  assert.match(page, /runMass\(fresh, ask, \(soFar\) => show\(soFar, true\), \(\) => !alive\.current\)/, 'the run asks after each answer whether its screen stands')
+  assert.match(page, /alive\.current = curator/, 'it stands while the mode is on the screen')
+  assert.match(page, /useSyncExternalStore\(watchMass, \(\) => massOf\(slug\), \(\) => massOf\(slug\)\)/, 'a Bundle reads the record as it stands when it mounts — a mass left behind, or one whose request is still in flight — and is told of every write after')
+  assert.match(page, /const setMass = \(next\) => putMass\(slug, next\)/, 'and every tick of it is kept and told')
+  // The run's end reaches the screen through the record alone: a Bundle mounted inside one request reads the rows again when the
+  // record stops running, as the screen that began the run does — the run writes no component's state.
+  assert.match(page, /if \(wasRunning\.current && !runningNow\) setRefreshKey\(\(n\) => n \+ 1\)/, 'a screen that hears the end of a run from the record reads its rows again')
+  assert.doesNotMatch(page, /show\(answers, false\)\s*\n\s*setRefreshKey/, 'and the run itself writes no component’s state')
+  // A refusal of Stale or of either Duplicate way renders inside its dialog; the line on the bar is the
+  // immediate Current's alone.
+  const staleDialog = page.slice(page.indexOf('{text && asked.verdict === STALE && ('), page.indexOf('{text && asked.verdict === DUPLICATE && ('))
+  const duplicateDialog = page.slice(page.indexOf('{text && asked.verdict === DUPLICATE && ('), page.indexOf('// MassDialog'))
+  assert.match(staleDialog, /<Dialog[\s\S]*\{error\?\.in === STALE && <Failure/, 'Stale’s refusal stands inside its dialog')
+  assert.match(duplicateDialog, /<Dialog[\s\S]*\{error\?\.in === DUPLICATE && <Failure/, 'each Duplicate way’s refusal stands inside its dialog')
+  assert.match(page, /\{error && error\.in === CURRENT && <Failure/, 'the bar’s line is the immediate Current’s alone')
+  // The review's candidates are joined to the catalogue's titles by their paths.
+  assert.match(page, /twinsOf\(twins\.data\?\.candidates, view\.path, view\.title, rows\)/)
+  assert.doesNotMatch(page, /api\.del\(`\$\{apiBase\(slug\)\}\/concepts\/\$\{encKey\(path\)\}`\)/, 'the mode never takes the trash')
+})
