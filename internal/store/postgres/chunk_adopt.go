@@ -168,10 +168,11 @@ func (s *Store) ListPendingChunks(ctx context.Context, limit int, model string) 
 
 // pendingAfterHead and pendingAfterOrder are the statement of ListPendingChunksAfter: the flagged chunks past
 // their place in the page, in the order of it. The head ends in otherWidth's rule for the rows of the page alone
-// ($2 is the store's width): a page reads its rows' vectors, never the table's.
+// ($2 is the store's width): a page reads its rows' vectors, never the table's. A chunk of an empty text — a
+// picture's, whose vector is a multimodal model's and no text's — is in no page: nothing is sent of it.
 var pendingAfterHead = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, c.id, c.path, c.version, COALESCE(c.data->>'title', ''),
 	(` + fmt.Sprintf(otherWidth, "k", 2) + `)
-	FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.pending AND k.queued > $1`
+	FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE k.pending AND k.queued > $1 AND k.text <> ''`
 
 // pendingAfterOrder is the page's order.
 const pendingAfterOrder = ` ORDER BY k.queued`

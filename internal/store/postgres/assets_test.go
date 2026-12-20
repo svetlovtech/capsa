@@ -1,11 +1,17 @@
 package postgres
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The plan of the page of the assets that wait — the rows of the states pending and failed by their next
@@ -34,4 +40,27 @@ func TestTheWaitingAssetsAreReadThroughThePartialIndex(t *testing.T) {
 		AND (a.next_attempt_at, a.id) > (now(), 0) ORDER BY a.next_attempt_at, a.id LIMIT 100`).Scan(&plan))
 	assert.Contains(t, plan, `"Index Name": "assets_waiting"`, "the partial index answers the page")
 	assert.NotContains(t, plan, `"Node Type": "Seq Scan"`, "the table is not walked")
+}
+
+// A chunk of an empty text — a picture's, written pending as every chunk is — is in no page of the pending: a
+// text's model makes no vector of it. It stays in the concept's chunks, and nothing is sent of it.
+func TestAChunkOfAnEmptyTextIsInNoPageOfThePending(t *testing.T) {
+	s, _ := opened(t)
+	ctx := context.Background()
+	b, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte("body"))
+	c := &store.Concept{BundleID: b.ID, Path: "shots/screen", Type: okf.AssetType, Title: "screen", Status: "stable",
+		Body: "body", Content: "---\ntype: Asset\n---\nbody", ContentHash: hex.EncodeToString(sum[:])}
+	_, err = s.UpsertConceptIn(ctx, c, b, "seeder", store.WriteOptions{Chunks: []store.ChunkInput{{Text: ""}}})
+	require.NoError(t, err)
+	c = &store.Concept{BundleID: b.ID, Path: "notes/text", Type: okf.AssetType, Title: "text", Status: "stable",
+		Body: "body", Content: "---\ntype: Asset\n---\nbody", ContentHash: hex.EncodeToString(sum[:])}
+	_, err = s.UpsertConceptIn(ctx, c, b, "seeder", store.WriteOptions{Chunks: []store.ChunkInput{{Text: "a text"}}})
+	require.NoError(t, err)
+
+	page, err := s.ListPendingChunks(ctx, 10, "model")
+	require.NoError(t, err)
+	require.Len(t, page, 1, "the text's chunk alone")
+	assert.Equal(t, "notes/text", page[0].Path)
 }
