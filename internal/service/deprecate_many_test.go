@@ -204,7 +204,7 @@ func (d *deprecateRaceStore) ListNeighbors(ctx context.Context, conceptID int64)
 	return d.Store.ListNeighbors(ctx, conceptID)
 }
 
-func (d *deprecateRaceStore) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
+func (d *deprecateRaceStore) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's own signature takes the options by value
 	res, err := d.Store.UpsertConceptIn(ctx, c, b, actor, o)
 	if err == nil && o.Audit != nil && o.Audit.Action == store.ActionConceptDeprecate {
 		d.armed = true
