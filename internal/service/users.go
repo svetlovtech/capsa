@@ -40,7 +40,7 @@ var (
 	ErrEnvAdmin = errors.New("capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting")
 	// ErrBadLevel marks a level outside the three, read, write and owner.
 	ErrBadLevel = errors.New("capsa: a level is read, write or owner")
-	// ErrBadToolGroup marks a grant's tool group outside the five of TokenGroups.
+	// ErrBadToolGroup marks a grant's tool group outside the registry's names (TokenGroups).
 	ErrBadToolGroup = errors.New("capsa: a tool group is memory, tasks, lint, core or literal")
 )
 
@@ -118,23 +118,24 @@ func parseGrants(list []string) ([]Grant, error) {
 
 // grantGroups reads the groups of a grant as a command gives them: apart by commas, trimmed, the empty names
 // dropped, without a repeat and in the order of the catalog; nil — every group — where none is named. A name
-// outside the five is ErrBadToolGroup.
+// outside the registry's names is ErrBadToolGroup.
 func grantGroups(groups string, named bool) ([]string, error) {
 	if !named || strings.TrimSpace(groups) == "" {
 		return nil, nil
 	}
+	names := TokenGroups()
 	seen := map[string]bool{}
 	for name := range strings.SplitSeq(groups, ",") {
 		if name = strings.TrimSpace(name); name == "" {
 			continue
 		}
-		if !slices.Contains(TokenGroups, name) {
+		if !slices.Contains(names, name) {
 			return nil, fmt.Errorf("%w, not %q", ErrBadToolGroup, name)
 		}
 		seen[name] = true
 	}
 	var out []string
-	for _, name := range TokenGroups { // the catalog's order, whatever order the command gave them in
+	for _, name := range names { // the catalog's order, whatever order the command gave them in
 		if seen[name] {
 			out = append(out, name)
 		}

@@ -44,12 +44,13 @@ const (
 	groupCore   = "core"
 )
 
-// TokenGroups is the built-in names of the tool groups, in the catalog's order: the groups of CAPSA_TOOLS —
-// the three that are on by default and `literal`, which is not — and `core`, the tools every agent needs
-// (docs/mcp.md §3). The names a token may hold are the registry's (plugin.GroupNames): a registered plugin's
-// group among the built-ins. The MCP package cannot be imported here — it imports this one — so a test
-// there holds the lists equal.
-var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
+// TokenGroups is every name a token's own groups and an account's grant may hold, in the catalog's order:
+// the registry's names as the registry stands (plugin.GroupNames) — the three groups on by default, `core`,
+// the tools every agent needs, `literal`, which is not on by default (docs/mcp.md §3), and the group of every
+// registered plugin. Every door that reads a group list reads it here: a token made with `--tools`, an
+// account's grant, the meet of a token's groups with its account's. The MCP package cannot be imported
+// here — it imports this one — so a test there holds the lists equal.
+func TokenGroups() []string { return plugin.GroupNames() }
 
 // ToolGroups is the installation's tool groups: every group that is on, as the MCP server has them, in the
 // order the README documents them — which is not a parsed list's. Config.Tools is what CAPSA_TOOLS left

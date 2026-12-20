@@ -380,7 +380,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 			continue
 		}
 		key := rt.method + " " + rt.pattern
-		require.Contains(t, service.TokenGroups, rt.group, "%s names a tool group of the five", key)
+		require.Contains(t, service.TokenGroups(), rt.group, "%s names a tool group the registry names", key)
 		onDoor, onFree := matrixPath(rt.pattern, "door"), matrixPath(rt.pattern, "free")
 		if rt.admin {
 			line := aWriter(key)
