@@ -49,25 +49,13 @@ type S3Options struct {
 
 // NewS3 opens a bucket as a store, with the bound of a write in bytes (zero or below: DefaultMax). Nothing is
 // asked of the service here: the first call is the first request. A bucket, a region and both credentials are
-// required by name; an endpoint is an http or https address with a host.
+// required by name; an endpoint is an http or https address with a host (check).
 func NewS3(o S3Options, bound int64) (*S3, error) {
 	if o.Bucket == "" {
 		return nil, ErrNoBucket
 	}
-	if o.Region == "" {
-		return nil, fmt.Errorf("capsa: a bucket is named and no region: CAPSA_S3_REGION is required beside CAPSA_S3_BUCKET")
-	}
-	if (o.AccessKeyID == "") != (o.SecretAccessKey == "") {
-		return nil, errors.New("capsa: CAPSA_S3_ACCESS_KEY_ID and CAPSA_S3_SECRET_ACCESS_KEY are set together or neither")
-	}
-	if o.Endpoint != "" {
-		u, err := url.Parse(o.Endpoint)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, errors.New("capsa: CAPSA_S3_ENDPOINT must be an http or https address with a host")
-		}
-		if u.User != nil {
-			return nil, errors.New("capsa: CAPSA_S3_ENDPOINT carries no user info — the credentials are CAPSA_S3_ACCESS_KEY_ID and CAPSA_S3_SECRET_ACCESS_KEY")
-		}
+	if err := o.check(); err != nil {
+		return nil, err
 	}
 	if bound <= 0 {
 		bound = DefaultMax
@@ -83,6 +71,29 @@ func NewS3(o S3Options, bound int64) (*S3, error) {
 		opts.BaseEndpoint = aws.String(o.Endpoint)
 	}
 	return &S3{client: s3.New(opts), bucket: o.Bucket, max: bound}, nil
+}
+
+// check is the rule of a bucket's settings: a region, both credentials — a bucket is never written
+// anonymously, as a hub's server is never reached without its token —, and an endpoint that is an http or
+// https address with a host and no user info: the credentials are the two settings, never the address.
+// Every refusal names a setting and no value.
+func (o S3Options) check() error {
+	if o.Region == "" {
+		return errors.New("capsa: a bucket is named and no region: CAPSA_S3_REGION is required beside CAPSA_S3_BUCKET")
+	}
+	if o.AccessKeyID == "" || o.SecretAccessKey == "" {
+		return errors.New("capsa: CAPSA_S3_ACCESS_KEY_ID and CAPSA_S3_SECRET_ACCESS_KEY are required beside CAPSA_S3_BUCKET, together")
+	}
+	if o.Endpoint != "" {
+		u, err := url.Parse(o.Endpoint)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("capsa: CAPSA_S3_ENDPOINT must be an http or https address with a host")
+		}
+		if u.User != nil {
+			return errors.New("capsa: CAPSA_S3_ENDPOINT carries no user info — the credentials are CAPSA_S3_ACCESS_KEY_ID and CAPSA_S3_SECRET_ACCESS_KEY")
+		}
+	}
+	return nil
 }
 
 // staticCredentials answers the two settings and nothing else: the store asks no chain of the SDK's — no
