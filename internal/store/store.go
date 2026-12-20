@@ -288,6 +288,29 @@ type Store interface {
 	RevokeToken(ctx context.Context, id string, audit *AuditRow) error
 	ReleaseTokenName(ctx context.Context, id string) (bool, error)
 	TouchToken(ctx context.Context, id string) error
+	// SetTokenWebhook sets a token's webhook — the address and the signing secret beside it — and puts the delivery
+	// at its start: no cursor, no attempt, no failure, while the count of changes given up stays. A live token
+	// alone takes one; an unknown id is ErrNotFound. When audit is given its row is written in the same transaction.
+	SetTokenWebhook(ctx context.Context, id, url, secret string, audit *AuditRow) (*Token, error)
+	// ClearTokenWebhook takes a token's webhook away: the address, the secret and the delivery's state. From then
+	// on nothing is posted to it. An unknown id is ErrNotFound; a token with no webhook is left as it is.
+	ClearTokenWebhook(ctx context.Context, id string, audit *AuditRow) error
+	// WebhookDue lists the live tokens whose webhook is due: an address stands, and no next attempt is set or its
+	// moment has passed at now. The oldest first.
+	WebhookDue(ctx context.Context, now time.Time) ([]Token, error)
+	// WebhookPlaced puts a webhook's cursor at the head of the feed: a webhook with no cursor is placed there by its
+	// first pass, so it receives what changes from then on and never the log before it.
+	WebhookPlaced(ctx context.Context, id string, cursor int64) error
+	// WebhookDelivered records a change delivered: the cursor moves to it, the attempts and the failure are cleared
+	// and the status is the receiver's answer.
+	WebhookDelivered(ctx context.Context, id string, cursor int64, status int) error
+	// WebhookFailed records a post the receiver did not take: the attempts made of the change at the cursor, the
+	// status and the moment the failure began — the first one's stands. nextAttemptAt is when the pass comes
+	// again; nil is the change given up, and then the cursor moves past it and the count of the given up grows.
+	WebhookFailed(ctx context.Context, id string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error
+	// ChangesPending counts the changes of the feed after the cursor, of the given bundles alone (none: every
+	// bundle) — what a webhook with that cursor still has to post.
+	ChangesPending(ctx context.Context, after int64, bundleIDs []string) (int64, error)
 	GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error
 	// Grow is the usage meter's sink (usage.Sink): the deltas grow their rows. A process binds its meter to the
 	// store as this interface, never to one store's concrete type.

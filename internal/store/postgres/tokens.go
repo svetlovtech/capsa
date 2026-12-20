@@ -21,8 +21,10 @@ const (
 
 	// tokenColumns is what every read of a token selects, in scanToken's order. Every name is bare — the
 	// column's alone — so the insert's RETURNING names the target row, and a read beside the token's account
-	// qualifies the list (qualified).
-	tokenColumns = `id, name, hash, data, created_at, last_used_at, revoked_at, user_id` //nolint:gosec // G101: a list of column names, not a credential
+	// qualifies the list (qualified). The webhook's columns follow: a token made before them has them NULL or at
+	// their default, and the scan reads no webhook there.
+	tokenColumns = `id, name, hash, data, created_at, last_used_at, revoked_at, user_id, webhook_url, webhook_secret, webhook_cursor,` +
+		` webhook_attempts, webhook_next_attempt_at, webhook_last_status, webhook_failing_since, webhook_given_up`
 )
 
 // grantsOfToken is the grants of a token's account as the one read of a request selects them: the shape the
@@ -91,14 +93,43 @@ func revokedName(name, id string) string {
 // the columns, scanned in the caller's own variables.
 func scanToken(scan func(dest ...any) error, after ...any) (*store.Token, error) {
 	var (
-		t    store.Token
-		raw  []byte
-		user sql.NullString
+		t       store.Token
+		raw     []byte
+		user    sql.NullString
+		whURL   sql.NullString
+		whSec   sql.NullString
+		whCur   sql.NullInt64
+		whNext  sql.NullTime
+		whLast  sql.NullInt64
+		whSince sql.NullTime
+		whGave  int64
 	)
-	if err := scan(append([]any{&t.ID, &t.Name, &t.TokenHash, &raw, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &user}, after...)...); err != nil {
+	dest := make([]any, 0, 16+len(after))
+	dest = append(dest, &t.ID, &t.Name, &t.TokenHash, &raw, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &user,
+		&whURL, &whSec, &whCur, &t.WebhookAttempts, &whNext, &whLast, &whSince, &whGave)
+	if err := scan(append(dest, after...)...); err != nil {
 		return nil, err
 	}
 	t.UserID = user.String
+	t.WebhookURL, t.WebhookSecret = whURL.String, whSec.String
+	if whCur.Valid {
+		cursor := whCur.Int64
+		t.WebhookCursor = &cursor
+	}
+	if whNext.Valid {
+		at := utc(whNext.Time)
+		t.WebhookNextAttemptAt = &at
+	}
+	if whLast.Valid {
+		status := int(whLast.Int64)
+		t.WebhookLastStatus = &status
+	}
+	if whSince.Valid {
+		at := utc(whSince.Time)
+		t.WebhookFailingSince = &at
+	}
+	t.WebhookGivenUp = whGave
+	t.Webhook = webhookView(&t)
 	var d tokenData
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("a token's data: %w", err)
@@ -269,12 +300,20 @@ func (s *Store) GetTokenByHash(ctx context.Context, hash string) (*store.Token, 
 
 // GetToken returns the token by id.
 func (s *Store) GetToken(ctx context.Context, id string) (*store.Token, error) {
-	return oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE id = $1`, id), "get token")
+	tok, err := oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE id = $1`, id), "get token")
+	if err != nil {
+		return nil, err
+	}
+	return tok, s.webhookPending(ctx, tok)
 }
 
 // GetTokenByName returns the token by its name.
 func (s *Store) GetTokenByName(ctx context.Context, name string) (*store.Token, error) {
-	return oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE name = $1`, name), "get token by name")
+	tok, err := oneToken(s.db.QueryRowContext(ctx, `SELECT `+tokenColumns+` FROM tokens WHERE name = $1`, name), "get token by name")
+	if err != nil {
+		return nil, err
+	}
+	return tok, s.webhookPending(ctx, tok)
 }
 
 // ListTokens returns every token, newest first — by the clock at its creation and by its id where two share an
@@ -300,8 +339,19 @@ func (s *Store) ListTokens(ctx context.Context) ([]store.Token, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
+	// The rows are closed before a count is asked: their connection is the pool's again. A count open inside the
+	// loop would hold one connection while it waits for another, and as many listings at once as the pool holds
+	// connections would wait for each other until their contexts ran out.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
 	if len(list) >= listingLimit {
 		return nil, fmt.Errorf("%s: more than %d tokens, and a listing is bounded at %d: %w", op, maxListing, maxListing, store.ErrListingBounded)
+	}
+	for i := range list {
+		if err := s.webhookPending(ctx, &list[i]); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
 	}
 	return list, nil
 }

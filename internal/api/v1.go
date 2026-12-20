@@ -325,6 +325,8 @@ func (h *Handler) routes() []route {
 		forAnySession("GET", "/tokens", h.listTokens),
 		forAnySession("POST", "/tokens", h.createToken),
 		forAnySession("DELETE", "/tokens/{id}", h.revokeToken),
+		// A token's webhook — set, changed or cleared: an administrator's alone (tokens.go).
+		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook),
 		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
 		adminOnly("GET", "/users", h.listUsers),
 		adminOnly("POST", "/users", h.createUser),
@@ -418,7 +420,7 @@ type v1RouteView struct {
 func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
 	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
-		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
+		NotInV1: []string{"CORS", "rate limits beyond the login's", "a token's webhook (the admin API's alone)", "the console's session cookie",
 			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating a bundle, the plugins, the management of a base by its owner"}}
 	for _, rt := range h.routes() {
 		if !rt.v1 && !rt.planned {

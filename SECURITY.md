@@ -228,6 +228,37 @@ itself, so a chunk is findable by its words from the moment it is written.
 - Token names are 1–100 characters, may recur, and are shown in logs and in
   the audit log: `id` tells two tokens of one name apart, and every audit row
   carries both. Name tokens after their owner (`agent`, `bob-laptop`).
+- **A token may name a webhook, and a change is posted to it — identifiers
+  alone.** A token is made with an HTTPS address (`capsa token create --webhook
+  URL`), and the address is changed or cleared afterwards (`PUT
+  /api/admin/tokens/{id}/webhook` with `{"url": …}`, or `{}` to clear; `admin`
+  alone). What the receiver gets is the change feed's own row and nothing more
+  — `{cursor, at, kind, actor, bundle, path, version}` — never a title, a body,
+  a query or a secret. The post is `POST`, JSON, with three headers:
+  `X-Capsa-Event` (the kind), `X-Capsa-Timestamp` (Unix seconds) and
+  `X-Capsa-Signature: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>`
+  under the webhook's secret. The secret is 32 random bytes in hex, minted with
+  the token, shown once — beside the token at its creation, and once at a
+  change — and kept beside the address in the database, protected as the
+  database's own disk is ([docs/hardening.md](docs/hardening.md)): no setting
+  takes a key, and the secret is the token's own, never a server-wide one. A
+  receiver verifies the signature with the secret it was shown and
+  refuses an old timestamp. A listing shows the address's host and whether a
+  secret stands — never the secret. The address is refused unless it is
+  `https` with a host, a port of 443 or none, no userinfo and no fragment — and
+  loopback and private addresses are refused, by the literal and by what the
+  host resolves to at the check (`localhost`, `127.0.0.0/8`, `::1`, the RFC
+  1918 ranges, link-local, unique-local): a webhook is never a door back into
+  the server's own network. **An operator must know two things.** A webhook
+  sees the change feed of the bundles its token may read — the token's
+  restriction and the currency rule hold as on every read, and the token's own
+  writes are posted too — so the receiver is told everything an audit of those
+  bundles would tell. And a leaked secret lets an attacker forge posts to the
+  receiver; it reads nothing, and the remedy is to clear the address and set it
+  again, which mints a new secret. A write waits for no post: the delivery is
+  the worker's pass, behind a cursor the token keeps — at most 50 changes a
+  pass, five attempts a change with a backoff, and a change given up moves the
+  cursor past it and is counted on the token.
 
 ## The console's login and sessions
 
@@ -570,6 +601,8 @@ reads are counts and stamps.
 The journal stores identifiers alone — a call's token, tool or route, slug,
 the key of the one concept a call reads, outcome and wall time — and nothing
 else a call carried.
+A webhook's delivery logs counts, statuses and the token's name — never a
+body, never the secret, and never the address beyond its host.
 
 ## Scope of this policy
 

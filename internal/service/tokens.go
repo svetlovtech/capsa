@@ -116,6 +116,10 @@ func (s *Service) mintInstalled(ctx context.Context, actor string, asked *MintRe
 	if err != nil {
 		return "", nil, mintRefused(req.name, err)
 	}
+	tok, err = s.attachWebhook(ctx, actor, tok, req.webhook)
+	if err != nil {
+		return "", nil, err
+	}
 	return plaintext, tok, nil
 }
 
@@ -127,10 +131,11 @@ type tokenRequest struct {
 	tools     []string
 	expiresAt *time.Time
 	bundles   []string
+	webhook   string
 }
 
 // readTokenRequest reads a token as asked for, in the order a client reads the first refusal: the name, the
-// scopes, the tool groups, the moment, the bases.
+// scopes, the tool groups, the moment, the bases, the webhook.
 func (s *Service) readTokenRequest(ctx context.Context, asked *MintRequest) (*tokenRequest, error) {
 	name, err := validTokenName(asked.Name)
 	if err != nil {
@@ -152,7 +157,11 @@ func (s *Service) readTokenRequest(ctx context.Context, asked *MintRequest) (*to
 	if err != nil {
 		return nil, err
 	}
-	return &tokenRequest{name: name, scopes: scopes, tools: tools, expiresAt: expiresAt, bundles: ids}, nil
+	webhook, err := s.tokenWebhook(ctx, asked.Webhook)
+	if err != nil {
+		return nil, err
+	}
+	return &tokenRequest{name: name, scopes: scopes, tools: tools, expiresAt: expiresAt, bundles: ids, webhook: webhook}, nil
 }
 
 // auditDetail is the row's detail of a mint: identifiers and a moment, never the value — the prefix alone,
