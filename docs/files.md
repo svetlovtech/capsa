@@ -117,9 +117,11 @@ the stamps (`created_at`, `updated_at`, `fetched_at`, `read_at`, `embedded_at`).
 and never the bytes: those are in a file store (answer 2).
 
 **An asset's chunks are a concept's chunks: the asset is a concept**, of the
-type `Asset`, in the bundle its connection is bound to. The reason is the tree's:
+type `Asset` — a type is a constant of `okf` to-day (`DocumentType`,
+`okf/okf.go:350`), and the type's table is the architecture chain's third seam —
+in the bundle its connection is bound to. The reason is the tree's:
 a chunk is keyed to its concept — `PRIMARY KEY (concept_id, ord)`, the concept's
-row deleted with its chunks (`migrations/0001_store_tables.sql:56-66`), and the two
+row deleted with its chunks (`internal/store/postgres/migrations/0001_store_tables.sql:56-66`), and the two
 searches, the token's bundle restriction (`store.Filter.BundleIDs`), the page of
 the pending chunks and the pass that normalises their words all read that one
 table (`internal/store/postgres/search.go`, `server.go:747-760`). A table of an
@@ -131,14 +133,14 @@ carries the facts a reader wants beside the path (`x-capsa-asset-sha256`,
 of `assets` are the facts the worker asks by: the connection, the state, the
 next attempt.
 
-**The tables and the migration.** `0027_assets.sql` (the next free number on
+**The tables and the migration.** `internal/store/postgres/migrations/0027_assets.sql` (the next free number on
 2026-12-20: `ls internal/store/postgres/migrations | tail -1` gives
 `0026_reads_weekly.sql`):
 
 ```sql
 CREATE TABLE connections (
     id           bigserial PRIMARY KEY,
-    bundle_id    bigint  NOT NULL REFERENCES bundles (id) ON DELETE CASCADE,
+    bundle_id    text COLLATE "C" NOT NULL REFERENCES bundles (id) ON DELETE CASCADE,
     provider     text    NOT NULL,           -- gdrive | dropbox | yandex | s3
     title        text    NOT NULL,
     root         text    NOT NULL,           -- the folder as the provider names it
@@ -158,8 +160,9 @@ CREATE TABLE connection_secrets (            -- answer 4
 );
 CREATE TABLE assets (
     id             bigserial PRIMARY KEY,
+    concept_id     bigint NOT NULL REFERENCES concepts (id) ON DELETE CASCADE, -- the asset's concept
     connection_id  bigint REFERENCES connections (id) ON DELETE SET NULL, -- an upload has none
-    external_id    text   NOT NULL,
+    external_id    text   NOT NULL,          -- the connection's id of the file; an upload's path
     kind           text   NOT NULL,          -- upload | connection
     name           text   NOT NULL,
     path           text   NOT NULL,
@@ -190,7 +193,7 @@ waits, one bound, a keyset cursor.
 ### 2. The file store
 
 **A blob to-day is the database's `bytea`**: `content bytea` in `blobs`
-(`migrations/0019_blobs.sql:7-12`), read as a stream over the driver's binary
+(`internal/store/postgres/migrations/0019_blobs.sql:7-12`), read as a stream over the driver's binary
 COPY (`internal/store/postgres/blobs.go:263`), bounded by `CAPSA_FILE_MAX_MB`
 (50 by default, 1 to 1024 — `config.go:48-49`). No directory stands behind it.
 A Document's source stays there: the design moves nothing of it. An asset's
@@ -226,7 +229,11 @@ is refused before a byte (`fetch.go:154`), and a body that lies is cut by a
 `boundedBody` (`fetch.go:165`); a stream that ends before its size, or whose
 bytes are not what their hash names, is refused whole (`store.ErrBlobHash`,
 `internal/store/blobs.go`). `Stat` answers the size the store knows, and a
-`Put` of a hash the store holds writes nothing.
+`Put` of a hash the store holds writes nothing. **A store's protection is the
+host's** — a directory on an encrypted volume with capsa alone behind its
+permissions, a bucket under the account's own policy — and the checklist is
+[docs/hardening.md](hardening.md); the hash in a name proves the bytes, never
+who may read them.
 
 ### 3. The sources
 
@@ -274,16 +281,16 @@ Per provider, from its own documentation:
   needs `files.metadata.read` for the notifications
   ([Webhooks](https://www.dropbox.com/developers/reference/webhooks), read on
   2026-12-20). A wake-up alone.
-- **Yandex Disk** — not looked up (2026-12-20: the reference pages the run
-  tried answered 404). The brief's default stands until FLS6 reads the
+- **Yandex Disk** — not looked up (2026-12-20: the reference pages
+  tried answered 404). The default stands until the step that builds it reads the
   reference: polling by the modified time where no webhook stands.
 - **S3 as a source** — not in v1: the bucket a store writes to is capsa's own,
   and a source that reads the same bucket would read back what capsa wrote. A
-  second bucket as a source is FLS3's to weigh, after the store.
+  second bucket as a source is to be weighed after the store is built.
 
 **The sync.** A pass of the worker per connection, the pattern of the webhook's
-delivery pass (WHK1, #1071 — not on this tree on 2026-12-20, `git ls-files |
-grep -i webhook` names no file; the pattern as the ruling words it): the cursor
+delivery pass (#1071 — not on this tree on 2026-12-20: `git ls-files | grep -i
+webhook` names no file; the pattern as its ruling words it): the cursor
 is kept in the database (`connections.cursor`), a pass reads at most N changes
 (`CAPSA_CONNECTION_PAGE`, 100), each change upserts its row of `assets` — a new
 hash is `pending`, the same hash again changes nothing, a deletion is `gone`
@@ -292,9 +299,10 @@ change of the page, the audit row last. A provider that refuses (a 429, a 5xx,
 a timeout) ends the pass with nothing written past the last change that stood:
 the connection's `backoff` grows and its `next_pass_at` moves by the doubled
 delay, a minute to an hour; a token that ran out marks the connection `refused`
-and its state is on the console's page (FLS7). Two replicas never run one
-connection's pass at once: the pass takes the connection's row under
-`SELECT … FOR UPDATE SKIP LOCKED`, as the lease janitor takes a task. A
+and its state is on the console's page. Two replicas never run one
+connection's pass at once: the cursor is written under the cursor the pass
+read — one guarded request, as a task's claim is (`ClaimTaskRowBy`) — so a
+second replica's write of the same page is refused and its pass ends. A
 webhook only sets `next_pass_at` to now — it says that something changed and
 never what (the rule of `internal/feedsignal`).
 
@@ -307,15 +315,16 @@ Never on a write's path, never in the pass.
 
 Bound to ONE bundle (`connections.bundle_id`). Its settings are its row: the
 provider, the root, the mime types and the size bound. **Its credentials live
-in the database, in plaintext, in `connection_secrets`** — as a token's name
-and a webhook's secret do — and never in a listing, a log line or an answer:
+in the database, in `connection_secrets`** — as a token's name and a webhook's
+secret do, with the same protection: the database's, which is the host's
+([docs/hardening.md](hardening.md)) — and never in a listing, a log line or an
+answer:
 `GET …/connections` answers the row without the `secret`, and the service reads
 the secret in the one method that calls the provider. The reason against a file
 a setting names, as the hub does (`CAPSA_SERVERS_FILE`): the hub is one door to
 servers a person wrote down once, while a connection is made from the console
 and its token is refreshed by the worker — a file would need a write's path of
-its own and a reload. The database's protection is the host's
-([docs/hardening.md](hardening.md)); `capsa backup` carries the secrets with
+its own and a reload. `capsa backup` carries the secrets with
 the base, as it carries the tokens.
 
 **How they are made.** v1 the simplest that is safe: **a token an administrator
@@ -324,7 +333,7 @@ token, for Yandex Disk an OAuth token, for S3 the keys — into the console's pa
 or the admin API, over the console's origin check. An OAuth flow for Google and
 Dropbox — the console's route and the redirect — is named for after v1: it
 needs a public redirect URI, which a personal installation behind a loopback
-has not. FLS4 and FLS5 read the provider's own page the day they build it.
+has not. The steps of Google Drive and of Dropbox read the provider's own page the day they build it.
 
 **The routes** — the admin API's alone (`adminOnly`, behind `admin`; a
 bundle-restricted token gets the 404 of a foreign bundle through
@@ -339,8 +348,8 @@ bundle-restricted token gets the 404 of a foreign bundle through
 | `POST /api/admin/bundles/{slug}/connections/{id}/sync` | sync now: `next_pass_at` to now, the pass run in line and its counts answered |
 
 A webhook's own route — a provider's `POST`, outside the bearer as the login's
-routes are, under the signature and the challenge — is FLS4's and FLS5's to
-place, with their provider's page.
+routes are, under the signature and the challenge — is the Google Drive step's and the
+Dropbox step's to place, with the provider's page.
 
 ### 5. Ingestion
 
@@ -356,10 +365,11 @@ package takes is taken, and a file of another type is stored with its facts
 alone and its state `read` with no chunk — named in `capsa stats` as
 `assets_unread`. No library is added by the design.
 
-**The chunks.** The chunker as a concept's: `okf.ChunkBody` (`okf/chunk.go:43`)
-by the headings of a Markdown, and a plain cut where the text has none — the
-rule a Document's source meets to-day. A text over `GiantBodyBytes` (32 KiB,
-`okf/lint.go:248`) is cut by the page, never refused.
+**The chunks.** The chunker as a concept's: `okf.ChunkBody` (`okf/chunk.go:37-43`)
+cuts a Markdown along its ATX headings into chunks of `Min..Max` bytes, and a
+section over `Max` — or the text before the first heading — into pieces: the
+rule a Document's source meets to-day. A body over `GiantBodyBytes` (32 KiB,
+`okf/lint.go:248`) is the linter's warning and never a refusal.
 
 **The vectors.** The embedder as it stands: `embed.Provider.Embed(ctx, texts,
 kind)` (`internal/embed/embed.go:17`), the chunks of an asset in the page of
@@ -389,7 +399,7 @@ not an animated one; at most 96 images and 20 MB of base64 image data a request;
 `input_type` is required for v2 (`query` or `document`), and an image requires
 `document`; `dimensions` — 1024 for the 0.6b (not MRL-trained), 1024 or 2048
 for the 9b; `encoding_format` — `base64_int8` (the default) or
-`base64_binary`: the vector comes back packed, not as floats. FLS8 takes these
+`base64_binary`: the vector comes back packed, not as floats. The step that builds an image's vector takes these
 three facts — the data URI, `input_type`, the int8 decoding — before it names a
 model in a setting.
 
@@ -413,7 +423,7 @@ as the console's and `X-Content-Type-Options: nosniff`; HTML and SVG as an
 attachment always, the rule of the door of a Document. **The bytes over MCP as
 a resource: not in v1** — a resource is a third shape of an answer beside text
 and a structured output, and the HTTP door serves an agent that runs on the
-host; the design names it for after FLS2.
+host; the design names it for after the asset and the local store are built.
 
 **The restriction and the scopes.** Every route and tool of a bundle goes
 through `visible`/`existingBundle`: a foreign bundle answers as an unknown one,
@@ -433,7 +443,7 @@ them (`internal/mcp/events.go:59`), enumerated where `git grep -n
 
 ### 7. The documents before the code
 
-The rule of WHK1 — SECURITY.md and design.md say it first. **SECURITY.md:**
+The rule of the webhook's delivery pass — SECURITY.md and design.md say it first. **SECURITY.md:**
 (1) *SSRF* — a fetch follows the provider's API hosts alone: a `Source` is
 built from the connection's provider, never from a URL a file carries, and a
 `link` is answered as text, never followed; the store's S3 client talks to the
@@ -443,23 +453,26 @@ is refused before a path is made (`store.ErrBlobInvalid`). (2) *A served file* �
 the content type is the asset's mime as the reader of its bytes named it
 (`filetext`), never a client's; an attachment under a name the route makes;
 HTML and SVG never inline. (3) *The credentials' home* — `connection_secrets`,
-plaintext, in the database whose protection is the host's; read by the one
-method that calls the provider; in no listing, log or answer. **design.md:** a
+in the database whose protection is the host's; read by the one method that
+calls the provider; in no listing, log or answer. **design.md:** a
 paragraph under "Decisions" — the bytes out of the database, the asset a
 concept, a connection's cursor in the database and a webhook a wake-up alone.
-FLS2 writes the paragraphs it stands on before its first line of code.
+The paragraphs stand in [SECURITY.md](../SECURITY.md) and in
+[design.md](design.md) since this design (2026-12-20); the step that builds a
+piece re-reads them the day it starts, and binds its code to them.
 
 ### 8. The steps
 
 | Step | What it builds | What it needs of the arch chain |
 |---|---|---|
-| FLS2 | the asset and its tables, the local store, an upload, the text, the vectors, `memory_file`, the two HTTP doors — split in two if its brief says so | none: the tables are the store's family of its own (`store.Store` grows six methods, on PostgreSQL in the same pull request) |
-| FLS3 | S3 as a store | none — a second `filestore.Store`, behind the interface of answer 2 |
-| FLS4 | Google Drive as a source | the worker's list (ARC6) — a pass with its cadence, registered, not a case in `RunWorker` |
-| FLS5 | Dropbox as a source | the worker's list (ARC6) and the webhook's route pattern (WHK1) |
-| FLS6 | Yandex Disk as a source | the worker's list (ARC6) |
-| FLS7 | the console's page: the connections, their state, the assets of a bundle | none — a section of the console's rail |
-| FLS8 | an image by a multimodal model | none — `embed.Provider` grows `Modalities` |
+| The asset and the local store | the three tables, the store of the directory, an upload, the text, the vectors, `memory_file`, the two HTTP doors — two steps if the first grows past one | nothing that blocks: to-day a family is a file of `internal/store/` and its implementation on PostgreSQL, in the same pull request; the day the composed store lands, the family becomes a store of its own |
+| S3 as a store | a second `filestore.Store` | none — outside `store.Store`, behind the interface of answer 2 |
+| Google Drive as a source | `source.Source` over the `changes` feed, its pass | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
+| Dropbox as a source | `source.Source` over `list_folder`, its pass, the webhook's route | the worker's list, and the webhook's route pattern (#1071) |
+| Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
+| The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
+| An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |
 
-Each is a plugin's group in `internal/plugin` or a part of the core, as its
-brief of the day says; a plugin off is a feature gone and its data stays.
+Each is a plugin's group in `internal/plugin` or a part of the core, as the
+step that builds it decides on the tree of its day; a plugin off is a feature
+gone and its data stays.
