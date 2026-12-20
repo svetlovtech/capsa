@@ -214,6 +214,14 @@ export function hover(props) {
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
 }
+import { BellButton, Panel } from '../../src/notifications.jsx'
+// The bell at a count, and its panel over a centre the test makes up; no effect runs.
+export function bell(count, open = false) {
+  return renderToString(createElement(BellButton, { count, open })).replaceAll('<!-- -->', '')
+}
+export function panel(props) {
+  return renderToString(createElement(Panel, { seen: () => false, onRetry() {}, onClose() {}, onMarkAll() {}, ...props })).replaceAll('<!-- -->', '')
+}
 `
 
 test('every screen renders for an administrator, an owner, a writer and a reader', async (t) => {
@@ -1255,4 +1263,50 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(leased, /<button/)
   assert.doesNotMatch(bundle.trashRow(lost({}), false), /<button/, 'a reader is offered no restore')
   assert.match(bundle.trashRow(lost({ title: '' }), false), /<strong>run\.md<\/strong>/, 'a row without a title is named by its last segment')
+
+  // The bell: quiet at zero — no number, and the label says none — and the count drawn at one and at many;
+  // the button names the dialog it opens and whether it is open.
+  const silent = bundle.bell(0)
+  assert.match(silent, /aria-label="Notifications: none to see"/)
+  assert.doesNotMatch(silent, /bell-count/)
+  assert.match(silent, /aria-haspopup="dialog"/)
+  assert.match(silent, /aria-expanded="false"/)
+  assert.match(bundle.bell(1), /aria-label="Notifications: 1 to see"/)
+  assert.match(bundle.bell(1), /<span class="bell-count num">1<\/span>/)
+  assert.match(bundle.bell(12, true), /<span class="bell-count num">12<\/span>/)
+  assert.match(bundle.bell(12, true), /aria-expanded="true"/)
+
+  // The panel: three groups, each row's link, «more» where the page was cut, and «Mark all seen». The rows
+  // below are invented for the test.
+  const bellStamp = '2026-12-20T09:00:00Z'
+  const bellCentre = {
+    leases: { rows: [{ key: 'lease:9', bundle: 'ops', path: 'tasks/a', at: bellStamp, version: 2 }], more: true, error: null },
+    imports: { rows: [{ key: 'import:77', bundle: 'ops', at: bellStamp, status: '500', seq: 77 }], more: false, error: null },
+    misses: { rows: [{ key: 'miss:31', words: 'words of a question', times: 4, bundle: 'ops', at: bellStamp, row: {} }], more: false, error: null },
+  }
+  const bellPanel = bundle.panel({ centre: bellCentre, counts: { leases: 1, imports: 1, misses: 1, total: 3 } })
+  assert.match(bellPanel, /<h3 id="notifications-leases">A lease ran out<span class="num notifications-n">1<\/span>/)
+  assert.match(bellPanel, /<h3 id="notifications-imports">An import failed<span class="num notifications-n">1<\/span>/)
+  assert.match(bellPanel, /<h3 id="notifications-misses">Asked and not found<span class="num notifications-n">1<\/span>/)
+  assert.match(bellPanel, /the lease ran out on <a[^>]*href="\/admin\/browse\/ops\/tasks\/a"[^>]*>tasks\/a<\/a> in <a[^>]*href="\/admin\/board\/ops"/)
+  assert.match(bellPanel, /the janitor put the task back to open/)
+  assert.match(bellPanel, /More on the feed/)
+  assert.match(bellPanel, /the import of <a[^>]*href="\/admin\/browse\/ops"[^>]*>ops<\/a> answered 500 after it changed something/)
+  assert.match(bellPanel, /href="\/admin\/journal"/)
+  assert.match(bellPanel, /asked 4 times, found nothing: <span class="notifications-words"><a[^>]*href="\/admin\/search"[^>]*>words of a question<\/a><\/span> in ops/)
+  assert.match(bellPanel, /<li class="is-new">/, 'a row not yet seen carries the mark')
+  assert.match(bellPanel, /<button type="button" class="btn btn-primary">Mark all seen<\/button>/)
+  assert.doesNotMatch(bellPanel, /Nothing to see/, 'three groups with rows have no empty state')
+  // The empty state names the window; at no row to see, «Mark all seen» stands disabled.
+  const bellNone = { leases: { rows: [], more: false, error: null }, imports: { rows: [], more: false, error: null }, misses: { rows: [], more: false, error: null } }
+  const bellEmpty = bundle.panel({ centre: bellNone, counts: { leases: 0, imports: 0, misses: 0, total: 0 } })
+  assert.match(bellEmpty, /Nothing to see in the last 7 days/)
+  assert.doesNotMatch(bellEmpty, /<h3/, 'the empty state stands alone: no group is drawn under it')
+  assert.match(bellEmpty, /<button type="button" class="btn btn-primary" disabled="">Mark all seen<\/button>/)
+  assert.doesNotMatch(bellEmpty, /href="\/admin\/logs"/, 'an empty group links to no screen')
+  // A route that failed is said in its group alone, with the way to ask again.
+  const bellFailed = bundle.panel({ centre: { ...bellNone, imports: { rows: [], more: false, error: new Error('HTTP 500.') } }, counts: null })
+  assert.match(bellFailed, /This group could not be read/)
+  assert.match(bellFailed, /Try again/)
+  assert.doesNotMatch(bellFailed, /Nothing to see/)
 })
