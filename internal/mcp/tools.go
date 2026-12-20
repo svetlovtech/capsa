@@ -1932,7 +1932,7 @@ func (s *Server) restore(ctx context.Context, _ *gomcp.CallToolRequest, in resto
 // another content as a creation refused; every other refusal is the service's own words: a path that is not a
 // concept's, a Task, a document naming the concept by a field a move does not rewrite. A run that stopped after it
 // changed something is the service's error too, and the same call again takes the move up.
-func (s *Server) move(ctx context.Context, _ *gomcp.CallToolRequest, in moveInput) (*gomcp.CallToolResult, moveOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (s *Server) move(ctx context.Context, _ *gomcp.CallToolRequest, in moveInput) (*gomcp.CallToolResult, moveOutput, error) {
 	var out moveOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {

@@ -57,7 +57,7 @@ func TestMoveConcept(t *testing.T) {
 
 	res, err := svc.MoveConcept(t.Context(), writer, f.slug, fromPath, toPath, ExpectVersion(1))
 	require.NoError(t, err)
-	assert.Equal(t, &MoveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3}, res)
+	assert.Equal(t, &MoveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3, Content: moveMovedFile}, res)
 
 	moved := mustGet(t, svc, writer, f.slug, toPath)
 	assert.Equal(t, moveMovedFile, moved.Content, "the moved file: every byte as it was, its own relative targets from the new directory")
@@ -207,7 +207,7 @@ func TestMoveConceptStoppedThenTakenUp(t *testing.T) {
 	// The same call again: the target standing is the move's own, and the move ends.
 	res, err := svc.MoveConcept(t.Context(), writer, f.slug, fromPath, toPath, ExpectVersion(1))
 	require.NoError(t, err)
-	assert.Equal(t, &MoveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3}, res)
+	assert.Equal(t, &MoveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3, Content: moveMovedFile}, res)
 	_, err = svc.GetConcept(t.Context(), writer, f.slug, fromPath)
 	assert.ErrorIs(t, err, store.ErrNotFound)
 	assert.Equal(t, true, mustKey(t, mustAudit(t, repo, "concept.move", toPath).Detail, "complete"))
