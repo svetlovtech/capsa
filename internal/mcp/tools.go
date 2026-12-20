@@ -744,7 +744,7 @@ type deprecateOutput struct {
 	Bundle string `json:"bundle"`
 	*deprecateOneOutput
 	Count      *int                   `json:"count,omitempty"`
-	Paths      []string               `json:"paths,omitempty"`
+	Paths      *[]string              `json:"paths,omitempty"`
 	Truncated  *bool                  `json:"truncated,omitempty"`
 	Cap        *int                   `json:"cap,omitempty"`
 	Deprecated *int                   `json:"deprecated,omitempty"`
@@ -2036,10 +2036,10 @@ func (s *Server) deprecateByFilter(ctx context.Context, tok *store.Token, in *de
 	}
 	out.Bundle = r.Bundle
 	if !in.Confirm {
-		out.Count, out.Paths, out.Truncated, out.Cap = &r.Count, r.Paths, &r.Truncated, &r.Cap
+		out.Count, out.Paths, out.Truncated, out.Cap = &r.Count, &r.Paths, &r.Truncated, &r.Cap
 		return nil, out, nil
 	}
-	out.Deprecated, out.Already, out.Paths, out.Stopped = &r.Deprecated, &r.Already, r.Paths, r.Stopped
+	out.Deprecated, out.Already, out.Paths, out.Stopped = &r.Deprecated, &r.Already, &r.Paths, r.Stopped
 	return nil, out, nil
 }
 
