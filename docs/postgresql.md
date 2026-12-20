@@ -1526,7 +1526,8 @@ over every bundle at once — and makes the three indexes the last column names.
 | The claim by the id (`ClaimTaskRowBy`) | `UPDATE concepts SET lease_token = $2, lease_holder = $3, lease_claimed_at = now(), lease_until = now() + $4 * interval '1 millisecond', … WHERE id = $1 AND type = 'Task' AND status IN ('open', 'stable', 'in_progress') AND (lease_token IS NULL OR lease_until <= now()) RETURNING …` | The primary key: one row. |
 | The queue (`ClaimNextReadyTaskIn`) | A CTE takes the bundle's open tasks under the path prefix whose lease is free and whose every `depends_on` target is `done`, in the order of the board (`rank`, then `path`): `LIMIT 1 FOR UPDATE SKIP LOCKED`. The `UPDATE` claims that row under the claim's rule again. | `tasks_in_board_order (bundle_id, rank, path) WHERE type = 'Task'`. |
 | The janitor (`ExpireTaskLeases`) | One transaction. Three lists, lowest id first and at most `limit` each: `in_progress` with a lease that ran out, `in_progress` with none, another status with a lease that ran out. One statement clears a row of the first or the third where it still holds the token that was read, the lease has run out and the status is the one read. A task of the second list is returned and not written. | The first and the third: `tasks_by_lease_end (lease_until) WHERE lease_token IS NOT NULL`. The second: `tasks_without_lease (id) INCLUDE (bundle_id, path, lease_holder, lease_token) WHERE type = 'Task' AND status = 'in_progress' AND lease_token IS NULL`. |
-| Renew and release | `RenewTaskLease` moves `lease_until` alone, where the token is the holder's and the lease is live. `ReleaseTaskLease` empties the seven columns where the token is the holder's, a lease that ran out included. | The primary key. |
+| The announcement (`AnnounceTaskLeases`) | One transaction. One page of `limit` live leases of `in_progress` tasks with a third of their length or less left (`lease_until - now() <= (lease_until - lease_claimed_at) / 3`) and no stamp, lowest end first; then one guarded statement a lease — the task still `in_progress`, holding the lease that was read, not announced, inside its last third — sets `lease_announced_at` and answers the seconds left and the third's bound, and the audit row `task.lease_soon` is the request's last entry under the task's bundle. The stamp and the rows stand in one transaction: a row that cannot be written leaves every stamp of the call unset, and the next pass announces again. No version is written and no lease is taken. | `tasks_by_lease_end (lease_until) WHERE lease_token IS NOT NULL`: the page is a range above `now()`. |
+| Renew and release | `RenewTaskLease` moves `lease_until` alone, where the token is the holder's and the lease is live, and clears `lease_announced_at`. `ReleaseTaskLease` empties the seven columns where the token is the holder's, a lease that ran out included. | The primary key. |
 | The leases' reads (`GetTaskLease`, `ListTaskLeases`) | One statement each, with `Live` on the database's clock: the lease of one task, live or ran out; every lease of a bundle's tasks, in the order of their ids. The second has no bound: the board and the task list read a bundle's leases whole. | The primary key for the one. |
 
 Under `READ COMMITTED` a second caller's claim waits on the row, then judges
@@ -1562,6 +1563,15 @@ guarded statements, one a task, each checked against the rank that was read.
 | `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 
 ## 10. The rest
+
+### The announcement of a lease (`0028_lease_announced.sql`)
+
+`lease_announced_at` is one column of `concepts`: when the janitor announced
+that the lease is about to run out, once a lease. NULL is a lease not announced
+— a claim makes one so, a renewal clears it, and a release, a completion, a
+failure and the janitor's write-back clear it with the lease's other columns. The
+stamp and the feed's row `task.lease_soon` are one request in the store (§9, the
+announcement). A task written before this file has none.
 
 ### The token's webhook (`0027_token_webhook.sql`)
 
