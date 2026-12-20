@@ -289,6 +289,9 @@ export default function SearchScreen({ me }) {
         setText(handed.text)
         setLegs(handed.legs)
         setBundle(handed.bundle)
+        // The ask replaces whatever a lookup of the log left: its failure and its retry, or its refusal.
+        setReplayError(null)
+        setDenied(false)
         latestRun.current(handed.text, handed.legs, undefined, handed.bundle)
       }),
     [],

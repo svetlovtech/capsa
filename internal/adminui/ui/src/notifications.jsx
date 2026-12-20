@@ -76,13 +76,10 @@ function Row({ id, row, seen }) {
       {id === 'misses' && (
         <>
           {` — asked ${row.times} ${row.times === 1 ? 'time' : 'times'}, ${row.hits > 0 ? `found little — ${row.hits} ${row.hits === 1 ? 'hit' : 'hits'}` : 'found nothing'}: `}
-          <span
-            className="notifications-words"
-            onClick={(event) => {
-              if (event.defaultPrevented) handOff(row.row)
-            }}
-          >
-            <Link to="/search">{row.words}</Link>
+          <span className="notifications-words">
+            <Link to="/search" onNavigate={() => handOff(row.row)}>
+              {row.words}
+            </Link>
           </span>
           {row.bundle && ` in ${row.bundle}`}
         </>

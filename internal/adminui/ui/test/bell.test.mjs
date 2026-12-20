@@ -160,9 +160,9 @@ import { Bell } from '../../src/notifications.jsx'
 import SearchScreen from '../../src/search.jsx'
 import { NavContext, setLeaveGuard } from '../../src/router.jsx'
 import { api } from '../../src/api.js'
-import { handOff } from '../../src/misses-data.js'
+import { handOff, takeAsk } from '../../src/misses-data.js'
 import * as walker from '../../src/walker.js'
-export { setLeaveGuard }
+export { setLeaveGuard, takeAsk }
 // The way back from a hit, as the walker knows it: the search's list opened a concept, and Escape returns
 // to the list's screen — a mount that restores what it showed.
 export const toHit = () => {
@@ -251,7 +251,7 @@ async function built(t) {
 test('the bell mounted: the read settles into the count and the panel, with a memory and where the browser refuses it', async (t) => {
   const back = globals()
   t.after(back)
-  const { mount, setLeaveGuard } = await built(t)
+  const { mount, setLeaveGuard, takeAsk } = await built(t)
 
   // A throw after the read — outside any act — is the failure this gate is for: none is let through.
   const thrown = []
@@ -311,7 +311,20 @@ test('the bell mounted: the read settles into the count and the panel, with a me
     await bell.click(again)
     assert.equal(navigated.length, 1, 'the guard refused: the router is not asked')
     assert.ok(dialog(), 'and the panel stands')
+    // A miss's words refused by the guard hand no ask over — nothing waits in the page's memory for a later
+    // screen; accepted, the ask is handed, the navigation goes through and the panel closes.
+    const words = elements(dialog()).find((el) => el.tagName === 'A' && el.textContent === 'words of a question')
+    await bell.click(words)
+    assert.equal(navigated.length, 1, 'the guard refused the miss: the router is not asked')
+    assert.equal(takeAsk(), null, 'and no ask waits in the memory')
+    assert.ok(dialog(), 'and the panel stands')
     setLeaveGuard(null)
+    await bell.click(words)
+    assert.equal(takeAsk()?.text, 'words of a question', 'an accepted navigation hands the ask')
+    assert.equal(navigated[navigated.length - 1], '/search', 'and the router is asked')
+    assert.equal(dialog(), undefined, 'and the panel closes')
+    await bell.click(button())
+    assert.ok(dialog(), 'opened again')
     await bell.click(elements(dialog()).find((el) => el.getAttribute('href') === '/admin/logs'))
     assert.equal(navigated[navigated.length - 1], '/logs', '«Open the screen» goes through')
     assert.equal(dialog(), undefined, 'and closes the panel')
@@ -410,6 +423,30 @@ test('the Search screen mounted takes a handed ask as it arrives and runs it —
   await again.settle()
   assert.equal(String(input()?.value), 'second words', 'the fields take the handed ask over the restored one')
   await again.unmount()
+
+  // A lookup of the log that failed leaves its failure and its retry; a denied one its refusal. An ask handed
+  // after either runs as over none — and the lookup's status is gone with it: the ask replaced it.
+  globalThis.window.history ??= { replaceState() {} }
+  const fail = async (url) => {
+    if (url === '/api/admin/queries/123') throw new Error('no such row')
+    return get(url)
+  }
+  for (const [me, status] of [
+    [{ login: 'ada', role: 'admin' }, /capsa did not answer/],
+    [{ login: 'ada', role: 'member' }, /The query log is the whole installation's/],
+  ]) {
+    globalThis.window.location.hash = '#again-123'
+    const third = mountSearch(me, fail, container)
+    t.after(() => third.unmount())
+    await third.render()
+    await third.settle()
+    assert.match(container.textContent, status, 'the lookup left its status')
+    await hand(row('third words', 'fts', 'guide'))
+    await third.settle()
+    assert.doesNotMatch(container.textContent, status, 'and the handed ask cleared it')
+    assert.equal(String(input()?.value), 'third words', 'the fields take the handed ask')
+    await third.unmount()
+  }
 
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual(thrown.map((e) => String(e?.message || e)), [], 'nothing threw after a hand')
