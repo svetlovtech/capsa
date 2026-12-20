@@ -446,6 +446,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 	add(false, scWrite, store.ScopeWrite, GroupMemory, attachTool.Name, attachTool, func() { addTool(&order, bounds, sdk, attachTool, s.attach) })
 	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, deprecateTool, func() { addTool(&order, bounds, sdk, deprecateTool, s.deprecate) })
 	add(false, scWrite, store.ScopeWrite, GroupMemory, moveTool.Name, moveTool, func() { addTool(&order, bounds, sdk, moveTool, s.move) })
+	add(false, scWrite, store.ScopeWrite, GroupMemory, mergeTool.Name, mergeTool, func() { addTool(&order, bounds, sdk, mergeTool, s.merge) })
 	add(false, scWrite, store.ScopeWrite, GroupMemory, restoreTool.Name, restoreTool, func() { addTool(&order, bounds, sdk, restoreTool, s.restore) })
 	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, grepTool, func() { addTool(&order, bounds, sdk, grepTool, s.grep) })
 	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, lintTool, func() { addTool(&order, bounds, sdk, lintTool, s.lint) })
