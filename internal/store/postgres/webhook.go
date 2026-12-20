@@ -38,14 +38,15 @@ const (
 	// webhookFailedTokenSQL records a post the receiver did not take. The attempts, the status and the next attempt
 	// are the service's — it counts the attempts and keeps the clock; `failing_since` is the server's clock where it
 	// stood NULL, and the first failure's moment stays. A next attempt NULL is the change given up: the cursor moves
-	// past it and the count of the given up grows.
+	// past it and the count of the given up grows — once: a repeated call for the same change finds the cursor
+	// there already, in the row as it stood, and counts it no more.
 	//
 	//nolint:gosec // G101: a statement's text, not a credential
 	webhookFailedTokenSQL = `UPDATE tokens
 		SET webhook_attempts = $3, webhook_next_attempt_at = $5, webhook_last_status = $4,
 			webhook_failing_since = COALESCE(webhook_failing_since, clock_timestamp()),
 			webhook_cursor = CASE WHEN $5::timestamptz IS NULL THEN $2 ELSE webhook_cursor END,
-			webhook_given_up = webhook_given_up + CASE WHEN $5::timestamptz IS NULL THEN 1 ELSE 0 END
+			webhook_given_up = webhook_given_up + CASE WHEN $5::timestamptz IS NULL AND webhook_cursor IS DISTINCT FROM $2 THEN 1 ELSE 0 END
 		WHERE id = $1 AND webhook_url IS NOT NULL
 		RETURNING webhook_url`
 )
@@ -141,12 +142,14 @@ func (s *Store) SetTokenWebhook(ctx context.Context, id, whURL, secret string, a
 }
 
 // ClearTokenWebhook takes a token's webhook away and, when audit is given, records its row in the same
-// transaction. An unknown id is ErrNotFound; a token with no webhook is left as it is and no second row is written.
+// transaction. An unknown id is ErrNotFound; a token with no webhook is left as it is and no second row is written
+// — by two clears at once too: the row is read under a lock, so the second reads what the first left and writes
+// nothing.
 func (s *Store) ClearTokenWebhook(ctx context.Context, id string, audit *store.AuditRow) error {
 	var wrote bool
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		var live bool
-		err := tx.QueryRowContext(ctx, `SELECT webhook_url IS NOT NULL FROM tokens WHERE id = $1`, id).Scan(&live)
+		err := tx.QueryRowContext(ctx, `SELECT webhook_url IS NOT NULL FROM tokens WHERE id = $1 FOR UPDATE`, id).Scan(&live)
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.ErrNotFound
 		}

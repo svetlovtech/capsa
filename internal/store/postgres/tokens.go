@@ -334,16 +334,24 @@ func (s *Store) ListTokens(ctx context.Context) ([]store.Token, error) {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
 		tok.UserLogin = login.String
-		if err := s.webhookPending(ctx, tok); err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
-		}
 		list = append(list, *tok)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
+	// The rows are closed before a count is asked: their connection is the pool's again. A count open inside the
+	// loop would hold one connection while it waits for another, and as many listings at once as the pool holds
+	// connections would wait for each other until their contexts ran out.
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
 	if len(list) >= listingLimit {
 		return nil, fmt.Errorf("%s: more than %d tokens, and a listing is bounded at %d: %w", op, maxListing, maxListing, store.ErrListingBounded)
+	}
+	for i := range list {
+		if err := s.webhookPending(ctx, &list[i]); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
 	}
 	return list, nil
 }

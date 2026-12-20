@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
+
+// listingWait bounds a listing of the pool's test: a few statements on the test's own server. The deadline is on
+// what must not happen — a listing waiting for a connection its own rows hold — so no machine is too slow for it.
+const listingWait = 10 * time.Second
 
 // The literals of the webhook's suite: two public addresses, a secret shaped as the service mints one, and the
 // actions of a change the feed shows.
@@ -204,6 +209,13 @@ func Webhook(t *testing.T, newStore Factory) {
 		assert.Equal(t, int64(1), got.WebhookGivenUp)
 		assert.Equal(t, 5, got.WebhookAttempts)
 		assert.Nil(t, got.WebhookNextAttemptAt, "no attempt waits after the fifth")
+		// A repeated fifth for the same change counts it once: the cursor stands at it, and moves nowhere.
+		require.NoError(t, r.WebhookFailed(ctx, made.ID, head, 503, 5, nil))
+		got, err = r.GetToken(ctx, made.ID)
+		require.NoError(t, err)
+		assert.Equal(t, head, *got.WebhookCursor, "the cursor moves to the same number")
+		assert.Equal(t, int64(1), got.WebhookGivenUp, "one change given up, counted once")
+		assert.Equal(t, 5, got.WebhookAttempts)
 		due, err = r.WebhookDue(ctx, time.Now())
 		require.NoError(t, err)
 		require.Len(t, due, 1, "the next change is due at once")
@@ -265,5 +277,108 @@ func Webhook(t *testing.T, newStore Factory) {
 		// A post that ends under a cleared webhook writes nothing and is not found.
 		assert.ErrorIs(t, r.WebhookDelivered(ctx, made.ID, 8, 204), store.ErrNotFound)
 		assert.ErrorIs(t, r.WebhookFailed(ctx, made.ID, 8, 503, 1, nil), store.ErrNotFound)
+	})
+
+	t.Run("two clears of one webhook at once: one writes its row, the other reads what it left and writes none", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		const withWebhook = 4
+		ids := make([]string, 0, withWebhook)
+		for i := range withWebhook {
+			made, err := r.CreateToken(ctx, fmt.Sprintf("agent-%d", i+1), fmt.Sprintf("hash-%d", i+1), "mem_", []string{store.ScopeRead}, nil, nil)
+			require.NoError(t, err)
+			_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+			require.NoError(t, err)
+			ids = append(ids, made.ID)
+		}
+		head, err := r.AuditHead(ctx)
+		require.NoError(t, err)
+
+		// Two clears of every token, released together: each pair meets at the token's row.
+		start := make(chan struct{})
+		errs := make(chan error, 2*withWebhook)
+		for _, id := range ids {
+			for range 2 {
+				go func() {
+					<-start
+					errs <- r.ClearTokenWebhook(ctx, id, &store.AuditRow{Actor: actorAnn, Action: actionWebhook})
+				}()
+			}
+		}
+		close(start)
+		for range 2 * withWebhook {
+			require.NoError(t, <-errs)
+		}
+		for _, id := range ids {
+			got, err := r.GetToken(ctx, id)
+			require.NoError(t, err)
+			assert.Nil(t, got.Webhook, "the webhook is gone")
+		}
+		after, err := r.AuditHead(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, head+withWebhook, after, "a row a token: the second clear of a pair writes none")
+	})
+}
+
+// WebhookListingUnderThePool is the suite of a listing made over the pool at its own size — given by the
+// implementation's test file, through the opener the server uses: a count of the changes pending never waits for
+// a connection a listing's own rows hold.
+func WebhookListingUnderThePool(t *testing.T, newStore Factory) {
+	t.Helper()
+
+	t.Run("more listings at once than the pool holds connections each answer well inside their context", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		alpha := seedBundle(t, r, "alpha")
+		const withWebhook = 3
+		ids := make([]string, 0, withWebhook)
+		for i := range withWebhook {
+			made, err := r.CreateToken(ctx, fmt.Sprintf("agent-%d", i+1), fmt.Sprintf("hash-%d", i+1), "mem_", []string{store.ScopeRead}, []string{alpha.ID}, nil)
+			require.NoError(t, err)
+			_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+			require.NoError(t, err)
+			ids = append(ids, made.ID)
+		}
+		head, err := r.AuditHead(ctx)
+		require.NoError(t, err)
+		for _, id := range ids {
+			require.NoError(t, r.WebhookPlaced(ctx, id, head))
+		}
+		webhookChange(t, r, alpha, pathAMD)
+		webhookChange(t, r, alpha, pathNotesA)
+
+		// Every listing asks a count a token, and the pool's connections are fewer than the listings: a listing
+		// holding one while it waits for another would wait for good.
+		const listings = 8
+		start := make(chan struct{})
+		errs := make(chan error, listings)
+		for range listings {
+			go func() {
+				<-start
+				ctx, cancel := context.WithTimeout(t.Context(), listingWait)
+				defer cancel()
+				list, err := r.ListTokens(ctx)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if len(list) != withWebhook {
+					errs <- fmt.Errorf("%d tokens, and %d were made", len(list), withWebhook)
+					return
+				}
+				for i := range list {
+					tok := &list[i]
+					if tok.Webhook == nil || tok.Webhook.Pending != 2 {
+						errs <- fmt.Errorf("a token without its two changes pending: %s", tok.Name)
+						return
+					}
+				}
+				errs <- nil
+			}()
+		}
+		close(start)
+		for range listings {
+			require.NoError(t, <-errs)
+		}
 	})
 }
