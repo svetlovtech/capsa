@@ -35,10 +35,10 @@ func leaseSoonRows(t *testing.T, repo store.Store) int {
 	return n
 }
 
-func announcedOf(t *testing.T, f serviceFixture, conceptPath string) (bool, bool) {
+func announcedOf(t *testing.T, f serviceFixture, conceptPath string) (has, announced bool) {
 	t.Helper()
-	l, ok := f.lease(t, conceptPath)
-	return ok, ok && l.Announced
+	l, has := f.lease(t, conceptPath)
+	return has, has && l.Announced
 }
 
 // A lease is announced once, inside its last third: at two fifths left nothing is written; at a third one row of
@@ -146,7 +146,7 @@ func TestLeaseSoonIsPostedToAWebhook(t *testing.T) {
 	require.Zero(t, other.count(), "the stranger's receiver was posted nothing")
 
 	posts := 0
-	for i := 0; i < rec.count(); i++ {
+	for i := range rec.count() {
 		p := rec.at(i)
 		if p.event != store.ActionTaskLeaseSoon {
 			continue
