@@ -356,6 +356,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
 		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays), errors.Is(err, service.ErrInvalidReview),
 		errors.Is(err, service.ErrInvalidMissesDays),
+		errors.Is(err, service.ErrInvalidWebhook), // an address under the rule of a webhook (service.validWebhook)
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),

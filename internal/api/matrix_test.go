@@ -131,6 +131,7 @@ var matrixOf = map[string]string{
 	"GET /tokens":                               theTokens,
 	"POST /tokens":                              theTokens,
 	"DELETE /tokens/{id}":                       theTokens,
+	"PUT /tokens/{id}/webhook":                  theInstallation,
 	"GET /users":                                theInstallation,
 	"POST /users":                               theInstallation,
 	"PUT /users/{login}/password":               theInstallation,
