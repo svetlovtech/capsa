@@ -198,6 +198,21 @@ const restoreSchema = `{
   "additionalProperties": false
 }`
 
+// moveSchema is memory_move's input: a bundle, the concept's old path and its new one — named as memory_get
+// names a path — and the old path's expected version, as every write takes one. The new path is the same
+// bundle's: a slash-separated path, never a URL.
+const moveSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "to": {"type": "string"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the old path's stored version; absent: no check"}
+  },
+  "required": ["bundle", "path", "to"],
+  "additionalProperties": false
+}`
+
 // expectedVersion is memory_store's `expected_version` property: absent is no check, 0 is create-only,
 // n must be the stored version. A deprecation or an edit makes no sense for a concept that does not
 // exist, so their properties have a minimum of 1.

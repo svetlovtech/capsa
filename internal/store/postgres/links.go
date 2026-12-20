@@ -109,6 +109,33 @@ func (s *Store) ListLinks(ctx context.Context, conceptID int64, dir store.LinkDi
 	return out, total, nil
 }
 
+// LinkersTo lists the live concepts whose edges reach the concept, each once by the kind of its edge, with the version and
+// the file the read saw: who names it, for a rename that carries every link to it. In path order, then by kind. A concept
+// in the trash links nothing; an unknown concept has no linkers. The index links_to_concept answers the reach.
+func (s *Store) LinkersTo(ctx context.Context, conceptID int64) ([]store.Inbound, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT n.id, n.path, n.version, l.kind, COALESCE(n.data->>'content', '')
+		FROM links l JOIN concepts n ON n.id = l.src_id
+		WHERE l.dst_id = $1 AND n.deleted_at IS NULL
+		ORDER BY n.path, l.kind`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("linkers to: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.Inbound{}
+	for rows.Next() {
+		var v store.Inbound
+		if err := rows.Scan(&v.ID, &v.Path, &v.Version, &v.Kind, &v.Content); err != nil {
+			return nil, fmt.Errorf("linkers to: %w", mapErr(err))
+		}
+		out = append(out, v)
+	}
+	if err := mapErr(rows.Err()); err != nil {
+		return nil, fmt.Errorf("linkers to: %w", err)
+	}
+	return out, nil
+}
+
 // ListDependsOn returns the depends_on links that leave the concepts, each with the path and the status of its
 // target: what tells a blocked task from a ready one. Ordered by the source's path, then the target's. A dependency
 // is read whatever bundle its target is of. No ids is no statement: an empty answer.

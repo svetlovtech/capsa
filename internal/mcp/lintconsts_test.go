@@ -51,6 +51,7 @@ const (
 	toolMemoryWhoami    = "memory_whoami"
 	toolMemoryEdit      = "memory_edit"
 	toolMemoryDeprecate = "memory_deprecate"
+	toolMemoryMove      = "memory_move"
 	toolMemoryRestore   = "memory_restore"
 	toolMemoryStore     = "memory_store"
 	toolOKFLint         = "okf_lint"

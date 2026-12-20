@@ -139,6 +139,9 @@ type Store interface {
 	// ListLinks is one page of a concept's links after a position, with how many the direction names
 	// before the page.
 	ListLinks(ctx context.Context, conceptID int64, dir LinkDirection, after *LinkPos, limit int) (rows []Neighbor, total int, err error)
+	// LinkersTo lists the live concepts whose edges reach the concept — each once by the kind of its edge, in path order
+	// then by kind — with their files: who names it, for a rename that carries every link to it.
+	LinkersTo(ctx context.Context, conceptID int64) ([]Inbound, error)
 	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
