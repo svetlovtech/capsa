@@ -1,0 +1,143 @@
+package service
+
+// A token's webhook: the rule of its address, the secret, the body of a post and its signature. The delivery is the
+// worker's pass: a write waits for no post.
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrInvalidWebhook is a webhook's address no token may take. The refusal names the rule and never the value.
+var ErrInvalidWebhook = errors.New("invalid webhook address")
+
+// webhookResolver resolves a host to its addresses: net.Resolver's own method, so the system's resolver is the
+// production's and a test's stub stands in its place.
+type webhookResolver interface {
+	LookupHost(ctx context.Context, host string) ([]string, error)
+}
+
+// webhookSecretBytes is how many random bytes a webhook's secret is made of: 32, in hex — 64 characters.
+const webhookSecretBytes = 32
+
+// mintWebhookSecret is a webhook's signing secret: 32 bytes of the system's randomness in hex, shown once beside
+// the token and kept beside the address. Its randomness is the token's own mint's.
+func mintWebhookSecret() (string, error) {
+	raw := make([]byte, webhookSecretBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("webhook secret randomness: %w", err)
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+// WebhookEvent is the body of a post: the feed's own row and nothing more. Identifiers alone — never a title, a
+// body, a query or a secret — and every key stands, empty or not, so a receiver reads one shape.
+type WebhookEvent struct {
+	Cursor  int64     `json:"cursor"`
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	Actor   string    `json:"actor"`
+	Bundle  string    `json:"bundle"`
+	Path    string    `json:"path"`
+	Version int       `json:"version"`
+}
+
+// The three headers of a post.
+const (
+	HeaderWebhookEvent     = "X-Capsa-Event"
+	HeaderWebhookTimestamp = "X-Capsa-Timestamp"
+	HeaderWebhookSignature = "X-Capsa-Signature"
+)
+
+// signWebhook is the value of X-Capsa-Signature: `sha256=` and the hex of the HMAC-SHA256 over
+// `<timestamp>.<body>`, under the secret as it was shown — its bytes. A receiver verifies with the secret it was
+// shown and refuses an old timestamp.
+func signWebhook(secret string, timestamp int64, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strconv.FormatInt(timestamp, 10)))
+	mac.Write([]byte("."))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// validWebhook reads a webhook's address under the rule and answers it parsed: `https`, a host, a port of 443 or
+// none, no userinfo and no fragment — and the host neither loopback nor private, by the literal address and by
+// the addresses it resolves to at this check (`localhost`, `127.0.0.0/8`, `::1`, the RFC 1918 ranges, link-local
+// and unique-local). A refusal is ErrInvalidWebhook naming the rule, never the value.
+func (s *Service) validWebhook(ctx context.Context, raw string) (*url.URL, error) {
+	refuse := func(rule string) error { return fmt.Errorf("%w: %s", ErrInvalidWebhook, rule) }
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, refuse("the address must be a URL")
+	}
+	if u.Scheme != "https" {
+		return nil, refuse("the address must be https")
+	}
+	if u.Opaque != "" || u.Hostname() == "" {
+		return nil, refuse("the address must name a host")
+	}
+	if u.User != nil {
+		return nil, refuse("the address must carry no userinfo")
+	}
+	if u.Fragment != "" {
+		return nil, refuse("the address must carry no fragment")
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return nil, refuse("the port must be 443 or none")
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if refusedWebhookIP(ip) {
+			return nil, refuse("a loopback or a private address is refused")
+		}
+		return u, nil
+	}
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return nil, refuse("a loopback or a private address is refused")
+	}
+	resolver := s.webhookLookup
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	addrs, err := resolver.LookupHost(ctx, host)
+	if err != nil {
+		return nil, refuse("the host must resolve to a public address")
+	}
+	if len(addrs) == 0 {
+		return nil, refuse("the host must resolve to a public address")
+	}
+	for _, addr := range addrs {
+		ip := net.ParseIP(addr)
+		if ip == nil || refusedWebhookIP(ip) {
+			return nil, refuse("the host must not resolve to a loopback or a private address")
+		}
+	}
+	return u, nil
+}
+
+// refusedWebhookIP says whether an address is one a webhook may never name: loopback, the RFC 1918 ranges and the
+// unique-local ones, link-local, unspecified and multicast. An IPv4 address in IPv6's clothing is read as itself.
+func refusedWebhookIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast()
+}
+
+// webhookHost is the host of a webhook's address as every answer names it: the hostname alone, never the port
+// nor the path. An address that does not parse names nothing — it never stands on a row.
+func webhookHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}

@@ -134,6 +134,9 @@ type Service struct {
 	throttle *loginThrottle
 	// now is the clock a token's life is read against: time.Now, and a test's own.
 	now func() time.Time
+	// webhookLookup resolves a webhook's host for the rule of its address: nil is the system's resolver, and a
+	// test's own names a private address for a public name. Asked at each check and never cached.
+	webhookLookup webhookResolver
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
