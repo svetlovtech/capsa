@@ -210,6 +210,12 @@ export function restOf(queue, answers) {
   return (Array.isArray(queue) ? queue : []).filter((p) => !done.has(p))
 }
 
+// restItems is what «Continue with the rest» takes of a mass: its items whose path no answer names.
+export function restItems(mass) {
+  const rest = restOf(mass?.queue, mass?.answers)
+  return (Array.isArray(mass?.items) ? mass.items : []).filter((i) => rest.includes(i.path))
+}
+
 // stateWords is the open document's standing in the bar: stale, deprecated, or current.
 export function stateWords(view) {
   if (!view) return ''

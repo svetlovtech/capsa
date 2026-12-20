@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   ALREADY, barWords, checkedIn, clean, CURRENT, dialogOf, DUPLICATE, firstFailure, lineOf, massDialog, MASS, massItems, mayCheck,
-  nextOf, outcomeOf, reasonOf, requestOf, restOf, runMass, skipped, snapshotted, standing, STALE, stateWords, tally,
+  nextOf, outcomeOf, reasonOf, requestOf, restItems, restOf, runMass, skipped, snapshotted, standing, STALE, stateWords, tally,
   toggleChecked, twinsOf, VERDICTS, WRITTEN,
 } from '../src/curator-data.js'
 
@@ -128,6 +128,12 @@ test('the fold: written, already and failed; a failure stops the run and the res
   const steps = []
   await runMass(['a/1'], async () => ({ outcome: WRITTEN }), (soFar) => steps.push(soFar.length))
   assert.deepEqual(steps, [1], 'the bar is told after each answer')
+  // What «Continue with the rest» takes: the mass's items whose path no answer names — the failed one is answered,
+  // so it is not asked again; nothing where the run stands whole or no mass stands.
+  const items = ['a/1', 'a/2', 'a/3', 'a/4'].map((path, i) => ({ path, version: i + 1 }))
+  assert.deepEqual(restItems({ queue: ['a/1', 'a/2', 'a/3', 'a/4'], items, answers }), [{ path: 'a/4', version: 4 }])
+  assert.deepEqual(restItems({ queue: ['a/1'], items, answers: [{ path: 'a/1', outcome: WRITTEN }] }), [])
+  assert.deepEqual(restItems(null), [])
   assert.equal(reasonOf({ status: 403, detail: 'no' }, 'a/1'), 'a/1: capsa answered 403 — no')
   assert.equal(reasonOf({ status: 0 }, 'a/1'), 'a/1: capsa answered 0 — HTTP 0.')
 })

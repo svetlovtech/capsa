@@ -500,9 +500,14 @@ checklist, and a stale list loses the document a verdict made current. The rows
 gain a checkbox (never a Task's) and a bar, «N checked» with **Current** and
 **Stale** — never Duplicate, which names its kept one; a mass opens one
 confirmation with the count and the first five paths, then writes each document
-its own request in the catalogue's order. The bar reads written / already /
-failed, names the documents gone or changed since, the first failure's path and
-reason, and offers **Continue with the rest**. The texts and the fold stand in
+its own request in the catalogue's order — under that dialog, which stays,
+locked, until the run stops or ends: a modal, so no way off the page drops the
+run, and its body the live figures. At a stop the dialog names the first
+failure's path and reason with **Continue with the rest** and **Close**; Close
+is enabled only at a stop or at the end. The bar keeps the summary of the last
+run — written / already / failed, the documents gone or changed since, the
+first failure — and its **Continue with the rest** opens the dialog on the rest.
+The texts and the fold stand in
 `curator-data.js`; the style is `curator.css`, the type table's tokens alone.
 
 

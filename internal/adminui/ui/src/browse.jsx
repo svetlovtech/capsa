@@ -19,7 +19,7 @@ import { Link, NavContext, addressOf, setLeaveGuard } from './router.jsx'
 import { byStatus, byType, foldersOf } from './glance-data.js'
 import {
   ALREADY, barWords, checkedIn, clean, dialogOf, DUPLICATE, firstFailure, lineOf, MASS, massDialog, mayCheck,
-  massItems, nextOf, outcomeOf, reasonOf, requestOf, restOf, runMass, skipped, snapshotted, standing, stateWords,
+  massItems, nextOf, outcomeOf, reasonOf, requestOf, restItems, restOf, runMass, skipped, snapshotted, standing, stateWords,
   STALE, tally, toggleChecked, twinsOf, CURRENT, VERDICTS, WRITTEN,
 } from './curator-data.js'
 import { asksSuccession, chainLine, stopLine, successionURL } from './succession-data.js'
@@ -1017,9 +1017,10 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
 // a function of the rows the listing read and the way to a folder: the base
 // at a glance (Glance). To the function the rows are null while the listing
 // is read or has failed — its line is the list's own.
-function Catalogue({ slug, current, refreshKey, head, children, curator = false, admin = false, onCurator, checked, onCheck, mass, onMass, link = (r) => r }) {
+function Catalogue({ slug, current, refreshKey, head, children, curator = false, admin = false, onCurator, checked, onCheck, mass, onMass, onResume, link = (r) => r }) {
   const [typed, setTyped] = useState(() => queryParam('prefix'))
-  // The mass's one confirmation: the verdict and the checked rows it takes, in the catalogue's order.
+  // The mass's one confirmation: the verdict and the checked rows it takes, in the catalogue's order; started,
+  // the dialog is the run's — it stays until the run stops or ends and the administrator closes it.
   const [massAsked, setMassAsked] = useState(null)
   const [prefix, setPrefixState] = useState(() => queryParam('prefix'))
   const [type, setTypeState] = useState(() => queryParam('type'))
@@ -1135,22 +1136,29 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
         <MassBar
           count={marked.length}
           mass={mass}
-          onMass={(verdict, rest) =>
-            rest ? onMass(verdict, rest) : setMassAsked({ verdict, paths: marked, items: snapshotted(marked, rows) })
-          }
+          onMass={(verdict) => setMassAsked({ verdict, paths: marked, items: snapshotted(marked, rows) })}
+          onResume={() => {
+            // The rest goes on under the dialog, locked from the first request: the run lives there.
+            const items = restItems(mass)
+            setMassAsked({ verdict: mass.verdict, paths: items.map((i) => i.path), items, started: true })
+            onResume()
+          }}
           onClear={() => onMass(null)}
         />
       )}
       {curator && massAsked && (
         <MassDialog
           asked={massAsked}
+          mass={mass}
           onClose={() => setMassAsked(null)}
           onConfirm={() => {
             // The items are the snapshot the dialog opened with — never a lookup in the rows, which a reload
-            // under it empties for a moment: an undefined version would go as an unchecked write.
-            setMassAsked(null)
+            // under it empties for a moment: an undefined version would go as an unchecked write. The dialog
+            // stays: the run is its own from here.
+            setMassAsked({ ...massAsked, started: true })
             onMass(massAsked.verdict, massAsked.items)
           }}
+          onContinue={onResume}
         />
       )}
       <Panes
@@ -1391,40 +1399,84 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
   )
 }
 
-// MassDialog is the one confirmation a mass opens: the count, the first five
-// paths and what each write does (massDialog); the catalogue's order is kept.
-function MassDialog({ asked, onClose, onConfirm }) {
+// MassDialog is the mass's own. It opens as the one confirmation — the count, the first five paths and what
+// each write does (massDialog), in the catalogue's order — and from the confirm it is the run's lifetime:
+// it stays open and locked while its requests go, a modal over the screen, so no way off this page unmounts
+// the catalogue under the run and no count is lost; its body is the live figures — written, already (gone or
+// changed since, each named), failed — and at a stop the first failure with the way on. Close is enabled only
+// at a stop or at the end. Before the confirm the run on the bar, if one stands, is an earlier mass's and is
+// not shown.
+export function MassDialog({ asked, mass, onClose, onConfirm, onContinue }) {
   const text = massDialog(asked.verdict, asked.paths)
+  const run = asked.started ? mass : null
+  const answers = run?.answers || []
+  const running = Boolean(run?.running)
+  const failure = firstFailure(answers)
+  const gone = skipped(answers)
+  const rest = run && !running ? restOf(run.queue, answers) : []
   return (
-    <Dialog title={text.title} onClose={onClose} className="curator-dialog"
+    <Dialog
+      title={asked.started && text.title.endsWith('?') ? text.title.slice(0, -1) : text.title}
+      onClose={onClose}
+      locked={running}
+      className="curator-dialog"
       actions={
-        <>
-          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
-            Do nothing
-          </button>
-          <button type="button" className={asked.verdict === STALE ? 'btn btn-danger' : 'btn'} onClick={onConfirm}>
-            {text.confirm}
-          </button>
-        </>
+        run ? (
+          <>
+            {rest.length > 0 && (
+              <button type="button" className="btn" onClick={onContinue}>
+                Continue with the rest
+              </button>
+            )}
+            {running ? (
+              <button key="waiting" type="button" className="btn btn-quiet" disabled>
+                Close
+              </button>
+            ) : (
+              <button key="close" type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+                Close
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+              Do nothing
+            </button>
+            <button type="button" className={asked.verdict === STALE ? 'btn btn-danger' : 'btn'} onClick={onConfirm}>
+              {text.confirm}
+            </button>
+          </>
+        )
       }
     >
       {text.body.map((line, i) => (
         <p key={i}>{line}</p>
       ))}
-      <ul className="curator-paths mono">
-        {text.paths.map((p) => (
-          <li key={p}>{p}</li>
-        ))}
-      </ul>
+      {run ? (
+        <>
+          <p className="curator-count" aria-live="polite">
+            {barWords(answers)}
+          </p>
+          {gone.length > 0 && <p className="curator-skipped">Gone or changed since, skipped: {gone.map((a) => a.path).join(', ')}</p>}
+          {failure && <p className="curator-fail">First failure — {failure.reason}</p>}
+        </>
+      ) : (
+        <ul className="curator-paths mono">
+          {text.paths.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
     </Dialog>
   )
 }
 
-// MassBar is the checked rows' bar: how many are checked and the two verdicts
-// a mass takes; while a mass runs and after it, its figures — written, already
-// (gone or changed since: skipped and named), failed with the path and the
-// reason of the first — and the way on with the rest.
-export function MassBar({ count, mass, onMass, onClear }) {
+// MassBar is the checked rows' bar: how many are checked and the two verdicts a mass takes; after a mass, the
+// summary of the last run — written, already (gone or changed since: skipped and named), failed with the path
+// and the reason of the first — and the way on: «Continue with the rest» opens the dialog on the rest, and the
+// run is its own from there.
+export function MassBar({ count, mass, onMass, onResume, onClear }) {
   if (!mass)
     return (
       <div className="curator-mass" role="status">
@@ -1445,7 +1497,7 @@ export function MassBar({ count, mass, onMass, onClear }) {
       {gone.length > 0 && <span className="curator-skipped">Gone or changed since, skipped: {gone.map((a) => a.path).join(', ')}</span>}
       {failure && <span className="curator-fail">First failure — {failure.reason}</span>}
       {!mass.running && rest.length > 0 && (
-        <button type="button" className="btn btn-sm" onClick={() => onMass(mass.verdict, (mass.items || []).filter((i) => rest.includes(i.path)))}>
+        <button type="button" className="btn btn-sm" onClick={onResume}>
           Continue with the rest
         </button>
       )}
@@ -1625,15 +1677,20 @@ function Bundle({ slug, path, me }) {
   // to is a route of this screen with the mode kept in its address.
   const to = (route) => (curator ? `${route}${route.includes('?') ? '&' : '?'}curator=1` : route)
   // The checked rows, and the mass over them: its queue, its answers, whether
-  // it runs. Each document its own request, in the catalogue's order.
+  // it runs. Each document its own request, in the catalogue's order. The run
+  // lives in its dialog (MassDialog): a modal stands over the screen until it
+  // stops or ends. A run that goes on from a stop takes the mass before it
+  // (before): the figures and the first failure stay the mass's own, never the
+  // rest's alone.
   const [checked, setChecked] = useState(() => new Set())
   const [mass, setMass] = useState(null)
-  const startMass = async (verdict, items) => {
+  const startMass = async (verdict, items, before = null) => {
     // Every item is the snapshot the confirmation opened with — a path and the version the screen read then —
     // and one with no version is never asked: it stands among the answers as changed from the start, with no
     // request.
     const { asked, changed } = massItems(items)
-    const queue = asked.map((i) => i.path)
+    const fresh = asked.map((i) => i.path)
+    const queue = [...(before?.queue || []), ...fresh]
     const versionOf = new Map(asked.map((i) => [i.path, i.version]))
     const ask = async (p) => {
       const req = requestOf(verdict, slug, p, { keyOf: encKey, version: versionOf.get(p) })
@@ -1643,9 +1700,10 @@ function Bundle({ slug, path, me }) {
         return { outcome: outcomeOf(e.status), reason: [404, 409].includes(e.status) ? null : reasonOf(e, p) }
       }
     }
-    const show = (answers, running) => setMass({ verdict, queue, items: asked, answers: [...changed, ...answers], running })
+    const show = (answers, running) =>
+      setMass({ verdict, queue, items: [...(before?.items || []), ...asked], answers: [...(before?.answers || []), ...changed, ...answers], running })
     show([], true)
-    const answers = await runMass(queue, ask, (soFar) => show(soFar, true))
+    const answers = await runMass(fresh, ask, (soFar) => show(soFar, true))
     show(answers, false)
     setRefreshKey((n) => n + 1)
   }
@@ -1757,6 +1815,7 @@ function Bundle({ slug, path, me }) {
           onCheck={(p) => setChecked((prev) => toggleChecked(prev, p))}
           mass={mass}
           onMass={(verdict, items) => (verdict ? startMass(verdict, items) : setMass(null))}
+          onResume={() => mass && startMass(mass.verdict, restItems(mass), mass)}
           link={to}
         >
         {main}

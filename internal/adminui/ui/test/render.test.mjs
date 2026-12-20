@@ -66,7 +66,7 @@ import AskCard from '../../src/replay-ask.jsx'
 import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
 import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
-import { CuratorBar, MassBar } from '../../src/browse.jsx'
+import { CuratorBar, MassBar, MassDialog } from '../../src/browse.jsx'
 import { nextOf } from '../../src/curator-data.js'
 import * as walker from '../../src/walker.js'
 export { nextOf, walker }
@@ -153,7 +153,11 @@ export function curatorBar(props) {
   return renderToString(createElement(CuratorBar, { onWritten() {}, ...props })).replaceAll('<!-- -->', '')
 }
 export function massBar(props) {
-  return renderToString(createElement(MassBar, { onMass() {}, onClear() {}, ...props })).replaceAll('<!-- -->', '')
+  return renderToString(createElement(MassBar, { onMass() {}, onResume() {}, onClear() {}, ...props })).replaceAll('<!-- -->', '')
+}
+// The mass's dialog as it stands while it asks, while its requests go, at a stop and at the end; no effect runs.
+export function massDialog(props) {
+  return renderToString(createElement(MassDialog, { onClose() {}, onConfirm() {}, onContinue() {}, ...props })).replaceAll('<!-- -->', '')
 }
 export function freshness(props) {
   return renderToString(createElement(Freshness, props)).replaceAll('<!-- -->', '')
@@ -1451,6 +1455,41 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   assert.match(over, /Dismiss/)
   assert.doesNotMatch(bundle.massBar({ count: 0, mass: { queue: ['a/1'], items: [], answers: [], running: true } }), /Continue with the rest/, 'not while it runs')
 
+  // The run lives in its dialog: the confirm does not close it. While the requests go it is locked — busy, Close
+  // disabled, no way on — and its body is the live figures; at a stop the first failure stands with «Continue
+  // with the rest» and Close; at the end Close alone. A dialog that closed at its confirm left the run to go on
+  // under a page its modal no longer held, and a failure stopped it with no figure and no line to say so.
+  const asked = { verdict: 'current', paths: ['a/1', 'a/2', 'a/3'], items: [] }
+  const run = (answers, running, queue = ['a/1', 'a/2', 'a/3']) => ({ verdict: 'current', queue, items: [], answers, running })
+  const asking = bundle.massDialog({ asked, mass: null })
+  assert.match(asking, /Current — 3 documents\?/, 'the question while it asks')
+  assert.match(asking, /Do nothing/, 'the safe answer')
+  assert.match(asking, /Confirm them current/)
+  assert.doesNotMatch(asking, /aria-busy|Close|written ·/, 'no trace of a run')
+  // An earlier mass's summary stands on the bar: a dialog that asks is not that run's.
+  assert.doesNotMatch(bundle.massDialog({ asked, mass: run(answers, false) }), /written ·|Close/, 'the last run’s figures are the bar’s, not the asking dialog’s')
+  const going = bundle.massDialog({ asked: { ...asked, started: true }, mass: run(answers.slice(0, 2), true) })
+  assert.match(going, /aria-busy="true"/, 'locked while its requests go')
+  assert.match(going, /Current — 3 documents</, 'no question once it runs')
+  assert.match(going, /1 written · 1 already · 0 failed/, 'the live figures')
+  assert.match(going, /Gone or changed since, skipped: a\/2/, 'each one gone or changed since is named')
+  assert.match(going, /<button[^>]*disabled=""[^>]*>Close<\/button>/, 'Close is there and not enabled')
+  assert.doesNotMatch(going, /Continue with the rest|Do nothing|Confirm them current/, 'no way on and no way out while it runs')
+  const stopped = bundle.massDialog({ asked: { ...asked, started: true }, mass: run(answers, false, ['a/1', 'a/2', 'a/3', 'a/4']) })
+  assert.doesNotMatch(stopped, /aria-busy/, 'the lock is lifted at a stop')
+  assert.match(stopped, /First failure — a\/3: capsa answered 403 — no/, 'the first failure is told inside the dialog')
+  assert.match(stopped, /Continue with the rest/, 'and the rest is offered')
+  assert.match(stopped, /<button[^>]*autofocus=""[^>]*>Close<\/button>/, 'Close is enabled, and focused')
+  assert.equal((stopped.match(/disabled=""/g) || []).length, 0)
+  // A failure on the last document leaves nothing to go on with: the line and Close.
+  const lastFailed = bundle.massDialog({ asked: { ...asked, started: true }, mass: run(answers, false) })
+  assert.match(lastFailed, /First failure/)
+  assert.doesNotMatch(lastFailed, /Continue with the rest/, 'nothing is left to go on with')
+  const ended = bundle.massDialog({ asked: { ...asked, started: true }, mass: run([{ path: 'a/1', outcome: 'written' }], false, ['a/1']) })
+  assert.match(ended, /1 written · 0 already · 0 failed/)
+  assert.doesNotMatch(ended, /Continue with the rest|First failure|aria-busy|disabled/, 'at the end Close alone')
+  assert.match(ended, />Close<\/button>/)
+
   // The write's shape is read in the page's source: no effect runs under the server renderer, so
   // no render reaches a request. Stale is the DELETE route with superseded_by, never without it.
   const page = readFileSync(path.join(ui, 'src', 'browse.jsx'), 'utf8')
@@ -1478,6 +1517,14 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   // under the dialog empties for a moment.
   assert.match(page, /items: snapshotted\(marked, rows\)/, 'the snapshot is taken when the dialog opens')
   assert.match(page, /onMass\(massAsked\.verdict, massAsked\.items\)/)
+  // The run lives in the dialog: the confirm keeps it open (started) and the run goes on under its lock.
+  const confirm = page.slice(page.indexOf('onConfirm={() => {', page.indexOf('<MassDialog')), page.indexOf('onContinue={onResume}'))
+  assert.match(confirm, /setMassAsked\(\{ \.\.\.massAsked, started: true \}\)/, 'the confirm marks the dialog the run’s')
+  assert.doesNotMatch(confirm, /setMassAsked\(null\)/, 'and does not close it')
+  assert.match(page, /locked=\{running\}/, 'locked while its requests go')
+  assert.match(page, /onResume=\{\(\) => mass && startMass\(mass\.verdict, restItems\(mass\), mass\)\}/, 'the rest goes on with the mass before it')
+  assert.match(page, /answers: \[\.\.\.\(before\?\.answers \|\| \[\]\), \.\.\.changed, \.\.\.answers\]/, 'the figures of a run that goes on are the mass’s, not the rest’s alone')
+  assert.match(page, /const run = asked\.started \? mass : null/, 'a dialog that asks shows no earlier run')
   assert.doesNotMatch(page, /rows\.find\(\(c\) => c\.path === p\)\?\.version/, 'no version is read from the rows at the confirm')
   // A refusal of Stale or of either Duplicate way renders inside its dialog; the line on the bar is the
   // immediate Current's alone.
