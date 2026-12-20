@@ -1305,7 +1305,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(bellPanel, /the lease ran out on <a[^>]*href="\/admin\/browse\/ops\/tasks\/a"[^>]*>tasks\/a<\/a> in <a[^>]*href="\/admin\/board\/ops"/)
   assert.match(bellPanel, /the janitor put the task back to open/)
   assert.match(bellPanel, /More on the feed/)
-  assert.match(bellPanel, /the import of <a[^>]*href="\/admin\/browse\/ops"[^>]*>ops<\/a> answered 500 after it changed something/)
+  assert.match(bellPanel, /the import of <a[^>]*href="\/admin\/browse\/ops"[^>]*>ops<\/a> answered 500\. <a[^>]*href="\/admin\/journal"/)
+  assert.doesNotMatch(bellPanel, /changed something/, 'a status is reported without asserting a change')
+  // A weak answer is not an empty one: the row's own result fields say which.
+  const weak = bundle.panel({ centre: { ...bellCentre, misses: { ...bellCentre.misses, rows: [{ ...bellCentre.misses.rows[0], hits: 3 }] } }, counts: { leases: 1, imports: 1, misses: 1, total: 3 } })
+  assert.match(weak, /asked 4 times, found little — 3 hits: /)
+  assert.match(bundle.panel({ centre: { ...bellCentre, misses: { ...bellCentre.misses, rows: [{ ...bellCentre.misses.rows[0], hits: 1 }] } } }), /found little — 1 hit: /)
+  assert.doesNotMatch(bellPanel, /\/\/ Three groups/, 'the explanation is a comment, not text of the panel')
+  assert.doesNotMatch(bellPanel, /More in the journal/, 'a group that is whole names no cut')
+
   assert.match(bellPanel, /href="\/admin\/journal"/)
   assert.match(bellPanel, /asked 4 times, found nothing: <span class="notifications-words"><a[^>]*href="\/admin\/search"[^>]*>words of a question<\/a><\/span> in ops/)
   assert.match(bellPanel, /<li class="is-new">/, 'a row not yet seen carries the mark')
@@ -1314,7 +1322,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   // The empty state names the window; at no row to see, «Mark all seen» stands disabled.
   const bellNone = { leases: { rows: [], more: false, error: null }, imports: { rows: [], more: false, error: null }, misses: { rows: [], more: false, error: null } }
   const bellEmpty = bundle.panel({ centre: bellNone, counts: { leases: 0, imports: 0, misses: 0, total: 0 } })
-  assert.match(bellEmpty, /Nothing to see in the last 7 days/)
+  assert.match(bellEmpty, /Nothing to see in the last 7 days: no lease ran out, no import answered an error and no question of the week went unanswered/)
+  // A group that is cut — the window was not covered — keeps its notice and its screen link, and the global
+  // empty state stands away: the panel never says that nothing failed of a window it did not cover.
+  const bellCut = bundle.panel({ centre: { ...bellNone, imports: { rows: [], more: true, error: null } }, counts: { leases: 0, imports: 0, misses: 0, total: 0 } })
+  assert.doesNotMatch(bellCut, /Nothing to see/, 'a cut group keeps the global empty state away')
+  assert.match(bellCut, /More in the journal · <a[^>]*href="\/admin\/journal"/, 'a cut group keeps its notice and its screen link')
+  assert.match(bellCut, /Nothing in the last 7 days\./, 'the two whole groups keep their line')
   assert.doesNotMatch(bellEmpty, /<h3/, 'the empty state stands alone: no group is drawn under it')
   assert.match(bellEmpty, /<button type="button" class="btn btn-primary" disabled="">Mark all seen<\/button>/)
   assert.doesNotMatch(bellEmpty, /href="\/admin\/logs"/, 'an empty group links to no screen')

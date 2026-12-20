@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { handOff } from './misses-data.js'
 import { icon } from './icons.jsx'
 import { browseTo } from './reader.jsx'
-import { Link } from './router.jsx'
+import { Link, NavContext } from './router.jsx'
 import { Dialog, Failure, When } from './ui.jsx'
 import { centreOf, everyKey, isSeen, markSeen, memory, readAll, unseen, WINDOW_DAYS } from './notifications-data.js'
 import './notifications.css'
@@ -11,8 +11,8 @@ import './notifications.css'
 // The notification centre: a bell in the top bar and the panel it opens
 // (DESIGN.md, «The bell»). Three groups, each read from a route that stands —
 // the change feed, the journal and the misses — over a window of seven days:
-// a task whose lease ran out, an import that failed after it changed
-// something, a question the agents keep asking that finds nothing. Nothing is
+// a task whose lease ran out, an import that answered an error, a question
+// the agents keep asking that finds little or nothing. Nothing is
 // stored on the server, nothing is asked on a timer: the routes are read once
 // when the shell mounts and again when the panel opens. What was seen is the
 // browser's memory (notifications-data.js). The panel is the browser's own
@@ -25,7 +25,7 @@ const enc = encodeURIComponent
 // the screen every row's way leads to and the words of its «more».
 const GROUPS = [
   ['leases', 'A lease ran out', '/logs', 'More on the feed'],
-  ['imports', 'An import failed', '/journal', 'Older in the journal'],
+  ['imports', 'An import failed', '/journal', 'More in the journal'],
   ['misses', 'Asked and not found', '/search', 'More on the misses page'],
 ]
 
@@ -69,13 +69,13 @@ function Row({ id, row, seen }) {
         <>
           {' — the import of '}
           {row.bundle ? <Link to={`/browse/${enc(row.bundle)}`}>{row.bundle}</Link> : 'a bundle'}
-          {` answered ${row.status} after it changed something. `}
+          {` answered ${row.status}. `}
           <Link to="/journal">The journal</Link>
         </>
       )}
       {id === 'misses' && (
         <>
-          {` — asked ${row.times} ${row.times === 1 ? 'time' : 'times'}, found nothing: `}
+          {` — asked ${row.times} ${row.times === 1 ? 'time' : 'times'}, ${row.hits > 0 ? `found little — ${row.hits} ${row.hits === 1 ? 'hit' : 'hits'}` : 'found nothing'}: `}
           <span
             className="notifications-words"
             onClick={(event) => {
@@ -131,9 +131,10 @@ function Group({ id, title, to, moreWords, group, seen, onRetry }) {
 // Panel is the bell's dialog: the window it reads, the three groups in their
 // order, the empty state naming the window, and «Mark all seen» — which
 // marks every row of the centre as seen in the browser's memory and nothing
-// on the server.
+// on the server. The empty state stands when every group was read whole: a
+// group that is cut may hold more behind its page, and keeps its notice.
 export function Panel({ centre, counts, error, seen, onClose, onMarkAll, onRetry }) {
-  const empty = centre && Object.values(centre).every((group) => group.error === null && group.rows.length === 0)
+  const empty = centre && Object.values(centre).every((group) => group.error === null && group.rows.length === 0 && !group.more)
   return (
     <Dialog
       title="Notifications"
@@ -154,16 +155,29 @@ export function Panel({ centre, counts, error, seen, onClose, onMarkAll, onRetry
         The last {WINDOW_DAYS} days, read when this panel opens and never on a timer. The bell&rsquo;s count is the rows kept here — a page that was cut says «more».
       </p>
       {error && <Failure error={error} onRetry={onRetry} />}
-      // Three groups with nothing stand as one empty state, naming the window; one with rows, or one that
-      // could not be read, stands with its own line.
+      {/* Three groups with nothing stand as one empty state, naming the window; one with rows, one that is
+          cut, or one that could not be read, stands with its own line. */}
       {centre && !empty && GROUPS.map(([id, title, to, moreWords]) => <Group key={id} id={id} title={title} to={to} moreWords={moreWords} group={centre[id]} seen={seen} onRetry={onRetry} />)}
       {empty && (
         <p className="state" role="status">
-          Nothing to see in the last {WINDOW_DAYS} days: no lease ran out, no import failed and no question of the week went unanswered.
+          Nothing to see in the last {WINDOW_DAYS} days: no lease ran out, no import answered an error and no question of the week went unanswered.
         </p>
       )}
     </Dialog>
   )
+}
+
+// Accepted is the panel's own link to the router: a link the console takes —
+// an unmodified click the leave guard let through — closes the panel as it
+// navigates. A click the browser takes elsewhere, and one the guard refuses,
+// never reaches the router and leaves the panel open.
+function Accepted({ onGo, children }) {
+  const navigate = useContext(NavContext)
+  const go = (to) => {
+    navigate(to)
+    onGo()
+  }
+  return <NavContext.Provider value={go}>{children}</NavContext.Provider>
 }
 
 // Bell is the centre in the top bar, for the session `me`. `reads` counts the
@@ -194,8 +208,8 @@ export function Bell({ me }) {
 
   const login = me?.login || ''
   const centre = useMemo(() => (answers ? centreOf(answers) : null), [answers])
-  const seen = useMemo(() => (key) => isSeen(storage(), login, key), [login, marked])
-  const counts = useMemo(() => (centre ? unseen(centre, storage(), login) : null), [centre, login, marked])
+  const seen = useMemo(() => (key) => isSeen(memory(), login, key), [login, marked])
+  const counts = useMemo(() => (centre ? unseen(centre, memory(), login) : null), [centre, login, marked])
 
   function openPanel() {
     setReads((n) => n + 1)
@@ -208,14 +222,18 @@ export function Bell({ me }) {
   }
 
   function markAll() {
-    if (centre) markSeen(storage(), login, everyKey(centre))
+    if (centre) markSeen(memory(), login, everyKey(centre))
     setMarked((n) => n + 1)
   }
 
   return (
     <>
       <BellButton count={counts?.total || 0} open={open} trigger={trigger} onClick={openPanel} />
-      {open && <Panel centre={centre} counts={counts} error={error} seen={seen} onClose={close} onMarkAll={markAll} onRetry={() => setReads((n) => n + 1)} />}
+      {open && (
+        <Accepted onGo={close}>
+          <Panel centre={centre} counts={counts} error={error} seen={seen} onClose={close} onMarkAll={markAll} onRetry={() => setReads((n) => n + 1)} />
+        </Accepted>
+      )}
     </>
   )
 }
