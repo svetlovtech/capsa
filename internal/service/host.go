@@ -105,11 +105,11 @@ func (s *Service) FilterFor(c sdk.Caller) sdk.Filter { //nolint:gocritic // the 
 	return filterOf(&Query{}, tokenOf(&c))
 }
 
-// Audit is the one best-effort row (audit): identifiers only, the actor the caller's. The row stands in
+// Audit is the one best-effort row (auditNote): identifiers only, the actor the caller's. The row stands in
 // the store of the bundle's own database when the base has one, as the writes of that base do; with no
 // bundle named, in the home's.
-func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) { //nolint:gocritic,revive // the contract's signature and name (sdk.Host.Audit); the package's audit is the writer it calls
-	s.audit(ctx, s.auditRepo(ctx, bundleID), c.ID, c.Name, action, bundleID, path, detail)
+func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) { //nolint:gocritic // the contract's signature (sdk.Host)
+	s.auditNote(ctx, s.auditRepo(ctx, bundleID), c.ID, c.Name, action, bundleID, path, detail)
 }
 
 // auditRepo is the store a best-effort row of a bundle is written to: the home's, unless the setting is on
