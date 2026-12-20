@@ -1051,15 +1051,18 @@ const maxHeadingLevel = 6
 // heading of the same or a higher level, and one of another level means there is no sibling there. Each block
 // travels without the line breaks that follow it, and those between the two stay between them.
 func swappedBody(body string, o *okf.Outline, i int, up bool) (string, error) {
-	level, a := o.At(i).Level, i
+	level := o.At(i).Level
+	var a int
 	if up {
-		for a--; a >= 0 && o.At(a).Level > level; a-- {
+		for a = i - 1; a >= 0 && o.At(a).Level > level; {
+			a--
 		}
 		if a < 0 || o.At(a).Level != level {
 			return "", fmt.Errorf("%w: the section has none above it at its level", ErrInvalidSection)
 		}
 	} else {
-		for a++; a < o.Len() && !(o.At(a).Level > 0 && o.At(a).Level <= level); a++ {
+		for a = i + 1; a < o.Len() && (o.At(a).Level <= 0 || o.At(a).Level > level); {
+			a++
 		}
 		if a >= o.Len() || o.At(a).Level != level {
 			return "", fmt.Errorf("%w: the section has none below it at its level", ErrInvalidSection)
