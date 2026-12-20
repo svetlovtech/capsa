@@ -121,9 +121,9 @@ upload, whatever the format: a picture is one chunk of an empty text, sent to
 no text model — its chunk pending, its vector a multimodal model's (§8's last
 row) — and a format no reader takes is stored with its facts alone and no
 chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
-`?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the S3
-store, the sources and their connections, the console's page, an image's
-vector.
+`?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the
+sources and their connections, the console's page, an image's vector. The S3
+store stands (§2).
 
 ### 1. The asset
 
