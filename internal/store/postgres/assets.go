@@ -146,3 +146,28 @@ func (s *Store) AssetsWaiting(ctx context.Context, after *store.AssetCursor, lim
 	}
 	return out, mapErr(rows.Err())
 }
+
+// CountAssetsUnread is Store.CountAssetsUnread: the assets at read with no chunk — a format no reader took.
+// A concept in the trash is not counted: the predicate stands under the concept, as on every read.
+func (s *Store) CountAssetsUnread(ctx context.Context) (int64, error) {
+	return s.assetCount(ctx, "count assets unread", `SELECT count(*) FROM assets a
+		JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
+		WHERE a.state = 'read' AND NOT EXISTS (SELECT 1 FROM chunks ch WHERE ch.concept_id = a.concept_id)`)
+}
+
+// CountImagesUnembedded is Store.CountImagesUnembedded: the assets whose chunk is a picture's — of an empty
+// text — with no vector. The state is not asked: a picture stands at read until a multimodal model makes it.
+func (s *Store) CountImagesUnembedded(ctx context.Context) (int64, error) {
+	return s.assetCount(ctx, "count images unembedded", `SELECT count(*) FROM assets a
+		JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
+		JOIN chunks ch ON ch.concept_id = a.concept_id AND ch.text = '' AND ch.embedding IS NULL`)
+}
+
+// assetCount is one count of the assets, of the whole database.
+func (s *Store) assetCount(ctx context.Context, what, q string) (int64, error) {
+	var n int64
+	if err := s.db.QueryRowContext(ctx, q).Scan(&n); err != nil {
+		return 0, fmt.Errorf("%s: %w", what, mapErr(err))
+	}
+	return n, nil
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,4 +64,40 @@ func TestAChunkOfAnEmptyTextIsInNoPageOfThePending(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page, 1, "the text's chunk alone")
 	assert.Equal(t, "notes/text", page[0].Path)
+}
+
+// The two counts of the assets: one at read with no chunk is a format no reader took; one whose chunk is a
+// picture's — of an empty text — with no vector waits for a multimodal model. A text with its chunks and a
+// picture with a vector are in neither; a concept in the trash is in neither.
+func TestTheAssetsAreCountedUnreadAndUnembedded(t *testing.T) {
+	s, db := opened(t)
+	ctx := t.Context()
+	b, err := s.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte("body"))
+	asset := func(path, body string) *store.Concept {
+		return &store.Concept{BundleID: b.ID, Path: path, Type: okf.AssetType, Title: path, Status: "stable",
+			Body: body, Content: "---\ntype: Asset\n---\n" + body, ContentHash: hex.EncodeToString(sum[:])}
+	}
+	none, text, picture := []store.ChunkInput{}, []store.ChunkInput{{Text: "a text"}}, []store.ChunkInput{{Text: ""}}
+	for i, c := range []*struct {
+		*store.Concept
+		chunks []store.ChunkInput
+	}{{asset("files/none", ""), none}, {asset("shots/one", ""), picture}, {asset("notes/text", "a text"), text}} {
+		row := &store.AssetInput{Kind: store.AssetUpload, ExternalID: c.Path, Name: c.Path, Path: c.Path, MediaType: "text/plain",
+			Size: 1, SHA256: fmt.Sprintf("%064x", i+1), State: store.AssetRead}
+		_, err := s.UpsertConceptIn(ctx, c.Concept, b, "seeder", store.WriteOptions{Chunks: c.chunks, Asset: row})
+		require.NoError(t, err)
+	}
+	unread, err := s.CountAssetsUnread(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), unread, "the format no reader took alone")
+	images, err := s.CountImagesUnembedded(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), images, "the picture alone")
+	_, err = db.ExecContext(ctx, `UPDATE chunks SET embedding = '[1,2,3]'::vector WHERE text = ''`)
+	require.NoError(t, err)
+	images, err = s.CountImagesUnembedded(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), images, "a picture with a vector is not waiting")
 }
