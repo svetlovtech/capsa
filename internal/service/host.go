@@ -108,8 +108,6 @@ func (s *Service) FilterFor(c sdk.Caller) sdk.Filter { //nolint:gocritic // the 
 // Audit is the one best-effort row (audit): identifiers only, the actor the caller's. The row stands in
 // the store of the bundle's own database when the base has one, as the writes of that base do; with no
 // bundle named, in the home's.
-//
-//nolint:revive // confusing-naming: the contract names the offer (sdk.Host.Audit); the package's audit is the writer it calls.
 func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) { //nolint:gocritic // the contract's signature (sdk.Host)
 	s.audit(ctx, s.auditRepo(ctx, bundleID), c.ID, c.Name, action, bundleID, path, detail)
 }
