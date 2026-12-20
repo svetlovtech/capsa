@@ -143,6 +143,11 @@ func (h *Host) write(c sdk.Caller, b sdk.Bundle, in okf.Concept, o sdk.WriteOpti
 	if !known || stored.ID != b.ID || !allows(&c, stored.ID) {
 		return sdk.WriteResult{}, fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
 	}
+	// The write scope is asked before anything changes, as the service asks it: a caller under read
+	// alone writes nothing — no concept, no row.
+	if !mayWrite(&c) {
+		return sdk.WriteResult{}, fmt.Errorf("%w: the write scope", ErrRefused)
+	}
 	key := stored.ID + "/" + in.ID
 	cur := h.concepts[key]
 	if o.ExpectedVersion < 0 || (o.MustNotExist && cur != nil) || (o.ExpectedVersion > 0 && (cur == nil || cur.version != o.ExpectedVersion)) {
@@ -235,6 +240,11 @@ func (h *Host) log(msg string, kv ...any) { h.logger.Debug(msg, kv...) }
 // allows says whether the caller may name the bundle: an unrestricted caller may name every one.
 func allows(c *sdk.Caller, bundleID string) bool {
 	return len(c.BundleIDs) == 0 || slices.Contains(c.BundleIDs, bundleID)
+}
+
+// mayWrite says whether the caller's scopes let it write: write or admin.
+func mayWrite(c *sdk.Caller) bool {
+	return slices.Contains(c.Scopes, "write") || slices.Contains(c.Scopes, "admin")
 }
 
 // typeOf is the type a file names in its frontmatter.
