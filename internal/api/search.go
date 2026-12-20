@@ -54,6 +54,9 @@ type searchView struct {
 	LatencyMs   int       `json:"latency_ms"`
 	AgentAnswer string    `json:"agent_answer"`
 	AgentBytes  int       `json:"agent_bytes"`
+	// ReadsUnavailable says the hits' counters could not be read after the search: no hit carries `reads` then, and
+	// the console says «Counters unavailable» — «never opened» is said of a successful read that found no row.
+	ReadsUnavailable bool `json:"reads_unavailable,omitempty"`
 }
 
 // hitView is a hit with what explains it: its place in the concept, the leg
@@ -61,17 +64,17 @@ type searchView struct {
 // that made the chunk's vector — pending while it is not the configured
 // identity's. Never the vector.
 //
-// Reads is the concept's counters of use as the concept's route answers them, read after the search (HitReads):
-// absent where no row stands — never read, or gone since the search answered — and the console says «never
-// opened». Nothing is written by it: the shows were the search's own. The admin route's alone.
+// Reads is the document's counters of use as the console shows them (service.HitRead), read after the search
+// (HitReads): absent where no row stands — never read, or gone since the search answered — and the console says
+// «never opened». Nothing is written by it: the shows were the search's own. The admin route's alone.
 type hitView struct {
 	service.Hit
-	Ord            int            `json:"ord"`
-	Source         string         `json:"source"`
-	SearchScore    *float32       `json:"search_score,omitempty"`
-	EmbeddingModel string         `json:"embedding_model,omitempty"`
-	Pending        bool           `json:"pending"`
-	Reads          *service.Reads `json:"reads,omitempty"`
+	Ord            int              `json:"ord"`
+	Source         string           `json:"source"`
+	SearchScore    *float32         `json:"search_score,omitempty"`
+	EmbeddingModel string           `json:"embedding_model,omitempty"`
+	Pending        bool             `json:"pending"`
+	Reads          *service.HitRead `json:"reads,omitempty"`
 }
 
 // search runs a search the way memory_search does, with the admin token as
@@ -95,10 +98,20 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		AgentAnswer: string(agent), AgentBytes: len(agent)}
 	// The hits' counters are read after the search, beside its answer: the shows were the search's own, and this
 	// read writes nothing. The agent's copy above was made before it and carries none.
-	reads := h.svc.HitReads(r.Context(), adminToken(r), out)
+	reads, err := h.svc.HitReads(r.Context(), adminToken(r), out)
+	if err != nil {
+		// The service has logged its one line of a count. The search is answered whole — a counter takes no hit
+		// away — and says apart that the counters could not be read: no hit carries them, never «never opened».
+		view.ReadsUnavailable = true
+		reads = nil
+	}
 	for i := range out.Hits {
-		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore,
-			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending, Reads: reads[i]}
+		hit := hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore,
+			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending}
+		if reads != nil {
+			hit.Reads = reads[i]
+		}
+		view.Hits[i] = hit
 	}
 	respond(w, view, nil)
 }
