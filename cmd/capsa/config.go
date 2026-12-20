@@ -105,6 +105,8 @@ var configSettings = []setting{
 		note: "the addresses and ranges memory_attach may fetch a file from although they are not on the public Internet; empty: every one is refused"},
 	{name: "CAPSA_FILE_ROOTS", value: func(c *capsa.Config) string { return strings.Join(c.FileRoots, ",") }, scope: shared,
 		note: "the absolute paths, apart by commas, memory_attach may read a file from by its path; empty: by URL alone"},
+	{name: "CAPSA_FILES_DIR", value: func(c *capsa.Config) string { return c.FilesDir }, scope: local,
+		note: "the directory of the file store, where the bytes of a bundle's assets live by their SHA-256; empty: no store, and an upload of bytes is refused by name"},
 	{name: "CAPSA_INDEX_BUILD_MEM", value: func(c *capsa.Config) string { return c.IndexBuildMem }, scope: shared,
 		note: "the memory the build of the vector index takes for itself alone, a size with its unit; empty: the server's own value stands"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},

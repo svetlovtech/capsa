@@ -160,15 +160,18 @@ const putSchema = `{
   }, "else": {"required": ["path", "content"], "properties": {"items": false}}}]
 }`
 
-// attachSchema is memory_attach's input: a bundle and exactly one of a URL and a path — the handler refuses the
-// two together, and neither: what the schema could not.
+// attachSchema is memory_attach's input: a bundle and one source of three — a URL, a path under the roots,
+// or bytes — the handler refuses the two together, and none: what the schema could not. With bytes the path
+// is required, and is the file's name under the bundle.
 const attachSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
     "url": {"type": "string", "minLength": 1, "description": "The file's address, http or https, on the public Internet: at most three redirects, thirty seconds the whole, CAPSA_FILE_MAX_MB the size; private addresses are refused unless CAPSA_FETCH_ALLOW names them"},
-    "path": {"type": "string", "minLength": 1, "description": "The file's absolute path under a root of CAPSA_FILE_ROOTS; exactly one of url and path"},
-    "title": {"type": "string", "description": "The Document's title; absent or empty: the file's name"}
+    "path": {"type": "string", "minLength": 1, "description": "Without content_base64: the file's absolute path under a root of CAPSA_FILE_ROOTS. With content_base64: required, the file's name under the bundle — the asset's concept is it with .md in place of its extension"},
+    "content_base64": {"type": "string", "minLength": 1, "description": "The file's bytes as base64, at most the base64 of CAPSA_FILE_MAX_MB: stored as an asset — its bytes in the file store CAPSA_FILES_DIR, its text a concept of the type Asset. Takes no url"},
+    "mime_type": {"type": "string", "description": "With content_base64: the mime type the client says of the bytes; absent or empty: the bytes decide"},
+    "title": {"type": "string", "description": "The Document's or the asset's title; absent or empty: the file's name"}
   },
   "required": ["bundle"],
   "additionalProperties": false

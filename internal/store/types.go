@@ -191,6 +191,11 @@ type WriteOptions struct {
 	// request: a change the feed shows is never without its row, and a row
 	// that cannot be written takes the write back with it.
 	Audit *AuditRow
+	// Asset, when set, is the row of the assets the write stores beside the concept in the same
+	// request — the concept must be of the type Asset, and the facts well-formed (AssetInput), or
+	// nothing is sent. A creation and a changed write set every fact anew; a write that changes
+	// nothing writes no row of it, and the row stands as it was.
+	Asset *AssetInput
 	// Handoff, when set, is a note written to the task's journal in the same
 	// request as the write — a release that says where it stopped, for the
 	// next holder. It rides the lane that changed the concept, under its
@@ -470,7 +475,7 @@ type Change struct {
 	// At is when the change was written.
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
-	// concept.delete, concept.restore, task.create, task.claim, task.complete, task.fail,
+	// concept.delete, concept.restore, file.put, task.create, task.claim, task.complete, task.fail,
 	// task.release, bundle.import, bundle.delete, bundle.migrate,
 	// plugin.enable, plugin.disable —
 	// and, for a row of a past build only, skill.put, skill.replace_files
