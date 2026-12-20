@@ -1549,6 +1549,18 @@ func TestApplyEditMoves(t *testing.T) {
 			content: file, edit: &Edit{Section: "Cleanup", Move: "down"},
 			refused: "capsa: invalid section: the section has none below it at its level",
 		},
+		"a body of one heading, up": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"a body of one heading, down": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "down"},
+			refused: "capsa: invalid section: the section has none below it at its level",
+		},
+		"a body of one heading, under itself": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "under", Under: "Only"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
 		"a move without a section": {
 			content: file, edit: &Edit{Move: "up"},
 			refused: "capsa: invalid section: a move needs the section's heading in section",
