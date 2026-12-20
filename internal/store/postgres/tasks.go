@@ -18,9 +18,11 @@ import (
 // claimNotes is how many of the newest notes a claim reads back: what a tool shows is cut by its byte budget.
 const claimNotes = 10
 
-// leaseColumns are the seven columns of a lease, in the order every read of one scans them. The four are empty
-// while nobody holds the task; the holder's three are empty when the claim's source named none.
-const leaseColumns = `lease_token, lease_holder, lease_claimed_at, lease_until, lease_session, lease_harness, lease_machine`
+// leaseColumns are the seven columns of a lease, in the order every read of one scans them, and an eighth read
+// that says whether the janitor announced the lease. The four are empty while nobody holds the task; the holder's
+// three are empty when the claim's source named none.
+const leaseColumns = `lease_token, lease_holder, lease_claimed_at, lease_until, lease_session, lease_harness, lease_machine,
+	lease_announced_at IS NOT NULL`
 
 // claimable lets a claim through: a Task in a status a claim makes sense for (open, stable: a task whose file
 // names no status, or in_progress) and free now: no lease, or one that ran out.
@@ -29,7 +31,7 @@ const claimable = `type = 'Task' AND status IN ('open', 'stable', 'in_progress')
 // claimSets is what a claim sets, its parameters from $2: the token, the holder, the lease in milliseconds and the
 // holder's three, an empty one absent. The start and the end are one reading of the server's clock, so their
 // difference is the lease exactly.
-const claimSets = `lease_token = $2, lease_holder = $3, lease_claimed_at = now(),
+const claimSets = `lease_token = $2, lease_holder = $3, lease_claimed_at = now(), lease_announced_at = NULL,
 	lease_until = now() + $4::double precision * interval '1 millisecond',
 	lease_session = NULLIF($5, ''), lease_harness = NULLIF($6, ''), lease_machine = NULLIF($7, '')`
 
@@ -39,22 +41,26 @@ const claimReturning = `RETURNING id, path, version, ` + leaseColumns
 // claimOne is the claim of a task by its id.
 const claimOne = `UPDATE concepts SET ` + claimSets + ` WHERE id = $1 AND ` + claimable + ` ` + claimReturning
 
-// leaseClear empties the seven columns: a release and the janitor's clear.
+// leaseClear empties the eight columns: a release and the janitor's clear. The announcement's stamp goes with the
+// lease it told of.
 const leaseClear = `lease_token = NULL, lease_holder = NULL, lease_claimed_at = NULL, lease_until = NULL,
-	lease_session = NULL, lease_harness = NULL, lease_machine = NULL`
+	lease_session = NULL, lease_harness = NULL, lease_machine = NULL, lease_announced_at = NULL`
 
-// renewOne extends the lease of the holder while it is live. A ran-out one is not extended, and another token's is
-// never touched: who claims again, claims like anybody else.
-const renewOne = `UPDATE concepts SET lease_until = now() + $3::double precision * interval '1 millisecond'
+// renewOne extends the lease of the holder while it is live, and clears the announcement's stamp: a renewed lease
+// earns its own third. A ran-out one is not extended, and another token's is never touched: who claims again,
+// claims like anybody else.
+const renewOne = `UPDATE concepts SET lease_until = now() + $3::double precision * interval '1 millisecond', lease_announced_at = NULL
 	WHERE id = $1 AND lease_token = $2 AND lease_until > now() RETURNING id, ` + leaseColumns
 
 // releaseOne is the release by the holder, of a ran-out lease too: it still names its holder.
 const releaseOne = `UPDATE concepts SET ` + leaseClear + ` WHERE id = $1 AND lease_token = $2`
 
-// leaseRow is the seven lease columns as a statement returned them; an absent one is not valid.
+// leaseRow is the seven lease columns as a statement returned them, and whether the lease was announced; an
+// absent one is not valid.
 type leaseRow struct {
 	token, holder, session, harness, machine sql.NullString
 	claimed, until                           sql.NullTime
+	announced                                bool
 }
 
 // lease is the lease the row carries. live is the caller's to say: it read the row under a condition that decided it.
@@ -67,6 +73,7 @@ func (l *leaseRow) lease(id int64, live bool) store.TaskLease {
 		Harness:   l.harness.String,
 		Machine:   l.machine.String,
 		Live:      live,
+		Announced: l.announced,
 	}
 	if l.claimed.Valid {
 		got.ClaimedAt = utc(l.claimed.Time)
@@ -77,10 +84,10 @@ func (l *leaseRow) lease(id int64, live bool) store.TaskLease {
 	return got
 }
 
-// scan answers the destinations of the seven columns in the order of leaseColumns, after the ones a statement reads
-// before them.
+// scan answers the destinations of the seven columns and the announcement, in the order of leaseColumns, after the
+// ones a statement reads before them.
 func (l *leaseRow) scan(after ...any) []any {
-	return append(after, &l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine)
+	return append(after, &l.token, &l.holder, &l.claimed, &l.until, &l.session, &l.harness, &l.machine, &l.announced)
 }
 
 // readLease scans one row of leaseOfTask: the task's id, the seven columns and whether the lease is live.

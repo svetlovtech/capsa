@@ -665,6 +665,9 @@ type TaskLease struct {
 	LeaseUntil time.Time
 	// Live reports whether the lease had not run out when it was read.
 	Live bool
+	// Announced says the janitor announced this lease as about to run out (task.lease_soon): the stamp on the
+	// row. A renewal clears it; the page words it, never its own clock.
+	Announced bool
 }
 
 // ClaimedTaskRow is a lease with what the claim's status write is made
@@ -691,6 +694,21 @@ type StaleTask struct {
 	Path      string
 	// Holder is the name that lost the lease, "" when there was no lease.
 	Holder string
+}
+
+// AnnouncedLease is a live lease the janitor announced — a third of its length or less left, once: what the
+// feed's row task.lease_soon carries, identifiers alone. The stamp and the row are one request in the store.
+type AnnouncedLease struct {
+	ConceptID int64
+	BundleID  string
+	Slug      string
+	Path      string
+	Holder    string
+	// LeaseUntil is when the lease runs out; SecondsLeft what stood of it at the announcement; Third the
+	// bound it crossed — a third of the lease's length, in seconds.
+	LeaseUntil  time.Time
+	SecondsLeft int64
+	Third       int64
 }
 
 // TypedQuery selects the concepts of one type for the task listing, in

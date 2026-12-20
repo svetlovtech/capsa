@@ -226,6 +226,12 @@ type Store interface {
 	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
 	RefreshSearchStatistics(ctx context.Context) error
 	ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, error)
+	// AnnounceTaskLeases is the janitor's announcement: up to limit live leases — in_progress, not ran out — with a
+	// third of their length or less left and not announced get their stamp, and the audit row audit names — its
+	// action ActionTaskLeaseSoon — in the same transaction, one row a lease. The stamp and the row stand or fall
+	// together: a row that cannot be written leaves every stamp of the request unset. A lease renewed or taken
+	// again since the read is not announced. Answers the leases announced.
+	AnnounceTaskLeases(ctx context.Context, limit int, audit AuditRow) ([]AnnouncedLease, error)
 	GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error)
 	ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error)
 	AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit AuditRow, b *Bundle, path string) (TaskNote, error)
