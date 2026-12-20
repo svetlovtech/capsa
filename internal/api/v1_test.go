@@ -89,6 +89,9 @@ func (f *v1Fix) path(pattern, slug string) string {
 // 403.
 func TestV1Routes(t *testing.T) {
 	f := newV1Fix(t)
+	// The upload stores into a file store: one is set for the walk — unset, the door answers 503 by name
+	// (TestPostFileIsAnAsset holds that).
+	f.svc.SetFileDir(t.TempDir())
 	// The seeded flow's statuses where the task's state decides: the claim
 	// takes the task, the renewal and the completion follow; a fail, a
 	// release and a cancel of what is done answer 409, and the reopen 200.
@@ -126,6 +129,9 @@ func TestV1Routes(t *testing.T) {
 			path += v1Query(rt.pattern)
 		}
 		r := call(t, f.h, rt.method, path, f.full, v1Body(rt))
+		if rt.doc.multipartDoc != "" {
+			r = multipartCall(t, f.h, path, f.full)
+		}
 		if rt.doc.archive {
 			r = archiveCall(t, &f, rt, path)
 		}
@@ -172,7 +178,11 @@ func TestV1Routes(t *testing.T) {
 		if rt.method != http.MethodGet {
 			without = f.reader
 		}
-		assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, without, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
+		denied := call(t, f.h, rt.method, path, without, v1Body(rt))
+		if rt.doc.multipartDoc != "" {
+			denied = multipartCall(t, f.h, path, without)
+		}
+		assert.Equal(t, http.StatusForbidden, denied.status, "%s %s without the scope", rt.method, rt.pattern)
 	}
 }
 
@@ -192,6 +202,15 @@ func archiveCall(t *testing.T, f *v1Fix, rt route, path string) resp {
 	var body any
 	_ = json.Unmarshal(in.body, &body)
 	return resp{status: in.status, raw: string(in.body), body: body}
+}
+
+// multipartCall is the call of the upload's line for TestV1Routes: a Markdown note as one part under its
+// name and type — a name no Document of the walk holds, else the asset's concept stands over it.
+func multipartCall(t *testing.T, h http.Handler, path, jwt string) resp {
+	t.Helper()
+	contentType, body := uploadBody(t, "harbour.md", "text/markdown", []byte("# The harbour\n\nThe harbour lights are on from the first of November.\n"))
+	out := callReader(t, h, http.MethodPost, path, jwt, contentType, body)
+	return resp{status: out.status, raw: string(out.body)}
 }
 
 // seededX is the concept newV1Fix stores in each bundle.
@@ -277,11 +296,12 @@ func TestV1BundleRestriction(t *testing.T) {
 // token is 401.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
-	// The tree's index of /api/v1: 18 reads and 17 writes — the trash's listing, GET /bundles/{slug}/trash, among the reads.
+	// The tree's index of /api/v1: 18 reads and 18 writes — the trash's listing, GET /bundles/{slug}/trash,
+	// among the reads; the upload of a file as an asset, POST /bundles/{slug}/files, among the writes.
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 18, 17}, {"reader", f.reader, 18, 0}, {"writer", f.writer, 0, 17}, {"other", f.other, 18, 17}} {
+	}{{"full", f.full, 18, 18}, {"reader", f.reader, 18, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 18, 18}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
