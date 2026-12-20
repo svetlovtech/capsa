@@ -155,14 +155,14 @@ func (s *Service) auditRepo(ctx context.Context, bundleID string) (store.Store, 
 	}
 	rows, _, err := s.repo.BundleDatabases(ctx, []string{bundleID}, "", 2)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the base's database is not read: %w", err)
 	}
 	if len(rows) == 0 || rows[0].Database == "" {
 		return s.repo, nil
 	}
 	st, err := s.storeOf(ctx, &rows[0].Bundle)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the base's database is not opened: %w", err)
 	}
 	return st, nil
 }
