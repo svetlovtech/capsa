@@ -27,13 +27,17 @@ type clockPlugin struct {
 	host sdk.Host // given at construction by the composition root
 }
 
-var _ sdk.Extension = clockPlugin{}
+var _ sdk.Extension = &clockPlugin{}
+var _ sdk.Hosted = &clockPlugin{}
 
 // Rules: a plugin with no type answers nil.
-func (clockPlugin) Rules() []sdk.TypeRule { return nil }
+func (*clockPlugin) Rules() []sdk.TypeRule { return nil }
+
+// UseHost is how a plugin built before the service takes the Host the composition root hands it.
+func (p *clockPlugin) UseHost(h sdk.Host) { p.host = h }
 
 // use names every method of Host and every field of every type that crosses, as a plugin does.
-func (p clockPlugin) use(ctx context.Context, id, slug, path, action string) (sdk.WriteResult, error) {
+func (p *clockPlugin) use(ctx context.Context, id, slug, path, action string) (sdk.WriteResult, error) {
 	c := sdk.Caller{ID: id, Name: "clock", Scopes: []string{"read", "write"}, BundleIDs: nil}
 	f := p.host.FilterFor(c)
 	f.Type, f.Tags, f.TagsAll, f.IncludeNotCurrent, f.Statuses = "Task", []string{"week"}, false, false, []string{"open"}
@@ -98,7 +102,7 @@ func (stubHost) Fit(any) bool                                                   
 // TestThePluginCompiles is the file's own end: a plugin written as the contract asks is a plugin, and
 // its use of the contract runs against a Host written outside the core.
 func TestThePluginCompiles(t *testing.T) {
-	p := clockPlugin{host: stubHost{}}
+	p := &clockPlugin{host: stubHost{}}
 	require.Nil(t, p.Rules())
 	res, err := p.use(t.Context(), "tok", "notes", "tasks/one", "task.create")
 	require.NoError(t, err)
@@ -111,7 +115,7 @@ func TestThePluginCompiles(t *testing.T) {
 func TestTheCompatibilityFileNamesTheContract(t *testing.T) {
 	named := namesInFile(t, "compat_test.go")
 	for _, typ := range []reflect.Type{
-		reflect.TypeFor[sdk.Extension](), reflect.TypeFor[sdk.Host](), reflect.TypeFor[sdk.Embedder](),
+		reflect.TypeFor[sdk.Extension](), reflect.TypeFor[sdk.Host](), reflect.TypeFor[sdk.Hosted](), reflect.TypeFor[sdk.Embedder](),
 		reflect.TypeFor[sdk.TypeRule](), reflect.TypeFor[sdk.Caller](), reflect.TypeFor[sdk.Bundle](),
 		reflect.TypeFor[sdk.Filter](), reflect.TypeFor[sdk.WriteOptions](), reflect.TypeFor[sdk.WriteResult](),
 		reflect.TypeFor[sdk.AuditRow](),

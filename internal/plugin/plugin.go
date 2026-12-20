@@ -93,6 +93,20 @@ func Rules() []sdk.TypeRule {
 	return out
 }
 
+// Setting is a plugin's setting as data: the name of its CAPSA_* variable, its default and its
+// parser. DECLARED only — the root's reader, Validate and the config command's table do not walk
+// it yet; the setting's three edits are what makes it read.
+type Setting struct {
+	Name    string
+	Default string
+	Parse   func(value string) (any, error)
+}
+
+// Settings is what a plugin gives of settings. DECLARED only: nothing asks it yet (Setting). A
+// setting is read and validated at load whatever the plugin's state, and used only while on
+// (docs/plugins-contract.md §1.3).
+type Settings interface{ Settings() []Setting }
+
 // Info is one plugin's entry in the registry.
 type Info struct {
 	// ID is stable and lower case: the setting, the console and the store

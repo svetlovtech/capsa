@@ -30,6 +30,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // Defaults. The embeddings model is pplx-embed-v2 at its own width; a local
@@ -1600,6 +1601,13 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	// The file store of an asset's bytes is named here and opened at the first upload: unset, an upload is
 	// refused by name and nothing else changes.
 	svc.SetFileDir(c.FilesDir)
+	// Every registered extension that takes its Host after its construction is handed the service, once,
+	// before the first request (sdk.Hosted); a plugin built with the Host needs nothing here.
+	for _, e := range plugin.All {
+		if h, ok := e.Ext.(sdk.Hosted); ok {
+			h.UseHost(svc)
+		}
+	}
 	return svc, nil
 }
 

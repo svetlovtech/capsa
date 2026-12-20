@@ -31,3 +31,10 @@ type Host interface {
 	// Fit says whether an answer stands under the byte budget.
 	Fit(v any) bool
 }
+
+// Hosted is how a plugin takes the Host the composition root hands it: called once for every
+// registered extension that has it, before the first request. A plugin may take the Host at its
+// construction instead — then it does not implement this, and nothing is called.
+type Hosted interface {
+	UseHost(h Host)
+}
