@@ -10,10 +10,11 @@
 // the feed's audit rows. The one concept a call read is a row's key
 // (`target`, `slug/path`): its path is shown in the column of the call, a
 // way to the concept — an identifier, never an argument.
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { browseTo } from './reader.jsx'
+import { pathSegments } from './path-segments.jsx'
 import { Link } from './router.jsx'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -74,18 +75,6 @@ function OutcomeCell({ status }) {
   )
 }
 
-// pathSegments draws a concept's path as its segments: each a box of its own (`.journal-seg`), so
-// the path breaks after a slash alone and a segment wider than the cell scrolls inside its box.
-const pathSegments = (p) =>
-  String(p || '')
-    .split('/')
-    .map((seg, i) => (
-      <Fragment key={i}>
-        {i > 0 && '/'}
-        <span className="journal-seg">{seg}</span>
-      </Fragment>
-    ))
-
 // Row is one call. In the column of the call, under the tool's name or the
 // route's pattern, the path of the concept the call read — where the row
 // keeps one — is a link to the concept: the bundle and each segment of the
@@ -104,7 +93,7 @@ export function Row({ row }) {
       </td>
       <td className="mono journal-name">
         {row.name || '—'}
-        {read && <Link className="journal-target" to={browseTo(read.slug, read.path)}>{pathSegments(read.path)}</Link>}
+        {read && <Link className="journal-target" to={browseTo(read.slug, read.path)}>{pathSegments(read.path, 'journal-seg')}</Link>}
       </td>
       <td className="mono">{row.actor || '—'}</td>
       <td className="mono">

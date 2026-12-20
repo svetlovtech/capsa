@@ -214,6 +214,14 @@ export function hover(props) {
 export function controls(props) {
   return renderToString(createElement(Controls, { slug: 'notes', at: null, ...props })).replaceAll('<!-- -->', '')
 }
+import { BellButton, Panel } from '../../src/notifications.jsx'
+// The bell at a count, and its panel over a centre the test makes up; no effect runs.
+export function bell(count, open = false) {
+  return renderToString(createElement(BellButton, { count, open })).replaceAll('<!-- -->', '')
+}
+export function panel(props) {
+  return renderToString(createElement(Panel, { seen: () => false, onRetry() {}, onClose() {}, onMarkAll() {}, ...props })).replaceAll('<!-- -->', '')
+}
 `
 
 test('every screen renders for an administrator, an owner, a writer and a reader', async (t) => {
@@ -303,9 +311,9 @@ test('every screen renders for an administrator, an owner, a writer and a reader
     assert.match(drawn, /Reads of the week of <time dateTime="2026-12-07">Mon 7 Dec<\/time> against the week before; a document stands here from five reads\./)
     assert.equal((drawn.match(/class="pulse-growing-row"/g) || []).length, 3, `${who}: a row a document, in the route's order`)
     assert.match(drawn, /<a href="\/admin\/browse\/ops\/run\/on-call" class="pulse-doc">/, 'a row is a link to its document in Browse')
-    assert.match(drawn, /<span class="pulse-doc-name">On call<\/span><span class="mono pulse-doc-path">run\/on-call<\/span><span class="pulse-doc-base">ops<\/span>/, 'the name over its path, the base under them')
+    assert.match(drawn, /<span class="pulse-doc-name">On call<\/span><span class="mono pulse-doc-path"><span class="pulse-doc-seg">run<\/span>\/<span class="pulse-doc-seg">on-call<\/span><\/span><span class="pulse-doc-base">ops<\/span>/, 'the name over its path — a segment a box — and the base under them')
     assert.match(drawn, /<span class="num pulse-doc-reads">31 reads against 12 \(×2\.6\)<\/span>/)
-    assert.match(drawn, /<span class="pulse-doc-name">notes\/trail-head<\/span><span class="pulse-doc-base">notes<\/span>/, 'a document without a title is named by its path, once')
+    assert.match(drawn, /<span class="pulse-doc-name"><span class="pulse-doc-seg">notes<\/span>\/<span class="pulse-doc-seg">trail-head<\/span><\/span><span class="pulse-doc-base">notes<\/span>/, 'a document without a title is named by its path, once — its segments as boxes')
     assert.match(drawn, /<span class="num pulse-doc-reads">7 reads, new in the last closed week<\/span>/)
     assert.match(drawn, /<span class="num pulse-doc-reads">5\.5 reads; the week before is not measured<\/span>/)
     assert.doesNotMatch(drawn, /NaN|undefined|null|Infinity/, 'no ratio is dressed against nothing')
@@ -323,6 +331,20 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: 4, growth: 1.5 }), '6 reads against 4 (×1.5)')
   assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: 0, growth: null, new: true }), '6 reads, new in the last closed week')
   assert.equal(bundle.growthWords({ reads_last_week: 6, reads_week_before: null, growth: null, new: false }), '6 reads; the week before is not measured')
+  // The growth rows draw a path as the Journal does (DESIGN.md: a path breaks between its segments and never
+  // inside one, a slug never breaks): the helper is one definition both pages import, a segment cuts no
+  // character and is contained when wider than the row, and the base's slug scrolls inside its box.
+  const pulseCss = readFileSync(path.join(ui, 'src', 'pulse.css'), 'utf8')
+  assert.match(pulseCss, /\.pulse-doc-path \{\n  overflow-wrap: normal;\n  word-break: normal;\n/)
+  assert.match(pulseCss, /\.pulse-doc-seg \{\n  display: inline-block;\n  max-width: 100%;\n  overflow-x: auto;\n  white-space: nowrap;\n/)
+  assert.match(pulseCss, /\.pulse-doc-base \{\n  overflow-x: auto;\n  white-space: nowrap;\n/)
+  const shared = readFileSync(path.join(ui, 'src', 'path-segments.jsx'), 'utf8')
+  assert.equal((shared.match(/export function pathSegments\(/g) || []).length, 1, 'the helper is defined once')
+  for (const page of ['journal.jsx', 'pulse.jsx']) {
+    const source = readFileSync(path.join(ui, 'src', page), 'utf8')
+    assert.match(source, /import \{ pathSegments \} from '\.\/path-segments\.jsx'/, `${page}: the helper is imported`)
+    assert.doesNotMatch(source, /const pathSegments/, `${page}: no definition of its own`)
+  }
   const growingLoader = pulse.slice(pulse.indexOf('export function GrowingBlock('), pulse.indexOf('export default function PulseScreen('))
   assert.match(growingLoader, /useEffect\(\(\) => \{[\s\S]*api\.get\('\/api\/admin\/pulse\/growth\?inspect=true'\)[\s\S]*\}, \[\]\)/)
   assert.doesNotMatch(growingLoader, /refresh/)
@@ -1255,4 +1277,66 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(leased, /<button/)
   assert.doesNotMatch(bundle.trashRow(lost({}), false), /<button/, 'a reader is offered no restore')
   assert.match(bundle.trashRow(lost({ title: '' }), false), /<strong>run\.md<\/strong>/, 'a row without a title is named by its last segment')
+
+  // The bell: quiet at zero — no number, and the label says none — and the count drawn at one and at many;
+  // the button names the dialog it opens and whether it is open.
+  const silent = bundle.bell(0)
+  assert.match(silent, /aria-label="Notifications: none to see"/)
+  assert.doesNotMatch(silent, /bell-count/)
+  assert.match(silent, /aria-haspopup="dialog"/)
+  assert.match(silent, /aria-expanded="false"/)
+  assert.match(bundle.bell(1), /aria-label="Notifications: 1 to see"/)
+  assert.match(bundle.bell(1), /<span class="bell-count num">1<\/span>/)
+  assert.match(bundle.bell(12, true), /<span class="bell-count num">12<\/span>/)
+  assert.match(bundle.bell(12, true), /aria-expanded="true"/)
+
+  // The panel: three groups, each row's link, «more» where the page was cut, and «Mark all seen». The rows
+  // below are invented for the test.
+  const bellStamp = '2026-12-20T09:00:00Z'
+  const bellCentre = {
+    leases: { rows: [{ key: 'lease:9', bundle: 'ops', path: 'tasks/a', at: bellStamp, version: 2 }], more: true, error: null },
+    imports: { rows: [{ key: 'import:77', bundle: 'ops', at: bellStamp, status: '500', seq: 77 }], more: false, error: null },
+    misses: { rows: [{ key: 'miss:31', words: 'words of a question', times: 4, bundle: 'ops', at: bellStamp, row: {} }], more: false, error: null },
+  }
+  const bellPanel = bundle.panel({ centre: bellCentre, counts: { leases: 1, imports: 1, misses: 1, total: 3 } })
+  assert.match(bellPanel, /<h3 id="notifications-leases">A lease ran out<span class="num notifications-n">1<\/span>/)
+  assert.match(bellPanel, /<h3 id="notifications-imports">An import failed<span class="num notifications-n">1<\/span>/)
+  assert.match(bellPanel, /<h3 id="notifications-misses">Asked and not found<span class="num notifications-n">1<\/span>/)
+  assert.match(bellPanel, /the lease ran out on <a[^>]*href="\/admin\/browse\/ops\/tasks\/a"[^>]*>tasks\/a<\/a> in <a[^>]*href="\/admin\/board\/ops"/)
+  assert.match(bellPanel, /the janitor put the task back to open/)
+  assert.match(bellPanel, /More on the feed/)
+  assert.match(bellPanel, /the import of <a[^>]*href="\/admin\/browse\/ops"[^>]*>ops<\/a> answered 500\. <a[^>]*href="\/admin\/journal"/)
+  assert.doesNotMatch(bellPanel, /changed something/, 'a status is reported without asserting a change')
+  // A weak answer is not an empty one: the row's own result fields say which.
+  const weak = bundle.panel({ centre: { ...bellCentre, misses: { ...bellCentre.misses, rows: [{ ...bellCentre.misses.rows[0], hits: 3 }] } }, counts: { leases: 1, imports: 1, misses: 1, total: 3 } })
+  assert.match(weak, /asked 4 times, found little — 3 hits: /)
+  assert.match(bundle.panel({ centre: { ...bellCentre, misses: { ...bellCentre.misses, rows: [{ ...bellCentre.misses.rows[0], hits: 1 }] } } }), /found little — 1 hit: /)
+  assert.doesNotMatch(bellPanel, /\/\/ Three groups/, 'the explanation is a comment, not text of the panel')
+  assert.doesNotMatch(bellPanel, /More in the journal/, 'a group that is whole names no cut')
+
+  assert.match(bellPanel, /href="\/admin\/journal"/)
+  assert.match(bellPanel, /asked 4 times, found nothing: <span class="notifications-words"><a[^>]*href="\/admin\/search"[^>]*>words of a question<\/a><\/span> in ops/)
+  assert.match(bellPanel, /<li class="is-new">/, 'a row not yet seen carries the mark')
+  assert.match(bellPanel, /<button type="button" class="btn btn-primary">Mark all seen<\/button>/)
+  assert.doesNotMatch(bellPanel, /Nothing to see/, 'three groups with rows have no empty state')
+  // The empty state names the window; at no row to see, «Mark all seen» stands disabled.
+  const bellNone = { leases: { rows: [], more: false, error: null }, imports: { rows: [], more: false, error: null }, misses: { rows: [], more: false, error: null } }
+  const bellEmpty = bundle.panel({ centre: bellNone, counts: { leases: 0, imports: 0, misses: 0, total: 0 } })
+  assert.match(bellEmpty, /Nothing to see in the last 7 days: no lease ran out, no import answered an error and no question of the week went unanswered/)
+  // A group that is cut — the window was not covered — keeps its notice and its screen link, and the global
+  // empty state stands away: the panel never says that nothing failed of a window it did not cover.
+  const bellCut = bundle.panel({ centre: { ...bellNone, imports: { rows: [], more: true, error: null } }, counts: { leases: 0, imports: 0, misses: 0, total: 0 } })
+  assert.doesNotMatch(bellCut, /Nothing to see/, 'a cut group keeps the global empty state away')
+  assert.match(bellCut, /More in the journal · <a[^>]*href="\/admin\/journal"/, 'a cut group keeps its notice and its screen link')
+  // The cut group's own line says what it covered — the part of the window that was read — never the window.
+  assert.match(bellCut, /Nothing in the part of the last 7 days that was read: the page was cut inside the window\./)
+  assert.equal(bellCut.match(/Nothing in the last 7 days\./g)?.length, 2, 'the line of a whole window stands for the two whole groups alone')
+  assert.doesNotMatch(bellEmpty, /<h3/, 'the empty state stands alone: no group is drawn under it')
+  assert.match(bellEmpty, /<button type="button" class="btn btn-primary" disabled="">Mark all seen<\/button>/)
+  assert.doesNotMatch(bellEmpty, /href="\/admin\/logs"/, 'an empty group links to no screen')
+  // A route that failed is said in its group alone, with the way to ask again.
+  const bellFailed = bundle.panel({ centre: { ...bellNone, imports: { rows: [], more: false, error: new Error('HTTP 500.') } }, counts: null })
+  assert.match(bellFailed, /This group could not be read/)
+  assert.match(bellFailed, /Try again/)
+  assert.doesNotMatch(bellFailed, /Nothing to see/)
 })
