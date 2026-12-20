@@ -34,6 +34,8 @@ type MoveResult struct {
 	Version int `json:"version"`
 	// Relinked is how many documents were written in this call to name the new path.
 	Relinked int `json:"relinked"`
+	// Content is the moved file as it stands at the new path — for a door to lint, never an answer's field.
+	Content string `json:"-"`
 }
 
 // relink is one document to write so that it names the new path: the version the move read, and its file rewritten.
@@ -114,7 +116,7 @@ func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from,
 		return nil, err
 	}
 
-	res := &MoveResult{Bundle: b.Slug, From: old, To: next}
+	res := &MoveResult{Bundle: b.Slug, From: old, To: next, Content: moved}
 	changed := false
 	if standing == nil {
 		v, _, err := s.PutConcept(ctx, tok, slug, next, moved, MustNotExist(), auditAs(store.ActionConceptMove, moveDetail(old, next)))

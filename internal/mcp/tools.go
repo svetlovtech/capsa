@@ -64,6 +64,9 @@ var (
 	destructive = gomcp.ToolAnnotations{
 		IdempotentHint: true, DestructiveHint: new(true), OpenWorldHint: new(false),
 	}
+	// moved renames a document and loses nothing — the old path is in the trash, as a delete leaves it — and it is
+	// not idempotent: a move made again finds no old path.
+	moved = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
 	// restored brings something back and loses nothing, as every write that makes a version; it is not
 	// idempotent: a path that is live again answers the write's conflict.
 	restored = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
@@ -116,6 +119,14 @@ var (
 		Description: "When a concept is wrong or replaced, retire it: status deprecated, with superseded_by. Nothing is deleted; it leaves search results.",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(deprecateSchema),
+	}
+	moveTool = &gomcp.Tool{
+		Name: "memory_move",
+		Description: "When a document is renamed, name its old path and the new one: it is written there and every link, " +
+			"superseded_by or task dependency naming the old path is rewritten, each its own version. The old path goes to the trash. " +
+			"A standing target or a Task is refused.",
+		Annotations: &moved,
+		InputSchema: json.RawMessage(moveSchema),
 	}
 	restoreTool = &gomcp.Tool{
 		Name: "memory_restore",
@@ -707,6 +718,27 @@ type restoreOutput struct {
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+}
+
+// moveInput is memory_move's input: the bundle, the concept's old path and its new one.
+type moveInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	To     string `json:"to"`
+	// ExpectedVersion is nil when absent; the schema's minimum is 1.
+	ExpectedVersion *int `json:"expected_version"`
+}
+
+// moveOutput is what a move answers: the old and the new path, the new path's version, and how many other
+// documents were written to name the new path.
+type moveOutput struct {
+	Bundle   string `json:"bundle"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Version  int    `json:"version"`
+	Relinked int    `json:"relinked"`
+	// Lint is as on memory_store: what the linter found in the moved file, absent when nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
 type whoamiInput struct{}
@@ -1893,6 +1925,47 @@ func (s *Server) restore(ctx context.Context, _ *gomcp.CallToolRequest, in resto
 	}
 	out = restoreOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}
 	return nil, out, nil
+}
+
+// move renames a concept by the service's door, which writes every audit row itself: the tool adds none. The old
+// path not there is as an unknown one; a version conflict is worded as every write's — the target standing with
+// another content as a creation refused; every other refusal is the service's own words: a path that is not a
+// concept's, a Task, a document naming the concept by a field a move does not rewrite. A run that stopped after it
+// changed something is the service's error too, and the same call again takes the move up.
+func (s *Server) move(ctx context.Context, _ *gomcp.CallToolRequest, in moveInput) (*gomcp.CallToolResult, moveOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out moveOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	opts, err := writeOptions(in.ExpectedVersion)
+	if err != nil {
+		return invalid("memory_move", "%v", err), out, nil
+	}
+	r, err := s.svc.MoveConcept(ctx, tok, in.Bundle, in.Path, in.To, opts...)
+	if err != nil {
+		if res := s.notFound(ctx, "memory_move", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err); res != nil {
+			return res, out, nil
+		}
+		return fail("memory_move", s.moveConflict(in.Path, in.To, err)), out, nil
+	}
+	out = moveOutput{Bundle: r.Bundle, From: r.From, To: r.To, Version: r.Version, Relinked: r.Relinked}
+	out.Lint = s.lintCounts(&service.ConceptView{Path: r.To, Content: r.Content})
+	return nil, out, nil
+}
+
+// moveConflict words a move's two version conflicts: the old path's as every write's, and the target's — the
+// target stands with another content, and memory_get reads it before another path is chosen. Any other error is
+// answered as it is.
+func (s *Server) moveConflict(from, to string, err error) error {
+	conflict, ok := errors.AsType[*store.VersionConflictError](err)
+	if !ok {
+		return err
+	}
+	if conflict.MustNotExist {
+		return fmt.Errorf("the target %s stands, at version %d; memory_get reads it — name another path", service.NormalizePath(to), conflict.Stored)
+	}
+	return s.conflict(from, err)
 }
 
 // edit replaces, appends, deletes, renames — or substitutes a text inside — one section, moves its block up,
