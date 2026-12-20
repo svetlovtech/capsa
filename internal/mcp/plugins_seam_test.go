@@ -58,5 +58,6 @@ func TestAnExtensionsRowsJoinTheTableThroughTheSeam(t *testing.T) {
 			return nil, fakePingOut{}, nil
 		})}
 	_, skipped, _ = s.registerTools(gomcp.NewServer(&gomcp.Implementation{Name: "capsa"}, nil), scRead, on, write)
-	assert.Equal(t, map[string]string{"fake_write": "write"}, skipped)
+	assert.Equal(t, "write", skipped["fake_write"])
+	assert.Equal(t, "write", skipped["memory_store"], "as a built-in's write row is on the same token")
 }
