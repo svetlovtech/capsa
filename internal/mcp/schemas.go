@@ -161,12 +161,13 @@ const putSchema = `{
 }`
 
 // fileSchema is memory_file's input: a bundle and the path of an asset — the concept's, as memory_attach
-// answered it — with the window of a text the byte budget cut.
+// answered it, bare as memory_get's own (docs/mcp.md §6: a parameter carries a description only for a call
+// an agent got wrong) — with the window of a text the byte budget cut.
 const fileSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "The bundle the file was stored in"},
-    "path": {"type": "string", "minLength": 1, "description": "The asset's path in the bundle, as memory_attach answered it: the file's name with .md in place of its extension, .md itself left out"},
+    "bundle": {"type": "string"},
+    "path": {"type": "string", "minLength": 1},
     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset into the text; next_offset of a truncated answer"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of text in this answer"}
   },
