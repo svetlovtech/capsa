@@ -155,7 +155,7 @@ func TestFileFitsTheBudget(t *testing.T) {
 	assert.True(t, strings.HasPrefix(string(long), part), "the window is the text's beginning")
 
 	rest := e.must(toolFile, `{"bundle":"`+testCompany+`","path":"harbour/long","offset":`+strconv.Itoa(int(next))+`}`)
-	assert.Equal(t, true, len(rest["content"].(string)) > 0, "the rest is answered from the offset")
+	assert.NotEmpty(t, rest["content"], "the rest is answered from the offset")
 	for _, w := range []map[string]any{got, rest} {
 		assert.LessOrEqual(t, jsonBytes(w), budget, "no answer is over the byte budget")
 	}
