@@ -291,7 +291,7 @@ func (s *Service) writeFile(ctx context.Context, tok *store.Token, b *store.Bund
 	var row, stored *store.Concept
 	for attempts := 0; attempts < writeAttempts; {
 		attempts++
-		next, met, stored, err := s.decideConcept(ctx, tok, repo, b, p, c, nil, false)
+		next, met, stored, err := s.decideConcept(ctx, tok, repo, b, p, c, nil, false, false)
 		row = met
 		if err == nil {
 			so := storeWrite(tok, &o, next, stored, bundleManifest(b))

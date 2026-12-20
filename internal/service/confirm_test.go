@@ -1,0 +1,280 @@
+package service
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// The hour a confirmation is written at: a whole second, UTC — and its day, which the event and the renewed
+// stale_after are read against.
+var confirmNow = time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+
+// confirmEvent is the event a confirmation by "alice" writes at confirmNow.
+func confirmEvent() okf.Event {
+	return okf.Event{By: "human:alice", At: confirmNow, HasAt: true}
+}
+
+// A file is spliced with its verification event and, where it is stale, a stale_after a year ahead: the events the
+// key read stand — as a list, a bare mapping or a flow list — and the new one follows; every other line is kept as it
+// was, and what the file reads is what it read before, beside the two keys.
+func TestConfirmedContent(t *testing.T) {
+	cases := []struct {
+		name, file, staleAfter string
+		stale                  bool
+		wantEvents             int
+		kept                   []string
+	}{
+		{name: "no key, not stale", file: "---\ntype: Note\ntitle: T\n---\nbody\n", wantEvents: 1, kept: []string{"type: Note\ntitle: T\n", "---\nbody\n"}},
+		{name: "no key, stale by the caller", file: "---\ntype: Note\ntitle: T\n---\nbody\n", stale: true, wantEvents: 1, staleAfter: "2027-12-20",
+			kept: []string{"type: Note\n", "title: T\n", "---\nbody\n"}},
+		{name: "a block list", file: "---\ntype: Note\nverified:\n  - by: human:bob\n    at: 2026-11-02T10:00:00Z\ntitle: T\n---\nbody\n", wantEvents: 2,
+			kept: []string{"type: Note\n", "title: T\n", "---\nbody\n"}},
+		{name: "a bare mapping is one event", file: "---\ntype: Note\nverified:\n  by: human:bob\n  at: 2026-11-02T10:00:00Z\ntitle: T\n---\nbody\n", wantEvents: 2,
+			kept: []string{"type: Note\n", "title: T\n", "---\nbody\n"}},
+		{name: "a flow list", file: "---\ntype: Note\nverified: [{by: human:bob, at: 2026-11-02T10:00:00Z}]\ntitle: T\n---\nbody\n", wantEvents: 2,
+			kept: []string{"type: Note\n", "title: T\n", "---\nbody\n"}},
+		{name: "an event without at is kept as it reads", file: "---\ntype: Note\nverified:\n  - by: human:bob\n    note: read aloud\ntitle: T\n---\nbody\n", wantEvents: 1,
+			kept: []string{"type: Note\n", "title: T\n", "---\nbody\n", "read aloud\n"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := confirmedContent(c.file, confirmEvent(), c.stale, confirmNow)
+			require.NoError(t, err)
+			parsed, err := okf.ParseConcept("notes/x", "notes", []byte(out))
+			require.NoError(t, err, "the file reads back")
+			require.Len(t, parsed.Verified, c.wantEvents)
+			last := parsed.Verified[len(parsed.Verified)-1]
+			assert.Equal(t, confirmEvent(), okf.Event{By: last.By, At: last.At.UTC(), HasAt: true}, "the new event is the last one")
+			assert.Equal(t, "body\n", parsed.Body, "the body is kept byte for byte")
+			for _, kept := range c.kept {
+				assert.Contains(t, out, kept)
+			}
+			if c.staleAfter != "" {
+				require.NotNil(t, parsed.StaleAfter)
+				assert.Equal(t, c.staleAfter, parsed.StaleAfter.Format(time.DateOnly))
+			} else {
+				assert.Nil(t, parsed.StaleAfter, "a document not stale keeps its stale_after: none here")
+			}
+			assert.Equal(t, okf.TrustHumanReviewed, parsed.TrustTier(), "a person's event makes the tier, no generation stamped")
+		})
+	}
+}
+
+// A stale_after in the file is renewed where the caller says the document is stale, and kept where not.
+func TestConfirmedContentStaleAfter(t *testing.T) {
+	const file = "---\ntype: Note\nstale_after: 2020-01-01\ntitle: T\n---\nbody\n"
+	kept, err := confirmedContent(file, confirmEvent(), false, confirmNow)
+	require.NoError(t, err)
+	assert.Contains(t, kept, "stale_after: 2020-01-01\n", "not stale by the caller: as written")
+
+	renewed, err := confirmedContent(file, confirmEvent(), true, confirmNow)
+	require.NoError(t, err)
+	assert.Contains(t, renewed, "stale_after: 2027-12-20\n")
+	assert.NotContains(t, renewed, "2020-01-01")
+
+	malformed, err := confirmedContent("---\ntype: Note\nstale_after: soon\ntitle: T\n---\nbody\n", confirmEvent(), true, confirmNow)
+	require.NoError(t, err)
+	assert.Contains(t, malformed, "stale_after: 2027-12-20\n", "a value that could not be read is renewed")
+
+	crlf, err := confirmedContent("---\r\ntype: Note\r\ntitle: T\r\n---\r\nbody\r\n", confirmEvent(), true, confirmNow)
+	require.NoError(t, err)
+	assert.Contains(t, crlf, "type: Note\r\nstale_after: 2027-12-20\r\ntitle: T\r\nverified:\r\n  - by: human:alice\r\n    at: 2026-12-20T10:00:00Z\r\n---\r\nbody\r\n",
+		"a CRLF file stays CRLF, every line of the splice with it")
+}
+
+// A frontmatter the guard cannot keep whole refuses the confirmation, and names the key or the reason — never a text.
+func TestConfirmedContentRefused(t *testing.T) {
+	cases := []struct{ name, file, reason string }{
+		{name: "the key in the quoted form: a second one would not read", file: "---\ntype: Note\n\"verified\": {by: human:bob, at: 2026-11-02T10:00:00Z}\n---\nbody\n", reason: "does not read"},
+		{name: "a stale_after the line edit cannot replace", file: "---\ntype: Note\nstale_after:\n  - 2020-01-01\n---\nbody\n", reason: "read"},
+		{name: "no frontmatter", file: "body\n", reason: "not a concept"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := confirmedContent(c.file, confirmEvent(), true, confirmNow)
+			require.Error(t, err)
+			assert.Empty(t, out)
+			assert.Contains(t, strings.ToLower(err.Error()), c.reason)
+		})
+	}
+	_, err := confirmedContent("---\ntype: Note\n\"verified\": [by: human:bob]\n---\nbody\n", confirmEvent(), false, confirmNow)
+	require.ErrorIs(t, err, ErrNotVerifiable)
+	_, err = confirmedContent("body\n", confirmEvent(), false, confirmNow)
+	require.ErrorIs(t, err, ErrInvalidConcept)
+}
+
+// The event of this day is told from the file: the same actor and the same day is a no-op, another actor or another
+// day is not, and a file that does not parse has none.
+func TestVerifiedToday(t *testing.T) {
+	const file = "---\ntype: Note\nverified:\n  - by: human:alice\n    at: 2026-12-20T00:00:00Z\n  - by: human:bob\n    at: 2026-12-20T10:00:00Z\n---\nbody\n"
+	assert.True(t, verifiedToday(file, "", "human:alice", confirmNow), "the same day, an earlier hour")
+	assert.False(t, verifiedToday(file, "", "human:alice", confirmNow.AddDate(0, 0, 1)), "the next day")
+	assert.False(t, verifiedToday(file, "", "human:carol", confirmNow), "another actor")
+	assert.False(t, verifiedToday("---\ntype: Note\nverified:\n  - by: human:alice\n---\nbody\n", "", "human:alice", confirmNow), "an event without at is none")
+	assert.False(t, verifiedToday("body\n", "", "human:alice", confirmNow))
+}
+
+// A confirmation on a stable concept: the event names the login and the hour, the version grows by one, the row is
+// concept.verify under the token's name, the text under the badge is the same and no generation is stamped — the tier
+// is human-reviewed. The same login the same day is a no-op whatever version is named; another login writes again.
+func TestConfirmCurrent(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	admin := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
+	const file = "---\ntype: Note\ntitle: T\nverified:\n  - by: capsa/agent\n    at: 2026-12-10T10:00:00Z\ngenerated: { by: capsa/agent, at: 2026-12-01T10:00:00Z }\n---\nbody\n"
+	_, _, err := svc.PutConcept(t.Context(), admin, f.slug, "notes/a", file) // a verified event is an admin's to write
+	require.NoError(t, err)
+	before := mustGet(t, svc, writer, f.slug, "notes/a")
+	assert.Equal(t, okf.TrustMachineConfirmed, before.TrustTier, "the machine's event stands after the badge")
+	rows := len(auditEntries(t, repo))
+
+	v, err := svc.ConfirmCurrent(t.Context(), admin, f.slug, "notes/a.md", "alice", ExpectVersion(1))
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	assert.True(t, v.Changed)
+	assert.Equal(t, okf.TrustHumanReviewed, v.TrustTier)
+	assert.Equal(t, "body\n", textUnderBadge(t, v.Content), "the text under the badge is not changed")
+	assert.Contains(t, v.Content, "generated: { by: capsa/agent, at: 2026-12-01T10:00:00Z }", "no generation is stamped")
+	parsed := parseOf(t, v.Content)
+	require.Len(t, parsed.Verified, 2)
+	last := parsed.Verified[1]
+	assert.Equal(t, "human:alice", last.By)
+	assert.WithinDuration(t, time.Now(), last.At, time.Minute)
+	assert.False(t, v.Stale)
+	row := mustAudit(t, repo, store.ActionConceptVerify, "notes/a")
+	assert.Equal(t, admin.Name, row.Actor)
+	assert.Equal(t, "human:alice", mustKey(t, row.Detail, "by"))
+	assert.Equal(t, float64(1), mustKey(t, row.Detail, "expected_version"))
+	assert.Len(t, auditEntries(t, repo), rows+1, "one row: the write's own")
+
+	// The same login the same day: a no-op, whatever version is named.
+	v, err = svc.ConfirmCurrent(t.Context(), admin, f.slug, "notes/a", "alice", ExpectVersion(99))
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	assert.False(t, v.Changed)
+	assert.Len(t, auditEntries(t, repo), rows+1, "no second row")
+	assert.Len(t, parseOf(t, mustGet(t, svc, writer, f.slug, "notes/a").Content).Verified, 2, "no second event")
+
+	// Another login: a second event, a third version.
+	v, err = svc.ConfirmCurrent(t.Context(), admin, f.slug, "notes/a", "dan")
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version)
+	assert.Len(t, parseOf(t, v.Content).Verified, 3)
+
+	assert.True(t, slices.Contains(store.ChangeKinds(), store.ActionConceptVerify), "the feed shows a confirmation")
+	page, err := svc.Changes(t.Context(), admin, new(int64), f.slug, 100)
+	require.NoError(t, err)
+	kinds := make([]string, 0, len(page.Changes))
+	for _, c := range page.Changes {
+		kinds = append(kinds, c.Kind)
+	}
+	assert.Contains(t, kinds, store.ActionConceptVerify)
+}
+
+// A stale document — stale_after passed, or one that could not be read — is renewed for a year; one not stale keeps
+// its stale_after as written.
+func TestConfirmCurrentStale(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	admin := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
+	cases := map[string]struct{ staleAfter, want string }{
+		"notes/passed":    {staleAfter: "2020-01-01", want: time.Now().UTC().AddDate(1, 0, 0).Format(time.DateOnly)},
+		"notes/malformed": {staleAfter: "soon", want: time.Now().UTC().AddDate(1, 0, 0).Format(time.DateOnly)},
+		"notes/ahead":     {staleAfter: "2999-01-01", want: "2999-01-01"},
+	}
+	paths := slices.Sorted(maps.Keys(cases))
+	for _, p := range paths {
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, p, "---\ntype: Note\nstale_after: "+cases[p].staleAfter+"\n---\nbody\n")
+		require.NoError(t, err)
+	}
+	for _, p := range paths {
+		t.Run(p, func(t *testing.T) {
+			v, err := svc.ConfirmCurrent(t.Context(), admin, f.slug, p, "alice")
+			require.NoError(t, err)
+			require.NotNil(t, v.StaleAfter)
+			assert.Equal(t, cases[p].want, v.StaleAfter.Format(time.DateOnly))
+			assert.False(t, v.Stale, "current from now")
+			assert.Contains(t, v.Content, "stale_after: "+cases[p].want+"\n")
+		})
+	}
+}
+
+// The refusals write nothing: a Task, a token without admin, a restricted token outside its bundles, a version that
+// is not the stored one and a 0, a frontmatter the guard cannot keep whole.
+func TestConfirmCurrentRefused(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	admin := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\nbody\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), admin, f.slug, "tasks/t", mergeTaskFile)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), admin, f.slug, "notes/quoted", "---\ntype: Note\n\"verified\": {by: human:bob, at: 2026-11-02T10:00:00Z}\n---\nbody\n")
+	require.NoError(t, err)
+	restricted := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
+	restricted.BundleIDs = []string{f.base(t).ID}
+	other := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
+	other.BundleIDs = []string{"another-base"}
+	rows := len(auditEntries(t, repo))
+
+	cases := []struct {
+		name  string
+		tok   *store.Token
+		path  string
+		login string
+		opts  []WriteOption
+		err   error
+	}{
+		{name: "a task", tok: admin, path: "tasks/t", login: "alice", err: ErrTaskBody},
+		{name: "a token without admin", tok: writer, path: "notes/a", login: "alice", err: ErrForbidden},
+		{name: "a restricted token outside its bundles", tok: other, path: "notes/a", login: "alice", err: ErrNoBundle},
+		{name: "the version is not the stored one", tok: admin, path: "notes/a", login: "alice", opts: []WriteOption{ExpectVersion(7)}, err: ErrVersionConflict},
+		{name: "the version is 0", tok: admin, path: "notes/a", login: "alice", opts: []WriteOption{ExpectVersion(0)}, err: ErrInvalidVersion},
+		{name: "the guard cannot keep the frontmatter whole", tok: admin, path: "notes/quoted", login: "alice", err: ErrNotVerifiable},
+		{name: "a path that is not there", tok: admin, path: "notes/none", login: "alice", err: store.ErrNotFound},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			v, err := svc.ConfirmCurrent(t.Context(), c.tok, f.slug, c.path, c.login, c.opts...)
+			require.ErrorIs(t, err, c.err)
+			assert.Nil(t, v)
+			assert.Len(t, auditEntries(t, repo), rows, "nothing written")
+		})
+	}
+	for _, p := range []string{"notes/a", "tasks/t", "notes/quoted"} {
+		assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, p).Version)
+	}
+
+	// A restricted token confirms in its own bundle, and reads a foreign one as unknown.
+	v, err := svc.ConfirmCurrent(t.Context(), restricted, f.slug, "notes/a", "alice")
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	_, err = svc.CreateBundle(t.Context(), "admin", "another-slug", "", "")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), admin, "another-slug", "notes/b", "---\ntype: Note\n---\nbody\n")
+	require.NoError(t, err)
+	_, err = svc.ConfirmCurrent(t.Context(), restricted, "another-slug", "notes/b", "alice")
+	require.ErrorIs(t, err, ErrNoBundle)
+}
+
+// textUnderBadge is the text under the badge of a file.
+func textUnderBadge(t *testing.T, content string) string {
+	t.Helper()
+	_, body, ok := okf.SplitFrontmatter(content)
+	require.True(t, ok)
+	return body
+}
+
+// parseOf reads a file as a concept, or fails the test.
+func parseOf(t *testing.T, content string) *okf.Concept {
+	t.Helper()
+	c, err := okf.ParseConcept("notes/x", "notes", []byte(content))
+	require.NoError(t, err)
+	return c
+}

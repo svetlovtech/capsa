@@ -158,7 +158,7 @@ func parseList(list []ConceptWrite) ([]*listItem, error) {
 func (s *Service) decideList(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, items []*listItem) ([]store.ConceptWrite, []*listItem, error) {
 	ws := make([]store.ConceptWrite, len(items))
 	for i, it := range items {
-		next, row, stored, err := s.decideConcept(ctx, tok, repo, b, it.p, it.c, nil, false)
+		next, row, stored, err := s.decideConcept(ctx, tok, repo, b, it.p, it.c, nil, false, false)
 		if err != nil {
 			return nil, items, &ItemError{Index: i, Path: it.p, Err: err}
 		}

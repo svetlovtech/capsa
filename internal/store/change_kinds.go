@@ -13,6 +13,7 @@ const (
 	ActionConceptRestore   = "concept.restore"
 	ActionConceptMove      = "concept.move"
 	ActionConceptMerge     = "concept.merge"
+	ActionConceptVerify    = "concept.verify"
 	ActionConceptPurge     = "concept.purge"
 
 	ActionTaskCreate   = "task.create"
@@ -88,6 +89,9 @@ const (
 // named the dropped path written to name the kept one — the move's rows — and the dropped one deprecated. The merge's own
 // row carries `complete`, false when the run stopped after it changed something. A frontmatter is never merged.
 //
+// `concept.verify` is a person confirming a document current from the console: a `verified` event written into its
+// frontmatter, and `stale_after` a year ahead where the document was stale. Its row carries the verifier alone.
+//
 // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
@@ -98,7 +102,7 @@ const (
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
-	ActionConceptMove, ActionConceptMerge,
+	ActionConceptMove, ActionConceptMerge, ActionConceptVerify,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
 	ActionSkillPut, ActionSkillReplaceFiles,

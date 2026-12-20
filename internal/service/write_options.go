@@ -30,6 +30,9 @@ type writeOptions struct {
 	resolved *resolved
 	// handoff is the note a release leaves with its version (WithHandoff); nil, none.
 	handoff *string
+	// keepGeneration is the write that changes the frontmatter alone (keepingGeneration): its body is the stored
+	// one's, and the generation stands.
+	keepGeneration bool
 }
 
 // resolved is a write's knowledge from its caller (inBundle, justRead): the write does not look up again what its caller just did.
@@ -86,6 +89,13 @@ func asJanitor() WriteOption {
 // into it without a lookup of its own. A draft still asks the store whether it stands by now.
 func inBundle(b *store.Bundle) WriteOption {
 	return func(o *writeOptions) { o.handed().bundle = b }
+}
+
+// keepingGeneration is a write that changes the frontmatter alone and keeps the text under the badge as the stored one
+// has it: no generation is stamped, and a `verified` event it writes is current. A body that differs from the stored
+// one's is stamped as every write's is.
+func keepingGeneration() WriteOption {
+	return func(o *writeOptions) { o.keepGeneration = true }
 }
 
 // justRead is a write that follows the caller's own read of the path: what the caller saw is the
