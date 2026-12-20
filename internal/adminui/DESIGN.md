@@ -72,7 +72,7 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
-offers Find on every screen. A switcher below the introduction connects
+offers Find on every screen, and the bell beside it. A switcher below the introduction connects
 sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review · Trash**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
@@ -90,6 +90,23 @@ and on the other keyboard's layout (кгт is `run`). The index is kept in memor
 sixty seconds and nothing in the browser. The arrows walk the rows, Enter opens,
 Escape closes and returns the focus; a choice goes through the leave guard, as
 every link does.
+
+**The bell** gathers what an administrator should see first, from three routes
+that stand and over the last seven days: a task whose lease ran out and the
+janitor put back to open (the change feed's newest page), an import that
+changed something and then failed (the journal's rows of the import route whose
+status is an error) and a question the agents keep asking that finds nothing
+(the misses' first page). It stands in the top bar for a session whose rail
+names the three screens it leads to. The count is of the rows not yet seen —
+none, and the bell is quiet; the label names the count either way. The panel is
+the browser's own dialog: the focus stays in it, Escape closes it and it
+returns to the bell. Each row says what happened and when, with identifiers and
+the misses' words alone, and links to its screen — the task on the board, the
+journal, the misses page; a page that was cut inside the window says «more».
+The routes are read once when the shell mounts and again when the panel opens,
+never on a timer. Seen is the browser's memory alone — a key by the login and
+the row's key, never a miss's words — and «Mark all seen» empties the count;
+nothing is written to the server. The empty state names the window.
 
 ## The screens
 
