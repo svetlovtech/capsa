@@ -1954,16 +1954,17 @@ func (s *Server) storedOf(ctx context.Context, tok *store.Token, v *service.Conc
 	return st
 }
 
-func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in deprecateInput) (*gomcp.CallToolResult, deprecateOutput, error) {
+func (s *Server) deprecate(ctx context.Context, req *gomcp.CallToolRequest, in deprecateInput) (*gomcp.CallToolResult, deprecateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out deprecateOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
-	if res := deprecateFormRefused(&in); res != nil {
+	keys := suppliedOf(req)
+	if res := deprecateFormRefused(keys); res != nil {
 		return res, out, nil
 	}
-	if in.Path == "" {
+	if !keys["path"] {
 		return s.deprecateByFilter(ctx, tok, &in)
 	}
 	opts, err := writeOptions(in.ExpectedVersion)
@@ -1978,17 +1979,42 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 	return nil, out, nil
 }
 
-// deprecateFormRefused says whether a call is neither of the tool's forms: a concept's path with an argument of the
-// filter, the filter with a replacement or a version — one concept's alone —, or confirm beside a path. Each is refused
-// before anything is read, naming no value.
-func deprecateFormRefused(in *deprecateInput) *gomcp.CallToolResult {
-	if in.Path != "" && deprecateFilters(in) != "" {
-		return invalid("memory_deprecate", "path takes no filter argument: name one concept, or a filter without a path")
+// suppliedOf names the arguments a call carries, whatever their values: a form is told by presence — the arguments
+// as they were sent, read before anything else. Arguments that cannot be read name none: the call is then the
+// filter form without a filter, refused before any write.
+func suppliedOf(req *gomcp.CallToolRequest) map[string]bool {
+	keys := map[string]bool{}
+	if req == nil || req.Params == nil {
+		return keys
 	}
-	if in.Path != "" && in.Confirm {
-		return invalid("memory_deprecate", "confirm goes with a filter; one concept is deprecated as it is named")
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(req.Params.Arguments, &raw) != nil {
+		return keys
 	}
-	if in.Path == "" && (in.SupersededBy != "" || in.ExpectedVersion != nil) {
+	for name := range raw {
+		keys[name] = true
+	}
+	return keys
+}
+
+// deprecateFormRefused says whether a call is neither of the tool's forms, by the keys it supplies and never by
+// their values: a concept's path with any argument of the filter or with confirm — true or false —, or the filter
+// with a replacement or a version, one concept's alone, an empty string as much as a name. Each is refused before
+// anything is read, naming no value. A filter argument whose value narrows nothing is read by the service as no
+// filter, and refused there before the listing.
+func deprecateFormRefused(keys map[string]bool) *gomcp.CallToolResult {
+	if keys["path"] {
+		for _, name := range deprecateChoosing {
+			if keys[name] {
+				return invalid("memory_deprecate", "path takes no filter argument: name one concept, or a filter without a path")
+			}
+		}
+		if keys["confirm"] {
+			return invalid("memory_deprecate", "confirm goes with a filter; one concept is deprecated as it is named")
+		}
+		return nil
+	}
+	if keys["superseded_by"] || keys["expected_version"] {
 		return invalid("memory_deprecate", "a replacement is one concept's; the version is read as each concept stands")
 	}
 	return nil
@@ -2002,27 +2028,10 @@ func deprecateFilter(in *deprecateInput) searchInput {
 		ExcludePathPrefixes: in.ExcludePrefixes, Source: in.Source, GeneratedAfter: in.GeneratedAfter, GeneratedBefore: in.GeneratedBefore, Where: in.Where}
 }
 
-// deprecateFilters names the first argument of the filter a call names, "" when none.
-func deprecateFilters(in *deprecateInput) string {
-	f := deprecateFilter(in)
-	for _, a := range []struct {
-		name string
-		on   bool
-	}{
-		{"type", f.Type != ""}, {"tags", len(f.Tags) > 0}, {"path_prefix", f.PathPrefix != ""}, {"stale", !f.Stale.None()},
-		{"created_after", f.CreatedAfter != nil}, {"created_before", f.CreatedBefore != nil}, {"updated_after", f.UpdatedAfter != nil},
-		{"updated_before", f.UpdatedBefore != nil}, {"exclude_path_prefixes", len(f.ExcludePathPrefixes) > 0}, {"source", f.Source != nil},
-		{"generated_after", f.GeneratedAfter != nil}, {"generated_before", f.GeneratedBefore != nil}, {"where", len(f.Where) > 0},
-	} {
-		if a.on {
-			return a.name
-		}
-	}
-	return ""
-}
-
 // deprecateByFilter is the filter form: a dry run, or the confirm's sequence of writes, through the service; the
-// refusals are the service's, in its own words.
+// refusals are the service's, in its own words. Both answers fit the byte budget on paths — the longest prefix
+// whose whole answer fits: the dry run keeps the count, the cap and truncated, true when a path was dropped by the
+// twenty or by the budget; the confirm keeps deprecated, already and stopped.
 func (s *Server) deprecateByFilter(ctx context.Context, tok *store.Token, in *deprecateInput) (*gomcp.CallToolResult, deprecateOutput, error) {
 	var out deprecateOutput
 	f := deprecateFilter(in)
@@ -2034,12 +2043,24 @@ func (s *Server) deprecateByFilter(ctx context.Context, tok *store.Token, in *de
 	if err != nil {
 		return fail("memory_deprecate", err), out, nil
 	}
+	paths := r.Paths
+	if paths == nil {
+		paths = []string{}
+	}
 	out.Bundle = r.Bundle
 	if !in.Confirm {
-		out.Count, out.Paths, out.Truncated, out.Cap = &r.Count, &r.Paths, &r.Truncated, &r.Cap
+		truncated := true
+		kept := fitRows(s, paths, func(rows []string) any {
+			return deprecateOutput{Bundle: r.Bundle, Count: &r.Count, Paths: &rows, Truncated: &truncated, Cap: &r.Cap}
+		})
+		cut := r.Truncated || len(kept) < len(paths)
+		out.Count, out.Paths, out.Truncated, out.Cap = &r.Count, &kept, &cut, &r.Cap
 		return nil, out, nil
 	}
-	out.Deprecated, out.Already, out.Paths, out.Stopped = &r.Deprecated, &r.Already, &r.Paths, r.Stopped
+	kept := fitRows(s, paths, func(rows []string) any {
+		return deprecateOutput{Bundle: r.Bundle, Deprecated: &r.Deprecated, Already: &r.Already, Paths: &rows, Stopped: r.Stopped}
+	})
+	out.Deprecated, out.Already, out.Paths, out.Stopped = &r.Deprecated, &r.Already, &kept, r.Stopped
 	return nil, out, nil
 }
 

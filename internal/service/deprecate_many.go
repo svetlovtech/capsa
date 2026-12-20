@@ -102,7 +102,11 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 	if err != nil {
 		return nil, fmt.Errorf("deprecate by a filter in %s: %w", b.Slug, err)
 	}
+	// The listing's paths, made an empty slice when it kept none: an answer is an array, never null.
 	res := &DeprecateManyResult{Bundle: b.Slug, Count: count, Paths: paths, Cap: DeprecateCap}
+	if res.Paths == nil {
+		res.Paths = []string{}
+	}
 	if !confirm {
 		res.Truncated = count > deprecateShown
 		return res, nil

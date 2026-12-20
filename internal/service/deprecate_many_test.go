@@ -56,7 +56,7 @@ func TestDeprecateManyDryRun(t *testing.T) {
 		{"the stale alone", Query{Stale: store.StaleOnly}, 1, []string{"facts/stale"}, false},
 		{"a source", Query{Source: "https://example.org/"}, 1, []string{"facts/src"}, false},
 		{"an excluded prefix", Query{ExcludePathPrefixes: []string{"facts/", "many/"}}, 1, []string{"howto/run"}, false},
-		{"the first write after a time to come: nothing", Query{CreatedAfter: future}, 0, nil, false},
+		{"the first write after a time to come: nothing, an empty array", Query{CreatedAfter: future}, 0, []string{}, false},
 		{"the first write before a time to come: every one", Query{CreatedBefore: future}, 30, []string{"facts/alpha", "facts/beta", "facts/src", "facts/stale", "howto/run", "many/00", "many/01", "many/02", "many/03", "many/04", "many/05", "many/06", "many/07", "many/08", "many/09", "many/10", "many/11", "many/12", "many/13", "many/14"}, true},
 		{"a prefix and a tag", Query{PathPrefix: "facts/", Tags: []string{"geo"}}, 2, []string{"facts/alpha", "facts/beta"}, false},
 		{"a frontmatter key", Query{Where: map[string]string{"type": "Playbook"}}, 1, []string{"howto/run"}, false},
