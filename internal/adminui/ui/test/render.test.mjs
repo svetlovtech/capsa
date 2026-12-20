@@ -66,6 +66,7 @@ import AskCard from '../../src/replay-ask.jsx'
 import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
 import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
+import { CuratorBar, MassBar } from '../../src/browse.jsx'
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk, underCounts) {
   return renderToString(createElement(MissList, { data: answer, onAsk, underCounts }))
@@ -138,6 +139,18 @@ export function render(me, route) {
   window.location.pathname = '/admin' + pathname
   window.location.search = search
   return renderToString(createElement(Shell, { me, onSignOut() {}, route: pathname })).length
+}
+export function rendered(me, route) {
+  const [pathname, search = ''] = route.split('?')
+  window.location.pathname = '/admin' + pathname
+  window.location.search = search
+  return renderToString(createElement(Shell, { me, onSignOut() {}, route: pathname })).replaceAll('<!-- -->', '')
+}
+export function curatorBar(props) {
+  return renderToString(createElement(CuratorBar, { onWritten() {}, ...props })).replaceAll('<!-- -->', '')
+}
+export function massBar(props) {
+  return renderToString(createElement(MassBar, { onMass() {}, onClear() {}, ...props })).replaceAll('<!-- -->', '')
 }
 export function freshness(props) {
   return renderToString(createElement(Freshness, props)).replaceAll('<!-- -->', '')
@@ -1378,3 +1391,69 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(bundle.hit(hit, '<b>restore</b>'), /<b>|&lt;b&gt;/, 'the query’s letters alone are terms: b and restore, the tag never rendered')
 })
 
+// The curator's mode of Browse: the toggle is an administrator's alone, the open document's bar
+// carries the three verdicts, and the checked rows' bar the two a mass takes — then its figures.
+// The paths and the answers below are invented for the test.
+test('the curator’s mode: the toggle for an administrator and not for a reader; the bar, the checked rows’ bar', async (t) => {
+  const dir = mkdtempSync(path.join(ui, 'node_modules', '.render-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(path.join(dir, 'globals.mjs'), GLOBALS)
+  writeFileSync(path.join(dir, 'entry.mjs'), ENTRY)
+  const out = path.join(dir, 'out')
+  await build({
+    configFile: path.join(ui, 'vite.config.js'),
+    root: ui,
+    logLevel: 'silent',
+    build: { ssr: path.join(dir, 'entry.mjs'), outDir: out, emptyOutDir: true, minify: false },
+  })
+  const file = readdirSync(out).find((name) => name.endsWith('.js') || name.endsWith('.mjs'))
+  const bundle = await import(pathToFileURL(path.join(out, file)).href)
+  const admin = { login: 'ada', role: 'admin' }
+  const reader = { login: 'bo', role: 'user', bases: [{ slug: 'notes', level: 'read' }] }
+  const asAdmin = bundle.rendered(admin, '/browse/notes?curator=1')
+  assert.match(asAdmin, /Curator/, 'the toggle stands in the catalogue’s bar')
+  assert.match(asAdmin, /curator-toggle/)
+  assert.match(asAdmin, /checked=""/, 'on when the address names it')
+  assert.match(bundle.rendered(admin, '/browse/notes'), /Curator/, 'the toggle stands for an administrator outside the mode')
+  assert.doesNotMatch(bundle.rendered(reader, '/browse/notes?curator=1'), /Curator|curator/, 'a reader sees no trace of the mode')
+
+  const view = { path: 'howto/run', title: 'Run', type: 'How-to', status: 'stable', version: 4, stale: true }
+  const bar = bundle.curatorBar({ slug: 'notes', view, rows: [{ path: 'howto/walk', version: 2 }] })
+  assert.match(bar, /aria-label="Curator"/)
+  assert.match(bar, /Stale/, 'the document’s standing')
+  for (const label of ['Current', 'Stale', 'Duplicate']) assert.match(bar, new RegExp('>' + label + '<'), label)
+  assert.equal((bar.match(/<button/g) || []).length, 3, 'the verdicts alone: a dialog opens on a click, never at the render')
+  const fresh = bundle.curatorBar({ slug: 'notes', view: { ...view, stale: false }, rows: [] })
+  assert.match(fresh, /Current\./)
+
+  const empty = bundle.massBar({ count: 0, mass: null })
+  assert.match(empty, /0 checked/)
+  assert.match(empty, /Current/, 'a mass takes Current')
+  assert.match(empty, /Stale/, 'and Stale')
+  assert.doesNotMatch(empty, /Duplicate/, 'never Duplicate: each names its kept one')
+  assert.equal((empty.match(/disabled=""/g) || []).length, 2, 'nothing checked: nothing to take')
+  assert.equal((bundle.massBar({ count: 3, mass: null }).match(/disabled=""/g) || []).length, 0)
+  const answers = [
+    { path: 'a/1', outcome: 'written' },
+    { path: 'a/2', outcome: 'already' },
+    { path: 'a/3', outcome: 'failed', reason: 'a/3: capsa answered 403 — no' },
+  ]
+  const after = bundle.massBar({ count: 0, mass: { verdict: 'current', queue: ['a/1', 'a/2', 'a/3', 'a/4'], items: [], answers, running: false } })
+  assert.match(after, /1 written · 1 already · 1 failed/)
+  assert.match(after, /Gone or changed since, skipped: a\/2/, 'a document gone or changed since is skipped and named')
+  assert.match(after, /First failure — a\/3: capsa answered 403 — no/)
+  assert.match(after, /Continue with the rest/)
+  const over = bundle.massBar({ count: 0, mass: { verdict: 'stale', queue: ['a/1'], items: [], answers: [{ path: 'a/1', outcome: 'written' }], running: false } })
+  assert.doesNotMatch(over, /Continue with the rest/, 'nothing is left to go on with')
+  assert.match(over, /Dismiss/)
+  assert.doesNotMatch(bundle.massBar({ count: 0, mass: { queue: ['a/1'], items: [], answers: [], running: true } }), /Continue with the rest/, 'not while it runs')
+
+  // The write's shape is read in the page's source: no effect runs under the server renderer, so
+  // no render reaches a request. Stale is the DELETE route with superseded_by, never without it.
+  const page = readFileSync(path.join(ui, 'src', 'browse.jsx'), 'utf8')
+  assert.match(page, /const curator = admin && queryParam\('curator'\) === '1'/, 'the mode is an administrator’s, from the address')
+  assert.match(page, /requestOf\(verdict, slug, view\.path, \{ keyOf: encKey, version: view\.version/)
+  assert.match(page, /mayCheck\(c\) &&/, 'a Task’s row has no checkbox')
+  assert.match(page, /const target = walker\.step\(1\)/, 'a verdict written, the walk goes to the page’s own next')
+  assert.doesNotMatch(page, /api\.del\(`\$\{apiBase\(slug\)\}\/concepts\/\$\{encKey\(path\)\}`\)/, 'the mode never takes the trash')
+})

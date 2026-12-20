@@ -152,7 +152,7 @@ test('the catalogue reads at its width: the filters are a row above the two pane
   assert.ok(page.indexOf('className="filters cat-filters"', bar) < panes, 'the filters are in the bar')
   assert.match(page, /className="filters cat-filters"[^>]*onSubmit/, 'the filters stay a form: Enter applies the prefix')
   // Path and Status share the first cell: the chip is never a column a narrow pane hides.
-  assert.match(page, /<td colSpan=\{2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
+  assert.match(page, /<td colSpan=\{curator \? 3 : 2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
   const first = rule(css, '.catalogue-table td:first-child')
   assert.match(first, /min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\)/, 'the first cell holds thirty-six characters of the mono')
   assert.match(first, /font-family: var\(--font-mono\)/)
@@ -176,8 +176,8 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   const page = source('browse.jsx')
   const css = source('browse.css')
   // The glance is the catalogue’s child: drawn for a base the session holds alone, as a function of the rows read.
-  const catalogue = page.indexOf('{given && <Catalogue')
-  assert.ok(catalogue >= 0 && /\{main\}<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
+  const catalogue = page.indexOf('{given &&')
+  assert.ok(catalogue >= 0 && /<Catalogue[\s\S]*?\{main\}\s*<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
   assert.match(page, /children\(q\.data \? read : null, goFolder, prefix\)/, 'the rows are null while the listing is unread or failed')
   assert.match(page, /main = \(rows, goFolder, prefix\) => \(\s*<Glance/)
   // «Nothing open» is the line of a base the session is not given alone.

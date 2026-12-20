@@ -1,0 +1,216 @@
+// The curator's mode of Browse: its state and its pure functions. In the mode the open document carries
+// a bar of three verdicts — Current, Stale, Duplicate — each one write, and the catalogue's rows a
+// checkbox: a mass of them takes Current or Stale after one confirmation, each document its own
+// request in the catalogue's order — no route takes a list. The texts of the dialogs stand here, as
+// the fold over the answers of a mass, and the one request a verdict makes. Nothing here reaches for
+// the address or the API: the page passes `keyOf` (a concept's key as the route reads it back) and the
+// call, and a test its own. A Task is never written by the mode.
+export const CURRENT = 'current'
+export const STALE = 'stale'
+export const DUPLICATE = 'duplicate'
+
+// VERDICTS is the bar's three, in its order; MASS is what a mass takes — a mass takes no Duplicate:
+// each names its kept one.
+export const VERDICTS = [
+  { id: CURRENT, label: 'Current', what: 'confirmed current: a verified event is written, and a stale document gets a year' },
+  { id: STALE, label: 'Stale', what: 'retired: deprecated, kept readable' },
+  { id: DUPLICATE, label: 'Duplicate', what: 'joined into the document it duplicates, or superseded by it' },
+]
+export const MASS = [CURRENT, STALE]
+
+// mayCheck says whether a row's checkbox stands: a Task's body is the task tools' to write.
+export function mayCheck(row) {
+  return Boolean(row) && row.type !== 'Task'
+}
+
+// toggleChecked is one row's checkbox.
+export function toggleChecked(checked, path) {
+  const next = new Set(checked)
+  if (next.has(path)) next.delete(path)
+  else next.add(path)
+  return next
+}
+
+// standing keeps the checked paths that still stand among the rows and are no Task: a document the
+// listing lost, or a Task, leaves the set.
+export function standing(checked, rows) {
+  const live = new Set((Array.isArray(rows) ? rows : []).filter(mayCheck).map((r) => r.path))
+  return new Set([...checked].filter((p) => live.has(p)))
+}
+
+// checkedIn is the checked paths in the catalogue's order — the order a mass writes in.
+export function checkedIn(checked, rows) {
+  return (Array.isArray(rows) ? rows : []).map((r) => r.path).filter((p) => checked.has(p))
+}
+
+const base = (slug) => `/api/admin/bundles/${encodeURIComponent(slug)}`
+const encPath = (p) => String(p || '').split('/').map(encodeURIComponent).join('/')
+
+// requestOf is the one write a verdict makes of one document. version is the document's as the
+// catalogue read it (absent or 0: no check). Stale is the standing DELETE route with `superseded_by`
+// — always present, empty when no replacement is named: absent, the route puts the document in the
+// trash, and the mode never does. The merge's expected_version is the kept path's, as the route reads
+// it. keyOf is passed by the page; the default is the path as written.
+export function requestOf(verdict, slug, path, o = {}) {
+  const key = (o.keyOf || encPath)(path)
+  const b = base(slug)
+  if (verdict === CURRENT) return { method: 'POST', url: `${b}/verify/${key}`, body: versionBody(o.version) }
+  if (verdict === STALE) return retire(b, key, o.replacement, o.version)
+  if (verdict === DUPLICATE && o.merge)
+    return { method: 'POST', url: `${b}/merge/${key}`, body: { keep: o.keep, ...versionBody(o.keepVersion) } }
+  if (verdict === DUPLICATE) return retire(b, key, o.keep, o.version)
+  return null
+}
+
+function versionBody(version) {
+  return version > 0 ? { expected_version: version } : {}
+}
+
+function retire(b, key, replacement, version) {
+  const q = new URLSearchParams()
+  q.set('superseded_by', String(replacement || '').trim())
+  if (version > 0) q.set('expected_version', String(version))
+  return { method: 'DELETE', url: `${b}/concepts/${key}?${q}` }
+}
+
+// clean is a path typed in a field: trimmed, and its file's ending as the address reads it back.
+export function clean(value) {
+  return String(value || '').trim()
+}
+
+// dialogOf is the confirmation a verdict opens: its title, its lines and the words of its button —
+// the path and, where one is named, the replacement or the kept one. Duplicate has two ways, and the
+// lines say what each does.
+export function dialogOf(verdict, { path, replacement = '', keep = '' } = {}) {
+  if (verdict === CURRENT)
+    return {
+      title: 'Confirm this document current?',
+      body: [`${path} gets a verified event under your login.`, 'A stale document — its stale_after passed — gets a year from to-day; one that is not stale keeps its stale_after as written.'],
+      confirm: 'Current',
+    }
+  if (verdict === STALE)
+    return {
+      title: 'Retire this document?',
+      body: [
+        `${path} is deprecated and kept readable — never put in the trash from here.`,
+        replacement ? `It names ${replacement} as what replaces it: a session asking for the old path finds that one.` : 'It names no replacement.',
+      ],
+      confirm: replacement ? 'Retire, superseded' : 'Retire with no replacement',
+    }
+  if (verdict === DUPLICATE)
+    return {
+      title: 'This document duplicates another',
+      body: [
+        `${path} is the duplicate. ${keep} is kept.`,
+        'Merge into it: the kept one takes this document’s blocks byte for byte, every link to this path is rewritten to the kept one, and this document is deprecated naming it.',
+        'Supersede by it: nothing is copied — this document is deprecated naming the kept one, its text standing as it is.',
+      ],
+      confirm: 'Merge into it',
+      other: 'Supersede by it',
+    }
+  return null
+}
+
+// massDialog is the one confirmation a mass opens: the count, the first five paths and what each
+// write does.
+export function massDialog(verdict, paths) {
+  const list = Array.isArray(paths) ? paths : []
+  const five = list.slice(0, 5)
+  const lines =
+    verdict === STALE
+      ? ['Each document is deprecated and kept readable, with no replacement named. The trash is never taken from here.']
+      : ['Each document gets a verified event under your login; a stale one gets a year from to-day.']
+  if (list.length > 5) lines.push(`${list.length - 5} more after these.`)
+  return {
+    title: `${VERDICTS.find((v) => v.id === verdict)?.label || verdict} — ${list.length} ${list.length === 1 ? 'document' : 'documents'}?`,
+    body: lines,
+    paths: five,
+    confirm: verdict === STALE ? 'Retire them' : 'Confirm them current',
+  }
+}
+
+// The answers of a mass: written, already (gone or changed since — 404 or 409: skipped and named), or
+// failed. The run stops at the first failure: the rest is offered to go on.
+export const WRITTEN = 'written'
+export const ALREADY = 'already'
+export const FAILED = 'failed'
+
+export function outcomeOf(status) {
+  if (status === 404 || status === 409) return ALREADY
+  if (status >= 200 && status < 300) return WRITTEN
+  return FAILED
+}
+
+// reasonOf words a refusal: the status and the route's detail; a network failure is its own line.
+export function reasonOf(error, path) {
+  const status = error?.status
+  const detail = error?.detail || `HTTP ${status}.`
+  return `${path}: capsa answered ${status} — ${detail}`
+}
+
+// runMass asks each path in turn, in the order given, and tells onStep the answers so far after each.
+// ask(path) answers { outcome, reason? }. A failure ends the run where it stands; the rest is restOf.
+export async function runMass(paths, ask, onStep = () => {}) {
+  const answers = []
+  for (const path of Array.isArray(paths) ? paths : []) {
+    const a = (await ask(path)) || { outcome: FAILED, reason: `${path}: no answer` }
+    answers.push({ path, outcome: a.outcome, reason: a.reason || null, answer: a.answer })
+    onStep([...answers])
+    if (a.outcome === FAILED) break
+  }
+  return answers
+}
+
+// tally is the bar's figures: written, already, failed.
+export function tally(answers) {
+  const t = { written: 0, already: 0, failed: 0 }
+  for (const a of Array.isArray(answers) ? answers : []) if (a.outcome in t) t[a.outcome] += 1
+  return t
+}
+
+export function barWords(answers) {
+  const t = tally(answers)
+  return `${t.written} written · ${t.already} already · ${t.failed} failed`
+}
+
+export function firstFailure(answers) {
+  return (Array.isArray(answers) ? answers : []).find((a) => a.outcome === FAILED) || null
+}
+
+// skipped is the documents gone or changed since — named by the bar.
+export function skipped(answers) {
+  return (Array.isArray(answers) ? answers : []).filter((a) => a.outcome === ALREADY)
+}
+
+// restOf is what «Continue with the rest» takes: the queue's paths no answer names.
+export function restOf(queue, answers) {
+  const done = new Set((Array.isArray(answers) ? answers : []).map((a) => a.path))
+  return (Array.isArray(queue) ? queue : []).filter((p) => !done.has(p))
+}
+
+// stateWords is the open document's standing in the bar: stale, deprecated, or current.
+export function stateWords(view) {
+  if (!view) return ''
+  if (view.stale) return 'Stale — its stale_after has passed or cannot be read. Stale does not mean false.'
+  if (view.status === 'deprecated') return view.superseded_by ? `Deprecated — superseded by ${view.superseded_by}.` : 'Deprecated — no replacement named.'
+  return 'Current.'
+}
+
+// lineOf is what the page says over the next document once a verdict is written.
+export function lineOf(verdict, answer, { replacement = '', keep = '' } = {}) {
+  if (verdict === CURRENT) return `Confirmed current — version ${answer?.version ?? 'as it stands'}.`
+  if (verdict === DUPLICATE && answer && typeof answer === 'object' && 'sections' in answer)
+    return `Merged into ${keep} — ${answer.sections} ${answer.sections === 1 ? 'section' : 'sections'} taken, ${answer.relinked} ${answer.relinked === 1 ? 'document' : 'documents'} relinked.`
+  const by = keep || replacement
+  return by ? `Retired — superseded by ${by}.` : 'Retired — deprecated, no replacement named.'
+}
+
+// twinsOf is a start for the kept one's field: the review's shared_title candidates that share the
+// open document's title, once case and whitespace are normalised; none sharing it, the other
+// candidates as they stand — a way in, never a proof.
+export function twinsOf(candidates, path, title) {
+  const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim()
+  const others = (Array.isArray(candidates) ? candidates : []).filter((c) => c?.path && c.path !== path)
+  const same = title ? others.filter((c) => norm(c.title) === norm(title)) : []
+  return (same.length ? same : others).map((c) => c.path)
+}
