@@ -186,6 +186,11 @@ func aDropLeavesTheAssetsAndTakesTheSecret(t *testing.T, newStore Factory) {
 	assert.Nil(t, a.ConnectionID, "its connection is NULL")
 	_, _, _, err = r.AssetByExternal(ctx, made.ID, "ext-1")
 	require.ErrorIs(t, err, store.ErrNotFound, "and nothing finds it by the connection's id any more")
+	byID, err := r.BundleByID(ctx, b.ID)
+	require.NoError(t, err, "the bundle a connection is bound to, read by its id")
+	assert.Equal(t, b.Slug, byID.Slug)
+	_, err = r.BundleByID(ctx, "no-such-bundle")
+	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	require.ErrorIs(t, r.DeleteConnection(ctx, made.ID, store.AuditRow{}), store.ErrNotFound)
 	entries, err := r.AuditAfter(ctx, 0, 10)

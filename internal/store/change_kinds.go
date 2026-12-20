@@ -116,7 +116,10 @@ const (
 // `concept.verify` is a person confirming a document current from the console: a `verified` event written into its
 // frontmatter, and `stale_after` a year ahead where the document was stale. Its row carries the verifier alone.
 //
-// `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
+// `asset.upsert` is a connection's pass writing the concept of a file the folder holds — a new one pending, a
+// changed one pending anew, or one gone before the pass trashes it. It is a concept's own write, as `file.put` is.
+//
+// // `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
 // Skill feature, which left capsa: no write records them any more. The three
 // names stay so that a row of a past build is a change in the feed, never an
 // error.
@@ -126,7 +129,7 @@ const (
 // path: the row stays in the database, out of the feed.
 var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
-	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut,
+	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut, ActionAssetUpsert,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder, ActionTaskLeaseSoon,
 	ActionSkillPut, ActionSkillReplaceFiles,

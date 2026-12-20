@@ -16,6 +16,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/filetext"
 	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -163,6 +164,11 @@ type Service struct {
 	// the first upload of an asset (asset.go). Both empty: no store is set, and an upload is refused by name.
 	fileDir   string
 	fileStore filestore.Store
+	// sources is the registry of the providers a connection's Source is built by (connections.go): nil, no
+	// provider is known and no connection is made. sourceClient is the one they talk by — a test's own; nil, each
+	// provider's default, to the provider's hosts alone.
+	sources      *source.Registry
+	sourceClient *http.Client
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index

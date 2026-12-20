@@ -20,12 +20,13 @@ func Changes(t *testing.T, newStore Factory) {
 	// too, with no path. Two documents state the number in words (docs/mcp.md §6 and §6a).
 	t.Run("the feed's kinds are one list", func(t *testing.T) {
 		kinds := store.ChangeKinds()
-		require.Len(t, kinds, 26)
+		require.Len(t, kinds, 27)
 		seen := make(map[string]bool, len(kinds))
 		for _, kind := range kinds {
 			assert.False(t, seen[kind], "%s is listed once", kind)
 			seen[kind] = true
 		}
+		assert.True(t, seen["asset.upsert"], "a connection's pass writing an asset's concept is a change, as a file put is")
 		for _, kind := range []string{"bundle.import", "bundle.delete", "bundle.migrate"} {
 			assert.True(t, seen[kind], "a whole bundle's action is a change too")
 		}

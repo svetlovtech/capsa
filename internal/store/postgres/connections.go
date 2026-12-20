@@ -343,6 +343,19 @@ func (s *Store) AssetByExternal(ctx context.Context, connectionID int64, externa
 	return a, path, version, nil
 }
 
+// BundleByID is Store.BundleByID: the row of a bundle by its id — what a connection's pass reads to write into
+// the bundle the connection is bound to. An unknown id is ErrNotFound.
+func (s *Store) BundleByID(ctx context.Context, id string) (*store.Bundle, error) {
+	b, err := scanBundle(s.db.QueryRowContext(ctx, `SELECT `+bundleColumns+` FROM bundles WHERE id = $1`, id).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get bundle by id: %w", mapErr(err))
+	}
+	return b, nil
+}
+
 // sqlRow is a *sql.Row as the family's scanner: one row's Scan.
 type sqlRow struct{ row *sql.Row }
 

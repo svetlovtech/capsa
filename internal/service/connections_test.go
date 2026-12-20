@@ -1,0 +1,308 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/source/gdrive"
+	"github.com/svetlovtech/capsa/internal/source/gdrive/gdrivetest"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A connection's pass and its doors, over the fake of the provider's API: two pages followed across passes,
+// the cursor kept, a deletion gone and in the trash, the same hash changing nothing, a refused page answered
+// by the backoff and nothing written past it, a page another replica kept first. No account, no credential.
+
+const driveSecret = `{"client_id":"id-1.apps","client_secret":"s-1","refresh_token":"rt-1"}`
+
+type connectionFixture struct {
+	serviceFixture
+	fake *gdrivetest.Fake
+	tok  *store.Token
+	// now is the service's clock: a fixed instant a test moves.
+	now time.Time
+}
+
+func newConnectionFixture(t *testing.T) *connectionFixture {
+	t.Helper()
+	f := &connectionFixture{newServiceFixture(t), nil, nil, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
+	f.svc.now = func() time.Time { return f.now }
+	f.tok = &store.Token{Name: "admin", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	_, err := f.svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	reg := &source.Registry{}
+	reg.Register(gdrive.Name, gdrive.Build)
+	f.svc.SetSources(reg)
+	f.fake = gdrivetest.New("start-1")
+	t.Cleanup(f.fake.Close)
+	f.svc.SetSourceClient(gdrivetest.Client(f.fake))
+	f.fake.SetList(map[string]gdrivetest.ListPage{"": {}}) // an empty folder, until a test says otherwise
+	return f
+}
+
+func (f *connectionFixture) driveFile(id, name, size, md5 string) gdrivetest.File {
+	return gdrivetest.File{ID: id, Name: name, MimeType: "text/plain", Size: size, MD5: md5, Parents: []string{"root-folder"}}
+}
+
+func (f *connectionFixture) connect(t *testing.T) *store.Connection {
+	t.Helper()
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: gdrive.Name, Title: "the folder",
+		Root: "root-folder", MaxMB: 5, Secret: json.RawMessage(driveSecret)})
+	require.NoError(t, err)
+	return c
+}
+
+func (f *connectionFixture) asset(t *testing.T, connID int64, ext string) (a *store.Asset, p string, v int) {
+	t.Helper()
+	a, p, v, err := f.repo.AssetByExternal(t.Context(), connID, ext)
+	require.NoError(t, err, "the asset %s", ext)
+	return a, p, v
+}
+
+func TestConnectionPassListsTheFolderThenFollowsTheChangeLog(t *testing.T) {
+	f := newConnectionFixture(t)
+	f.fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{f.driveFile("f1", "notes.txt", "12", "aa")}}})
+	c := f.connect(t)
+
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1}, st)
+	a, p, v := f.asset(t, c.ID, "f1")
+	assert.Equal(t, "notes", p, "the concept's path: the file's name with .md in the place of its extension")
+	assert.Equal(t, 1, v)
+	assert.Equal(t, store.AssetPending, a.State)
+	assert.Equal(t, "aa", a.SourceHash)
+	assert.Empty(t, a.SHA256, "the bytes are not fetched in the pass")
+	assert.Equal(t, store.AssetConnection, a.Kind)
+	row, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, `{"k":"chg","p":"start-1"}`, row.Cursor, "the listing ended: the change log behind the start token")
+	assert.True(t, ms(f.now.Add(connectionInterval)).Equal(ms(row.NextPassAt)), "a minute to the next pass: %s", row.NextPassAt)
+	assert.Equal(t, 0, row.Backoff)
+
+	// Two pages across two passes: a new file and a changed one, then the first gone.
+	f.now = row.NextPassAt.Add(time.Second)
+	f.fake.SetPages(map[string]gdrivetest.Page{
+		"start-1": {Changes: []gdrivetest.Entry{
+			{FileID: "f2", File: &[]gdrivetest.File{f.driveFile("f2", "second.txt", "4", "dd")}[0]},
+			{FileID: "f1", File: &[]gdrivetest.File{f.driveFile("f1", "notes.txt", "13", "aa2")}[0]},
+		}, Next: "p2"},
+		"p2": {Changes: []gdrivetest.Entry{{FileID: "f1", Removed: true}}, NewStart: "ns-1"},
+	})
+	st, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionCounts{Changes: 2, Created: 1, Updated: 1}, st.ConnectionCounts)
+	_, p2, _ := f.asset(t, c.ID, "f2")
+	assert.Equal(t, "second", p2)
+	a, _, v = f.asset(t, c.ID, "f1")
+	assert.Equal(t, "aa2", a.SourceHash, "a new hash: pending anew")
+	assert.Equal(t, 2, v)
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, `{"k":"chg","p":"p2"}`, row.Cursor)
+
+	f.now = row.NextPassAt.Add(time.Second)
+	st, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Gone: 1}, st.ConnectionCounts)
+	a, _, _ = f.asset(t, c.ID, "f1")
+	assert.Equal(t, store.AssetGone, a.State, "the row says gone, as it stands in the trash")
+	_, err = f.repo.GetAsset(t.Context(), f.base(t), "notes")
+	assert.ErrorIs(t, err, store.ErrNotFound, "and the concept is in the trash")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, `{"k":"chg","p":"ns-1"}`, row.Cursor, "the last page's newStartPageToken is kept")
+
+	// The same hash again changes nothing: no write, no row of the pass.
+	head, err := f.repo.AuditHead(t.Context())
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+	f.fake.SetPages(map[string]gdrivetest.Page{"ns-1": {Changes: []gdrivetest.Entry{
+		{FileID: "f2", File: &[]gdrivetest.File{f.driveFile("f2", "second.txt", "4", "dd")}[0]},
+		{FileID: "f9", Removed: true},
+	}, NewStart: "ns-2"}})
+	st, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionCounts{Changes: 2}, st.ConnectionCounts, "a file never taken, gone, is nothing")
+	after, err := f.repo.AuditHead(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, head, after, "a pass that changed nothing writes no row")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, `{"k":"chg","p":"ns-2"}`, row.Cursor, "the cursor is kept all the same")
+}
+
+func TestConnectionPassRefusedPageAnswersBackoffAndWritesNothingPastIt(t *testing.T) {
+	f := newConnectionFixture(t)
+	c := f.connect(t)
+	_, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	head, _ := f.repo.AuditHead(t.Context())
+
+	f.now = row.NextPassAt.Add(time.Second)
+	f.fake.SetPages(map[string]gdrivetest.Page{"start-1": {Status: http.StatusServiceUnavailable}})
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err, "a refusal is counted, never the pass's error")
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Failed: 1}, st)
+	row2, _ := f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, row.Cursor, row2.Cursor, "the cursor stands where the last page that stood left it")
+	assert.Equal(t, 1, row2.Backoff)
+	assert.WithinDuration(t, time.Now().Add(connectionMinDelay), row2.NextPassAt, 10*time.Second, "the database's clock, a minute")
+	after, _ := f.repo.AuditHead(t.Context())
+	assert.Equal(t, head, after, "nothing was written")
+
+	// The delay doubles, an hour at most.
+	f.now = row2.NextPassAt.Add(time.Second)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	row3, _ := f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, 2, row3.Backoff)
+	assert.WithinDuration(t, time.Now().Add(2*connectionMinDelay), row3.NextPassAt, 10*time.Second, "doubled")
+	for n, want := range map[int]time.Duration{0: time.Minute, 1: time.Minute, 2: 2 * time.Minute, 5: 16 * time.Minute, 6: 32 * time.Minute,
+		7: time.Hour, 40: time.Hour} {
+		assert.Equal(t, want, connectionDelay(n), "the failure %d", n)
+	}
+}
+
+func TestConnectionPassMarksARefusedCredential(t *testing.T) {
+	f := newConnectionFixture(t)
+	c := f.connect(t)
+	f.fake.Refuse(http.StatusBadRequest, 0)
+	_, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, store.ConnectionRefused, row.State)
+	assert.Equal(t, 0, row.Backoff, "a refused credential is not a backoff")
+
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 0, st.Connections, "a connection refused is not due: a hand changes its secret and makes it active")
+}
+
+// rivalProvider is a provider whose page is read by two replicas at once: its Changes moves the cursor as
+// another replica's write would, before the pass keeps its own.
+type rivalProvider struct {
+	moved func()
+	seen  int
+}
+
+func (r *rivalProvider) Changes(context.Context, string, int) ([]source.Change, string, error) {
+	r.seen++
+	r.moved()
+	return nil, "rival-cursor", nil
+}
+
+func (r *rivalProvider) Fetch(context.Context, source.Ref) (io.ReadCloser, source.Facts, error) {
+	return nil, source.Facts{}, source.ErrUnknownFile
+}
+
+func TestConnectionPassEndsWhereAnotherReplicaKeptThePage(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &rivalProvider{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.moved = func() {
+		_, err := f.repo.ConnectionSynced(t.Context(), c.ID, "", "the-rival's", time.Now(), nil)
+		require.NoError(t, err)
+	}
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
+	require.NoError(t, err)
+	assert.Equal(t, "skipped", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "the-rival's", row.Cursor, "the rival's cursor stands; the pass wrote nothing over it")
+}
+
+func TestConnectionDoors(t *testing.T) {
+	f := newConnectionFixture(t)
+	writer := &store.Token{Name: "writer", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, err := f.svc.Connections(t.Context(), writer, f.slug)
+	assert.ErrorIs(t, err, ErrForbidden, "the doors are the admin API's alone")
+
+	_, err = f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "no-such", Title: "t", Root: "r", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	assert.ErrorIs(t, err, ErrForbidden, "a provider nothing stands under")
+	_, err = f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: gdrive.Name, Title: "t", Root: "r", MaxMB: 1})
+	assert.ErrorIs(t, err, source.ErrInvalidSecret, "the secret is due at the make")
+	_, err = f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: gdrive.Name, Title: "t", Root: "r", MaxMB: 1,
+		Secret: json.RawMessage(`{"client_id":"i"}`)})
+	assert.ErrorIs(t, err, source.ErrInvalidSecret, "the provider takes not a secret without its fields")
+	assert.Empty(t, f.fake.Calls(), "and nothing was asked of the provider")
+
+	made := f.connect(t)
+	listed, err := f.svc.Connections(t.Context(), f.tok, f.slug)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	b, _ := json.Marshal(listed)
+	assert.NotContains(t, string(b), "s-1")
+	assert.NotContains(t, string(b), "refresh_token")
+	assert.NotContains(t, string(b), "start-1", "the cursor's value is in no answer")
+	assert.Contains(t, string(b), `"backoff":0`)
+
+	changed, err := f.svc.UpdateConnection(t.Context(), f.tok, f.slug, made.ID, &ConnectionInput{Title: "renamed", Root: "root-folder", MaxMB: 2, State: store.ConnectionPaused})
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", changed.Title)
+	assert.Equal(t, gdrive.Name, changed.Provider, "the provider stays")
+	assert.Equal(t, store.ConnectionPaused, changed.State)
+	_, err = f.svc.UpdateConnection(t.Context(), f.tok, f.slug, made.ID, &ConnectionInput{Title: "x", Root: "r", MaxMB: 1, Provider: "other"})
+	assert.ErrorIs(t, err, ErrForbidden, "the provider is the connection's own")
+	_, err = f.svc.SyncConnection(t.Context(), f.tok, f.slug, made.ID)
+	assert.ErrorIs(t, err, ErrForbidden, "a paused connection is not synced")
+	active, err := f.svc.UpdateConnection(t.Context(), f.tok, f.slug, made.ID, &ConnectionInput{Title: "renamed", Root: "root-folder", MaxMB: 2, State: store.ConnectionActive})
+	require.NoError(t, err)
+	assert.True(t, active.NextPassAt.Before(time.Now().Add(time.Second)), "made active again: due at once")
+
+	counts, err := f.svc.SyncConnection(t.Context(), f.tok, f.slug, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionCounts{}, *counts, "the folder is empty: a page kept, nothing written")
+
+	_, err = f.svc.Connections(t.Context(), f.tok, "no-such-bundle")
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, err = f.svc.UpdateConnection(t.Context(), f.tok, "no-such-bundle", made.ID, &ConnectionInput{Title: "x", Root: "r", MaxMB: 1})
+	assert.ErrorIs(t, err, ErrNoBundle)
+
+	restricted := &store.Token{Name: "other-base", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, BundleIDs: []string{"another"}}
+	_, err = f.svc.Connections(t.Context(), restricted, f.slug)
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle is as an unknown one")
+	err = f.svc.DeleteConnection(t.Context(), restricted, f.slug, made.ID)
+	assert.ErrorIs(t, err, ErrNoBundle)
+
+	require.NoError(t, f.svc.DeleteConnection(t.Context(), f.tok, f.slug, made.ID))
+	_, err = f.repo.GetConnection(t.Context(), made.ID)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	err = f.svc.DeleteConnection(t.Context(), f.tok, f.slug, made.ID)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+
+	entries, err := f.repo.AuditAfter(t.Context(), 0, 20)
+	require.NoError(t, err)
+	actions := make([]string, 0, len(entries))
+	for _, e := range entries {
+		actions = append(actions, e.Action)
+	}
+	assert.Equal(t, []string{"bundle.create", store.ActionConnectionCreate, store.ActionConnectionUpdate, store.ActionConnectionUpdate,
+		store.ActionConnectionDelete}, actions, "oldest first; a refused door writes no row, and a sync that changed nothing writes no row")
+	for _, e := range entries {
+		detail, _ := json.Marshal(e.Detail)
+		assert.NotContains(t, string(detail), "s-1", "the audit's detail carries identifiers alone")
+		assert.False(t, strings.Contains(string(detail), "refresh_token"), "never a credential")
+	}
+}
+
+// ms is an instant as the database keeps it: a millisecond.
+func ms(t time.Time) time.Time { return t.Truncate(time.Millisecond) }
+
+func TestRefusedByRule(t *testing.T) {
+	assert.True(t, refusedByRule(&policyError{reason: "x", cause: ErrForbidden}))
+	assert.True(t, refusedByRule(ErrInvalidPath))
+	assert.False(t, refusedByRule(errors.New("the store's")))
+	assert.False(t, refusedByRule(nil))
+}

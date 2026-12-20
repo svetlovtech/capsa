@@ -303,6 +303,9 @@ type Store interface {
 	ConnectionRefused(ctx context.Context, id int64) error
 	ConnectionDue(ctx context.Context, id int64) error
 	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
+	// BundleByID is a bundle's row by its id — the pass of the connections reads it to write into the bundle a
+	// connection is bound to. An unknown id is ErrNotFound.
+	BundleByID(ctx context.Context, id string) (*Bundle, error)
 	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
 	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
 	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,
