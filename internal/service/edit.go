@@ -597,7 +597,8 @@ type fmPair struct {
 // in the span. A comment under a value of one line is no line of it, wherever it is indented; a block scalar's
 // and a collection's deeper lines are theirs.
 func (p fmPair) oneLine(lines []string) bool {
-	if p.kind != yaml.AliasNode && !(p.kind == yaml.ScalarNode && p.style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0) {
+	scalar := p.kind == yaml.AliasNode || p.kind == yaml.ScalarNode && p.style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0
+	if !scalar {
 		return false
 	}
 	_, err := fmValues(blockText(lines[:p.line+1]))
