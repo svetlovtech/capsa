@@ -47,9 +47,9 @@ type staleTask struct {
 	token                        string
 }
 
-// staleRows reads one of the janitor's lists.
-func staleRows(ctx context.Context, q querier, statement string, limit int) ([]staleTask, error) {
-	rows, err := q.QueryContext(ctx, statement, limit)
+// staleRows reads one of the janitor's lists; args are the statement's parameters, the limit first.
+func staleRows(ctx context.Context, q querier, statement string, args ...any) ([]staleTask, error) {
+	rows, err := q.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, mapErr(err)
 	}

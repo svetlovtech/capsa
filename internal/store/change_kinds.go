@@ -23,6 +23,9 @@ const (
 	ActionTaskRelease  = "task.release"
 	ActionTaskCancel   = "task.cancel"
 	ActionTaskReopen   = "task.reopen"
+	// ActionTaskLeaseSoon is the janitor's announcement that a live lease has a third of its length or less left,
+	// once a lease. It stands in the feed — a webhook's pass posts it as any change — and is no write of the Task.
+	ActionTaskLeaseSoon = "task.lease_soon"
 	// task.reorder is ActionTaskReorder and task.note is ActionTaskNote, beside their families.
 
 	ActionSkillPut          = "skill.put"
@@ -112,7 +115,7 @@ var changeActions = []string{
 	ActionConceptPut, ActionConceptEdit, ActionConceptDeprecate, ActionConceptDelete, ActionConceptRestore,
 	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
-	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder,
+	ActionTaskCancel, ActionTaskReopen, ActionTaskReorder, ActionTaskLeaseSoon,
 	ActionSkillPut, ActionSkillReplaceFiles,
 	ActionBundleImport, ActionBundleImportSkills, ActionBundleDelete, ActionBundleMigrate,
 	ActionPluginEnable, ActionPluginDisable,

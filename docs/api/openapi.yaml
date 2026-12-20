@@ -2523,6 +2523,8 @@ paths:
                               type: string
                             expires_at:
                               type: string
+                            warned:
+                              type: boolean
                         notes:
                           type: integer
                         rank:

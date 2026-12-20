@@ -78,11 +78,14 @@ type LeaseView struct {
 	Machine   string    `json:"machine"`
 	ClaimedAt time.Time `json:"claimed_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Warned says the janitor announced the lease as about to run out (task.lease_soon): the server said it, and the
+	// page words it from here — never from its own clock.
+	Warned bool `json:"warned"`
 }
 
 func leaseView(l *store.TaskLease) LeaseView {
 	return LeaseView{Holder: l.Holder, Session: known(l.Session), Harness: known(l.Harness), Machine: known(l.Machine),
-		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil}
+		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil, Warned: l.Announced}
 }
 
 // withLease is d with one entry more: when a lease runs out, why it went.
