@@ -36,7 +36,7 @@ const (
 
 // newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
-	var tokenName, tokenScopes, tokenBundles, tokenTools, tokenExpires, tokenFor string
+	var tokenName, tokenScopes, tokenBundles, tokenTools, tokenExpires, tokenFor, tokenWebhook string
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Create, list and revoke bearer tokens",
@@ -92,6 +92,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			}
 			plaintext, tok, err := svc.MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
 				For: tokenFor, Name: tokenName, Scopes: splitCommas(tokenScopes), Bundles: splitCommas(tokenBundles), Tools: splitCommas(tokenTools), ExpiresAt: expiresAt,
+				Webhook: tokenWebhook,
 			})
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
@@ -120,6 +121,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")
 	create.Flags().StringVarP(&tokenExpires, "expires", "e", "", "how long the token lives: a number and one of the clock's units — 30d, 12h, 90m (empty: until it is revoked)")
 	create.Flags().StringVarP(&tokenFor, "for", "f", "", "make the token for this account, by its login: within what it holds, never admin, never for another administrator (empty: the installation's token)")
+	create.Flags().StringVarP(&tokenWebhook, "webhook", "w", "", "the https address of a webhook: a change the token may read is posted to it, signed, identifiers alone — a public host, 443 or no port (SECURITY.md); its secret is shown once")
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
 	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
 	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http, or with --hub: the server's address")
@@ -180,6 +182,9 @@ type tokenLine struct {
 	// UserID and UserLogin name the account a token is made for; both are absent on the installation's.
 	UserID    string `json:"user_id,omitempty"`
 	UserLogin string `json:"user_login,omitempty"`
+	// Webhook is the token's webhook — the host of its address alone and the delivery's state; absent on a token
+	// that names none, and never the secret.
+	Webhook *store.TokenWebhook `json:"webhook,omitempty"`
 }
 
 // allBundles is what an unrestricted token's `bundles` says in the listing.
@@ -192,7 +197,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 		line := tokenLine{
 			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
 			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
-			UserID: t.UserID, UserLogin: t.UserLogin,
+			UserID: t.UserID, UserLogin: t.UserLogin, Webhook: t.Webhook,
 		}
 		if t.AllBundles {
 			line.Bundles = allBundles
@@ -244,6 +249,9 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, a
 	}
 	if tok.ExpiresAt != nil {
 		out["expires_at"] = tok.ExpiresAt // absent: the token lives until it is revoked
+	}
+	if tok.WebhookSecret != "" {
+		out["webhook"], out["webhook_secret"] = tok.Webhook, tok.WebhookSecret // the secret beside the value, the once
 	}
 	if tok.UserID != "" {
 		out["user_id"], out["user_login"] = tok.UserID, tok.UserLogin // absent: the installation's token
