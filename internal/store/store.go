@@ -145,6 +145,11 @@ type Store interface {
 	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
+	// ListConceptPaths answers the paths of the live concepts a filter keeps — the searches' own filter, the stale
+	// filter included — in path order, and how many it keeps in all: paths are the first limit of them (under one,
+	// every one), count every one. Current knowledge alone; a Task is never among them. The bundle asked for and the
+	// token's restriction hold as in every search mode: a bundle outside it keeps nothing.
+	ListConceptPaths(ctx context.Context, f *Filter, limit int) (paths []string, count int, err error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)

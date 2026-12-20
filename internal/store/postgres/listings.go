@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -164,6 +165,54 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 		return nil, fmt.Errorf("list concepts: %w", err)
 	}
 	return out, nil
+}
+
+// staleAtSQL says a concept's row is stale at the clock given as the next parameter: its stale_after has passed, or
+// is malformed — the rule of Hit.StaleAt, read as the freshness count reads it. A row that names neither is not stale.
+const staleAtSQL = `COALESCE((c.data->>'stale_malformed')::boolean, false) OR COALESCE((c.data->>'stale_after')::bigint <= `
+
+// ListConceptPaths answers the paths of the live concepts the filter keeps, in path order — the first limit, every
+// one under a limit of one or less — and how many it keeps in all. The filter is the searches' own statement on the
+// concept's row; the stale filter, which a search applies to the candidates it ranked, is asked of the row here. A Task
+// is not a document to retire and never stands among the paths. The count is the statement's own, read with the page.
+func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) ([]string, int, error) {
+	allowed, ok := allowedBundles(f)
+	if !ok {
+		return nil, 0, nil
+	}
+	q := &stmt{}
+	q.sql = `SELECT c.path, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> 'Task'`
+	q.filter(f, allowed)
+	if !f.Stale.None() {
+		stale := staleAtSQL + q.param(time.Now().UnixMilli()) + `, false)`
+		if f.Stale == store.StaleOnly {
+			q.add(` AND (` + stale + `)`)
+		} else {
+			q.add(` AND NOT (` + stale + `)`)
+		}
+	}
+	q.add(` ORDER BY c.path COLLATE "C"`)
+	if limit > 0 {
+		q.add(` LIMIT ` + q.param(limit))
+	}
+	rows, err := s.db.QueryContext(ctx, q.sql, q.args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var paths []string
+	count := 0
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p, &count); err != nil {
+			return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
+		}
+		paths = append(paths, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
+	}
+	return paths, count, nil
 }
 
 // ListConceptsByType lists the concepts of the bundle with the type, in path order: under TypedQuery.Prefix, with
