@@ -1021,7 +1021,9 @@ func TestEditConceptFrontmatterKeysOfTheParser(t *testing.T) {
 // The guard: after the splice every other root value is what it was, and the edited key reads as the caller
 // wrote it — or the edit is refused, nothing written and no audit row. The lines a set or a clear must leave
 // stand are made true rather than left to the final parse: a blank line a `|+` neighbour swallows, an anchor a
-// value redefines, a `...` that ends the document, the next pair's `?`, a comment under a plain scalar.
+// value redefines, a `...` that ends the document, the next pair's `?`, a comment under a plain scalar; a
+// NaN is equal to itself, and a quoted scalar of more lines is one value — its last line though it reads like
+// a comment, and a `...` inside it.
 func TestEditConceptFrontmatterGuard(t *testing.T) {
 	const body = "---\n# T\n\nText.\n"
 	one := func(key, value string) map[string]string { return map[string]string{key: value} }
@@ -1034,6 +1036,9 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 	}
 	const keep = "type: Note\ndescription: |+\n  Keep\nx: old\n\nowner: team\n"
 	const anchor = "type: Note\nowner: &g team\nx: old\ntitle: *g\n"
+	const anchorNan = "type: Note\nowner: &g .nan\nx: old\ntitle: *g\n"
+	const quotedComment = "type: Note\nx: \"hello\n  #end\"\n"
+	const quotedDots = "  type: Note\n  x: \"hello\n  ...\n  end\"\n"
 	cases := []tc{
 		{"a blank line a |+ neighbour swallows: the clear is refused", keep, &Edit{Clear: "x"},
 			"", `clearing "x" would change another key of the frontmatter`},
@@ -1061,6 +1066,40 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 			"---\ntype: Note\nx: new\n...\n  # keep\n" + body, ""},
 		{"the document's end with a deeper comment after it: a clear", "type: Note\nx: |\n  old\n...\n  # keep\n", &Edit{Clear: "x"},
 			"---\ntype: Note\n...\n  # keep\n" + body, ""},
+		// A NaN is equal to itself: it is set, and it blocks no edit beside it — alone, under a collection, through an alias.
+		{"a NaN is set", "type: Note\nx: old\n", &Edit{Set: one("x", ".nan")},
+			"---\ntype: Note\nx: .nan\n" + body, ""},
+		{"an unchanged NaN in another key blocks nothing: a key is added", "type: Note\nx: .nan\n", &Edit{Set: one("y", "new")},
+			"---\ntype: Note\nx: .nan\ny: new\n" + body, ""},
+		{"a NaN under a collection in another key blocks nothing", "type: Note\nx:\n  a: [.nan]\n", &Edit{Set: one("y", "new")},
+			"---\ntype: Note\nx:\n  a: [.nan]\ny: new\n" + body, ""},
+		{"a NaN an alias reads is the same NaN: the set beside it stands", anchorNan, &Edit{Set: one("x", "plain")},
+			"---\ntype: Note\nowner: &g .nan\nx: plain\ntitle: *g\n" + body, ""},
+		{"an anchor a NaN is aliased by is not redefined", anchorNan, &Edit{Set: one("x", "&g 1")},
+			"", `setting "x" would change another key of the frontmatter`},
+		// A quoted scalar of more lines is one value: its last line is taken though it reads like a comment,
+		// and a `...` inside it is content, never the document's end — a block at the first column is no file
+		// of capsa's: the parser reads the marker there and refuses the block.
+		{"a quoted scalar's last line reads like a comment: a set takes it whole", quotedComment, &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n" + body, ""},
+		{"a quoted scalar's last line reads like a comment: a clear takes it whole", quotedComment, &Edit{Clear: "x"},
+			"---\ntype: Note\n" + body, ""},
+		{"a quoted scalar's last line reads like a comment, the next pair after it: a clear", "type: Note\nx: \"hello\n  #end\"\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\ny: 2\n" + body, ""},
+		{"a ... inside a quoted scalar is content: a set takes it whole", quotedDots, &Edit{Set: one("x", "new")},
+			"---\n  type: Note\n  x: new\n" + body, ""},
+		{"a ... inside a quoted scalar is content: a clear takes it whole", quotedDots, &Edit{Clear: "x"},
+			"---\n  type: Note\n" + body, ""},
+		{"a ... inside a single-quoted scalar is content: a clear", "  type: Note\n  x: 'hello\n  ...\n  end'\n", &Edit{Clear: "x"},
+			"---\n  type: Note\n" + body, ""},
+		{"a key is added after a quoted scalar that holds ...", quotedDots, &Edit{Set: one("y", "new")},
+			"---\n  type: Note\n  x: \"hello\n  ...\n  end\"\n  y: new\n" + body, ""},
+		{"a real ... after a quoted scalar of two lines: a set leaves it", "type: Note\nx: \"hello\nworld\"\n...\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n" + body, ""},
+		{"a real ... after a quoted scalar of two lines: a clear leaves it", "type: Note\nx: \"hello\nworld\"\n...\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n...\n" + body, ""},
+		{"a real ... after a quoted scalar whose last line reads like a comment", quotedComment + "...\n# keep\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n# keep\n" + body, ""},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1095,7 +1134,7 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 				for k, val := range c.edit.Set {
 					alone, err := fmValues(k + ": " + val + "\n")
 					require.NoError(t, err)
-					assert.Equal(t, alone[k], read[k], "the key reads as the value reads alone")
+					assert.True(t, equalValues(read[k], alone[k]), "the key reads as the value reads alone")
 				}
 			}
 			assert.Len(t, auditEntries(t, repo), rows+1, "one audit row")
