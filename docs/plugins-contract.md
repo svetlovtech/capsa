@@ -296,8 +296,15 @@ red before it ships. **What the suite checks, as a list:**
    stood.
 9. **The log.** No log line of the suite's run carries a text (rule 1).
 
-The core's `TestBuiltInsConform` walks `plugin.All` and runs 1–9 for each; a
-plugin's own `TestConforms` runs 3–6 and 9 against the fake `Host`.
+**The suite stands.** A plugin's own test runs `sdctest.Conform(t, ext)`:
+checks 2–6 and 9 against the fake `Host`. The checks 3–6 are functions over
+any `Host` — `sdctest.Run(t, sdctest.Checks{Host, Log, Bundle, Leased, Budget, SeatLease})`
+— so the core runs them over its own service in the service's test, with the
+rows read from its store; `sdctest.NoTextInLog` is check 9 over its log. The
+core's `TestBuiltInsConform` reads 1 and 2 over `plugin.All` and runs every
+registered extension through `Conform`; 7 and 8 are the doors' own tests. The
+fake is a model of the contract, not of the service: a `Host` that writes a row
+on a refused write is red.
 
 ## 4. The seams, in the order they are cut
 

@@ -1,0 +1,99 @@
+package service
+
+// The service is the Host (sdk.Host): the suite's checks 3–6 run over it on PostgreSQL, and its other offers are
+// read here. No door calls it; a plugin's code does, given the service by the composition root.
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"log/slog"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+	"github.com/svetlovtech/capsa/sdk"
+	"github.com/svetlovtech/capsa/sdk/sdctest"
+)
+
+// auditRows is the suite's reading of the store's audit log: the rows the feed shows, oldest first, with the
+// token and the detail the row's data carries.
+type auditRows struct {
+	t        *testing.T
+	db       queryer
+	bundleID string
+}
+
+// queryer is what the fixture's database is to the reader.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func (r auditRows) Rows() []sdctest.Row {
+	rows, err := r.db.QueryContext(r.t.Context(), `SELECT action, bundle_id, path, data FROM audit_log WHERE changed ORDER BY seq`)
+	require.NoError(r.t, err)
+	defer rows.Close()
+	var out []sdctest.Row
+	for rows.Next() {
+		var row sdctest.Row
+		var bundleID, path *string
+		var data struct {
+			Token  string          `json:"token"`
+			Actor  string          `json:"actor"`
+			Detail json.RawMessage `json:"detail"`
+		}
+		require.NoError(r.t, rows.Scan(&row.Action, &bundleID, &path, &data))
+		require.NoError(r.t, json.Unmarshal(data.Detail, &row.Detail))
+		row.TokenID, row.Actor = data.Token, data.Actor
+		if bundleID != nil {
+			row.BundleID = *bundleID
+		}
+		if path != nil {
+			row.Path = *path
+		}
+		out = append(out, row)
+	}
+	require.NoError(r.t, rows.Err())
+	return out
+}
+
+// taskRule is the core's leased type as the suite writes it: the rule tasks' code sets by its literal to-day.
+var taskRule = sdk.TypeRule{Type: okf.TaskType, Statuses: []string{okf.TaskOpen, okf.TaskInProgress, okf.TaskDone}, Current: false, Leased: true}
+
+// TestTheServiceIsTheHost runs the suite's checks over the real Host on PostgreSQL.
+func TestTheServiceIsTheHost(t *testing.T) {
+	f := newServiceFixture(t)
+	log := &bytes.Buffer{}
+	svc := New(f.repo, nil, slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})), Config{})
+	_, err := svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	b := f.base(t)
+	sb := bundleOf(b)
+	claim := func(t testing.TB, path, holder string) {
+		t.Helper()
+		_, err := svc.ClaimTask(t.Context(), &store.Token{ID: holder, Name: "y", Scopes: []string{store.ScopeWrite}, AllBundles: true}, f.slug, path, "")
+		require.NoError(t, err)
+	}
+	sdctest.Run(t, sdctest.Checks{Host: svc, Log: auditRows{t: t, db: f.db}, Bundle: sb, Leased: taskRule, SeatLease: claim})
+	sdctest.NoTextInLog(t, log.String())
+
+	// The offers the checks do not read.
+	ctx := t.Context()
+	free := sdk.Caller{ID: "tok", Name: "tok", Scopes: []string{store.ScopeRead}}
+	got, err := svc.BundleFor(ctx, free, f.slug)
+	require.NoError(t, err)
+	require.Equal(t, sb, got)
+	_, err = svc.BundleFor(ctx, free, "no-such-bundle")
+	require.ErrorIs(t, err, ErrNoBundle)
+	restricted := sdk.Caller{Scopes: []string{store.ScopeRead}, BundleIDs: []string{"another"}}
+	_, err = svc.BundleFor(ctx, restricted, f.slug)
+	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers as an unknown one")
+	require.Equal(t, []string{"another"}, svc.FilterFor(restricted).BundleIDs)
+	require.Nil(t, svc.Embed(), "no provider is configured")
+	require.NotPanics(t, func() { svc.Wake() })
+	require.True(t, svc.Fit(sdk.WriteResult{}))
+	require.False(t, svc.Fit(make([]byte, sdk.BudgetBytes)))
+}
