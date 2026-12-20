@@ -26,7 +26,7 @@ var Tasks = Info{
 	Title:   "Tasks",
 	Summary: "Tasks with a lease, claimed and closed by agents, and the Board that lists them.",
 	Default: true,
-	Group:   "tasks",
+	Group:   GroupTasks,
 	Section: "/board",
 }
 
@@ -75,6 +75,67 @@ func OfGroup(group string) (Info, bool) {
 		}
 	}
 	return Info{}, false
+}
+
+// The tool groups (CAPSA_TOOLS): the configuration decides what an agent sees, and a token's
+// scopes decide what it may call. A token's catalog is the installation's groups met with its
+// own (docs/mcp.md §3). A plugin owns a group by its name, and the doors — the tools' and the
+// HTTP routes' — read the names here: the leaf is what every one of them imports.
+const (
+	GroupMemory = "memory"
+	GroupTasks  = "tasks"
+	GroupLint   = "lint"
+	// GroupLiteral is the literal search (memory_grep), off by default: an empty CAPSA_TOOLS is every
+	// group but this one, and a list names it to turn it on. A token may carry it as its own group.
+	GroupLiteral = "literal"
+	// GroupCore is the core profile, within memory: the tools every agent needs. A list holding
+	// both is memory.
+	GroupCore = "core"
+)
+
+// AllGroups is every group that is on by default, in the order they are documented; the literal
+// group is not among them.
+var AllGroups = []string{GroupMemory, GroupTasks, GroupLint}
+
+// groupNames is every name a group list may hold: the groups and core.
+var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
+
+// A tool group that left capsa is an unknown group like any other, and the message says it
+// was removed — never silently.
+const (
+	removedGroupSkills      = "skills"
+	removedGroupConsolidate = "consolidate"
+)
+
+// ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): a comma-separated
+// allow-list of the groups and of core. An unknown name is refused, the order does not matter,
+// a duplicate is dropped, and an empty value means every group that is on by default. Memory is
+// always on unless the list narrows it to core.
+func ParseGroups(s string) ([]string, error) {
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(s, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		switch name {
+		case removedGroupSkills:
+			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
+		case removedGroupConsolidate:
+			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(groupNames, ", "))
+		}
+		if !slices.Contains(groupNames, name) {
+			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))
+		}
+		seen[name] = true
+	}
+	if len(seen) == 0 {
+		return slices.Clone(AllGroups), nil
+	}
+	if !seen[GroupCore] {
+		seen[GroupMemory] = true // memory is always on, unless the list narrows it to core
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
 }
 
 // Parse reads CAPSA_PLUGINS: nil for an empty value (the variable is unset),

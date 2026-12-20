@@ -21,6 +21,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -863,7 +864,7 @@ func TestToolGroupsConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
-	assert.Equal(t, mcp.AllGroups, cfg.Tools, "the default is every group")
+	assert.Equal(t, plugin.AllGroups, cfg.Tools, "the default is every group")
 
 	for name, c := range map[string]struct {
 		env  string
@@ -874,7 +875,7 @@ func TestToolGroupsConfig(t *testing.T) {
 		"duplicate":  {"lint,lint", []string{groupLint, groupMemory}},
 		"two groups": {"tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		"all three":  {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
-		"empty":      {",", mcp.AllGroups},
+		"empty":      {",", plugin.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(envTools, c.env)
@@ -1369,7 +1370,7 @@ func TestNewServiceCarriesTheToolGroups(t *testing.T) {
 		{"core", []string{"core"}},
 		{"memory,literal", []string{"memory", "literal"}},
 	} {
-		groups, err := mcp.ParseGroups(c.variable)
+		groups, err := plugin.ParseGroups(c.variable)
 		require.NoError(t, err)
 		svc, err := (&Config{Tools: groups}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
