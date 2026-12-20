@@ -7,6 +7,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -108,7 +109,11 @@ func (s *Service) BundleFor(ctx context.Context, c sdk.Caller, slug string) (sdk
 // FilterFor is the search's filter as the service makes it for the caller (filterOf), with nothing of a
 // query in it: BundleIDs are the token's alone, and a plugin narrows the rest.
 func (s *Service) FilterFor(c sdk.Caller) sdk.Filter { //nolint:gocritic // the contract's signature (sdk.Host)
-	return filterOf(&Query{}, tokenOf(&c))
+	f := filterOf(&Query{}, tokenOf(&c))
+	// The restriction handed to a plugin is a copy: a plugin changes the filter it was handed as it
+	// will, and the caller's — the token's — stays what the token says.
+	f.BundleIDs = slices.Clone(f.BundleIDs)
+	return f
 }
 
 // Audit is the one best-effort row (auditNote): identifiers only, the actor the caller's. The row stands in

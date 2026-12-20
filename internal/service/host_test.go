@@ -94,6 +94,10 @@ func TestTheServiceIsTheHost(t *testing.T) {
 	_, err = svc.BundleFor(ctx, restricted, f.slug)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers as an unknown one")
 	require.Equal(t, []string{"another"}, svc.FilterFor(restricted).BundleIDs)
+	handed := svc.FilterFor(restricted)
+	handed.BundleIDs[0] = "changed" // a plugin changes the filter it was handed
+	require.Equal(t, []string{"another"}, restricted.BundleIDs, "the filter handed to a plugin is a copy: the caller's restriction stays")
+	require.Equal(t, []string{"another"}, svc.FilterFor(restricted).BundleIDs)
 	require.Nil(t, svc.Embed(), "no provider is configured")
 	require.NotPanics(t, func() { svc.Wake() })
 	require.True(t, svc.Fit(sdk.WriteResult{}))

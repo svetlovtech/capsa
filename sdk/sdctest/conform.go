@@ -201,11 +201,17 @@ func (c *Checks) restriction(t *testing.T) {
 
 	free := sdk.Caller{ID: "tok-free", Name: "free", Scopes: []string{"read"}}
 	for _, caller := range []sdk.Caller{free, foreign} {
+		// The restriction is kept apart from every slice the Host may hand back: the caller's own is
+		// compared with it after the filter was changed, in place, and so is the next ask's.
+		want := slices.Clone(caller.BundleIDs)
 		f := c.Host.FilterFor(caller)
-		require.ElementsMatch(t, caller.BundleIDs, f.BundleIDs, "BundleIDs are the token's alone")
-		f.BundleIDs = append(f.BundleIDs, c.Bundle.ID) // whatever a plugin asks of the filter it was handed
+		require.ElementsMatch(t, want, f.BundleIDs, "BundleIDs are the token's alone")
+		if len(f.BundleIDs) > 0 {
+			f.BundleIDs[0] = c.Bundle.ID // an element of the filter it was handed, in place: whatever a plugin asks of it
+		}
+		require.Equal(t, want, caller.BundleIDs, "the caller's restriction stays the caller's")
 		f2 := c.Host.FilterFor(caller)
-		require.ElementsMatch(t, caller.BundleIDs, f2.BundleIDs, "the next ask is the token's again: never widened")
+		require.ElementsMatch(t, want, f2.BundleIDs, "the next ask is the token's again: never widened")
 	}
 }
 
