@@ -184,18 +184,6 @@ export default function SearchScreen({ me }) {
     }
   }, [])
 
-  // An ask handed while this screen stands mounted — from the bell's panel,
-  // open over the screen it leads to — fills the fields as the first mount's
-  // does: the words, the legs logged and the base.
-  useEffect(() => {
-    if (last) return
-    return onAsk((handed) => {
-      setText(handed.text)
-      setLegs(handed.legs)
-      setBundle(handed.bundle)
-    })
-  }, [last])
-
   // The list a hit opens the concept from: the hits as the screen lists
   // them. What the screen shows is kept while it has answered.
   useEffect(() => {
@@ -285,6 +273,26 @@ export default function SearchScreen({ me }) {
   useEffect(() => {
     if (ask) run(ask.text, ask.legs)
   }, [])
+
+  // An ask handed while this screen stands mounted — from the bell's panel,
+  // open over the screen it leads to — runs as the first mount's does: the
+  // words, the legs logged and the base go to the fields and the search is
+  // asked at once, over a result the screen restores from the way back as over
+  // none. The listener stands whatever the screen restored: the ref keeps the
+  // latest `run`, with the reranker and the limit as they stand now, and a
+  // search in flight is ended by it as by a request of the user's own.
+  const latestRun = useRef(null)
+  latestRun.current = run
+  useEffect(
+    () =>
+      onAsk((handed) => {
+        setText(handed.text)
+        setLegs(handed.legs)
+        setBundle(handed.bundle)
+        latestRun.current(handed.text, handed.legs, undefined, handed.bundle)
+      }),
+    [],
+  )
 
   // A row of the block under the hits: its words run here, in the legs its
   // search was logged with and in its own base — the picker then shows the

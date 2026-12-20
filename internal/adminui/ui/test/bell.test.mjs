@@ -2,7 +2,9 @@
 // render alone, where no effect runs and no answer is in view: the state after a
 // read is reached by mounting the component itself, in a document made for the
 // test, with a stand-in answering the three routes. Here the read settles into the
-// count and the panel, with the browser's memory and where a browser refuses it.
+// count and the panel, with the browser's memory and where a browser refuses it —
+// and the Search screen the bell leads to takes a handed ask while it stands
+// mounted: run at once, over a result it restores as over none.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -79,6 +81,8 @@ class FakeElement extends FakeNode {
     this.style = {}
     this.shown = 0
     this.closed = 0
+    // A select's options: none, for nothing is drawn — React marks the chosen one among them.
+    this.options = []
   }
   setAttribute(name, value) {
     this.attributes[name] = String(value)
@@ -153,8 +157,47 @@ const ENTRY = `
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Bell } from '../../src/notifications.jsx'
+import SearchScreen from '../../src/search.jsx'
 import { NavContext, setLeaveGuard } from '../../src/router.jsx'
+import { api } from '../../src/api.js'
+import { handOff } from '../../src/misses-data.js'
+import * as walker from '../../src/walker.js'
 export { setLeaveGuard }
+// The way back from a hit, as the walker knows it: the search's list opened a concept, and Escape returns
+// to the list's screen — a mount that restores what it showed.
+export const toHit = () => {
+  walker.opened({ kind: 'search', slug: 'guide', back: '/search' })
+  walker.arrive({ bundle: 'guide', path: 'notes/a' })
+}
+export const backFromHit = () => walker.leave()
+// A turn of the event loop, taken inside the act: a read's answer comes as a chain of microtasks,
+// and every update of it lands inside the scope.
+const turn = () => new Promise((resolve) => setImmediate(resolve))
+// A miss's words handed on as the panel and the misses page hand them.
+export const hand = (row) =>
+  act(async () => {
+    handOff(row)
+    await turn()
+  })
+// The Search screen as the shell mounts it; the console's client stands in for the routes it reads.
+export function mountSearch(me, get, container) {
+  api.get = get
+  const root = createRoot(container)
+  return {
+    // The mount and the settle are each one act that takes a turn of the loop: the reads a mount starts
+    // answer as a chain of microtasks, and every update of it lands inside the scope.
+    render: () =>
+      act(async () => {
+        root.render(createElement(SearchScreen, { me }))
+        await turn()
+      }),
+    settle: () =>
+      act(async () => {
+        await turn()
+      }),
+    unmount: () => act(() => root.unmount()),
+  }
+}
 // The bell under the router's context, as the shell mounts it.
 export function mount(me, get, container, navigate) {
   const root = createRoot(container)
@@ -194,16 +237,21 @@ const get = async (url) => {
 // The tree's elements, in document order.
 const elements = (node) => node.childNodes.flatMap((c) => (c.nodeType === 1 ? [c, ...elements(c)] : []))
 
-test('the bell mounted: the read settles into the count and the panel, with a memory and where the browser refuses it', async (t) => {
-  const back = globals()
-  t.after(back)
+// built is the entry with the screens' sources behind it, as a browser would load them.
+async function built(t) {
   const dir = mkdtempSync(path.join(ui, 'node_modules', '.bell-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(path.join(dir, 'entry.mjs'), ENTRY)
   const out = path.join(dir, 'out')
   await build({ configFile: path.join(ui, 'vite.config.js'), root: ui, logLevel: 'silent', build: { ssr: path.join(dir, 'entry.mjs'), outDir: out, emptyOutDir: true, minify: false } })
   const file = readdirSync(out).find((name) => name.endsWith('.js') || name.endsWith('.mjs'))
-  const { mount, setLeaveGuard } = await import(pathToFileURL(path.join(out, file)).href)
+  return import(pathToFileURL(path.join(out, file)).href)
+}
+
+test('the bell mounted: the read settles into the count and the panel, with a memory and where the browser refuses it', async (t) => {
+  const back = globals()
+  t.after(back)
+  const { mount, setLeaveGuard } = await built(t)
 
   // A throw after the read — outside any act — is the failure this gate is for: none is let through.
   const thrown = []
@@ -297,4 +345,72 @@ test('the bell mounted: the read settles into the count and the panel, with a me
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual(thrown.map((e) => String(e?.message || e)), [], 'nothing threw after a read')
   process.env.NODE_ENV = nodeEnv
+})
+
+test('the Search screen mounted takes a handed ask as it arrives and runs it — over a result it restores too', async (t) => {
+  const back = globals()
+  t.after(back)
+  process.env.NODE_ENV = 'development'
+  t.after(() => {
+    process.env.NODE_ENV = nodeEnv
+  })
+  const asked = []
+  // A miss as the misses route answers it: its words, the leg its search was logged in and its base.
+  const row = (query, mode, bundle) => ({ query, mode, bundle, tool: 'memory_search', times: 3, results: 0, entry: 11, last_at: at(1) })
+  const get = async (url) => {
+    if (url.startsWith('/api/admin/search?')) {
+      asked.push(url)
+      return { hits: [], latency_ms: 4 }
+    }
+    if (url === '/api/admin/bundles') return []
+    if (url.startsWith('/api/admin/queries/misses')) return { days: 7, searches: 0, empty: 0, weak: 0, rows: [], attempts: null, more: false, next_cursor: null }
+    throw new Error(`no stand-in for ${url}`)
+  }
+  const { mountSearch, hand, toHit, backFromHit } = await built(t)
+  const thrown = []
+  const onRejection = (e) => thrown.push(e)
+  process.on('unhandledRejection', onRejection)
+  t.after(() => process.off('unhandledRejection', onRejection))
+
+  const document = globalThis.document
+  const container = document.createElement('div')
+  document.documentElement.appendChild(container)
+  const input = () => elements(container).find((el) => el.getAttribute('id') === 'query')
+
+  // A screen mounted anew asks no search; an ask handed while it stands is run at once — its words,
+  // the leg it was logged in and its base — and the fields say the same.
+  const first = mountSearch({ login: 'ada', role: 'member' }, get, container)
+  t.after(() => first.unmount())
+  await first.render()
+  await first.settle()
+  assert.deepEqual(asked, [], 'a mount with no ask asks no search')
+  await hand(row('first words', 'fts', 'guide'))
+  assert.deepEqual(asked, ['/api/admin/search?q=first+words&limit=5&bundle=guide&mode=word'], 'the handed ask runs where the screen stands')
+  await first.settle()
+  assert.equal(String(input()?.value), 'first words', 'and the field holds its words')
+  assert.match(container.textContent, /Nothing matched in this leg\./)
+  await first.unmount()
+
+  // The way back from a hit: the screen restores what it showed and asks for nothing again — and an
+  // ask handed over that result is run as over none, both legs of a hybrid ask in the base it names.
+  toHit()
+  backFromHit()
+  const again = mountSearch({ login: 'ada', role: 'member' }, get, container)
+  t.after(() => again.unmount())
+  await again.render()
+  await again.settle()
+  assert.equal(asked.length, 1, 'the way back asks for nothing again')
+  assert.equal(String(input()?.value), 'first words', 'the screen restored what it showed')
+  await hand(row('second words', 'hybrid', 'ops'))
+  assert.deepEqual(
+    asked.slice(1),
+    ['/api/admin/search?q=second+words&limit=5&bundle=ops&mode=vector', '/api/admin/search?q=second+words&limit=5&bundle=ops&mode=word'],
+    'the ask runs over the restored result',
+  )
+  await again.settle()
+  assert.equal(String(input()?.value), 'second words', 'the fields take the handed ask over the restored one')
+  await again.unmount()
+
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(thrown.map((e) => String(e?.message || e)), [], 'nothing threw after a hand')
 })

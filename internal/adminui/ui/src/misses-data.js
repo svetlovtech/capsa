@@ -76,9 +76,9 @@ export function sentence(parts) {
 export const MISS_CAVEAT = 'A later result can reflect changed filters and does not prove relevance.'
 
 // The way from Today's card — and the bell — to Search: the words wait in the
-// page's memory until the screen mounts and takes them. A screen that stands
-// mounted already takes them as they arrive: it listens (onAsk), and then
-// nothing waits for a later mount.
+// page's memory until the screen mounts and takes them, and are run there. A
+// screen that stands mounted already takes them as they arrive and runs them:
+// it listens (onAsk), and then nothing waits for a later mount.
 let waiting = null
 let told = null
 
