@@ -7,7 +7,7 @@ import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
 import Misses from './misses.jsx'
-import { MISS_DAYS, askOf, takeAsk } from './misses-data.js'
+import { MISS_DAYS, askOf, onAsk, takeAsk } from './misses-data.js'
 import * as walker from './walker.js'
 import { InspectSwitch, useInspect } from './inspect.jsx'
 import { withInspect } from './inspect.js'
@@ -183,6 +183,18 @@ export default function SearchScreen({ me }) {
       live = false
     }
   }, [])
+
+  // An ask handed while this screen stands mounted — from the bell's panel,
+  // open over the screen it leads to — fills the fields as the first mount's
+  // does: the words, the legs logged and the base.
+  useEffect(() => {
+    if (last) return
+    return onAsk((handed) => {
+      setText(handed.text)
+      setLegs(handed.legs)
+      setBundle(handed.bundle)
+    })
+  }, [last])
 
   // The list a hit opens the concept from: the hits as the screen lists
   // them. What the screen shows is kept while it has answered.

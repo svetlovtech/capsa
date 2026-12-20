@@ -75,18 +75,32 @@ export function sentence(parts) {
 // they hold one.
 export const MISS_CAVEAT = 'A later result can reflect changed filters and does not prove relevance.'
 
-// The way from Today's card to Search: the words wait in the page's memory
-// until the screen mounts and takes them.
+// The way from Today's card — and the bell — to Search: the words wait in the
+// page's memory until the screen mounts and takes them. A screen that stands
+// mounted already takes them as they arrive: it listens (onAsk), and then
+// nothing waits for a later mount.
 let waiting = null
+let told = null
 
 export function handOff(row) {
-  waiting = askOf(row)
+  const ask = askOf(row)
+  if (told) told(ask)
+  else waiting = ask
 }
 
 export function takeAsk() {
   const ask = waiting
   waiting = null
   return ask
+}
+
+// onAsk is the mounted Search screen's ear: called with an ask as it is
+// handed, until the function it returns ends the listening.
+export function onAsk(fn) {
+  told = fn
+  return () => {
+    if (told === fn) told = null
+  }
 }
 
 // The reviewed set: the cases an editor kept from the misses of a base, asked again by
