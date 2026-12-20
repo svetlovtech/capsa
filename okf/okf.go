@@ -349,6 +349,11 @@ func (c *Concept) IsCurrent() bool {
 // DocumentType is the type WrapDocument gives a plain markdown file.
 const DocumentType = "Document"
 
+// AssetType is the type of an asset: a file of a bundle whose text's chunks and vectors are a concept's and
+// whose bytes live in a file store (docs/files.md). An asset is current knowledge as a Document is: the
+// searches find it and memory_list lists it.
+const AssetType = "Asset"
+
 // WrapDocument turns a plain markdown file (no OKF frontmatter) into a concept: frontmatter with a type, a
 // title from the first ATX heading (or the path), a description from the first prose line, and `generated` by
 // the importing process. Such a concept is a projection of a document that is not maintained as OKF (a README,
