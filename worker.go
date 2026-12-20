@@ -12,9 +12,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The bounds of the worker's passes: how long one runs, at most, under a context of its own. Before them a call
-// that waited on a lock, or on a database that did not answer, held the whole worker — the janitor of the leases
-// with it, at every tick that followed.
+// The bounds of the worker's passes: how long one runs, at most, under a context of its own. Without one a call
+// that waits on a lock, or on a database that does not answer, holds the whole worker — the janitor of the leases
+// with it, at every tick that follows.
 const (
 	// janitorBound bounds the lease janitor. Its batch is a thousand stale tasks, a read and a write each, a
 	// database at a time, and every request is one transaction: a cut between two leaves a task with no lease,
@@ -36,7 +36,7 @@ const (
 
 	// queryLogPruneInterval is how often the worker runs its hour's passes — the retentions, the purge and the
 	// record of the weeks: on the first pass, then not more than once an hour. A delete's page costs more than a
-	// read's, and once the log is kept there is little to delete.
+	// read's, and once a log is kept there is little to delete.
 	queryLogPruneInterval = time.Hour
 )
 
@@ -59,8 +59,8 @@ type workerPass struct {
 	// bound is how long the pass runs, at most, under a context of its own. A pass that runs out is named once
 	// by the walk, which goes on to the next.
 	bound time.Duration
-	// run is the pass under the context the walk gives it. It names its own failures in its own words, as the
-	// worker always did, and answers stopped(ctx) at its end: nil for a failure of its own, which it named. The
+	// run is the pass under the context the walk gives it. It names its own failures in its own words, and
+	// answers stopped(ctx) at its end: nil for a failure of its own, which it named. The
 	// walk reads one thing in it — the bound's end, which it names once.
 	run func(ctx context.Context) error
 }
@@ -287,8 +287,8 @@ func stopped(ctx context.Context) error {
 	return nil
 }
 
-// silenced says whether a pass's failure is said elsewhere, so the pass says nothing: the worker's own end, as
-// before the list, or the bound's end, which the walk names once, by the pass's name.
+// silenced says whether a pass's failure is said elsewhere, so the pass says nothing: the worker's own end, which
+// is no failure, or the bound's end, which the walk names once, by the pass's name.
 func silenced(ctx context.Context, err error) bool {
 	return errors.Is(err, context.Canceled) || ended(ctx, err)
 }
