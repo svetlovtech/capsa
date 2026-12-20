@@ -239,11 +239,18 @@ The local directory, content-addressed by the SHA-256 under `CAPSA_FILES_DIR`:
 `<dir>/<aa>/<bb>/<sha256>` — two hex bytes, two directories, the file —
 written to a temporary name in the same directory and renamed, so a reader
 meets whole bytes or none; the name is the hash and nothing of a request
-reaches a path. S3: one bucket (`CAPSA_S3_BUCKET`, with the endpoint, the
-region and the credentials' variable names as the hub names a token's — never
-a value in a setting's listing), the key the hash, the AWS SDK for Go v2 (its
-`LICENSE.txt` on `main` is the Apache License 2.0, read on 2026-12-20;
-`scripts/thirdparty.sh` is the gate before it is added).
+reaches a path. S3: one bucket (`CAPSA_S3_BUCKET`, the endpoint
+`CAPSA_S3_ENDPOINT` for a stand-in or another host — empty, the service's own
+—, the region `CAPSA_S3_REGION`), the key `aa/bb/<sha256>`: the same two hex
+directories, so one hash is one key everywhere. The credentials are two
+variables, `CAPSA_S3_ACCESS_KEY_ID` and `CAPSA_S3_SECRET_ACCESS_KEY`, masked
+wherever capsa quotes them — the way of `CAPSA_EMBEDDINGS_API_KEY`, never a
+value in a listing — and capsa asks no chain of the SDK's: no profile, no
+role, no metadata service. One store serves an installation: the bucket where
+one is named, else the directory; both named is refused at the load, and
+neither is no store. The AWS SDK for Go v2's `service/s3` module alone (its
+`LICENSE.txt` is the Apache License 2.0, read on 2026-12-20 at v1.119.2;
+`scripts/thirdparty.sh` is green with its two NOTICE files reproduced).
 
 **The bounds.** `CAPSA_FILE_MAX_MB` is the one bound, and a stream is counted
 as it flows — the rule of `internal/fetch`: a `Content-Length` over the bound
