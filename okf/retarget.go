@@ -24,7 +24,7 @@ type targetSpan struct {
 // link's, never an image's — and every reference definition's, then superseded_by. A target's anchor, the text of a link, the
 // line breaks and every other byte stay as the file holds them. How many targets changed is the second answer. A file that is
 // not a concept, or a superseded_by that is not a plain scalar, is returned as it is.
-func RewriteTargets(content, dir string, target TargetFunc) (string, int) {
+func RewriteTargets(content, dir string, target TargetFunc) (out string, changed int) {
 	out, n := rewriteBodyTargets(content, dir, target)
 	if next := rewriteSuccessor(out, dir, target); next != out {
 		return next, n + 1
@@ -33,7 +33,7 @@ func RewriteTargets(content, dir string, target TargetFunc) (string, int) {
 }
 
 // rewriteBodyTargets rewrites the targets of the links in the body of a concept's file.
-func rewriteBodyTargets(content, dir string, target TargetFunc) (string, int) {
+func rewriteBodyTargets(content, dir string, target TargetFunc) (out string, changed int) {
 	sp, ok := findFrontmatter(content)
 	if !ok {
 		return content, 0
@@ -67,8 +67,7 @@ func rewriteBodyTargets(content, dir string, target TargetFunc) (string, int) {
 		edits[kept], last = e, e.end
 		kept++
 	}
-	for i := kept - 1; i >= 0; i-- {
-		e := edits[i]
+	for _, e := range slices.Backward(edits[:kept]) {
 		body = body[:e.start] + e.text + body[e.end:]
 	}
 	// The spans are applied from the last one back, so the ones before keep their offsets.
@@ -110,7 +109,7 @@ func rewriteSuccessor(content, dir string, target TargetFunc) string {
 // block list or an item of a flow list, each in the form it was written — with or without ".md", with a leading slash or
 // without, quoted as it was. The rest of the file stays byte for byte. How many values changed is the second answer; a task
 // without the key, or with a value of another shape, is returned as it is.
-func RewriteDependency(content, from, to string) (string, int) {
+func RewriteDependency(content, from, to string) (out string, changed int) {
 	d := splitDocument([]byte(content))
 	i := d.keyLine(DependsOnKey)
 	if i == 0 {
@@ -121,7 +120,6 @@ func RewriteDependency(content, from, to string) (string, int) {
 		return content, 0
 	}
 	lines := splitKeep(content)
-	changed := 0
 	if value := strings.TrimSpace(m[2]); value != "" {
 		if next, n := rewriteFlow(value, from, to); n > 0 {
 			lines[i-1] = m[1] + next + m[3] + lineTerminator(lines[i-1])
@@ -175,7 +173,7 @@ func inTheFormOf(value, to string) string {
 
 // rewriteFlow rewrites the items of a flow list, `[a, b]`, that name from; the separators and the spaces between the items
 // stay as they are.
-func rewriteFlow(value, from, to string) (string, int) {
+func rewriteFlow(value, from, to string) (rewritten string, changed int) {
 	if len(value) < 2 || value[0] != '[' {
 		if next := dependencyValue(value, from, to); next != value {
 			return next, 1
@@ -193,8 +191,7 @@ func rewriteFlow(value, from, to string) (string, int) {
 		}
 		at += len(part) + 1
 	}
-	for i := len(spans) - 1; i >= 0; i-- {
-		e := spans[i]
+	for _, e := range slices.Backward(spans) {
 		value = value[:e.start] + e.text + value[e.end:]
 	}
 	return value, changed
@@ -214,7 +211,7 @@ func unquoteScalar(s string) (value, quote string) {
 func EncodeTarget(p string) string {
 	var b strings.Builder
 	b.Grow(len(p))
-	for i := 0; i < len(p); i++ {
+	for i := range len(p) {
 		c := p[i]
 		switch {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',

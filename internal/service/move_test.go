@@ -95,7 +95,7 @@ func TestMoveConcept(t *testing.T) {
 	assert.Equal(t, fromPath, page.Concepts[0].Path)
 	nb, err := repo.ListNeighbors(t.Context(), f.id(t, toPath))
 	require.NoError(t, err)
-	var paths []string
+	paths := make([]string, 0, len(nb))
 	for _, n := range nb {
 		paths = append(paths, n.Path)
 	}
@@ -137,7 +137,7 @@ func TestMoveConceptRefused(t *testing.T) {
 		{name: "the version makes no sense", from: fromPath, to: toPath, opts: []WriteOption{MustNotExist()}, want: ErrInvalidVersion},
 		{name: "a path that is not a concept's", from: fromPath, to: "../out", want: ErrInvalidPath},
 		{name: "a token without write", from: fromPath, to: toPath, want: ErrForbidden,
-			token: func(t *testing.T, svc *Service, _ *store.Token) *store.Token { return token(t, svc, store.ScopeRead) }},
+			token: tokenWithoutWrite},
 		{name: "a bundle the token may not touch", from: fromPath, to: toPath, want: ErrNoBundle, token: tokenOfAnotherBase},
 	}
 	for _, tc := range cases {
@@ -158,6 +158,12 @@ func TestMoveConceptRefused(t *testing.T) {
 			assert.ErrorIs(t, err, store.ErrNotFound, "the new path was not written")
 		})
 	}
+}
+
+// tokenWithoutWrite is a token that reads alone.
+func tokenWithoutWrite(t *testing.T, svc *Service, _ *store.Token) *store.Token {
+	t.Helper()
+	return token(t, svc, store.ScopeRead)
 }
 
 // tokenOfAnotherBase is a writer given one base that is not the fixture's.

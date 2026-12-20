@@ -86,7 +86,7 @@ func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from,
 	// The old path: live, not a task, at the version the caller read.
 	cur, err := repo.GetConcept(ctx, b.ID, old)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("move %s: %w", old, err)
 	}
 	if cur.Type == okf.TaskType {
 		return nil, fmt.Errorf("%w: %s is a task; its path is the task tools' to write", ErrInvalidMove, old)
