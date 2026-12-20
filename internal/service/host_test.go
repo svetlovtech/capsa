@@ -22,9 +22,8 @@ import (
 // auditRows is the suite's reading of the store's audit log: the rows the feed shows, oldest first, with the
 // token and the detail the row's data carries.
 type auditRows struct {
-	t        *testing.T
-	db       queryer
-	bundleID string
+	t  *testing.T
+	db queryer
 }
 
 // queryer is what the fixture's database is to the reader.
@@ -72,10 +71,10 @@ func TestTheServiceIsTheHost(t *testing.T) {
 	require.NoError(t, err)
 	b := f.base(t)
 	sb := bundleOf(b)
-	claim := func(t testing.TB, path, holder string) {
-		t.Helper()
-		_, err := svc.ClaimTask(t.Context(), &store.Token{ID: holder, Name: "y", Scopes: []string{store.ScopeWrite}, AllBundles: true}, f.slug, path, "")
-		require.NoError(t, err)
+	claim := func(tb testing.TB, path, holder string) {
+		tb.Helper()
+		_, err := svc.ClaimTask(tb.Context(), &store.Token{ID: holder, Name: "y", Scopes: []string{store.ScopeWrite}, AllBundles: true}, f.slug, path, "")
+		require.NoError(tb, err)
 	}
 	sdctest.Run(t, sdctest.Checks{Host: svc, Log: auditRows{t: t, db: f.db}, Bundle: sb, Leased: taskRule, SeatLease: claim})
 	sdctest.NoTextInLog(t, log.String())
