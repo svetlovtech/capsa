@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math"
 	"testing"
@@ -199,4 +200,57 @@ func TestAPluginsWriteNamesOneLeaseRule(t *testing.T) {
 	res, err = svc.Put(t.Context(), caller, bundleOf(b), other, sdk.WriteOptions{AnyLeaseRefuses: true})
 	require.NoError(t, err, "the janitor's rule alone stands")
 	require.True(t, res.Created)
+}
+
+// A plugin's best-effort row goes to the bundle's own database, and nowhere else when that one cannot be
+// reached: the destination is read under the context the row is written under — one a request's end does not
+// cancel — and a database that cannot be reached is a row not written, with one line as for a store that
+// could not take the row. A bundle without a database of its own keeps the home.
+func TestAPluginsAuditRowGoesToTheBundlesDatabaseOrNowhere(t *testing.T) {
+	_, home, dsn, own, _ := twoLogs(t)
+	ctx := t.Context()
+	by := sdk.Caller{ID: "tok-plugin", Name: "plugin", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	open, shut := baseOpener(t, dsn), true
+	gated := func(ctx context.Context, database string) (store.Store, error) {
+		if shut && database == own.Database {
+			return nil, errors.New("the database was dropped by hand")
+		}
+		return open(ctx, database)
+	}
+	var lines bytes.Buffer
+	dark := New(home, nil, slog.New(slog.NewTextHandler(&lines, nil)), Config{DatabasePerBase: true, OpenDatabase: gated})
+	t.Cleanup(func() { _ = dark.CloseBaseStores() })
+	homeRows := func() int {
+		rows, err := home.AuditAfter(ctx, 0, 1000)
+		require.NoError(t, err)
+		return len(rows)
+	}
+	before := homeRows()
+
+	// A request that has ended: its cancellation reaches neither the destination nor the row.
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	dark.Audit(ended, by, "probe.run", own.ID, "probe/one", sdk.Detail{"n": 1})
+	require.Equal(t, before, homeRows(), "the home takes no row of a bundle that has a database of its own")
+	require.Contains(t, lines.String(), "capsa: audit row not written", "the failure is one line, as for a store that could not take the row")
+	require.Contains(t, lines.String(), "action=probe.run", "the line names the action and the bundle, never a text")
+	require.Contains(t, lines.String(), "bundle="+own.ID, "the line names the bundle")
+	require.NotContains(t, lines.String(), "error=", "and carries no error text: the reason is the database's own")
+	require.NotContains(t, lines.String(), "dropped by hand", "and the server's words reach no log line")
+
+	// The database reached: the row stands there, and nowhere else.
+	shut = false
+	ownStore, err := dark.storeOf(ctx, own)
+	require.NoError(t, err)
+	ownBefore, err := ownStore.AuditAfter(ctx, 0, 1000)
+	require.NoError(t, err)
+	dark.Audit(ctx, by, "probe.run", own.ID, "probe/two", nil)
+	ownAfter, err := ownStore.AuditAfter(ctx, 0, 1000)
+	require.NoError(t, err)
+	require.Len(t, ownAfter, len(ownBefore)+1, "the bundle's own database takes the row")
+	require.Equal(t, before, homeRows(), "and the home takes none")
+
+	// A bundle without a database of its own: the home, as ever.
+	dark.Audit(ctx, by, "probe.run", homeBaseID, "probe/three", nil)
+	require.Equal(t, before+1, homeRows(), "a bundle of the home writes its row there")
 }

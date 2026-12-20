@@ -130,25 +130,41 @@ func (s *Service) FilterFor(c sdk.Caller) sdk.Filter { //nolint:gocritic // the 
 
 // Audit is the one best-effort row (auditNote): identifiers only, the actor the caller's. The row stands in
 // the store of the bundle's own database when the base has one, as the writes of that base do; with no
-// bundle named, in the home's.
+// bundle named, in the home's. The destination is read under the context the row is written under — one a
+// request's end does not cancel — and a database that cannot be reached is a row not written: never a row
+// of the home's for a bundle that has a database of its own.
 func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) { //nolint:gocritic // the contract's signature (sdk.Host)
-	s.auditNote(ctx, s.auditRepo(ctx, bundleID), c.ID, c.Name, action, bundleID, path, detail)
+	ctx = context.WithoutCancel(ctx)
+	repo, err := s.auditRepo(ctx, bundleID)
+	if err != nil {
+		// The line names the action, the bundle and the path and no error text: the base's database is
+		// not reached for a reason of its own, and the row is best-effort — the write it tells of stands.
+		s.logger.Warn("capsa: audit row not written; the bundle's database was not reached", "action", action, "bundle", bundleID, "path", path)
+		return
+	}
+	s.auditNote(ctx, repo, c.ID, c.Name, action, bundleID, path, detail)
 }
 
 // auditRepo is the store a best-effort row of a bundle is written to: the home's, unless the setting is on
-// and the registry names a database of the base's own.
-func (s *Service) auditRepo(ctx context.Context, bundleID string) store.Store {
+// and the registry names a database of the base's own — then that base's store, or the error of the one
+// that could not be reached. The home answers for a bundle without a database of its own, and for a
+// bundle the registry does not name.
+func (s *Service) auditRepo(ctx context.Context, bundleID string) (store.Store, error) {
 	if bundleID == "" || !s.cfg.DatabasePerBase || s.baseStores == nil {
-		return s.repo
+		return s.repo, nil
 	}
 	rows, _, err := s.repo.BundleDatabases(ctx, []string{bundleID}, "", 2)
-	if err != nil || len(rows) == 0 || rows[0].Database == "" {
-		return s.repo
+	if err != nil {
+		return nil, err
 	}
-	if st, err := s.storeOf(ctx, &rows[0].Bundle); err == nil {
-		return st
+	if len(rows) == 0 || rows[0].Database == "" {
+		return s.repo, nil
 	}
-	return s.repo
+	st, err := s.storeOf(ctx, &rows[0].Bundle)
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
 }
 
 // Embed is the configured provider, as a plugin reads it; nil when none is.
