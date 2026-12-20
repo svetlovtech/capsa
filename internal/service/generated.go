@@ -13,10 +13,12 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// renewGenerated stamps generated.at with now on a file that carries
-// verification events: capsa changed the body, so the write is a new
-// generation, and a verification from before it is no longer current (OKF
-// §5.3). Only the `generated` lines change — the frontmatter is edited line
+// renewGenerated stamps generated.at on a file that carries verification
+// events: capsa changed the body, so the write is a new generation, and a
+// verification from before it is no longer current (OKF §5.3). The stamp is
+// newStamp's — a whole second, one past the latest verification's when the
+// change shares that second, so the badge drops though the seconds read
+// equal. Only the `generated` lines change — the frontmatter is edited line
 // by line, never re-marshalled — and a file without `verified` is returned
 // untouched. The result is read back before it is returned.
 func renewGenerated(content, by string) (string, error) {
@@ -30,7 +32,7 @@ func renewGenerated(content, by string) (string, error) {
 	if c.Generated != nil && c.Generated.By != "" {
 		by = c.Generated.By
 	}
-	stamp := time.Now().UTC().Format(time.RFC3339)
+	stamp := newStamp(time.Now(), c.Verified)
 	edited, err := editFrontmatter(content, func(lines []string, nl string) []string {
 		return stampGenerated(lines, by, stamp, nl)
 	})
@@ -41,6 +43,25 @@ func renewGenerated(content, by string) (string, error) {
 		return "", err
 	}
 	return edited, nil
+}
+
+// newStamp is the stamp a write takes: the later of the current second and one
+// second after the latest verification's second. A verification that shares
+// its second with the change stands before the stamp — no longer current,
+// though the seconds read equal; one of an earlier second was never current;
+// a verification written after the stamp keeps the new version current again.
+// An event without `at` is not read.
+func newStamp(now time.Time, events []okf.Event) string {
+	stamp := now.UTC().Truncate(time.Second)
+	for _, e := range events {
+		if !e.HasAt {
+			continue
+		}
+		if after := e.At.UTC().Truncate(time.Second).Add(time.Second); after.After(stamp) {
+			stamp = after
+		}
+	}
+	return stamp.Format(time.RFC3339)
 }
 
 // stampGenerated rewrites the `generated` line of a frontmatter with the new

@@ -1426,3 +1426,303 @@ func TestListConceptsPage(t *testing.T) {
 	_, err = svc.ListConceptsPage(t.Context(), writer, "ghost", "", "", nil, 10, false)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
+
+// moveLines is a runbook that gives a move every shape: text under the top heading, two siblings under
+// it, a subsection of the second, and a last block.
+var moveLines = []string{
+	"# Restore", "", "Intro text.", "",
+	"## Backup", "", "b1", "",
+	"## Verify", "", "v1", "", "### Deep", "", "d1", "",
+	"## Cleanup", "", "c1",
+}
+
+const moveFront = "---\ntype: Playbook\n---\n"
+
+// moveDoc is the runbook as a file: a line feed or a CRLF between its lines, and end after the last one.
+func moveDoc(nl, end string) string {
+	return moveFront + strings.Join(moveLines, nl) + end
+}
+
+// TestApplyEditMoves is a move of a section's block — up, down or under a parent — as applyEdit makes it
+// on a file: the bytes of a block on up and down, the headings' levels under a parent, the paths the answer
+// names, and every refusal's text.
+func TestApplyEditMoves(t *testing.T) {
+	const lf = "\n"
+	text := func(lines ...string) string { return strings.Join(lines, lf) + lf }
+	file := moveDoc(lf, lf)
+	traded := text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1")
+	doubled := moveFront + text("# P", "", "## Kid", "", "k", "", "# Q", "", "## Kid", "", "k2")
+	twoKids := moveFront + text("# P", "", "## Kid", "", "k", "", "## Kid", "", "k2", "", "# Q", "", "## Other", "", "o")
+	cases := map[string]struct {
+		content string
+		edit    *Edit
+		want    string
+		renamed []RenamedPath
+		refused string
+		heading int
+	}{
+		"down trades the block with its sibling, the subsection going with it": {
+			content: file, edit: &Edit{Section: "Backup", Move: "down"}, want: moveFront + traded, heading: 2,
+		},
+		"up trades the block with the sibling above it": {
+			content: file, edit: &Edit{Section: "Verify", Move: "up"}, want: moveFront + traded, heading: 3,
+		},
+		"under a CRLF the bytes are traded as they stand": {
+			content: moveDoc("\r\n", "\r\n"), edit: &Edit{Section: "Backup", Move: "down"},
+			want:    moveFront + strings.Join([]string{"# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1"}, "\r\n") + "\r\n",
+			heading: 2,
+		},
+		"two blank lines between blocks stay between them": {
+			content: moveFront + "# Restore\n\n\n## Backup\n\n\nb1\n\n\n## Verify\n\n\nv1\n", edit: &Edit{Section: "Backup", Move: "down"}, heading: 2,
+			want: moveFront + "# Restore\n\n\n## Verify\n\n\nv1\n\n\n## Backup\n\n\nb1\n", // the file ended with one line break, and still does
+		},
+		"the last block's end is kept": {
+			content: moveDoc(lf, lf+lf), edit: &Edit{Section: "Verify", Move: "down"}, heading: 3,
+			want: moveFront + strings.Join([]string{"# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "## Verify", "", "v1", "", "### Deep", "", "d1"}, lf) + lf + lf,
+		},
+		"under a sibling: one level deeper, its path renamed": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Cleanup"}, heading: 2,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "### Backup", "", "b1"),
+			renamed: []RenamedPath{{From: "Restore > Backup", To: "Restore > Cleanup > Backup"}},
+		},
+		"under a parent with its subsections, shifted with it and renamed in order": {
+			content: file, edit: &Edit{Section: "Verify", Move: "under", Under: "Cleanup"}, heading: 3,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "### Verify", "", "v1", "", "#### Deep", "", "d1"),
+			renamed: []RenamedPath{{From: "Restore > Verify", To: "Restore > Cleanup > Verify"}, {From: "Restore > Verify > Deep", To: "Restore > Cleanup > Verify > Deep"}},
+		},
+		"one level shallower: the path renamed": {
+			content: file, edit: &Edit{Section: "Deep", Move: "under", Under: "Restore"}, heading: 4,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Verify", "", "v1", "", "## Cleanup", "", "c1", "", "## Deep", "", "d1"),
+			renamed: []RenamedPath{{From: "Restore > Verify > Deep", To: "Restore > Deep"}},
+		},
+		"under its own parent, not its last child: to the end, no path changed": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Restore"}, heading: 2,
+			want: moveFront + text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1"),
+		},
+		"under the parent it is already the last child of: nothing changes": {
+			content: file, edit: &Edit{Section: "Cleanup", Move: "under", Under: "Restore"}, want: file, heading: 5,
+		},
+		"a heading that is a sibling below becomes a child: the block lands where it stood": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Restore > Verify > Deep"}, heading: 2,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "#### Backup", "", "b1", "", "## Cleanup", "", "c1"),
+			renamed: []RenamedPath{{From: "Restore > Backup", To: "Restore > Verify > Deep > Backup"}},
+		},
+		"a path that would double a heading is refused with the rename's wording": {
+			content: doubled, edit: &Edit{Section: "Q > Kid", Move: "under", Under: "P"},
+			refused: `capsa: invalid section: moving it would make a second heading "Kid" under "P"; name another parent`,
+		},
+		"a parent at the sixth level": {
+			content: moveFront + text("# R", "", "##### Five", "", "5", "", "###### Six", "", "6", "", "## M", "", "m"),
+			edit:    &Edit{Section: "M", Move: "under", Under: "Six"},
+			refused: `capsa: invalid section: "Six" is at the sixth level: a section under it would be the seventh`,
+		},
+		"a subsection that would pass the sixth level": {
+			content: moveFront + text("# R", "", "## S", "", "###### X", "", "x", "", "## T", "", "t"),
+			edit:    &Edit{Section: "S", Move: "under", Under: "T"},
+			refused: `capsa: invalid section: moving "S" would put a heading under it past the sixth level`,
+		},
+		"under itself": {
+			content: file, edit: &Edit{Section: "Verify", Move: "under", Under: "Verify"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
+		"under its own subsection": {
+			content: file, edit: &Edit{Section: "Verify", Move: "under", Under: "Deep"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
+		"under names none": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Nowhere"},
+			refused: `capsa: section not found: "Nowhere"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`,
+		},
+		"under names several": {
+			content: twoKids, edit: &Edit{Section: "Q > Other", Move: "under", Under: "Kid"},
+			refused: `capsa: invalid section: "Kid" names 2 sections; name it as "Parent > Child"`,
+		},
+		"none above at its level": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"a subsection has none above it at its own level": {
+			content: file, edit: &Edit{Section: "Deep", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"none below at its level": {
+			content: file, edit: &Edit{Section: "Cleanup", Move: "down"},
+			refused: "capsa: invalid section: the section has none below it at its level",
+		},
+		"a body of one heading, up": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"a body of one heading, down": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "down"},
+			refused: "capsa: invalid section: the section has none below it at its level",
+		},
+		"a body of one heading, under itself": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "under", Under: "Only"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
+		"a move without a section": {
+			content: file, edit: &Edit{Move: "up"},
+			refused: "capsa: invalid section: a move needs the section's heading in section",
+		},
+		"a move that is not one of the three": {
+			content: file, edit: &Edit{Section: "Backup", Move: "sideways"},
+			refused: "capsa: invalid section: move is up, down or under",
+		},
+		"a parent beside up": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up", Under: "Cleanup"},
+			refused: `capsa: invalid section: up and down take no under — it names the parent of move "under"`,
+		},
+		"a parent without the move that takes one": {
+			content: file, edit: &Edit{Section: "Backup", Under: "Cleanup"},
+			refused: `capsa: invalid section: under names the parent of move "under": name move`,
+		},
+		"under without a parent": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under"},
+			refused: `capsa: invalid section: move "under" needs the new parent's heading in under`,
+		},
+		"a move beside content": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up", Content: "x"},
+			refused: "capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		},
+		"a move beside a set": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up", Set: map[string]string{"owner": "ops"}},
+			refused: "capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, info, err := applyEdit(tc.content, tc.edit)
+			if tc.refused != "" {
+				require.EqualError(t, err, tc.refused)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, "move", info.op)
+			assert.Equal(t, tc.heading, info.heading)
+			assert.Equal(t, tc.renamed, info.renamed)
+			assert.Equal(t, map[string]any{"op": "move", "heading": tc.heading, "renamed": len(tc.renamed)}, editDetail(info), "the audit row: a count, never a path")
+		})
+	}
+}
+
+// TestEditConceptMoves is a move through the service, on a stored concept: the audit row read through the
+// store — the operation, the heading's position before the move and a count of the paths renamed, never a
+// path or a text; a move that changes nothing writes no version; up twice moves twice and the third is
+// refused; the expected version is honoured, the same call again moves again and with the first's expected
+// version is a conflict; a Task's body is refused; a refusal writes nothing.
+func TestEditConceptMoves(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	text := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	file := moveDoc("\n", "\n")
+	put := func(path string) {
+		t.Helper()
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+		require.NoError(t, err)
+	}
+
+	// Down: the block lands below its sibling, byte for byte; the row names the operation, the position of
+	// the heading before the move and no path renamed.
+	put("runbooks/down")
+	e := &Edit{Section: "Backup", Move: "down"}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "runbooks/down", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 2, v.Version)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1"), v.Content)
+	assert.Empty(t, e.Renamed)
+	row := mustAudit(t, repo, "concept.edit", "runbooks/down")
+	assert.Equal(t, "move", mustKey(t, row.Detail, "op"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "heading"), "the second heading of the body before the move")
+	assert.EqualValues(t, 0, mustKey(t, row.Detail, "renamed"))
+	assert.Equal(t, true, mustKey(t, row.Detail, "changed"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "version"))
+	assert.Equal(t, writer.Name, row.Actor)
+
+	// Up twice moves twice — a move is relative — and the third has nothing above to trade with: refused,
+	// and nothing is written.
+	put("runbooks/up")
+	e = &Edit{Section: "Cleanup", Move: "up"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1", "", "## Verify", "", "v1", "", "### Deep", "", "d1"), v.Content)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/up")
+	assert.EqualValues(t, 3, mustKey(t, row.Detail, "heading"), "the third heading before the second move")
+	rows := len(auditEntries(t, repo))
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.EqualError(t, err, "capsa: invalid section: the section has none above it at its level")
+	assert.Nil(t, v)
+	assert.Len(t, auditEntries(t, repo), rows, "a refusal writes no audit row")
+
+	// Under a parent: the paths renamed are the answer's, the moved section first; the row carries their
+	// count and no path, no text.
+	put("runbooks/under")
+	e = &Edit{Section: "Verify", Move: "under", Under: "Cleanup"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/under", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "### Verify", "", "v1", "", "#### Deep", "", "d1"), v.Content)
+	assert.Equal(t, []RenamedPath{{From: "Restore > Verify", To: "Restore > Cleanup > Verify"}, {From: "Restore > Verify > Deep", To: "Restore > Cleanup > Verify > Deep"}}, e.Renamed)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/under")
+	assert.Equal(t, "move", mustKey(t, row.Detail, "op"))
+	assert.EqualValues(t, 3, mustKey(t, row.Detail, "heading"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "renamed"))
+	for _, word := range []string{"Restore", "Verify", "Cleanup", "Deep", "v1", "c1"} {
+		assert.NotContains(t, string(row.Detail), word, "the row carries a count, never a path or a text")
+	}
+
+	// The expected version is honoured; the same call again with the version it was sent with is a conflict
+	// — nothing moves twice by accident — and without one it moves again: a move is relative.
+	put("runbooks/retry")
+	e = &Edit{Section: "Backup", Move: "down"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e, ExpectVersion(1))
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	rows = len(auditEntries(t, repo))
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e, ExpectVersion(1))
+	require.ErrorIs(t, err, ErrVersionConflict)
+	stored, expected, ok := StoredVersion(err)
+	assert.True(t, ok)
+	assert.Equal(t, 2, stored)
+	assert.Equal(t, 1, expected)
+	assert.Len(t, auditEntries(t, repo), rows, "the retry wrote nothing")
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version, "the same call again moves again")
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1"), v.Content)
+	b, err := svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	after, err := repo.GetConcept(t.Context(), b.ID, "runbooks/retry")
+	require.NoError(t, err)
+	assert.Equal(t, v.Content, after.Content)
+
+	// Under the parent it is already the last child of: nothing changes — no version, and the row says so.
+	put("runbooks/last")
+	e = &Edit{Section: "Cleanup", Move: "under", Under: "Restore"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/last", e)
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, file, v.Content)
+	assert.Empty(t, e.Renamed)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/last")
+	assert.Equal(t, false, mustKey(t, row.Detail, "changed"))
+	assert.EqualValues(t, 0, mustKey(t, row.Detail, "renamed"))
+
+	// A Task's body is its holder's: a move is refused as every section edit is, before anything is read of it.
+	_, err = svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded"})
+	require.NoError(t, err)
+	rows = len(auditEntries(t, repo))
+	e = &Edit{Section: "Work", Move: "down"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded", e)
+	require.ErrorIs(t, err, ErrTaskBody)
+	assert.Nil(t, v)
+	assert.Empty(t, e.Renamed)
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
+}
