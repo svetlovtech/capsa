@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -17,6 +18,11 @@ import (
 
 // The service is the Host.
 var _ sdk.Host = (*Service)(nil)
+
+// ErrLeaseRulesDisagree refuses a plugin's write whose options name two lease rules: ExceptLeaseOf exempts the
+// holder it names and AnyLeaseRefuses refuses whoever holds. The sdk declares no error of its own — the kind of
+// a refusal is the core's — so this is the service's, answered before anything is written.
+var ErrLeaseRulesDisagree = errors.New("capsa: ExceptLeaseOf and AnyLeaseRefuses disagree")
 
 // tokenOf is the token a caller names, as the service's own checks read it: the scopes, the restriction,
 // the id and the name. Nothing else of a stored token is rebuilt — a plugin's write needs none of it.
@@ -63,6 +69,7 @@ func (s *Service) Put(ctx context.Context, c sdk.Caller, b sdk.Bundle, concept o
 
 // writeOptionsOf is the service's own options for a plugin's: the version's condition, the lease rule
 // and the row. The chunks and the links are never the plugin's — the write makes them from the file.
+// Two conditions that disagree are refused here, before anything is written.
 func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
 	if o.ExpectedVersion < 0 {
 		return nil, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.ExpectedVersion)
@@ -78,6 +85,8 @@ func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
 		opts = append(opts, ExpectVersion(o.ExpectedVersion))
 	}
 	switch {
+	case o.ExceptLeaseOf != "" && o.AnyLeaseRefuses:
+		return nil, fmt.Errorf("%w: ExceptLeaseOf %q and AnyLeaseRefuses", ErrLeaseRulesDisagree, o.ExceptLeaseOf)
 	case o.ExceptLeaseOf != "":
 		opts = append(opts, holdingLease(o.ExceptLeaseOf))
 	case o.AnyLeaseRefuses:

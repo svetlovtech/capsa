@@ -160,3 +160,34 @@ func TestAPluginsWriteNamesOneVersionsCondition(t *testing.T) {
 	require.NoError(t, err, "the expected version alone stands")
 	require.False(t, res.Changed, "an unchanged write is a no-op")
 }
+
+// A plugin's write that exempts a holder and refuses every holder disagrees with itself, and is refused before
+// anything is written — no row, no concept. Each rule alone stands.
+func TestAPluginsWriteNamesOneLeaseRule(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := New(f.repo, nil, slog.New(slog.DiscardHandler), Config{})
+	_, err := svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	b := f.base(t)
+	caller := sdk.Caller{ID: "tok-plugin", Name: "plugin", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	tok := tokenOf(&caller)
+	head, err := svc.Changes(t.Context(), tok, nil, f.slug, 0)
+	require.NoError(t, err)
+	concept := okf.Concept{ID: "notes/plugin", Content: playbookFile()}
+
+	_, err = svc.Put(t.Context(), caller, bundleOf(b), concept, sdk.WriteOptions{ExceptLeaseOf: caller.ID, AnyLeaseRefuses: true})
+	require.ErrorIs(t, err, ErrLeaseRulesDisagree, "two lease rules are refused")
+	page, err := svc.Changes(t.Context(), tok, &head.Next, f.slug, 0)
+	require.NoError(t, err)
+	require.Empty(t, page.Changes, "a refusal writes no row")
+	_, err = svc.GetConcept(t.Context(), tok, f.slug, concept.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored")
+
+	res, err := svc.Put(t.Context(), caller, bundleOf(b), concept, sdk.WriteOptions{ExceptLeaseOf: caller.ID})
+	require.NoError(t, err, "the holder's rule alone stands")
+	require.True(t, res.Created)
+	other := okf.Concept{ID: "notes/other", Content: playbookFile()}
+	res, err = svc.Put(t.Context(), caller, bundleOf(b), other, sdk.WriteOptions{AnyLeaseRefuses: true})
+	require.NoError(t, err, "the janitor's rule alone stands")
+	require.True(t, res.Created)
+}
