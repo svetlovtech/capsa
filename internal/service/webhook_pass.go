@@ -1,0 +1,216 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The delivery — the worker's pass. A write waits for no post: the pass reads the feed behind a cursor the
+// token keeps and posts each row as the feed shows it. One receiver that fails holds nobody: the token's next
+// attempt is the backoff's, and after the fifth failure the change is given up.
+
+// The delivery's bounds: constants with their reason, never a knob — no setting.
+const (
+	// WebhookPassChanges is how many changes one token's pass posts at most: a webhook with a long backlog
+	// leaves the other tokens their turn on the same ticker.
+	WebhookPassChanges = 50
+	// webhookTimeout is one post's bound on the whole exchange: a receiver that does not answer holds the pass
+	// by this alone, and at most WebhookPassChanges such waits a token.
+	webhookTimeout = 10 * time.Second
+	// webhookMaxAttempts is how many times one change is posted before it is given up.
+	webhookMaxAttempts = 5
+	// webhookDiscard is how much of a receiver's answer is read to close the exchange: a body is never kept.
+	webhookDiscard = 4 << 10
+)
+
+// webhookBackoff is how long the pass waits before the next attempt of one change, by the failure's count:
+// the first failure is tried again in a minute, then in five, fifteen and sixty; the fifth gives it up.
+var webhookBackoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour}
+
+// nextWebhookAttempt answers when the pass comes again after the nth failure of one change — nil at the fifth:
+// the change is given up, the cursor moves past it and the token's count of the given up grows.
+func nextWebhookAttempt(attempts int, now time.Time) *time.Time {
+	if attempts >= webhookMaxAttempts {
+		return nil
+	}
+	at := now.Add(webhookBackoff[attempts-1])
+	return &at
+}
+
+// errWebhookStatus is a receiver's answer outside 2xx. Its status stands beside it; the answer's body is never read.
+var errWebhookStatus = errors.New("the webhook answered outside 2xx")
+
+// errWebhookDialRefused is a dial to an address the rule refuses. The dial asks again what the check asked: a
+// name can resolve otherwise between the two moments.
+var errWebhookDialRefused = errors.New("a webhook is never posted to a loopback or a private address")
+
+// webhookDialControl refuses at the dial what the rule refused at the check. The address a dial connects to is
+// the one the resolver gave — an IP, or a name the dialer resolves under the same control. The error names the
+// rule and never the address.
+func webhookDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip != nil && refusedWebhookIP(ip) {
+		return errWebhookDialRefused
+	}
+	return nil
+}
+
+// newWebhookClient is the one client the posts go through: one post's bound on the exchange, no proxy — a proxy
+// is one more place the body passes — and no redirect followed: a 3xx is the receiver's answer and a failure, and
+// the signature goes where the address names alone.
+func newWebhookClient() *http.Client {
+	return &http.Client{
+		Timeout: webhookTimeout,
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: webhookTimeout, Control: webhookDialControl}).DialContext,
+			TLSHandshakeTimeout:   webhookTimeout,
+			ResponseHeaderTimeout: webhookTimeout,
+			MaxIdleConns:          8,
+			IdleConnTimeout:       time.Minute,
+			Proxy:                 nil,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// WebhookPassStats is one pass's answer: counts alone.
+type WebhookPassStats struct {
+	Tokens  int `json:"tokens"`
+	Posted  int `json:"posted"`
+	Failed  int `json:"failed"`
+	GivenUp int `json:"given_up"`
+}
+
+// WebhookPass is one pass of the delivery, on the worker's ticker — it needs no provider. Every live token whose
+// webhook is due, the oldest first, posts the changes after its cursor, in order, at most WebhookPassChanges of
+// them. A token whose life ran out is skipped: nothing is posted for it, as nothing is read at a door. One with
+// no cursor takes the head of the feed and posts nothing in that pass: what stood before its webhook was set
+// is not its news. A post the receiver does not take ends the token's pass: the next attempt is the backoff's
+// and the fifth failure gives the change up. A token cleared or revoked under its post writes nothing, and the
+// pass ends there. Two servers on one database may post one change twice: the delivery is at least once, and a
+// receiver reads the cursor to tell one. A pass that finds nothing does nothing.
+func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
+	var out WebhookPassStats
+	now := s.now()
+	due, err := s.repo.WebhookDue(ctx, now)
+	if err != nil {
+		return out, fmt.Errorf("webhook pass: %w", err)
+	}
+	for i := range due {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		tok := &due[i]
+		if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
+			continue
+		}
+		out.Tokens++
+		s.deliverWebhook(ctx, tok, &out)
+	}
+	return out, nil
+}
+
+// deliverWebhook is one token's turn in the pass: the cursor placed where none stands, then the changes after
+// it posted one by one, each delivered before the next is sent — in order.
+func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *WebhookPassStats) {
+	if tok.WebhookCursor == nil {
+		head, err := s.repo.AuditHead(ctx)
+		if err != nil {
+			s.webhookWarn(err, "the feed's head was not read", tok.Name)
+			return
+		}
+		if err := s.repo.WebhookPlaced(ctx, tok.ID, head); err != nil {
+			s.webhookWarn(err, "the webhook's cursor was not placed", tok.Name)
+		}
+		return
+	}
+	rows, _, err := s.repo.Changes(ctx, *tok.WebhookCursor, WebhookPassChanges, tok.BundleIDs)
+	if err != nil {
+		s.webhookWarn(err, "the feed was not read", tok.Name)
+		return
+	}
+	for _, ch := range rows {
+		status, err := s.postWebhook(ctx, tok, ch)
+		if err != nil {
+			attempts := tok.WebhookAttempts + 1
+			next := nextWebhookAttempt(attempts, s.now())
+			werr := s.repo.WebhookFailed(ctx, tok.ID, ch.Cursor, status, attempts, next)
+			if werr != nil && !errors.Is(werr, store.ErrNotFound) {
+				s.webhookWarn(werr, "the webhook's failure was not recorded", tok.Name)
+			}
+			if werr != nil {
+				return // cleared, revoked or not written: the next pass reads the row again
+			}
+			out.Failed++
+			if next == nil {
+				out.GivenUp++
+				s.logger.Warn("capsa: a webhook change given up", "token", tok.Name, "status", status, "attempts", attempts)
+			} else {
+				s.logger.Warn("capsa: a webhook post failed", "token", tok.Name, "status", status, "attempts", attempts)
+			}
+			return
+		}
+		if err := s.repo.WebhookDelivered(ctx, tok.ID, ch.Cursor, status); err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				s.webhookWarn(err, "the webhook's delivery was not recorded", tok.Name)
+			}
+			return
+		}
+		out.Posted++
+	}
+}
+
+// postWebhook sends one change: the feed's row as the body — WebhookEvent, identifiers alone — signed over
+// `<timestamp>.<body>`. The answer is the status the receiver gave (0 when none answered) and whether the post
+// was taken. A failure's error may carry the address (a client's does): it is never logged, and the pass logs
+// the status and the token's name.
+func (s *Service) postWebhook(ctx context.Context, tok *store.Token, ch store.Change) (int, error) {
+	body, err := json.Marshal(WebhookEvent{
+		Cursor: ch.Cursor, At: ch.At, Kind: ch.Kind, Actor: ch.Actor, Bundle: ch.Bundle, Path: ch.Path, Version: ch.Version,
+	})
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tok.WebhookURL, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	ts := s.now().Unix()
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderWebhookEvent, ch.Kind)
+	req.Header.Set(HeaderWebhookTimestamp, strconv.FormatInt(ts, 10))
+	req.Header.Set(HeaderWebhookSignature, signWebhook(tok.WebhookSecret, ts, body))
+	res, err := s.webhookClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, webhookDiscard))
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		return res.StatusCode, errWebhookStatus
+	}
+	return res.StatusCode, nil
+}
+
+// webhookWarn is one line of a failure around the delivery — a store's, not a post's: the message names the step
+// and the token, and the error is the store's own (never an address, never a body).
+func (s *Service) webhookWarn(err error, step, tokenName string) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	s.logger.Warn("capsa: "+step, "token", tokenName, "error", err)
+}

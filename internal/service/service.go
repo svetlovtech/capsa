@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -137,6 +138,10 @@ type Service struct {
 	// webhookLookup resolves a webhook's host for the rule of its address: nil is the system's resolver, and a
 	// test's own names a private address for a public name. Asked at each check and never cached.
 	webhookLookup webhookResolver
+	// webhookClient is the one client the posts of a webhook go through (webhook_pass.go): the production's
+	// refuses loopback and private at the dial, and a test's own stands in its place — the service's seam, never
+	// an exception in the rule. Set before a pass runs.
+	webhookClient *http.Client
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
@@ -180,7 +185,8 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now}
+	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now,
+		webhookClient: newWebhookClient()}
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase
