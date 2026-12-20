@@ -227,7 +227,7 @@ func Search(t *testing.T, newStore Factory) {
 				return r.SearchGrep(ctx, "velmoraquin", f, limit)
 			}},
 		}
-		for _, tc := range []struct {
+		cases := []struct {
 			name   string
 			filter store.Filter
 			want   []string
@@ -236,7 +236,9 @@ func Search(t *testing.T, newStore Factory) {
 			{"the not-current", store.Filter{IncludeNotCurrent: true}, []string{"notes/twin"}},
 			{"the Task's own type", store.Filter{Type: okf.TaskType}, nil},
 			{"the Task's own type, the not-current", store.Filter{Type: okf.TaskType, IncludeNotCurrent: true}, nil},
-		} {
+		}
+		for i := range cases {
+			tc := &cases[i]
 			for _, mode := range modes {
 				hits, err := mode.run(&tc.filter, 10)
 				require.NoError(t, err, "%s: %s", mode.name, tc.name)
