@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -450,7 +451,7 @@ func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editI
 		out = append(out, lines[:at]...)
 		out = append(out, lines[end:]...)
 	case at < 0:
-		doc := documentEnd(lines, end)
+		doc := documentEnd(lines, before, end)
 		out = append(out, lines[:doc]...)
 		out = append(out, rootIndent(lines)+key+": "+value+lineBreak(front.Open))
 		out = append(out, lines[doc:]...)
@@ -492,7 +493,7 @@ func frontmatterGuard(before map[string]any, text, key, value string, set bool) 
 		return fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verbOf(set), key)
 	}
 	for k, v := range before {
-		if w, ok := after[k]; k != key && (!ok || !reflect.DeepEqual(v, w)) {
+		if w, ok := after[k]; k != key && (!ok || !equalValues(v, w)) {
 			return changedAnother(set, key)
 		}
 	}
@@ -506,13 +507,56 @@ func frontmatterGuard(before map[string]any, text, key, value string, set bool) 
 	if set {
 		alone, err := fmValues(key + ": " + value + "\n")
 		v, ok := after[key]
-		if err != nil || !ok || !reflect.DeepEqual(v, alone[key]) {
+		if err != nil || !ok || !equalValues(v, alone[key]) {
 			return fmt.Errorf("%w: setting %q would not read as written", ErrInvalidSection, key)
 		}
 	} else if _, ok := after[key]; ok {
 		return fmt.Errorf("%w: clearing %q would not read as written", ErrInvalidSection, key)
 	}
 	return nil
+}
+
+// nanMark stands for a NaN in a decoded value, so that two NaNs compare equal.
+type nanMark struct{}
+
+var nan = nanMark{}
+
+// equalValues says whether two values as the YAML parser decodes them read the same: as reflect.DeepEqual
+// reads them, with one difference — two NaNs are equal. A NaN is not equal to itself, and without this a
+// `.nan` set would always read as changed, and an unchanged NaN under another key would refuse the edit.
+// Maps and slices are walked into by their values; a key is left as the parser gave it (withoutNaN).
+func equalValues(a, b any) bool {
+	return reflect.DeepEqual(withoutNaN(a), withoutNaN(b))
+}
+
+// withoutNaN is a decoded value with every NaN replaced by nan, in place where it can be. The values are
+// the guard's own — decoded for its comparison — so nothing of a caller's is changed. A key of a mapping is
+// never marked: two NaN keys read as two keys to a reader, and marking them would read them as one — the
+// guard would take a change of another key's mapping for none. A NaN key is equal to nothing under
+// reflect.DeepEqual, so a mapping that has one, before or after the splice, refuses the edit beside it: such
+// a mapping cannot be compared safely, and the corner is not capsa's to resolve.
+func withoutNaN(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) {
+			return nan
+		}
+	case map[string]any:
+		for k, w := range x {
+			x[k] = withoutNaN(w)
+		}
+	case map[any]any:
+		out := make(map[any]any, len(x))
+		for k, w := range x {
+			out[k] = withoutNaN(w)
+		}
+		return out
+	case []any:
+		for i, w := range x {
+			x[i] = withoutNaN(w)
+		}
+	}
+	return v
 }
 
 // changedAnother is the guard's refusal of a splice that moved what another key reads — a retained blank line
@@ -530,16 +574,28 @@ func verbOf(set bool) string {
 }
 
 // documentEnd is the line of the block that ends its document — `...` at the block's own indentation, at or
-// after from — and the end of the block when no line does: a key added goes above it. The search starts at the
-// last pair's end, so a `...` inside a quoted scalar of that pair is no line of the document's end.
-func documentEnd(lines []string, from int) int {
+// after from — and the end of the block when no line does: a key added goes above it. whole is the block as
+// its values read (fmValues). A line that reads so is the marker when the document ends there: the lines
+// above it decode as the whole block does, every value whole. Inside a quoted scalar of the last pair the
+// line is content, the scalar above it is cut and does not decode; the marker and the comments after it
+// stay under a set and a clear of the last key.
+func documentEnd(lines []string, whole map[string]any, from int) int {
 	root := rootIndent(lines)
 	for i := max(from, 0); i < len(lines); i++ {
-		if lead := leading(lines[i]); len(lead) == len(root) && isMarker(lines[i][len(lead):], "...") {
+		lead := leading(lines[i])
+		if len(lead) != len(root) || !isMarker(lines[i][len(lead):], "...") {
+			continue
+		}
+		if above, err := fmValues(blockText(lines[:i])); err == nil && equalValues(above, whole) {
 			return i
 		}
 	}
 	return len(lines)
+}
+
+// blockText is a block's lines as the YAML parser reads them: each ending with a line feed.
+func blockText(lines []string) string {
+	return okf.Frontmatter{Lines: lines}.Text()
 }
 
 // isMarker says whether rest — a line without its indentation — is the marker alone: its text, then a space, a
@@ -556,18 +612,9 @@ var errNotAMapping = errors.New("capsa: the frontmatter is not a YAML mapping")
 
 // fmPair is one pair of the frontmatter's top mapping, as the YAML parser reads the block.
 type fmPair struct {
-	name  string     // the key as the parser reads it
-	line  int        // the line of the block its key node starts on
-	plain bool       // that line is the key's own line in the plain form
-	kind  yaml.Kind  // the kind of the pair's value node
-	style yaml.Style // and its style
-}
-
-// oneLine says whether the pair's value is one line the parser reads: a scalar that is no block scalar, or an
-// alias. A comment under such a value is no line of it, wherever it is indented; a block scalar's and a
-// collection's deeper lines are theirs.
-func (p fmPair) oneLine() bool {
-	return p.kind == yaml.AliasNode || p.kind == yaml.ScalarNode && p.style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0
+	name  string // the key as the parser reads it
+	line  int    // the line of the block its key node starts on
+	plain bool   // that line is the key's own line in the plain form
 }
 
 // frontmatterPairs reads the block as the YAML parser reads it: each pair of the top mapping with the line of
@@ -584,7 +631,7 @@ func frontmatterPairs(front okf.Frontmatter) ([]fmPair, error) {
 	root, of, lines := doc.Content[0], lineOf(front.Lines), front.Lines
 	pairs := make([]fmPair, 0, len(root.Content)/2)
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		k, v, line := root.Content[i], root.Content[i+1], -1
+		k, line := root.Content[i], -1
 		if k.Line >= 1 && k.Line <= len(of) {
 			line = of[k.Line-1]
 		}
@@ -592,7 +639,7 @@ func frontmatterPairs(front okf.Frontmatter) ([]fmPair, error) {
 			return nil, errNotAMapping
 		}
 		plain := k.Kind == yaml.ScalarNode && keyIsLine(lines[line][len(leading(lines[line])):], k.Value)
-		pairs = append(pairs, fmPair{name: k.Value, line: line, plain: plain, kind: v.Kind, style: v.Style})
+		pairs = append(pairs, fmPair{name: k.Value, line: line, plain: plain})
 	}
 	return pairs, nil
 }
@@ -643,38 +690,73 @@ func keyLine(front okf.Frontmatter, key string) (at, end int, indent string, err
 	if err != nil {
 		return -1, 0, "", err
 	}
+	whole, err := fmValues(front.Text())
+	if err != nil {
+		return -1, 0, "", err
+	}
 	lines := front.Lines
-	at, end = -1, pairEnd(pairs, lines, len(pairs)-1)
+	at, end = -1, pairEnd(pairs, lines, whole, len(pairs)-1)
 	for i, p := range pairs {
 		if p.name != key || !p.plain || i+1 < len(pairs) && pairs[i+1].line <= p.line {
 			continue
 		}
-		at, indent, end = p.line, leading(lines[p.line]), pairEnd(pairs, lines, i)
+		at, indent, end = p.line, leading(lines[p.line]), pairEnd(pairs, lines, whole, i)
 		break
 	}
 	return at, end, indent, nil
 }
 
-// pairEnd is where the value of the pair i ends: the line before the next pair's key node, or the end of the
-// block, without the lines that end it (precedesNextKey) — they are the next key's own and stay. No pair (i
-// below zero) ends at the block's first line. The document's end ends the last pair's span wherever a comment
-// stands after it: a line indented deeper after `...` is no line of the value, though the trim from the end
-// stops at such a line under a block scalar.
-func pairEnd(pairs []fmPair, lines []string, i int) int {
+// pairEnd is where the value of the pair i ends: the line after its last (valueEnd), and so before the next
+// pair's key node, the document's end and every blank and comment line that follows the value. No pair (i
+// below zero) ends at the block's first line. whole is the block as its values read (fmValues).
+func pairEnd(pairs []fmPair, lines []string, whole map[string]any, i int) int {
 	if i < 0 {
 		return 0
 	}
-	end := len(lines)
+	bound := len(lines)
 	if i+1 < len(pairs) {
-		end = pairs[i+1].line
-	} else if doc := documentEnd(lines, pairs[i].line+1); doc < end {
-		end = doc
+		bound = pairs[i+1].line
+	} else if doc := documentEnd(lines, whole, pairs[i].line+1); doc < bound {
+		bound = doc
 	}
-	root := rootIndent(lines)
-	for end > pairs[i].line+1 && precedesNextKey(lines[end-1], root, pairs[i].oneLine()) {
-		end--
+	return valueEnd(lines, whole, pairs[:i+1], bound) + 1
+}
+
+// valueEnd is the last line of the value of the pairs' last pair, at or before bound — found, never assumed at
+// the key's line. It is the first line through which the block's lines read as the whole block does (whole):
+// the key present with a whole value, and every pair before it as it reads whole. The lines inside a quoted
+// scalar, a block scalar or a collection are the value's, a last one that reads like a comment included; a
+// comment-only or a blank line after it, at any indentation, is no line of the value and stays under a set
+// and a clear. The search starts at the last line of the span that is none of those three (afterValue), since
+// the value's last line is at or after it — one probe wherever the value ends there, whatever stands before.
+// A line is asked of the parser once: the probe is made per pair, never once per line trimmed. When no line
+// through the bound reads so, the line before it ends the value.
+func valueEnd(lines []string, whole map[string]any, pairs []fmPair, bound int) int {
+	root, last := rootIndent(lines), pairs[len(pairs)-1].line
+	for l := bound - 1; l > last; l-- {
+		if !afterValue(lines[l], root) {
+			last = l
+			break
+		}
 	}
-	return end
+	for l := last; l < bound; l++ {
+		if above, err := fmValues(blockText(lines[:l+1])); err == nil && pairsRead(above, whole, pairs) {
+			return l
+		}
+	}
+	return bound - 1
+}
+
+// pairsRead says whether the block's values through a line read as the whole block does for every pair of
+// pairs — its key present with a whole value: the probe of a value's end.
+func pairsRead(above, whole map[string]any, pairs []fmPair) bool {
+	for _, p := range pairs {
+		v, ok := above[p.name]
+		if !ok || !equalValues(v, whole[p.name]) {
+			return false
+		}
+	}
+	return true
 }
 
 // keyIsLine says whether rest — a line without its indentation — is the key's own line: the key, its colon, and
@@ -687,18 +769,15 @@ func keyIsLine(rest, key string) bool {
 	return after == "" || after[0] == ' ' || after[0] == '\t'
 }
 
-// precedesNextKey says whether a line at the end of a key's span is the next key's own rather than the value's:
-// blank; the document's end (`...`) or the `?` that opens the next pair's explicit key, each at the block's own
-// indentation; or a comment — under a value of one line (oneLine) wherever it is indented, and under any other
-// value indented no deeper than the block's keys: its deeper lines are the value's.
-func precedesNextKey(line, root string, oneLine bool) bool {
+// afterValue says whether a line of a key's span is no line of its value: blank; a comment, at any indentation;
+// or the document's end (`...`) and the `?` that opens the next pair's explicit key, each at the block's own
+// indentation. What stands after the value's last line is of these alone, and stays under a set and a clear.
+func afterValue(line, root string) bool {
 	lead := leading(line)
 	rest := strings.TrimRight(line[len(lead):], "\r\n")
 	switch {
-	case rest == "":
+	case rest == "", strings.HasPrefix(rest, "#"):
 		return true
-	case strings.HasPrefix(rest, "#"):
-		return oneLine || len(lead) <= len(root)
 	case len(lead) == len(root):
 		return isMarker(rest, "...") || isMarker(rest, "?")
 	}
