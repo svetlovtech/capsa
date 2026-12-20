@@ -2800,3 +2800,71 @@ func TestSearchIsNarrowedToACreatedRange(t *testing.T) {
 		assert.Contains(t, e.fails(toolMemorySearch, `{"query":"реестр порта","bundle":"ops"`+arg+`}`), "Error: memory_search: created_", name)
 	}
 }
+
+// memory_edit moves a section's block: down and up trade it with its sibling as it stands and change no
+// path, under makes it the last child of the parent named — the headings shifted, the answer's renamed paths in
+// order — and under the parent it already is the last child of changes nothing. Every refusal is an error
+// naming the reason, and nothing is written.
+func TestMemoryEditMoves(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n\n## Verify\n\nCheck the row counts.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	call := `{"bundle":"ops","path":"runbooks/restore",`
+	edit := func(args string) map[string]any { return e.must(toolMemoryEdit, call+args+`}`) }
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	r := edit(`"section":"Rollback","move":"down"`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "move"}, r)
+	assert.Equal(t, "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Verify\n\nCheck the row counts.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n", content(), "the block lands below its sibling with its subsection, as it stood")
+
+	r = edit(`"section":"Rollback","move":"up"`)
+	assert.EqualValues(t, 3, r[keyVersion])
+	assert.Equal(t, true, r["changed"])
+	assert.Equal(t, "move", r["op"])
+	assert.NotContains(t, r, "renamed", "up and down change no path")
+	assert.True(t, strings.HasSuffix(content(), "## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n\n## Verify\n\nCheck the row counts.\n"), "up moves the block back: %q", content())
+
+	r = edit(`"section":"Rollback","move":"under","under":"Verify"`)
+	assert.EqualValues(t, 4, r[keyVersion])
+	assert.Equal(t, []any{
+		map[string]any{"from": "Restore > Rollback", "to": "Restore > Verify > Rollback"},
+		map[string]any{"from": "Restore > Rollback > Notes", "to": "Restore > Verify > Rollback > Notes"},
+	}, r["renamed"], "the moved section first, its subsection after")
+	assert.Equal(t, "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Verify\n\nCheck the row counts.\n\n### Rollback\n\nRun the rollback script.\n\n#### Notes\n\nSlow on large sets.\n", content(), "one level deeper, the subsection shifted with it, the frontmatter as it was")
+
+	// Under the parent it is already the last child of: nothing changes and no version is written.
+	before := content()
+	r = edit(`"section":"Verify","move":"under","under":"Restore"`)
+	assert.Equal(t, false, r["changed"])
+	assert.EqualValues(t, 4, r[keyVersion])
+	assert.NotContains(t, r, "renamed")
+	assert.Equal(t, before, content())
+
+	// The refusals: the handler's before anything is read, the service's with the body as it stands —
+	// an error each, and the version unmoved.
+	for args, want := range map[string]string{
+		`"move":"up"`: "Error: memory_edit: capsa: invalid section: a move needs the section's heading in section",
+		`"section":"Backup","move":"up","under":"Verify"`:              `Error: memory_edit: capsa: invalid section: up and down take no under — it names the parent of move "under"`,
+		`"section":"Backup","under":"Verify"`:                          `Error: memory_edit: capsa: invalid section: under names the parent of move "under": name move`,
+		`"section":"Backup","move":"under"`:                            `Error: memory_edit: capsa: invalid section: move "under" needs the new parent's heading in under`,
+		`"section":"Backup","move":"up","content":"x"`:                 "Error: memory_edit: capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		`"section":"Backup","move":"up","set":{"owner":"ops"}`:         "Error: memory_edit: capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		`"section":"Backup","move":"up","under":" "`:                   "Error: memory_edit: capsa: invalid section: the section has none above it at its level", // a blank parent is as none
+		`"section":"Backup","move":"up"`:                               "Error: memory_edit: capsa: invalid section: the section has none above it at its level",
+		`"section":"Verify","move":"down"`:                             "Error: memory_edit: capsa: invalid section: the section has none below it at its level",
+		`"section":"Rollback > Notes","move":"up"`:                     "Error: memory_edit: capsa: invalid section: the section has none above it at its level",
+		`"section":"Verify","move":"under","under":"Verify"`:           "Error: memory_edit: capsa: invalid section: a section does not go under itself or under its own subsection",
+		`"section":"Verify","move":"under","under":"Rollback > Notes"`: "Error: memory_edit: capsa: invalid section: a section does not go under itself or under its own subsection",
+		`"section":"Backup","move":"under","under":"Nowhere"`:          `Error: memory_edit: capsa: section not found: "Nowhere"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`,
+	} {
+		t.Run(args, func(t *testing.T) {
+			assert.Contains(t, e.fails(toolMemoryEdit, call+args+`}`), want)
+			assert.EqualValues(t, 4, e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)[keyVersion], "nothing was written")
+		})
+	}
+	// A move that is not one of the three is the schema's to refuse — its enum — before the handler reads the call.
+	assert.Contains(t, e.fails(toolMemoryEdit, call+`"section":"Backup","move":"sideways"}`), "enum: sideways does not equal any of: [up down under]")
+}
