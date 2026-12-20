@@ -36,8 +36,8 @@ func RewriteTargets(content, dir string, target TargetFunc) (out string, changed
 // one document into another: every inline link's, never an image's, and every reference definition's, as
 // RewriteTargets does a file's. The targets are read from dir, the directory of the document the block stood in; a
 // target's anchor, the text of a link and every other byte stay. How many targets changed is the second answer.
-func RewriteLinks(body, dir string, target TargetFunc) (string, int) {
-	return rewriteLinks(body, dir, target)
+func RewriteLinks(body, dir string, target TargetFunc) (out string, changed int) {
+	return rewriteBodyLinks(body, dir, target)
 }
 
 // rewriteBodyTargets rewrites the targets of the links in the body of a concept's file.
@@ -46,15 +46,15 @@ func rewriteBodyTargets(content, dir string, target TargetFunc) (out string, cha
 	if !ok {
 		return content, 0
 	}
-	body, changed := rewriteLinks(content[sp.body:], dir, target)
+	body, changed := rewriteBodyLinks(content[sp.body:], dir, target)
 	if changed == 0 {
 		return content, 0
 	}
 	return content[:sp.body] + body, changed
 }
 
-// rewriteLinks rewrites the targets of a body's links, in place and from the last span back.
-func rewriteLinks(body, dir string, target TargetFunc) (out string, changed int) {
+// rewriteBodyLinks rewrites the targets of a body's links, in place and from the last span back.
+func rewriteBodyLinks(body, dir string, target TargetFunc) (out string, changed int) {
 	var edits []targetSpan
 	take := func(start, end int, asWritten string) {
 		path, anchor := cutAnchor(asWritten)

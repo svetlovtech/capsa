@@ -231,7 +231,7 @@ var bare = map[string]bool{
 	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, keyContent: true,
 	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
 	"section": true, "version": true, "path_prefix": true, "stale": true, "items": true,
-	"to": true, // the new path of a move, as path names the old one
+	"to":   true,               // the new path of a move, as path names the old one
 	"keep": true, "drop": true, // the two paths of a merge: the one kept and the one dropped
 }
 

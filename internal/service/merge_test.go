@@ -21,13 +21,13 @@ const (
 	mergeKeepFile = "---\ntype: Playbook\ntitle: Restore\ndescription: How to restore\ntags: [runbook]\n---\n# Restore\n\n" +
 		"Steps here. See [old](../notes/restore-old.md) and [backup](./backup.md).\n"
 	mergeDropFile = "---\ntype: Note\ntitle: Restore old\n---\nOld intro paragraph.\n\n# Restore\n\nThe kept text stands for this one.\n\n" +
-		"## Nightly\n\nNightly text with [backup](../runbooks/backup.md), [site](https://example.com/x) and ![logo](logo.png).\n\n" +
+		"## Nightly\n\nAfter dark: [backup](../runbooks/backup.md), [site](https://example.com/x) and ![logo](logo.png).\n\n" +
 		"# Checks\n\n- [x] one\n\n## After\n\nafter text\n"
-	mergeBackupFile = "---\ntype: Note\ntitle: Backup\n---\nbackup\n"
-	mergeLinkerFile = "---\ntype: Note\ntitle: Linker\n---\n[old](../notes/restore-old.md)\n"
-	mergeDeepFile   = "---\ntype: Note\ntitle: Deep\n---\nSee [old](../../notes/restore-old.md) and [abs](/notes/restore-old.md).\n"
+	mergeBackupFile  = "---\ntype: Note\ntitle: Backup\n---\nbackup\n"
+	mergeLinkerFile  = "---\ntype: Note\ntitle: Linker\n---\n[old](../notes/restore-old.md)\n"
+	mergeDeepFile    = "---\ntype: Note\ntitle: Deep\n---\nSee [old](../../notes/restore-old.md) and [abs](/notes/restore-old.md).\n"
 	mergeRetiredFile = "---\ntype: Note\ntitle: Retired\nstatus: deprecated\nsuperseded_by: ../notes/restore-old.md\n---\nretired\n"
-	mergeTaskFile   = "---\ntype: Task\ntitle: A task\nstatus: open\nx-capsa-depends-on:\n  - notes/restore-old\n---\nDo it.\n"
+	mergeTaskFile    = "---\ntype: Task\ntitle: A task\nstatus: open\nx-capsa-depends-on:\n  - notes/restore-old\n---\nDo it.\n"
 	// mergeKeptFile is the kept file after the merge: its own section stands, the dropped preamble comes first, the
 	// taken section follows byte for byte with its subsection, its relative targets from the kept directory.
 	mergeKeptFile = "---\ntype: Playbook\ntitle: Restore\ndescription: How to restore\ntags: [runbook]\n---\n# Restore\n\n" +
@@ -35,7 +35,7 @@ const (
 		"Old intro paragraph.\n\n" +
 		"# Checks\n\n- [x] one\n\n## After\n\nafter text\n"
 	mergeDroppedFile = "---\ntype: Note\nstatus: deprecated\nsuperseded_by: /runbooks/restore.md\ntitle: Restore old\n---\nOld intro paragraph.\n\n# Restore\n\n" +
-		"The kept text stands for this one.\n\n## Nightly\n\nNightly text with [backup](../runbooks/backup.md), [site](https://example.com/x) and ![logo](logo.png).\n\n" +
+		"The kept text stands for this one.\n\n## Nightly\n\nAfter dark: [backup](../runbooks/backup.md), [site](https://example.com/x) and ![logo](logo.png).\n\n" +
 		"# Checks\n\n- [x] one\n\n## After\n\nafter text\n"
 	keepPath = "runbooks/restore"
 	dropPath = "notes/restore-old"
