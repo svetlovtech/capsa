@@ -117,8 +117,17 @@ export function centreOf(answers, now = Date.now()) {
 }
 
 // What was seen: the browser's storage, one key by the login and the row's
-// key — never the words of a miss. A storage that refuses keeps the count as
-// it stands.
+// key — never the words of a miss. `memory` is that storage, or null where the
+// browser refuses it; it is reached here alone, so a key is made by seenKey
+// and by nothing else. A storage that refuses keeps the count as it stands.
+export function memory() {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return null
+  }
+}
+
 export const SEEN_PREFIX = 'capsa.notifications.seen'
 // A login's dot is escaped, so the key's parts never run into one another.
 const part = (text) => encodeURIComponent(text).replace(/\./g, '%2E')

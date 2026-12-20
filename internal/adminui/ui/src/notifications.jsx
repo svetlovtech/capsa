@@ -5,7 +5,7 @@ import { icon } from './icons.jsx'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { Dialog, Failure, When } from './ui.jsx'
-import { centreOf, everyKey, isSeen, markSeen, readAll, unseen, WINDOW_DAYS } from './notifications-data.js'
+import { centreOf, everyKey, isSeen, markSeen, memory, readAll, unseen, WINDOW_DAYS } from './notifications-data.js'
 import './notifications.css'
 
 // The notification centre: a bell in the top bar and the panel it opens
@@ -164,16 +164,6 @@ export function Panel({ centre, counts, error, seen, onClose, onMarkAll, onRetry
       )}
     </Dialog>
   )
-}
-
-// storage is the browser's memory, or null where the browser refuses it —
-// then nothing is seen and nothing is marked, and no row is lost by it.
-function storage() {
-  try {
-    return globalThis.localStorage
-  } catch {
-    return null
-  }
 }
 
 // Bell is the centre in the top bar, for the session `me`. `reads` counts the
