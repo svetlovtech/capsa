@@ -46,10 +46,14 @@ type Entry struct {
 
 // Register adds a plugin to the registry with its extension, at the end of the console's order: the
 // composition root's call, once a process. An id a plugin has is refused, and so is an upper-case one:
-// an id is stable and lower case.
+// an id is stable and lower case. So is `none`: it is CAPSA_PLUGINS' word for no plugin at all, and a
+// plugin under it could be set by no setting.
 func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the contract names an Info by value: a plugin hands its entry as it writes it
 	if info.ID == "" || info.ID != strings.ToLower(info.ID) {
 		return fmt.Errorf("plugin id %q is not a lower-case id", info.ID)
+	}
+	if info.ID == noneList {
+		return fmt.Errorf("plugin id %q is reserved: %s is CAPSA_PLUGINS' word for no plugin at all", info.ID, noneList)
 	}
 	if _, ok := Lookup(info.ID); ok {
 		return fmt.Errorf("plugin %q is registered twice", info.ID)

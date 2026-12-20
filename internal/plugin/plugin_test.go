@@ -187,6 +187,8 @@ func TestRegisterHoldsTheExtensionAndItsRules(t *testing.T) {
 	require.Error(t, Register(info, fakeExt{}), "an id a plugin has is refused")
 	require.Error(t, Register(Info{ID: "Fake"}, fakeExt{}), "an id is lower case")
 	require.Error(t, Register(Info{ID: ""}, fakeExt{}), "an id is named")
+	require.Error(t, Register(Info{ID: noneList}, fakeExt{}), "none is CAPSA_PLUGINS' word for no plugin: no plugin is under it")
+	require.Len(t, All, 2, "a refused registration adds no entry")
 
 	// Off, the rules stand: the registry keeps them whatever the state.
 	on, _ := Resolve([]string{Tasks.ID}, nil)
