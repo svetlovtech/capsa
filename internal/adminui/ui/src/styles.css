@@ -1185,6 +1185,21 @@ code {
   min-width: 0;
 }
 
+.hit-text mark {
+  background: var(--color-warning-soft);
+  color: inherit;
+  border-radius: var(--radius-sm);
+  padding: 0 1px;
+}
+
+.hit-reads {
+  color: var(--color-muted);
+}
+
+.hit-more summary {
+  cursor: pointer;
+}
+
 .hit-heading {
   margin: 0;
   font-family: var(--font-display);
