@@ -239,9 +239,19 @@ func (c *Checks) audit(t *testing.T) {
 // NoTextInLog is check 9: no log line of a run carries a text the suite wrote.
 func NoTextInLog(t *testing.T, log string) {
 	t.Helper()
-	for _, text := range []string{BodyMarker, "the first body", "the second body", "nowhere"} {
-		require.NotContains(t, log, text)
+	if text, found := textInLog(log); found {
+		require.Fail(t, "a log line carries a text the suite wrote", "the text: %s", text)
 	}
+}
+
+// textInLog is the first of the suite's texts a log line carries, and whether one does.
+func textInLog(log string) (string, bool) {
+	for _, text := range []string{BodyMarker, "the first body", "the second body", "nowhere"} {
+		if strings.Contains(log, text) {
+			return text, true
+		}
+	}
+	return "", false
 }
 
 // jsonOf is v as the JSON a row carries: the one measure of a detail on both sides of the contract.

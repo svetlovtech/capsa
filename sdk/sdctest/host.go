@@ -94,8 +94,11 @@ func NewHost(rules []sdk.TypeRule, bundles ...sdk.Bundle) *Host {
 	return h
 }
 
-// LogTo logs every call to w, at debug, with identifiers alone.
-func (h *Host) LogTo(w io.Writer) { h.logger = slog.New(slog.NewTextHandler(w, nil)) }
+// LogTo logs every call to w. The fake's diagnostics are at debug, so the handler reads that level: at
+// the default an empty log would stand, whatever a line carried. Identifiers alone.
+func (h *Host) LogTo(w io.Writer) {
+	h.logger = slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
 
 // SetEmbedder is the provider Embed answers.
 func (h *Host) SetEmbedder(e sdk.Embedder) { h.embedder = e }
