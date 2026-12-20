@@ -182,7 +182,7 @@ func (s *Service) listAnswer(ctx context.Context, repo store.Store, tok *store.T
 func (s *Service) writtenList(ctx context.Context, b *store.Bundle, items []*listItem, results []store.UpsertConceptResult) ([]*ConceptView, error) {
 	views := make([]*ConceptView, len(items))
 	for i, it := range items {
-		v, _, err := s.written(ctx, b, it.row, results[i])
+		v, _, err := s.written(ctx, b, it.row, results[i], false)
 		if err != nil {
 			return nil, &ItemError{Index: i, Path: it.p, Err: err}
 		}

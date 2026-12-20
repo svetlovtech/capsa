@@ -33,6 +33,8 @@ type writeOptions struct {
 	// keepGeneration is the write that changes the frontmatter alone (keepingGeneration): its body is the stored
 	// one's, and the generation stands.
 	keepGeneration bool
+	// noIndex is a write that indexes nothing itself: its pending chunks stay for the worker (leavingChunks).
+	noIndex bool
 }
 
 // resolved is a write's knowledge from its caller (inBundle, justRead): the write does not look up again what its caller just did.
@@ -113,6 +115,12 @@ func (o *writeOptions) handed() *resolved {
 		o.resolved = &resolved{}
 	}
 	return o.resolved
+}
+
+// leavingChunks is a write that indexes nothing itself: its pending chunks stay for the worker. A
+// confirmation is one — its body is the stored one's, and it promises that no model is called.
+func leavingChunks() WriteOption {
+	return func(o *writeOptions) { o.noIndex = true }
 }
 
 func writeOpts(opts []WriteOption) writeOptions {

@@ -44,7 +44,8 @@ const (
 // bundle the token may not touch or that is read-only. The guard of a frontmatter edit holds: after the splice every
 // other root value reads as it did and the two keys read as written, or nothing is written (ErrNotVerifiable). The
 // write is one request with its own audit row, concept.verify. The answer is the concept view, as a put answers it.
-// No model is called.
+// No model is called: the body is the stored one's, so its chunks are cut again from the same text, and the ones
+// pending stay pending for the worker (leavingChunks) — the write indexes nothing itself.
 func (s *Service) ConfirmCurrent(ctx context.Context, tok *store.Token, slug, conceptPath, login string, opts ...WriteOption) (*ConceptView, error) {
 	by := humanScheme + login
 	o := writeOpts(opts)
@@ -88,16 +89,32 @@ func (s *Service) ConfirmCurrent(ctx context.Context, tok *store.Token, slug, co
 		return nil, &store.VersionConflictError{Path: p, Stored: cur.Version, Expected: o.expectedVersion}
 	}
 	stale := cur.StaleMalformed || (cur.StaleAfter != nil && !now.Before(*cur.StaleAfter))
-	content, err := confirmedContent(cur.Content, okf.Event{By: by, At: now.UTC().Truncate(time.Second), HasAt: true}, stale, now)
+	content, err := confirmedContent(cur.Content, okf.Event{By: by, At: verificationAt(now, cur.Content, path.Dir(p)), HasAt: true}, stale, now)
 	if err != nil {
 		return nil, fmt.Errorf("confirm %s: %w", p, err)
 	}
 	v, _, err := s.PutConcept(ctx, tok, slug, p, content,
-		append(orExpected(opts, cur.Version), auditAs(store.ActionConceptVerify, map[string]any{"by": by}), keepingGeneration())...)
+		append(orExpected(opts, cur.Version), auditAs(store.ActionConceptVerify, map[string]any{"by": by}), keepingGeneration(), leavingChunks())...)
 	if err != nil {
 		return nil, fmt.Errorf("confirm %s: %w", p, err)
 	}
 	return v, nil
+}
+
+// verificationAt is the instant of a confirmation's event: the server's clock at a whole second, or one second
+// after the stored generation's stamp where that stands later. A body edit can carry the stamp into the next second
+// while this clock reads the one before, and an event under the stamp would leave the tier unverified (OKF §5.3)
+// while the same-day no-op refused a second attempt. A stamp that is not there, or a file that does not read, is none.
+func verificationAt(now time.Time, content, dir string) time.Time {
+	at := now.UTC().Truncate(time.Second)
+	c, err := okf.ParseConcept("", dir, []byte(content))
+	if err != nil || c.Generated == nil || !c.Generated.HasAt {
+		return at
+	}
+	if after := c.Generated.At.Add(time.Second); after.After(at) {
+		return after
+	}
+	return at
 }
 
 // verifiedToday says whether the file already carries the actor's event of this day (UTC): a second one would say

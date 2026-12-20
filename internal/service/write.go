@@ -46,7 +46,7 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 	if err != nil {
 		return nil, false, res, err
 	}
-	v, created, err := s.written(ctx, b, row, res)
+	v, created, err := s.written(ctx, b, row, res, o.noIndex)
 	return v, created, res, err
 }
 
@@ -273,7 +273,7 @@ func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store
 // written is what comes after a write committed: a write that created the path links the concepts
 // that linked to it while it was missing (a failure there is a warning), and the concept is indexed
 // when it changed.
-func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
+func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult, noIndex bool) (*ConceptView, bool, error) {
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, false, err
@@ -286,7 +286,7 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
 		}
 	}
-	if res.Changed {
+	if res.Changed && !noIndex {
 		if err := s.indexConcept(ctx, repo, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", oneLine(row.Path), "error", oneLine(err.Error()))
 		}

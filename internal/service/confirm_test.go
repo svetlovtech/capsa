@@ -1,6 +1,9 @@
 package service
 
 import (
+	"fmt"
+	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -10,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -67,6 +71,48 @@ func TestConfirmedContent(t *testing.T) {
 			assert.Equal(t, okf.TrustHumanReviewed, parsed.TrustTier(), "a person's event makes the tier, no generation stamped")
 		})
 	}
+}
+
+// A confirmation calls no model: a concept stored with no provider keeps its chunks pending, and the confirmation
+// of it asks the provider — which counts — for nothing. The chunks stay pending for the worker.
+func TestConfirmCurrentCallsNoModel(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	_, _, err := f.svc.PutConcept(t.Context(), writer, f.slug, "notes/long", "---\ntype: Note\n---\n"+sectionBody(strings.Repeat("wordtwo ", 100)))
+	require.NoError(t, err)
+	counting := &countingProvider{Provider: embedtest.NewFake(store.VectorDim)}
+	svc := New(f.repo, counting, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	admin := token(t, f.svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
+	before, err := f.repo.CountPendingChunks(t.Context(), "", svc.chunkIdentity())
+	require.NoError(t, err)
+	require.Positive(t, before, "the chunks wait for a provider")
+
+	v, err := svc.ConfirmCurrent(t.Context(), admin, f.slug, "notes/long", "alice")
+	require.NoError(t, err)
+	assert.True(t, v.Changed)
+	assert.Empty(t, counting.calls, "no call to the provider")
+	after, err := f.repo.CountPendingChunks(t.Context(), "", svc.chunkIdentity())
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the chunks stay pending for the worker")
+}
+
+// The event's instant never predates the generation it verifies: a stamp a second ahead of the clock puts the
+// event one second after it, and the tier reads the concept verified; a stamp behind the clock, no stamp at all
+// and a file that does not read leave the clock's second.
+func TestVerificationAt(t *testing.T) {
+	const file = "---\ntype: Note\ngenerated: { by: capsa/agent, at: %s }\n---\nbody\n"
+	ahead := confirmNow.Add(time.Second).Format(time.RFC3339)
+	at := verificationAt(confirmNow, fmt.Sprintf(file, ahead), "notes")
+	assert.Equal(t, confirmNow.Add(2*time.Second), at, "one second after the stamp")
+	out, err := confirmedContent(fmt.Sprintf(file, ahead), okf.Event{By: "human:alice", At: at, HasAt: true}, false, confirmNow)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TrustHumanReviewed, parseOf(t, out).TrustTier(), "the event verifies a generation ahead of the clock")
+	under, err := confirmedContent(fmt.Sprintf(file, ahead), okf.Event{By: "human:alice", At: confirmNow, HasAt: true}, false, confirmNow)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TrustUnverified, parseOf(t, under).TrustTier(), "the clock's second alone would have left it unverified")
+	assert.Equal(t, confirmNow, verificationAt(confirmNow, fmt.Sprintf(file, "2026-12-01T10:00:00Z"), "notes"), "a stamp behind the clock: the clock")
+	assert.Equal(t, confirmNow, verificationAt(confirmNow, "---\ntype: Note\n---\nbody\n", "notes"), "no stamp: the clock")
+	assert.Equal(t, confirmNow, verificationAt(confirmNow, "not a file", "notes"), "a file that does not read: the clock")
 }
 
 // A stale_after in the file is renewed where the caller says the document is stale, and kept where not.

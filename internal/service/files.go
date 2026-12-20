@@ -341,7 +341,7 @@ func (s *Service) sendFile(ctx context.Context, repo store.Store, tok *store.Tok
 	if err != nil {
 		return nil, fmt.Errorf("put file: %w", err)
 	}
-	if _, _, err := s.written(ctx, b, row, res); err != nil {
+	if _, _, err := s.written(ctx, b, row, res, false); err != nil {
 		return nil, err
 	}
 	return &File{Path: row.Path, Version: res.Version, SHA256: m.SHA256, Bytes: m.Size, Text: text, Chunks: len(so.Chunks)}, nil
