@@ -14,9 +14,10 @@ import (
 
 // The family of the connections: a folder of a provider one bundle's files are followed by, its secret in a table
 // of its own, and the cursor its pass keeps. A write of the doors carries its audit row last, in its own
-// transaction; the pass's writes of the cursor, the backoff and the refusal carry a row only where something
-// changed. The row of a connection names its id, never its title: a title is a person's words, and the row is kept.
-// The secret is read by ConnectionSecret alone and is in no row a listing answers.
+// transaction, and wakes the feed's reader once it has committed — the row names the connection by its id, never
+// by its title; the pass's writes of the cursor, the backoff and the refusal carry a row only where something
+// changed, and wake only where a row stands. The secret is read by ConnectionSecret alone and is in no row a
+// listing answers.
 
 // connectionColumns is a row of the connections as every read of the family answers it. The mime types cross as
 // JSON text: the array is the driver's business in neither direction.
@@ -112,6 +113,7 @@ func (s *Store) CreateConnection(ctx context.Context, c *store.Connection, secre
 	if err != nil {
 		return nil, fmt.Errorf("create connection: %w", takenTitle(err, c.Title))
 	}
+	s.wakeFeed()
 	return out, nil
 }
 
@@ -160,13 +162,14 @@ func (s *Store) UpdateConnection(ctx context.Context, id int64, c *store.Connect
 	if err != nil {
 		return nil, fmt.Errorf("update connection: %w", takenTitle(err, c.Title))
 	}
+	s.wakeFeed()
 	return out, nil
 }
 
 // DeleteConnection is Store.DeleteConnection: the row and its secret, the audit row last. The assets stay — the
 // table's rule makes their connection_id NULL — and their bytes stay. An unknown id is ErrNotFound.
 func (s *Store) DeleteConnection(ctx context.Context, id int64, audit store.AuditRow) error {
-	return s.transact(ctx, func(tx *sql.Tx) error {
+	err := s.transact(ctx, func(tx *sql.Tx) error {
 		b, err := connectionForAudit(ctx, tx, id)
 		if err != nil {
 			return err
@@ -176,6 +179,11 @@ func (s *Store) DeleteConnection(ctx context.Context, id int64, audit store.Audi
 		}
 		return auditRow(ctx, tx, audit, b, connectionRef(id), audit.Extra)
 	})
+	if err != nil {
+		return err
+	}
+	s.wakeFeed()
+	return nil
 }
 
 // ListConnections is Store.ListConnections: a bundle's connections by id — the rows, without their secrets.
@@ -260,7 +268,7 @@ func (s *Store) ConnectionsDue(ctx context.Context, now time.Time, limit int) ([
 // row a pass that changed something records — in the same transaction, last; a pass that changed nothing writes no
 // row. An unknown id answers false.
 func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *store.AuditRow) (bool, error) {
-	landed := false
+	landed, written := false, false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE connections SET cursor = $2, cursor_at = now(), backoff = 0, next_pass_at = $3,
 			updated_at = now() WHERE id = $1 AND cursor = $4`, id, cursor, next, from)
@@ -282,10 +290,14 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 		if err := auditRow(ctx, tx, *audit, b, connectionRef(id), audit.Extra); err != nil {
 			return err
 		}
+		written = true
 		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("connection synced: %w", err)
+	}
+	if written {
+		s.wakeFeed()
 	}
 	return landed, nil
 }
