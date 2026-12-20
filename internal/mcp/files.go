@@ -66,7 +66,7 @@ type fileBytes struct {
 // file is memory_file's handler: the read scope first, then the row — a path that is not an asset answers
 // the not-found of a concept — then the concept's text, its window under the byte budget. The opening of the
 // concept is counted when the call is answered, as memory_get counts one.
-func (s *Server) file(ctx context.Context, _ *gomcp.CallToolRequest, in fileInput) (*gomcp.CallToolResult, fileOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (s *Server) file(ctx context.Context, _ *gomcp.CallToolRequest, in fileInput) (*gomcp.CallToolResult, fileOutput, error) {
 	var out fileOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
