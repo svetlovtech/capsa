@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/filestore"
+	"github.com/svetlovtech/capsa/internal/filestore/filestoretest"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -151,4 +152,57 @@ func TestAnAssetPictureAndPDF(t *testing.T) {
 			assert.Empty(t, strings.TrimSpace(c.Body), "the body is empty: the facts alone are stored")
 		})
 	}
+}
+
+// An upload over the S3 store: the bytes are the object under their hash in the bucket — one object, and no
+// blob in the database — and the concept's frontmatter names the same hash. The same file again puts
+// nothing: the bucket is asked for its hash and not written. A stream not what its length declared is
+// refused whole, and a stream over the bound before a byte; in both the bucket keeps what it kept.
+func TestAnAssetIsStoredInABucket(t *testing.T) {
+	f := newServiceFixture(t)
+	_, err := f.svc.CreateBundle(t.Context(), "test", f.slug, "Knowledge", "")
+	require.NoError(t, err)
+	ctx := t.Context()
+	b, err := f.svc.bundle(ctx, f.slug)
+	require.NoError(t, err)
+	bucket := filestoretest.NewS3(t)
+	f.svc.SetFileStore(bucket.Store(t))
+
+	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
+	a, err := putAsset(ctx, f, "docs/deploy.md", "text/markdown", "The deploy flow", content, &countingReader{r: bytes.NewReader(content)})
+	require.NoError(t, err)
+	assert.Equal(t, sumOf(content), a.Asset.SHA256)
+	got, ok := bucket.Object(sumOf(content))
+	require.True(t, ok, "the bytes are the object under their hash")
+	assert.Equal(t, content, got)
+	assert.Equal(t, 1, bucket.Objects())
+	n, err := f.repo.CountBlobs(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, store.BlobSizes{}, n, "the database holds no blob of them")
+	c, err := f.repo.GetConceptOf(ctx, b, "docs/deploy")
+	require.NoError(t, err)
+	assert.Equal(t, okf.AssetType, c.Type)
+	assert.Contains(t, string(c.Frontmatter), sumOf(content))
+
+	// The same file again: no change, and one call to the bucket — the ask for its hash.
+	calls := bucket.Calls()
+	again, err := putAsset(ctx, f, "docs/deploy.md", "text/markdown", "The deploy flow", content, &countingReader{r: bytes.NewReader(content)})
+	require.NoError(t, err)
+	assert.Equal(t, 1, again.Version)
+	assert.Equal(t, calls+1, bucket.Calls(), "a HEAD and no PUT")
+
+	// A stream not what its length declared: refused whole, no half an asset and no object.
+	_, err = putAsset(ctx, f, "short.txt", "text/plain", "", []byte("a longer note"), &countingReader{r: bytes.NewReader([]byte("short"))})
+	assert.ErrorIs(t, err, store.ErrBlobHash)
+	_, err = f.repo.GetAsset(ctx, b, "short")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.Equal(t, 1, bucket.Objects())
+
+	// Over the bound by what the stream declares: refused before a byte.
+	over := &countingReader{r: bytes.NewReader([]byte("x"))}
+	_, err = putAsset(ctx, f, "big.bin", "application/octet-stream", "", bytes.Repeat([]byte("x"), int(f.svc.FileMaxBytes())+1), over)
+	var tooLarge *store.BlobTooLargeError
+	require.ErrorAs(t, err, &tooLarge)
+	assert.Zero(t, over.reads, "not a byte was read")
+	assert.Equal(t, 1, bucket.Objects(), "the bucket keeps what it kept")
 }

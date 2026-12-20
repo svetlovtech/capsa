@@ -23,6 +23,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -237,10 +238,24 @@ type Config struct {
 	// FileRoots are the absolute paths CAPSA_FILE_ROOTS names, the directories memory_attach may read a file from by
 	// its path. Empty, a file goes in by its URL alone.
 	FileRoots []string
-	// FilesDir is the directory CAPSA_FILES_DIR names: the file store, where the bytes of a bundle's assets
-	// live by their SHA-256 (docs/files.md). Empty: no store is set, and an upload of bytes is refused by name;
-	// the Documents' sources are the database's, as they were.
+	// FilesDir is the directory CAPSA_FILES_DIR names: the local file store, where the bytes of a bundle's
+	// assets live by their SHA-256 (docs/files.md). One store serves an installation: the bucket where
+	// S3Bucket is set, else this directory where one is named; neither, no store is set and an upload of bytes
+	// is refused by name. The Documents' sources are the database's, as they were.
 	FilesDir string
+	// S3Bucket is CAPSA_S3_BUCKET: the one bucket the file store writes to — the second implementation of
+	// filestore.Store, the object under aa/bb/<sha256>. Its region and both credentials are required beside it.
+	S3Bucket string
+	// S3Endpoint is CAPSA_S3_ENDPOINT: unset, the service's own; set, a stand-in or another host of the S3 API,
+	// the bucket in the path.
+	S3Endpoint string
+	// S3Region is CAPSA_S3_REGION: the region the signature names.
+	S3Region string
+	// S3AccessKeyID and S3SecretAccessKey are CAPSA_S3_ACCESS_KEY_ID and CAPSA_S3_SECRET_ACCESS_KEY: the
+	// credentials of the bucket, both or neither — masked wherever capsa quotes them, in no listing's clear,
+	// log line, error or answer.
+	S3AccessKeyID     string
+	S3SecretAccessKey string
 	// IndexBuildMem is the memory the build of the vector index takes for itself alone
 	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
 	// any case and sent as the server spells it. Unset, the server's own value stands.
@@ -462,6 +477,7 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readFetchAllow,
 		(*Config).readFileRoots,
 		(*Config).readFilesDir,
+		(*Config).readS3,
 		(*Config).readWorker,
 		(*Config).readRerank,
 		(*Config).readUpdateCheck,
@@ -663,6 +679,27 @@ func (c *Config) readFilesDir() error {
 	}
 	c.FilesDir = filepath.Clean(dir)
 	return nil
+}
+
+// readS3 reads the bucket's five settings as written: the bucket, the endpoint and the region trimmed, the
+// two credentials as the environment carries them — a value that is never quoted. The rule of the five —
+// a region and both credentials beside a bucket, and one store an installation — is Validate's, through
+// filestore.Check.
+func (c *Config) readS3() error {
+	c.S3Bucket = strings.TrimSpace(os.Getenv("CAPSA_S3_BUCKET"))
+	c.S3Endpoint = strings.TrimSpace(os.Getenv("CAPSA_S3_ENDPOINT"))
+	c.S3Region = strings.TrimSpace(os.Getenv("CAPSA_S3_REGION"))
+	c.S3AccessKeyID = strings.TrimSpace(os.Getenv("CAPSA_S3_ACCESS_KEY_ID"))
+	c.S3SecretAccessKey = os.Getenv("CAPSA_S3_SECRET_ACCESS_KEY")
+	return nil
+}
+
+// fileStoreOptions is the choice of the file store as the settings made it, for filestore.Check and Open.
+func (c *Config) fileStoreOptions() *filestore.Options {
+	o := &filestore.Options{Dir: c.FilesDir, Max: c.FileMaxBytes()}
+	o.S3Options = filestore.S3Options{Bucket: c.S3Bucket, Endpoint: c.S3Endpoint, Region: c.S3Region,
+		AccessKeyID: c.S3AccessKeyID, SecretAccessKey: c.S3SecretAccessKey}
+	return o
 }
 
 // parseFileRoots reads the list of the roots: paths apart by commas, the spaces around an entry ignored, each
@@ -983,8 +1020,15 @@ func (c *Config) Validate() error {
 	if err := c.validatePrices(); err != nil {
 		return err
 	}
-	_, err := c.NewReranker()
-	return err
+	if _, err := c.NewReranker(); err != nil {
+		return err
+	}
+	// One file store an installation: both named is refused here, and a bucket asks for its region and both
+	// credentials — a refusal that names the settings, never a value.
+	if err := filestore.Check(c.fileStoreOptions()); err != nil {
+		return fmt.Errorf("the file store: %w", err)
+	}
+	return nil
 }
 
 // validatePrices: a price is a finite number of at least zero, as at load. A Config built by hand is held to it too.
@@ -1591,6 +1635,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		TextPDFCommand:        c.TextPDFCommand,
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
 		TrashDays:             c.TrashDays,
+		FileMaxBytes:          c.FileMaxBytes(),
 		// The Host's byte budget is the door's (CAPSA_MCP_MAX_RESULT_BYTES): a plugin's answer is fitted by the same.
 		MaxResultBytes: c.MaxResultBytes,
 	}
@@ -1598,9 +1643,13 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		svcCfg.EnvAdmin = c.EnvAdminLogin()
 	}
 	svc := service.New(st, provider, logger, svcCfg)
-	// The file store of an asset's bytes is named here and opened at the first upload: unset, an upload is
-	// refused by name and nothing else changes.
-	svc.SetFileDir(c.FilesDir)
+	// The file store of an asset's bytes is opened here, once, by its settings: a bucket or a directory — one
+	// store an installation. Neither named: no store, an upload is refused by name and nothing else changes.
+	fs, err := filestore.Open(c.fileStoreOptions())
+	if err != nil {
+		return nil, fmt.Errorf("the file store: %w", err)
+	}
+	svc.SetFileStore(fs)
 	// Every registered extension that takes its Host after its construction is handed the service, once,
 	// before the first request (sdk.Hosted); a plugin built with the Host needs nothing here.
 	for _, e := range plugin.All {

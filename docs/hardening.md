@@ -242,6 +242,31 @@ has the same five.
 | `capsa doctor`: its `storage` row | No `warn`: the database's storage answers `fsync` | `fsync` off: the server may lose acknowledged writes at a crash or a power cut. The row names the setting; a server of the operator's own is the operator's to set. |
 | `capsa doctor` | `"ready": true`, and no `warn` row | Read the row's `fix`; [docs/troubleshooting.md](troubleshooting.md) has the rest. |
 
+## The file store's bucket
+
+A bundle's assets are bytes in a file store ([docs/files.md](files.md) §2): a
+directory on the host, whose protection is the volume's and the permissions',
+or one bucket on S3, whose protection is the bucket's policy. The hash in a
+key proves the bytes, never who may read them.
+
+- **The policy** gives the bucket to capsa's two credentials alone, for the
+  three calls it makes — read, write and delete under the keys — and to
+  nobody else: no anonymous access, no public read, no other account. On a
+  stand-in of the S3 API the same rule is its own to write. One permission
+  more stands on the bucket itself, `s3:ListBucket`: without it the service
+  answers the `HEAD` of a missing object with 403 and not 404, and the
+  store — which takes a 403 for the refusal it is — ends a new hash's write
+  there.
+- **The credentials' home** is the env file `capsa init` writes, `0600`, as
+  every setting's: `CAPSA_S3_ACCESS_KEY_ID` and `CAPSA_S3_SECRET_ACCESS_KEY`
+  beside `CAPSA_S3_BUCKET`. capsa masks both wherever it quotes a setting,
+  asks no chain of the SDK's — no profile, no role, no metadata service — and
+  carries neither into a log line, an error or an answer. An endpoint
+  (`CAPSA_S3_ENDPOINT`) carries no user info: capsa refuses it at the load.
+- **A backup** of the bucket is the operator's, with the database's: a row of
+  the assets without its object answers 404 at the read door, and nothing in
+  capsa notices it before that.
+
 ## The database's volume on an encrypted directory
 
 The volume the compose file keeps the database on, or a data directory of an installation of

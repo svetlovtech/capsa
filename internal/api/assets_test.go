@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/adminui"
+	"github.com/svetlovtech/capsa/internal/filestore/filestoretest"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -225,4 +226,40 @@ func callHead(t *testing.T, mux http.Handler, path, jwt string) http.Header {
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	return rec.Header()
+}
+
+// An asset whose bytes are in a bucket is served as one on disk is, with no file directory set: the upload's
+// door answers the row with the hash of the object, and the read door streams the object — as written, under
+// its type, inline. The store is the S3 store over a fake of the service, on the loopback.
+func TestAnAssetInABucketIsServedByTheReadDoor(t *testing.T) {
+	st := teststore.Store(t)
+	svc, mux, _ := adminOver(t, st)
+	_, err := svc.CreateBundle(t.Context(), "test", nameTest, "Test", "")
+	require.NoError(t, err)
+	bucket := filestoretest.NewS3(t)
+	svc.SetFileStore(bucket.Store(t))
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+
+	text := []byte("The harbour lights are on from the first of November.\n")
+	sum := sha256.Sum256(text)
+	ct, body := uploadBody(t, "harbour.txt", "text/plain", text)
+	r := postFile(t, mux, writer, nameTest, ct, body, "The harbour")
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
+	got, ok := bucket.Object(hex.EncodeToString(sum[:]))
+	require.True(t, ok, "the bytes are the object under their hash")
+	assert.Equal(t, text, got)
+
+	const door = V1Prefix + "/bundles/" + nameTest + "/assets/"
+	r = call(t, mux, http.MethodGet, door+"harbour", reader, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
+	out := callBytes(t, mux, http.MethodGet, door+"harbour?content=1", reader, "", nil)
+	require.Equal(t, http.StatusOK, out.status, string(out.body))
+	assert.Equal(t, string(text), string(out.body))
+	assert.Equal(t, "text/plain", out.contentType)
+	assert.Equal(t, "inline", out.disposition, "a plain text is one a browser may be shown")
 }

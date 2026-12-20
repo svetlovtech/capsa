@@ -540,8 +540,10 @@ beside the same chips, on one row. A card is read in one second: the title on tw
 path on one line cut in the middle, one line of state and the newest note of the journal on
 one muted line, with the count of notes. The line of state is the holder with a roundel and
 the session short, the time as a person reads it («held 12 min · 23 min left», «4 min left,
-running out», «lease ran out 4 min ago») and the health of the lease in a word and a
-colour; a card under Needs a look says its reason. The absolute moments of its times stand
+running out», «4 min left, running out — announced», «lease ran out 4 min ago») and the health
+of the lease in a word and a colour. «Announced» is the server's word — the janitor told of the
+lease, a third of its length or less left (`lease.warned`) — and the page's own clock decides
+nothing of it; a card under Needs a look says its reason. The absolute moments of its times stand
 in a drawer under the card while it is hovered or holds the focus. The drawer is an overlay
 of the card's width: the card keeps its height and nothing under it moves. The first card of
 Ready carries «Next»: what

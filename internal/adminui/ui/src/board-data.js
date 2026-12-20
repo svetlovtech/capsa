@@ -173,6 +173,9 @@ export function leaseWords(card, now = Date.now()) {
   if (!words.health) words.health = until <= now ? 'ran_out' : 'live'
   words.times.push({ text: `held ${span(now - claimed)}`, at: l.claimed_at, stamp: `claimed ${stamp(l.claimed_at, now)}` })
   if (words.health === 'ran_out') words.times.push({ text: `lease ran out ${ago(now - until)}`, at: l.expires_at, stamp: `ran out ${stamp(l.expires_at, now)}`, tone: 'danger' })
+  // warned is the server's word — the janitor announced this lease as about to run out — and the page's clock
+  // decides nothing here: the same lease is worded so whatever the clock says.
+  else if (l.warned) words.times.push({ text: `${span(until - now)} left, running out — announced`, at: l.expires_at, stamp: `until ${stamp(l.expires_at, now)}`, tone: 'warning' })
   else if (words.health === 'running_out') words.times.push({ text: `${span(until - now)} left, running out`, at: l.expires_at, stamp: `until ${stamp(l.expires_at, now)}`, tone: 'warning' })
   else words.times.push({ text: `${span(until - now)} left`, at: l.expires_at, stamp: `until ${stamp(l.expires_at, now)}` })
   return words
