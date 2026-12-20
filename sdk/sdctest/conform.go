@@ -145,6 +145,19 @@ func (c *Checks) write(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, res.Version, "nothing of the refused writes was stored")
 
+	// A retry of that write is a no-op: the content is the stored one and the concept passed the version
+	// the caller read. A version it never reached is refused whatever the content, and so is create-only
+	// against a stored concept.
+	res, err = c.Host.Put(ctx, x, b, second, sdk.WriteOptions{ExpectedVersion: 1})
+	require.NoError(t, err, "an unchanged retry from an earlier version is a no-op")
+	require.False(t, res.Changed)
+	require.Equal(t, 2, res.Version)
+	_, err = c.Host.Put(ctx, x, b, second, sdk.WriteOptions{ExpectedVersion: 7})
+	require.Error(t, err, "a version the concept never reached is refused, whatever the content")
+	_, err = c.Host.Put(ctx, x, b, second, sdk.WriteOptions{MustNotExist: true})
+	require.Error(t, err, "create-only against a stored concept is refused")
+	require.Len(t, c.Log.Rows(), stood+1, "a no-op and the refusals write no row")
+
 	// A live lease of another caller writes none: the rule is the type's, named by the caller or not.
 	third := okf.Concept{ID: path, Type: typ, Content: File(typ, status, "the third body "+BodyMarker)}
 	c.SeatLease(t, path, y.ID)
