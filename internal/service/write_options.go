@@ -30,6 +30,11 @@ type writeOptions struct {
 	resolved *resolved
 	// handoff is the note a release leaves with its version (WithHandoff); nil, none.
 	handoff *string
+	// keepGeneration is the write that changes the frontmatter alone (keepingGeneration): its body is the stored
+	// one's, and the generation stands.
+	keepGeneration bool
+	// noIndex is a write that indexes nothing itself: its pending chunks stay for the worker (leavingChunks).
+	noIndex bool
 }
 
 // resolved is a write's knowledge from its caller (inBundle, justRead): the write does not look up again what its caller just did.
@@ -88,6 +93,13 @@ func inBundle(b *store.Bundle) WriteOption {
 	return func(o *writeOptions) { o.handed().bundle = b }
 }
 
+// keepingGeneration is a write that changes the frontmatter alone and keeps the text under the badge as the stored one
+// has it: no generation is stamped, and a `verified` event it writes is current. A body that differs from the stored
+// one's is stamped as every write's is.
+func keepingGeneration() WriteOption {
+	return func(o *writeOptions) { o.keepGeneration = true }
+}
+
 // justRead is a write that follows the caller's own read of the path: what the caller saw is the
 // write's pre-read (resolved.stored).
 func justRead(c *store.Concept) WriteOption {
@@ -103,6 +115,12 @@ func (o *writeOptions) handed() *resolved {
 		o.resolved = &resolved{}
 	}
 	return o.resolved
+}
+
+// leavingChunks is a write that indexes nothing itself: its pending chunks stay for the worker. A
+// confirmation is one — its body is the stored one's, and it promises that no model is called.
+func leavingChunks() WriteOption {
+	return func(o *writeOptions) { o.noIndex = true }
 }
 
 func writeOpts(opts []WriteOption) writeOptions {

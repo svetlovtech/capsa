@@ -48,7 +48,7 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 		// say — and a result is read only where the store answered without one.
 		return nil, false, store.UpsertConceptResult{}, err
 	}
-	v, created, err := s.written(ctx, b, row, res)
+	v, created, err := s.written(ctx, b, row, res, o.noIndex)
 	if err != nil {
 		// The store committed the write and the view read after it failed: said apart, the view's error carried.
 		return v, created, res, &viewUnreadError{err}
@@ -104,7 +104,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 	attempts, moved := 0, false
 	for attempts < writeAttempts {
 		attempts++
-		next, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, parsed, known, knownNow)
+		next, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, parsed, known, knownNow, o.keepGeneration)
 		known, knownNow = nil, false
 		if err != nil {
 			// The home may hold nothing of the concept because the base moved since the store was chosen: the
@@ -182,7 +182,7 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 // decideConcept reads what a write meets — the concept it overwrites, nil for a new path — and judges
 // it: the type rule, the trust rule. It answers the concept to store, the row to
 // write and what the write met. What the caller read a moment ago (known, when knownNow) is the read.
-func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, p string, c *okf.Concept, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, p string, c *okf.Concept, known *store.Concept, knownNow, keepGeneration bool) (next *okf.Concept, row, stored *store.Concept, err error) {
 	stored, err = s.metConcept(ctx, repo, b, p, known, knownNow)
 	if err != nil {
 		return nil, nil, nil, err
@@ -190,7 +190,7 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo stor
 	if err := mayVerify(tok, stored, c); err != nil {
 		return nil, nil, nil, err
 	}
-	c, row, err = s.rowToWrite(tok, b, p, c, stored)
+	c, row, err = s.rowToWrite(tok, b, p, c, stored, keepGeneration)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -220,10 +220,14 @@ func (s *Service) metConcept(ctx context.Context, repo store.Store, b *store.Bun
 	return stored, nil
 }
 
-// rowToWrite is the concept to store and its row, under the generation rule of PutConcept.
-func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept) (next *okf.Concept, row *store.Concept, err error) {
+// rowToWrite is the concept to store and its row, under the generation rule of PutConcept. keepGeneration is the
+// write whose body is the stored one's (keepingGeneration): the frontmatter changed alone, and no stamp is made.
+func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept, keepGeneration bool) (next *okf.Concept, row *store.Concept, err error) {
 	row = s.conceptRow(b.ID, c)
 	if stored == nil {
+		return c, row, nil
+	}
+	if keepGeneration && sameBody(stored.Content, row.Content) {
 		return c, row, nil
 	}
 	content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
@@ -238,6 +242,13 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 		row = s.conceptRow(b.ID, c)
 	}
 	return c, row, nil
+}
+
+// sameBody says whether two files carry the same text under the badge: their bodies, byte for byte.
+func sameBody(a, b string) bool {
+	_, bodyA, okA := okf.SplitFrontmatter(a)
+	_, bodyB, okB := okf.SplitFrontmatter(b)
+	return okA && okB && bodyA == bodyB
 }
 
 // storeWrite is the repository's view of the write: the caller's options,
@@ -275,7 +286,7 @@ func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store
 // written is what comes after a write committed: a write that created the path links the concepts
 // that linked to it while it was missing (a failure there is a warning), and the concept is indexed
 // when it changed.
-func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
+func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult, noIndex bool) (*ConceptView, bool, error) {
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, false, err
@@ -288,7 +299,7 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
 		}
 	}
-	if res.Changed {
+	if res.Changed && !noIndex {
 		if err := s.indexConcept(ctx, repo, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", oneLine(row.Path), "error", oneLine(err.Error()))
 		}

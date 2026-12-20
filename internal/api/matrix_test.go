@@ -61,7 +61,8 @@ const (
 	// console's search and pulse are of it: the answer is scoped by the session's bases. The journal is of it
 	// too — a session reads the rows it may —, and a bearer reaches it by the admin scope alone (adminBearer).
 	theUnion = "200 200 200 200 200 401"
-	// anAdminOnABase: a route of the admin API alone that names a base — the review's mark. An administrator's
+	// anAdminOnABase: a route of the admin API alone that names a base — the review's mark, a document confirmed
+	// current, two documents merged. An administrator's
 	// session reaches it; a member at any level is refused by the gate; the session the base is not given is
 	// answered as an unknown one; no credential is 401.
 	anAdminOnABase = "200 403 403 403 404 401"
@@ -88,6 +89,8 @@ var matrixOf = map[string]string{
 	"GET /bundles/{slug}/concepts/{path...}":    aBaseAtRead,
 	"PUT /bundles/{slug}/concepts/{path...}":    aBaseAtWrite,
 	"POST /bundles/{slug}/restore/{path...}":    aBaseAtWrite,
+	"POST /bundles/{slug}/verify/{path...}":     anAdminOnABase,
+	"POST /bundles/{slug}/merge/{path...}":      anAdminOnABase,
 	"GET /bundles/{slug}/trash":                 aBaseAtRead,
 	"PUT /bundles/{slug}/files/{path...}":       aBaseAtWrite,
 	"GET /bundles/{slug}/files/{sha256}":        aBaseAtRead,
