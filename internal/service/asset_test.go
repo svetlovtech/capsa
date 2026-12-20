@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,4 +117,38 @@ func TestAnAssetIsStoredByItsContent(t *testing.T) {
 	entries, err = os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
+}
+
+// A picture and a PDF with no reader are stored with their facts alone, their state read. A picture's chunk
+// is one, of an empty text — its reader is the one that named its type from the bytes — and no vector is
+// asked of it in the upload: a multimodal model's, not a text model's. A PDF with no reader set is stored as
+// written with no text, as a Document's is, and no chunk is made of nothing.
+func TestAnAssetPictureAndPDF(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		file   string
+		mime   string
+		chunks int
+		reader string
+	}{
+		{name: "a picture", file: "blue-4x2.jpg", mime: "image/jpeg", chunks: 1, reader: "image"},
+		{name: "a PDF with no reader", file: "blank.pdf", mime: "application/pdf", reader: pdfNoReaderNote},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ctx, b, _ := assetFixture(t)
+			content, err := os.ReadFile(filepath.Join("..", "filetext", "testdata", tc.file))
+			require.NoError(t, err)
+			a, err := putAsset(ctx, f, tc.file, tc.mime, "", content, &countingReader{r: bytes.NewReader(content)})
+			require.NoError(t, err)
+			assert.Equal(t, store.AssetRead, a.Asset.State)
+			assert.Zero(t, a.Text.Characters, "no text was read")
+			assert.Equal(t, tc.chunks, a.Chunks)
+			assert.Equal(t, sumOf(content), a.Asset.SHA256)
+			assert.Equal(t, tc.reader, a.Text.Reader)
+			c, err := f.repo.GetConceptOf(ctx, b, a.Path)
+			require.NoError(t, err)
+			assert.Equal(t, okf.AssetType, c.Type)
+			assert.Empty(t, strings.TrimSpace(c.Body), "the body is empty: the facts alone are stored")
+		})
+	}
 }
