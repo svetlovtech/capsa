@@ -175,7 +175,7 @@ const staleAtSQL = `COALESCE((c.data->>'stale_malformed')::boolean, false) OR CO
 // one under a limit of one or less — and how many it keeps in all. The filter is the searches' own statement on the
 // concept's row; the stale filter, which a search applies to the candidates it ranked, is asked of the row here. A Task
 // is not a document to retire and never stands among the paths. The count is the statement's own, read with the page.
-func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) ([]string, int, error) {
+func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) (paths []string, count int, err error) {
 	allowed, ok := allowedBundles(f)
 	if !ok {
 		return nil, 0, nil
@@ -200,8 +200,6 @@ func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int
 		return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
-	var paths []string
-	count := 0
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p, &count); err != nil {

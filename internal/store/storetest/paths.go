@@ -13,6 +13,8 @@ import (
 // A listing by a filter is the searches' own filter read as paths: the current knowledge alone and never a Task, the
 // stale filter and the token's restriction asked of the row, the first limit in byte order and the count of every
 // concept the filter keeps.
+//
+//nolint:thelper // a test run as the body of its own subtest, as the family's lifted tests are
 func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
 	r := newStore(t)
 	ctx := t.Context()
@@ -37,7 +39,7 @@ func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
 	seedConcept(t, r, zz, &concept{path: "facts/other.md", typ: typeNote, title: "other", content: "the body", tags: []string{"old"}})
 
 	alpha, beta, run, stale := "facts/alpha.md", "facts/beta.md", "howto/run.md", "facts/stale.md"
-	for _, tc := range []struct {
+	cases := []struct {
 		name   string
 		filter store.Filter
 		limit  int
@@ -57,7 +59,9 @@ func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
 		{"a frontmatter key", store.Filter{BundleID: kb.ID, Where: map[string]string{"tier": "high"}}, 0, []string{alpha}, 1},
 		{"a limit reads the first paths and counts every one", store.Filter{BundleID: kb.ID}, 2, []string{alpha, beta}, 4},
 		{"the not-current asked for is answered", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true}, 0, []string{alpha, beta, "facts/gone.md", stale, run}, 5},
-	} {
+	}
+	for i := range cases {
+		tc := &cases[i]
 		t.Run(tc.name, func(t *testing.T) {
 			paths, count, err := r.ListConceptPaths(ctx, &tc.filter, tc.limit)
 			require.NoError(t, err)
