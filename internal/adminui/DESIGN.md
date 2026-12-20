@@ -108,7 +108,11 @@ step by step, five pages at most; when the cap stops the read inside the
 window the group is cut and keeps its notice — the empty state, which stands
 for three whole groups alone, never covers a window the read did not reach. A
 link the console takes closes the panel; a click the browser takes elsewhere,
-and one the leave guard refuses, leaves it open.
+and one the leave guard refuses, leaves it open. A miss's words go to the
+Search screen through the page's memory alone: a screen already open takes them
+as they arrive and runs the search at once, over a result it restores from the
+way back as over none. A cut group that kept no row says what it read — the
+part of the window — never that the window is empty.
 The routes are read once when the shell mounts and again when the panel opens,
 never on a timer. Seen is the browser's memory alone — a key by the login and
 the row's key, never a miss's words — and «Mark all seen» empties the count;
