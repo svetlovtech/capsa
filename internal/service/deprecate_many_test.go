@@ -1,0 +1,175 @@
+package service
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The files of a retirement by a filter: notes under facts/ with tags, a playbook, a stale one, one with a source,
+// a task and one deprecated already.
+var deprecateFiles = map[string]string{
+	"facts/alpha": "---\ntype: Note\ntitle: Alpha\ntags: [geo]\n---\nalpha\n",
+	"facts/beta":  "---\ntype: Note\ntitle: Beta\ntags: [geo, old]\n---\nbeta\n",
+	"facts/stale": "---\ntype: Note\ntitle: Stale\ntags: [old]\nstale_after: 2000-01-01\n---\nstale\n",
+	"facts/src":   "---\ntype: Note\ntitle: Src\nsources:\n  - resource: https://example.org/a\n    note: first\n---\nsrc\n",
+	"howto/run":   "---\ntype: Playbook\ntitle: Run\ntags: [old]\n---\nrun\n",
+	"tasks/one":   "---\ntype: Task\ntitle: One\nstatus: open\ntags: [old]\n---\ndo it\n",
+	"old/gone":    "---\ntype: Note\ntitle: Gone\nstatus: deprecated\ntags: [old]\n---\ngone\n",
+}
+
+// seedDeprecate stores the files in a fixed order, then n plain notes under many/, numbered — more than the answer names.
+func seedDeprecate(t *testing.T, svc *Service, tok *store.Token, slug string, n int) {
+	t.Helper()
+	for _, p := range []string{"old/gone", "tasks/one", "facts/alpha", "facts/beta", "facts/stale", "facts/src", "howto/run"} {
+		_, _, err := svc.PutConcept(t.Context(), tok, slug, p, deprecateFiles[p])
+		require.NoError(t, err)
+	}
+	for i := range n {
+		_, _, err := svc.PutConcept(t.Context(), tok, slug, fmt.Sprintf("many/%02d", i), fmt.Sprintf("---\ntype: Note\ntitle: Many %d\n---\nmany\n", i))
+		require.NoError(t, err)
+	}
+}
+
+// The dry run: the count and the first paths by every argument of the filter, alone and combined; a Task and a
+// concept deprecated already are outside; nothing is written and no audit row is made.
+func TestDeprecateManyDryRun(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	seedDeprecate(t, svc, writer, f.slug, 25)
+	future := time.Now().Add(time.Hour).UTC()
+	for _, tc := range []struct {
+		name   string
+		q      Query
+		count  int
+		paths  []string
+		trunci bool
+	}{
+		{"a path prefix", Query{PathPrefix: "facts/"}, 4, []string{"facts/alpha", "facts/beta", "facts/src", "facts/stale"}, false},
+		{"a type", Query{Type: "Note"}, 29, []string{"facts/alpha", "facts/beta", "facts/src", "facts/stale", "many/00", "many/01", "many/02", "many/03", "many/04", "many/05", "many/06", "many/07", "many/08", "many/09", "many/10", "many/11", "many/12", "many/13", "many/14", "many/15"}, true},
+		{"a tag, any of them", Query{Tags: []string{"old"}}, 3, []string{"facts/beta", "facts/stale", "howto/run"}, false},
+		{"a tag, all of them", Query{Tags: []string{"geo", "old"}, TagsAll: true}, 1, []string{"facts/beta"}, false},
+		{"the stale alone", Query{Stale: store.StaleOnly}, 1, []string{"facts/stale"}, false},
+		{"a source", Query{Source: "https://example.org/"}, 1, []string{"facts/src"}, false},
+		{"an excluded prefix", Query{ExcludePathPrefixes: []string{"facts/", "many/"}}, 1, []string{"howto/run"}, false},
+		{"the first write after a time to come: nothing", Query{CreatedAfter: future}, 0, nil, false},
+		{"the first write before a time to come: every one", Query{CreatedBefore: future}, 30, []string{"facts/alpha", "facts/beta", "facts/src", "facts/stale", "howto/run", "many/00", "many/01", "many/02", "many/03", "many/04", "many/05", "many/06", "many/07", "many/08", "many/09", "many/10", "many/11", "many/12", "many/13", "many/14"}, true},
+		{"a prefix and a tag", Query{PathPrefix: "facts/", Tags: []string{"geo"}}, 2, []string{"facts/alpha", "facts/beta"}, false},
+		{"a frontmatter key", Query{Where: map[string]string{"type": "Playbook"}}, 1, []string{"howto/run"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(auditEntries(t, repo))
+			tc.q.Bundle = f.slug
+			res, err := svc.DeprecateMany(t.Context(), writer, &tc.q, false)
+			require.NoError(t, err)
+			assert.Equal(t, &DeprecateManyResult{Bundle: f.slug, Count: tc.count, Paths: tc.paths, Truncated: tc.trunci, Cap: DeprecateCap}, res)
+			assert.Equal(t, before, len(auditEntries(t, repo)), "a dry run writes no audit row")
+			for p := range deprecateFiles {
+				assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, p).Version, p)
+			}
+		})
+	}
+}
+
+// The confirm: every concept the filter keeps is deprecated through the one write — its version and its own row —
+// in the listing's order; a Task and a concept deprecated already are never written; the same confirm again writes
+// nothing and counts what stood deprecated.
+func TestDeprecateManyConfirm(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	seedDeprecate(t, svc, writer, f.slug, 0)
+	before := len(auditEntries(t, repo))
+	q := &Query{Bundle: f.slug, Tags: []string{"old"}}
+	res, err := svc.DeprecateMany(t.Context(), writer, q, true)
+	require.NoError(t, err)
+	assert.Equal(t, &DeprecateManyResult{Bundle: f.slug, Deprecated: 3, Already: 1, Paths: []string{"facts/beta", "facts/stale", "howto/run"}}, res,
+		"three written; the one deprecated before the confirm is counted and written no more")
+	assert.Equal(t, before+3, len(auditEntries(t, repo)), "each concept its own row, and no row of the run")
+	for _, p := range []string{"facts/beta", "facts/stale", "howto/run"} {
+		v := mustGet(t, svc, writer, f.slug, p)
+		assert.Equal(t, 2, v.Version, p)
+		assert.Equal(t, "deprecated", v.Status, p)
+		assert.Equal(t, "", v.SupersededBy, p)
+		assert.NotNil(t, auditOf(auditEntries(t, repo), store.ActionConceptDeprecate, p), p)
+	}
+	assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, "tasks/one").Version, "a Task is never deprecated")
+	assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, "old/gone").Version, "deprecated already: written no more")
+
+	again, err := svc.DeprecateMany(t.Context(), writer, q, true)
+	require.NoError(t, err)
+	assert.Equal(t, &DeprecateManyResult{Bundle: f.slug, Already: 4, Paths: []string{}}, again, "the three written and the one deprecated before")
+	assert.Equal(t, before+3, len(auditEntries(t, repo)), "the second confirm writes nothing")
+}
+
+// The refusals: no filter named, the type Task, a token without write, a bundle the token may not touch and an
+// unknown one — each writes nothing.
+func TestDeprecateManyRefusals(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	seedDeprecate(t, svc, writer, f.slug, 0)
+	_, restricted, err := svc.CreateToken(t.Context(), "agent", "deprecate-restricted", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	b, err := svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	own, foreign := *restricted, *restricted
+	own.BundleIDs, foreign.BundleIDs = []string{b.ID}, []string{"another-base"}
+	readonly := tokenWithoutWrite(t, svc, writer)
+	before := len(auditEntries(t, repo))
+	for _, tc := range []struct {
+		name string
+		tok  *store.Token
+		q    Query
+	}{
+		{"no filter named", writer, Query{}},
+		{"the type Task", writer, Query{Type: "Task"}},
+		{"the type Task under a prefix", writer, Query{Type: "Task", PathPrefix: "tasks/"}},
+		{"a token without write", readonly, Query{PathPrefix: "facts/"}},
+		{"a bundle the token may not touch", &foreign, Query{PathPrefix: "facts/"}},
+		{"an unknown bundle", writer, Query{Bundle: "nowhere", PathPrefix: "facts/"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.q.Bundle == "" {
+				tc.q.Bundle = f.slug
+			}
+			_, err := svc.DeprecateMany(t.Context(), tc.tok, &tc.q, true)
+			require.Error(t, err)
+			_, err = svc.DeprecateMany(t.Context(), tc.tok, &tc.q, false)
+			require.Error(t, err, "the dry run is refused alike")
+		})
+	}
+	assert.Equal(t, before, len(auditEntries(t, repo)), "a refusal writes no audit row")
+	assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, "facts/alpha").Version)
+	// A token restricted to the bundle's own sees it alone.
+	res, err := svc.DeprecateMany(t.Context(), &own, &Query{Bundle: f.slug, PathPrefix: "facts/"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 4, res.Count)
+}
+
+// The cap: a filter that keeps more than DeprecateCap is refused before anything is written; one that keeps exactly
+// the cap is written whole.
+func TestDeprecateManyCap(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	for i := range DeprecateCap + 1 {
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, fmt.Sprintf("many/%03d", i), fmt.Sprintf("---\ntype: Note\ntitle: Many %d\n---\nmany\n", i))
+		require.NoError(t, err)
+	}
+	before := len(auditEntries(t, repo))
+	q := &Query{Bundle: f.slug, PathPrefix: "many/"}
+	dry, err := svc.DeprecateMany(t.Context(), writer, q, false)
+	require.NoError(t, err)
+	assert.Equal(t, DeprecateCap+1, dry.Count)
+	assert.Equal(t, DeprecateCap, dry.Cap)
+	_, err = svc.DeprecateMany(t.Context(), writer, q, true)
+	require.ErrorIs(t, err, ErrTooManyToDeprecate)
+	assert.Contains(t, err.Error(), fmt.Sprintf("%d concepts stand in the filter; the cap is %d — name a narrower filter", DeprecateCap+1, DeprecateCap))
+	assert.Equal(t, before, len(auditEntries(t, repo)), "refused before anything is written")
+
+	res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, PathPrefix: "many/0"}, true)
+	require.NoError(t, err)
+	assert.Equal(t, 100, res.Deprecated, "the first hundred, all under one prefix")
+	assert.Nil(t, res.Stopped)
+	assert.Len(t, res.Paths, deprecateShown)
+	assert.Equal(t, before+100, len(auditEntries(t, repo)))
+}

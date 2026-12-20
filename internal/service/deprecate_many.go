@@ -1,0 +1,143 @@
+package service
+
+// A family of documents is retired by a filter. The dry run counts the concepts the filter keeps and names the
+// first paths; the confirm deprecates every one of them through DeprecateConcept — each its own version and its own
+// audit row — in the listing's order, and stops at the first write that fails. No transaction spans the writes: the
+// answer says where a run stopped, and the same confirm again takes the rest up.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// DeprecateCap is how many concepts one confirm retires at the most. A filter that keeps more is refused before
+// anything is written, and the dry run's count tells before.
+const DeprecateCap = 200
+
+// deprecateShown is how many paths a dry run and a confirm name.
+const deprecateShown = 20
+
+// ErrInvalidDeprecate marks a retirement by a filter that cannot be made as it was asked: no filter named, or
+// a type that is a task's.
+var ErrInvalidDeprecate = errors.New("capsa: invalid deprecate")
+
+// ErrTooManyToDeprecate marks a filter that keeps more concepts than one confirm retires.
+var ErrTooManyToDeprecate = errors.New("capsa: too many concepts in the filter")
+
+// DeprecateStop names a write that failed and ended the run: the path, and the reason in the write's own words.
+type DeprecateStop struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// DeprecateManyResult is the answer of a retirement by a filter. Without confirm — the dry run — Count is how many
+// current concepts the filter keeps, Paths the first of them in the store's order, Truncated true when Count stands
+// over those named, and Cap the number one confirm retires at the most. With confirm, Deprecated is how many were
+// written, Already how many stood deprecated — a concept deprecated between the dry run and the confirm changes
+// nothing —, Paths the first written, and Stopped the write that failed; nil when every one was written.
+type DeprecateManyResult struct {
+	Bundle     string         `json:"bundle"`
+	Count      int            `json:"count"`
+	Paths      []string       `json:"paths"`
+	Truncated  bool           `json:"truncated"`
+	Cap        int            `json:"cap"`
+	Deprecated int            `json:"deprecated"`
+	Already    int            `json:"already"`
+	Stopped    *DeprecateStop `json:"stopped,omitempty"`
+}
+
+// filters says whether the query names a filter: an argument that keeps some concepts and leaves others. A query
+// that names none keeps a bundle's whole content, which no tool retires.
+func (q *Query) filters() bool {
+	return q.Type != "" || len(q.Tags) > 0 || q.PathPrefix != "" || len(q.ExcludePathPrefixes) > 0 || q.Source != "" ||
+		!q.Stale.None() || !q.CreatedAfter.IsZero() || !q.CreatedBefore.IsZero() || !q.UpdatedAfter.IsZero() ||
+		!q.UpdatedBefore.IsZero() || !q.GeneratedAfter.IsZero() || !q.GeneratedBefore.IsZero() || len(q.Where) > 0
+}
+
+// DeprecateMany retires by a filter the current knowledge of one bundle. Without confirm nothing is written: the
+// answer counts the concepts the filter keeps — the store's listing under the searches' own filter, a Task never
+// among them — and names the first paths. With confirm every concept the filter keeps at that moment is deprecated,
+// each through DeprecateConcept with no replacement: its own version and its own audit row, in the listing's order;
+// a write that fails ends the run there and the answer names it, and the same confirm again retires the rest. A
+// filter that keeps more than DeprecateCap is refused before anything is written. The refusals write nothing: a
+// token without write, a bundle the token may not touch or that is read-only, a query that names no filter, the
+// type Task — a task's status is the task tools' to write. No model is called.
+func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query, confirm bool) (*DeprecateManyResult, error) {
+	if err := mayWrite(tok); err != nil {
+		return nil, err
+	}
+	if q.Type == okf.TaskType {
+		return nil, fmt.Errorf("%w: type Task retires nothing; a task's status is the task tools' to write", ErrInvalidDeprecate)
+	}
+	if !q.filters() {
+		return nil, fmt.Errorf("%w: name a filter; a bundle's whole content is an administrator's to delete, not a tool's to retire", ErrInvalidDeprecate)
+	}
+	if !q.Stale.Valid() {
+		return nil, ErrInvalidStale
+	}
+	b, err := s.bundle(ctx, q.Bundle)
+	if err != nil {
+		return nil, err
+	}
+	if err := bundlePolicy(tok, b); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	filter := filterOf(q, tok)
+	filter.BundleID = b.ID
+	// The confirm reads the listing as it stands at that moment, not the dry run's: a concept stored since is
+	// retired too, and one gone is not.
+	limit := deprecateShown
+	if confirm {
+		limit = DeprecateCap + 1
+	}
+	paths, count, err := repo.ListConceptPaths(ctx, &filter, limit)
+	if err != nil {
+		return nil, fmt.Errorf("deprecate by a filter in %s: %w", b.Slug, err)
+	}
+	res := &DeprecateManyResult{Bundle: b.Slug, Count: count, Paths: paths, Cap: DeprecateCap}
+	if !confirm {
+		res.Truncated = count > deprecateShown
+		return res, nil
+	}
+	if count > DeprecateCap {
+		return nil, fmt.Errorf("%w: %d concepts stand in the filter; the cap is %d — name a narrower filter", ErrTooManyToDeprecate, count, DeprecateCap)
+	}
+	// A concept deprecated under this filter before — between the dry run and the confirm, or by a run that
+	// stopped — is outside the current knowledge: it is counted, and written no more.
+	every := filter
+	every.IncludeNotCurrent = true
+	if _, all, err := repo.ListConceptPaths(ctx, &every, 1); err == nil && all > count {
+		res.Already = all - count
+	}
+	var failure error
+	var stoppedAt string
+	written := make([]string, 0, len(paths))
+	for _, p := range paths {
+		v, err := s.DeprecateConcept(ctx, tok, b.Slug, p, "")
+		if err != nil {
+			failure, stoppedAt = err, p
+			break
+		}
+		if v.Changed {
+			written = append(written, p)
+		} else {
+			res.Already++
+		}
+	}
+	res = &DeprecateManyResult{Bundle: b.Slug, Deprecated: len(written), Already: res.Already, Paths: written}
+	if len(res.Paths) > deprecateShown {
+		res.Paths = res.Paths[:deprecateShown]
+	}
+	if failure != nil {
+		res.Stopped = &DeprecateStop{Path: stoppedAt, Reason: failure.Error()}
+	}
+	return res, nil
+}
