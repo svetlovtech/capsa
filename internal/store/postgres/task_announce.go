@@ -28,24 +28,29 @@ import (
 // the two bounds the first is the range the janitor's index serves — the leases ending above the clock and within
 // the third — and the second is the cap on it. The page is ordered by the lease's end, lowest first: the one that
 // runs out first is announced first. A task in the trash is not in it.
+//
+// The clock is the server's current one (clock_timestamp), never the transaction's start: the stamp, the seconds
+// left and the guard each read their own moment, and the row describes the moment of the write. A lease that runs
+// out while its statement waits for the row is not announced; the window narrows and does not close — between the
+// guard's reading and the commit a lease can still run out.
 const announceColumns = `SELECT c.id, c.path, c.bundle_id, b.slug, COALESCE(c.lease_holder, ''), c.lease_token
 	FROM concepts c JOIN bundles b ON b.id = c.bundle_id
 	WHERE c.type = 'Task' AND c.deleted_at IS NULL AND c.status = 'in_progress'
-		AND c.lease_token IS NOT NULL AND c.lease_announced_at IS NULL AND c.lease_until > now()
-		AND c.lease_until <= now() + $2::double precision * interval '1 second'
-		AND c.lease_until <= now() + (c.lease_until - c.lease_claimed_at) / 3
+		AND c.lease_token IS NOT NULL AND c.lease_announced_at IS NULL AND c.lease_until > clock_timestamp()
+		AND c.lease_until <= clock_timestamp() + $2::double precision * interval '1 second'
+		AND c.lease_until <= clock_timestamp() + (c.lease_until - c.lease_claimed_at) / 3
 	ORDER BY c.lease_until, c.id LIMIT $1`
 
 // announceOne is the guarded statement of one lease: the stamp is set while the task still holds the lease that was
 // read, still in progress, not announced and still inside the third — the range and the cap, as the page reads
 // them — and the row answers what the feed's row carries: the seconds left and the third it crossed, integers of
 // the server's clock.
-const announceOne = `UPDATE concepts SET lease_announced_at = now()
+const announceOne = `UPDATE concepts SET lease_announced_at = clock_timestamp()
 	WHERE id = $1 AND type = 'Task' AND deleted_at IS NULL AND status = 'in_progress'
-		AND lease_token = $2 AND lease_announced_at IS NULL AND lease_until > now()
-		AND lease_until <= now() + $3::double precision * interval '1 second'
-		AND lease_until <= now() + (lease_until - lease_claimed_at) / 3
-	RETURNING lease_until, EXTRACT(EPOCH FROM (lease_until - now()))::bigint,
+		AND lease_token = $2 AND lease_announced_at IS NULL AND lease_until > clock_timestamp()
+		AND lease_until <= clock_timestamp() + $3::double precision * interval '1 second'
+		AND lease_until <= clock_timestamp() + (lease_until - lease_claimed_at) / 3
+	RETURNING lease_until, EXTRACT(EPOCH FROM (lease_until - clock_timestamp()))::bigint,
 		EXTRACT(EPOCH FROM LEAST($3::double precision * interval '1 second', (lease_until - lease_claimed_at) / 3))::bigint`
 
 // AnnounceTaskLeases is the janitor's announcement, at most limit leases a call, each inside the third the service
