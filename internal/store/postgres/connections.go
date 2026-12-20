@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -14,7 +15,8 @@ import (
 // The family of the connections: a folder of a provider one bundle's files are followed by, its secret in a table
 // of its own, and the cursor its pass keeps. A write of the doors carries its audit row last, in its own
 // transaction; the pass's writes of the cursor, the backoff and the refusal carry a row only where something
-// changed. The secret is read by ConnectionSecret alone and is in no row a listing answers.
+// changed. The row of a connection names its id, never its title: a title is a person's words, and the row is kept.
+// The secret is read by ConnectionSecret alone and is in no row a listing answers.
 
 // connectionColumns is a row of the connections as every read of the family answers it. The mime types cross as
 // JSON text: the array is the driver's business in neither direction.
@@ -63,19 +65,22 @@ func bundleForAudit(ctx context.Context, tx *sql.Tx, id string) (*store.Bundle, 
 	return &b, nil
 }
 
-// connectionForAudit is a connection's bundle and title by its id, in the write's own transaction — what its audit
-// row names once the row itself is gone or changed. An unknown id is ErrNotFound.
-func connectionForAudit(ctx context.Context, tx *sql.Tx, id int64) (*store.Bundle, string, error) {
-	var bundleID, title string
-	err := tx.QueryRowContext(ctx, `SELECT bundle_id, title FROM connections WHERE id = $1`, id).Scan(&bundleID, &title)
+// connectionRef is what a connection's audit row names where a concept's row names its path: the connection's id,
+// never its title — a title is a person's words, and the row is kept (docs/files.md: identifiers only).
+func connectionRef(id int64) string { return strconv.FormatInt(id, 10) }
+
+// connectionForAudit is the bundle a connection's audit row names, by the connection's id and in the write's own
+// transaction — what its row names once the row itself is gone. An unknown id is ErrNotFound.
+func connectionForAudit(ctx context.Context, tx *sql.Tx, id int64) (*store.Bundle, error) {
+	var bundleID string
+	err := tx.QueryRowContext(ctx, `SELECT bundle_id FROM connections WHERE id = $1`, id).Scan(&bundleID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, "", store.ErrNotFound
+		return nil, store.ErrNotFound
 	case err != nil:
-		return nil, "", fmt.Errorf("the connection: %w", mapErr(err))
+		return nil, fmt.Errorf("the connection: %w", mapErr(err))
 	}
-	b, err := bundleForAudit(ctx, tx, bundleID)
-	return b, title, err
+	return bundleForAudit(ctx, tx, bundleID)
 }
 
 // CreateConnection is Store.CreateConnection: the row and its secret, the audit row last. The cursor is empty and
@@ -102,7 +107,7 @@ func (s *Store) CreateConnection(ctx context.Context, c *store.Connection, secre
 		if err != nil {
 			return err
 		}
-		return auditRow(ctx, tx, audit, b, c.Title, audit.Extra)
+		return auditRow(ctx, tx, audit, b, connectionRef(out.ID), audit.Extra)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create connection: %w", takenTitle(err, c.Title))
@@ -129,7 +134,7 @@ func (s *Store) UpdateConnection(ctx context.Context, id int64, c *store.Connect
 	}
 	var out *store.Connection
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		b, _, err := connectionForAudit(ctx, tx, id)
+		b, err := connectionForAudit(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -150,7 +155,7 @@ func (s *Store) UpdateConnection(ctx context.Context, id int64, c *store.Connect
 				return mapErr(err)
 			}
 		}
-		return auditRow(ctx, tx, audit, b, c.Title, audit.Extra)
+		return auditRow(ctx, tx, audit, b, connectionRef(id), audit.Extra)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("update connection: %w", takenTitle(err, c.Title))
@@ -162,14 +167,14 @@ func (s *Store) UpdateConnection(ctx context.Context, id int64, c *store.Connect
 // table's rule makes their connection_id NULL — and their bytes stay. An unknown id is ErrNotFound.
 func (s *Store) DeleteConnection(ctx context.Context, id int64, audit store.AuditRow) error {
 	return s.transact(ctx, func(tx *sql.Tx) error {
-		b, title, err := connectionForAudit(ctx, tx, id)
+		b, err := connectionForAudit(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE id = $1`, id); err != nil {
 			return mapErr(err)
 		}
-		return auditRow(ctx, tx, audit, b, title, audit.Extra)
+		return auditRow(ctx, tx, audit, b, connectionRef(id), audit.Extra)
 	})
 }
 
@@ -270,11 +275,14 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 		if !landed || audit == nil {
 			return nil
 		}
-		b, title, err := connectionForAudit(ctx, tx, id)
+		b, err := connectionForAudit(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		return auditRow(ctx, tx, *audit, b, title, audit.Extra)
+		if err := auditRow(ctx, tx, *audit, b, connectionRef(id), audit.Extra); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("connection synced: %w", err)

@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -106,7 +107,9 @@ func aConnectionIsMadeWithItsSecretAndReadBackWithoutIt(t *testing.T, newStore F
 	require.Len(t, entries, 1, "the bundle's seeding writes no row; the connection's write one")
 	assert.Equal(t, store.ActionConnectionCreate, entries[0].Action)
 	assert.Equal(t, "admin:ada", entries[0].Actor)
-	assert.Equal(t, "Papers", entries[0].Path, "the title, as the row's path")
+	ref := strconv.FormatInt(made.ID, 10)
+	assert.Equal(t, ref, entries[0].Path, "the connection's id, where a concept's row names its path")
+	assert.NotContains(t, entries[0].Path+string(entries[0].Detail), "Papers", "never the title: identifiers alone")
 	assert.JSONEq(t, `{"provider":"gdrive"}`, string(entries[0].Detail))
 	assert.NotContains(t, string(entries[0].Detail), "fixture-refresh-token", "never the secret")
 }
@@ -156,7 +159,7 @@ func aChangeSetsAConnectionsSettingsWhole(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	require.Len(t, entries, 3, "two changes of the doors and no row of the pass: nothing changed")
 	assert.Equal(t, store.ActionConnectionUpdate, entries[2].Action)
-	assert.Equal(t, "Articles", entries[2].Path)
+	assert.Equal(t, strconv.FormatInt(made.ID, 10), entries[2].Path, "the id, never the new title")
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
