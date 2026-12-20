@@ -59,6 +59,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | | `PUT /bundles/{slug}/files/{path}` — one file as the raw body, its type in `Content-Type`, its length in `Content-Length`, `X-Capsa-Title` optional | `write` | 201: the `Document` made of the file's text — `path`, `version`, the source's `sha256` and `bytes`, the text's `characters`, its `reader` and the milliseconds of the read, and `chunks` — [below](#a-file-in) |
 | | `POST /bundles/{slug}/files` — `multipart/form-data`: the first part that names a file is the file, its filename the file's name under the bundle, its `Content-Type` the media type; `X-Capsa-Title` optional | `write` | 201: the asset — `path`, `version`, the text's `characters`, its `reader` and `ms`, `chunks`, and `asset`, its row (`id`, `sha256`, `media_type`, `size`, `state` `read`, `kind` `upload`, …). The bytes go to the file store `CAPSA_FILES_DIR` under their SHA-256 and the text is a `type: Asset` concept, by the same write as `memory_attach` with `content_base64`; with no store set the upload is 503, naming the setting. The whole body is under `CAPSA_FILE_MAX_MB`, the envelope with it: over it is 413 and nothing is stored; a body that is not multipart is 415. Not built: the door that reads an asset's bytes |
 | | `GET /bundles/{slug}/files/{sha256}` | `read` | the source as it was stored, under its `Content-Type` — [below](#a-file-in) |
+| | `GET /bundles/{slug}/assets/{path}` (`?content=1`) | `read` | an asset's row by the concept's path; with `content=1` its bytes from the file store, under the row's mime type — [below](#a-file-in) |
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`; asked by reads — `?sort=use|opened|shown|last_read|path`, `?order=`, `?unopened=true`, `?unshown=true`, `?limit=`, `?cursor=` — each row carries `reads` and a cut page `next_cursor`; a cursor of another listing is 400) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` (`?inspect=true`) | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors`, `reads` — each GET is one opening; with `inspect=true` the reads are answered as they stand, no opening is counted and the journal keeps no row: a look, not a use, for a curation's read |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
@@ -203,6 +204,17 @@ curl -s -H "Authorization: Bearer $CAPSA_TOKEN" \
 `Content-Type` and with a `Content-Disposition` by the console's own list of types — `inline` for a
 PDF, a PNG, a JPEG, a GIF, a WebP and a plain text alone, an attachment under the hash's name for
 every other type. The two routes stand under `/api/admin` too, behind the admin scope.
+
+`GET /bundles/{slug}/assets/{path}` answers an asset by its concept's path — the file's name without
+its extension, as `memory_attach` and `memory_file` name it: the row of the assets (`name`, `path` the
+file's name, `media_type`, `size`, `sha256`, `kind`, `state`, the times), and with `?content=1` the bytes
+from the file store, under the row's mime type and with no `Content-Length` — the size is the row's.
+`nosniff` and the console's `Content-Security-Policy` stand on the answer, and its `Content-Disposition`
+is the same rule: `inline` for the list above, an attachment named by the sha256 for every other type —
+an HTML and an SVG always. A path that is no asset — not there, in the trash, a concept of another type
+— is 404; a blob the store holds not is 404 naming it; no file store set is 503 naming `CAPSA_FILES_DIR`.
+An agent fetches the bytes by the `url` that `memory_file` answers, with its own token. The route stands
+under `/api/admin` too.
 
 ## Not in v1
 

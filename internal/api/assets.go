@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -17,8 +18,8 @@ import (
 // A file goes into a bundle as an asset through one door: multipart, one part — the first that names a
 // file — its bytes counted under the one bound as they flow, stored by their SHA-256 in the file store,
 // their text a concept of the type Asset (service.PutAsset). The Document's door refuses multipart; this
-// one takes nothing else. The read door — the facts and the bytes — is not built: the answer names the
-// asset's row, and memory_get reads its concept.
+// one takes nothing else. An asset comes back by its concept's path through the read door below: the row of
+// the assets, or its bytes.
 
 // mimeMultipart is how the document names an upload's body: one part, the file.
 const mimeMultipart = "multipart/form-data"
@@ -88,4 +89,55 @@ func assetError(err error, limit int64) error {
 		return &httpx.StatusError{Code: http.StatusBadRequest, Message: err.Error()}
 	}
 	return fileError(err, 0)
+}
+
+const assetBytesDoc = "With content=1 the asset's bytes as the file store holds them, under the mime type the row names; Content-Length is " +
+	"absent — the size is the row's. X-Content-Type-Options: nosniff stands on the answer, the console's own Content-Security-Policy, and " +
+	"Content-Disposition goes by the rule of a Document's source: inline for a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text alone, " +
+	"an attachment named by the sha256 for every other type — an HTML and an SVG always. A row with no hash yet, or a blob the store holds " +
+	"not, is 404 naming it; no file store set is 503 naming CAPSA_FILES_DIR."
+
+// getAsset is the read of an asset by its concept's path: the row of the assets, or — with ?content=1 —
+// its bytes, streamed from the file store under the row's hash: nothing of the request reaches a path. The
+// bundle is asked first, the token's restriction as on every read: a foreign bundle is as unknown. The
+// disposition is a Document's own (fileDisposition): a type a browser may be shown is inline, every other
+// an attachment — HTML and SVG always. An error before the first byte is answered in its status; one
+// after it ends the answer.
+func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request) {
+	slug, path := r.PathValue("slug"), strings.TrimPrefix(r.PathValue("path"), "/")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	switch r.URL.Query().Get("content") {
+	case "":
+		a, err := h.svc.GetAsset(r.Context(), adminToken(r), slug, path)
+		respond(w, a, assetReadError(err))
+	case "1":
+		a, rc, err := h.svc.OpenAsset(r.Context(), adminToken(r), slug, path)
+		if err != nil {
+			respond(w, nil, assetReadError(err))
+			return
+		}
+		defer rc.Close()
+		w.Header().Set("Content-Type", a.MediaType)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", adminui.CSP)
+		w.Header().Set("Content-Disposition", fileDisposition(a.MediaType, a.SHA256))
+		if _, err := io.Copy(w, rc); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+	default:
+		httpx.WriteError(w, http.StatusBadRequest, "content: 1 alone names the bytes; absent, the asset's row")
+	}
+}
+
+// assetReadError is what the read door answers of an asset's refusal: no store set 503, naming the setting.
+// A path that is no asset — unknown, in the trash, a concept of another type — and bytes the store holds
+// not are a store.ErrNotFound: 404, named, as respond gives it.
+func assetReadError(err error) error {
+	if errors.Is(err, filestore.ErrNoStore) {
+		return &httpx.StatusError{Code: http.StatusServiceUnavailable, Message: err.Error()}
+	}
+	return err
 }

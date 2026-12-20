@@ -5,16 +5,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -82,7 +87,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	ct, body = uploadBody(t, "harbour.txt", "text/plain", content)
 	r = postFile(t, mux, jwt, nameTest, ct, body, "The harbour")
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	assert.Contains(t, r.raw, `"path":"harbour"`)
+	assert.Contains(t, r.raw, `"path":"harbour.txt"`)
 	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
 	assert.Contains(t, r.raw, `"state":"`+store.AssetRead+`"`)
 	assert.Contains(t, r.raw, `"kind":"`+store.AssetUpload+`"`)
@@ -109,4 +114,115 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "big")
 	assert.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// The read door of an asset, by its concept's path: the row without the query, the bytes with content=1 —
+// under the mime type, with nosniff, the console's Content-Security-Policy and the disposition of a
+// Document's source, an HTML an attachment always; both doors answer alike. A path that is no asset, and a
+// foreign bundle, are the not-found of a concept; bytes the store holds not are named, never a panic; no
+// store set is 503 by name; a content that is neither absent nor 1 is 400.
+func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
+	st := teststore.Store(t)
+	svc, mux, _ := adminOver(t, st)
+	_, err := svc.CreateBundle(t.Context(), "test", nameTest, "Test", "")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	svc.SetFileDir(dir)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "test", "else", "Else", "")
+	require.NoError(t, err)
+	foreign, _, err := svc.CreateToken(t.Context(), nameTest, "asset-other", []string{store.ScopeRead}, []string{"else"})
+	require.NoError(t, err)
+
+	upload := func(name, mediaType string, b []byte) {
+		ct, body := uploadBody(t, name, mediaType, b)
+		require.Equal(t, http.StatusCreated, postFile(t, mux, writer, nameTest, ct, body, "").status)
+	}
+	const page = "<html><script>alert(1)</script></html>"
+	text := []byte("The harbour lights are on from the first of November.\n")
+	sum, pageSum := sha256.Sum256(text), sha256.Sum256([]byte(page))
+	upload("harbour.txt", "text/plain", text)
+	// The door takes the concept's path — the file's name without its extension; the row keeps the name.
+	upload("page.html", "text/html", []byte(page))
+	require.Equal(t, http.StatusCreated, call(t, mux, http.MethodPut, V1Prefix+"/bundles/"+nameTest+"/concepts/howto/x", writer, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один.\n"}`).status)
+
+	const door = V1Prefix + "/bundles/" + nameTest + "/assets/"
+	// The row: the facts memory_file answers, the path the concept's.
+	r := call(t, mux, http.MethodGet, door+"harbour", reader, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Contains(t, r.raw, `"path":"harbour.txt"`)
+	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
+	assert.Contains(t, r.raw, `"media_type":"text/plain"`)
+	assert.Contains(t, r.raw, `"state":"`+store.AssetRead+`"`)
+
+	// The bytes: as written, under the row's type, with the console's CSP and the rule of a Document's source.
+	out := callBytes(t, mux, http.MethodGet, door+"harbour?content=1", reader, "", nil)
+	require.Equal(t, http.StatusOK, out.status, string(out.body))
+	assert.Equal(t, string(text), string(out.body))
+	assert.Equal(t, "text/plain", out.contentType)
+	assert.Equal(t, "inline", out.disposition, "a plain text is one a browser may be shown")
+	assert.Equal(t, adminui.CSP, callHead(t, mux, door+"harbour?content=1", reader).Get("Content-Security-Policy"))
+	assert.Equal(t, "nosniff", callHead(t, mux, door+"harbour?content=1", reader).Get("X-Content-Type-Options"))
+
+	out = callBytes(t, mux, http.MethodGet, door+"page?content=1", reader, "", nil)
+	require.Equal(t, http.StatusOK, out.status, string(out.body))
+	assert.Equal(t, page, string(out.body))
+	assert.Equal(t, "text/html", out.contentType)
+	assert.Equal(t, attach(hex.EncodeToString(pageSum[:])), out.disposition, "an HTML is saved, never run under capsa's origin")
+
+	// The admin API answers the same row and the same bytes.
+	root, _, err := svc.CreateToken(t.Context(), nameTest, "asset-root", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, call(t, mux, http.MethodGet, "/api/admin/bundles/"+nameTest+"/assets/harbour", root, "").raw, `"path":"harbour.txt"`)
+	assert.Equal(t, http.StatusForbidden, call(t, mux, http.MethodGet, "/api/admin/bundles/"+nameTest+"/assets/harbour", reader, "").status, "the admin API needs admin")
+
+	// A path that is no asset: unknown, or a concept of another type — the not-found of a concept.
+	for _, path := range []string{"nowhere", "howto/x"} {
+		assert.Equal(t, http.StatusNotFound, call(t, mux, http.MethodGet, door+path, reader, "").status, path)
+		assert.Equal(t, http.StatusNotFound, call(t, mux, http.MethodGet, door+path+"?content=1", reader, "").status, path)
+	}
+	// A foreign bundle is as an unknown one, the row and the bytes alike.
+	assert.Equal(t, http.StatusNotFound, call(t, mux, http.MethodGet, door+"harbour", foreign, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, mux, http.MethodGet, door+"harbour?content=1", foreign, "").status)
+	// The bytes need read.
+	wonly, _, err := svc.CreateToken(t.Context(), nameTest, "asset-writer", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, call(t, mux, http.MethodGet, door+"harbour?content=1", wonly, "").status)
+
+	// A content that is neither absent nor 1.
+	assert.Equal(t, http.StatusBadRequest, call(t, mux, http.MethodGet, door+"harbour?content=yes", reader, "").status)
+
+	// A blob the store holds not: named, and the row stands.
+	require.NoError(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, hex.EncodeToString(sum[:])) {
+			return os.Remove(p)
+		}
+		return err
+	}))
+	r = call(t, mux, http.MethodGet, door+"harbour?content=1", reader, "")
+	assert.Equal(t, http.StatusNotFound, r.status, r.raw)
+	assert.Contains(t, r.raw, "bytes are not in the store")
+	assert.Equal(t, http.StatusOK, call(t, mux, http.MethodGet, door+"harbour", reader, "").status, "the row is answered still")
+
+	// No store set: 503, naming the setting; the row needs no store.
+	bare := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: fileBound})
+	bareMux := http.NewServeMux()
+	NewHandler(bare).Register(bareMux)
+	r = call(t, bareMux, http.MethodGet, door+"page?content=1", reader, "")
+	assert.Equal(t, http.StatusServiceUnavailable, r.status, r.raw)
+	assert.Contains(t, r.raw, "CAPSA_FILES_DIR")
+	assert.Equal(t, http.StatusOK, call(t, bareMux, http.MethodGet, door+"page", reader, "").status)
+}
+
+// callHead is the answer's head alone: the headers of a GET.
+func callHead(t *testing.T, mux http.Handler, path, jwt string) http.Header {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	return rec.Header()
 }
