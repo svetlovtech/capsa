@@ -1732,7 +1732,6 @@ function Bundle({ slug, path, me }) {
     // The request in flight ends; where the screen that showed the run has left, no next one goes.
     const answers = await runMass(fresh, ask, (soFar) => show(soFar, true), () => !alive.current)
     show(answers, false)
-    setRefreshKey((n) => n + 1)
   }
   // A base the session is not given is never asked: the line says so, with the
   // way back — the server would answer 404, as for an unknown one.
@@ -1744,6 +1743,14 @@ function Bundle({ slug, path, me }) {
   // change ends it — the editor never follows a concept it was not opened on.
   const [editAt, setEditAt] = useState(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  // The end of a run reaches the screen through the record alone: a screen mounted while a request was in flight —
+  // Forward inside one request — is told of the end as the screen that began the run was, and reads its rows again.
+  const runningNow = !!mass?.running
+  const wasRunning = useRef(runningNow)
+  useEffect(() => {
+    if (wasRunning.current && !runningNow) setRefreshKey((n) => n + 1)
+    wasRunning.current = runningNow
+  }, [runningNow])
   const [notice, setNotice] = useState(null)
   // onSaved is called with the path a write stored and its line.
   const onSaved = (saved, line) => {
