@@ -55,7 +55,7 @@ func Check(o *Options) error {
 		return ErrTwoStores
 	}
 	if o.Bucket != "" {
-		return o.S3Options.check()
+		return o.validate()
 	}
 	return nil
 }
@@ -69,7 +69,7 @@ func Open(o *Options) (Store, error) {
 	}
 	switch {
 	case o.Bucket != "":
-		return NewS3(o.S3Options, o.Max)
+		return NewS3(&o.S3Options, o.Max)
 	case o.Dir != "":
 		return NewLocal(o.Dir, o.Max)
 	}

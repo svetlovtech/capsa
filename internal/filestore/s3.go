@@ -49,12 +49,12 @@ type S3Options struct {
 
 // NewS3 opens a bucket as a store, with the bound of a write in bytes (zero or below: DefaultMax). Nothing is
 // asked of the service here: the first call is the first request. A bucket, a region and both credentials are
-// required by name; an endpoint is an http or https address with a host (check).
-func NewS3(o S3Options, bound int64) (*S3, error) {
+// required by name; an endpoint is an http or https address with a host (validate).
+func NewS3(o *S3Options, bound int64) (*S3, error) {
 	if o.Bucket == "" {
 		return nil, ErrNoBucket
 	}
-	if err := o.check(); err != nil {
+	if err := o.validate(); err != nil {
 		return nil, err
 	}
 	if bound <= 0 {
@@ -62,7 +62,7 @@ func NewS3(o S3Options, bound int64) (*S3, error) {
 	}
 	opts := s3.Options{
 		Region:      o.Region,
-		Credentials: staticCredentials{aws.Credentials{AccessKeyID: o.AccessKeyID, SecretAccessKey: o.SecretAccessKey, Source: "capsa: CAPSA_S3_ACCESS_KEY_ID"}},
+		Credentials: &staticCredentials{aws.Credentials{AccessKeyID: o.AccessKeyID, SecretAccessKey: o.SecretAccessKey, Source: "capsa: CAPSA_S3_ACCESS_KEY_ID"}},
 		// A named endpoint is a stand-in or another host: the bucket goes in the path, as no virtual host
 		// of theirs answers. Unset, the service's own way stands.
 		UsePathStyle: o.Endpoint != "",
@@ -77,7 +77,7 @@ func NewS3(o S3Options, bound int64) (*S3, error) {
 // anonymously, as a hub's server is never reached without its token —, and an endpoint that is an http or
 // https address with a host and no user info: the credentials are the two settings, never the address.
 // Every refusal names a setting and no value.
-func (o S3Options) check() error {
+func (o *S3Options) validate() error {
 	if o.Region == "" {
 		return errors.New("capsa: a bucket is named and no region: CAPSA_S3_REGION is required beside CAPSA_S3_BUCKET")
 	}
@@ -100,7 +100,7 @@ func (o S3Options) check() error {
 // profile, no role, no metadata service — so `capsa config check` names every source of a credential.
 type staticCredentials struct{ c aws.Credentials }
 
-func (s staticCredentials) Retrieve(context.Context) (aws.Credentials, error) { return s.c, nil }
+func (s *staticCredentials) Retrieve(context.Context) (aws.Credentials, error) { return s.c, nil }
 
 // Bucket is the bucket the store keeps, as it was named.
 func (s *S3) Bucket() string { return s.bucket }

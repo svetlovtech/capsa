@@ -1,6 +1,7 @@
 package capsa
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -27,9 +28,7 @@ func TestConfigS3IsAStoreByItsSettings(t *testing.T) {
 		{"the directory serves", map[string]string{"CAPSA_FILES_DIR": "<tmp>"}, nil, "", "<tmp>", true},
 		{"both named is refused, neither taken", func() map[string]string {
 			m := map[string]string{"CAPSA_FILES_DIR": "/capsa/files"}
-			for k, v := range whole {
-				m[k] = v
-			}
+			maps.Copy(m, whole)
 			return m
 		}(), []string{"CAPSA_S3_BUCKET", "CAPSA_FILES_DIR", "one"}, "", "", false},
 		{"a bucket without a region", map[string]string{"CAPSA_S3_BUCKET": "the-bucket", "CAPSA_S3_ACCESS_KEY_ID": "the-id", "CAPSA_S3_SECRET_ACCESS_KEY": "a-value-no-error-may-quote"}, []string{"CAPSA_S3_REGION"}, "", "", false},
@@ -37,9 +36,7 @@ func TestConfigS3IsAStoreByItsSettings(t *testing.T) {
 		{"the id alone", map[string]string{"CAPSA_S3_BUCKET": "the-bucket", "CAPSA_S3_REGION": "the-region", "CAPSA_S3_ACCESS_KEY_ID": "the-id"}, []string{"CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY"}, "", "", false},
 		{"an endpoint of another scheme", func() map[string]string {
 			m := map[string]string{"CAPSA_S3_ENDPOINT": "ftp://example.com"}
-			for k, v := range whole {
-				m[k] = v
-			}
+			maps.Copy(m, whole)
 			return m
 		}(), []string{"CAPSA_S3_ENDPOINT"}, "", "", false},
 	}

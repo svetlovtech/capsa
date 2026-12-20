@@ -695,11 +695,10 @@ func (c *Config) readS3() error {
 
 // fileStoreOptions is the choice of the file store as the settings made it, for filestore.Check and Open.
 func (c *Config) fileStoreOptions() *filestore.Options {
-	return &filestore.Options{
-		S3Options: filestore.S3Options{Bucket: c.S3Bucket, Endpoint: c.S3Endpoint, Region: c.S3Region,
-			AccessKeyID: c.S3AccessKeyID, SecretAccessKey: c.S3SecretAccessKey},
-		Dir: c.FilesDir, Max: c.FileMaxBytes(),
-	}
+	o := &filestore.Options{Dir: c.FilesDir, Max: c.FileMaxBytes()}
+	o.S3Options = filestore.S3Options{Bucket: c.S3Bucket, Endpoint: c.S3Endpoint, Region: c.S3Region,
+		AccessKeyID: c.S3AccessKeyID, SecretAccessKey: c.S3SecretAccessKey}
+	return o
 }
 
 // parseFileRoots reads the list of the roots: paths apart by commas, the spaces around an entry ignored, each
@@ -1025,7 +1024,10 @@ func (c *Config) Validate() error {
 	}
 	// One file store an installation: both named is refused here, and a bucket asks for its region and both
 	// credentials — a refusal that names the settings, never a value.
-	return filestore.Check(c.fileStoreOptions())
+	if err := filestore.Check(c.fileStoreOptions()); err != nil {
+		return fmt.Errorf("the file store: %w", err)
+	}
+	return nil
 }
 
 // validatePrices: a price is a finite number of at least zero, as at load. A Config built by hand is held to it too.
@@ -1641,7 +1643,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	// store an installation. Neither named: no store, an upload is refused by name and nothing else changes.
 	fs, err := filestore.Open(c.fileStoreOptions())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the file store: %w", err)
 	}
 	svc.SetFileStore(fs)
 	return svc, nil
