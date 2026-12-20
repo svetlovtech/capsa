@@ -156,7 +156,7 @@ func (h *Host) write(c sdk.Caller, b sdk.Bundle, in okf.Concept, o sdk.WriteOpti
 	// A write of the stored content is a no-op, and a retry from an earlier version no less: the concept
 	// passed the version the caller read. A version it never reached is refused, whatever the content.
 	unchanged := cur != nil && cur.content == in.Content
-	if o.ExpectedVersion > 0 && (cur == nil || cur.version != o.ExpectedVersion) && !(unchanged && cur.version > o.ExpectedVersion) {
+	if o.ExpectedVersion > 0 && (cur == nil || cur.version != o.ExpectedVersion) && (!unchanged || cur.version <= o.ExpectedVersion) {
 		return sdk.WriteResult{}, fmt.Errorf("%w: the version", ErrRefused)
 	}
 	if unchanged {
