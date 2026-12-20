@@ -171,17 +171,18 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 // is malformed — the rule of Hit.StaleAt, read as the freshness count reads it. A row that names neither is not stale.
 const staleAtSQL = `COALESCE((c.data->>'stale_malformed')::boolean, false) OR COALESCE((c.data->>'stale_after')::bigint <= `
 
-// ListConceptPaths answers the paths of the live concepts the filter keeps, in path order — the first limit, every
-// one under a limit of one or less — and how many it keeps in all. The filter is the searches' own statement on the
-// concept's row; the stale filter, which a search applies to the candidates it ranked, is asked of the row here. A Task
-// is not a document to retire and never stands among the paths. The count is the statement's own, read with the page.
-func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) (paths []string, count int, err error) {
+// ListConceptPaths names the live concepts the filter keeps, in path order — the first limit, every one under a
+// limit of one or less — and how many it keeps in all: each with its version, its status and its type. The filter is
+// the searches' own statement on the concept's row; the stale filter, which a search applies to the candidates it
+// ranked, is asked of the row here, and Statuses keeps the concepts a status stands at. A Task is not a document to
+// retire and never stands among the rows. The count is the statement's own, read with the page.
+func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) (rows []store.PathRow, count int, err error) {
 	allowed, ok := allowedBundles(f)
 	if !ok {
 		return nil, 0, nil
 	}
 	q := &stmt{}
-	q.sql = `SELECT c.path, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> 'Task'`
+	q.sql = `SELECT c.path, c.version, c.status, c.type, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> 'Task'`
 	q.filter(f, allowed)
 	if !f.Stale.None() {
 		stale := staleAtSQL + q.param(time.Now().UnixMilli()) + `, false)`
@@ -195,22 +196,23 @@ func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int
 	if limit > 0 {
 		q.add(` LIMIT ` + q.param(limit))
 	}
-	rows, err := s.db.QueryContext(ctx, q.sql, q.args...)
+	rs, err := s.db.QueryContext(ctx, q.sql, q.args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p, &count); err != nil {
+	defer func() { _ = rs.Close() }()
+	out := []store.PathRow{}
+	for rs.Next() {
+		var r store.PathRow
+		if err := rs.Scan(&r.Path, &r.Version, &r.Status, &r.Type, &count); err != nil {
 			return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
 		}
-		paths = append(paths, p)
+		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
+	if err := rs.Err(); err != nil {
 		return nil, 0, fmt.Errorf("list concept paths: %w", mapErr(err))
 	}
-	return paths, count, nil
+	return out, count, nil
 }
 
 // ListConceptsByType lists the concepts of the bundle with the type, in path order: under TypedQuery.Prefix, with

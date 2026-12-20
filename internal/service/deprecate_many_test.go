@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The files of a retirement by a filter: notes under facts/ with tags, a playbook, a stale one, one with a source,
@@ -172,4 +175,97 @@ func TestDeprecateManyCap(t *testing.T) {
 	assert.Nil(t, res.Stopped)
 	assert.Len(t, res.Paths, deprecateShown)
 	assert.Equal(t, before+100, len(auditEntries(t, repo)))
+}
+
+// deprecateRaceStore stands between the confirm's listing and its writes: once, after the listing answered, it does
+// what another writer may — through the service, as a writer does —; and armed after a write, it makes the view's
+// read after that write fail once. Every other method is the store's own.
+type deprecateRaceStore struct {
+	store.Store
+	afterListing func()
+	armed        bool
+}
+
+func (d *deprecateRaceStore) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) ([]store.PathRow, int, error) {
+	rows, count, err := d.Store.ListConceptPaths(ctx, f, limit)
+	if d.afterListing != nil {
+		once := d.afterListing
+		d.afterListing = nil
+		once()
+	}
+	return rows, count, err
+}
+
+func (d *deprecateRaceStore) ListNeighbors(ctx context.Context, conceptID int64) ([]store.Neighbor, error) {
+	if d.armed {
+		d.armed = false
+		return nil, errors.New("the view's read broke")
+	}
+	return d.Store.ListNeighbors(ctx, conceptID)
+}
+
+func (d *deprecateRaceStore) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
+	res, err := d.Store.UpsertConceptIn(ctx, c, b, actor, o)
+	if err == nil && o.Audit != nil && o.Audit.Action == store.ActionConceptDeprecate {
+		d.armed = true
+	}
+	return res, err
+}
+
+// A confirm meets what changed since its listing: a concept replaced by a Task is not written and the run stops
+// there, naming the path and the task tools' sentence; a concept replaced by another version stops it with the
+// conflict; what stands before the stopped path in the listing's order was written, what stands after was not.
+func TestDeprecateManyStopsAtWhatChangedSinceTheListing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(svc *Service, writer *store.Token, slug string)
+		reason string
+	}{
+		{"a Task met under a path", func(svc *Service, writer *store.Token, slug string) {
+			_, _, err := svc.PutConcept(t.Context(), writer, slug, "facts/stale", "---\ntype: Task\ntitle: Stale\nstatus: open\n---\ndo it\n")
+			require.NoError(t, err)
+		}, "a task's status is the task tools' to write"},
+		{"a concept replaced by another version", func(svc *Service, writer *store.Token, slug string) {
+			_, _, err := svc.PutConcept(t.Context(), writer, slug, "facts/stale", "---\ntype: Note\ntitle: Stale\ntags: [old]\n---\nchanged since\n")
+			require.NoError(t, err)
+		}, "version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			seedDeprecate(t, svc, writer, f.slug, 0)
+			race := &deprecateRaceStore{Store: repo, afterListing: func() { tc.change(svc, writer, f.slug) }}
+			svc.repo = race
+			res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, Tags: []string{"old"}}, true)
+			require.NoError(t, err)
+			require.NotNil(t, res.Stopped, "the run stops at the changed concept")
+			assert.Equal(t, "facts/stale", res.Stopped.Path)
+			assert.Contains(t, res.Stopped.Reason, tc.reason)
+			assert.Equal(t, []string{"facts/beta"}, res.Paths, "the one before it in the listing's order was written")
+			assert.Equal(t, 1, res.Deprecated)
+			assert.Equal(t, 1, res.Already, "the one deprecated before the confirm is counted by its status")
+			// The concept after the stopped one was not written.
+			after := mustGet(t, svc, writer, f.slug, "howto/run")
+			assert.Equal(t, 1, after.Version)
+			assert.Equal(t, okf.StatusStable, after.Status, "the status it stands at")
+		})
+	}
+}
+
+// A write the store committed is written, whatever became of the view read after it: counted in deprecated, named in
+// paths, and the run goes on to the next concept.
+func TestDeprecateManyCountsACommittedWriteWhoseViewFailed(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	seedDeprecate(t, svc, writer, f.slug, 0)
+	svc.repo = &deprecateRaceStore{Store: repo}
+	res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, Tags: []string{"old"}}, true)
+	require.NoError(t, err)
+	assert.Nil(t, res.Stopped, "the run went on")
+	assert.Equal(t, 3, res.Deprecated, "the write whose view failed counts as written")
+	assert.Equal(t, []string{"facts/beta", "facts/stale", "howto/run"}, res.Paths)
+	assert.Equal(t, 1, res.Already)
+	for _, p := range []string{"facts/beta", "facts/stale", "howto/run"} {
+		v := mustGet(t, svc, writer, f.slug, p)
+		assert.Equal(t, "deprecated", v.Status, p)
+		assert.Equal(t, 2, v.Version, p)
+	}
 }
