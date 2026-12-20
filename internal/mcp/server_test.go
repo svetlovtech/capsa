@@ -359,7 +359,7 @@ func TestSchemas(t *testing.T) {
 		want   []string
 	}{
 		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
-		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", keyPath, "rename", "replace_with", "section", "set"}},
+		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", "move", keyPath, "rename", "replace_with", "section", "set", "under"}},
 		toolTaskCreate: {taskCreateSchema, []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
 	} {
 		var schema struct {
