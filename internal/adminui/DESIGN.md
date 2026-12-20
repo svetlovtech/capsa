@@ -220,7 +220,15 @@ illustration next to the form. Keep the form in view on a phone.
 
 **Search** (`/search`). The legs — vector and word — are chosen side by side,
 with the limit and the bundle, and a leg without its provider is named and
-cannot be chosen. The reranker is a control only while `/status` names one,
+cannot be chosen. Each hit stands by its **snippet with the query's terms
+marked** — a term is a run of letters and digits, marked where it stands whole,
+whatever its case, with no prefix and no stemming (`status` does not mark
+`statuses`), the rule the word search's tokeniser is documented by; the marks
+are children of the text, never a markup string, and the whole passage stands
+under «More». Beside the path the hit shows the document's **counters of use**
+in words — opened, shown by both legs, use — and «never opened» where the
+document was never read: the console's own read of them after the search,
+which writes nothing. The reranker is a control only while `/status` names one,
 with three choices: Default, which sends no `rerank` and leaves each leg to
 the server's switch, and whose words are the switches as `/status` gives them
 («Default — on for the words, off for the vectors»); On; Off. The choice stays
