@@ -1169,6 +1169,34 @@ func TestEditConceptFrontmatterGuard(t *testing.T) {
 	}
 }
 
+// The second review's corners in a file written with CRLF: a comment after a closed quoted scalar of more
+// lines stays, and a closing quote at the block's own indentation — reading like a comment — is the value's;
+// every break of the file stays the file's own.
+func TestEditConceptFrontmatterGuardCRLF(t *testing.T) {
+	const body = "---\n# T\n\nText.\n"
+	const keep = "---\ntype: Note\nx: \"hello\nworld\"\n  # keep\nowner: team\n" + body
+	const end = "---\ntype: Note\nx: \"hello\n#end\"\ny: 2\n" + body
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	for i, c := range []struct {
+		edit       *Edit
+		file, want string
+	}{
+		{&Edit{Set: one("x", "new")}, keep, "---\ntype: Note\nx: new\n  # keep\nowner: team\n" + body},
+		{&Edit{Clear: "x"}, keep, "---\ntype: Note\n  # keep\nowner: team\n" + body},
+		{&Edit{Clear: "x"}, end, "---\ntype: Note\ny: 2\n" + body},
+	} {
+		svc, writer, _, f := newEditor(t)
+		path := "guard-crlf/" + strconv.Itoa(i)
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, crlf(c.file))
+		require.NoError(t, err)
+		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, crlf(c.want), v.Content, "the whole file, byte for byte")
+		assert.True(t, onlyCRLF(v.Content))
+	}
+}
+
 // Two decoded values read the same as reflect.DeepEqual reads them, but a NaN is equal to another NaN — under
 // a map and under a slice too — and to nothing else. A NaN key is never marked: it is equal to nothing.
 func TestEqualValues(t *testing.T) {
