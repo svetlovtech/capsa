@@ -1,8 +1,9 @@
 package mcp
 
 import (
-	"encoding/json"
 	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // The byte budget: no tool answer is larger than MaxResultBytes once encoded as JSON. What reaches the
@@ -12,16 +13,9 @@ import (
 // The measure is the encoded size, because encoding grows a text: a newline is two bytes as JSON, a
 // quote two, and <, > and & become six.
 
-// jsonBytes is the size of v as the JSON an answer carries.
-func jsonBytes(v any) int {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		// Every output type encodes. Should one fail, the largest possible
-		// size is the safe answer: nothing fits, so everything is cut.
-		return 1 << 30
-	}
-	return len(raw)
-}
+// jsonBytes is the size of v as the JSON an answer carries — sdk.JSONBytes, the one definition: a value
+// that does not encode fits nothing, under every budget a configuration permits.
+func jsonBytes(v any) int { return sdk.JSONBytes(v) }
 
 // fits reports whether the answer is within the byte budget.
 func (s *Server) fits(v any) bool { return jsonBytes(v) <= s.opts.MaxResultBytes }

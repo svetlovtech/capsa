@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -134,4 +135,16 @@ func TestConceptWindowIsMadeAgainAfterACut(t *testing.T) {
 		assert.Less(t, out.NextOffset, len(content), "%s: content is left for the next window", name)
 		assert.Equal(t, len(content), out.ContentBytes, name)
 	}
+}
+
+// A value that does not encode fits nothing — under the largest budget a configuration permits too. The
+// measure is sdk.JSONBytes, the one definition: never a placeholder's size, which a big budget would take
+// for an answer that fits.
+func TestAFitThatCannotEncodeFitsNothingUnderEveryBudget(t *testing.T) {
+	huge := New(nil, &Options{MaxResultBytes: 1 << 30})
+	assert.Greater(t, jsonBytes(make(chan int)), 1<<30, "the measure is over every budget")
+	assert.False(t, huge.fits(math.NaN()), "the budget is large and the answer still does not fit")
+	assert.Equal(t, []int{}, fitRowsTo(1<<30, []int{1}, func(rows []int) any { return math.NaN() }), "a page of answers that do not encode keeps no row")
+	assert.True(t, huge.fits("fits"), "an answer that encodes is measured as before")
+	assert.Equal(t, jsonBytes(map[string]string{"a": "<"}), jsonBytes(map[string]string{"a": "<"}), "the size is the JSON's: < is six bytes")
 }
