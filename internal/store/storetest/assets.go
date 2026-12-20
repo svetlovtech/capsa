@@ -1,0 +1,272 @@
+package storetest
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// Assets is the suite of the asset's row: beside its concept in the concept's own request, set anew by a
+// changed write and kept by one that changes nothing, refused whole with its concept, gone with the concept
+// for good — and a page of the assets that wait. A test seeds through the writes alone and asserts through
+// the reads: GetAsset and AssetsWaiting.
+func Assets(t *testing.T, newStore Factory) {
+	t.Helper()
+
+	t.Run("the row rides the concept's write", func(t *testing.T) { theAssetRowRidesTheConceptsWrite(t, newStore) })
+	t.Run("a changed write sets the row anew and an unchanged one keeps it", func(t *testing.T) {
+		aChangedWriteSetsTheAssetRowAnew(t, newStore)
+	})
+	t.Run("an asset on a concept of another type, or ill-formed, refuses the write whole", func(t *testing.T) {
+		anIllFormedAssetRefusesTheWriteWhole(t, newStore)
+	})
+	t.Run("the row goes with the concept for good and stays through the trash", func(t *testing.T) {
+		theAssetRowGoesWithTheConceptForGood(t, newStore)
+	})
+	t.Run("the waiting are a page by their next attempt", func(t *testing.T) { theWaitingAssetsAreAPage(t, newStore) })
+}
+
+// assetConcept is a concept of the type Asset under a path, its body the given one.
+func assetConcept(bundleID, path, body string) *store.Concept {
+	c := coreConcept(bundleID, path, body)
+	c.Type, c.Frontmatter = okf.AssetType, []byte(`{"type":"Asset"}`)
+	c.Content = "---\ntype: Asset\n---\n" + body
+	return c
+}
+
+// upload is the row an upload carries: the kind upload, no connection, the hash of the bytes.
+func upload(path, sum string, size int64, state string) *store.AssetInput {
+	return &store.AssetInput{Kind: store.AssetUpload, ExternalID: path, Name: path, Path: path, MediaType: "text/plain",
+		Size: size, SHA256: sum, State: state}
+}
+
+var assetSum = func(i int) string { return fmt.Sprintf("%064x", i) }
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theAssetRowRidesTheConceptsWrite(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	in := upload("shots/one", assetSum(1), 12, store.AssetRead)
+	o := store.WriteOptions{Asset: in, Audit: &store.AuditRow{Actor: "tok", Action: store.ActionFilePut}}
+
+	res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/one", "the text"), b, "tok", o)
+	require.NoError(t, err)
+	assert.True(t, res.Created)
+
+	a, err := r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Equal(t, res.ID, a.ConceptID, "the row hangs under the concept the write made")
+	assert.Equal(t, store.AssetUpload, a.Kind)
+	assert.Equal(t, "shots/one", a.Path)
+	assert.Equal(t, assetSum(1), a.SHA256)
+	assert.Equal(t, int64(12), a.Size)
+	assert.Equal(t, store.AssetRead, a.State)
+	assert.Equal(t, "text/plain", a.MediaType)
+	assert.Nil(t, a.ConnectionID, "an upload has no connection")
+	assert.Equal(t, "", a.SourceHash, "an upload gives no hash of the source's")
+	assert.NotNil(t, a.FetchedAt, "the bytes of an upload are stored before the row is")
+	assert.Nil(t, a.ReadAt, "the worker stamps the read")
+	assert.Nil(t, a.NextAttemptAt, "a row that waits for nobody has no next attempt")
+
+	// The concept itself reads as any concept's, with its chunks.
+	c, err := r.GetConceptOf(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Equal(t, okf.AssetType, c.Type)
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aChangedWriteSetsTheAssetRowAnew(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "notes/two", "first"), b, "tok",
+		store.WriteOptions{Asset: upload("notes/two", assetSum(1), 5, store.AssetRead)})
+	require.NoError(t, err)
+
+	// The same concept again, under the version read: nothing is written, and the row stands as it was —
+	// the worker's state among it.
+	res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "notes/two", "first"), b, "tok",
+		store.WriteOptions{ExpectedVersion: 1, Asset: upload("notes/two", assetSum(1), 5, store.AssetEmbedded)})
+	require.NoError(t, err)
+	assert.False(t, res.Changed)
+	a, err := r.GetAsset(ctx, b, "notes/two")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetRead, a.State, "an unchanged write writes no row of the asset")
+
+	// Another file under the same path: the concept takes a version and the row its new facts.
+	c := assetConcept(b.ID, "notes/two", "second")
+	res, err = r.UpsertConceptIn(ctx, c, b, "tok", store.WriteOptions{Asset: upload("notes/two", assetSum(2), 6, store.AssetRead)})
+	require.NoError(t, err)
+	assert.True(t, res.Changed)
+	a, err = r.GetAsset(ctx, b, "notes/two")
+	require.NoError(t, err)
+	assert.Equal(t, res.ID, a.ConceptID)
+	assert.Equal(t, assetSum(2), a.SHA256)
+	assert.Equal(t, int64(6), a.Size)
+
+	// A write of the path without an asset — an edit of the text — leaves the row.
+	c = assetConcept(b.ID, "notes/two", "third")
+	_, err = r.UpsertConceptIn(ctx, c, b, "tok", store.WriteOptions{})
+	require.NoError(t, err)
+	a, err = r.GetAsset(ctx, b, "notes/two")
+	require.NoError(t, err)
+	assert.Equal(t, assetSum(2), a.SHA256, "the row is the write's that carries it, and no other's")
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func anIllFormedAssetRefusesTheWriteWhole(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	audit := store.AuditRow{Actor: "tok", Action: store.ActionFilePut}
+
+	cases := map[string]struct {
+		c   *store.Concept
+		in  *store.AssetInput
+		msg string
+	}{
+		"a concept of another type": {
+			c:   coreConcept(b.ID, "notes/x", "body"),
+			in:  upload("notes/x", assetSum(1), 1, store.AssetRead),
+			msg: "is of the type Playbook, not Asset",
+		},
+		"a hash that is not one": {
+			c:   assetConcept(b.ID, "notes/x", "body"),
+			in:  upload("notes/x", "abc", 1, store.AssetRead),
+			msg: "not well-formed",
+		},
+		"an upload without its hash": {
+			c:   assetConcept(b.ID, "notes/x", "body"),
+			in:  upload("notes/x", "", 1, store.AssetRead),
+			msg: "not well-formed",
+		},
+		"a state not of the five": {
+			c:   assetConcept(b.ID, "notes/x", "body"),
+			in:  upload("notes/x", assetSum(1), 1, "stored"),
+			msg: "not well-formed",
+		},
+		"a kind not of the two": {
+			c:   assetConcept(b.ID, "notes/x", "body"),
+			in:  upload("notes/x", assetSum(1), 1, store.AssetRead),
+			msg: "not well-formed",
+		},
+		"a media type not written as one is": {
+			c:   assetConcept(b.ID, "notes/x", "body"),
+			in:  upload("notes/x", assetSum(1), 1, store.AssetRead),
+			msg: "not well-formed",
+		},
+	}
+	cases["a kind not of the two"].in.Kind = "link"
+	cases["a media type not written as one is"].in.MediaType = "text"
+
+	for name, k := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := r.UpsertConceptIn(ctx, k.c, b, "tok", store.WriteOptions{Asset: k.in, Audit: &audit})
+			require.ErrorIs(t, err, store.ErrInvalidAsset)
+			assert.Contains(t, err.Error(), k.msg)
+			_, err = r.GetConceptOf(ctx, b, "notes/x")
+			assert.ErrorIs(t, err, store.ErrNotFound, "the concept is not written without its row")
+			_, err = r.GetAsset(ctx, b, "notes/x")
+			assert.ErrorIs(t, err, store.ErrNotFound)
+		})
+	}
+
+	// A list: one refused item stores none.
+	good := assetConcept(b.ID, "notes/good", "body")
+	bad := assetConcept(b.ID, "notes/bad", "body")
+	badIn := upload("notes/bad", "no", 1, store.AssetRead)
+	_, refused, err := r.UpsertConceptsIn(ctx, []store.ConceptWrite{
+		{Concept: good, Options: store.WriteOptions{Asset: upload("notes/good", assetSum(7), 1, store.AssetRead)}},
+		{Concept: bad, Options: store.WriteOptions{Asset: badIn}},
+	}, b, "tok")
+	require.ErrorIs(t, err, store.ErrInvalidAsset)
+	assert.Equal(t, 1, refused)
+	_, err = r.GetConceptOf(ctx, b, "notes/good")
+	assert.ErrorIs(t, err, store.ErrNotFound, "the list lands whole or not at all")
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theAssetRowGoesWithTheConceptForGood(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/gone", "the text"), b, "tok",
+		store.WriteOptions{Asset: upload("shots/gone", assetSum(1), 1, store.AssetRead)})
+	require.NoError(t, err)
+	audit := store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete}
+
+	// The trash takes nothing of the row: hidden with the concept, and back with it.
+	_, err = r.TrashConcept(ctx, b.ID, "shots/gone", store.WriteOptions{ExpectedVersion: res.Version}, audit)
+	require.NoError(t, err)
+	_, err = r.GetAsset(ctx, b, "shots/gone")
+	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash answers as an unknown one")
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/gone", "the text"), b, "tok", store.WriteOptions{})
+	require.NoError(t, err)
+	a, err := r.GetAsset(ctx, b, "shots/gone")
+	require.NoError(t, err)
+	assert.Equal(t, res.ID, a.ConceptID, "the row stayed through the trash")
+
+	// Purged for good, the row goes with the concept: the next creation under the path makes its own —
+	// one row for one concept, and the old one does not refuse it.
+	_, err = r.TrashConcept(ctx, b.ID, "shots/gone", store.WriteOptions{ExpectedVersion: res.Version + 1}, audit)
+	require.NoError(t, err)
+	gone, _, more, err := r.PurgeTrash(ctx, time.Now().Add(time.Hour), 10, store.AuditRow{Actor: "worker", Action: store.ActionConceptPurge})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), gone)
+	require.False(t, more)
+	res, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/gone", "the text"), b, "tok",
+		store.WriteOptions{Asset: upload("shots/gone", assetSum(2), 2, store.AssetRead)})
+	require.NoError(t, err, "the create lane inserts its row under the concept made anew")
+	assert.True(t, res.Created)
+	a, err = r.GetAsset(ctx, b, "shots/gone")
+	require.NoError(t, err)
+	assert.Equal(t, assetSum(2), a.SHA256)
+	assert.Equal(t, res.ID, a.ConceptID)
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theWaitingAssetsAreAPage(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	states := []string{store.AssetPending, store.AssetEmbedded, store.AssetFailed, store.AssetRead, store.AssetGone}
+	for i, state := range states {
+		p := fmt.Sprintf("files/%d", i)
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, p, "the text"), b, "tok",
+			store.WriteOptions{Asset: upload(p, assetSum(i+1), 1, state)})
+		require.NoError(t, err)
+	}
+
+	// A read waits for nobody: the row has no next attempt, and a failure has one.
+	a, err := r.GetAsset(ctx, b, "files/1")
+	require.NoError(t, err)
+	assert.Nil(t, a.NextAttemptAt)
+	a, err = r.GetAsset(ctx, b, "files/2")
+	require.NoError(t, err)
+	require.NotNil(t, a.NextAttemptAt)
+
+	page, err := r.AssetsWaiting(ctx, nil, 1)
+	require.NoError(t, err)
+	require.Len(t, page, 1, "the bound holds")
+	first := page[0]
+	assert.Equal(t, store.AssetPending, first.State, "the earliest next attempt is the first row: the write of the first row")
+	assert.Equal(t, "files/0", first.Path)
+
+	require.NotNil(t, first.NextAttemptAt)
+	rest, err := r.AssetsWaiting(ctx, &store.AssetCursor{NextAttemptAt: *first.NextAttemptAt, ID: first.ID}, 10)
+	require.NoError(t, err)
+	for i := range rest {
+		assert.NotEqual(t, first.ID, rest[i].ID, "a page never answers the cursor's row")
+		assert.Contains(t, []string{store.AssetPending, store.AssetFailed}, rest[i].State, "only the states that wait are in a page")
+	}
+	none, err := r.AssetsWaiting(ctx, &store.AssetCursor{NextAttemptAt: time.Now().Add(time.Hour), ID: 1 << 40}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}

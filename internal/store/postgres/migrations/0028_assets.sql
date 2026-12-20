@@ -71,6 +71,7 @@ COMMENT ON COLUMN assets.state IS 'pending: the bytes or the text are not read; 
 COMMENT ON COLUMN assets.attempts IS 'The attempts made to read the file after a failure.';
 COMMENT ON COLUMN assets.next_attempt_at IS 'When the next attempt of a failed file is due; NULL when none waits.';
 
-CREATE INDEX assets_concept ON assets (concept_id);
+-- One row for one concept: the changed lane of a concept's write sets the row under the concept by this key.
+CREATE UNIQUE INDEX assets_concept ON assets (concept_id);
 -- The page of the assets that wait, as the chunks' is: one index, of the states that wait alone.
 CREATE INDEX assets_waiting ON assets (state, next_attempt_at) WHERE state IN ('pending', 'failed');
