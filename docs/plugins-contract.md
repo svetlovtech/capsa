@@ -1,0 +1,411 @@
+# The plugin contract
+
+This is the builder's page: how a plugin is written against the core, and
+what the core promises not to change. The reader who turns a plugin on or off
+has [plugins.md](plugins.md); this page adds to it and rewords none of it. The
+step that builds the contract reads this page first; the figures below were
+read on `main` at `2d73bca8` (2026-12-20) by the command beside each. It is a
+page of its own because it has another reader: the first page is a person's,
+who turns a plugin on; this one carries Go types and the tree's lines, which
+move with every refactor. The labels of the backlog's rows — PGN2, ARC5 and
+the rest — are those of 2026-12-20; the content beside each is what stays.
+
+## 0. The requirement, once
+
+The owner's word (2026-12-20): «надо убедиться, что есть отдельный слой для
+создания плагинов. Прямо сейчас у нас уже есть по факту один плагин — это
+tasks. Его надо бы сделать возможным к отключению, но по умолчанию — пусть
+будет включен. Как понимаю SDK своеобразный, чтобы можно было легко писать
+свои плагины. Прикол в том, что нужно как-то стабилизировать контракты, чтобы
+обновления capsa не ломали вообще все». Off by a word and on by default stand
+to-day ([plugins.md](plugins.md) §3). What does not stand is the contract for
+code: a plugin's code has no home and no promise.
+
+**Where the tasks' code is to-day** (`ls <dir>/*.go | grep -i task | grep -v
+_test | wc -l`, and the files naming it by `grep -l -i task`):
+
+| Package | Files named `*task*` | Files naming it | Of |
+| --- | --- | --- | --- |
+| `internal/service` | 10 (`task_*.go`, `tasks.go`) | 41 | 95 |
+| `internal/store` | 3 | 9 | 39 |
+| `internal/store/postgres` | 6, and `0005_task_leases.sql` | 19 | 71 |
+| `internal/store/storetest` | 8 | 26 | 75 |
+| `internal/mcp` | 2 (`tasks.go`, `tasks_context.go`) | 8 | 27 |
+| `internal/api` | 1 (`tasks.go`) | 9 | 37 |
+| `okf` | 1 (`tasks.go`), and 31 lines of the linter | 5 | 15 |
+| `cmd/capsa` | 0 | 9 | 40 |
+| the console (`internal/adminui/ui/src`) | — | 41 | 112 |
+
+**What stands as a seam already:** the registry (`internal/plugin`, a leaf:
+`Tasks` at `plugin.go:24`, `All` at `:34`, `Info` at `:37`, `Resolve` at
+`:122`); the setting (`config.go:299`, `:524`, `:1180`); the two routes
+(`internal/api/plugins.go:57` `pluginOff`, `:62`); a tool group on every `add`
+of `registerTools` (`internal/mcp/server.go:423`; the tasks' five at
+`:454`–`:458`); 17 routes under `.of(mcp.GroupTasks)` (`internal/api/v1.go:301`–`:324`);
+two passes gated by hand (`server.go:687` `fillRanksOnce`, `:704`
+`releaseExpiredTasks`); the hook's brief (`cmd/capsa/hook.go:154`).
+
+**What does not:** the worker's loop names every pass (`server.go:467`
+`RunWorker`; the tasks' first, at `:477`); the type's currency rule is two
+literals of the store's SQL — `currentStatuses`
+(`internal/store/postgres/listings.go:20`) and `c.type <> 'Task'` (`:185`) —
+and a bound parameter (`okf.TaskType` at `near.go:212`, `review.go:116`); the
+tasks' files import the whole of `*service.Service` and `store.Store`; the
+console's four places are four literals.
+
+## 1. What a plugin is in code
+
+### 1.1 One required method, and optional interfaces beside it
+
+A plugin is a Go package that implements **one** interface, compiled in and
+registered in the registry beside its `Info`. The registry stays a leaf: it
+imports the contract's package and nothing else of capsa's.
+
+```go
+// Package sdk is the contract between capsa's core and its plugins: the types
+// that cross the boundary, and nothing of the implementation.
+package sdk
+
+// Extension is what a plugin implements: one method, and it stays one. Every
+// other contribution is an optional interface, declared by the door that
+// mounts it and asserted by type (§1.3).
+type Extension interface {
+	// Rules are the types the plugin brings, as data. The registry holds them
+	// from the start; the search, the listings and the write read them
+	// whichever way the plugin is set (§1.4). Nil from a plugin with no type.
+	Rules() []TypeRule
+}
+```
+
+**Why not ARC1's six-method `Extension`** (ARC1, 2026-12-20, §4b, on
+`9b2252c3`): a required method is a promise to every plugin at once — the
+next contribution kind would break them all — and a plugin with no routes
+implements `Routes` to answer nil. A plugin that brings no type answers nil
+once; everything else is a door's own interface, added without a change of
+`Extension`.
+
+### 1.2 The core's offers: `Host`
+
+`Host` is implemented by the service alone (`internal/service`) and given to a
+plugin at its construction, by the composition root. Each method names the
+invariant that stays the core's.
+
+```go
+// Host is what the core offers a plugin. The service implements it; a plugin
+// consumes it and never the store.
+type Host interface {
+	// Put is the one write: one transaction, the lease rule by the type's
+	// Leased, the expected version, the audit row as the request's last entry.
+	// A refused write writes no row.
+	Put(ctx context.Context, c Caller, b Bundle, concept okf.Concept, o WriteOptions) (WriteResult, error)
+	// BundleFor answers the bundle a slug names under the caller's restriction:
+	// an unknown bundle and a foreign one answer alike.
+	BundleFor(ctx context.Context, c Caller, slug string) (Bundle, error)
+	// FilterFor is the search's filter under the caller's restriction. A plugin
+	// narrows it and never widens it: BundleIDs are the token's alone.
+	FilterFor(c Caller) Filter
+	// Audit writes the one best-effort row: identifiers only, never a text.
+	Audit(ctx context.Context, c Caller, action, bundleID, path string, detail Detail)
+	// Embed is the configured provider; nil when none is.
+	Embed() Embedder
+	// Wake tells the change feed's reader that something changed, never what.
+	Wake()
+	// Fit says whether an answer stands under the byte budget.
+	Fit(v any) bool
+}
+```
+
+| The invariant | The method | Where it stands to-day |
+| --- | --- | --- |
+| The lease on a write and the audit row | `Put` | `WriteOptions.ExceptLeaseOf` / `AnyLeaseRefuses` (`internal/store/types.go:169`, `:176`); the rule set by the type at `internal/service/write.go:278`–`:280`; the store's condition `leaseRule` (`internal/store/postgres/concepts_write.go:542`); the row `auditRow` (`audit_write.go:32`) |
+| A bundle the token may name | `BundleFor` | `visible` (`internal/service/scopes.go:14`), asked to-day by branches of the doors |
+| The search's filter | `FilterFor` | `filterOf` (`internal/service/search_every.go`), `BundleIDs` from the token |
+| The byte budget | `Fit` | `fits` / `fitInto` (`internal/mcp/budget.go:27`, `:77`) |
+| The wake | `Wake` | `SetWake` (`internal/store/postgres/store.go:90`) |
+| The ledger | none — a plugin has no method to it | §4, the ledger |
+
+**The types that cross are the sdk's.** `Caller`, `Bundle`, `Filter`,
+`WriteOptions`, `WriteResult`, `Detail` and `AuditRow` are defined in `sdk`
+and re-exported by `internal/store` through type aliases, so no caller is
+edited; `okf.Concept` is imported from the public `okf` package. A `Caller`
+carries what a plugin may read — the id, the scopes and the bundle
+restriction — and never a token's secret. The sdk imports `okf` and the
+standard library alone; the day the sdk becomes a module of its own (§2.2) no
+type moves.
+
+### 1.3 The optional contributions, and what «off» means for each
+
+A door that mounts a contribution declares the interface it asserts:
+
+```go
+// internal/mcp — the rows of the tools' table (the first seam of §4).
+type ToolGroup interface{ Tools() []ToolLine }
+// internal/api — lines of the routes' table, mounted under the plugin's group
+// (the row is exported when its seam is cut). The names are proposed.
+type Routes interface{ Routes(*Handler) []route }
+// the root (server.go) — the worker's list (the second seam of §4).
+type Passes interface{ Passes() []Pass }
+// the registry — a plugin's CAPSA_* settings (§4).
+type Settings interface{ Settings() []Setting }
+```
+
+| The contribution | Off | Where it is decided |
+| --- | --- | --- |
+| Its tools | unknown, `-32602`, as a disabled group's | the door's gate on the group (`eff.has(group)`, `internal/mcp/server.go:423`); the agreement's rule names none of them (`:151`) |
+| Its routes | `404` naming the plugin, as to-day | `.of(group)` (`internal/api/v1.go:194`) through `pluginOff` (`internal/api/plugins.go:57`) |
+| Its pass | not started — the list asks `PluginOn` before each run | the second seam of §4 |
+| Its settings | read and validated at load whatever the state; used only while on | §4, a plugin's setting. The reason: the console turns a plugin on within a tick of another process's word, and a process must not start with a value it would refuse then |
+| Its stored concepts, versions and audit rows | untouched | the registry's data is the rule, not a delete |
+| Its console section | out of the rail | `access.js:50`–`:54` |
+
+### 1.4 The type's rule is the registry's data
+
+A Task stored at `status: stable` must not surface by `memory_search` or by
+the default `memory_list`, whichever way the plugin is set. To-day the listing
+excludes it by its type (`internal/store/postgres/listings.go:185`) and the
+search by the status alone (`filter.go:61`, `currentStatuses`): a Task at
+`stable` passes. The fix of the search is ARC2's; the reason it can come back
+is that the rule lives in two literals of SQL. In the contract the rule is a
+value the registry holds from the start — read once at the composition root,
+before the first request, and never asked of the plugin on a request's path:
+
+```go
+// TypeRule is a type's rule in the domain, as data.
+type TypeRule struct {
+	Type     string   // "Task"
+	Statuses []string // the statuses a concept of the type stands at
+	Current  bool     // are its concepts current knowledge? false: no search, no default listing
+	Leased   bool     // a concept of the type carries the lease: its write takes the lease rule
+}
+```
+
+Every read that must ask the table (ARC1 §4b (a), the lines re-read on
+`2d73bca8`): the two searches (`filter.go:61`), the listing (`listings.go:147`,
+`:185`), the listing by reads (`reads.go:257`), the weekly reads
+(`reads_weekly.go:66`), the freshness (`freshness.go:23`), the recent audit
+(`recent.go:19`), the trends (`trends.go:32`), the review's sources
+(`review.go:116`, `:229`), the near edges (`near.go:212`, `:342`), the write
+(`concepts_write.go:187` `isTask`), the body's refusal (`ErrTaskBody`,
+`internal/service/edit.go:92`, `:168`), the merge and the move
+(`internal/service/merge.go:96`, `:106`; `move.go:93`). The store reads the
+table at `Open` and builds its lists once.
+
+## 2. The SDK and its versions
+
+### 2.1 Who the SDK is for
+
+1. **A built-in plugin of this repository.** It is compiled with the core on
+   every commit: the compiler and the conformance suite (§3) are its guarantee,
+   and the binary it ships in is its version.
+2. **A fork's plugin.** `cmd/capsa` is a `main` package and cannot be imported,
+   so no outside package enters an in-process build to-day: a fork builds from
+   its own tree, and its plugin is compiled against the one tree it is in — as
+   (1).
+3. **Nobody outside** builds a plugin at a different time from the binary, and
+   none can: the `plugin` package's own documentation says the application and
+   its plugins «must all be built together» (pkg.go.dev/plugin, go1.27.5, read
+   2026-12-20).
+
+### 2.2 The ruling: the contract in the main module, under `sdk/`
+
+`sdk/` is a package of the main module (`github.com/svetlovtech/capsa/sdk`),
+with no `go.mod` of its own, versioned with the binary. **What a nested module
+would give and cost** (the Go Modules Reference, go.dev/ref/mod, read
+2026-12-20):
+
+- A module in a subdirectory is versioned by tags prefixed with that
+  subdirectory — `sdk/vX.Y.Z` — and the main module would `require` it at a
+  version. A `require` names a version and the go command loads that one, so
+  the tree's own `sdk/` is built only through a `replace` line (the reference:
+  «replace directives only apply in the main module's go.mod file») or a
+  workspace's `go.work` — and a release is honest only when the tag is made
+  first.
+- «Module zip files do not include … nested modules», and an embed pattern
+  «must not match files in nested modules»: a second module root in the
+  repository, with its own build and test pass.
+- A major suffix is allowed from v2 alone, and «a version is considered
+  unstable if its major version is 0 … Unstable versions are not subject to
+  compatibility requirements»: capsa's latest release is `v0.7.1` (`git tag
+  --sort=-v:refname | head -1`), so a tag under it would promise nothing by
+  the reference that a reader could hold it to.
+
+**So the number is not what stabilises; three things a test can hold are:**
+the one required method (§1.1), the conformance suite (§3) run by CI on every
+pull request, and the compatibility file (§2.4). The stability the owner asked
+for is made by the rule below and proven by a red build before it ships, not
+by a version. **The day a plugin is built outside the tree**, the cut is one
+file: `sdk/go.mod` with the path above, the tags `sdk/vX.Y.Z` by the
+reference, and the main module's `require` — no type moves, for the sdk
+imports `okf` and the standard library alone (§1.2).
+
+### 2.3 The compatibility rule
+
+- **`Host` is what the core implements and a plugin consumes.** A method
+  added to it breaks only the core, which ships with the plugin; a plugin
+  written against an older contract compiles against a newer core, for the
+  newer `Host` still satisfies the interface it names.
+- **`Extension` is what a plugin implements.** A new required method would
+  break every plugin, so the contract grows through optional interfaces
+  asserted by type (§1.3), never by a method of `Extension`. An optional
+  interface is never changed incompatibly either: a second one is added and
+  the first is deprecated.
+- **A type that crosses is grown, never reshaped:** a field is added and
+  never removed or retyped; a field's meaning is never changed under its name.
+- **A breaking change is a new major of the contract, and the old is kept for
+  one release of capsa.** Until capsa tags `v1`, «major» is the word of this
+  page for a change that turns the compatibility file red; the release's
+  notes name it.
+- **A deprecation is named with its release:** a `// Deprecated:` comment
+  carries the version that deprecated the name, and the name is removed no
+  earlier than the release after the one that kept it.
+
+### 2.4 The compatibility file
+
+`sdk/compat_test.go` holds the previous release's use of the contract — a
+plugin written as that release asked — and must compile unchanged. A change
+that turns it red is a breaking change by §2.3 and is either undone or given
+its major.
+
+## 3. The conformance suite
+
+`sdk/sdctest` holds a fake `Host` and a fake `Extension`. The core's test runs
+every built-in extension through it; a plugin's own test runs against the fake
+`Host`. Both sides are pinned to one contract, and an incompatible change is
+red before it ships. **What the suite checks, as a list:**
+
+1. **The identity.** `Info.ID` is stable and lower case, unique in `All`;
+   `Group` is unique and `Section` begins with `/`.
+2. **The rules.** Every `TypeRule` names one type and its statuses; no two
+   plugins bring one type; a rule whose `Leased` is set names the statuses the
+   lease stands over.
+3. **A write through `Put`.** One audit row as the request's last entry; a
+   refused write (a foreign bundle, a wrong expected version, a live lease of
+   another caller) writes none; a retried write of unchanged content is a
+   no-op; a leased type's write takes the lease rule from `Leased`.
+4. **The restriction.** `BundleFor` answers a foreign bundle as an unknown
+   one; `FilterFor` never widens the caller's `BundleIDs`, whatever a plugin
+   asks.
+5. **The budget.** An answer over the byte budget is fitted by `Fit`, never
+   returned whole.
+6. **The audit.** `Audit` writes identifiers only: no text of a concept, a
+   query or a token reaches the row.
+7. **Off.** With the plugin off: its tools are unknown (`-32602`), its routes
+   `404` naming the plugin, its pass is not started — and its rules are still
+   read by the search and the listings (§1.4).
+8. **On again in the same process.** Every contribution returns over what
+   stood.
+9. **The log.** No log line of the suite's run carries a text (rule 1).
+
+The core's `TestBuiltInsConform` walks `plugin.All` and runs 1–9 for each; a
+plugin's own `TestConforms` runs 3–6 and 9 against the fake `Host`.
+
+## 4. The seams, in the order they are cut
+
+The order below confirms the backlog's and names what PGN2 needs before it
+starts: nothing but the first line of ARC5 — the tool groups' names move from
+`internal/mcp` (`server.go:286`) to the sdk, so the registry's `Group` and the
+door's constant are one value; PGN2 may make that move itself, it is one
+commit. **PGN2 builds `sdk/`, the registry's registration, `Host` over
+to-day's service and the suite — none of the four rows below needs to stand
+first.** The rows are cut before PGN3, in this order:
+
+1. **ARC5 — the tools' table.** `registerTools` (`internal/mcp/server.go:423`)
+   is 21 `add` calls (`:427`, seven parameters) whose scope is said twice — a
+   bit and a string — and whose closure is one shape by generics (`:467`). One
+   row of a table is one type; a plugin's group appends its rows. First, for
+   it is the smallest and proves the method. Pinned by `TestCatalogRatchet`.
+2. **ARC6 — the worker's list.** `RunWorker` (`server.go:467`) names fifteen
+   calls in one loop, the tasks' janitor first (`:477`), and two passes are
+   gated by hand (`:687`, `:704`). A `Pass` is a value — its cadence, its own
+   stamp, its bound, the plugin it belongs to — and the loop skips the ones
+   whose plugin is off. Pinned by `server_worker_test.go`.
+3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
+   the search; the two literals and the bound parameter become the table's
+   lists, built once at `Open`.
+4. **ARC9 — the composed store.** `store.Store` is one interface of 175
+   methods (ARC1 B 1, on `9b2252c3`); the service's and the store's tests
+   stand on PostgreSQL alone (`internal/teststore`). The families become
+   interfaces a consumer asks for by the few it uses, so a plugin's package
+   takes the task family's and never the whole.
+5. **The routes as data.** `route` (`internal/api/v1.go:71`) is already a
+   value of the table's literal; `adminOnly` (`:134`), `both` (`:182`),
+   `consoleOnly` (`:142`), `.of(group)` (`:194`) and `.byOwner()` (`:149`)
+   build it. What is missing is the source of the rows: the tasks' 17 lines
+   (`:301`–`:324`) and their handlers (`internal/api/tasks.go`) move behind
+   `Routes`, appended by `Register` under the plugin's state. Cut with PGN3's
+   door step, not before: nothing else needs it.
+6. **The console's four places as one module.** A page registers in four
+   literals of `internal/adminui/ui/src`: the rail's `SECTIONS`
+   (`shell.jsx:52`; the tasks' row at `:63` names its plugin), the palette's
+   groups (`:79`), the route's map `SCREENS` (`:100`) and a `*-data.js`
+   module (15 to-day). One module a plugin owns —
+   `ui/src/plugins/<id>/index.jsx`, exporting its section, its screen and its
+   data — and `shell.jsx` imports a list of them: the front-end's `All`. The
+   build stays one bundle (`static/`, bound to `ui/` by its hash), so a plugin
+   off is hidden at run time by `/me`, as to-day. Cut with PGN3's console step.
+
+
+**The ledger.** A plugin's migration is inside the binary's list or
+nowhere: `//go:embed migrations/*.sql` (`internal/store/postgres/migrations.go:11`)
+is the one way a table is made, and a table made at a start by `IF NOT
+EXISTS` is refused by `capsa doctor` and by a backup's replay. The tasks' file
+is `0005_task_leases.sql` and **stays where it is under its name**: the ledger
+judges a row by the file of its own number, its name and its checksum, so a
+move is a changed file. The sequence is the binary's (24 files, `0001`–`0026`,
+two numbers unused, `0020_plugins.sql` the registry's own), and a second
+plugin's file takes the next number in it.
+
+**A plugin's setting.** To-day a `CAPSA_*` is three edits in the root: a
+field and a validator, a row of `configSettings` (`cmd/capsa/config.go`), a
+line of `.env.example` — bound by `TestEnvExampleListsOnlyWhatTheServerReads`.
+In the contract `Info` carries the plugin's settings — a name, its default and
+its parser — and the root's reader, `Validate` and the config command's table
+walk `plugin.All`. The `.env.example` line stays a line of the file: the
+template is a person's read.
+
+## 5. The migration of tasks — the plan of PGN3
+
+Structure never behaviour; a type alias for every moved name; the tests of
+the blast radius green before the first edit; one pull request of 100–500
+lines a step. The package is `internal/ext/tasks`: a plugin's package lives
+under `internal/ext/<id>`, importing the sdk, `okf`, the store's task family
+and the door that mounts it — and never a sibling plugin.
+
+| # | The step | Needs |
+| --- | --- | --- |
+| 1 | **The vocabulary stays.** `okf/tasks.go` (`TaskType` at `:12`) is a public commitment: it stays, and the plugin imports it. Nothing moves. | — |
+| 2 | **The linter's lines** (`okf/lint.go`, `lint_file.go`: 31 lines name a Task) stay in `okf`, reading the rule from the sdk's table in place of the literal. `okf` imports nothing internal; the sdk is not internal. | ARC10 |
+| 3 | **The domain** — `internal/service/task_*.go`, 10 files — leaves for `internal/ext/tasks`, taking `sdk.Host` and the store's task family; `service.TaskCreate` and its siblings become aliases that call the plugin's, and the doors are edited none. | ARC5, ARC6, ARC9, ARC10 |
+| 4 | **The storage** — `internal/store/task_*.go` (3), `internal/store/postgres/task_*.go` (6) and the suite's 8 files — move behind the task family's interface; the suite's files move as they are and call their function beside the store. `0005_task_leases.sql` stays (§4, the ledger). | ARC9 |
+| 5 | **The doors** — `internal/mcp/tasks.go`, `tasks_context.go` (5 tools) and `internal/api/tasks.go` (17 routes) — become the plugin's `Tools()` and `Routes()`, mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
+| 6 | **The janitor and the passes** — `server.go:687`, `:704` and `task_janitor.go` — become the plugin's `Passes()`; the hook's brief (`cmd/capsa/hook.go:154`) asks the registry, as to-day. | ARC6, step 3 |
+| 7 | **The console's files** — the Board, its data module and its four lines — become `ui/src/plugins/tasks/index.jsx`; `npm run build` and a commit of `internal/adminui/static/`. | §4's sixth seam, step 3 |
+| 8 | **The documents** — [tasks.md](tasks.md), [plugins.md](plugins.md)'s catalogue, the README's rows, the CHANGELOG. | 1–7 |
+
+Steps 1 and 2 come first because they touch nothing of the behaviour; step 3
+is the first that moves code, and steps 4–7 each stand alone after it. PGN4
+— the setting's full effect — follows: every gate of the tasks by hand is
+gone, and `CAPSA_PLUGINS` is read through the registry alone.
+
+## 6. What is not in v1
+
+| Not in v1 | Why |
+| --- | --- |
+| **An out-of-process plugin** — Go's `-buildmode=plugin` | The package's documentation (pkg.go.dev/plugin, go1.27.5, read 2026-12-20): supported on Linux, FreeBSD and macOS alone; «poorly supported by the Go race detector», and the tree's every test kind runs `-race` (AGENTS.md §5.8); a crash is likely unless the application and every plugin share the toolchain version, the build tags, the flags and the source of every common dependency — «in practice … must all be built together». The recommendation there is a blank import and a static executable: what a compiled-in plugin is. |
+| **A gRPC or an MCP server as a plugin** | An external tool reaches capsa as a client of `/mcp` or `/api/v1`, with a token and its scopes — that is the contract for what runs in another process, and it is versioned as [mcp.md](mcp.md) and [api.md](api.md) say. Nothing of it needs the plugin's contract. |
+| **A plugin's migration outside the binary's ledger** | §4, the ledger. |
+| **A console built from more than one bundle** | The page is one Vite build whose hash is bound to `ui/` by a test; a second bundle has no registry at build time (`/me` is read at run time). |
+| **A plugin's CLI command** | The root's tree is one list (`cmd/capsa/root.go`); a plugin's command would be a `newXCmd` under its state, and the tasks need none: little is to be gained (ARC1 §4b (e)). |
+| **A hot-loaded plugin** | A plugin is compiled in ([plugins.md](plugins.md) §1); nothing is loaded at run time, and §6's first row is the reason. |
+
+## 7. Looked up, never recalled
+
+| The claim | The page | The day |
+| --- | --- | --- |
+| A nested module's tags are prefixed by its subdirectory; a module zip excludes nested modules; a replace applies in the main module alone; a major suffix from v2; v0 is unstable | https://go.dev/ref/mod — «Module paths», «Module directories within a repository», «Versions», «replace directive» | 2026-12-20 |
+| The `plugin` package's warnings: the platforms, the race detector, the same toolchain and sources, the blank-import recommendation | https://pkg.go.dev/plugin (go1.27.5) | 2026-12-20 |
+| MAJOR on an incompatible change, MINOR on a compatible addition and on a deprecation, «at least one minor release that contains the deprecation» before a removal | https://semver.org/spec/v2.0.0.html | 2026-12-20 |
+
+Not looked up, so not said: the workspace mode's text of the reference beyond
+its `go.work` mentions; whether a fork's module path may keep importing
+`internal/` — the ruling of §2.2 does not stand on either.

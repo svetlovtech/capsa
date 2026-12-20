@@ -306,7 +306,7 @@ A **task** is a concept of `type: Task`: its lifecycle is in the OKF `status` fi
 
 ## Plugins
 
-A **plugin** is a feature the process can run without — compiled in, and on or off by `CAPSA_PLUGINS` or by the admin API (`PUT /api/admin/plugins/{id}`, an administrator's). Off, it is gone: its tools are unknown tools, its routes answer 404, its screen leaves the rail and the worker's passes of it stand still. Its data stays. The first is **Tasks** — the `task_*` tools, the routes of the tasks and the Board ([docs/plugins.md](docs/plugins.md)).
+A **plugin** is a feature the process can run without — compiled in, and on or off by `CAPSA_PLUGINS` or by the admin API (`PUT /api/admin/plugins/{id}`, an administrator's). Off, it is gone: its tools are unknown tools, its routes answer 404, its screen leaves the rail and the worker's passes of it stand still. Its data stays. The first is **Tasks** — the `task_*` tools, the routes of the tasks and the Board ([docs/plugins.md](docs/plugins.md)). How a plugin is written against the core, and what the core promises not to change, is [docs/plugins-contract.md](docs/plugins-contract.md).
 
 ## MCP tools
 
