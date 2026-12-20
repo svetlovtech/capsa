@@ -1,13 +1,16 @@
 package capsa
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -491,4 +496,139 @@ func TestWorkerPurgesTheTrash(t *testing.T) {
 			assert.Equal(t, 1, rows(`SELECT count(*) FROM concepts WHERE path = 'old/stays'`), "the concept deleted a moment ago stays")
 		})
 	}
+}
+
+// passNames answers the names of a list in their order.
+func passNames(list []workerPass) []string {
+	names := make([]string, 0, len(list))
+	for _, p := range list {
+		names = append(names, p.name)
+	}
+	return names
+}
+
+// passNamed answers the pass of a name in a list.
+func passNamed(t *testing.T, list []workerPass, name string) workerPass {
+	t.Helper()
+	for _, p := range list {
+		if p.name == name {
+			return p
+		}
+	}
+	t.Fatalf("no pass %q in the list", name)
+	return workerPass{}
+}
+
+// The worker's passes are a list: a pass a row, in the order the worker runs them — the lease janitor first, the
+// plugin's two at their places — the start's passes at the first tick alone, the indexing with a provider alone.
+// The hour's five carry a stamp of their own, a field of the stamps, and run by it. A unit test: the list is built
+// from a Server that started nothing.
+func TestTheWorkersPassesAreAList(t *testing.T) {
+	every := []string{"release-expired-tasks", "expire-sessions", "deliver-webhooks", "close-idle-base-stores", "fold-query-log",
+		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins"}
+	start := []string{"relink-at-start", "fill-task-ranks", "note-no-user"}
+	for _, tt := range []struct {
+		name     string
+		provider bool
+		first    bool
+		want     []string
+	}{
+		{"the first tick, with a provider", true, true, slices.Concat(every, start, []string{"make-normalised-words", "index"})},
+		{"a later tick, with a provider", true, false, slices.Concat(every, []string{"make-normalised-words", "index"})},
+		{"the first tick, no provider", false, true, slices.Concat(every, start, []string{"make-normalised-words"})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Server{}
+			if tt.provider {
+				s.embed = embedtest.NewFake(store.VectorDim)
+			}
+			all := s.allPasses(tt.first)
+			assert.Equal(t, tt.want, passNames(all))
+			assert.Len(t, slices.Compact(slices.Sorted(slices.Values(passNames(all)))), len(all), "a pass a row")
+			for _, p := range all {
+				assert.NotNil(t, p.run, p.name)
+				assert.Positive(t, p.bound, "%s: bounded", p.name)
+			}
+		})
+	}
+
+	s := &Server{}
+	all := s.allPasses(true)
+	inOrder := passNames(all)
+	hourly := map[*time.Time]string{&s.stamps.queryLog: "prune-query-log", &s.stamps.journal: "prune-journal",
+		&s.stamps.versions: "prune-versions", &s.stamps.trash: "purge-trash", &s.stamps.readsWeek: "prune-reads-weekly"}
+	for _, p := range all {
+		if name, ok := hourly[p.stamp]; ok {
+			assert.Equal(t, name, p.name, "an hour's pass notes its run in its own field of the stamps")
+		} else {
+			assert.Nil(t, p.stamp, "%s: a pass of every tick carries no stamp", p.name)
+		}
+	}
+	// The cadence by the stamp: never ran or an hour over — due; a moment ago — not.
+	now := time.Now()
+	at := time.Time{}
+	p := workerPass{name: "hour's", stamp: &at}
+	assert.True(t, p.due(now), "never ran")
+	at = now.Add(-queryLogPruneInterval)
+	assert.True(t, p.due(now), "the hour over")
+	at = now
+	assert.False(t, p.due(now), "ran a moment ago")
+	assert.True(t, (workerPass{name: "every tick"}).due(now))
+
+	// The plugin's two carry their plugin; the registry decides once, where the list is built.
+	for _, p := range all {
+		want := ""
+		if p.name == "release-expired-tasks" || p.name == "fill-task-ranks" {
+			want = plugin.Tasks.ID
+		}
+		assert.Equal(t, want, p.plugin, p.name)
+	}
+	asked := map[string]int{}
+	on := withoutOff(all, func(id string) bool { asked[id]++; return true })
+	off := withoutOff(all, func(string) bool { return false })
+	assert.Equal(t, map[string]int{plugin.Tasks.ID: 2}, asked, "asked of the plugin's passes alone")
+	assert.Equal(t, inOrder, passNames(on))
+	assert.Equal(t, inOrder[0], "release-expired-tasks", "the janitor first while the plugin is on")
+	assert.Equal(t, passNames(off), slices.DeleteFunc(slices.Clone(inOrder), func(n string) bool { return n == "release-expired-tasks" || n == "fill-task-ranks" }),
+		"off: the plugin's two leave the list and the others stand in their order")
+}
+
+// A pass runs under its bound: one that waits past it is cut — named once, by its name — and the walk goes on to
+// the next. A failure of a pass's own is not the bound's, and the walk says nothing of it. A unit test: the bound
+// is wide and the wait longer, so no machine's speed is in what is asserted.
+func TestAPassRunsUnderItsBoundAndTheNextRuns(t *testing.T) {
+	var logs bytes.Buffer
+	s := &Server{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	never := make(chan struct{})
+	var ran []string
+	slow := workerPass{name: "slow", bound: time.Second, run: func(ctx context.Context) error {
+		ran = append(ran, "slow")
+		select {
+		case <-never:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	next := workerPass{name: "next", bound: time.Second, run: func(context.Context) error { ran = append(ran, "next"); return nil }}
+	own := workerPass{name: "own", bound: time.Second, run: func(context.Context) error {
+		ran = append(ran, "own")
+		return errors.New("a failure of its own")
+	}}
+	for _, p := range []workerPass{slow, next, own} {
+		s.runPass(t.Context(), p)
+	}
+	assert.Equal(t, []string{"slow", "next", "own"}, ran, "the walk goes on past a cut pass")
+	assert.Contains(t, logs.String(), "capsa: a pass of the worker ran out of its bound; the loop goes on")
+	assert.Contains(t, logs.String(), "pass=slow")
+	assert.NotContains(t, logs.String(), "pass=next")
+	assert.NotContains(t, logs.String(), "pass=own", "a failure of the pass's own is not named by the walk")
+	assert.NotContains(t, logs.String(), "a failure of its own")
+
+	// A pass whose cadence says not yet does not run at all.
+	at := time.Now()
+	lateRuns := 0
+	late := workerPass{name: "late", stamp: &at, bound: time.Second, run: func(context.Context) error { lateRuns++; return nil }}
+	s.runPass(t.Context(), late)
+	assert.Zero(t, lateRuns, "not due: never run")
 }
