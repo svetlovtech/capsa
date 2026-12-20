@@ -52,7 +52,7 @@ func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
 		{"the bundle alone: its current knowledge, a Task never among it", store.Filter{BundleID: kb.ID}, 0, []string{alpha, beta, stale, run}, 4},
 		{"the token's restriction with no bundle named", store.Filter{BundleIDs: []string{kb.ID}}, 0, []string{alpha, beta, stale, run}, 4},
 		{"a type under the restriction", store.Filter{BundleIDs: []string{zz.ID}, Type: typeNote}, 0, []string{"facts/other.md"}, 1},
-		{"a bundle outside the restriction keeps nothing", store.Filter{BundleID: kb.ID, BundleIDs: []string{zz.ID}}, 0, nil, 0},
+		{"a bundle outside the restriction keeps nothing", store.Filter{BundleID: kb.ID, BundleIDs: []string{zz.ID}}, 0, []string{}, 0},
 		{"a type", store.Filter{BundleID: kb.ID, Type: "Playbook"}, 0, []string{run}, 1},
 		{"a tag, any of them", store.Filter{BundleID: kb.ID, Tags: []string{"old"}}, 0, []string{beta, stale, run}, 3},
 		{"a tag, all of them", store.Filter{BundleID: kb.ID, Tags: []string{"geo", "old"}, TagsAll: true}, 0, []string{beta}, 1},
@@ -63,7 +63,7 @@ func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
 		{"a limit reads the first paths and counts every one", store.Filter{BundleID: kb.ID}, 2, []string{alpha, beta}, 4},
 		{"the not-current asked for is answered", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true}, 0, []string{alpha, beta, "facts/gone.md", "facts/odd.md", stale, run}, 6},
 		{"the deprecated alone, by status", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true, Statuses: []string{okf.StatusDeprecated}}, 0, []string{"facts/gone.md"}, 1},
-		{"the deprecated alone, under a tag", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true, Statuses: []string{okf.StatusDeprecated}, Tags: []string{"geo"}}, 0, nil, 0},
+		{"the deprecated alone, under a tag", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true, Statuses: []string{okf.StatusDeprecated}, Tags: []string{"geo"}}, 0, []string{}, 0},
 		{"a limit of one reads one row and counts every one of the status", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true, Statuses: []string{okf.StatusDeprecated}}, 1, []string{"facts/gone.md"}, 1},
 		{"a status outside the vocabulary", store.Filter{BundleID: kb.ID, IncludeNotCurrent: true, Statuses: []string{"archived"}}, 0, []string{"facts/odd.md"}, 1},
 	}
@@ -76,22 +76,26 @@ func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
 			for _, row := range rows {
 				paths = append(paths, row.Path)
 				assert.Equal(t, 1, row.Version, row.Path)
-				assert.Equal(t, typeNote, row.Type, row.Path)
 			}
 			assert.Equal(t, tc.paths, paths, "paths")
 			assert.Equal(t, tc.count, count, "count")
 			if n := len(rows); n > 0 {
-				// The row carries the status it stands at, and a listing of the current knowledge never names the rest.
+				// Each row carries the status and the type it stands at, and a listing of the current knowledge never
+				// names the rest.
 				for _, row := range rows {
 					switch row.Path {
 					case "facts/gone.md":
 						assert.Equal(t, okf.StatusDeprecated, row.Status)
+						assert.Equal(t, typeNote, row.Type)
 					case "facts/odd.md":
 						assert.Equal(t, "archived", row.Status)
+						assert.Equal(t, typeNote, row.Type)
 					case "howto/run.md":
 						assert.Equal(t, "Playbook", row.Type)
+						assert.Contains(t, []string{okf.StatusDraft, okf.StatusStable}, row.Status)
 					default:
 						assert.Contains(t, []string{okf.StatusDraft, okf.StatusStable}, row.Status, row.Path)
+						assert.Equal(t, typeNote, row.Type, row.Path)
 					}
 				}
 			}
