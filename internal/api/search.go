@@ -60,13 +60,18 @@ type searchView struct {
 // that placed it, the source's score under the reranker's, and the model
 // that made the chunk's vector — pending while it is not the configured
 // identity's. Never the vector.
+//
+// Reads is the concept's counters of use as the concept's route answers them, read after the search (HitReads):
+// absent where no row stands — never read, or gone since the search answered — and the console says «never
+// opened». Nothing is written by it: the shows were the search's own. The admin route's alone.
 type hitView struct {
 	service.Hit
-	Ord            int      `json:"ord"`
-	Source         string   `json:"source"`
-	SearchScore    *float32 `json:"search_score,omitempty"`
-	EmbeddingModel string   `json:"embedding_model,omitempty"`
-	Pending        bool     `json:"pending"`
+	Ord            int            `json:"ord"`
+	Source         string         `json:"source"`
+	SearchScore    *float32       `json:"search_score,omitempty"`
+	EmbeddingModel string         `json:"embedding_model,omitempty"`
+	Pending        bool           `json:"pending"`
+	Reads          *service.Reads `json:"reads,omitempty"`
 }
 
 // search runs a search the way memory_search does, with the admin token as
@@ -88,9 +93,12 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	view := searchView{Result: *out, Hits: make([]hitView, len(out.Hits)), LatencyMs: out.LatencyMs,
 		AgentAnswer: string(agent), AgentBytes: len(agent)}
+	// The hits' counters are read after the search, beside its answer: the shows were the search's own, and this
+	// read writes nothing. The agent's copy above was made before it and carries none.
+	reads := h.svc.HitReads(r.Context(), adminToken(r), out)
 	for i := range out.Hits {
 		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore,
-			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending}
+			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending, Reads: reads[i]}
 	}
 	respond(w, view, nil)
 }
