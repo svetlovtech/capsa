@@ -111,7 +111,7 @@ func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from,
 	default:
 		return nil, fmt.Errorf("move %s: %w", old, err)
 	}
-	plan, err := s.relinksOf(ctx, repo, cur, old, next)
+	plan, err := s.relinksOf(ctx, repo, cur, old, next, "move", ErrInvalidMove)
 	if err != nil {
 		return nil, err
 	}
@@ -160,17 +160,18 @@ func moveDetail(from, to string) map[string]any {
 
 // relinksOf reads the live documents whose edges reach the concept and plans the write of each: its file with every target
 // that named the old path rewritten to name the new one. A document is planned once, whatever kinds reach the concept; one
-// that names it by a kind the move does not rewrite refuses the move, before anything is written.
-func (s *Service) relinksOf(ctx context.Context, repo store.Store, cur *store.Concept, old, next string) ([]relink, error) {
+// that names it by a kind the rewrite does not cover refuses the call, before anything is written — in the words of the
+// call, a move's or a merge's: verb names it and invalid is its refusal.
+func (s *Service) relinksOf(ctx context.Context, repo store.Store, cur *store.Concept, old, next, verb string, invalid error) ([]relink, error) {
 	inbound, err := repo.LinkersTo(ctx, cur.ID)
 	if err != nil {
-		return nil, fmt.Errorf("move %s: %w", old, err)
+		return nil, fmt.Errorf("%s %s: %w", verb, old, err)
 	}
 	var plan []relink
 	planned := map[int64]bool{}
 	for _, e := range inbound {
 		if !slices.Contains(moveKinds, e.Kind) {
-			return nil, fmt.Errorf("%w: %s names %s by a %s, which a move does not rewrite; change its file", ErrInvalidMove, e.Path, old, e.Kind)
+			return nil, fmt.Errorf("%w: %s names %s by a %s, which a %s does not rewrite; change its file", invalid, e.Path, old, e.Kind, verb)
 		}
 		if planned[e.ID] || e.ID == cur.ID {
 			continue
