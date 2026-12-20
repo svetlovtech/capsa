@@ -156,10 +156,11 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
 	}
-	// Twelve: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
+	// Thirteen: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
 	// when the search took the excluded paths, the source and the generated range; memory_edit's find and
-	// replace_with joined them with the substitute, and its clear with the frontmatter's operation.
-	assert.Equal(t, 12, bounded, "the bounded arguments of the writer's catalog")
+	// replace_with joined them with the substitute, and its clear with the frontmatter's operation; memory_deprecate's
+	// source — memory_search's own entry, taken by the filter form — is the last.
+	assert.Equal(t, 13, bounded, "the bounded arguments of the writer's catalog")
 
 	// under carries no maxLength, as rename does: its bound is the request's own, and on this door the body
 	// stands over it before an argument is read — the answer names that bound, never a word of the value.
@@ -252,9 +253,9 @@ func TestAValueOfWhereOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the key or the value", tool.Name, name)
 		}
 	}
-	// Four: where on memory_search, on memory_context and on memory_list, and the values of set on
-	// memory_edit, in the writer's catalog.
-	assert.Equal(t, 4, bounded, "the objects of bounded strings, in the writer's catalog")
+	// Five: where on memory_search, on memory_context, on memory_deprecate — the filter form's entry, memory_search's
+	// own — and on memory_list, and the values of set on memory_edit, in the writer's catalog.
+	assert.Equal(t, 5, bounded, "the objects of bounded strings, in the writer's catalog")
 
 	// The one bound the HTTP door cannot reach is the value's own where no body bound stands: over the
 	// in-memory transport a value of set past the request's bound is refused before the SDK reads it, naming
