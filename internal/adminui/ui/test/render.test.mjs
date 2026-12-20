@@ -23,7 +23,7 @@ import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/browse/notes/howto/run', '/browse/notes/howto/run?curator=1', '/map', '/map/notes', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],
@@ -67,6 +67,9 @@ import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searc
 import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 import { CuratorBar, MassBar } from '../../src/browse.jsx'
+import { nextOf } from '../../src/curator-data.js'
+import * as walker from '../../src/walker.js'
+export { nextOf, walker }
 export { sessionDue, REREAD_MS } from '../../src/app.jsx'
 export function misses(answer, onAsk, underCounts) {
   return renderToString(createElement(MissList, { data: answer, onAsk, underCounts }))
@@ -1454,6 +1457,36 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   assert.match(page, /const curator = admin && queryParam\('curator'\) === '1'/, 'the mode is an administrator’s, from the address')
   assert.match(page, /requestOf\(verdict, slug, view\.path, \{ keyOf: encKey, version: view\.version/)
   assert.match(page, /mayCheck\(c\) &&/, 'a Task’s row has no checkbox')
-  assert.match(page, /const target = walker\.step\(1\)/, 'a verdict written, the walk goes to the page’s own next')
+  // A document opened without the mode renders for a reader and an administrator: the route was never among
+  // ROUTES, and the ordinary document's branch read a name it did not have — every reader's Browse crashed on
+  // a document while the tests were green.
+  for (const [who, me] of [['a reader', reader], ['an administrator', admin]]) {
+    const doc = bundle.rendered(me, '/browse/notes/howto/run')
+    assert.match(doc, /Loading howto\/run/, `${who}: the ordinary document’s first render`)
+    assert.doesNotMatch(doc, /curator-check|aria-label="Curator"/, `${who}: no trace of the mode`)
+  }
+  // After a reload no list stands — the walker has no origin and no next — and the mode's walk goes on by the
+  // catalogue's rows as the screen holds them.
+  const item = { bundle: 'notes', path: 'howto/run' }
+  assert.equal(bundle.walker.place(item), null, 'no list stands after a reload')
+  assert.equal(bundle.walker.step(1), null, 'and the walker’s next is none')
+  assert.equal(bundle.nextOf([{ path: 'howto/run' }, { path: 'howto/walk' }], 'howto/run').path, 'howto/walk')
+  assert.match(page, /const byRows = curator && here\?\.kind !== 'catalogue'/, 'in the mode the walk follows the catalogue’s rows, the walker’s list only where it is the catalogue')
+  assert.match(page, /const next = byRows \? nextOf\(listed, path\) : null/, 'the next document of the rows as the screen holds them')
+  assert.match(page, /const target = byRows \? \(next && \{ bundle: slug, path: next\.path }\) : walker\.step\(1\)/)
+  // A mass dispatches the snapshot its confirmation opened with — never a lookup in the rows, which a reload
+  // under the dialog empties for a moment.
+  assert.match(page, /items: snapshotted\(marked, rows\)/, 'the snapshot is taken when the dialog opens')
+  assert.match(page, /onMass\(massAsked\.verdict, massAsked\.items\)/)
+  assert.doesNotMatch(page, /rows\.find\(\(c\) => c\.path === p\)\?\.version/, 'no version is read from the rows at the confirm')
+  // A refusal of Stale or of either Duplicate way renders inside its dialog; the line on the bar is the
+  // immediate Current's alone.
+  const staleDialog = page.slice(page.indexOf('{text && asked.verdict === STALE && ('), page.indexOf('{text && asked.verdict === DUPLICATE && ('))
+  const duplicateDialog = page.slice(page.indexOf('{text && asked.verdict === DUPLICATE && ('), page.indexOf('// MassDialog'))
+  assert.match(staleDialog, /<Dialog[\s\S]*\{error\?\.in === STALE && <Failure/, 'Stale’s refusal stands inside its dialog')
+  assert.match(duplicateDialog, /<Dialog[\s\S]*\{error\?\.in === DUPLICATE && <Failure/, 'each Duplicate way’s refusal stands inside its dialog')
+  assert.match(page, /\{error && error\.in === CURRENT && <Failure/, 'the bar’s line is the immediate Current’s alone')
+  // The review's candidates are joined to the catalogue's titles by their paths.
+  assert.match(page, /twinsOf\(twins\.data\?\.candidates, view\.path, view\.title, rows\)/)
   assert.doesNotMatch(page, /api\.del\(`\$\{apiBase\(slug\)\}\/concepts\/\$\{encKey\(path\)\}`\)/, 'the mode never takes the trash')
 })

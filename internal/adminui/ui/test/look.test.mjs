@@ -152,10 +152,20 @@ test('the catalogue reads at its width: the filters are a row above the two pane
   assert.ok(page.indexOf('className="filters cat-filters"', bar) < panes, 'the filters are in the bar')
   assert.match(page, /className="filters cat-filters"[^>]*onSubmit/, 'the filters stay a form: Enter applies the prefix')
   // Path and Status share the first cell: the chip is never a column a narrow pane hides.
-  assert.match(page, /<td colSpan=\{curator \? 3 : 2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
+  // The span is two in both modes: the curator's checkbox is its own column, in the head and in every row.
+  assert.match(page, /<td colSpan=\{2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
   const first = rule(css, '.catalogue-table td:first-child')
   assert.match(first, /min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\)/, 'the first cell holds thirty-six characters of the mono')
   assert.match(first, /font-family: var\(--font-mono\)/)
+  // In the curator's mode the checkbox's cell is the first of a row: it is compact and scrolls with the table,
+  // and the document's cell beside it takes the first cell's place — sticky at the edge, the same least width
+  // and mono. The rules are read by their text, the shared one first.
+  const curator = source('curator.css')
+  assert.match(rule(curator, '.catalogue-table.table td.curator-check'), /min-width: 2\.25rem/)
+  assert.match(rule(curator, '.catalogue-table.table td.curator-check'), /position: static/)
+  assert.match(curator, /th\.curator-check \+ th,\n\.catalogue-table\.table td\.curator-check \+ td \{\n  position: sticky;\n  left: 0;/, 'the Path header and the document cell stay at the edge')
+  assert.match(curator, /\.catalogue-table\.table td\.curator-check \+ td \{\n  min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\);\n  font-family: var\(--font-mono\);/, 'the path column’s least width, in the mono’s characters')
+  assert.match(curator, /@container \(width < 21rem\) \{\n  \.catalogue-table\.table td\.curator-check \+ td \{\n    min-width: 7rem;/, 'under 21rem the document cell gives its width back, as the first cell does outside the mode')
   assert.match(rule(css, '.catalogue-table .cat-cell > a'), /font-family: var\(--font-body\)[\s\S]*font-size: 1rem/, 'a title is in the sans at the root size')
   assert.match(rule(css, '.catalogue-table .cat-path'), /font-size: var\(--text-base\)[\s\S]*white-space: nowrap/, 'a path is in the mono, on one line')
   assert.match(rule(css, '.catalogue-table .cat-cell > .chip'), /justify-self: end/, 'the chip at the row\u2019s right')
@@ -178,7 +188,7 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   // The glance is the catalogue’s child: drawn for a base the session holds alone, as a function of the rows read.
   const catalogue = page.indexOf('{given &&')
   assert.ok(catalogue >= 0 && /<Catalogue[\s\S]*?\{main\}\s*<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
-  assert.match(page, /children\(q\.data \? read : null, goFolder, prefix\)/, 'the rows are null while the listing is unread or failed')
+  assert.match(page, /children\(q\.data \? read : null, goFolder, prefix, q\.data \? rows : null\)/, 'the rows are null while the listing is unread or failed')
   assert.match(page, /main = \(rows, goFolder, prefix\) => \(\s*<Glance/)
   // «Nothing open» is the line of a base the session is not given alone.
   assert.match(page, /else if \(!given\)\s*main = \(\s*<div className="doc-placeholder">/)

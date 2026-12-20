@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  ALREADY, barWords, checkedIn, clean, CURRENT, dialogOf, DUPLICATE, firstFailure, lineOf, massDialog, MASS, mayCheck,
-  outcomeOf, reasonOf, requestOf, restOf, runMass, skipped, standing, STALE, stateWords, tally, toggleChecked, twinsOf,
-  VERDICTS, WRITTEN,
+  ALREADY, barWords, checkedIn, clean, CURRENT, dialogOf, DUPLICATE, firstFailure, lineOf, massDialog, MASS, massItems, mayCheck,
+  nextOf, outcomeOf, reasonOf, requestOf, restOf, runMass, skipped, snapshotted, standing, STALE, stateWords, tally,
+  toggleChecked, twinsOf, VERDICTS, WRITTEN,
 } from '../src/curator-data.js'
 
 const keyOf = (p) => p.split('/').map(encodeURIComponent).join('/')
@@ -50,23 +50,46 @@ test('a mass’s dialog carries the count, the first five paths and what each wr
   assert.equal(stale.confirm, 'Retire them')
 })
 
-test('the one request of a verdict: the kind before the path, superseded_by always present, the version as the screen opened it', () => {
+test('the one request of a verdict: the kind before the path, superseded_by always present, and no write unchecked — the version as the screen read it, or no request', () => {
   const verify = requestOf(CURRENT, 'notes', 'howto/run book', { keyOf, version: 7 })
   assert.deepEqual(verify, { method: 'POST', url: '/api/admin/bundles/notes/verify/howto/run%20book', body: { expected_version: 7 } })
-  assert.deepEqual(requestOf(CURRENT, 'notes', 'a', { version: 0 }).body, {}, 'a version of 0 is no check, never sent')
-  assert.deepEqual(requestOf(CURRENT, 'notes', 'a', {}).body, {})
+  for (const none of [{ version: 0 }, {}, { version: undefined }]) assert.equal(requestOf(CURRENT, 'notes', 'a', none), null, 'no version read: no request, never an unchecked write')
   const stale = requestOf(STALE, 'notes', 'howto/run', { keyOf, version: 3, replacement: ' howto/walk ' })
   assert.equal(stale.method, 'DELETE')
   assert.equal(stale.url, '/api/admin/bundles/notes/concepts/howto/run?superseded_by=howto%2Fwalk&expected_version=3')
-  const none = requestOf(STALE, 'notes', 'howto/run', { keyOf, replacement: '' })
-  assert.match(none.url, /\?superseded_by=$/, 'empty, and never absent: absent, the route puts the document in the trash')
-  assert.doesNotMatch(none.url, /expected_version/)
+  const none = requestOf(STALE, 'notes', 'howto/run', { keyOf, replacement: '', version: 3 })
+  assert.match(none.url, /\?superseded_by=&expected_version=3$/, 'empty, and never absent: absent, the route puts the document in the trash')
+  assert.equal(requestOf(STALE, 'notes', 'howto/run', { keyOf, replacement: '' }), null)
   const merge = requestOf(DUPLICATE, 'notes', 'howto/run', { keyOf, version: 3, merge: true, keep: 'howto/rest', keepVersion: 9 })
   assert.deepEqual(merge, { method: 'POST', url: '/api/admin/bundles/notes/merge/howto/run', body: { keep: 'howto/rest', expected_version: 9 } }, 'the merge’s version is the kept path’s')
+  assert.equal(requestOf(DUPLICATE, 'notes', 'howto/run', { keyOf, version: 3, merge: true, keep: 'howto/gone' }), null, 'a kept path the catalogue did not read: no merge')
   const supersede = requestOf(DUPLICATE, 'notes', 'howto/run', { keyOf, version: 3, keep: 'howto/rest' })
   assert.equal(supersede.url, '/api/admin/bundles/notes/concepts/howto/run?superseded_by=howto%2Frest&expected_version=3')
   assert.equal(requestOf('nope', 'notes', 'a'), null)
   assert.equal(clean('  a/b  '), 'a/b')
+})
+
+test('a mass writes under the versions its confirmation read: the snapshot stands through a reload, and a row with no version is named as changed, never asked', () => {
+  const rows = [{ path: 'a/1', version: 4 }, { path: 'a/2', version: 9 }, { path: 'a/3' }]
+  const shot = snapshotted(['a/1', 'a/2', 'a/3'], rows)
+  assert.deepEqual(shot, [{ path: 'a/1', version: 4 }, { path: 'a/2', version: 9 }, { path: 'a/3', version: undefined }])
+  // The catalogue reloads under the dialog — empty for a moment, changed after it — and the items are the same.
+  const { asked, changed } = massItems(shot)
+  assert.deepEqual(asked, [{ path: 'a/1', version: 4 }, { path: 'a/2', version: 9 }])
+  assert.deepEqual(changed, [{ path: 'a/3', outcome: ALREADY, reason: null, answer: null }], 'no version: changed since, among the answers from the start')
+  for (const i of asked) assert.equal(requestOf(CURRENT, 'notes', i.path, { version: i.version }).body.expected_version, i.version, 'every request carries its version')
+  assert.equal(requestOf(CURRENT, 'notes', 'a/3', { version: changed[0] && undefined }), null)
+  assert.deepEqual(massItems(snapshotted(['a/1'], [])), { asked: [], changed: [{ path: 'a/1', outcome: ALREADY, reason: null, answer: null }] }, 'a row the reload lost is never written')
+  assert.deepEqual(snapshotted(['a/1'], [{ path: 'a/1', version: 2 }]), [{ path: 'a/1', version: 2 }])
+})
+
+test('the next document is the row after the path among the rows as the screen holds them: null at the end, and where the path is not among them', () => {
+  const rows = [{ path: 'b/2', version: 1 }, { path: 'a/1', version: 2 }, { path: 'a/3', version: 3 }]
+  assert.equal(nextOf(rows, 'b/2').path, 'a/1')
+  assert.equal(nextOf(rows, 'a/1').path, 'a/3')
+  assert.equal(nextOf(rows, 'a/3'), null, 'the last one: no next')
+  assert.equal(nextOf(rows, 'gone/1'), null)
+  assert.equal(nextOf(null, 'a/1'), null)
 })
 
 test('a Task is never among the checked, and the checked follow the catalogue’s order', () => {
@@ -120,9 +143,16 @@ test('the open document’s standing and the line over the next one', () => {
   assert.equal(lineOf(DUPLICATE, { version: 2 }, { keep: 'x/y' }), 'Retired — superseded by x/y.')
 })
 
-test('the kept one’s start: the shared_title candidates of the same title, else the others', () => {
+test('the kept one’s start: the candidates are joined to the catalogue’s titles by path, the same title first, else the others', () => {
   const candidates = [{ path: 'a/1', title: 'Run  the base' }, { path: 'a/2', title: 'Other' }, { path: 'b/1', title: 'run the base' }]
   assert.deepEqual(twinsOf(candidates, 'a/1', 'Run the Base'), ['b/1'])
   assert.deepEqual(twinsOf(candidates, 'a/1', 'Nothing alike'), ['a/2', 'b/1'])
   assert.deepEqual(twinsOf(null, 'a/1', 'x'), [])
+  // The review's candidates carry no title (internal/service/review.go): the catalogue's stand for them.
+  const bare = [{ path: 'a/2' }, { path: 'b/1' }]
+  const rows = [{ path: 'b/1', title: 'run the base' }, { path: 'a/1', title: 'Run the Base' }, { path: 'a/2', title: 'Other' }]
+  assert.deepEqual(twinsOf(bare, 'a/1', 'Run the Base', rows), ['b/1'], 'the one sharing the title comes first, as it stands in the review’s order second')
+  assert.deepEqual(twinsOf(bare, 'a/1', 'Nothing alike', rows), ['a/2', 'b/1'], 'none sharing it: the review’s order')
+  assert.deepEqual(twinsOf([{ path: 'x/9' }], 'a/1', 'Run the Base', rows), ['x/9'], 'a path the catalogue does not know stays a candidate')
+  assert.deepEqual(twinsOf(bare, 'a/1', 'Run the Base'), ['a/2', 'b/1'], 'no rows: the fallback as before')
 })

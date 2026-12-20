@@ -19,8 +19,8 @@ import { Link, NavContext, addressOf, setLeaveGuard } from './router.jsx'
 import { byStatus, byType, foldersOf } from './glance-data.js'
 import {
   ALREADY, barWords, checkedIn, clean, dialogOf, DUPLICATE, firstFailure, lineOf, MASS, massDialog, mayCheck,
-  outcomeOf, reasonOf, requestOf, restOf, runMass, skipped, standing, stateWords, STALE, tally, toggleChecked,
-  twinsOf, CURRENT, VERDICTS, WRITTEN,
+  massItems, nextOf, outcomeOf, reasonOf, requestOf, restOf, runMass, skipped, snapshotted, standing, stateWords,
+  STALE, tally, toggleChecked, twinsOf, CURRENT, VERDICTS, WRITTEN,
 } from './curator-data.js'
 import { asksSuccession, chainLine, stopLine, successionURL } from './succession-data.js'
 import { targetOf } from './logs.jsx'
@@ -926,7 +926,9 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
   // The list the concept was opened from is read on the first render, and
   // again when that list draws another order. A concept with no list takes
   // no focus a move left.
-  useSyncExternalStore(walker.subscribe, walker.current)
+  // The third is the server renderer's read (inspect.jsx's): a document's route is among the tests', and
+  // it is how the ordinary document's branch, which read a name it did not have, was reached.
+  useSyncExternalStore(walker.subscribe, walker.current, walker.current)
   const item = { bundle: slug, path }
   walker.arrive(item)
   const place = walker.place(item)
@@ -1133,7 +1135,9 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
         <MassBar
           count={marked.length}
           mass={mass}
-          onMass={(verdict, rest) => (rest ? onMass(verdict, rest) : setMassAsked({ verdict, paths: marked }))}
+          onMass={(verdict, rest) =>
+            rest ? onMass(verdict, rest) : setMassAsked({ verdict, paths: marked, items: snapshotted(marked, rows) })
+          }
           onClear={() => onMass(null)}
         />
       )}
@@ -1142,9 +1146,10 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
           asked={massAsked}
           onClose={() => setMassAsked(null)}
           onConfirm={() => {
-            const items = massAsked.paths.map((p) => ({ path: p, version: rows.find((c) => c.path === p)?.version }))
+            // The items are the snapshot the dialog opened with — never a lookup in the rows, which a reload
+            // under it empties for a moment: an undefined version would go as an unchecked write.
             setMassAsked(null)
-            onMass(massAsked.verdict, items)
+            onMass(massAsked.verdict, massAsked.items)
           }}
         />
       )}
@@ -1220,7 +1225,7 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
                   )}
                   {/* Path and Status in one cell: the title, its chip at the
                       row's right, and the path under both (browse.css). */}
-                  <td colSpan={curator ? 3 : 2} onClick={walker.openedBy({ kind: 'catalogue', slug, back: null })}>
+                  <td colSpan={2} onClick={walker.openedBy({ kind: 'catalogue', slug, back: null })}>
                     <div className="cat-cell">
                       <Link to={link(browseTo(slug, c.path))} aria-current={c.path === current ? 'page' : undefined} title={c.title || undefined}>
                         {c.title || c.path.split('/').pop()}
@@ -1242,7 +1247,7 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
           </nav>
         }
       >
-        {typeof children === 'function' ? children(q.data ? read : null, goFolder, prefix) : children}
+        {typeof children === 'function' ? children(q.data ? read : null, goFolder, prefix, q.data ? rows : null) : children}
       </Panes>
     </div>
   )
@@ -1258,7 +1263,7 @@ function Catalogue({ slug, current, refreshKey, head, children, curator = false,
 export function CuratorBar({ slug, view, rows, onWritten }) {
   const [asked, setAsked] = useState(null) // { verdict, replacement, keep }
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState(null) // { error, in }: the verdict whose write was refused
   useEffect(() => {
     setAsked(null)
     setError(null)
@@ -1267,17 +1272,18 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
   // dialog opens and nowhere else.
   const twins = useFetch(asked?.verdict === DUPLICATE ? `${apiBase(slug)}/review?reason=shared_title` : null)
   const others = rows.map((r) => r.path).filter((p) => p !== view.path)
-  const starts = twinsOf(twins.data?.candidates, view.path, view.title)
+  const starts = twinsOf(twins.data?.candidates, view.path, view.title, rows)
   const versions = new Map(rows.map((r) => [r.path, r.version]))
   const write = async (verdict, o) => {
     setBusy(true)
     setError(null)
     try {
       const req = requestOf(verdict, slug, view.path, { keyOf: encKey, version: view.version, ...o })
+      if (!req) throw { status: 0, detail: 'The document has no version to write under: read it again.' }
       const answer = req.method === 'DELETE' ? await api.del(req.url) : await api.post(req.url, req.body)
       onWritten(view.path, lineOf(verdict, answer, o))
     } catch (e) {
-      setError(e)
+      setError({ error: e, in: verdict })
     } finally {
       setBusy(false)
     }
@@ -1295,13 +1301,20 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
             className="seg-btn"
             disabled={busy}
             title={v.what}
-            onClick={() => (v.id === CURRENT ? write(CURRENT) : setAsked({ verdict: v.id, replacement: '', keep: '' }))}
+            onClick={() => {
+              if (v.id === CURRENT) write(CURRENT)
+              else {
+                setError(null)
+                setAsked({ verdict: v.id, replacement: '', keep: '' })
+              }
+            }}
           >
             {v.label}
           </button>
         ))}
       </div>
-      {error && <Failure error={error} onRetry={() => setError(null)} />}
+      {/* The immediate Current's refusal stands on the bar; a dialog's stands inside it, which stays open. */}
+      {error && error.in === CURRENT && <Failure error={error.error} onRetry={() => setError(null)} />}
       {text && asked.verdict === STALE && (
         <Dialog title={text.title} onClose={() => setAsked(null)} locked={busy} className="curator-dialog"
           actions={
@@ -1320,6 +1333,7 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
             </>
           }
         >
+          {error?.in === STALE && <Failure error={error.error} onRetry={() => setError(null)} />}
           {text.body.map((line, i) => (
             <p key={i}>{line}</p>
           ))}
@@ -1344,12 +1358,20 @@ export function CuratorBar({ slug, view, rows, onWritten }) {
               <button type="button" className="btn btn-quiet" disabled={busy || !clean(asked.keep)} onClick={() => write(DUPLICATE, { keep: clean(asked.keep), merge: false })}>
                 {text.other}
               </button>
-              <button type="button" className="btn btn-danger" disabled={busy || !clean(asked.keep)} onClick={() => write(DUPLICATE, { keep: clean(asked.keep), merge: true, keepVersion: versions.get(clean(asked.keep)) })}>
+              {/* A merge writes under the kept path's version as the catalogue read it: a kept path outside the rows has none. */}
+              <button
+                type="button"
+                className="btn btn-danger"
+                title="Merge needs the kept path among the catalogue’s rows: its version is the merge’s check"
+                disabled={busy || !clean(asked.keep) || !versions.has(clean(asked.keep))}
+                onClick={() => write(DUPLICATE, { keep: clean(asked.keep), merge: true, keepVersion: versions.get(clean(asked.keep)) })}
+              >
                 {text.confirm}
               </button>
             </>
           }
         >
+          {error?.in === DUPLICATE && <Failure error={error.error} onRetry={() => setError(null)} />}
           {text.body.map((line, i) => (
             <p key={i}>{i === 0 ? `${view.path} is the duplicate. ${clean(asked.keep) ? `${clean(asked.keep)} is kept.` : 'Name the one kept.'}` : line}</p>
           ))}
@@ -1607,8 +1629,12 @@ function Bundle({ slug, path, me }) {
   const [checked, setChecked] = useState(() => new Set())
   const [mass, setMass] = useState(null)
   const startMass = async (verdict, items) => {
-    const queue = items.map((i) => i.path)
-    const versionOf = new Map(items.map((i) => [i.path, i.version]))
+    // Every item is the snapshot the confirmation opened with — a path and the version the screen read then —
+    // and one with no version is never asked: it stands among the answers as changed from the start, with no
+    // request.
+    const { asked, changed } = massItems(items)
+    const queue = asked.map((i) => i.path)
+    const versionOf = new Map(asked.map((i) => [i.path, i.version]))
     const ask = async (p) => {
       const req = requestOf(verdict, slug, p, { keyOf: encKey, version: versionOf.get(p) })
       try {
@@ -1617,7 +1643,7 @@ function Bundle({ slug, path, me }) {
         return { outcome: outcomeOf(e.status), reason: [404, 409].includes(e.status) ? null : reasonOf(e, p) }
       }
     }
-    const show = (answers, running) => setMass({ verdict, queue, items, answers, running })
+    const show = (answers, running) => setMass({ verdict, queue, items: asked, answers: [...changed, ...answers], running })
     show([], true)
     const answers = await runMass(queue, ask, (soFar) => show(soFar, true))
     show(answers, false)
@@ -1641,9 +1667,13 @@ function Bundle({ slug, path, me }) {
     if (saved && saved !== path) navigate(to(browseTo(slug, saved)))
   }
   // onVerdict is a verdict written on the open document: its line over the
-  // next document of the catalogue's list — the page's own next — or over
-  // itself where no list stands. The document leaves the checked.
-  const onVerdict = (written, line) => {
+  // next document of the catalogue as the screen holds it — sorted and
+  // filtered — or, outside the mode, over the page's own next from the list
+  // that opened it; over itself where none stands. In the mode the walker's
+  // list is followed only where it is the catalogue: after a reload, or from
+  // Search, no list of the catalogue stands, and the walk goes on by the rows
+  // alone. The document leaves the checked.
+  const onVerdict = (written, line, listed) => {
     setNotice(line)
     setRefreshKey((n) => n + 1)
     setChecked((prev) => {
@@ -1651,7 +1681,10 @@ function Bundle({ slug, path, me }) {
       next.delete(written)
       return next
     })
-    const target = walker.step(1)
+    const here = walker.place({ bundle: slug, path })
+    const byRows = curator && here?.kind !== 'catalogue'
+    const next = byRows ? nextOf(listed, path) : null
+    const target = byRows ? (next && { bundle: slug, path: next.path }) : walker.step(1)
     if (target) navigate(to(browseTo(target.bundle, target.path)))
   }
   let main
@@ -1664,10 +1697,11 @@ function Bundle({ slug, path, me }) {
         <p className="state">{notGiven(slug)}</p>
       </div>
     )
-  else if (path && curator)
-    // In the mode the document reads the catalogue's rows: the next of a mass,
-    // the versions of a merge and the paths of a field are theirs.
-    main = (rows) => (
+  else if (path)
+    // The document is a function of the rows the listing read — null while they are read or have failed. In the
+    // mode they are the open document's: the next of a mass, the versions of a merge and the paths of a field are
+    // theirs; outside it the pane asks for none.
+    main = (rows, goFolder, prefix, listed) => (
       <ConceptPane
         key={`${slug}/${path}`}
         slug={slug}
@@ -1680,27 +1714,7 @@ function Bundle({ slug, path, me }) {
         curator={curator}
         rows={rows || []}
         keep={to}
-        onVerdict={onVerdict}
-        onEdit={() => setEditAt(path)}
-        onEditEnd={() => setEditAt(null)}
-        onSaved={onSaved}
-      />
-    )
-  else if (path)
-    main = (
-      <ConceptPane
-        key={`${slug}/${path}`}
-        slug={slug}
-        path={path}
-        refreshKey={refreshKey}
-        editing={editAt === path}
-        notice={notice}
-        may={may}
-        why={why}
-        curator={curator}
-        rows={rows}
-        keep={to}
-        onVerdict={onVerdict}
+        onVerdict={(written, line) => onVerdict(written, line, listed)}
         onEdit={() => setEditAt(path)}
         onEditEnd={() => setEditAt(null)}
         onSaved={onSaved}

@@ -7,9 +7,41 @@
   white-space: nowrap;
 }
 
-.curator-check {
+/* In the mode the checkbox's cell is the first of a row, and styles.css keeps a table's first cell at the
+   wrapper's left edge, opaque: there browse.css's least width of the path column would land on the
+   checkbox. The checkbox's cell is its own — compact, scrolling with the table — and the document's cell,
+   the second in the mode, takes the first cell's place as browse.css gives it outside the mode: sticky at
+   the edge, the path column's least width and its mono, at every width of the pane. The Path header takes
+   the same place over it. */
+.catalogue-table.table th.curator-check,
+.catalogue-table.table td.curator-check {
+  position: static;
   width: 2.25rem;
+  min-width: 2.25rem;
   text-align: center;
+}
+
+.catalogue-table.table th.curator-check + th,
+.catalogue-table.table td.curator-check + td {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.catalogue-table.table th.curator-check + th {
+  background: var(--color-surface);
+}
+
+.catalogue-table.table td.curator-check + td {
+  min-width: calc(36ch + 2 * var(--cell-pad));
+  font-family: var(--font-mono);
+  background: var(--color-raised);
+}
+
+@container (width < 21rem) {
+  .catalogue-table.table td.curator-check + td {
+    min-width: 7rem;
+  }
 }
 
 .curator-mass {

@@ -46,30 +46,33 @@ export function checkedIn(checked, rows) {
 const base = (slug) => `/api/admin/bundles/${encodeURIComponent(slug)}`
 const encPath = (p) => String(p || '').split('/').map(encodeURIComponent).join('/')
 
-// requestOf is the one write a verdict makes of one document. version is the document's as the
-// catalogue read it (absent or 0: no check). Stale is the standing DELETE route with `superseded_by`
-// — always present, empty when no replacement is named: absent, the route puts the document in the
-// trash, and the mode never does. The merge's expected_version is the kept path's, as the route reads
-// it. keyOf is passed by the page; the default is the path as written.
+// requestOf is the one write a verdict makes of one document, and no write of the mode is unchecked: every
+// request carries `expected_version` — the open document's own for Current, Stale and Supersede, the kept path's
+// for a merge, each as the catalogue read it — and with no version there is no request (null): the document is
+// named as changed, never written. Stale is the standing DELETE route with `superseded_by` — always present,
+// empty when no replacement is named: absent, the route puts the document in the trash, and the mode never
+// does. keyOf is passed by the page; the default is the path as written.
 export function requestOf(verdict, slug, path, o = {}) {
   const key = (o.keyOf || encPath)(path)
   const b = base(slug)
-  if (verdict === CURRENT) return { method: 'POST', url: `${b}/verify/${key}`, body: versionBody(o.version) }
-  if (verdict === STALE) return retire(b, key, o.replacement, o.version)
+  const version = known(o.version)
+  if (verdict === CURRENT) return version && { method: 'POST', url: `${b}/verify/${key}`, body: { expected_version: version } }
+  if (verdict === STALE) return version && retire(b, key, o.replacement, version)
   if (verdict === DUPLICATE && o.merge)
-    return { method: 'POST', url: `${b}/merge/${key}`, body: { keep: o.keep, ...versionBody(o.keepVersion) } }
-  if (verdict === DUPLICATE) return retire(b, key, o.keep, o.version)
+    return known(o.keepVersion) && { method: 'POST', url: `${b}/merge/${key}`, body: { keep: o.keep, expected_version: o.keepVersion } }
+  if (verdict === DUPLICATE) return version && retire(b, key, o.keep, version)
   return null
 }
 
-function versionBody(version) {
-  return version > 0 ? { expected_version: version } : {}
+// known is a version as the screen read it: one or more; anything else is none.
+function known(version) {
+  return version > 0 ? version : null
 }
 
 function retire(b, key, replacement, version) {
   const q = new URLSearchParams()
   q.set('superseded_by', String(replacement || '').trim())
-  if (version > 0) q.set('expected_version', String(version))
+  q.set('expected_version', String(version))
   return { method: 'DELETE', url: `${b}/concepts/${key}?${q}` }
 }
 
@@ -141,6 +144,25 @@ export function outcomeOf(status) {
   return FAILED
 }
 
+// snapshotted is the checked rows as the screen holds them when a confirmation opens: each path with the
+// version the catalogue read then. The dialog dispatches these same items — a reload of the catalogue under
+// it (a single verdict's answer) changes none — so a write never goes without the version it was confirmed
+// with.
+export function snapshotted(paths, rows) {
+  const version = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.path, r.version]))
+  return (Array.isArray(paths) ? paths : []).map((path) => ({ path, version: version.get(path) }))
+}
+
+// massItems parts a snapshot into what is asked and what is not: an item with no version — its row was not in
+// the listing when the confirmation opened — is never an unchecked write. It stands among the answers as
+// changed from the start, with no request.
+export function massItems(items) {
+  const all = Array.isArray(items) ? items : []
+  const asked = all.filter((i) => i.version > 0)
+  const changed = all.filter((i) => !(i.version > 0)).map((i) => ({ path: i.path, outcome: ALREADY, reason: null, answer: null }))
+  return { asked, changed }
+}
+
 // reasonOf words a refusal: the status and the route's detail; a network failure is its own line.
 export function reasonOf(error, path) {
   const status = error?.status
@@ -205,12 +227,24 @@ export function lineOf(verdict, answer, { replacement = '', keep = '' } = {}) {
   return by ? `Retired — superseded by ${by}.` : 'Retired — deprecated, no replacement named.'
 }
 
-// twinsOf is a start for the kept one's field: the review's shared_title candidates that share the
-// open document's title, once case and whitespace are normalised; none sharing it, the other
-// candidates as they stand — a way in, never a proof.
-export function twinsOf(candidates, path, title) {
+// nextOf is the row after a path among the rows as the screen holds them — sorted and filtered — or null
+// at the end, and where the path is not among them. The mode's walk after a verdict follows it.
+export function nextOf(rows, path) {
+  const list = Array.isArray(rows) ? rows : []
+  const i = list.findIndex((r) => r.path === path)
+  return i >= 0 ? list[i + 1] || null : null
+}
+
+// twinsOf is a start for the kept one's field: the review's shared_title candidates that share the open
+// document's title, once case and whitespace are normalised; none sharing it, the other candidates as they
+// stand — a way in, never a proof. The review's candidates carry no title: each is joined to the
+// catalogue's by its path (rows), and one the catalogue does not know keeps what it came with.
+export function twinsOf(candidates, path, title, rows = []) {
   const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim()
-  const others = (Array.isArray(candidates) ? candidates : []).filter((c) => c?.path && c.path !== path)
+  const titles = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.path, r.title]))
+  const others = (Array.isArray(candidates) ? candidates : [])
+    .filter((c) => c?.path && c.path !== path)
+    .map((c) => (c.title === undefined ? { ...c, title: titles.get(c.path) } : c))
   const same = title ? others.filter((c) => norm(c.title) === norm(title)) : []
   return (same.length ? same : others).map((c) => c.path)
 }
