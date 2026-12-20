@@ -932,6 +932,126 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/files:
+    post:
+      operationId: post-bundles-slug-files
+      summary: >-
+        A file uploaded as an asset: its bytes in the file store by their SHA-256, its text read without a model and stored as a concept of the type Asset
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: string
+              format: binary
+              description: >-
+                multipart/form-data: the first part that names a file is the file — its filename the file's name under the bundle, its Content-Type the media type (absent: application/octet-stream) — and the parts after it are not read. The whole body is under CAPSA_FILE_MAX_MB (50 MiB by default), the envelope with the bytes: over it is 413, refused whole, and nothing stays in the store. X-Capsa-Title names the asset's title; absent, the file's name is. The format is read from the bytes before a reader is chosen.
+      responses:
+        "201":
+          description: >-
+            A file uploaded as an asset: its bytes in the file store by their SHA-256, its text read without a model and stored as a concept of the type Asset
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  path:
+                    type: string
+                  version:
+                    type: integer
+                  text:
+                    type: object
+                    properties:
+                      characters:
+                        type: integer
+                      reader:
+                        type: string
+                      ms:
+                        type: integer
+                  chunks:
+                    type: integer
+                  asset:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      concept_id:
+                        type: integer
+                      connection_id:
+                        type:
+                          - "null"
+                          - integer
+                      external_id:
+                        type: string
+                      kind:
+                        type: string
+                      name:
+                        type: string
+                      path:
+                        type: string
+                      media_type:
+                        type: string
+                      size:
+                        type: integer
+                      source_hash:
+                        type: string
+                      sha256:
+                        type: string
+                      modified_at:
+                        type:
+                          - "null"
+                          - string
+                      link:
+                        type: string
+                      state:
+                        type: string
+                      attempts:
+                        type: integer
+                      next_attempt_at:
+                        type:
+                          - "null"
+                          - string
+                      created_at:
+                        type: string
+                      updated_at:
+                        type: string
+                      fetched_at:
+                        type:
+                          - "null"
+                          - string
+                      read_at:
+                        type:
+                          - "null"
+                          - string
+                      embedded_at:
+                        type:
+                          - "null"
+                          - string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 413 the body over CAPSA_FILE_MAX_MB, nothing stored; 415 a body that is not multipart; 503 no file store set (CAPSA_FILES_DIR), 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/files/{sha256}:
     get:
       operationId: get-bundles-slug-files-sha256
