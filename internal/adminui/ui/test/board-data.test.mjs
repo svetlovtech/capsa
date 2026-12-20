@@ -62,6 +62,9 @@ test('a lease in the words a person reads it, by the health the server names', (
   const running = leaseWords({ lease, health: 'running_out' }, now).times[1]
   assert.equal(running.text, '23 min left, running out')
   assert.equal(running.tone, 'warning')
+  const announced = leaseWords({ lease: { ...lease, warned: true }, health: 'live' }, now).times[1]
+  assert.equal(announced.text, '23 min left, running out — announced')
+  assert.equal(announced.tone, 'warning')
   const ran = leaseWords({ lease: { ...lease, expires_at: '2026-12-09T11:56:00Z' }, health: 'ran_out' }, now).times[1]
   assert.equal(ran.text, 'lease ran out 4 min ago')
   assert.equal(ran.tone, 'danger')

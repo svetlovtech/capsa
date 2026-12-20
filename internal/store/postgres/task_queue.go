@@ -17,11 +17,12 @@ import (
 // nextReady is the queue's statement. next is the first task of the bundle under the prefix, in the order of the
 // board (the rank, then the path), that is open, free and ready: every concept it depends on is done. FOR UPDATE SKIP
 // LOCKED passes over a row another worker holds: it is being claimed. The claim that follows re-judges its rule on
-// the row it writes.
+// the row it writes, and reads the lease back as every claim does (claimReturning): the row's id is next's under
+// another name, so no column of the read-back is ambiguous and the one list serves.
 //
 // A dependency reopened between a read and a claim is seen here, since both are one statement.
 const nextReady = `WITH next AS (
-	SELECT c.id FROM concepts c
+	SELECT c.id AS ready_id FROM concepts c
 	WHERE c.bundle_id = $1 AND c.type = 'Task' AND c.status IN ('open', 'stable') AND starts_with(c.path, $8)
 	  AND c.deleted_at IS NULL
 	  AND (c.lease_token IS NULL OR c.lease_until <= now())
@@ -29,9 +30,7 @@ const nextReady = `WITH next AS (
 	                   WHERE l.src_id = c.id AND l.kind = 'depends_on' AND d.deleted_at IS NULL AND d.status <> 'done')
 	ORDER BY c.rank, c.path LIMIT 1 FOR UPDATE SKIP LOCKED
 )
-UPDATE concepts SET ` + claimSets + ` FROM next WHERE concepts.id = next.id AND ` + claimable + `
-	RETURNING concepts.id, concepts.path, concepts.version, concepts.lease_token, concepts.lease_holder,
-		concepts.lease_claimed_at, concepts.lease_until, concepts.lease_session, concepts.lease_harness, concepts.lease_machine`
+UPDATE concepts SET ` + claimSets + ` FROM next WHERE concepts.id = next.ready_id AND ` + claimable + ` ` + claimReturning
 
 // ClaimNextReadyTaskIn claims the first ready task of the bundle in the board's order: open, every dependency done,
 // no live lease. prefix limits the candidates to a path prefix ("" is the whole bundle). The claim reads the task's
