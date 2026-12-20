@@ -1,11 +1,13 @@
 package service
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -212,5 +214,50 @@ func TestMergeConceptLintsClean(t *testing.T) {
 	require.NoError(t, err)
 	for _, finding := range report.Findings {
 		assert.NotEqual(t, "error", string(finding.Severity), "%s at %s:%d", finding.Rule, finding.Path, finding.Line)
+	}
+}
+
+// A document under a badge that a merge changes — the kept one and a linker — is a new generation, as every write
+// is: the stamp stands one second past the verification's own second, the verification stands as it was written and
+// the badge drops.
+func TestMergeConceptRenewsAGeneration(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	admin := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin) // a verified file is an admin's to store
+	anHourAgo := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	verifiedNow := time.Now().UTC().Format(time.RFC3339Nano)
+	verifiedAt, err := time.Parse(time.RFC3339Nano, verifiedNow)
+	require.NoError(t, err)
+	badged := func(body string) string {
+		return fmt.Sprintf("---\ntype: Note\ntitle: Read\ndescription: Read by a person\ngenerated:\n  by: human:alice\n  at: %s\nverified:\n  - { by: human:bob, at: %s }\n---\n%s",
+			anHourAgo, verifiedNow, body)
+	}
+	const linker = "notes/linker"
+	changed := []string{keepPath, linker}
+	files := map[string]string{keepPath: badged("# Restore\n\nSteps here.\n"), linker: badged("[old](../notes/restore-old.md)\n"), dropPath: mergeDropFile}
+	for _, p := range []string{linker, dropPath, keepPath} {
+		_, _, err := svc.PutConcept(t.Context(), admin, f.slug, p, files[p])
+		require.NoError(t, err)
+	}
+	for _, p := range changed {
+		assert.Equal(t, okf.TrustHumanReviewed, mustGet(t, svc, writer, f.slug, p).TrustTier, "%s: the seed is a person's word", p)
+	}
+
+	res, err := svc.MergeConcept(t.Context(), writer, f.slug, keepPath, dropPath)
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Relinked)
+	assert.Contains(t, mustGet(t, svc, writer, f.slug, keepPath).Content, "# Checks", "the kept document took the dropped one's block")
+
+	for _, p := range changed {
+		v := mustGet(t, svc, writer, f.slug, p)
+		assert.Equal(t, okf.TrustUnverified, v.TrustTier, p)
+		c, err := okf.ParseConcept(p, "", []byte(v.Content))
+		require.NoError(t, err)
+		require.NotNil(t, c.Generated)
+		require.True(t, c.Generated.HasAt, p)
+		assert.True(t, c.Generated.At.After(verifiedAt), "%s: the stamp stands one second past the verification's second", p)
+		require.Len(t, c.Verified, 1, p)
+		assert.Equal(t, "human:bob", c.Verified[0].By, p)
+		assert.True(t, c.Verified[0].At.Equal(verifiedAt), "%s: the verification stands as it was written", p)
+		assert.Equal(t, okf.TrustUnverified, c.TrustTier(), p)
 	}
 }
