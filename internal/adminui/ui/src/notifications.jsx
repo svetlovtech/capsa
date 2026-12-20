@@ -182,7 +182,8 @@ function Accepted({ onGo, children }) {
 
 // Bell is the centre in the top bar, for the session `me`. `reads` counts the
 // reads: the first at the mount, one more at every opening, one at a retry.
-export function Bell({ me }) {
+// `get` is the console's client; a test hands a stand-in answering the routes.
+export function Bell({ me, get = api.get }) {
   const [answers, setAnswers] = useState(null)
   const [error, setError] = useState(null)
   const [open, setOpen] = useState(false)
@@ -193,7 +194,7 @@ export function Bell({ me }) {
   useEffect(() => {
     let live = true
     setError(null)
-    readAll(api.get).then(
+    readAll(get).then(
       (a) => {
         if (live) setAnswers(a)
       },
