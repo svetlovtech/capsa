@@ -444,10 +444,10 @@ content type from the mime, a CSP as strict as the console's and
 `X-Content-Type-Options: nosniff`; the `Content-Disposition` is the door of a
 Document's own: inline for the console's list alone — a PDF, a PNG, a JPEG, a
 GIF, a WebP and a plain text — an attachment for every other type, HTML and
-SVG always. **The path is the concept's, not an id:** the Document's door holds
-`/bundles/{slug}/files/{sha256}` under the shape named here first, and one
-lookup — the row by the concept's path — serves the tool and the door. **What
-stands:** the tool, the door and the two counters of `capsa stats`
+SVG always. **The path is the concept's, not an id:** `/bundles/{slug}/files/{id}`
+is the shape the Document's door already holds (`files/{sha256}`), so the
+asset's door is `assets/{path}`, and one lookup — the row by the concept's path
+— serves the tool and the door. **What stands:** the tool, the door and the two counters of `capsa stats`
 (`assets_unread`, `image_unembedded`); the fetch on demand waits for a
 connection's store. **The bytes over MCP as
 a resource: not in v1** — a resource is a third shape of an answer beside text
