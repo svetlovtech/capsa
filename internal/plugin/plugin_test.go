@@ -189,6 +189,13 @@ func TestRegisterHoldsTheExtensionAndItsRules(t *testing.T) {
 	require.Error(t, Register(Info{ID: "Fake"}, fakeExt{}), "an id is lower case")
 	require.Error(t, Register(Info{ID: ""}, fakeExt{}), "an id is named")
 	require.Error(t, Register(Info{ID: noneList}, fakeExt{}), "none is CAPSA_PLUGINS' word for no plugin: no plugin is under it")
+	// An id a list could not name is refused: CAPSA_PLUGINS would split it at the comma and trim it, and
+	// select another id — or none.
+	for _, id := range []string{"work,home", " work", "work ", "two words", "work\ttabs"} {
+		require.Error(t, Register(Info{ID: strings.ToLower(id)}, fakeExt{}), "an id with a comma or a whitespace in it is refused: %q", id)
+	}
+	_, err := Parse("work,home")
+	require.EqualError(t, err, `unknown plugin "work" (tasks, fake)`, "the list names two ids, and neither is registered")
 	require.Len(t, All, 2, "a refused registration adds no entry")
 
 	// Off, the rules stand: the registry keeps them whatever the state.
