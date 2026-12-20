@@ -505,6 +505,41 @@ server, from the server's own place in its network, so a webhook to a private
 address would be the one door by which a token makes capsa speak to a host
 the network keeps from the outside.
 
+2026-12-20 — **A bundle's files beyond a Document's source are designed, not
+built** ([files.md](files.md), the second half). An asset is a concept of the
+type `Asset`: its facts in a table of its own, its text's chunks and their
+vectors in `chunks` as every concept's — one vector index and one word index,
+the bundle restriction and the page of the pending served with no second copy —
+and its bytes in a file store, never in the database: the local directory under
+`CAPSA_FILES_DIR` and S3 behind one interface, a blob content-addressed by its
+SHA-256 and bounded by `CAPSA_FILE_MAX_MB` alone, a stream counted as it flows.
+A connection is bound to one bundle; a source follows a folder by a cursor the
+database keeps, a pass of the worker reads a page of its changes with a backoff,
+and a provider's webhook is a wake-up alone. A file is fetched when an agent
+asks and never on a write's path. Rejected: a table of an asset's chunks of
+their own (two indexes to keep in step); the bytes in the database (a base of
+pictures would make its dump theirs); a credentials file a setting names (a
+connection is made from the console and its token refreshed by the worker —
+a file would need a write's path and a reload of its own).
+
+**The plugin contract is one method, and its stability is a test's, not a
+version's (2026-12-20).** A plugin implements one required method — `Rules`,
+the types it brings, as data the registry holds from the start — and every
+other contribution of it is an optional interface that the door mounting it
+asserts by type; the core offers one small `Host` whose every method names an
+invariant that stays the core's: the lease on a write and the audit row, the
+token's bundle restriction, the search's filter, the byte budget, the ledger.
+The contract is a package of the main module (`sdk/`), versioned with the
+binary, and what holds it is the one method, a conformance suite over every
+built-in plugin and the fake `Host`, and a compatibility file that must
+compile unchanged. Rejected: a six-method `Extension`, where the next kind of
+contribution breaks every plugin; a nested module with `sdk/vX.Y.Z` tags — a
+compiled-in plugin is built with its binary, so the tag describes what the
+tree already has, while the module costs a second root, a tag or a replace
+before every release, and under a v0 product promises nothing by the modules
+reference; and an out-of-process plugin, by the `plugin` package's own
+warnings. The contract, the seams in their order and the tasks' migration:
+[plugins-contract.md](plugins-contract.md).
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP

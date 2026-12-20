@@ -171,6 +171,13 @@ itself, so a chunk is findable by its words from the moment it is written.
   administrator's alone: the command line's, a bearer of the `admin` scope and an administrator's session.
   Turning a plugin on or off is an administrator's alone too
   (`PUT /api/admin/plugins/{id}`), and the change feed has its row.
+  A plugin runs in the process with the binary's rights: it is compiled in,
+  and the boundary between it and the core is the contract's types, not a
+  sandbox — a plugin writes through the core's one write, under the caller's
+  token and its restriction, and reads through the core's filter; it never
+  speaks to the database. A plugin is trusted as its code is trusted, and
+  none enters a binary but one built from the tree that carries it
+  ([docs/plugins-contract.md](docs/plugins-contract.md)).
   Who makes a token for whom is in [docs/roles.md](docs/roles.md).
 - Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}`;
   a revoked token answers 403 from then on. Revoking twice is not an error,
@@ -457,6 +464,37 @@ the name. Every sentence of this section is held by a test, in
   so does `capsa import`, which neither overwrites nor prunes it. The janitor
   alone changes a task somebody held: it removes the lease that ran out before
   the write, which then runs under the same rule.
+
+## A bundle's files beyond a Document's source: the design's boundaries
+
+[docs/files.md](docs/files.md) designs an asset — a file whose facts, text
+chunks and vectors are in capsa and whose bytes are in a file store — and a
+connection that follows a folder at a provider. Nothing of it is built; the
+paragraphs bind the steps that build each piece, and each re-reads them the
+day it starts.
+
+- **SSRF.** A fetch follows the provider's API hosts alone: a source is built
+  from the connection's provider, never from a URL a file carries, and a link
+  the source gives is answered as text, never followed. The S3 client talks to
+  the endpoint the setting names. The local store opens a path under
+  `CAPSA_FILES_DIR` through an `os.Root`, and a hash that is not 64 lower-case
+  hex characters is refused before a path is made — nothing of a request
+  reaches a file's name but a hash the bytes proved.
+- **A served file.** The content type is the asset's own, as the reader of its
+  bytes named it — never a client's. The route answers a file as an attachment
+  under a name it makes; HTML and SVG never inline, `X-Content-Type-Options:
+  nosniff` always, a CSP as strict as the console's.
+- **The credentials' home.** A connection's credentials live in the database,
+  in a table of their own — as a token's name and a webhook's secret do — and
+  in no listing, log line or answer: the service reads them in the one method
+  that calls the provider. Their protection is the database's, which is the
+  host's ([docs/hardening.md](docs/hardening.md)); a backup carries them as it
+  carries the tokens.
+- **The bytes.** A file store's protection is the host's — a directory on an
+  encrypted volume, a bucket under the account's own policy
+  ([docs/hardening.md](docs/hardening.md)). A hash proves the bytes, never who
+  may read them: the door of a file is behind the token's scope and its bundle
+  restriction on every route, as a concept's read is.
 
 ## Operational guidance
 

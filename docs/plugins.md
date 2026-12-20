@@ -26,6 +26,11 @@ A tool group no plugin owns — `memory`, `lint`, `literal` and `core` — is no
 a plugin and is never turned off by one. `CAPSA_TOOLS` narrows the groups a
 token is shown; a plugin that is off removes its group from every token.
 
+How a plugin is written against the core — its one interface, what the core
+offers it, the rule that keeps a capsa update from breaking it and the suite
+that proves it — is the builder's page,
+[plugins-contract.md](plugins-contract.md).
+
 ## 2. The catalogue
 
 ### Tasks
