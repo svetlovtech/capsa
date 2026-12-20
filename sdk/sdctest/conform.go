@@ -190,6 +190,14 @@ func (c *Checks) write(t *testing.T) {
 	_, err = c.Host.Put(ctx, x, b, okf.Concept{ID: other, Type: typ, Content: commented}, sdk.WriteOptions{})
 	require.Error(t, err, "a leased type read from the file is refused under another caller's lease")
 	require.Len(t, c.Log.Rows(), stood, "a refused write writes no row")
+
+	// A leased concept replaced by a type that is not leased is a change of it all the same: the stored
+	// type keeps its rule, and another caller's lease refuses the write.
+	c.SeatLease(t, path, y.ID)
+	stood = len(c.Log.Rows())
+	_, err = c.Host.Put(ctx, x, b, okf.Concept{ID: path, Type: "Note", Content: File("Note", "stable", "a note in its place "+BodyMarker)}, sdk.WriteOptions{})
+	require.Error(t, err, "a leased concept replaced by another type is refused under another caller's lease")
+	require.Len(t, c.Log.Rows(), stood, "a refused write writes no row")
 }
 
 // isRow reads one audit row: the caller's token and actor, the action, the bundle and the path, and a

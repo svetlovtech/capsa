@@ -68,6 +68,7 @@ type entry struct {
 	id      int64
 	version int
 	content string
+	typ     string // the type the stored file names: the lease rule stands over it whatever replaces it
 }
 
 // Bundles answers the two bundles the suite works with.
@@ -161,9 +162,13 @@ func (h *Host) write(c sdk.Caller, b sdk.Bundle, in okf.Concept, o sdk.WriteOpti
 	if unchanged {
 		return sdk.WriteResult{ID: cur.id, Version: cur.version}, nil
 	}
+	typ := ""
 	rule := sdk.TypeRule{}
 	if p, err := okf.ParseConcept(in.ID, "", []byte(in.Content)); err == nil {
-		rule = h.ruleOf(p.Type) // the file's type as the production parser reads it: a comment beside it, a quoted key
+		typ, rule = p.Type, h.ruleOf(p.Type) // the file's type as the production parser reads it: a comment beside it, a quoted key
+	}
+	if cur != nil && h.ruleOf(cur.typ).Leased {
+		rule = h.ruleOf(cur.typ) // a leased type replaced by another is a change of a leased concept, as the core's write reads it
 	}
 	except, refuseAny := o.ExceptLeaseOf, o.AnyLeaseRefuses
 	if rule.Leased && except == "" && !refuseAny {
@@ -182,7 +187,7 @@ func (h *Host) write(c sdk.Caller, b sdk.Bundle, in okf.Concept, o sdk.WriteOpti
 	if cur != nil {
 		out.ID, out.Version = cur.id, cur.version+1
 	}
-	h.concepts[key] = &entry{id: out.ID, version: out.Version, content: in.Content}
+	h.concepts[key] = &entry{id: out.ID, version: out.Version, content: in.Content, typ: typ}
 	h.events = append(h.events, fmt.Sprintf("concept %s v%d", in.ID, out.Version))
 	action := "concept.put"
 	if o.Audit != nil && o.Audit.Action != "" {
