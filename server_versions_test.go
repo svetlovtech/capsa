@@ -87,7 +87,7 @@ func TestWithTheSettingUnsetTheWorkerKeepsEveryVersion(t *testing.T) {
 	srv, said := workerOnce(t, &Config{DatabaseURL: urlLocalDatabase}, "no user can sign in")
 
 	assert.NotContains(t, said, "versions pruned")
-	assert.True(t, srv.prunedVersionsAt.IsZero(), "the pass did not run")
+	assert.True(t, srv.stamps.versions.IsZero(), "the pass did not run")
 	tok := &store.Token{Scopes: []string{store.ScopeRead}}
 	assert.Equal(t, []int{5, 4, 3, 2, 1}, versionsOf(t, srv, tok, "notes/a"), "no row is deleted")
 }
@@ -101,21 +101,22 @@ func TestTheWorkersPassKeepsTheVersionsTheSettingNames(t *testing.T) {
 	assert.Contains(t, said, "base=home", "the home's database: the base lives there with the setting off")
 	tok := &store.Token{Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	assert.Equal(t, []int{5, 4, 3}, versionsOf(t, srv, tok, "notes/a"), "the newest three, the current one among them")
-	at := srv.prunedVersionsAt
+	at := srv.stamps.versions
 	require.False(t, at.IsZero(), "the pass ran")
+	versions := passNamed(t, srv.allPasses(false), "prune-versions")
 
 	// The hour's wait: a concept written past the line since stands as it is, and the pass keeps its instant.
 	for _, content := range fiveFiles {
 		_, _, err := srv.svc.PutConcept(t.Context(), tok, "kb", "notes/b", content)
 		require.NoError(t, err)
 	}
-	srv.pruneVersions(t.Context())
+	srv.runPass(t.Context(), versions)
 	assert.Equal(t, []int{5, 4, 3, 2, 1}, versionsOf(t, srv, tok, "notes/b"), "not more often than once an hour")
-	assert.Equal(t, at, srv.prunedVersionsAt, "the pass did not run")
+	assert.Equal(t, at, srv.stamps.versions, "the pass did not run")
 
 	// The hour over, the pass runs again and takes what stands under the line since.
-	srv.prunedVersionsAt = at.Add(-queryLogPruneInterval)
-	srv.pruneVersions(t.Context())
+	srv.stamps.versions = at.Add(-queryLogPruneInterval)
+	srv.runPass(t.Context(), versions)
 	assert.Equal(t, []int{5, 4, 3}, versionsOf(t, srv, tok, "notes/b"))
-	assert.False(t, srv.prunedVersionsAt.IsZero())
+	assert.False(t, srv.stamps.versions.IsZero())
 }
