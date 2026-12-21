@@ -359,7 +359,8 @@ func (h *Handler) routes() []route {
 			query:    []queryDoc{{"challenge", typeString, "the provider's challenge, echoed as the body"}},
 			bytesDoc: hookChallengeDoc, media: mimeTextPlain, refuses: "400 a challenge over 512 bytes"}),
 		openRoute("POST", "/hooks/dropbox", h.dropboxNotify, &opDoc{summary: "Dropbox's notification: a body naming accounts alone, signed under the application's secret of a connection; the connections of the accounts named are made due at once and their pass follows at its tick — no token, the signature is the credential", kind: "hooks",
-			body: reflect.TypeFor[hookNotifyBody](), answer: reflect.TypeFor[hookWakeView](), refuses: hookRefusesDoc}),
+			header: []headerDoc{{"X-Dropbox-Signature", hookSignatureDoc}},
+			body:   reflect.TypeFor[hookNotifyBody](), answer: reflect.TypeFor[hookWakeView](), refuses: hookRefusesDoc}),
 		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
 		adminOnly("GET", "/users", h.listUsers),
 		adminOnly("POST", "/users", h.createUser),

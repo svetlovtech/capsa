@@ -24,6 +24,9 @@ const hookChallengeDoc = "The challenge of the query as it came: the body is the
 // no scope and no bundle, so its refusals are the signature's and the body's alone.
 const hookRefusesDoc = "403 a signature no connection's secret made, or a body naming no connection's account; 413 a body over 4 KiB"
 
+// hookSignatureDoc is what the document says of the notification's required header: the credential of the line.
+const hookSignatureDoc = "Required: the hex HMAC-SHA256 of the raw body under the application's secret of a connection — the signature is made of the bytes as they came, before any reading of them"
+
 // mimeTextPlain is the media type of the verification's answer: the challenge, echoed.
 const mimeTextPlain = "text/plain"
 

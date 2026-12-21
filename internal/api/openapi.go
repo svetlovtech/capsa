@@ -44,17 +44,19 @@ const (
 	keySchema      = "schema"
 	paramInPath    = "path"
 	paramInQuery   = "query"
+	paramInHeader  = "header"
 )
 
 // opDoc is what the document says of one operation of the table: its
 // summary, the resource it is of (the document's tag), the query parameters
-// the handler reads, and the Go types of its body and its answer — nil for
-// a body it has none. status is the answer's code: 200 unless the operation
-// creates, then 201.
+// the handler reads, the headers it requires, and the Go types of its body
+// and its answer — nil for a body it has none. status is the answer's code:
+// 200 unless the operation creates, then 201.
 type opDoc struct {
 	summary string
 	kind    string
 	query   []queryDoc
+	header  []headerDoc
 	body    reflect.Type
 	answer  reflect.Type
 	status  int
@@ -81,6 +83,12 @@ type opDoc struct {
 // queryDoc is one query parameter a handler reads.
 type queryDoc struct {
 	name, typ, description string
+}
+
+// headerDoc is one header an operation requires — the credential of a line a provider calls, which the handler
+// reads as it came. The document names it required, under its description.
+type headerDoc struct {
+	name, description string
 }
 
 // openAPIDocument builds the document of /api/v1: every line of the table
@@ -185,7 +193,8 @@ func pathDoc(rt *route, name string) string {
 }
 
 // operationParameters is the operation's parameters: the {names} of its
-// pattern, then the query parameters its handler reads.
+// pattern, then the query parameters its handler reads, then the headers it
+// requires.
 func operationParameters(rt *route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
@@ -193,6 +202,9 @@ func operationParameters(rt *route) *yaml.Node {
 	}
 	for _, q := range rt.doc.query {
 		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
+	}
+	for _, h := range rt.doc.header {
+		params.Content = append(params.Content, parameter(h.name, paramInHeader, typeString, h.description))
 	}
 	return params
 }
@@ -380,7 +392,7 @@ func pathParams(pattern string) []string {
 }
 
 func parameter(name, in, typ, description string) *yaml.Node {
-	required := in == paramInPath || (name == keyPath && in == paramInQuery)
+	required := in == paramInPath || in == paramInHeader || (name == keyPath && in == paramInQuery)
 	return ymap(
 		nodePair{keyName, ystr(name)}, nodePair{"in", ystr(in)}, nodePair{"required", ybool(required)},
 		nodePair{keyDescription, ystr(description)}, nodePair{keySchema, ymap(nodePair{keyType, ystr(typ)})},
