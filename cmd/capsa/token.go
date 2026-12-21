@@ -117,7 +117,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenName, "name", "n", "", "token name (shown in logs)")
 	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
-	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups, ", ")+
+	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups(), ", ")+
 		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")
 	create.Flags().StringVarP(&tokenExpires, "expires", "e", "", "how long the token lives: a number and one of the clock's units — 30d, 12h, 90m (empty: until it is revoked)")
 	create.Flags().StringVarP(&tokenFor, "for", "f", "", "make the token for this account, by its login: within what it holds, never admin, never for another administrator (empty: the installation's token)")
@@ -640,9 +640,10 @@ func tokenLife(flag string) (time.Duration, error) {
 
 // checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.
 func checkToolGroups(flag string) error {
+	names := service.TokenGroups() // the registry's: a registered plugin's group is a token's too
 	for _, name := range splitCommas(flag) {
-		if !slices.Contains(service.TokenGroups, name) {
-			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(service.TokenGroups, ", "), name)
+		if !slices.Contains(names, name) {
+			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(names, ", "), name)
 		}
 	}
 	return nil

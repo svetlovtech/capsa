@@ -296,8 +296,15 @@ red before it ships. **What the suite checks, as a list:**
    stood.
 9. **The log.** No log line of the suite's run carries a text (rule 1).
 
-The core's `TestBuiltInsConform` walks `plugin.All` and runs 1–9 for each; a
-plugin's own `TestConforms` runs 3–6 and 9 against the fake `Host`.
+**The suite stands.** A plugin's own test runs `sdctest.Conform(t, ext)`:
+checks 2–6 and 9 against the fake `Host`. The checks 3–6 are functions over
+any `Host` — `sdctest.Run(t, sdctest.Checks{Host, Log, Bundle, Leased, Budget, SeatLease})`
+— so the core runs them over its own service in the service's test, with the
+rows read from its store; `sdctest.NoTextInLog` is check 9 over its log. The
+core's `TestBuiltInsConform` reads 1 and 2 over `plugin.All` and runs every
+registered extension through `Conform`; 7 and 8 are the doors' own tests. The
+fake is a model of the contract, not of the service: a `Host` that writes a row
+on a refused write is red.
 
 ## 4. The seams, in the order they are cut
 
@@ -316,7 +323,10 @@ first.** The rows are cut before PGN3, in this order:
    it is the smallest and proves the method. Pinned by `TestCatalogRatchet`.
    **The seam stands:** the table is `toolLines` in `internal/mcp/tools_table.go`
    — one row a tool, its scope's bit alone — and `registerTools` walks it, the
-   extensions' rows after the built-ins' through its last argument (none stands).
+   extensions' rows after the built-ins' through its last argument — `ToolLine` is the row by its
+    exported name (`toolLine` an alias), a plugin builds its rows with `Gated`, and the door asserts
+    `ToolGroup`; a fake of the tests goes through it, listed where the catalog holds its group and
+    not registered where it does not.
 2. **ARC6 — the worker's list.** `RunWorker` (`server.go:467`) names fifteen
    calls in one loop, the tasks' janitor first (`:477`), and two passes are
    gated by hand (`:687`, `:704`). A `Pass` is a value — its cadence, its own
@@ -325,7 +335,10 @@ first.** The rows are cut before PGN3, in this order:
    **The seam stands:** the list is `allPasses` in `worker.go` — one row a
    pass: its name, its plugin, its stamp, its bound and its run — and
    `workerPasses` leaves out, once a tick where the list is built, the rows
-   whose plugin is off; an extension's rows will join the same list.
+   whose plugin is off; an extension's rows join the same list — `Pass` is the row (an alias), a
+    plugin builds its rows with `NewPass`, the worker asserts `Passes`, and a fake of the tests runs
+    on and not off. `Routes` (`internal/api`) and `Settings` (the registry) stand declared alone:
+    no mount and no reading yet.
 3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
    the search; the two literals and the bound parameter become the table's
    lists, built once at `Open`.

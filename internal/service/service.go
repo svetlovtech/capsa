@@ -13,11 +13,13 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/filetext"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 var (
@@ -42,6 +44,9 @@ type Config struct {
 	MaxLimit int
 	// DefaultLimit is what a search without a limit returns (0 = 8).
 	DefaultLimit int
+	// MaxResultBytes is the byte budget of a door's answer, as the Host's Fit measures it (CAPSA_MCP_MAX_RESULT_BYTES;
+	// 0: sdk.BudgetBytes, the doors' default).
+	MaxResultBytes int
 	// Reranker scores the best vector hits with a cross-encoder before the answer is cut to the limit (nil: the vector order stands).
 	Reranker rerank.Provider
 	// RerankCandidates is how many concepts the reranker sees — the best chunk of each (0 = 20).
@@ -171,6 +176,9 @@ type Service struct {
 	// provider's default, to the provider's hosts alone.
 	sources      *source.Registry
 	sourceClient *http.Client
+	// wake is the change feed's signal (SetWake): a write pings it through the store, and the Host's Wake
+	// pings it for a plugin. Nil until the server sets it: a Service built by hand wakes nobody.
+	wake *feedsignal.Signal
 }
 
 // New creates the service over a store. provider may be nil: the service then searches through the word index
@@ -181,6 +189,9 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	if cfg.DefaultLimit <= 0 {
 		cfg.DefaultLimit = 8
+	}
+	if cfg.MaxResultBytes <= 0 {
+		cfg.MaxResultBytes = sdk.BudgetBytes
 	}
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates

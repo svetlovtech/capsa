@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // VectorDim is the shipped width of an embedding vector — 1024, the default
@@ -322,95 +324,20 @@ type PathRow struct {
 	Type    string
 }
 
-type Filter struct {
-	// BundleID limits to one bundle ("" = every bundle).
-	BundleID string
-	// Type limits to one concept type ("" = any).
-	Type string
-	// Tags limits to concepts carrying at least one of the tags.
-	Tags []string
-	// TagsAll makes Tags keep only the concepts that carry every tag of the
-	// list; false (the zero) keeps those that carry any one of them. With no
-	// tag named, neither way filters.
-	TagsAll bool
-	// IncludeNotCurrent also returns deprecated concepts and concepts of an
-	// unknown status; current knowledge is draft and stable (OKF §5.4).
-	IncludeNotCurrent bool
-	// Statuses limits to the concepts whose status is one of them; nil names none, and the
-	// currency rule alone holds. The listing by a filter asks it, under IncludeNotCurrent,
-	// for the concepts a status stands at — the deprecated ones a retirement counts.
-	Statuses []string
-	// BundleIDs limits to these bundles regardless of BundleID: the bundle
-	// restriction of the calling token, which must hold in every search mode
-	// whether or not the request names a bundle. nil means no restriction.
-	BundleIDs []string
-	// EmbeddingModel is the model the query vector was made with: a chunk
-	// whose vector another model made is never mixed into the ranking. A
-	// vector of no recorded model — made before the identity was kept — is a
-	// candidate for every model: the mixing this prevents is a vector of
-	// another known model, and in the common case an unrecorded one is the
-	// very model still configured. It is ranked, and pending: the worker and
-	// `capsa index` make it again with the model recorded. The vector search
-	// requires a model; the full-text search leaves it empty (no
-	// restriction: a chunk waiting for its vector is still found by its words).
-	EmbeddingModel string
-	// PathPrefix limits to the concepts whose path starts with it ("" — any).
-	PathPrefix string
-	// Stale keeps the stale concepts (StaleOnly), the rest (StaleExclude) or
-	// both (StaleAny, the zero). Staleness is under no index: a read applies
-	// it to the candidates it has, by Hit.StaleAt.
-	Stale StaleFilter
-	// CreatedAfter and CreatedBefore keep the concepts whose first write in
-	// the store (`created_at`) is at or after the one and at or before the
-	// other; the zero leaves that side open. A concept outside is never a
-	// candidate: both searches compare the time before the ranking.
-	CreatedAfter  time.Time
-	CreatedBefore time.Time
-	// UpdatedAfter and UpdatedBefore keep the concepts whose last write in
-	// the store (`updated_at`) is at or after the one and at or before the
-	// other; the zero leaves that side open. The same two shapes of time and
-	// the same bounds as the created range: a last change is not a document's
-	// own date, and a concept outside is never a candidate.
-	UpdatedAfter  time.Time
-	UpdatedBefore time.Time
-	// ExcludePathPrefixes keeps out the concepts whose path starts with any one of them; with PathPrefix
-	// both hold — inside the one and outside the others. nil excludes nothing.
-	ExcludePathPrefixes []string
-	// Source keeps the concepts with a `sources` entry whose `resource` starts with it, as PathPrefix
-	// stands to a path — an exact resource is a prefix of itself ("" — every source). A concept with no
-	// entry is outside when it is named.
-	Source string
-	// GeneratedAfter and GeneratedBefore keep the concepts whose frontmatter carries `generated.at` at or
-	// after the one and at or before the other: the document's own date, never the store's time of a
-	// write. The zero leaves that side open. A concept without the stamp, or with one that is not a time,
-	// is outside a range that names a side.
-	GeneratedAfter  time.Time
-	GeneratedBefore time.Time
-	// Where keeps the concepts whose frontmatter carries every named key with
-	// the value as its scalar text — a string, a number or a boolean: a key
-	// that is absent, or whose stored value is an array, an object or a null,
-	// never equals. An empty map is no filter.
-	Where map[string]string
-}
+// Filter and StaleFilter are the sdk's: a search's filter is what a plugin narrows too, so the type is defined
+// once, in the contract's package, and re-exported here — no caller is edited.
+type Filter = sdk.Filter
 
-// StaleFilter is what a read keeps of the stale concepts.
-type StaleFilter string
+// StaleFilter is what a read keeps of the stale concepts; the sdk's (Filter).
+type StaleFilter = sdk.StaleFilter
 
+// The stale filters' names, the sdk's.
 const (
-	StaleAny     StaleFilter = ""
-	StaleOnly    StaleFilter = "only"
-	StaleExclude StaleFilter = "exclude"
-	// StaleNamedAny is StaleAny as a client writes it.
-	StaleNamedAny StaleFilter = "any"
+	StaleAny      = sdk.StaleAny
+	StaleOnly     = sdk.StaleOnly
+	StaleExclude  = sdk.StaleExclude
+	StaleNamedAny = sdk.StaleNamedAny
 )
-
-// None says the filter keeps every concept, stale or not.
-func (s StaleFilter) None() bool { return s == StaleAny || s == StaleNamedAny }
-
-// Valid says the filter is one of the three.
-func (s StaleFilter) Valid() bool {
-	return s.None() || s == StaleOnly || s == StaleExclude
-}
 
 // Hit is one chunk a search returned.
 type Hit struct {

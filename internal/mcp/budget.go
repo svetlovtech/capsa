@@ -1,8 +1,9 @@
 package mcp
 
 import (
-	"encoding/json"
 	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // The byte budget: no tool answer is larger than MaxResultBytes once encoded as JSON. What reaches the
@@ -12,19 +13,13 @@ import (
 // The measure is the encoded size, because encoding grows a text: a newline is two bytes as JSON, a
 // quote two, and <, > and & become six.
 
-// jsonBytes is the size of v as the JSON an answer carries.
-func jsonBytes(v any) int {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		// Every output type encodes. Should one fail, the largest possible
-		// size is the safe answer: nothing fits, so everything is cut.
-		return 1 << 30
-	}
-	return len(raw)
-}
+// jsonBytes is the size of v as the JSON an answer carries — sdk.JSONBytes, the one definition: a value
+// that does not encode fits nothing, under every budget a configuration permits.
+func jsonBytes(v any) int { return sdk.JSONBytes(v) }
 
-// fits reports whether the answer is within the byte budget.
-func (s *Server) fits(v any) bool { return jsonBytes(v) <= s.opts.MaxResultBytes }
+// fits reports whether the answer is within the byte budget. A value that does not encode fits nothing,
+// whatever the budget: sdk.FitsBudget refuses it by the encoding, never by a size compared.
+func (s *Server) fits(v any) bool { return sdk.FitsBudget(v, s.opts.MaxResultBytes) }
 
 // cut returns the part of text from offset that an answer may hold: at most
 // limit bytes (the budget when limit is 0) and at most avail encoded bytes,
@@ -94,7 +89,7 @@ func fitRows[T any](s *Server, rows []T, build func([]T) any) []T {
 // fitRowsTo is fitRows under a byte budget given — the hub's is not a Server's. Nothing else is
 // read of the budget: a caller with one and no server fits its rows here.
 func fitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
-	fits := func(v any) bool { return jsonBytes(v) <= maxBytes }
+	fits := func(v any) bool { return sdk.FitsBudget(v, maxBytes) }
 	if fits(build(rows)) {
 		return rows
 	}

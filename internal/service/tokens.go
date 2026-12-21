@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -43,10 +44,13 @@ const (
 	groupCore   = "core"
 )
 
-// TokenGroups is every name a token's own tool groups may hold: the groups of CAPSA_TOOLS — the three that
-// are on by default and `literal`, which is not — and `core`, the tools every agent needs (docs/mcp.md
-// §3). The MCP package cannot be imported here — it imports this one — so a test there holds the lists equal.
-var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
+// TokenGroups is every name a token's own groups and an account's grant may hold, in the catalog's order:
+// the registry's names as the registry stands (plugin.GroupNames) — the three groups on by default, `core`,
+// the tools every agent needs, `literal`, which is not on by default (docs/mcp.md §3), and the group of every
+// registered plugin. Every door that reads a group list reads it here: a token made with `--tools`, an
+// account's grant, the meet of a token's groups with its account's. The MCP package cannot be imported
+// here — it imports this one — so a test there holds the lists equal.
+func TokenGroups() []string { return plugin.GroupNames() }
 
 // ToolGroups is the installation's tool groups: every group that is on, as the MCP server has them, in the
 // order the README documents them — which is not a parsed list's. Config.Tools is what CAPSA_TOOLS left
@@ -58,13 +62,13 @@ var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
 func (s *Service) ToolGroups() []string {
 	on := toolGroupsOn(s.cfg.Tools)
 	if len(on) == 0 {
-		on = TokenGroups[:3]
+		on = plugin.DefaultGroups()
 	}
 	if !slices.Contains(on, groupCore) && !slices.Contains(on, groupMemory) {
 		on = append(on, groupMemory) // memory is always on, unless the list narrows it to core
 	}
 	var out []string
-	for _, name := range TokenGroups {
+	for _, name := range plugin.GroupNames() {
 		if slices.Contains(on, name) {
 			out = append(out, name)
 		}
@@ -306,9 +310,10 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 	out := toolGroupsOn(tools)
 	slices.Sort(out)
 	out = slices.Compact(out)
+	names := plugin.GroupNames() // the registry's: a registered plugin's group is a token's too
 	for _, name := range out {
-		if !slices.Contains(TokenGroups, name) {
-			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(TokenGroups, ", "))
+		if !slices.Contains(names, name) {
+			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(names, ", "))
 		}
 	}
 	return out, nil
