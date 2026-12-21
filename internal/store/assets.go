@@ -109,8 +109,9 @@ const (
 	AssetUnembeddedRefused = "refused"
 )
 
-// AssetUnembeddedReasons is the vocabulary, whole: a reason the store is given is one of them.
-var AssetUnembeddedReasons = []string{AssetUnembeddedNoCapability, AssetUnembeddedType, AssetUnembeddedLarge, AssetUnembeddedNoBytes, AssetUnembeddedRefused}
+// AssetUnembeddedReasons is the vocabulary, whole: a reason the store is given is one of them. An array, so
+// nothing appends to it.
+var AssetUnembeddedReasons = [...]string{AssetUnembeddedNoCapability, AssetUnembeddedType, AssetUnembeddedLarge, AssetUnembeddedNoBytes, AssetUnembeddedRefused}
 
 // PendingImage is a stored chunk of a picture — of an empty text — pending for the model: with the asset's hash and
 // media type, by which the indexing pass reads the bytes and asks for the vector. The chunk's text is empty and is

@@ -95,10 +95,10 @@ func (s *Store) SetAssetEmbedded(ctx context.Context, conceptID int64) (bool, er
 
 // SetAssetUnembedded is Store.SetAssetUnembedded.
 func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string) (bool, error) {
-	if !slices.Contains(store.AssetUnembeddedReasons, reason) {
+	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
 		return false, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
-	return s.assetStamped(ctx, "set asset unembedded", `UPDATE assets SET state = 'embedded', unembedded = $2, updated_at = now()
+	return s.assetStamped(ctx, "set asset unembedded", `UPDATE assets SET state = 'embedded', unembedded = $2, embedded_at = NULL, updated_at = now()
 		WHERE concept_id = $1 AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2)`, conceptID, reason)
 }
 
@@ -106,7 +106,7 @@ func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason 
 // the model — the rule of the chunks, $2 — that does not already stand at embedded for the reason. How many rows
 // it changed; none when the pass judged them so before.
 func (s *Store) MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error) {
-	if !slices.Contains(store.AssetUnembeddedReasons, reason) {
+	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
 		return 0, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
 	args := []any{reason}
@@ -115,10 +115,10 @@ func (s *Store) MarkImagesUnembedded(ctx context.Context, model, reason string) 
 		return 0, err
 	}
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
-	res, err := s.db.ExecContext(ctx, `UPDATE assets a SET state = 'embedded', unembedded = $1, updated_at = now()
+	res, err := s.db.ExecContext(ctx, `UPDATE assets a SET state = 'embedded', unembedded = $1, embedded_at = NULL, updated_at = now()
 		FROM chunks k JOIN concepts c ON c.id = k.concept_id
 		WHERE k.concept_id = a.concept_id AND c.deleted_at IS NULL AND k.text = '' AND a.sha256 IS NOT NULL AND (`+rule+`)
-			AND (a.state <> 'embedded' OR a.unembedded IS DISTINCT FROM $1)`, args...)
+			AND (a.state <> 'embedded' OR a.unembedded IS DISTINCT FROM $1 OR a.embedded_at IS NOT NULL)`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("mark images unembedded: %w", mapErr(err))
 	}
