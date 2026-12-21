@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -134,4 +136,53 @@ func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
 	after, err = home.AuditHead(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, homeHead, after, "no row in the home's")
+}
+
+// The setting on: a base's database that cannot be opened ends the wake with ErrBaseDatabase — the door answers
+// 503, and the provider's next notification asks again — after the wakes that stood. The base whose database
+// cannot open is the one the registry names last: the base before it is woken, and the answer is the error
+// with the count of the one. A pass skips such a base (walkDatabases); a door does not say yes to a wake that
+// did not stand.
+func TestWakeConnectionsEndsWithADatabaseThatCannotBeOpened(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	dark := ""
+	opener := baseOpener(t, dsn)
+	closed := func(ctx context.Context, database string) (store.Store, error) {
+		if database == dark {
+			return nil, errors.New("the database was dropped by hand")
+		}
+		return opener(ctx, database)
+	}
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: closed})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	reg := &source.Registry{}
+	reg.Register(dropbox.Name, dropbox.Build)
+	svc.SetSources(reg)
+	ctx := t.Context()
+	tok := &store.Token{Name: "admin", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	var first, last string
+	for _, slug := range []string{"own", "two"} {
+		b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
+		require.NoError(t, err)
+		dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+		_, err = svc.CreateConnection(ctx, tok, b.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5,
+			Secret: json.RawMessage(boxSecret)})
+		require.NoError(t, err)
+		name := store.DatabaseName(b.ID, b.Slug)
+		if first == "" || name < first {
+			first = name
+		}
+		if name > last {
+			last = name
+		}
+	}
+	require.NotEqual(t, first, last, "two bases, two databases")
+	dark = last
+	require.NoError(t, svc.CloseBaseStores(), "nothing held: every store is opened again by the walk")
+
+	body := []byte(`{"list_folder":{"accounts":["dbid:A"]}`)
+	n, err := svc.WakeConnections(ctx, dropbox.Name, body, dropboxtest.Signature("app-s", body))
+	assert.ErrorIs(t, err, ErrBaseDatabase, "the base the registry names last cannot be opened: the wake is not yes")
+	assert.Equal(t, 1, n, "the base before it was woken, and its wake stands")
 }

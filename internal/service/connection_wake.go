@@ -20,13 +20,14 @@ var ErrWakeRefused = errors.New("capsa: the notification is refused")
 // whose account is named is made due at once, one statement a database, and the pass follows by its cursor at
 // its tick. Nothing verified names a connection: ErrWakeRefused, and nothing was written. No audit row, no
 // cursor, no log line of the body — a wake says that something changed and never what. The count is of the
-// connections woken; an error of the store ends the walk where it stood, after the wakes that stood.
+// connections woken; an error of the store, or a database of a base that cannot be opened, ends the walk where
+// it stood, after the wakes that stood — the door answers 503, and the provider's next notification asks again.
 func (s *Service) WakeConnections(ctx context.Context, provider string, body []byte, signature string) (int, error) {
 	if s.sources == nil || !s.sources.Has(provider) {
 		return 0, ErrWakeRefused
 	}
 	woken := 0
-	err := s.walkDatabases(ctx, "connections", func(ctx context.Context, repo store.Store, _ string) error {
+	err := s.walkDatabasesAnswering(ctx, "connections", func(ctx context.Context, repo store.Store, _ string) error {
 		candidates, err := repo.ConnectionsOfProvider(ctx, provider)
 		if err != nil {
 			return wrap("connections of the provider", err)

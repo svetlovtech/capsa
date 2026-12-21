@@ -404,8 +404,11 @@ cursor at its tick. The account a notification names is the one the connection's
 secret names (`account_id`, pasted once at the make: the refresh grant's answer
 carries none, so no column was added); a connection whose secret names none is
 never woken. Nothing verified — a wrong signature, a body out of the provider's
-shape, a body naming no connection's account — is 403, and nothing changed.
-Google Drive's pass needs no webhook.
+shape, a body naming no connection's account — is 403, and nothing changed. A
+base in a database of its own whose database cannot be opened ends the wake
+where it stood — 503, after the wakes that stood: a pass skips such a base and
+goes on, a door does not say yes to a wake that did not stand, and the
+provider's next notification asks again. Google Drive's pass needs no webhook.
 
 ### 5. Ingestion
 
