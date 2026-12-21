@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -260,6 +261,73 @@ func TestABatchTheModelRefusesIsAskedOnePictureAtATime(t *testing.T) {
 		assert.Equal(t, store.AssetEmbedded, a.State)
 		assert.Empty(t, a.Unembedded)
 	}
+}
+
+// downImage is a model whose every request fails in a way that names no reason.
+type downImage struct {
+	embed.ImageEmbedder
+	calls int
+}
+
+func (d *downImage) EmbedImage(ctx context.Context, images []embed.Image) ([][]float32, error) {
+	d.calls++
+	return nil, &embed.ClassError{Class: embed.ClassUnreachable}
+}
+
+// A model that answers nothing — to the batch and to the picture alone — ends the step with that failure, as a
+// text's does: one picture is fewer than indexProbe, and the error is not lost for that. The picture stays
+// pending: no vector, no state.
+func TestAModelThatAnswersNothingEndsTheStepWithItsFailure(t *testing.T) {
+	svc, _ := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	path := uploadPicture(t, svc)
+	d := &downImage{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim)}
+	svc.embed = d
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.Error(t, err)
+	assert.Equal(t, embed.ClassUnreachable, pass.Class())
+	assert.Equal(t, 2, d.calls, "the batch, then the picture alone")
+	assert.Equal(t, 1, pass.Failed, "counted as refused, once")
+	assert.Zero(t, pass.Images)
+	assert.Zero(t, pass.ImagesUnembedded)
+	a := assetState(t, svc, path)
+	assert.Equal(t, store.AssetRead, a.State, "no state was written")
+	assert.Empty(t, a.Unembedded)
+}
+
+// failingState is the fixture's store with the one write of a picture's state that fails.
+type failingState struct {
+	store.Store
+}
+
+func (f failingState) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string) (bool, error) {
+	return false, errors.New("the state is not written")
+}
+
+// A judgement the store writes not ends the step with its error: a pass that could not record why a picture stands
+// without a vector does not answer that it did. Nothing is counted, the picture's state is not written, and the
+// picture that would have been sent after it is not sent.
+func TestAJudgementTheStoreWritesNotEndsTheStep(t *testing.T) {
+	gif, err := base64.StdEncoding.DecodeString("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+	require.NoError(t, err)
+	svc, repo := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err = svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	path := uploadPicture(t, svc)
+	uploadBytes(t, svc, "dot.gif", "image/gif", gif)
+	d := &downImage{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim)}
+	svc.embed = d
+
+	var total IndexResult
+	err = svc.indexImages(t.Context(), failingState{repo}, 8, &total)
+	require.Error(t, err)
+	assert.Zero(t, total.ImagesUnembedded, "nothing was written, nothing is counted")
+	assert.Zero(t, d.calls, "the batch was not sent")
+	assert.Equal(t, store.AssetRead, assetState(t, svc, path).State)
 }
 
 // cancellingImage is a model whose first request ends the caller's time.

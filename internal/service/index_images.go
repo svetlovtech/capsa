@@ -98,7 +98,9 @@ func imagePageEnd(page []store.PendingImage) int {
 // indexImagePage embeds one page of pictures. Each is read first: one the store or the bound refuses by name is put
 // at embedded with its reason and is not sent. The rest go as a batch; a batch the provider refused is asked for one
 // picture at a time — at most indexProbe with nothing stored before the provider is taken for down —, and one
-// refused alone stands with its reason, or stays pending when the failure names none.
+// refused alone stands with its reason, or stays pending when the failure names none. As a text's: nothing stored
+// one by one and a failure that named no reason ends the step with it — the pictures wait. A page where every
+// failure named its reason is a page of judgements, done.
 func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed.ImageEmbedder, page []store.PendingImage, total *IndexResult) error {
 	var kept []store.PendingChunk
 	var images []embed.Image
@@ -111,7 +113,9 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 				return err
 			}
 			c := pendingImageChunk(p)
-			s.imageUnembedded(ctx, repo, &c, reason, total)
+			if err := s.imageUnembedded(ctx, repo, &c, reason, total); err != nil {
+				return err
+			}
 			continue
 		}
 		kept = append(kept, pendingImageChunk(p))
@@ -130,6 +134,7 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 		return err
 	}
 	stored := 0
+	var unnamed error // the last failure that named no reason: its picture stays pending
 	for i := range kept {
 		if ctx.Err() != nil {
 			return fmt.Errorf("embed pictures: %w", ctx.Err())
@@ -137,10 +142,13 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 		one, err := ie.EmbedImage(ctx, images[i:i+1])
 		if err != nil {
 			if reason, ok := imageUnembeddedReason(err); ok {
-				s.imageUnembedded(ctx, repo, &kept[i], reason, total)
+				if err := s.imageUnembedded(ctx, repo, &kept[i], reason, total); err != nil {
+					return err
+				}
 				continue
 			}
 			total.refuse(&kept[i], err)
+			unnamed = err
 			if i+1 >= indexProbe && stored == 0 {
 				return fmt.Errorf("embed pictures: %w", err)
 			}
@@ -152,6 +160,9 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 		}
 		total.Images += n
 		stored += n
+	}
+	if stored == 0 && unnamed != nil {
+		return fmt.Errorf("embed pictures: %w", unnamed)
 	}
 	return nil
 }
@@ -227,15 +238,17 @@ func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []st
 }
 
 // imageUnembedded puts a picture's asset at embedded with the reason it stands without a vector, and counts it
-// when the row changed: the path and the reason are the line, never a byte.
-func (s *Service) imageUnembedded(ctx context.Context, repo store.Store, c *store.PendingChunk, reason string, total *IndexResult) {
+// when the row changed: the path and the reason are the line, never a byte. A state the store writes not ends the
+// step with its error: the judgement is the step's work, and a pass that could not record it does not answer that
+// it did. What was judged before it stands counted.
+func (s *Service) imageUnembedded(ctx context.Context, repo store.Store, c *store.PendingChunk, reason string, total *IndexResult) error {
 	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason)
 	if err != nil {
-		s.logger.Warn("capsa: a picture's state was not written", "path", c.Path, "error", err)
-		return
+		return fmt.Errorf("set the state of %s: %w", c.Path, err)
 	}
 	if changed {
 		total.ImagesUnembedded++
 		s.logger.Info("capsa: a picture stands without a vector", "path", c.Path, "reason", reason)
 	}
+	return nil
 }
