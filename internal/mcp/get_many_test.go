@@ -278,7 +278,7 @@ func TestMemoryGetListHeldByTheBudget(t *testing.T) {
 
 // What composes, composes per entry. inspect leaves every entry's reads as they stand and the journal
 // keeps no row of the call; without it each entry that is answered counts one opening and an entry with
-// an error counts none — one row for the call, keyed by the last document read. outline, version and near
+// an error counts none — one row for the call, keyed by each document its answer holds. outline, version and near
 // are asked of every entry.
 func TestMemoryGetListComposesPerEntry(t *testing.T) {
 	f, e := threeNotes(t)

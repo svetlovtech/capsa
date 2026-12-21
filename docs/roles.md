@@ -157,6 +157,14 @@ for a session's GET on every route, and the call is no row. A bearer's call is a
 `GET /bundles/{slug}/export` is a row for a session too, whatever the parameter says: an export is a read
 out of the installation, not a page's look.
 
+**A row of the journal keeps identifiers alone, and a read's keys are the store's own.** A row names the
+token, the tool or the route, the slug the call names, the outcome and the wall time. A call that reads a
+concept keeps its key — `target`, `slug/path` as the store holds it — and a read of several documents
+(`memory_get` with `paths` or `sections`) keeps every key in `targets`, in the order answered, with `target`
+the first of them. The GET of one concept on either HTTP door reads one concept per route and keeps `target`
+alone, which a page answers as one `targets`. A refused path's text and a bundle the token may not read write
+none.
+
 ## Giving a level
 
 An admin gives and takes any level — from `PUT /api/admin/users/{login}/bundles`, which audits under the
