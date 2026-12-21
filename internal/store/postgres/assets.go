@@ -34,8 +34,11 @@ func assetOf(o *store.WriteOptions, c *store.Concept) error {
 // the bytes' hash is known, and the next attempt where the state waits. The mark is the greater of the row's and
 // the write's where it carries one (AssetInput.Listed), and stands as it was where it carries none: a number is
 // never taken twice on a connection, so a pass that read the connection under an old listing writes under a newer
-// mark and leaves it — the file stays named by the listing that stands. With conflict, a row that stands is set
-// anew — the changed lane; without, it is the write's refusal.
+// mark and leaves it — the file stays named by the listing that stands. A mark is a number of one connection:
+// where the write moves the row to another connection — one path under two connections of a bundle — the row's
+// mark is the old connection's number and says nothing of the new, so the write's is taken; kept, a greater one
+// would stand against the new connection's listing, and the file would be asked as absent under it. With
+// conflict, a row that stands is set anew — the changed lane; without, it is the write's refusal.
 func putAsset(conflict bool) string {
 	//nolint:dupword // the server's clock is written twice on purpose
 	q := `INSERT INTO assets (concept_id, connection_id, external_id, kind, name, path, media_type, size, source_hash, sha256,
@@ -50,7 +53,8 @@ func putAsset(conflict bool) string {
 		source_hash = EXCLUDED.source_hash, sha256 = EXCLUDED.sha256, modified_at = EXCLUDED.modified_at, link = EXCLUDED.link,
 		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
 		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
-		listed = GREATEST(assets.listed, EXCLUDED.listed),
+		listed = CASE WHEN assets.connection_id IS NOT DISTINCT FROM EXCLUDED.connection_id
+			THEN GREATEST(assets.listed, EXCLUDED.listed) ELSE EXCLUDED.listed END,
 		attempts = 0, read_at = NULL, embedded_at = NULL, unembedded = NULL, unembedded_model = NULL`
 }
 

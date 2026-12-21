@@ -10,7 +10,7 @@ package service
 // the next pass's, not the same refused ones again. An asset whose gone-write a rule refuses is left where it
 // stands, counted, never named, and asked again once a turn reaches the end: that turn hands the head back; so
 // does one whose row went gone and whose concept stayed live — the write landed and the trash after it did not:
-// the deletion is finished under the version read then.
+// the deletion is finished under the version read then, and under the listing's number as its gone-write was.
 
 import (
 	"context"
@@ -99,9 +99,17 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 			if a.State == store.AssetGone {
 				// The row is gone and the concept was live as the page named it: the deletion is finished here.
 				// ErrNotFound: the concept went to the trash between the two reads — another replica's.
-				if err := trashGone(ctx, repo, b, p, version); err != nil {
+				if err := trashGone(ctx, repo, b, p, version, c.Listing, c.ID); err != nil {
 					if errors.Is(err, store.ErrNotFound) {
 						continue
+					}
+					if errors.Is(err, store.ErrAssetNamed) {
+						// A page named the file under the listing since — a mark no write carries, so the version did not
+						// move: not absent, and nothing is trashed.
+						continue
+					}
+					if errors.Is(err, store.ErrListingMoved) {
+						return false, true, nil
 					}
 					if refusedForNow(err) {
 						refused++

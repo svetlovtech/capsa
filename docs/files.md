@@ -437,7 +437,9 @@ once more under the concept's row, so one that lands after the first read is
 found too. A number is never taken twice on a connection, and a row keeps the
 greater mark: a pass that read the connection under an old listing and writes
 after a newer one marked the file leaves the newer mark — the file stays named
-by the listing that stands. A
+by the listing that stands. A mark is a number of one connection: a write
+that moves a row to another connection — one path under two connections of a
+bundle — takes its own number, never the old connection's. A
 refused absent holds back no
 one: the turn asks the page again from the id that follows it, and the next
 pass asks from where the turn stopped (`connections.reconcile_after`) — never
@@ -461,7 +463,10 @@ the old root's assets, absent from the new root's listing, go the same way.
 A deletion is two writes — the row gone through its concept's, then the
 concept to the trash — and a failure between them leaves the row gone and the
 concept live: such an asset is absent still, and the next listing that does
-not name it finishes the deletion under the version the pass reads then; a
+not name it finishes the deletion under the version the pass reads then — and
+under the listing's number, as its gone-write was: a page that named the file
+under the number since marks the row without a write, so the version did not
+move, and the trash finds the mark (`ErrAssetNamed`) and trashes nothing; a
 gone asset whose concept is in the trash is taken already, and is not asked.
 Google Drive answers the envelope to a cursor that came in one or to none: a
 bare listing cursor of a first pass in progress is followed as it was.

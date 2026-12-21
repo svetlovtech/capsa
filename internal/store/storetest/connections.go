@@ -68,6 +68,8 @@ func Connections(t *testing.T, newStore Factory) {
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
 		aStalePassKeepsTheNewerMark(t, newStore)
+		aMarkIsANumberOfOneConnection(t, newStore)
+		aTrashIsHeldToTheListing(t, newStore)
 		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
@@ -717,6 +719,95 @@ func aStalePassKeepsTheNewerMark(t *testing.T, newStore Factory) {
 	live("ext-3", "ext-3", second.Number)
 	live("ext-4", "changed", second.Number)
 	assert.Empty(t, absentExts(t, r, made.ID, 10), "a write under the standing number names its file")
+}
+
+// aMarkIsANumberOfOneConnection: a write moves a row to another connection — one path under two connections of a
+// bundle — and the row's mark is the old connection's number, above the new connection's. Kept, it would stand
+// against the new connection's listing, and the file would be asked as absent under it. The write's mark is
+// taken: the file is named under the listing that stands, and its gone-write under it is refused.
+func aMarkIsANumberOfOneConnection(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	next := time.Now().Add(time.Hour)
+	made := make([]*store.Connection, 2)
+	for i := range made {
+		in := aConnection(b.ID, next)
+		in.Title = []string{"Papers", "Photos"}[i] // a bundle's connections stand under their titles
+		c, err := r.CreateConnection(ctx, in, connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+		require.NoError(t, err)
+		made[i] = c
+	}
+	first, second := made[0], made[1]
+	// The first connection's asset carries a number it took, above any the second's listing takes.
+	_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "ext-1"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: first.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+		MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: 3}})
+	require.NoError(t, err)
+	page := &store.ListingPage{Start: true, IDs: []string{"ext-2"}}
+	landed, err := r.ConnectionSynced(ctx, second.ID, "", "list-1", next, nil, page)
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.Less(t, page.Number, 3, "the second connection's number stands under the first's mark")
+
+	// The second connection's live write finds the concept the first's file stands at: the row moves to it.
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "changed"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: second.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+		MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: page.Number}})
+	require.NoError(t, err)
+	assert.Empty(t, absentExts(t, r, second.ID, 10), "the file is named under the second connection's listing: its mark is that connection's number")
+	require.ErrorIs(t, goneUnderListing(r, b, second.ID, "ext-1", page.Number), store.ErrAssetNamed, "and its gone-write under that listing is refused")
+}
+
+// aTrashIsHeldToTheListing: the trash that finishes a deletion decided under a listing's number is held to it, as
+// the gone-write was. The rows gone and their concepts live, a page's mark under the number since the selection —
+// one no write carries, so the version did not move — refuses the trash (ErrAssetNamed): the concept is not
+// trashed. Under another number the listing moved (ErrListingMoved); where the row is not marked the trash lands.
+func aTrashIsHeldToTheListing(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+	next := time.Now().Add(time.Hour)
+	first := &store.ListingPage{Start: true, IDs: []string{"ext-3"}}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, first)
+	require.NoError(t, err)
+	require.True(t, landed)
+	// The gone-writes landed and the trash after them did not: the rows gone, the concepts live.
+	versions := map[string]int{}
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+			MediaType: "application/pdf", Size: 12, State: store.AssetGone}})
+		require.NoError(t, err)
+		versions[ext] = res.Version
+	}
+	// A page of the listing lands its mark on ext-1 alone — the write of a change the hash rule skipped.
+	mark := &store.ListingPage{IDs: []string{"ext-1"}}
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-2", next, nil, mark)
+	require.NoError(t, err)
+	require.True(t, landed)
+	trash := func(ext string, listing int) error {
+		_, err := r.TrashConcept(ctx, b.ID, "files/"+ext, store.WriteOptions{ExpectedVersion: versions[ext],
+			Asset: &store.AssetInput{ConnectionID: made.ID, UnderListing: listing}}, store.AuditRow{Action: store.ActionConceptDelete})
+		if err != nil {
+			return fmt.Errorf("trash %s under %d: %w", ext, listing, err)
+		}
+		return nil
+	}
+	require.ErrorIs(t, trash("ext-1", first.Number), store.ErrAssetNamed, "named under the listing since the selection")
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.NoError(t, err, "the concept stays live")
+	require.ErrorIs(t, trash("ext-1", first.Number+1), store.ErrListingMoved, "under another number nothing is trashed either")
+	require.NoError(t, trash("ext-2", first.Number), "a row the page did not mark is trashed under the version")
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-2")
+	require.ErrorIs(t, err, store.ErrNotFound, "the concept is in the trash")
 }
 
 // aRevivedWriteNamesItsFileUnderTheListing: a gone-write took the file — the row gone, the concept in the trash —

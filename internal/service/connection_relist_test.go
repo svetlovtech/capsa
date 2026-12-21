@@ -643,8 +643,8 @@ func (s *rereadBetween) AssetByExternal(ctx context.Context, connID int64, ext s
 // The state a failure between the two writes leaves — the row gone, the concept live — and a live change of the
 // file between the pass's reread and its trash: the change's write grows the concept's version and marks the row
 // under the standing listing, and the trash under the version the reread answered is refused as a version met —
-// the concept stays live, and the file is not absent. The version is the trash's guard; the listing is not
-// passed to it.
+// the concept stays live, and the file is not absent. The version is the trash's guard where a write landed; a
+// mark no write carries is the next test's.
 func TestConnectionPassLeavesAFileALiveChangeWroteBetweenTheRereadAndTheTrash(t *testing.T) {
 	f := newConnectionFixture(t)
 	rival := &listingRival{}
@@ -706,6 +706,78 @@ func TestConnectionPassLeavesAFileALiveChangeWroteBetweenTheRereadAndTheTrash(t 
 	assert.Equal(t, store.AssetPending, a.State, "the file stands as the change wrote it")
 	assert.Equal(t, "h-b-again", a.SourceHash)
 	assert.Equal(t, restored+1, v, "written once by the change: the trash landed nothing")
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, cp)
+	require.NoError(t, err, "the concept is live, not in the trash")
+	standing, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	absent, err := f.repo.ConnectionAbsent(t.Context(), c.ID, standing.Listing, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, absent, "the row is marked under the standing listing: the file is not absent")
+}
+
+// The state a failure between the two writes leaves — the row gone, the concept live — and a page of the standing
+// listing landing its mark on the file between the pass's reread and its trash: the mark is a change the hash rule
+// skipped, so no write grew the version. The trash is held to the listing as the gone-write was — the store reads
+// the mark (ErrAssetNamed): the concept stays live, the row stands gone, and the file is not absent.
+func TestConnectionPassLeavesAFileAPageMarkedBetweenTheRereadAndTheTrash(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c8", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.Equal(t, 1, counts.Gone)
+	gone, pb, _ := f.asset(t, c.ID, "id:b")
+	require.Equal(t, store.AssetGone, gone.State)
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+
+	// The row gone, the concept live; the listing that stands names a alone, so b is asked as absent.
+	_, err = f.svc.RestoreConcept(t.Context(), f.tok, f.slug, pb)
+	require.NoError(t, err)
+	_, _, restored, err := f.repo.AssetByExternal(t.Context(), c.ID, "id:b")
+	require.NoError(t, err)
+	bundle, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+	named := false
+	between := &rereadBetween{Store: f.repo, ext: "id:b", live: func() {
+		named = true
+		standing, err := f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, standing.Cursor, "c-page", standing.NextPassAt, nil,
+			&store.ListingPage{IDs: []string{"id:b"}})
+		require.NoError(t, err)
+		require.True(t, landed, "the page landed its mark")
+	}}
+	counts, status, err = f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.True(t, named, "the pass reread the gone asset")
+	assert.Equal(t, "", status)
+	assert.Zero(t, counts.Gone, "the trash held to the listing was refused: the page named the file")
+	a, cp, v := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetGone, a.State, "the row stands gone")
+	assert.Equal(t, restored, v, "the trash landed nothing")
 	_, err = f.repo.GetConcept(t.Context(), bundle.ID, cp)
 	require.NoError(t, err, "the concept is live, not in the trash")
 	standing, err := f.repo.GetConnection(t.Context(), c.ID)
