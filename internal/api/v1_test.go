@@ -301,12 +301,15 @@ func TestV1BundleRestriction(t *testing.T) {
 
 // TestV1Index: the index answers every active token — whatever its scopes —
 // the routes it may call, and no planned ones: every line is built; no
-// token is 401.
+// token is 401. A line a provider calls carries no scope and is named to
+// every token alike: its credential is the signature, not a scope.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
-	// The tree's index of /api/v1: 19 reads and 18 writes — the trash's listing, GET /bundles/{slug}/trash,
-	// and an asset's read, GET /bundles/{slug}/assets/{path}, among the reads; the upload of a file as an
-	// asset, POST /bundles/{slug}/files, among the writes.
+	// The tree's index of /api/v1: 19 reads and 18 writes of a scope, and two
+	// of none — the webhook's lines, GET and POST /hooks/dropbox. The trash's
+	// listing, GET /bundles/{slug}/trash, and an asset's read, GET
+	// /bundles/{slug}/assets/{path}, are among the reads; the upload of a file
+	// as an asset, POST /bundles/{slug}/files, among the writes.
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
@@ -315,10 +318,14 @@ func TestV1Index(t *testing.T) {
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
 		routes, _ := r.obj()["routes"].([]any)
-		reads, writes := 0, 0
+		reads, writes, open := 0, 0, []string{}
 		for _, line := range routes {
 			m := line.(map[string]any)
 			require.True(t, strings.HasPrefix(m["path"].(string), "/api/v1/"), tok.name)
+			if _, scoped := m["scope"]; !scoped {
+				open = append(open, m["method"].(string)+" "+strings.TrimPrefix(m["path"].(string), V1Prefix))
+				continue
+			}
 			if m["method"] == http.MethodGet {
 				reads++
 				assert.Equal(t, store.ScopeRead, m["scope"], tok.name)
@@ -329,6 +336,7 @@ func TestV1Index(t *testing.T) {
 		}
 		assert.Equal(t, tok.reads, reads, "%s: the reads it may call", tok.name)
 		assert.Equal(t, tok.writes, writes, "%s: the writes it may call", tok.name)
+		assert.ElementsMatch(t, []string{"GET /hooks/dropbox", "POST /hooks/dropbox"}, open, "%s: the open lines, named to every token whatever its scopes", tok.name)
 		_, planned := r.obj()["planned"]
 		assert.False(t, planned, "%s: nothing is planned; the two writes are among the routes", tok.name)
 	}

@@ -42,7 +42,9 @@ and what was left out.
 {"version":"v1","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"document":["/api/openapi.yaml","/api/openapi.json"],"not_in_v1":[…]}
 ```
 
-`routes` are the lines the calling token may call — a method, a path, a scope each; `document` the two
+`routes` are the lines the calling token may call — a method, a path, a scope each; a line a provider
+calls carries no scope and is named to every token alike, for its credential is a signature, not a
+token (`hooks`, below); `document` the two
 paths the document below is served at; `not_in_v1` what the door has not. An automation finds its way
 without the document.
 
