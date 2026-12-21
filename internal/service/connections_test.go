@@ -447,6 +447,60 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	assert.Equal(t, 1, row.Listing, "the number stands: the rival landed the last page without its marks, and the next turn reads the absent")
 }
 
+// The rival lands the last page as a pass does, with its marks: the file the page named carries the standing number.
+// The replica that kept not the page still reconciles nothing, and the turn after — the change log behind the
+// rival's cursor — asks the absent at its head, finds the file named and clears the number: a file the listing named
+// is never taken for absent, where a rival landing without its marks left it so.
+func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPageWithItsMarks(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, source.WrapListing("c1", true, false), "the-rival's", time.Now(), nil,
+				&store.ListingPage{IDs: []string{"id:a"}})
+			require.NoError(t, err)
+			require.True(t, landed, "the rival lands the last page")
+			return []source.Change{}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{}, "the-log's", nil
+		},
+	}
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	f.now = row.NextPassAt.Add(time.Second)
+
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "skipped", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "the-rival's", row.Cursor)
+	assert.Equal(t, 1, row.Listing, "the number stands until a turn reconciles under it")
+	f.now = row.NextPassAt.Add(time.Second)
+
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	a, _, _ := f.asset(t, c.ID, "id:a")
+	assert.Equal(t, store.AssetPending, a.State, "a file the listing named is not taken for absent")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "the-log's", row.Cursor)
+	assert.Zero(t, row.Listing, "nothing is absent: the number is cleared")
+}
+
 // rivalFile is a file a rival's page names.
 func rivalFile(id string) source.Change {
 	return source.Change{ExternalID: "id:" + id, Name: id + ".txt", MediaType: "text/plain", Size: 3, Hash: "h-" + id}

@@ -874,3 +874,59 @@ func TestConnectionPassGoesPastADeletionAnotherReplicaLandedWhole(t *testing.T) 
 	assert.Equal(t, was[store.ActionConceptDelete], now[store.ActionConceptDelete], "one delete: no put away again")
 	assert.Equal(t, was[store.ActionAssetUpsert], now[store.ActionAssetUpsert], "no put row after the delete's")
 }
+
+// The same two replicas on one selection: the listing's last page landed, the number stands and the file is absent;
+// the pass reads it pending for its gone-write, and a rival's deletion lands whole before the answer reaches it. The
+// gone-write answers unchanged over the concept in the trash, the pass goes on uncounted, and the turn is not the
+// pass's end — where before the loser's error ended it, and ConnectionPass stopped for the database.
+func TestConnectionPassReconcilesPastADeletionAnotherReplicaLandedWhole(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	_, pb, before := f.asset(t, c.ID, "id:b")
+	bundle, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+	taken := false
+	beforeStore := &takenBefore{Store: f.repo, ext: "id:b", rival: func(a *store.Asset, p string, v int) {
+		taken = true
+		require.Equal(t, before, v, "the pass's read is the pending one, at the version before the deletion")
+		standing, err := f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		require.NoError(t, f.svc.assetGone(t.Context(), f.repo, bundle, standing, a, p, standing.Listing))
+		_, _, version, err := f.repo.AssetByExternal(t.Context(), c.ID, "id:b")
+		require.NoError(t, err)
+		require.Equal(t, before+1, version, "the rival's deletion landed whole")
+	}}
+
+	// The relist's one page names a alone; b is absent, and the rival deletes it before the pass's gone-write.
+	counts, status, err := f.svc.passConnection(t.Context(), beforeStore, row)
+	require.NoError(t, err)
+	require.True(t, taken, "the pass read the absent file pending before the rival's deletion")
+	assert.Equal(t, "", status)
+	assert.Zero(t, counts.Gone, "the deletion is the rival's: uncounted")
+	a, _, v := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetGone, a.State)
+	assert.Equal(t, before+1, v, "the version the rival's deletion gave: the pass wrote nothing")
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, pb)
+	require.ErrorIs(t, err, store.ErrNotFound, "the concept stays in the trash")
+	standing, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Zero(t, standing.Listing, "nothing is absent: the number is cleared, and the next turn reads the provider")
+}
