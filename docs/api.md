@@ -96,7 +96,10 @@ Dropbox calls `GET /hooks/dropbox` once to verify the address — the `challenge
 connections of the provider **before the body is read**: the connections of the accounts named are made due
 at once, their pass follows by its cursor, and no row is written — a wake is not a change. A body over 4 KiB
 is 413; a signature no connection's secret made, or a body naming no connection's account, is 403 with
-nothing changed ([`docs/files.md`](files.md) §3).
+nothing changed; a base's database that cannot be opened is 503, after the wakes that stood
+([`docs/files.md`](files.md) §3). In the document the two operations stand under `security: []` — the root's
+bearer security does not reach them — and the notification declares its required header
+`X-Dropbox-Signature`: the hex HMAC-SHA256 of the raw body.
 
 A task's transitions name the task in the **body**, never in the path: the server's mux cannot
 follow a `{path}` wildcard with a literal. Only the lease's holder completes, fails or releases

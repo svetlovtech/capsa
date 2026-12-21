@@ -135,8 +135,12 @@ func operation(rt *route) (*yaml.Node, error) {
 		nodePair{"summary", ystr(rt.doc.summary)},
 		nodePair{"tags", yseq(ystr(rt.doc.kind))},
 	)
-	if !rt.open {
-		put(op, "security", yseq(ymap(nodePair{securityScheme, yseq()}))) // a line a provider calls carries no token
+	if rt.open {
+		// A line a provider calls carries no token: the root's bearerAuth does not apply to it — said by an empty
+		// list, the document's way out of a root security.
+		put(op, "security", yseq())
+	} else {
+		put(op, "security", yseq(ymap(nodePair{securityScheme, yseq()})))
 	}
 	if rt.scope != "" {
 		put(op, "x-scope", ystr(rt.scope))

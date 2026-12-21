@@ -3545,6 +3545,7 @@ paths:
         Dropbox's verification of its webhook: the challenge of the query echoed as text/plain; no token — the route is the provider's
       tags:
         - hooks
+      security: []
       parameters:
         - name: challenge
           in: query
@@ -3579,6 +3580,15 @@ paths:
         Dropbox's notification: a body naming accounts alone, signed under the application's secret of a connection; the connections of the accounts named are made due at once and their pass follows at its tick — no token, the signature is the credential
       tags:
         - hooks
+      security: []
+      parameters:
+        - name: X-Dropbox-Signature
+          in: header
+          required: true
+          description: >-
+            Required: the hex HMAC-SHA256 of the raw body under the application's secret of a connection — the signature is made of the bytes as they came, before any reading of them
+          schema:
+            type: string
       requestBody:
         required: true
         content:
