@@ -1681,7 +1681,7 @@ secret itself.
   connection of the pool waiting for another, and as many listings at once as
   the pool holds connections waited for each other.
 
-### The webhook's cursors (`0031_token_webhook_cursors.sql`)
+### The webhook's cursors (`0032_token_webhook_cursors.sql`)
 
 `token_webhook_cursors` is the delivery's state of a token's webhook on a log
 beside the home's: with `CAPSA_DATABASE_PER_BASE=on` the audit log of a base
