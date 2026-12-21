@@ -348,6 +348,28 @@ second replica's write of the same page is refused and its pass ends. A
 webhook only sets `next_pass_at` to now — it says that something changed and
 never what (the rule of `internal/feedsignal`).
 
+**A cursor the provider no longer knows, and the files a listing no longer
+names.** A listing — the pages that name every file of the folder, a first
+pass's or the one an invalidated cursor starts again — answers its cursor in
+the envelope of `internal/source` (`WrapListing`, `UnwrapListing`), kept by the
+pass until the last page. Dropbox answers a continuation whose cursor it
+invalidated with `reset` of `error_summary`, and the source starts the listing
+again inside the same call: the connection is never `refused`, its backoff
+does not grow, and one line of the log says «relisted» with the connection's
+id and the provider's name alone (2026-12-21). Google Drive's page tokens do
+not expire — `changes.list`, read on 2026-12-21: «The page token doesn't
+expire», of `nextPageToken` and `newStartPageToken` — and its pages name no
+answer for one it no longer knows: a refused page is the backoff, as before.
+A listing spans passes, so its memory is the database's: each page marks the
+files it names with the listing's number (`connections.listing`,
+`assets.listed` — bookkeeping, as the cursor's write is), and once the last
+page's cursor landed, the assets the listing did not name are `gone` the way a
+page's deletion goes — never after a partial page, never by a replica that
+kept not the page. More absent than a page (`CAPSA_CONNECTION_PAGE` bounds
+that page too): a turn takes one page of them away and the connection is due
+at once until none is. A changed root is a first pass again: the old root's
+assets, absent from the new root's listing, go the same way.
+
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
 their hash, and the asset's `sha256` is written: the next ask opens the store.
@@ -535,6 +557,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | S3 as a store | a second `filestore.Store` | none — outside `store.Store`, behind the interface of answer 2 |
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
+| An invalidated cursor relists, the absent are gone — done | the envelope of a listing's cursor in `internal/source`; the listing's number and the marks (`0034`); the reconciliation after the last page and at the head of a turn (`connection_relist.go`) | none — the pass's own |
 | Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
 | The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
 | An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |

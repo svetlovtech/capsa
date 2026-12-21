@@ -1621,7 +1621,7 @@ method that calls the provider and in no answer.
   `scanAsset` reads the nullable columns into the row's pointers and nothing
   of a file: the row is names, a hash and stamps — never a text.
 
-### The connections (`0028_assets.sql`, `0030_connections.sql`)
+### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`)
 
 The tables are `0028`'s: `connections` — a bundle's row, `UNIQUE (bundle_id, title)`, its settings as the
 design's columns and the pass's `cursor`, `next_pass_at`, `backoff` and `state` — and `connection_secrets`, one
@@ -1648,6 +1648,16 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   connections of one provider by id — the candidates a notification verifies before it names any.
   `AssetByExternal` finds the
   asset a change names by `(connection_id, external_id)`, with its concept's path and version.
+- **A listing's stamp** (`0034`). `connections.listing` is the number of the listing a pass reads — 0 where
+  none is — and `assets.listed` the mark of the listing that named the file: bookkeeping columns, in no view.
+  `ConnectionSynced` takes a page of a listing: where the page is the listing's first the number grows by one
+  and every mark of the connection stands at 0, and the files the page names are marked with the number — in
+  the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
+  connection's assets, taken by a pass, not gone, their mark not the number's, where the number is not 0 — at
+  most `ConnectionPageLimit` rows by `id`. `ConnectionReconciled` ends the turn: where an asset is absent
+  still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
+  `connection.sync` row is written there, last. `UpdateConnection` with another root stands the cursor empty
+  and the next pass now.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
   asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
   answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row

@@ -443,7 +443,7 @@ Settings come from the environment with the `CAPSA_` prefix and from an env file
 | `CAPSA_RERANK_VECTOR` | `off` | Whether a configured reranker orders the answer of the vector search and of the hybrid: `on` or `off`. Read only while `CAPSA_RERANK_BASE_URL` is set. |
 | `CAPSA_RERANK_TIMEOUT_SECONDS` | `30` | How long one reranker call gets, in seconds; at least 1. A call that runs out of it is a failing reranker: the search's own order stands. |
 | `CAPSA_RERANK_CANDIDATES` | `20` | How many concepts the reranker sees: the best chunk of each. |
-| `CAPSA_CONNECTION_PAGE` | `100` | How many changes one pass of a connection reads from its provider (1 to 1000). The pass follows a folder behind its cursor; a file's bytes are fetched when an agent asks for them. |
+| `CAPSA_CONNECTION_PAGE` | `100` | How many changes one pass of a connection reads from its provider (1 to 1000); the same number bounds the page of the assets a whole listing no longer names that one pass takes away. The pass follows a folder behind its cursor; a file's bytes are fetched when an agent asks for them. |
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 | `CAPSA_RERANK_USD_PER_MTOK` | *(empty)* | The price the reranker's tokens are counted at, in USD per million — an estimate at the operator's figure, as `CAPSA_EMBEDDINGS_USD_PER_MTOK`. |
 
