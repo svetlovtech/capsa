@@ -31,6 +31,7 @@ func Assets(t *testing.T, newStore Factory) {
 	})
 	t.Run("the waiting are a page by their next attempt", func(t *testing.T) { theWaitingAssetsAreAPage(t, newStore) })
 	t.Run("the assets are counted unread and unembedded", func(t *testing.T) { theAssetsAreCountedUnreadAndUnembedded(t, newStore) })
+	t.Run("a base's assets are a page by the newest row", func(t *testing.T) { theAssetsOfABaseAreAPageByTheNewestRow(t, newStore) })
 }
 
 // theAssetsAreCountedUnreadAndUnembedded: one asset at read with no chunk — a format no reader took — is
@@ -305,4 +306,64 @@ func theWaitingAssetsAreAPage(t *testing.T, newStore Factory) {
 	none, err := r.AssetsWaiting(ctx, &store.AssetCursor{NextAttemptAt: time.Now().Add(time.Hour), ID: 1 << 40}, 10)
 	require.NoError(t, err)
 	assert.Empty(t, none)
+}
+
+// theAssetsOfABaseAreAPageByTheNewestRow: the listing answers the rows of one base alone, the newest by its id
+// first, each beside its concept's path; the cursor's row is never answered again and the last page carries no
+// cursor; a state and a connection narrow the page; a concept in the trash keeps its row out of it.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	other := seedBundle(t, r, "other")
+	put := func(bundle *store.Bundle, path string, sum int, state string, conn int64) int {
+		in := upload(path, assetSum(sum), int64(sum), state)
+		if conn != 0 {
+			in.Kind, in.ConnectionID = store.AssetConnection, conn
+		}
+		res, err := r.UpsertConceptIn(ctx, assetConcept(bundle.ID, path, "the text"), bundle, "tok", store.WriteOptions{Asset: in})
+		require.NoError(t, err)
+		return res.Version
+	}
+	put(b, "files/a", 1, store.AssetRead, 0)
+	put(b, "files/b", 2, store.AssetPending, 7)
+	put(b, "files/c", 3, store.AssetEmbedded, 7)
+	failedVersion := put(b, "files/d", 4, store.AssetFailed, 0)
+	put(other, "files/e", 5, store.AssetRead, 0)
+
+	page, err := r.ListAssets(ctx, b, store.AssetListQuery{}, nil, 2)
+	require.NoError(t, err)
+	require.Len(t, page.Assets, 2)
+	assert.Equal(t, "files/d", page.Assets[0].Path, "the newest row is the first")
+	assert.Equal(t, "files/d", page.Assets[0].ConceptPath, "a row stands beside its concept's path")
+	assert.Equal(t, "files/c", page.Assets[1].Path)
+	assert.True(t, page.Next.ID > 0, "a row stands after the page")
+
+	last, err := r.ListAssets(ctx, b, store.AssetListQuery{}, &page.Next, 2)
+	require.NoError(t, err)
+	require.Len(t, last.Assets, 2)
+	assert.Equal(t, "files/b", last.Assets[0].Path)
+	assert.Equal(t, "files/a", last.Assets[1].Path)
+	assert.Zero(t, last.Next.ID, "the last page carries no cursor")
+
+	narrowed, err := r.ListAssets(ctx, b, store.AssetListQuery{ConnectionID: 7}, nil, 0)
+	require.NoError(t, err)
+	require.Len(t, narrowed.Assets, 2)
+	assert.Equal(t, "files/c", narrowed.Assets[0].Path)
+	assert.Equal(t, "files/b", narrowed.Assets[1].Path)
+	assert.Equal(t, "files/c", narrowed.Assets[0].ConceptPath)
+	states, err := r.ListAssets(ctx, b, store.AssetListQuery{State: store.AssetFailed}, nil, 0)
+	require.NoError(t, err)
+	require.Len(t, states.Assets, 1)
+	assert.Equal(t, "files/d", states.Assets[0].Path)
+
+	// A concept in the trash keeps its row out of the listing.
+	_, err = r.TrashConcept(ctx, b.ID, "files/d", store.WriteOptions{ExpectedVersion: failedVersion},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	none, err := r.ListAssets(ctx, b, store.AssetListQuery{State: store.AssetFailed}, nil, 0)
+	require.NoError(t, err)
+	assert.Empty(t, none.Assets, "the row of a concept in the trash is not listed")
 }
