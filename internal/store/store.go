@@ -308,7 +308,7 @@ type Store interface {
 	ConnectionSecret(ctx context.Context, id int64) (string, error)
 	ConnectionsDue(ctx context.Context, now time.Time, limit int) ([]Connection, error)
 	ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *AuditRow, listing *ListingPage) (bool, error)
-	ConnectionAbsent(ctx context.Context, id int64, limit int) ([]Absent, error)
+	ConnectionAbsent(ctx context.Context, id int64, limit int) ([]AbsentAsset, error)
 	ConnectionReconciled(ctx context.Context, id int64, audit *AuditRow) error
 	ConnectionFailed(ctx context.Context, id int64, delay time.Duration) error
 	ConnectionRefused(ctx context.Context, id int64) error

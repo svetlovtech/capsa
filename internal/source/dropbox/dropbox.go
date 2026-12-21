@@ -243,7 +243,9 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 	if n > maxPage {
 		n = maxPage
 	}
-	inner, listing, last := source.UnwrapListing(cursor)
+	// UnwrapListing answers the inner cursor, then whether the listing ends with the page that gave it, then whether
+	// the cursor carried the envelope at all.
+	inner, last, listing := source.UnwrapListing(cursor)
 	if inner == "" {
 		return s.list(ctx, listArg{Path: s.root, Limit: n})
 	}

@@ -133,7 +133,8 @@ func encode(c cursor) string {
 // Changes is source.Source.Changes. n is the page's size as the provider takes it: 100 when none is named, 1000
 // at most. Every page of the listing — the first pass's, and the one a cursor the provider no longer knows starts
 // again — answers its cursor in the envelope of a listing (source.WrapListing); the last page's inner cursor is
-// the change log's. The other pages answer the source's own cursor. A change log's page token the provider no
+// the change log's — to a cursor that came in the envelope or empty; a bare listing cursor, of a first pass in
+// progress before the envelope was, is answered bare. The other pages answer the source's own cursor. A change log's page token the provider no
 // longer knows stands refused: the provider's pages name no answer for one (changes.list and its guide, read on
 // 2026-12-21, say the tokens do not expire and name no status), so the source takes the backoff and stands.
 func (s *src) Changes(ctx context.Context, cur string, n int) ([]source.Change, string, error) {
@@ -143,20 +144,25 @@ func (s *src) Changes(ctx context.Context, cur string, n int) ([]source.Change, 
 	if n > maxPage {
 		n = maxPage
 	}
+	// The envelope is answered to a cursor that came in one, or to none: a bare listing cursor — a first pass in
+	// progress before the envelope was — is followed as it was, its pages bare.
+	inListing := cur == ""
+	_, _, enveloped := source.UnwrapListing(cur)
 	cur, _, _ = source.UnwrapListing(cur)
+	inListing = inListing || enveloped
 	if cur == "" {
 		start, err := s.start(ctx)
 		if err != nil {
 			return nil, "", err
 		}
-		return s.list(ctx, cursor{K: kList, S: start}, n, true)
+		return s.list(ctx, cursor{K: kList, S: start}, n, true, inListing)
 	}
 	var c cursor
 	if json.Unmarshal([]byte(cur), &c) != nil || c.P == "" || (c.K != kList && c.K != kChg) || c.K == kList && c.S == "" {
 		return nil, "", errCursor
 	}
 	if c.K == kList {
-		return s.list(ctx, c, n, true)
+		return s.list(ctx, c, n, true, enveloped)
 	}
 	return s.changePage(ctx, c, n)
 }
@@ -178,7 +184,7 @@ func (s *src) start(ctx context.Context) (string, error) {
 // refuses starts the listing again from its first page, once: the files seen again change nothing. The cursor
 // answered is the listing's, in the envelope: the next listing page's, or — at the end, the page that says last —
 // the change log behind the start token.
-func (s *src) list(ctx context.Context, c cursor, n int, restart bool) ([]source.Change, string, error) {
+func (s *src) list(ctx context.Context, c cursor, n int, restart, enveloped bool) ([]source.Change, string, error) {
 	q := "'" + s.root + "' in parents and trashed = false"
 	var out struct {
 		Files []file `json:"files"`
@@ -190,7 +196,7 @@ func (s *src) list(ctx context.Context, c cursor, n int, restart bool) ([]source
 	if restart && c.P != "" && errors.As(err, &se) && se.Code >= 400 && se.Code < 500 &&
 		se.Code != http.StatusUnauthorized && se.Code != http.StatusForbidden && se.Code != http.StatusTooManyRequests {
 		c.P = ""
-		return s.list(ctx, c, n, false)
+		return s.list(ctx, c, n, false, enveloped)
 	}
 	if err != nil {
 		return nil, "", err
@@ -204,9 +210,18 @@ func (s *src) list(ctx context.Context, c cursor, n int, restart bool) ([]source
 	}
 	if out.Next != "" {
 		c.P = out.Next
-		return changes, source.WrapListing(encode(c), false), nil
+		return changes, listed(encode(c), false, enveloped), nil
 	}
-	return changes, source.WrapListing(encode(cursor{K: kChg, P: c.S}), true), nil
+	return changes, listed(encode(cursor{K: kChg, P: c.S}), true, enveloped), nil
+}
+
+// listed answers a listing page's cursor: in the envelope where the listing was asked by one or by no cursor, bare
+// where a bare listing cursor was followed.
+func listed(inner string, last, enveloped bool) string {
+	if enveloped {
+		return source.WrapListing(inner, last)
+	}
+	return inner
 }
 
 // changePage reads one page of the change log behind the page token. The cursor kept is the next page's token, or

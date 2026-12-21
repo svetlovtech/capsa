@@ -373,10 +373,12 @@ func (s *Service) ConnectionPass(ctx context.Context) (ConnectionPassStats, erro
 // A listing is the source's own: its pages answer the envelope of a cursor, and the pass marks the files a page
 // names where the cursor lands. A listing begun on a cursor that is not a listing's is a relist — the provider
 // no longer knew the cursor — never a refusal: no backoff. The turn a listing's last page lands takes the absent
-// away (reconcileListing), and so does the head of a turn where the absent were more than a page.
+// away (reconcileListing), and so does the head of a turn that reads the provider's log — never a listing's page,
+// whose files are not all named yet: there the absent of the listing before are left for its last page.
 func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store.Connection) (ConnectionCounts, string, error) {
 	var counts ConnectionCounts
-	if c.Listing != 0 {
+	_, _, readingListing := source.UnwrapListing(c.Cursor)
+	if c.Listing != 0 && !readingListing {
 		full, err := s.reconcileListing(ctx, repo, c, &counts, false)
 		if err != nil {
 			return counts, "", err
@@ -420,23 +422,26 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	// The page's place: a listing's pages answer the envelope. The first page of a listing is one begun on a
 	// cursor that is not a listing's — empty, a first pass; one the provider no longer knew, a relist. The pass
 	// that ends a listing writes its row after the absent are taken away, with their counts in it.
-	_, _, wasListing := source.UnwrapListing(c.Cursor)
 	var listing *store.ListingPage
 	relisted, endsListing := false, false
 	if _, last, isListing := source.UnwrapListing(cursor); isListing {
 		endsListing = last
-		listing = &store.ListingPage{Start: !wasListing, IDs: namedIDs(changes)}
-		if relisted = !wasListing && c.Cursor != ""; relisted {
+		listing = &store.ListingPage{Start: !readingListing, IDs: namedIDs(changes)}
+		if relisted = !readingListing && c.Cursor != ""; relisted {
 			s.logger.Info("capsa: a connection's cursor is no longer the provider's; the folder is listed again",
 				"connection", c.ID, "provider", c.Provider)
 		}
+	} else if c.Listing != 0 {
+		// A change page's files are in the folder too: marked with the number that stands, so the turn after does not
+		// take for absent a file the change log made while the number stood.
+		listing = &store.ListingPage{IDs: namedIDs(changes)}
 	}
 	for i := range changes {
 		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &counts)
 		if err != nil {
 			if skipped {
 				s.logger.Warn("capsa: a connection's change was refused by a write's rule; it is left as it stands",
-					"connection", c.ID, "error", oneLine(shortErr(err)))
+					"connection", c.ID, "refusal", refusalClass(err))
 				continue
 			}
 			return counts, "", err
@@ -448,9 +453,11 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	if endsListing {
 		keep, _, _ = source.UnwrapListing(cursor)
 	}
+	// A relist writes its row on the page that begins it and on the one that ends it, changed or not: the provider
+	// forgetting a cursor is the connection's own change, and a listing of more than one page carries the fact.
 	var audit *store.AuditRow
-	if counts.changed() && !endsListing {
-		audit = connectionSyncRow(c.ID, &counts, false)
+	if (counts.changed() || relisted) && !endsListing {
+		audit = connectionSyncRow(c.ID, &counts, relisted)
 	}
 	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, keep, s.now().Add(connectionInterval), audit, listing)
 	if err != nil {
@@ -592,8 +599,28 @@ func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bund
 }
 
 // refusedByRule says whether a write's refusal is a rule's — the path, the type over a stored concept, the
-// bundle's policy, a version met — and not the store's failure: the change is skipped, never the pass's end.
+// bundle's policy, a version met, a lease of a Task held by another token — and not the store's failure: the change is skipped, never the pass's end.
 func refusedByRule(err error) bool {
 	var pe *policyError
-	return errors.As(err, &pe) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrVersionConflict)
+	return errors.As(err, &pe) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrVersionConflict) ||
+		errors.Is(err, store.ErrLeaseHeld)
+}
+
+// refusalClass names a write's refusal by its rule alone: the error's text carries a concept's path, which never
+// reaches a log line.
+func refusalClass(err error) string {
+	var pe *policyError
+	switch {
+	case errors.As(err, &pe):
+		return "policy"
+	case errors.Is(err, store.ErrLeaseHeld):
+		return "lease"
+	case errors.Is(err, ErrInvalidPath):
+		return "path"
+	case errors.Is(err, ErrForbidden):
+		return "forbidden"
+	case errors.Is(err, ErrVersionConflict):
+		return "version"
+	}
+	return "rule"
 }

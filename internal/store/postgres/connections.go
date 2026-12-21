@@ -135,7 +135,8 @@ func takenTitle(err error, title string) error {
 // and the next pass are the pass's alone to move, with two exceptions: a connection a hand makes active again —
 // from paused or refused — is due now, its failures forgotten; and another root is a first pass again — the cursor
 // stands empty and the next pass is due now, the listing of the new folder following from its first page, the old
-// root's assets absent from it. An unknown id is ErrNotFound.
+// root's assets absent from it; the listing left behind stands for nothing — its number is cleared, its unmarked
+// files no absent of the new root's. An unknown id is ErrNotFound.
 func (s *Store) UpdateConnection(ctx context.Context, id int64, c *store.Connection, secret string, audit store.AuditRow) (*store.Connection, error) {
 	if err := c.Check(); err != nil {
 		return nil, fmt.Errorf("update connection: %w", err)
@@ -151,6 +152,7 @@ func (s *Store) UpdateConnection(ctx context.Context, id int64, c *store.Connect
 			next_pass_at = CASE WHEN $6 = 'active' AND state <> 'active' THEN now() WHEN root <> $3 THEN now() ELSE next_pass_at END,
 			cursor = CASE WHEN root <> $3 THEN '' ELSE cursor END,
 			cursor_at = CASE WHEN root <> $3 THEN NULL ELSE cursor_at END,
+			listing = CASE WHEN root <> $3 THEN 0 ELSE listing END,
 			updated_at = now() WHERE id = $1 RETURNING `+connectionFields, id, c.Title, c.Root, mimeTypes(c), c.MaxMB, c.State)})
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.ErrNotFound
@@ -340,9 +342,9 @@ func listingStep(l *store.ListingPage) int {
 
 // ConnectionAbsent is Store.ConnectionAbsent: a page of the assets a whole listing did not name — the connection's,
 // taken by a pass, not gone, their mark not the listing's number — by their id, at most limit rows
-// (ConnectionPageLimit when none is named). The statement is one and bounded; a pass that takes the page away
+// (ConnectionPageLimit when none is named — the ceiling, whatever a pass asks above it). The statement is one and bounded; a pass that takes the page away
 // asks again, and the next pass reads the rest. An unknown id answers no row.
-func (s *Store) ConnectionAbsent(ctx context.Context, id int64, limit int) ([]store.Absent, error) {
+func (s *Store) ConnectionAbsent(ctx context.Context, id int64, limit int) ([]store.AbsentAsset, error) {
 	if limit <= 0 || limit > store.ConnectionPageLimit {
 		limit = store.ConnectionPageLimit
 	}
@@ -353,14 +355,14 @@ func (s *Store) ConnectionAbsent(ctx context.Context, id int64, limit int) ([]st
 		return nil, fmt.Errorf("connection absent: %w", mapErr(err))
 	}
 	defer func() { _ = rows.Close() }()
-	out := []store.Absent{}
+	out := []store.AbsentAsset{}
 	for rows.Next() {
 		ar := &absentRow{rows: rows}
 		a, err := scanAsset(ar)
 		if err != nil {
 			return nil, fmt.Errorf("connection absent: %w", mapErr(err))
 		}
-		out = append(out, store.Absent{Asset: *a, Path: ar.path})
+		out = append(out, store.AbsentAsset{Asset: *a, Path: ar.path})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("connection absent: %w", mapErr(err))

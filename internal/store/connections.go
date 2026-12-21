@@ -92,9 +92,9 @@ type ListingPage struct {
 	IDs   []string
 }
 
-// Absent is an asset a whole listing did not name: its row and its concept's path. The pass takes it away as it
+// AbsentAsset is an asset a whole listing did not name: its row and its concept's path. The pass takes it away as it
 // takes a page's deletion — the row at gone through the concept's write, the concept to the trash.
-type Absent struct {
+type AbsentAsset struct {
 	Asset
 	Path string
 }

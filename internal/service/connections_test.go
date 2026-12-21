@@ -404,7 +404,8 @@ func (r *listingRival) Fetch(context.Context, source.Ref) (io.ReadCloser, source
 }
 
 // A listing's last page that another replica kept first reconciles nothing: the marks and the cursor land
-// together or not at all, and the file the relist did not name stands as it was.
+// together or not at all, and the file the relist did not name stands as it was; a listing of two pages, so the
+// number the rival left standing is not the zero a one-page listing would clear.
 func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing.T) {
 	f := newConnectionFixture(t)
 	rival := &listingRival{}
@@ -415,12 +416,13 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c1", true), nil
+			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c1", false), nil
 		},
 		func() ([]source.Change, string, error) {
-			_, err := f.repo.ConnectionSynced(t.Context(), c.ID, "c1", "the-rival's", time.Now(), nil, nil)
+			_, err := f.repo.ConnectionSynced(t.Context(), c.ID, source.WrapListing("c1", false), "the-rival's", time.Now(), nil, nil)
 			require.NoError(t, err)
-			return nil, source.WrapListing("c2", true), nil
+			require.NoError(t, err)
+			return []source.Change{}, source.WrapListing("c2", true), nil
 		},
 	}
 	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
@@ -428,7 +430,7 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	assert.Equal(t, "", status)
 	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts)
 	row, _ := f.repo.GetConnection(t.Context(), c.ID)
-	assert.Equal(t, "c1", row.Cursor)
+	assert.Equal(t, source.WrapListing("c1", false), row.Cursor, "the first page's cursor, enveloped: the listing goes on")
 
 	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
 	require.NoError(t, err)
@@ -438,5 +440,5 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	assert.Equal(t, store.AssetPending, a.State, "nothing is reconciled by a replica that kept not the page")
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
 	assert.Equal(t, "the-rival's", row.Cursor)
-	assert.Equal(t, 0, row.Listing)
+	assert.Equal(t, 1, row.Listing, "the number stands: the rival landed the last page without its marks, and the next turn reads the absent")
 }

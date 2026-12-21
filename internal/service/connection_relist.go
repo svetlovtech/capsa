@@ -5,7 +5,8 @@ package service
 // listing's number where the page's cursor lands. Once the last page landed, the files the listing did not name
 // are gone, each the way a page's deletion goes; never before the last page, and never by a replica that kept
 // not the page. The absent can be more than a page: the listing's number stands on the connection until none is
-// absent, the connection due at once, and a pass takes a page of them away before it reads the provider's.
+// absent, the connection due at once, and a pass takes a page of them away before it reads the provider's. An
+// asset whose gone-write a rule refuses comes back at the next pass, counted, never named.
 
 import (
 	"context"
@@ -41,9 +42,12 @@ func connectionSyncRow(id int64, counts *ConnectionCounts, relisted bool) *store
 // reconcileListing takes a page of the absent away: the assets a whole listing did not name — asked only once the
 // listing's last page landed — each as a page's deletion goes, and then the store's one statement that ends the
 // turn: where an asset is absent still the listing's number stands and the connection is due at once, where none
-// is the number is cleared. The pass's row is written there, last, where something changed. An absent asset whose
-// gone-write a write's rule refuses is left as it stands, as a page's refused change is. full says the page was as
-// long as the bound: more may be absent, and the next pass reads them before the provider's page.
+// is the number is cleared. The pass's row is written there, last, where something changed or the pass ends a
+// relist. An absent asset is read again by its external id, as a page's change is: one another replica took
+// already stands gone and is skipped. One whose gone-write a write's rule refuses — a Task claimed, a version met —
+// is left as it stands and counted, one line a turn, never named: it is asked again at the next pass. full says the
+// assets TAKEN were as many as the store's page — ConnectionPageLimit at most: more may be absent, and the next
+// pass takes them before the provider's page.
 func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *store.Connection, counts *ConnectionCounts, relisted bool) (full bool, err error) {
 	b, err := repo.BundleByID(ctx, c.BundleID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -52,28 +56,40 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 	if err != nil {
 		return false, wrap("bundle by id", err)
 	}
-	limit := s.connectionPage()
+	limit := min(s.connectionPage(), store.ConnectionPageLimit)
 	absent, err := repo.ConnectionAbsent(ctx, c.ID, limit)
 	if err != nil {
 		return false, wrap("connection absent", err)
 	}
+	taken, refused := 0, 0
 	for i := range absent {
-		if err := s.assetGone(ctx, repo, b, c, &absent[i].Asset, absent[i].Path); err != nil {
+		a, p, _, err := repo.AssetByExternal(ctx, c.ID, absent[i].ExternalID)
+		if errors.Is(err, store.ErrNotFound) || err == nil && a.State == store.AssetGone {
+			continue
+		}
+		if err != nil {
+			return false, wrap("asset by external", err)
+		}
+		if err := s.assetGone(ctx, repo, b, c, a, p); err != nil {
 			if refusedByRule(err) {
-				s.logger.Warn("capsa: an asset a listing no longer names was refused by a write's rule; it is left as it stands",
-					"connection", c.ID, "error", oneLine(shortErr(err)))
+				refused++
 				continue
 			}
 			return false, err
 		}
 		counts.Gone++
+		taken++
+	}
+	if refused > 0 {
+		s.logger.Warn("capsa: assets a listing no longer names were refused by a write's rule; they are left as they stand and asked again",
+			"connection", c.ID, "refused", refused)
 	}
 	var audit *store.AuditRow
-	if counts.changed() {
+	if counts.changed() || relisted {
 		audit = connectionSyncRow(c.ID, counts, relisted)
 	}
 	if err := repo.ConnectionReconciled(ctx, c.ID, audit); err != nil {
 		return false, wrap("connection reconciled", err)
 	}
-	return len(absent) == limit, nil
+	return taken == limit, nil
 }

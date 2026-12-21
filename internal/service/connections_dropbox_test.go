@@ -135,14 +135,16 @@ func TestConnectionPassRelistsAnInvalidatedCursorAndTheAbsentAreGone(t *testing.
 	assert.Equal(t, 0, row.Listing)
 }
 
-// The absent go after the last page alone: a relist of two pages names a on its first page and c on its last; b,
-// absent from both, stands pending after the first and is gone after the second — the cursor enveloped, the
-// listing's number on the row, meanwhile.
+// The absent go after the last page alone, and a turn of a listing in progress reconciles nothing at its head: a
+// relist of three pages names a on its first, b on its second and c on its last; d, absent from all, stands pending
+// through the two first turns — gone after the third — and b and c, not named yet, are never taken for absent.
 func TestConnectionPassGoesTheAbsentAfterTheLastPageAlone(t *testing.T) {
 	f, box := newBoxFixture(t)
 	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
 		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
 		dropboxtest.FileMeta("id:b", "/notes/b.txt", 4, "h2"),
+		dropboxtest.FileMeta("id:c", "/notes/c.txt", 3, "h3"),
+		dropboxtest.FileMeta("id:d", "/notes/d.txt", 5, "h4"),
 	}, Cursor: "c1"})
 	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
 		Root: "/notes", MaxMB: 5, Secret: json.RawMessage(boxSecret)})
@@ -154,29 +156,40 @@ func TestConnectionPassGoesTheAbsentAfterTheLastPageAlone(t *testing.T) {
 
 	box.SetPages(map[string]dropboxtest.Page{
 		"c1": {Reset: true},
-		"p1": {Entries: []dropboxtest.Metadata{dropboxtest.FileMeta("id:c", "/notes/c.txt", 3, "h3")}, Cursor: "c9"},
+		"p1": {Entries: []dropboxtest.Metadata{dropboxtest.FileMeta("id:b", "/notes/b.txt", 4, "h2")}, Cursor: "p2", HasMore: true},
+		"p2": {Entries: []dropboxtest.Metadata{dropboxtest.FileMeta("id:c", "/notes/c.txt", 3, "h3")}, Cursor: "c9"},
 	})
 	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
 		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
 	}, Cursor: "p1", HasMore: true})
+	pending := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			a, _, v := f.asset(t, c.ID, "/notes/"+name+".txt")
+			assert.Equal(t, store.AssetPending, a.State, "%s stands pending", name)
+			assert.Equal(t, 1, v, "%s is not written again", name)
+		}
+	}
+	for turn, inner := range []string{"p1", "p2"} {
+		st, err := f.svc.ConnectionPass(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1}, st, "the turn %d of a listing in progress takes nothing away", turn+1)
+		pending("b", "c", "d")
+		row, _ = f.repo.GetConnection(t.Context(), c.ID)
+		got, last, isListing := source.UnwrapListing(row.Cursor)
+		require.True(t, isListing, "the cursor of a listing in progress is kept enveloped: %q", row.Cursor)
+		assert.Equal(t, inner, got)
+		assert.False(t, last)
+		assert.Equal(t, 1, row.Listing)
+		f.now = row.NextPassAt.Add(time.Second)
+	}
+
 	st, err := f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1}, st, "a page in the middle of a listing writes nothing")
-	b, _, _ := f.asset(t, c.ID, "/notes/b.txt")
-	assert.Equal(t, store.AssetPending, b.State, "never after a partial page")
-	row, _ = f.repo.GetConnection(t.Context(), c.ID)
-	inner, last, isListing := source.UnwrapListing(row.Cursor)
-	require.True(t, isListing, "the cursor of a listing in progress is kept enveloped")
-	assert.Equal(t, "p1", inner)
-	assert.False(t, last)
-	assert.Equal(t, 1, row.Listing)
-
-	f.now = row.NextPassAt.Add(time.Second)
-	st, err = f.svc.ConnectionPass(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1, Gone: 1}, st)
-	b, _, _ = f.asset(t, c.ID, "/notes/b.txt")
-	assert.Equal(t, store.AssetGone, b.State, "gone after the last page")
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Gone: 1}, st, "the last page's turn takes the absent away")
+	pending("b", "c")
+	d, _, _ := f.asset(t, c.ID, "/notes/d.txt")
+	assert.Equal(t, store.AssetGone, d.State, "gone after the last page")
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
 	assert.Equal(t, "c9", row.Cursor, "the last page's inner cursor is the change log's")
 	assert.Equal(t, 0, row.Listing)
