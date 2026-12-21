@@ -139,10 +139,10 @@ func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
 }
 
 // The setting on: a base's database that cannot be opened ends the wake with ErrBaseDatabase — the door answers
-// 503, and the provider's next notification asks again — after the wakes that stood. The base whose database
-// cannot open is the one the registry names last: the base before it is woken, and the answer is the error
-// with the count of the one. A pass skips such a base (walkDatabases); a door does not say yes to a wake that
-// did not stand.
+// 503, and the provider's next notification asks again — after the wakes that stood. The home is walked first: a
+// base there holds one connection and a base in a database of its own another, and that database cannot be opened.
+// The home's connection is woken and its wake stands; the base's is not, and the answer is the error with the count
+// of the one. A pass skips such a base (walkDatabases); a door does not say yes to a wake that did not stand.
 func TestWakeConnectionsEndsWithADatabaseThatCannotBeOpened(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
@@ -154,35 +154,42 @@ func TestWakeConnectionsEndsWithADatabaseThatCannotBeOpened(t *testing.T) {
 		}
 		return opener(ctx, database)
 	}
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: closed})
+	logs := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := New(home, nil, logs, Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}
 	reg.Register(dropbox.Name, dropbox.Build)
 	svc.SetSources(reg)
 	ctx := t.Context()
 	tok := &store.Token{Name: "admin", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
-	var first, last string
-	for _, slug := range []string{"own", "two"} {
-		b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
-		require.NoError(t, err)
-		dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
-		_, err = svc.CreateConnection(ctx, tok, b.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5,
-			Secret: json.RawMessage(boxSecret)})
-		require.NoError(t, err)
-		name := store.DatabaseName(b.ID, b.Slug)
-		if first == "" || name < first {
-			first = name
-		}
-		if name > last {
-			last = name
-		}
-	}
-	require.NotEqual(t, first, last, "two bases, two databases")
-	dark = last
-	require.NoError(t, svc.CloseBaseStores(), "nothing held: every store is opened again by the walk")
+	// A base of the home — made as the setting is off — holds one connection; a base in a database of its own another.
+	plain := New(home, nil, logs, Config{})
+	plain.SetSources(reg)
+	h, err := plain.CreateBundle(ctx, "agent", "home", "", "")
+	require.NoError(t, err)
+	require.Empty(t, h.Database, "the base lives in the home")
+	hc, err := plain.CreateConnection(ctx, tok, h.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box at home", Root: "/notes", MaxMB: 5,
+		Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	require.NoError(t, home.ConnectionFailed(ctx, hc.ID, time.Hour), "the next pass an hour away: a wake is seen")
+	b, err := svc.CreateBundle(ctx, "agent", "own", "", "")
+	require.NoError(t, err)
+	require.NotEmpty(t, b.Database, "the base lives in a database of its own")
+	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	c, err := svc.CreateConnection(ctx, tok, b.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5,
+		Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	own, err := svc.storeOf(ctx, b)
+	require.NoError(t, err)
+	require.NoError(t, own.ConnectionFailed(ctx, c.ID, time.Hour), "the next pass an hour away")
+	dark = b.Database
+	svc.baseStores.closeNamed(dark) // its store, open from the make, is let go: the walk opens the database again — and cannot
 
-	body := []byte(`{"list_folder":{"accounts":["dbid:A"]}`)
+	body := []byte(`{"list_folder":{"accounts":["dbid:A"]}}`)
 	n, err := svc.WakeConnections(ctx, dropbox.Name, body, dropboxtest.Signature("app-s", body))
-	assert.ErrorIs(t, err, ErrBaseDatabase, "the base the registry names last cannot be opened: the wake is not yes")
-	assert.Equal(t, 1, n, "the base before it was woken, and its wake stands")
+	assert.ErrorIs(t, err, ErrBaseDatabase, "the base's database cannot be opened: the wake is not yes")
+	assert.Equal(t, 1, n, "the connection of the home was woken before it, and its wake stands")
+	got, err := home.GetConnection(ctx, hc.ID)
+	require.NoError(t, err)
+	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Minute)), "due at once")
 }
