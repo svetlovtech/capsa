@@ -21,8 +21,9 @@
 //     gone — the caller finds no asset for one it never took, and takes one it did away.
 //   - A Google document, sheet or folder is kept in the provider's own format: no size, no media (files.export
 //     answers it) — never a row.
-//   - An access token is exchanged for the refresh token at the token endpoint and kept in memory for its
-//     lifetime as the answer's expires_in says it; the page states no fixed lifetime. A 401 renews it once.
+//   - An access token is exchanged for the refresh token at the token endpoint — source.RefreshGrant, the step
+//     every provider's source shares — and kept in memory for its lifetime as the answer's expires_in says it;
+//     the page states no fixed lifetime. A 401 drops it and the next request exchanges it again, once.
 package gdrive
 
 import (
@@ -36,7 +37,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/source"
@@ -51,7 +51,6 @@ const (
 	oauthEndpoint = "https://oauth2.googleapis.com/token"
 	timeout       = 30 * time.Second
 	maxPage       = 1000
-	renewIn       = time.Minute
 	jsonBound     = 8 << 20
 	maxIDBytes    = 1024
 	// googleApps is the prefix of a type the provider keeps in its own format.
@@ -63,7 +62,7 @@ const (
 
 // Credential is the secret's shape — the JSON an administrator pastes once: the application's id and secret and
 // the refresh token the application was given for the scope drive.readonly. No access token is kept: one runs
-// out within the hour, and the source exchanges the refresh token for it when it is asked for.
+// out within the hour, and the grant exchanges the refresh token for it when it is asked for.
 type Credential struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
@@ -85,7 +84,9 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	if client == nil {
 		client = &http.Client{Timeout: timeout}
 	}
-	return &src{root: o.Root, max: o.MaxBytes, types: slices.Clone(o.MimeTypes), client: client, cred: c}, nil
+	token := source.NewRefreshGrant(client, oauthEndpoint,
+		source.Grant{ClientID: c.ClientID, ClientSecret: c.ClientSecret, RefreshToken: c.RefreshToken})
+	return &src{root: o.Root, max: o.MaxBytes, types: source.Options{MimeTypes: o.MimeTypes}.Takes, client: client, token: token}, nil
 }
 
 // idRunes are the characters an id takes.
@@ -101,15 +102,13 @@ func ID(s string) bool {
 }
 
 type src struct {
-	root   string
-	max    int64
-	types  []string
+	root string
+	max  int64
+	// types is the connection's mime types' filter — source.Options.Takes over the list the connection names.
+	types  func(string) bool
 	client *http.Client
-	cred   Credential
-
-	mu      sync.Mutex
-	access  string
-	expires time.Time
+	// token is the refresh grant at the provider's token endpoint: the access token in memory is its own.
+	token *source.RefreshGrant
 }
 
 // The cursor the source writes: JSON, short. A listing's page carries the start token beside the page's own.
@@ -289,7 +288,7 @@ func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.
 // take maps a file the connection takes to a change; a file it takes not — the provider's own format, a type
 // filtered out, a size over the bound — is no row.
 func (s *src) take(f *file) (source.Change, bool) {
-	if f.ID == "" || strings.HasPrefix(f.MimeType, googleApps) || f.size() > s.max || !s.takes(f.MimeType) {
+	if f.ID == "" || strings.HasPrefix(f.MimeType, googleApps) || f.size() > s.max || !s.types(f.MimeType) {
 		return source.Change{}, false
 	}
 	mt := f.MimeType
@@ -298,22 +297,6 @@ func (s *src) take(f *file) (source.Change, bool) {
 	}
 	return source.Change{ExternalID: f.ID, Name: f.Name, Path: f.Name, MediaType: mt, Size: f.size(), Hash: f.MD5,
 		ModifiedAt: f.modifiedAt(), Link: f.Link}, true
-}
-
-// takes says whether the connection's mime types take the type: an empty list takes every one; «type/*» takes
-// the type.
-func (s *src) takes(mt string) bool {
-	if len(s.types) == 0 {
-		return true
-	}
-	mt = strings.ToLower(mt)
-	for _, t := range s.types {
-		t = strings.ToLower(t)
-		if t == mt || strings.HasSuffix(t, "/*") && strings.HasPrefix(mt, strings.TrimSuffix(t, "*")) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *src) inRoot(f *file) bool { return slices.Contains(f.Parents, s.root) }
@@ -389,14 +372,15 @@ func (s *src) get(ctx context.Context, p string, v url.Values, out any) error {
 func (s *src) open(ctx context.Context, p string, v url.Values) (*http.Response, error) {
 	res, err := s.send(ctx, p, v)
 	if isStatus(err, http.StatusUnauthorized) {
-		s.dropToken()
+		s.token.Drop()
 		res, err = s.send(ctx, p, v)
 	}
 	return res, err
 }
 
+// send is one GET with the access token.
 func (s *src) send(ctx context.Context, p string, v url.Values) (*http.Response, error) {
-	at, err := s.accessToken(ctx)
+	at, err := s.token.Token(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -419,53 +403,4 @@ func (s *src) send(ctx context.Context, p string, v url.Values) (*http.Response,
 		return nil, &statusError{Code: res.StatusCode}
 	}
 	return res, nil
-}
-
-// accessToken answers the access token, exchanged for the refresh token when the one in memory ran near its
-// end. One exchange at a time. The token endpoint's refusal of the grant is the credential's — the refresh
-// token was revoked or invalidated; its 429 and 5xx are a refusal now.
-func (s *src) accessToken(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.access != "" && time.Now().Add(renewIn).Before(s.expires) {
-		return s.access, nil
-	}
-	form := url.Values{"client_id": {s.cred.ClientID}, "client_secret": {s.cred.ClientSecret},
-		"grant_type": {"refresh_token"}, "refresh_token": {s.cred.RefreshToken}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, oauthEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", source.ErrRefused
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := s.client.Do(req)
-	if err != nil {
-		return "", source.ErrRefused
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
-		if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
-			return "", &statusError{Code: res.StatusCode}
-		}
-		return "", fmt.Errorf("%w: the token endpoint answered %d", source.ErrCredential, res.StatusCode)
-	}
-	var out struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int64  `json:"expires_in"`
-	}
-	if json.NewDecoder(io.LimitReader(res.Body, jsonBound)).Decode(&out) != nil || out.AccessToken == "" {
-		return "", fmt.Errorf("%w: the token endpoint's answer is not in its shape", source.ErrCredential)
-	}
-	life := time.Duration(out.ExpiresIn) * time.Second
-	if life <= renewIn {
-		life = 2 * renewIn
-	}
-	s.access, s.expires = out.AccessToken, time.Now().Add(life)
-	return s.access, nil
-}
-
-func (s *src) dropToken() {
-	s.mu.Lock()
-	s.access = ""
-	s.mu.Unlock()
 }

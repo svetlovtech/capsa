@@ -280,6 +280,25 @@ in the pass and never on a write's path, counted as they flow under the
 connection's bound and `CAPSA_FILE_MAX_MB`, stored by their hash and refused
 whole when the stream is not what the pass read.
 
+**A provider's webhook is the one inbound route, and its credential is a
+signature.** `GET /api/v1/hooks/dropbox` and `POST /api/v1/hooks/dropbox`
+(Dropbox, 2026-12-21) stand outside the bearer and are not loopback-only: the
+provider calls them from its own hosts, which no allowlist of capsa's names.
+The `GET` reads a query — a challenge of at most 512 bytes — and echoes it as
+`text/plain` with `X-Content-Type-Options: nosniff`, and nothing else. The `POST`
+reads at most 4 KiB of the body (over it, 413) and interprets none of it before a
+connection's secret verified `X-Dropbox-Signature` — the HMAC-SHA256 of the raw
+body under the application's secret of a Dropbox connection, compared in a time
+that depends on nothing of it; a body no secret signed, or one naming no
+connection's account, is 403, and nothing is read of it past the check. What a
+verified notification does is one thing: the connections of the accounts named
+are made due — `next_pass_at` to now, no cursor, no audit row — and their pass
+calls the provider's documented hosts alone (`api.dropboxapi.com`,
+`content.dropboxapi.com`) and fetches nothing it would not fetch at its tick.
+**An operator must know one thing.** The route answers any caller: its address
+is for the provider's webhook console alone, and a flood of unsigned calls costs
+one HMAC a connection of the provider each — nothing else.
+
 ## The console's login and sessions
 
 A person signs in with a login and a password and gets a session in a cookie.

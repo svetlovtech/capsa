@@ -377,11 +377,26 @@ fails is said in its column and the other column stands; two versions with no
 line between them say «No line changed between v2 and v3»; a version picked
 twice asks for another. «Restore this version» asks once and writes «from» as
 a new version through the editor's path. A task in progress carries a `Lease` fact (who holds it, since
-when, until when; never the token's id). The editor is the whole file in a
-`textarea`; Save and Ctrl+S send `expected_version`, the version the editor
-opened. A 409 is answered in place with two ways out, each asking once: load the
-stored version, or overwrite anyway. Leaving an edited concept asks through the
+when, until when; never the token's id). Leaving an edited concept asks through the
 browser's own confirm.
+
+**The editor** (`browse.jsx`, `markdown-tokens.js`). The whole file is a monospace
+`textarea`, and over it the highlight of its Markdown: the text is read by a
+tokenizer of the console's own — no dependency, no model, no call — into the
+tokens of a reading subset of CommonMark (the frontmatter block, ATX and setext
+headings, emphasis and strong, code spans, fenced and indented code, links and
+images, list markers, block quotes, a thematic break), a token holding the ones
+inside it, and each is drawn as a span of its class in a `pre` over the
+`textarea`, in the palette's colours. The `textarea` alone holds the text — its
+glyphs transparent, its caret its own — and the overlay never edits, selects or
+receives a key: it follows the `textarea`'s scroll and is hidden from a screen
+reader. It stands over the `textarea`, not under it, so a selection stays
+readable under the coloured text (the console's `::selection` is an opaque
+wash). The two share one font, size, line height, padding, border and the
+scrollbar's gutter, so a glyph stands over its glyph whether the text scrolls
+or not. Save and Ctrl+S send `expected_version`, the version the editor opened;
+a 409 is answered in place with two ways out, each asking once: load the stored
+version, or overwrite anyway.
 
 **«The original»** (`reader.jsx`, `Source`). Under the body of a `type: Document`
 concept: one link to the source by its hash — opened in a new tab where a
