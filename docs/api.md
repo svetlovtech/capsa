@@ -85,6 +85,16 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | | `GET /bundles/{slug}/tasks/notes?path=` (`?before=`, `?limit=`) | `read` | `{notes, next_before}` — a task's journal, the newest note first |
 | | `POST /bundles/{slug}/tasks/notes` — `{"path", "text"}` | `write` | `{bundle, path, note}`; **201** |
 | **changes** | `GET /changes` (`?since=`, `?bundle=`, `?limit=`, `?newest=true`) | `read` | the change feed of `memory_changes`: identifiers and versions, never a body |
+| **hooks** | `GET /hooks/dropbox` (`?challenge=`) · `POST /hooks/dropbox` | none — the provider's own call | the challenge echoed as `text/plain` · `{"woken": n}`: the connections of the accounts named are made due at once |
+
+**A provider's webhook** is the one pair of the door that carries no token, and it is not loopback-only:
+Dropbox calls `GET /hooks/dropbox` once to verify the address — the `challenge` of the query is echoed as
+`text/plain` — and `POST /hooks/dropbox` when a folder changed. The body names accounts alone; its
+`X-Dropbox-Signature` is the HMAC-SHA256 of the body under the application's secret, verified against the
+connections of the provider **before the body is read**: the connections of the accounts named are made due
+at once, their pass follows by its cursor, and no row is written — a wake is not a change. A body over 4 KiB
+is 413; a signature no connection's secret made, or a body naming no connection's account, is 403 with
+nothing changed ([`docs/files.md`](files.md) §3).
 
 A task's transitions name the task in the **body**, never in the path: the server's mux cannot
 follow a `{path}` wildcard with a literal. Only the lease's holder completes, fails or releases
@@ -220,7 +230,7 @@ under `/api/admin` too.
 
 - **CORS** — a bearer token has no place in a browser; the door sends no `Access-Control-*`
   header.
-- **Rate limits** beyond the login's (SECURITY.md) and **webhooks**: nothing is pushed
+- **Rate limits** beyond the login's (SECURITY.md) and **a token's webhook**: nothing is pushed
   (`docs/mcp.md` §6a); an automation polls `GET /changes`.
 - **The installation's routes**, which stay under `/api/admin` alone behind `admin`: tokens,
   the login, status, stats, the query log, the audit log, the pulse, a bundle's link graph (the Map's read),

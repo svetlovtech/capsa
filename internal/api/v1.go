@@ -98,6 +98,11 @@ type route struct {
 	keptRow bool
 	// bundleQuery: the route reads a bundle's slug from its query, and the journal keeps that slug alone.
 	bundleQuery bool
+	// open marks a line a provider calls — its webhook, the first inbound call capsa takes: no bearer, no
+	// session, not loopback-only, on /api/v1 alone. It is the one class of the API a caller without a token
+	// reaches; the credential is the signature under a connection's secret, which the handler asks the service to
+	// verify (hooks.go). No journal row: a caller of the route is no account.
+	open bool
 }
 
 // forAnySession is a line of the admin API alone that a session of every account reaches (anySession).
@@ -186,6 +191,13 @@ func both(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 // v1Only is a line of /api/v1 alone.
 func v1Only(method, pattern, scope string, h http.HandlerFunc, d *opDoc) route {
 	return route{method: method, pattern: pattern, scope: scope, h: h, v1: true, doc: d, group: plugin.GroupMemory}
+}
+
+// openRoute is a line a provider calls — its webhook: mounted on /api/v1 alone, behind no gate, named by the
+// index to every token. The credential is the signature under a connection's secret; the handler asks the
+// service, which reads the secret in the one method that knows the provider.
+func openRoute(method, pattern string, h http.HandlerFunc, d *opDoc) route {
+	return route{method: method, pattern: pattern, h: h, v1: true, open: true, doc: d, group: plugin.GroupMemory}
 }
 
 // of is the line as the tool group's: the door holds a caller to the group on this line and nowhere else —
@@ -341,6 +353,13 @@ func (h *Handler) routes() []route {
 		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection),
 		adminOnly("DELETE", "/bundles/{slug}/connections/{id}", h.deleteConnection),
 		adminOnly("POST", "/bundles/{slug}/connections/{id}/sync", h.syncConnection),
+		// Dropbox's webhook — the provider's own call, the first inbound one capsa takes: no bearer, no session
+		// (hooks.go). The verification echoes the challenge; the notification is signed and wakes connections.
+		openRoute("GET", "/hooks/dropbox", h.dropboxChallenge, &opDoc{summary: "Dropbox's verification of its webhook: the challenge of the query echoed as text/plain; no token — the route is the provider's", kind: "hooks",
+			query:    []queryDoc{{"challenge", typeString, "the provider's challenge, echoed as the body"}},
+			bytesDoc: hookChallengeDoc, media: mimeTextPlain, refuses: "400 a challenge over 512 bytes"}),
+		openRoute("POST", "/hooks/dropbox", h.dropboxNotify, &opDoc{summary: "Dropbox's notification: a body naming accounts alone, signed under the application's secret of a connection; the connections of the accounts named are made due at once and their pass follows at its tick — no token, the signature is the credential", kind: "hooks",
+			body: reflect.TypeFor[hookNotifyBody](), answer: reflect.TypeFor[hookWakeView](), refuses: hookRefusesDoc}),
 		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
 		adminOnly("GET", "/users", h.listUsers),
 		adminOnly("POST", "/users", h.createUser),

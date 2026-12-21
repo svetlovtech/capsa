@@ -131,7 +131,7 @@ shown the once.
 The table of the routes (`internal/api/v1.go`) is walked by a test with a fixed set of callers — the
 sessions of an admin, of a member who owns one base, writes in a second and reads a third, of that member
 asking for a base they are not given, of a user whose grants are gone; the tokens `read`, `write` and
-`admin`; and no credential. Every route is in one of six classes, and the class says what each session's
+`admin`; and no credential. Every route is in one of seven classes, and the class says what each session's
 cookie is answered on the admin API:
 
 | Class | The sessions | The routes |
@@ -142,6 +142,7 @@ cookie is answered on the admin API:
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a file stored as written (`PUT …/files/{path}`), a file uploaded as an asset (`POST …/files`), a stored file by its hash (`GET …/files/{sha256}`), a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
 | The union | every member given a base | `GET /bundles`, `GET /changes`; the console's: `GET /search`, `GET /pulse`, `GET /pulse/freshness`, `GET /pulse/growth` |
 | A token route | every session, a reader's included; one whose grants are gone is closed out (401). What the session may do there is the service's to rule | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` |
+| A provider's call | every session, every token and no credential alike: the gate stands nowhere — the line is on `/api/v1` alone and is not loopback-only; the credential is the signature under a connection's secret, which the handler asks the service to verify | Dropbox's webhook: `GET /hooks/dropbox`, `POST /hooks/dropbox` |
 
 The console's lines in the three rows are on `/api/admin` alone, behind `read` or `write`; the others of those
 rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its bundle

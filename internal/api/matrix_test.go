@@ -70,6 +70,10 @@ const (
 	// sees and revokes what is the service's to rule (TestTheTokensRowsOfTheMatrix); a session whose
 	// grants are gone is closed out.
 	theTokens = "200 200 200 200 200 401"
+	// anOpenRoute: a line a provider calls — Dropbox's webhook, on /api/v1 alone: no bearer, no session's scope,
+	// not loopback-only. Every session, every token and a caller with no credential are answered; the credential
+	// is the signature the handler asks the service to verify, which the stub does not (TestDropboxWebhook).
+	anOpenRoute = "200 200 200 200 200 200"
 )
 
 // matrixOf is the matrix as the test reads it: a route as the table has it — the method and the pattern — and
@@ -96,6 +100,8 @@ var matrixOf = map[string]string{
 	"PATCH /bundles/{slug}/connections/{id}":     anAdminOnABase,
 	"DELETE /bundles/{slug}/connections/{id}":    anAdminOnABase,
 	"POST /bundles/{slug}/connections/{id}/sync": anAdminOnABase,
+	"GET /hooks/dropbox":                         anOpenRoute,
+	"POST /hooks/dropbox":                        anOpenRoute,
 	"GET /bundles/{slug}/trash":                  aBaseAtRead,
 	"PUT /bundles/{slug}/files/{path...}":        aBaseAtWrite,
 	"POST /bundles/{slug}/files":                 aBaseAtWrite,
@@ -320,7 +326,9 @@ func TestTheMatrixOfRights(t *testing.T) {
 			}
 			status := write(mux, req).Code
 			expected := http.StatusUnauthorized
-			if i >= len(matrixCallers) && c.name != "none" {
+			if rt.open {
+				expected = http.StatusOK // a line a provider calls: no gate stands, the stub answers every caller
+			} else if i >= len(matrixCallers) && c.name != "none" {
 				expected = http.StatusForbidden
 				if rt.scope == c.name {
 					expected = http.StatusOK

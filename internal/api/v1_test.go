@@ -110,6 +110,8 @@ func TestV1Routes(t *testing.T) {
 		"POST /bundles/{slug}/restore/{path...}": http.StatusConflict,
 		// without superseded_by the delete puts the seeded concept in the trash: no body
 		"DELETE /bundles/{slug}/concepts/{path...}": http.StatusNoContent,
+		// the walk's body carries no signature: the provider's notification is refused, and nothing changed
+		"POST /hooks/dropbox": http.StatusForbidden,
 	}
 	for _, rt := range (&Handler{}).routes() {
 		if !rt.v1 {
@@ -175,6 +177,9 @@ func TestV1Routes(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, call(t, f.h, "PUT", V1Prefix+"/bundles/ghost/concepts/a", f.full, `{"content":"x"}`).status, "the admin API's rule: no bundle is created here")
 		}
 
+		if rt.open {
+			continue // a line a provider calls asks no scope: its credential is the signature (TestDropboxWebhook)
+		}
 		// Without the scope: a read needs read, a write needs write.
 		without := f.writer
 		if rt.method != http.MethodGet {
