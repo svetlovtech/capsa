@@ -1264,7 +1264,8 @@ func refusedRead(err error) bool {
 // reserved, as the answer names them when they are dropped: the answer that stands is never larger than
 // the one measured. An entry that cannot be read stands in its place with error, and counts no opening
 // — nor does one the budget drops: the openings are counted when the list is final, for the entries
-// that stand alone.
+// that stand alone. The journal's row is the documents the answer holds alone: the keys a read adds are
+// kept for an entry that stands, and taken back for one that stands with an error and for one dropped.
 func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (getOutput, *gomcp.CallToolResult) {
 	out := getOutput{Bundle: in.Bundle}
 	asks := in.listAsks()
@@ -1274,16 +1275,19 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		rest, dropped := asks[i+1:], namesOf(asks[i+1:])
 		one := *in
 		one.Path, one.Section, one.Paths, one.Sections = ask.path, ask.section, nil, nil
+		mark := readMark(ctx) // what this read adds to the row's keys is kept for a document the answer holds alone
 		d, res, err := s.readDocument(ctx, tok, &one)
 		if err != nil && !refusedRead(err) {
 			return out, fail("memory_get", err)
 		}
 		if res != nil {
+			readSince(ctx, mark) // an entry with an error and no document
 			entry := documentOutput{Bundle: in.Bundle, Path: service.NormalizePath(ask.path), Section: ask.section, Error: resText(res)}
 			if s.fits(s.listAnswer(in, kept, entry, dropped)) {
 				kept = append(kept, entry)
 				continue
 			}
+			readSince(ctx, mark)
 			out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
 			break
 		}
@@ -1314,6 +1318,7 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 				break
 			}
 		}
+		readSince(ctx, mark)
 		out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
 		break
 	}
@@ -1441,8 +1446,9 @@ func (s *Server) outlineAnswer(base *conceptOutput, text string, headings []serv
 // A call that names a section is read whole first, at the version it names, and the section is taken
 // from that file. Without a section the file is read once: at a version through ConceptAtVersion, as
 // it stands through GetConcept. The outline is nil when the call asked for none. The read counts
-// nothing: readDocument counts the opening once the call is one it answers. The concept
-// a read found is the journal's key, whatever the call goes on to answer — the last one of a list.
+// nothing: readDocument counts the opening once the call is one it answers. A concept
+// a read found is a key of the call's journal row; a list takes the key back when its answer keeps no
+// document of that read.
 // The error is answered beside the answer: a list tells a document's refusal from the call's by it.
 func (s *Server) readFile(ctx context.Context, tok *store.Token, in *getInput) (*service.ConceptView, *service.SectionView, []service.OutlineEntry, *gomcp.CallToolResult, error) {
 	if in.Outline {

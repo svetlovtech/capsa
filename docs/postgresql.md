@@ -1402,9 +1402,10 @@ cursor; `at`; `token_id`, the row's id and never a value; `actor`, the token's
 name as the audit log carries it; `kind`, `tool` or `api` under a check; `name`,
 a tool's name, or the method and the route's pattern with a space between;
 `bundle`, the slug the call names, NULL when it names none; `target`
-(`0024_journal_target.sql`), the key of the one concept a call reads, NULL when
-it reads none; `status` — a tool's `answered`, `is_error` or `refused`, a
-route's three digits; and `ms`. It records use, not knowledge: no counter
+(`0024_journal_target.sql`), the key of a concept a call reads, NULL when it
+reads none; `targets` (`0031_journal_targets.sql`), the keys of the documents a
+read of several answers, in their order, `{}` when there are none; `status` —
+a tool's `answered`, `is_error` or `refused`, a route's three digits; and `ms`. It records use, not knowledge: no counter
 grows, no audit row is written and no feed carries it. No column can hold what
 a call carried — a query, a body or an argument's free text — and no
 credential: the journal takes none from a call, not the bearer, not an
@@ -1429,6 +1430,17 @@ concept the store already holds under it, the store's own name and not the
 journal's doing. Every other call keeps none — a search is the query log's, a
 write the change feed's. No index is the column's: no read filters or orders
 by it.
+
+The `targets` are kept by a read of several documents — `memory_get` with
+`paths` or `sections` — in the order the documents were answered, and `target`
+is then the first of them, so that a reader of `target` alone finds the first
+document and what it found before the column stood. Only the documents the
+answer holds are kept: an entry that stands with an error and one the byte
+budget dropped write none, and a read of one document by `memory_get` keeps
+one key in both. The column is never NULL and has no index of its own. A row
+with a `target` and an empty `targets` — one written before the column, or by
+a route of the API, which reads one concept per route — answers one `targets`
+of a page: the page makes the list of the one key, and writes nothing.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
