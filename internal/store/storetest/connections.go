@@ -513,8 +513,8 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	for _, ext := range []string{"ext-1", "ext-2"} {
 		connectionAsset(t, r, b, made.ID, ext)
 	}
-	gone := func(ext string, listing int) error {
-		return goneUnderListing(r, b, made.ID, ext, listing)
+	gone := func(ext string) error {
+		return goneUnderListing(r, b, made.ID, ext, 1)
 	}
 	stands := func(ext string) {
 		t.Helper()
@@ -525,7 +525,7 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	}
 
 	// The connection reads no listing: a write naming a number is refused, and nothing of it landed.
-	require.ErrorIs(t, gone("ext-1", 1), store.ErrListingMoved)
+	require.ErrorIs(t, gone("ext-1"), store.ErrListingMoved)
 	stands("ext-1")
 
 	// Under the number that stands the write lands — for a file the listing did not name; one it named is not
@@ -534,9 +534,9 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-2"}})
 	require.NoError(t, err)
 	require.True(t, landed)
-	require.ErrorIs(t, gone("ext-2", 1), store.ErrAssetNamed, "the page named ext-2: it is not absent")
+	require.ErrorIs(t, gone("ext-2"), store.ErrAssetNamed, "the page named ext-2: it is not absent")
 	stands("ext-2")
-	require.NoError(t, gone("ext-1", 1))
+	require.NoError(t, gone("ext-1"))
 	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetGone, a.State)
@@ -544,12 +544,12 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-2", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
 	require.NoError(t, err)
 	require.True(t, landed)
-	require.ErrorIs(t, gone("ext-2", 1), store.ErrListingMoved)
+	require.ErrorIs(t, gone("ext-2"), store.ErrListingMoved)
 	stands("ext-2")
 
 	// The content of ext-1 is gone already: the write would send no row, and the guard answers as it does to one
 	// that would — the number moved, and the concept stands at the version the landing write gave it.
-	require.ErrorIs(t, gone("ext-1", 1), store.ErrListingMoved)
+	require.ErrorIs(t, gone("ext-1"), store.ErrListingMoved)
 	a, _, version, err = r.AssetByExternal(ctx, made.ID, "ext-1")
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetGone, a.State)
