@@ -48,6 +48,7 @@ var neverJSON = map[string]string{
 	"store.LinkPos":          "where a page of a concept's links resumes — the way, the kind and the path of its last link; the tool builds it from its opaque cursor and no transport answers it",
 	"store.Filter":           "the parameters of the searches' WHERE clause, built by the service",
 	"store.TypedQuery":       "the page of a typed listing, built by the service",
+	"store.TreeQuery":        "the tree asked of a bundle: a prefix, a depth, a cursor and a limit; the service builds it from the route's parameters",
 	"store.WriteOptions":     "the conditions of a concept write, built by the service",
 	"store.AuditRow":         "what a write records with itself, built by the service",
 	"store.TaskRank":         "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
