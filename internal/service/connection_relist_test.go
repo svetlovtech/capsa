@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/source/gdrive/gdrivetest"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The two rows one turn may write — the head's reconcile and the provider's page — and the turn a change of the
@@ -256,5 +258,85 @@ func TestConnectionPassReconcilesNothingUnderAListingBegunAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, after.Listing, "the replacement's number stands")
 	assert.Equal(t, source.WrapListing("x1", false), after.Cursor, "and its cursor")
+	assert.Len(t, connectionSyncRows(t, f), before, "the stale pass wrote no row")
+}
+
+// landedBetween is the store of a pass whose page of the absent is followed by what a rival does before the pass
+// reads a row of it.
+type landedBetween struct {
+	store.Store
+	after func()
+}
+
+func (s *landedBetween) ConnectionAbsent(ctx context.Context, id int64, listing int, after int64, limit int) ([]store.AbsentAsset, error) {
+	page, err := s.Store.ConnectionAbsent(ctx, id, listing, after, limit)
+	if err == nil && len(page) > 0 {
+		s.after()
+	}
+	return page, err
+}
+
+// The rival lands the replacement listing's first page between the pass's selection of an absent asset and its
+// gone-write: the write was decided under the number the pass saw, the connection stands at another, and the
+// store refuses it — the concept is not written and not trashed, the asset stands, the turn ends skipped and no
+// row is written.
+func TestConnectionPassGoneWriteLandsUnderTheNumberThePassSaw(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("c")}, source.WrapListing("c3", true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 3)
+	// The fourth turn reads the relist: a alone, under a new number; its end takes the first absent — b — away, and
+	// the page is full: c is left for the stale pass's.
+	relister, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.Equal(t, 1, relister.Gone)
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, row.Listing)
+	before := len(connectionSyncRows(t, f))
+
+	// The rival lands the replacement listing's first page — a alone — under the stale pass's selection of c.
+	landed := false
+	between := &landedBetween{Store: f.repo, after: func() {
+		landed = true
+		ok, err := f.repo.ConnectionSynced(t.Context(), c.ID, row.Cursor, source.WrapListing("x1", false), time.Now(), nil,
+			&store.ListingPage{Start: true, IDs: []string{"id:a"}})
+		require.NoError(t, err)
+		require.True(t, ok)
+	}}
+	counts, status, err := f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.True(t, landed, "the pass selected an absent asset")
+	assert.Equal(t, "skipped", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	a, cp, v := f.asset(t, c.ID, "id:c")
+	assert.NotEqual(t, store.AssetGone, a.State, "the file the replacement has not named yet stands")
+	assert.Equal(t, 1, v, "its concept was not written and not trashed")
+	concept, err := f.repo.GetConcept(t.Context(), c.BundleID, cp)
+	require.NoError(t, err, "the concept is live, not in the trash")
+	assert.Equal(t, okf.AssetType, concept.Type)
+	after, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 3, after.Listing, "the replacement's number stands")
 	assert.Len(t, connectionSyncRows(t, f), before, "the stale pass wrote no row")
 }

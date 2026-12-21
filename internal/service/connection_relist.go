@@ -48,7 +48,9 @@ const reconcileAsks = 16
 // turn: where an asset is absent still the listing's number stands and the connection is due at once, where none
 // is the number is cleared. Both under the number the pass saw, c.Listing: where the connection's is another, the
 // listing was begun again under the pass — moved answers true, nothing is reconciled, no row is written, and the
-// turn ends: the files the new listing has not named yet are not absent. The pass's row is written at the end,
+// turn ends: the files the new listing has not named yet are not absent — a gone-write lands only while the connection
+// stands at the number the pass saw, and where it moved under the write the store answers ErrListingMoved and
+// nothing of it landed. The pass's row is written at the end,
 // last, where something changed or the pass ends a relist. An absent asset is read again by its external id, as a
 // page's change is: one another replica took already stands gone and is skipped. One whose gone-write a write's
 // rule refuses — a Task claimed, a version met — is left as it stands and counted, one line a turn, never named:
@@ -82,7 +84,10 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 			if err != nil {
 				return false, false, wrap("asset by external", err)
 			}
-			if err := s.assetGone(ctx, repo, b, c, a, p); err != nil {
+			if err := s.assetGone(ctx, repo, b, c, a, p, c.Listing); err != nil {
+				if errors.Is(err, store.ErrListingMoved) {
+					return false, true, nil // the listing was begun again under the gone-write: nothing landed
+				}
 				if refusedForNow(err) {
 					refused++
 					continue

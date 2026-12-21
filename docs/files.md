@@ -372,7 +372,12 @@ once until none is. A turn of a listing in progress reconciles nothing: a
 page's files are not all named until the last, and under the number the pass
 saw: a listing another pass began again in the meantime is left alone — the
 turn ends as skipped, nothing reconciled, no row written, for the files the
-new listing has not named yet are not absent. A refused absent holds back no
+new listing has not named yet are not absent. The gone-write is under that
+number too: it lands only while the connection stands at it — the request
+holds the connection's row to it — and where a rival moved the number between
+the selection and the write, the store refuses it (`ErrListingMoved`): the
+concept is neither written nor trashed, and the turn ends the same way. A
+refused absent holds back no
 one: the turn asks the page again from the id that follows it, and the refused
 is asked again at the next pass, from the head. A file the change log makes
 while the number stands is marked with it, as a listing's page marks its

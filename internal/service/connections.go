@@ -550,7 +550,7 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 		if !known || a.State == store.AssetGone {
 			return false, nil
 		}
-		if err := s.assetGone(ctx, repo, b, c, a, p); err != nil {
+		if err := s.assetGone(ctx, repo, b, c, a, p, 0); err != nil {
 			return refusedByRule(err), err
 		}
 		counts.Gone++
@@ -600,10 +600,13 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 }
 
 // assetGone is a deletion: the asset's row at gone through its concept's write, then the concept to the trash
-// under the version that write answered.
-func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Connection, a *store.Asset, conceptPath string) error {
+// under the version that write answered. listing is the number of the connection's listing the deletion was
+// decided under — the reconciliation's, whose gone-write lands only while the connection stands at it and
+// answers store.ErrListingMoved where it moved; a page's deletion carries none.
+func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Connection, a *store.Asset, conceptPath string, listing int) error {
 	in := &store.AssetInput{Kind: store.AssetConnection, ConnectionID: c.ID, ExternalID: a.ExternalID, Name: a.Name, Path: a.Path,
-		MediaType: a.MediaType, Size: a.Size, SourceHash: a.SourceHash, SHA256: a.SHA256, ModifiedAt: a.ModifiedAt, Link: a.Link, State: store.AssetGone}
+		MediaType: a.MediaType, Size: a.Size, SourceHash: a.SourceHash, SHA256: a.SHA256, ModifiedAt: a.ModifiedAt, Link: a.Link, State: store.AssetGone,
+		UnderListing: listing}
 	concept := okf.WrapAsset(conceptPath, path.Dir(conceptPath), a.Name, connectionGoneBody(a), a.SHA256, a.MediaType, okf.AssetConnection)
 	res, err := s.writeAssetAs(ctx, connectionToken, b, conceptPath, concept, false, in, "", FileText{Reader: connectionGoneReader}, store.ActionAssetUpsert)
 	if err != nil {

@@ -61,6 +61,11 @@ type AssetInput struct {
 	ModifiedAt   *time.Time
 	Link         string
 	State        string
+	// UnderListing, when positive, is the number of the connection's listing the write was decided under: the
+	// row lands only while the connection stands at it, and the request holds the connection to it — another
+	// number answers ErrListingMoved and nothing of the write lands, the concept with it. The reconciliation's
+	// gone-writes carry it; a page's writes carry none.
+	UnderListing int
 }
 
 // Asset is an asset's row as it stands. The nullable columns are pointers: nil where the row holds NULL.

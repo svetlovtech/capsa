@@ -61,8 +61,22 @@ func insertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput)
 	return mapErr(tx.QueryRowContext(ctx, putAsset(false)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
 }
 
-// upsertAsset is the changed lane's row: the facts set anew under the concept.
+// upsertAsset is the changed lane's row: the facts set anew under the concept. Under AssetInput.UnderListing
+// the connection is held to that number first — a shared lock on its row, so a listing's page that would move
+// it waits for this write, and one that moved it already is seen — and another number answers
+// store.ErrListingMoved before the row is sent.
 func upsertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
+	if a.UnderListing > 0 {
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM connections WHERE id = $1 AND listing = $2 FOR SHARE`,
+			a.ConnectionID, a.UnderListing).Scan(&one)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return store.ErrListingMoved
+		case err != nil:
+			return mapErr(err)
+		}
+	}
 	return mapErr(tx.QueryRowContext(ctx, putAsset(true)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
 }
 

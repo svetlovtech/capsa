@@ -20,6 +20,11 @@ var ErrVersionConflict = errors.New("capsa: version conflict")
 // lease when the write ran.
 var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 
+// ErrListingMoved marks an asset's write refused because the connection stood at another listing than the
+// write named (AssetInput.UnderListing): a reconciliation's gone-write under a listing begun again. Nothing
+// of the write landed.
+var ErrListingMoved = errors.New("capsa: the connection's listing moved under the write")
+
 // ErrConflict marks a write that was sent again, the bounded number of times,
 // and kept answering a transaction conflict. Nothing of it committed.
 var ErrConflict = errors.New("capsa: the write kept conflicting")
