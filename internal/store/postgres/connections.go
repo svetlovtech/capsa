@@ -289,7 +289,8 @@ func (s *Store) ConnectionsDue(ctx context.Context, now time.Time, limit int) ([
 // landed, so a replica that kept not the page marks nothing. The marks are bookkeeping: no row and no wake of
 // their own, and none is ever cleared: a number never repeats on a connection, so an old mark is never mistaken.
 // The listing's first page stands the reconciliation at the head beside its number: nothing of the listing is
-// passed over yet.
+// passed over yet. The page's Number is answered once the transaction stands: a page that did not land, or whose
+// transaction was taken back, leaves it zero.
 func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *store.AuditRow, listing *store.ListingPage) (bool, error) {
 	landed, written := false, false
 	var number int
@@ -305,9 +306,6 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 		landed = err == nil
 		if !landed {
 			return nil
-		}
-		if listing != nil {
-			listing.Number = number
 		}
 		if listing != nil && len(listing.IDs) > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE assets a SET listed = n.listing FROM connections n
@@ -333,6 +331,9 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 	}
 	if written {
 		s.wakeFeed()
+	}
+	if landed && listing != nil {
+		listing.Number = number
 	}
 	return landed, nil
 }

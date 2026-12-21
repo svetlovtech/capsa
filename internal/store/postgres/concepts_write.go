@@ -233,6 +233,13 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		if stored != nil {
 			read = stored.Version
 		}
+		if o.Asset != nil {
+			// A write decided under a listing's number is held to it before its lane is chosen: one that would send
+			// no row answers the guard as the changed lane does.
+			if err := holdListing(ctx, tx, o.Asset); err != nil {
+				return res, read, false, fmt.Errorf("upsert concept: %w", err)
+			}
+		}
 		var id int64
 		switch {
 		case stored == nil:

@@ -500,7 +500,8 @@ func anAssetIsFoundByTheProvidersId(t *testing.T, newStore Factory) {
 
 // aGoneWriteUnderAnotherListingIsRefused: an asset's write that names the connection's listing (UnderListing) lands
 // only while the connection stands at that number — another answers ErrListingMoved, and neither the row nor the
-// concept is written; under the number that stands it lands.
+// concept is written; under the number that stands it lands. A write that would send no row — the content is the
+// concept's already — answers the guard alike; a page that did not land leaves its number zero.
 func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	t.Helper()
 	r := newStore(t)
@@ -541,6 +542,21 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	require.True(t, landed)
 	require.ErrorIs(t, gone("ext-2", 1), store.ErrListingMoved)
 	stands("ext-2")
+
+	// The content of ext-1 is gone already: the write would send no row, and the guard answers as it does to one
+	// that would — the number moved, and the concept stands at the version the landing write gave it.
+	require.ErrorIs(t, gone("ext-1", 1), store.ErrListingMoved)
+	a, _, version, err = r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetGone, a.State)
+	assert.Equal(t, 2, version)
+
+	// A page that did not land — the cursor it was read from is gone — answers its number to nobody: zero stands.
+	rival := &store.ListingPage{Start: true, IDs: []string{"ext-2"}}
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-3", next, nil, rival)
+	require.NoError(t, err)
+	require.False(t, landed)
+	assert.Equal(t, 0, rival.Number)
 }
 
 // goneUnderListing is a pass's gone-write of an asset under the number the pass saw: the row gone, its concept
