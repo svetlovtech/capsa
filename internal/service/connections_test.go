@@ -444,3 +444,105 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	assert.Equal(t, "the-rival's", row.Cursor)
 	assert.Equal(t, 1, row.Listing, "the number stands: the rival landed the last page without its marks, and the next turn reads the absent")
 }
+
+// A relist of more than one page carries its fact on the row of the pass that begins it, written changed or not;
+// the row that ends the listing is the reconcile's, with its counts, and says relisted where the relist is one
+// page. The row says relisted beside the connection's id and its counts — identifiers and numbers alone. The first
+// pass's row says nothing of it: a folder listed for the first time is no relist.
+func TestConnectionPassWritesRelistedOnTheRowThatBeginsARelist(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c0", true), nil
+		},
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c1", false), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c2", true), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c3", false), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c4", true), nil },
+	}
+	syncRows := func() []map[string]any {
+		t.Helper()
+		entries, err := f.repo.AuditAfter(t.Context(), 0, 20)
+		require.NoError(t, err)
+		out := []map[string]any{}
+		for _, e := range entries {
+			if e.Action != store.ActionConnectionSync {
+				continue
+			}
+			detail := map[string]any{}
+			require.NoError(t, json.Unmarshal(e.Detail, &detail), "the row's detail is a JSON object")
+			out = append(out, detail)
+		}
+		return out
+	}
+	turn := func(c *store.Connection) (ConnectionCounts, string) {
+		t.Helper()
+		counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
+		require.NoError(t, err)
+		return counts, status
+	}
+
+	// The first pass: the folder listed on one page, one file made.
+	counts, status := turn(c)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts)
+	rows := syncRows()
+	require.Len(t, rows, 1, "the first pass's row")
+	assert.NotContains(t, rows[0], "relisted", "a folder listed for the first time is no relist")
+
+	// The provider no longer knows the cursor: the relist's first page, changed nothing, writes its row.
+	row, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+	counts, status = turn(row)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts, "the page changed nothing")
+	rows = syncRows()
+	require.Len(t, rows, 2, "the pass that begins the relist writes its row, changed or not")
+	assert.Equal(t, true, rows[1]["relisted"], "and the row says so: %v", rows[1])
+	assert.Equal(t, float64(c.ID), rows[1]["connection"])
+	assert.Equal(t, float64(0), rows[1]["gone"])
+
+	// The relist's last page names nothing: the file is absent, gone — the reconcile's row, with the count; the
+	// fact of the relist is carried by the row that began it.
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+	counts, status = turn(row)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Gone: 1}, counts, "the file the relist did not name is gone")
+	rows = syncRows()
+	require.Len(t, rows, 3, "the pass that ends the relist writes the reconcile's row")
+	assert.Equal(t, float64(1), rows[2]["gone"])
+	assert.NotContains(t, rows[2], "relisted", "a relist of more than one page is said by the row that began it")
+	a, _, _ := f.asset(t, c.ID, "id:a")
+	assert.Equal(t, store.AssetGone, a.State)
+
+	// A second relist over a folder with nothing left: its first page writes its row changed or not; its last
+	// page — nothing absent, nothing changed — writes none.
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+	counts, status = turn(row)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts, "the page changed nothing")
+	rows = syncRows()
+	require.Len(t, rows, 4, "the pass that begins a relist writes its row, changed or not")
+	assert.Equal(t, true, rows[3]["relisted"], "and the row says so: %v", rows[3])
+	assert.Equal(t, float64(c.ID), rows[3]["connection"])
+	assert.Equal(t, float64(0), rows[3]["gone"])
+
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+	counts, status = turn(row)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	assert.Len(t, syncRows(), 4, "the pass that ends the relist writes no row of its own")
+}

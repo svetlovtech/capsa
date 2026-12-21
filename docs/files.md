@@ -371,8 +371,9 @@ above it): a turn takes one page of them away and the connection is due at
 once until none is. A turn of a listing in progress reconciles nothing: a
 page's files are not all named until the last. A file the change log makes
 while the number stands is marked with it, as a listing's page marks its
-files. The pass that begins a relist and the one that ends it write their row
-with `relisted: true`. An absent asset whose gone-write a write's rule refuses
+files. The pass that begins a relist writes its row with `relisted: true`,
+changed or not; the one that ends it does so too where the relist is one
+page. An absent asset whose gone-write a write's rule refuses
 — a Task another token claims, a version met — is left as it stands and asked
 again at the next pass: counted in one line a turn, never named. A changed
 root is a first pass again — the listing left behind stands for nothing — and
