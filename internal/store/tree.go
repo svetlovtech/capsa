@@ -28,7 +28,8 @@ type TreeRow struct {
 	Bytes     int64  `json:"bytes"`
 }
 
-// Tree is one read's answer: the rows in path order — the prefix asked first — and, when the bound cut the rows,
+// Tree is one read's answer: the rows in path order, the prefix asked's own row first whatever the byte order says
+// of its name — and, when the bound cut the rows,
 // Truncated with NextAfter, the last prefix shown: the page after it is asked with it as the cursor. NextAfter is
 // empty on the last page.
 type Tree struct {

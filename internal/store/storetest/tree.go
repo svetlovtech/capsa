@@ -139,6 +139,26 @@ func Tree(t *testing.T, newStore Factory) {
 		assert.Len(t, got.Rows, 6, "a limit over the bound is the bound")
 	})
 
+	t.Run("the row of the prefix asked is the first whatever the byte order says of its name, and the cursor after it keeps what sorts before it", func(t *testing.T) {
+		r := newStore(t)
+		kb := seedBundle(t, r, "kb")
+		seedFull(t, r, kb, &conceptSpec{path: "-inbox/a", typ: typeNote, content: "a"})
+		seedFull(t, r, kb, &conceptSpec{path: "notes/a", typ: typeNote, content: "b"})
+		first, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: 1, Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []store.TreeRow{{Prefix: "/", Depth: 0, Documents: 2, Bytes: 2}}, first.Rows, `"-" sorts before "/" in the byte order, and the root is still the first row`)
+		assert.True(t, first.Truncated)
+		assert.Equal(t, "/", first.NextAfter)
+		second, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: 1, Limit: 1, After: first.NextAfter})
+		require.NoError(t, err)
+		assert.Equal(t, []store.TreeRow{{Prefix: "-inbox/", Depth: 1, Documents: 1, Bytes: 1}}, second.Rows, "the page after the root holds the folder that sorts before it")
+		assert.Equal(t, "-inbox/", second.NextAfter)
+		third, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: 1, Limit: 1, After: second.NextAfter})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"notes/"}, prefixesOf(third.Rows), "and the root's row is not among those after it again")
+		assert.False(t, third.Truncated)
+	})
+
 	t.Run("the rows of another bundle are never in the answer, a slug that has another as its prefix included", func(t *testing.T) {
 		r := newStore(t)
 		seedTree(t, r)

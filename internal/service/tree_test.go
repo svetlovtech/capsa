@@ -105,5 +105,36 @@ func TestBundleTreeIsReadUnderTheTokenAndRefusesWhatIsNotAsked(t *testing.T) {
 		require.ErrorIs(t, err, ErrInvalidPath)
 		_, err = svc.BundleTree(ctx, writer, "nope", store.TreeQuery{Depth: 0})
 		require.ErrorIs(t, err, ErrInvalidDepth, "refused before the bundle is looked for")
+		_, err = svc.BundleTree(ctx, writer, "nope", store.TreeQuery{Depth: 1, After: "notes"})
+		require.ErrorIs(t, err, ErrInvalidPath, "a cursor of another shape is refused before the bundle is looked for, never the first page again")
+		_, err = svc.BundleTree(ctx, writer, "nope", store.TreeQuery{Depth: 1, Limit: store.TreeLimit + 1})
+		require.ErrorIs(t, err, ErrInvalidLimit, "a page over the bound is refused before the bundle is looked for, never cut to the bound")
+		tree, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 1, Limit: -1})
+		require.NoError(t, err, "a limit under one is the bound, the documented default")
+		assert.LessOrEqual(t, len(tree.Rows), store.TreeLimit)
+	})
+
+	t.Run("a folder is not a document, and a cursor is a prefix as a page answers it", func(t *testing.T) {
+		for _, path := range []string{"log/child", "index/inner/x"} {
+			_, _, err := svc.PutConcept(ctx, writer, "kb", path, "---\ntype: Note\n---\nx\n")
+			require.NoError(t, err, path)
+		}
+		for _, prefix := range []string{"log", "index/inner"} {
+			tree, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Prefix: prefix, Depth: 1})
+			require.NoError(t, err, "the folder %q is read: its name is reserved for a document, never for a folder", prefix)
+			require.NotEmpty(t, tree.Rows)
+			assert.Equal(t, prefix+"/", tree.Rows[0].Prefix)
+		}
+		page, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 1, Limit: 3, After: "index/"})
+		require.NoError(t, err)
+		prefixes := make([]string, 0, len(page.Rows))
+		for _, row := range page.Rows {
+			prefixes = append(prefixes, row.Prefix)
+		}
+		assert.Equal(t, []string{"log/", "notes/", "shots/"}, prefixes, "a cursor naming a folder of a reserved name is asked on: the level's rows after it")
+		for _, after := range []string{"log", "notes", "hidden", ".hidden/", "notes//", "../x/"} {
+			_, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 1, After: after})
+			require.ErrorIs(t, err, ErrInvalidPath, "cursor %q", after)
+		}
 	})
 }

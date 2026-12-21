@@ -14,10 +14,13 @@ import (
 // for every folder it stands under: the prefix asked (0) and each level under it down to the depth asked. The middle
 // select counts them by folder — the prefix asked is its own row, "/" when it is the bundle's root, and a folder
 // under it is the prefix asked, the parts of the path down to its level and a slash; the outer one keeps the rows
-// after the cursor, in path order, and cuts them by the limit. The parameters, in order: the two ends of the key
-// range, the statuses, the path prefix asked (a slash at its end, or empty), its length in the key (the slug and
-// its slash included), the depth, the cursor and the limit. The order and the cursor stand under the "C" collation:
-// the byte order of the listings, whatever the database's.
+// after the cursor, in an order of its own — the prefix asked's row first, whatever the byte order says of its
+// name beside its folders' ("-" sorts before "/", and `-inbox/` is still under the root), then the others in path
+// order — and cuts them by the limit. The parameters, in order: the two ends of the key range, the statuses, the
+// path prefix asked (a slash at its end, or empty), its length in the key (the slug and its slash included), the
+// depth, the cursor, the limit and whether the cursor is the row of the prefix asked. The cursor stands on the
+// page before: empty, every row stands after it; the row of the prefix asked, every other row does. The order and
+// the cursor stand under the "C" collation: the byte order of the listings, whatever the database's.
 const treeSQL = `SELECT t.prefix, t.depth, t.documents, t.bytes FROM (
 	SELECT CASE WHEN g.k = 0 THEN CASE WHEN $4 = '' THEN '/' ELSE $4 END
 		ELSE $4::text || array_to_string(d.parts[1:g.k], '/') || '/' END AS prefix, g.k AS depth,
@@ -33,13 +36,14 @@ const treeSQL = `SELECT t.prefix, t.depth, t.documents, t.bytes FROM (
 	CROSS JOIN LATERAL generate_series(0, least($6, cardinality(d.parts) - 1)) AS g(k)
 	GROUP BY 1, 2
 ) t
-WHERE t.prefix > $7 COLLATE "C"
-ORDER BY t.prefix COLLATE "C"
+WHERE (t.depth = 0 AND $7::text = '') OR (t.depth > 0 AND ($9::boolean OR t.prefix > $7 COLLATE "C"))
+ORDER BY (t.depth = 0) DESC, t.prefix COLLATE "C"
 LIMIT $8`
 
 // BundleTree is one read of a bundle's tree: for the folder prefix of q — and the levels under it, up to q.Depth —
 // every path prefix a document stands under, with the count of those documents and the sum of their bytes; the rows
-// in path order, the first page of them. A document is what the default listing shows: a live concept of a current
+// in path order, the row of the prefix asked first — the first page of them. A document is what the default listing
+// shows: a live concept of a current
 // status, and never a Task — a concept in the trash and a deprecated one are counted nowhere. A document's bytes
 // are its content's, as the database holds it; an asset's are its row's size, the file's own, in place of its
 // text's. One statement, over the range of the bundle's keys alone: no row of another bundle is read, and a bundle
@@ -61,7 +65,13 @@ func (s *Store) BundleTree(ctx context.Context, slug string, q store.TreeQuery) 
 	if strings.HasSuffix(q.After, "/") {
 		after = q.After
 	}
-	rs, err := s.db.QueryContext(ctx, treeSQL, lo, keyAfterPrefix(lo), currentStatuses, prefix, utf8.RuneCountInString(lo), depth, after, limit+1)
+	// The row of the prefix asked stands before every other, whatever its name's place in the byte order; a cursor
+	// that names it is the one after which the folders sorting before it come too.
+	root := prefix
+	if root == "" {
+		root = "/"
+	}
+	rs, err := s.db.QueryContext(ctx, treeSQL, lo, keyAfterPrefix(lo), currentStatuses, prefix, utf8.RuneCountInString(lo), depth, after, limit+1, after == root)
 	if err != nil {
 		return nil, fmt.Errorf("bundle tree: %w", mapErr(err))
 	}
