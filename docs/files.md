@@ -323,9 +323,33 @@ Per provider, from its own documentation:
   needs `files.metadata.read` for the notifications
   ([Webhooks](https://www.dropbox.com/developers/reference/webhooks), read on
   2026-12-20). A wake-up alone.
-- **Yandex Disk** — not looked up (2026-12-20: the reference pages
-  tried answered 404). The default stands until the step that builds it reads the
-  reference: polling by the modified time where no webhook stands.
+- **Yandex Disk** — the reference lives under the provider's Yandex 360
+  section and was read there 2026-12-21
+  (`https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/`, every page as
+  markdown with `.md` beside it): a folder's meta-information is
+  `GET /v1/disk/resources?path=&limit=&offset=&sort=`, answered by a
+  `Resource` whose `_embedded.items` are the folder's resources — folders
+  before files whatever the sort — each with `path` (`disk:/foo/photo.png`),
+  `type`, `mime_type`, `size`, `md5` and `modified` (ISO 8601), and no resource
+  id on a personal Disk; a file is downloaded through
+  `GET /v1/disk/resources/download?path=`, which answers a `Link{href}` whose
+  lifetime «is limited», followed once with the same OAuth token; every request
+  carries `Authorization: OAuth <token>`. **The reference names no events feed
+  and no webhook**: the source polls. **What stands** (`internal/source/yandex`,
+  its fake `yandextest`): the listing is asked `sort=modified` and walked
+  ascending from `offset` 0 on every pass — a file strictly newer than the
+  cursor is a change, the oldest first, at most `n`; the cursor is the newest
+  `modified` the pass answered or walked past, as it came, cut at `n` at the
+  n-th change's; the id is the path and the hash `md5:<hex>`; the resolution is
+  a second, and a listing sees no deletion — the pass's reconciliation is the
+  next step's, and a complete listing is this same walk with `total` in the
+  answer. The credential is `{"access_token"}` — a long-lived OAuth token,
+  `ErrCredential` when the provider refuses it — or
+  `{"client_id","client_secret","refresh_token"}` through the shared
+  `RefreshGrant` at `https://oauth.yandex.com/token` ([Update a
+  token](https://yandex.ru/dev/id/doc/en/tokens/refresh-client), read
+  2026-12-21: the answer carries a new refresh token, which the grant does not
+  keep).
 - **S3 as a source** — not in v1: the bucket a store writes to is capsa's own,
   and a source that reads the same bucket would read back what capsa wrote. A
   second bucket as a source is to be weighed after the store is built.
@@ -535,7 +559,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | S3 as a store | a second `filestore.Store` | none — outside `store.Store`, behind the interface of answer 2 |
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
-| Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
+| Yandex Disk as a source — done | `source.Source` over the folder's listing by the modified time, the pass `sync-connections`, the fetch on demand | the worker's list |
 | The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
 | An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |
 
