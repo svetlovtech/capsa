@@ -280,6 +280,19 @@ type Store interface {
 	// whole database, and a concept in the trash is not counted.
 	CountAssetsUnread(ctx context.Context) (int64, error)
 	CountImagesUnembedded(ctx context.Context) (int64, error)
+	// CountImagesUnembeddedBy is the same count by the reason the pass wrote (Asset.Unembedded), "" for a picture
+	// the pass has not judged. The pictures' own pass: ListPendingImagesAfter answers one page of the chunks of an
+	// empty text pending for model — by the rule of the chunks, never by the asset's state, so a model that takes
+	// pictures lists what a model without the capability left — after the chunk key, at most limit rows (no limit
+	// when 0), in the order of the key. SetAssetEmbedded puts the asset at embedded with the stamp, its reason
+	// cleared; SetAssetUnembedded puts it at embedded with the reason and no vector; MarkImagesUnembedded does the
+	// same for every picture of the database pending for model, and answers how many rows it changed. Each answers
+	// whether anything changed; none writes an audit row.
+	CountImagesUnembeddedBy(ctx context.Context) (map[string]int64, error)
+	ListPendingImagesAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingImage, error)
+	SetAssetEmbedded(ctx context.Context, conceptID int64) (bool, error)
+	SetAssetUnembedded(ctx context.Context, conceptID int64, reason string) (bool, error)
+	MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error)
 	// The connections — a folder of a provider one bundle's files are followed by (docs/files.md §4). The doors'
 	// writes — CreateConnection, UpdateConnection, DeleteConnection — take their audit row and write it last, in
 	// the write's own transaction; a view answers the row without the secret (Connection) and the secret is read by

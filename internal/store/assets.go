@@ -19,7 +19,8 @@ const (
 	// AssetRead: the text is the concept's and its chunks wait for their vectors, or no reader took the file
 	// and there is no chunk.
 	AssetRead = "read"
-	// AssetEmbedded: every chunk has its vector.
+	// AssetEmbedded: every chunk has its vector — or a picture's has none and the indexing pass judged it, the
+	// reason in Unembedded: nothing waits for the pass on its behalf, and a model that takes pictures lists it again.
 	AssetEmbedded = "embedded"
 	// AssetFailed: a read failed and an attempt waits.
 	AssetFailed = "failed"
@@ -87,6 +88,42 @@ type Asset struct {
 	FetchedAt     *time.Time `json:"fetched_at"`
 	ReadAt        *time.Time `json:"read_at"`
 	EmbeddedAt    *time.Time `json:"embedded_at"`
+	// Unembedded is why a picture's asset stands at embedded with no vector — one of the AssetUnembedded
+	// reasons — and "" for every other asset. The indexing pass writes it; the state alone cannot say it.
+	Unembedded string `json:"unembedded,omitempty"`
+}
+
+// The reasons a picture stands without a vector, as the indexing pass judges it. Each is the model's or the
+// store's to answer, never a person's to set: a model that takes pictures lists the asset again whatever
+// the reason was.
+const (
+	// AssetUnembeddedNoCapability: the configured model takes no pictures.
+	AssetUnembeddedNoCapability = "no_capability"
+	// AssetUnembeddedType: a type the model does not take.
+	AssetUnembeddedType = "type"
+	// AssetUnembeddedLarge: the bytes are over CAPSA_FILE_MAX_MB.
+	AssetUnembeddedLarge = "large"
+	// AssetUnembeddedNoBytes: the file store holds nothing under the asset's hash.
+	AssetUnembeddedNoBytes = "no_bytes"
+	// AssetUnembeddedRefused: the provider refused the picture.
+	AssetUnembeddedRefused = "refused"
+)
+
+// AssetUnembeddedReasons is the vocabulary, whole: a reason the store is given is one of them.
+var AssetUnembeddedReasons = []string{AssetUnembeddedNoCapability, AssetUnembeddedType, AssetUnembeddedLarge, AssetUnembeddedNoBytes, AssetUnembeddedRefused}
+
+// PendingImage is a stored chunk of a picture — of an empty text — pending for the model: with the asset's hash and
+// media type, by which the indexing pass reads the bytes and asks for the vector. The chunk's text is empty and is
+// not carried.
+type PendingImage struct {
+	ConceptID int64
+	Ord       int
+	Version   int
+	// Path is the concept's: what a log line may name.
+	Path      string
+	SHA256    string
+	MediaType string
+	Size      int64
 }
 
 // AssetCursor is where a page of the waiting assets stopped: the next attempt and the id of its last row.
