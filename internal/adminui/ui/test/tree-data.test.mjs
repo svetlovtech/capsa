@@ -18,15 +18,29 @@ const answer = {
 }
 
 test('the address is the filter: a prefix with its slash there or not, and a depth from 1 to 8', () => {
-  assert.deepEqual(filterOf(''), { prefix: '', depth: DEPTH }, 'no query is the root at one level')
-  assert.deepEqual(filterOf('?prefix=notes/deploy/&depth=3'), { prefix: 'notes/deploy', depth: 3 })
-  assert.deepEqual(filterOf('?prefix=%2Fnotes'), { prefix: 'notes', depth: DEPTH }, 'the slashes come off, the depth is the default')
+  assert.deepEqual(filterOf(''), { prefix: '', depth: DEPTH, after: '' }, 'no query is the root at one level, its first page')
+  assert.deepEqual(filterOf('?prefix=notes/deploy/&depth=3'), { prefix: 'notes/deploy', depth: 3, after: '' })
+  assert.deepEqual(filterOf('?prefix=%2Fnotes'), { prefix: 'notes', depth: DEPTH, after: '' }, 'the slashes come off, the depth is the default')
   for (const asked of ['0', '-1', '9', 'x', '1.5', '']) {
     assert.equal(filterOf(`?depth=${asked}`).depth, DEPTH, `depth=${asked} is not one the route answers`)
   }
   assert.equal(filterOf(`?depth=${MAX_DEPTH}`).depth, MAX_DEPTH)
   assert.equal(folderOf('/notes/deploy/'), 'notes/deploy/')
   assert.equal(folderOf(undefined), '')
+})
+
+test('the cursor survives the address: the way to the rest of a cut page asks the page after it, and a reload keeps it', () => {
+  assert.equal(filterOf('?after=guides%2F').after, 'guides/', 'a cursor is a folder path with its slash, as the route answers it')
+  assert.equal(filterOf('?after=%2F').after, '/', "the root's row is a cursor like any other")
+  assert.equal(filterOf('?prefix=notes&depth=3&after=notes%2Fdeploy%2F').after, 'notes/deploy/')
+  for (const asked of ['guides', '%2Fguides%2F', 'guides%2F%2F']) {
+    assert.equal(filterOf(`?after=${asked}`).after, '', `after=${decodeURIComponent(asked)} is not a prefix a page answers: the first page`)
+  }
+  const page = filterOf(screenURL('kb', { prefix: 'notes', depth: 2, after: 'notes/deploy/' }).split('?')[1])
+  assert.deepEqual(page, { prefix: 'notes', depth: 2, after: 'notes/deploy/' }, 'a link to the rest of a cut page is read back whole')
+  assert.equal(treeURL('kb', page), '/api/admin/bundles/kb/tree?prefix=notes&depth=2&after=notes%2Fdeploy%2F', 'and the read carries the cursor')
+  const level = filterOf(screenURL('kb', { prefix: 'notes/deploy', depth: 2 }).split('?')[1])
+  assert.equal(level.after, '', 'a row opening its level leaves the cursor out, as a depth does')
 })
 
 test('the route is asked with the depth always said; the console address leaves the default out', () => {

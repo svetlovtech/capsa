@@ -34,13 +34,21 @@ function queryOf({ prefix, depth, after, own }) {
   return query ? `?${query}` : ''
 }
 
+// cursorOf is the cursor of an address as the route answers one — a folder's path with a slash at its end, or "/"
+// for the root's row — and '' for anything else: the first page.
+const cursorOf = (after) => {
+  const a = String(after ?? '')
+  return a === '/' || (a !== '' && folderOf(a) === a) ? a : ''
+}
+
 // filterOf is the screen's filter read from an address's query — the URL is the filter, as Browse's: the prefix
-// (a folder, its last slash there or not) and the depth. What the grammar refuses is the default and never an
-// error: an address that makes sense of nothing shows the root at one level.
+// (a folder, its last slash there or not), the depth and the cursor, the last prefix the page before showed. What
+// the grammar refuses is the default and never an error: an address that makes sense of nothing shows the root at
+// one level, its first page.
 export function filterOf(search) {
   const q = new URLSearchParams(String(search ?? ''))
   const depth = Number(q.get('depth'))
-  return { prefix: folderOf(q.get('prefix')).slice(0, -1), depth: inDepth(depth) ? depth : DEPTH }
+  return { prefix: folderOf(q.get('prefix')).slice(0, -1), depth: inDepth(depth) ? depth : DEPTH, after: cursorOf(q.get('after')) }
 }
 
 // treeURL is the read's address — the filter, the depth always said, and where a page stands after one its

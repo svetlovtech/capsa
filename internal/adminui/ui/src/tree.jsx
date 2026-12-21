@@ -106,10 +106,13 @@ function BundleTree({ slug, me }) {
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
-  const { prefix, depth } = filter
-  const url = treeURL(slug, { prefix, depth, inspect })
+  const { prefix, depth, after: cursor } = filter
+  const url = treeURL(slug, { prefix, depth, after: cursor, inspect })
+  const admin = isAdmin(me)
   const [st, setSt] = useState({ url: '', data: null, error: null, tick: 0 })
   useEffect(() => {
+    // The read is the administrator's alone: a member is told so below, and nothing is asked.
+    if (!admin) return
     let live = true
     api.get(url).then(
       (d) => live && setSt((s) => ({ ...s, url, data: d, error: null })),
@@ -118,7 +121,7 @@ function BundleTree({ slug, me }) {
     return () => {
       live = false
     }
-  }, [url, st.tick])
+  }, [url, st.tick, admin])
   const reload = () => setSt((s) => ({ ...s, tick: s.tick + 1 }))
   const open = (to) => {
     window.history.pushState(null, '', BASE + to)
@@ -126,7 +129,7 @@ function BundleTree({ slug, me }) {
   }
 
   const title = `Tree · ${slug}`
-  if (!isAdmin(me))
+  if (!admin)
     return (
       <View title={title}>
         <ScreenSwitch screens={MEMORY_SCREENS} />
@@ -194,43 +197,48 @@ function BundleTree({ slug, me }) {
         </p>
       )}
       {rows.length > 0 && (
-        <table className="tree-table">
-          <thead>
-            <tr>
-              <th scope="col">Folder</th>
-              <th scope="col" className="num">
-                Documents
-              </th>
-              <th scope="col" className="num">
-                Size
-              </th>
-              <th scope="col">Among its level</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.prefix} className="tree-row">
-                <td>
-                  <span className="tree-indent" style={{ '--depth': row.depth }}>
-                    <Open to={screenURL(slug, { prefix: row.prefix, depth })} onOpen={open} className="tree-name" current={folderOf(row.prefix) === folderOf(prefix)}>
-                      {nameOf(row.prefix, slug)}
-                    </Open>
-                    <span className="mono tree-path">{pathSegments(row.prefix, 'tree-seg')}</span>
-                  </span>
-                </td>
-                <td className="num">{count(row.documents)}</td>
-                <td className="num">{sizeOf(row.bytes)}</td>
-                <td>
-                  <span className="tree-bar" aria-hidden="true" style={{ '--share': `${(row.share * 100).toFixed(2)}%` }} />
-                </td>
+        <div className="table-wrap">
+          <table className="tree-table">
+            <thead>
+              <tr>
+                <th scope="col">Folder</th>
+                <th scope="col" className="num">
+                  Documents
+                </th>
+                <th scope="col" className="num">
+                  Size
+                </th>
+                <th scope="col">Among its level</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.prefix} className="tree-row">
+                  <td>
+                    <span className="tree-indent" style={{ '--depth': row.depth }}>
+                      <Open to={screenURL(slug, { prefix: row.prefix, depth })} onOpen={open} className="tree-name" current={folderOf(row.prefix) === folderOf(prefix)}>
+                        {nameOf(row.prefix, slug)}
+                      </Open>
+                      <span className="mono tree-path">{pathSegments(row.prefix, 'tree-seg')}</span>
+                    </span>
+                  </td>
+                  <td className="num">{count(row.documents)}</td>
+                  <td className="num">{sizeOf(row.bytes)}</td>
+                  <td>
+                    <span className="tree-bar" aria-hidden="true" style={{ '--share': `${(row.share * 100).toFixed(2)}%` }} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {after && (
         <p className="state tree-more" role="status">
-          The first {count(rows.length)} folders of this level. <Open to={screenURL(slug, { prefix, depth, after })} onOpen={open}>More</Open>
+          {cursor ? 'The next' : 'The first'} {count(rows.length)} folders of this level.{' '}
+          <Open to={screenURL(slug, { prefix, depth, after })} onOpen={open}>
+            More
+          </Open>
         </p>
       )}
     </View>
