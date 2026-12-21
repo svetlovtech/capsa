@@ -58,14 +58,14 @@ func TestAConnectionWriteThatCommitsItsRowWakesTheFeed(t *testing.T) {
 	told("the change")
 
 	row := store.AuditRow{Actor: "worker:connections", Action: store.ActionConnectionSync}
-	landed, err := s.ConnectionSynced(ctx, made.ID, "", "page-1", due, &row)
+	landed, err := s.ConnectionSynced(ctx, made.ID, "", "page-1", due, &row, nil)
 	require.NoError(t, err)
 	require.True(t, landed)
 	told("the pass that changed something")
 
-	_, err = s.ConnectionSynced(ctx, made.ID, "page-1", "page-2", due, nil)
+	_, err = s.ConnectionSynced(ctx, made.ID, "page-1", "page-2", due, nil, nil)
 	require.NoError(t, err)
-	_, err = s.ConnectionSynced(ctx, made.ID, "", "page-9", due, &row)
+	_, err = s.ConnectionSynced(ctx, made.ID, "", "page-9", due, &row, nil)
 	require.NoError(t, err)
 	silent("a pass without a row and one another replica's write refused")
 

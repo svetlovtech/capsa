@@ -46,20 +46,23 @@ const ConnectionPageLimit = 100
 // Connection is a connection's row as it stands. CursorAt is nil until a pass kept a cursor. Cursor is where the
 // last pass stopped — in no view and no answer: the row's JSON carries the cursor's age alone.
 type Connection struct {
-	ID         int64      `json:"id"`
-	BundleID   string     `json:"bundle_id"`
-	Provider   string     `json:"provider"`
-	Title      string     `json:"title"`
-	Root       string     `json:"root"`
-	MimeTypes  []string   `json:"mime_types"`
-	MaxMB      int        `json:"max_mb"`
-	Cursor     string     `json:"-"`
-	CursorAt   *time.Time `json:"cursor_at"`
-	NextPassAt time.Time  `json:"next_pass_at"`
-	Backoff    int        `json:"backoff"`
-	State      string     `json:"state"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID        int64      `json:"id"`
+	BundleID  string     `json:"bundle_id"`
+	Provider  string     `json:"provider"`
+	Title     string     `json:"title"`
+	Root      string     `json:"root"`
+	MimeTypes []string   `json:"mime_types"`
+	MaxMB     int        `json:"max_mb"`
+	Cursor    string     `json:"-"`
+	CursorAt  *time.Time `json:"cursor_at"`
+	// Listing is the number of the listing the pass reads — 0 where none is being read: bookkeeping of the pass,
+	// in no view and no answer.
+	Listing    int       `json:"-"`
+	NextPassAt time.Time `json:"next_pass_at"`
+	Backoff    int       `json:"backoff"`
+	State      string    `json:"state"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // Check refuses a connection whose facts are not well-formed, before anything is sent. The size bound's ceiling
@@ -78,4 +81,20 @@ func (c *Connection) Check() error {
 		}
 	}
 	return nil
+}
+
+// ListingPage is what a pass hands the store for a page of a listing — the pages that name every file of the
+// connection's folder: whether the page is the listing's first, and the provider's ids of the files the page
+// names, marked with the listing's number. The marks are bookkeeping, as the cursor's write is: no audit row and
+// no feed's wake of their own.
+type ListingPage struct {
+	Start bool
+	IDs   []string
+}
+
+// Absent is an asset a whole listing did not name: its row and its concept's path. The pass takes it away as it
+// takes a page's deletion — the row at gone through the concept's write, the concept to the trash.
+type Absent struct {
+	Asset
+	Path string
 }

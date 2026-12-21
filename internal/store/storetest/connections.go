@@ -59,6 +59,12 @@ func Connections(t *testing.T, newStore Factory) {
 	t.Run("an ill-formed connection, a taken title and an unknown id are refused by name", func(t *testing.T) {
 		anIllFormedConnectionIsRefusedByName(t, newStore)
 	})
+	t.Run("a listing's page marks its files, the absent are a page of the connection's alone, and a finished reconciliation clears the number", func(t *testing.T) {
+		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
+	})
+	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
+		anotherRootIsAFirstPassAgain(t, newStore)
+	})
 	t.Run("an asset is found by the connection and the provider's id of it", func(t *testing.T) {
 		anAssetIsFoundByTheProvidersId(t, newStore)
 	})
@@ -136,7 +142,7 @@ func aChangeSetsAConnectionsSettingsWhole(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 
 	// A pass moved the cursor and a page was refused: one failure stands, and the cursor where it is.
-	_, err = r.ConnectionSynced(ctx, made.ID, "", "page-7", time.Now().Add(time.Hour), nil)
+	_, err = r.ConnectionSynced(ctx, made.ID, "", "page-7", time.Now().Add(time.Hour), nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, r.ConnectionFailed(ctx, made.ID, 2*time.Minute))
 	changed := *made
@@ -148,8 +154,8 @@ func aChangeSetsAConnectionsSettingsWhole(t *testing.T, newStore Factory) {
 	assert.Empty(t, got.MimeTypes, "no type named: every type a reader takes")
 	assert.Equal(t, 5, got.MaxMB)
 	assert.Equal(t, store.ConnectionPaused, got.State)
-	assert.Equal(t, "page-7", got.Cursor, "the cursor is the pass's alone to move")
-	assert.Equal(t, 1, got.Backoff, "and the failures too")
+	assert.Empty(t, got.Cursor, "another root is a first pass again: the cursor stands empty")
+	assert.Equal(t, 1, got.Backoff, "the failures are the pass's alone to forget")
 
 	secret, err := r.ConnectionSecret(ctx, made.ID)
 	require.NoError(t, err)
@@ -321,7 +327,7 @@ func theCursorMovesUnderTheCursorThePassRead(t *testing.T, newStore Factory) {
 
 	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Minute)
 	row := connectionAudit(store.ActionConnectionSync, "worker:connections", map[string]any{"changes": 3})
-	landed, err := r.ConnectionSynced(ctx, made.ID, "", "page-1", next, &row)
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "page-1", next, &row, nil)
 	require.NoError(t, err)
 	require.True(t, landed, "the cursor was what the pass read")
 	got, err := r.GetConnection(ctx, made.ID)
@@ -334,14 +340,14 @@ func theCursorMovesUnderTheCursorThePassRead(t *testing.T, newStore Factory) {
 
 	// A second replica's write of the same page: the cursor is no longer the one it read, so nothing moves and
 	// nothing is recorded.
-	landed, err = r.ConnectionSynced(ctx, made.ID, "", "page-1", next.Add(time.Hour), &row)
+	landed, err = r.ConnectionSynced(ctx, made.ID, "", "page-1", next.Add(time.Hour), &row, nil)
 	require.NoError(t, err)
 	assert.False(t, landed, "refused: another moved the cursor under it")
 	got2, err := r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Equal(t, *got, *got2, "the row stands as the first left it")
 
-	landed, err = r.ConnectionSynced(ctx, made.ID, "page-1", "page-2", next, nil)
+	landed, err = r.ConnectionSynced(ctx, made.ID, "page-1", "page-2", next, nil, nil)
 	require.NoError(t, err)
 	require.True(t, landed, "from the cursor that stands")
 	entries, err := r.AuditAfter(ctx, 0, 10)
@@ -351,7 +357,7 @@ func theCursorMovesUnderTheCursorThePassRead(t *testing.T, newStore Factory) {
 	assert.Equal(t, "worker:connections", entries[1].Actor)
 	assert.JSONEq(t, `{"changes":3}`, string(entries[1].Detail))
 
-	_, err = r.ConnectionSynced(ctx, made.ID+100, "", "page-1", next, &row)
+	_, err = r.ConnectionSynced(ctx, made.ID+100, "", "page-1", next, &row, nil)
 	require.NoError(t, err)
 	entries, err = r.AuditAfter(ctx, 0, 10)
 	require.NoError(t, err)
@@ -482,4 +488,148 @@ func anAssetIsFoundByTheProvidersId(t *testing.T, newStore Factory) {
 	require.NoError(t, err, "found in the trash too")
 	assert.Equal(t, "files/one", path)
 	assert.Equal(t, 2, version, "the trash hides the concept and writes no version")
+}
+
+// connectionAsset seeds an asset a pass took: pending, the connection's, under files/<ext>.
+func connectionAsset(t *testing.T, r store.Store, b *store.Bundle, connID int64, ext string) {
+	t.Helper()
+	_, err := r.UpsertConceptIn(t.Context(), assetConcept(b.ID, "files/"+ext, ext), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: connID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+		MediaType: "application/pdf", Size: 12, State: store.AssetPending}})
+	require.NoError(t, err)
+}
+
+// absentExts answers the provider's ids of the absent the store names, by their id.
+func absentExts(t *testing.T, r store.Store, connID int64, limit int) []string {
+	t.Helper()
+	absent, err := r.ConnectionAbsent(t.Context(), connID, limit)
+	require.NoError(t, err)
+	out := make([]string, 0, len(absent))
+	for i := range absent {
+		out = append(out, absent[i].ExternalID)
+		assert.Equal(t, "files/"+absent[i].ExternalID, absent[i].Path)
+	}
+	return out
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2", "ext-3"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+
+	// A page of a change log marks nothing: no listing is being read.
+	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "page-1", next, nil, nil)
+	require.NoError(t, err)
+	require.True(t, landed)
+	got, err := r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.Listing)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a connection reading no listing has none absent")
+
+	// The listing's first page grows the number and marks the files it names — an id it names that is not there
+	// writes nothing; a second replica's write of the same page marks nothing.
+	landed, err = r.ConnectionSynced(ctx, made.ID, "page-1", "list-1", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1", "ext-2", "ext-none"}})
+	require.NoError(t, err)
+	require.True(t, landed)
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Listing, "a listing's first page grows the number by one")
+	assert.Equal(t, []string{"ext-3"}, absentExts(t, r, made.ID, 10))
+	assert.Equal(t, []string{"ext-3"}, absentExts(t, r, made.ID, 1), "a page of one is one row, by the id")
+	landed, err = r.ConnectionSynced(ctx, made.ID, "page-1", "list-9", next, nil, &store.ListingPage{IDs: []string{"ext-3"}})
+	require.NoError(t, err)
+	assert.False(t, landed, "another replica kept the page first")
+	assert.Equal(t, []string{"ext-3"}, absentExts(t, r, made.ID, 10), "a replica that kept not the page marks nothing")
+	assert.Empty(t, absentExts(t, r, made.ID+100, 10), "an unknown connection has none")
+
+	// A page of the listing after its first marks and does not grow.
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-2", next, nil, &store.ListingPage{IDs: []string{"ext-3"}})
+	require.NoError(t, err)
+	require.True(t, landed)
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Listing)
+	assert.Empty(t, absentExts(t, r, made.ID, 10))
+
+	// The reconciliation ends where none is absent: the number is cleared, and the row it is given is written.
+	before := time.Now().Add(-time.Second)
+	row := connectionAudit(store.ActionConnectionSync, "worker:connection", map[string]any{"gone": 1})
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, &row))
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.Listing, "the number is cleared where none is absent")
+	assert.False(t, got.UpdatedAt.Before(before))
+	entries, err := r.AuditAfter(ctx, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 2, "the make and the pass's row; the marks none")
+	assert.Equal(t, store.ActionConnectionSync, entries[1].Action)
+
+	// A new listing names one file: the two it does not name are absent — the marks of the listing before, a
+	// number the cleared one grew to again, stand for nothing; a page of one leaves one — the number stands, the
+	// next pass due at once, the row written; the ones left gone are not absent, and the number is cleared.
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-2", "list-3", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
+	require.NoError(t, err)
+	require.True(t, landed)
+	assert.Equal(t, []string{"ext-2", "ext-3"}, absentExts(t, r, made.ID, 10))
+	assert.Equal(t, []string{"ext-2"}, absentExts(t, r, made.ID, 1))
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, &row))
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Listing, "the number stands where one is absent still")
+	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)), "due at once: the next pass takes the rest")
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-2", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: made.ID, ExternalID: "ext-2", Kind: store.AssetConnection, Name: "ext-2", Path: "folder-1/ext-2",
+		MediaType: "application/pdf", Size: 12, State: store.AssetGone}})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-3", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: made.ID, ExternalID: "ext-3", Kind: store.AssetConnection, Name: "ext-3", Path: "folder-1/ext-3",
+		MediaType: "application/pdf", Size: 12, State: store.AssetGone}})
+	require.NoError(t, err)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a gone asset is not absent")
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, nil))
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.Listing)
+
+	err = r.ConnectionReconciled(ctx, made.ID+100, nil)
+	require.ErrorIs(t, err, store.ErrNotFound, "an unknown id is refused by name")
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func anotherRootIsAFirstPassAgain(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "page-1", next, nil, nil)
+	require.NoError(t, err)
+	require.True(t, landed)
+
+	// The same root: the cursor, its instant and the next pass are the pass's.
+	same := aConnection(b.ID, next)
+	same.Root, same.Cursor, same.CursorAt = "folder-1", "page-1", nil
+	got, err := r.UpdateConnection(ctx, made.ID, same, "", store.AuditRow{Action: store.ActionConnectionUpdate})
+	require.NoError(t, err)
+	assert.Equal(t, "page-1", got.Cursor)
+	assert.True(t, next.Equal(got.NextPassAt), "the same root moves nothing of the pass")
+
+	// Another root: a first pass again — the cursor empty, its instant NULL, the next pass now.
+	before := time.Now().Add(-time.Second)
+	other := aConnection(b.ID, next)
+	other.Root = "folder-2"
+	got, err = r.UpdateConnection(ctx, made.ID, other, "", store.AuditRow{Action: store.ActionConnectionUpdate})
+	require.NoError(t, err)
+	assert.Empty(t, got.Cursor)
+	assert.Nil(t, got.CursorAt)
+	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)), "due at once")
+	assert.False(t, got.NextPassAt.Before(before))
 }

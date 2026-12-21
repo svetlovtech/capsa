@@ -415,12 +415,18 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 			return counts, "", err
 		}
 	}
+	// A listing's page keeps its cursor enveloped until the last page: there the source's own cursor is kept — the
+	// change log's — for the pass that follows reads the log, not the listing.
+	keep := cursor
+	if inner, isListing, last := source.UnwrapListing(cursor); isListing && last {
+		keep = inner
+	}
 	var audit *store.AuditRow
 	if counts.changed() {
 		audit = &store.AuditRow{Actor: ConnectionActor, Action: store.ActionConnectionSync,
 			Extra: map[string]any{"connection": c.ID, "created": counts.Created, "updated": counts.Updated, "gone": counts.Gone}}
 	}
-	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, cursor, s.now().Add(connectionInterval), audit)
+	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, keep, s.now().Add(connectionInterval), audit, nil)
 	if err != nil {
 		return counts, "", wrap("connection synced", err)
 	}

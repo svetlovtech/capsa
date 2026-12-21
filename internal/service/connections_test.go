@@ -214,7 +214,7 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptThePage(t *testing.T) {
 	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
 	require.NoError(t, err)
 	rival.moved = func() {
-		_, err := f.repo.ConnectionSynced(t.Context(), c.ID, "", "the-rival's", time.Now(), nil)
+		_, err := f.repo.ConnectionSynced(t.Context(), c.ID, "", "the-rival's", time.Now(), nil, nil)
 		require.NoError(t, err)
 	}
 	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)

@@ -40,7 +40,7 @@ func TestAMoveCarriesTheConnectionsTheirSecretsAndTheAssets(t *testing.T) {
 	// An asset of the base under its connection, written as a pass writes one: the concept's own write.
 	anAsset(s, b, "files/one", made.ID, "ext-1")
 	// The connection's cursor is where a pass left it.
-	landed, err := s.ConnectionSynced(ctx, made.ID, "", "page-3", time.Now().Add(time.Hour), nil)
+	landed, err := s.ConnectionSynced(ctx, made.ID, "", "page-3", time.Now().Add(time.Hour), nil, nil)
 	require.NoError(t, err)
 	require.True(t, landed)
 
