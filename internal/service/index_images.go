@@ -1,0 +1,196 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The pictures' step of the indexing pass (docs/files.md §8): a picture's chunk is one, of an empty text, and is
+// never sent to the text's path. Its vector is the model's image path's — a document's vector, stored as a text's
+// is, under the concept's version and with the model that made it.
+
+// imageUnembeddedReason says whether err is the model's or the store's refusal of one picture — a reason for it
+// to stand without a vector — and names it. A failure that names none (a timeout, a provider away, a caller whose
+// time is over) is no reason: the picture waits for the next pass.
+func imageUnembeddedReason(err error) (string, bool) {
+	switch {
+	case errors.Is(err, embed.ErrImageType):
+		return store.AssetUnembeddedType, true
+	case errors.Is(err, embed.ErrImageLarge):
+		return store.AssetUnembeddedLarge, true
+	case errors.Is(err, ErrAssetBytes), errors.Is(err, store.ErrNotFound):
+		return store.AssetUnembeddedNoBytes, true
+	case embed.Classify(err) == embed.ClassRefused:
+		return store.AssetUnembeddedRefused, true
+	}
+	return "", false
+}
+
+// indexImages is the pictures' step of the indexing pass on one database: the chunks of an empty text pending for
+// the configured identity, page by page — by the rule of the chunks, so a model that takes pictures lists what a
+// model without the capability left —, each read from the file store under its hash, within CAPSA_FILE_MAX_MB,
+// and embedded. A model without the capability embeds nothing: every picture pending for it is put at embedded with
+// the reason no_capability in one statement, which changes nothing on the ticks that follow. A picture the model or
+// the store refuses by name stands at embedded with its reason and no vector; a failure that names none ends the
+// step there and the pictures wait for the next pass. What it did is summed into total. The bytes never reach a
+// log line, an error or an answer: a path and a reason alone.
+func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, total *IndexResult) error {
+	if s.embed == nil {
+		return ErrNoEmbeddings
+	}
+	ie, ok := embed.ImageEmbedderOf(s.embed)
+	if !ok {
+		n, err := repo.MarkImagesUnembedded(ctx, s.chunkIdentity(), store.AssetUnembeddedNoCapability)
+		if err != nil {
+			return fmt.Errorf("index images: %w", err)
+		}
+		total.ImagesUnembedded += int(n)
+		return nil
+	}
+	after := store.ChunkKey{}
+	for {
+		page, err := repo.ListPendingImagesAfter(ctx, batch, s.chunkIdentity(), after)
+		if err != nil {
+			return fmt.Errorf("index images: %w", err)
+		}
+		if err := s.indexImagePage(ctx, repo, ie, page, total); err != nil {
+			return fmt.Errorf("index images: %w", err)
+		}
+		if len(page) < batch {
+			return nil
+		}
+		after = store.ChunkKey{ConceptID: page[len(page)-1].ConceptID, Ord: page[len(page)-1].Ord}
+	}
+}
+
+// indexImagePage embeds one page of pictures. Each is read first: one the store or the bound refuses by name is put
+// at embedded with its reason and is not sent. The rest go as a batch; a batch the provider refused is asked for one
+// picture at a time — at most indexProbe with nothing stored before the provider is taken for down —, and one
+// refused alone stands with its reason, or stays pending when the failure names none.
+func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed.ImageEmbedder, page []store.PendingImage, total *IndexResult) error {
+	var kept []store.PendingChunk
+	var images []embed.Image
+	for i := range page {
+		p := &page[i]
+		img, err := s.imageOf(ctx, p)
+		if err != nil {
+			reason, ok := imageUnembeddedReason(err)
+			if !ok {
+				return err
+			}
+			c := pendingImageChunk(p)
+			s.imageUnembedded(ctx, repo, &c, reason, total)
+			continue
+		}
+		kept = append(kept, pendingImageChunk(p))
+		images = append(images, img)
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	vecs, batchErr := ie.EmbedImage(ctx, images)
+	if ctx.Err() != nil {
+		return fmt.Errorf("embed pictures: %w", ctx.Err())
+	}
+	if batchErr == nil {
+		return s.storeImages(ctx, repo, kept, vecs)
+	}
+	stored := 0
+	for i := range kept {
+		if ctx.Err() != nil {
+			return fmt.Errorf("embed pictures: %w", ctx.Err())
+		}
+		one, err := ie.EmbedImage(ctx, images[i:i+1])
+		if err != nil {
+			if reason, ok := imageUnembeddedReason(err); ok {
+				s.imageUnembedded(ctx, repo, &kept[i], reason, total)
+				continue
+			}
+			total.refuse(&kept[i], err)
+			if i+1 >= indexProbe && stored == 0 {
+				return fmt.Errorf("embed pictures: %w", err)
+			}
+			continue
+		}
+		if err := s.storeImages(ctx, repo, kept[i:i+1], one); err != nil {
+			return err
+		}
+		stored++
+	}
+	return nil
+}
+
+// pendingImageChunk is the picture's chunk as its vector is stored by: its concept, its ordinal and the version the
+// vector is stored under.
+func pendingImageChunk(p *store.PendingImage) store.PendingChunk {
+	return store.PendingChunk{ConceptID: p.ConceptID, Ord: p.Ord, Version: p.Version, Path: p.Path}
+}
+
+// imageOf reads a picture's bytes from the file store, by the hash alone, within CAPSA_FILE_MAX_MB: a row whose
+// size is over the bound is refused before a byte is read, and a stream that flows past it is refused whole. The
+// media type is the row's — what the reader of the bytes named them at the upload, never a client's alone.
+func (s *Service) imageOf(ctx context.Context, p *store.PendingImage) (embed.Image, error) {
+	bound := s.FileMaxBytes()
+	if p.Size > bound {
+		return embed.Image{}, embed.ErrImageLarge
+	}
+	fs, err := s.assetStore()
+	if err != nil {
+		return embed.Image{}, err
+	}
+	rc, err := fs.Open(ctx, p.SHA256)
+	if err != nil {
+		return embed.Image{}, fmt.Errorf("open the picture %s: %w", p.Path, err)
+	}
+	defer func() { _ = rc.Close() }()
+	data, err := io.ReadAll(io.LimitReader(rc, bound+1))
+	if err != nil {
+		return embed.Image{}, fmt.Errorf("read the picture %s: %w", p.Path, err)
+	}
+	if int64(len(data)) > bound {
+		return embed.Image{}, embed.ErrImageLarge
+	}
+	return embed.Image{MediaType: p.MediaType, Data: data}, nil
+}
+
+// storeImages stores each picture's vector — as a text's is stored, under the version, with the model that made
+// it — and, where it was stored, puts the asset at embedded: the reason cleared, the stamp written. A concept
+// written again meanwhile kept its old chunk's vector out: that chunk is the new write's to embed, and its asset's
+// state is left to that write.
+func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []store.PendingChunk, vecs [][]float32) error {
+	if len(vecs) != len(chunks) {
+		return fmt.Errorf("store embeddings: %d vectors for %d pictures", len(vecs), len(chunks))
+	}
+	for i, c := range chunks {
+		n, err := repo.SetChunkEmbeddings(ctx, c.ConceptID, c.Version, s.chunkIdentity(), []int{c.Ord}, [][]float32{vecs[i]})
+		if err != nil {
+			return fmt.Errorf("store embeddings: %w", err)
+		}
+		if n == 0 {
+			continue
+		}
+		if _, err := repo.SetAssetEmbedded(ctx, c.ConceptID); err != nil {
+			return fmt.Errorf("store embeddings: %w", err)
+		}
+	}
+	return nil
+}
+
+// imageUnembedded puts a picture's asset at embedded with the reason it stands without a vector, and counts it
+// when the row changed: the path and the reason are the line, never a byte.
+func (s *Service) imageUnembedded(ctx context.Context, repo store.Store, c *store.PendingChunk, reason string, total *IndexResult) {
+	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason)
+	if err != nil {
+		s.logger.Warn("capsa: a picture's state was not written", "path", c.Path, "error", err)
+		return
+	}
+	if changed {
+		total.ImagesUnembedded++
+		s.logger.Info("capsa: a picture stands without a vector", "path", c.Path, "reason", reason)
+	}
+}
