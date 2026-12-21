@@ -28,9 +28,13 @@ const JournalPrunePage = 1000
 // them; Name is a tool's name, or on the API the method and the route's pattern with a space between.
 // Bundle is the slug the call names — what it sent as `bundle`, an argument or a `{slug}` of the path:
 // the one argument a row keeps, a refused call's too, and only when it is spelled as a slug — and empty
-// when it names none. Target is the key of the concept a call reads — `slug/path`, as the query log's hit keys
+// when it names none. Target is the key of a concept a call reads — `slug/path`, as the query log's hit keys
 // spell it — for a tool or a route that reads one concept alone (memory_get, the GET of one concept's file) and
-// empty for every other call: a search is the query log's, a write the change feed's. An identifier: kept only
+// empty for every other call: a search is the query log's, a write the change feed's. Targets is every key of
+// the concepts a read answered, in the order the documents were answered — Target its first: one key for a read
+// of one document, each for a read of several (memory_get with `paths` or `sections`), and none for a call that
+// reads no concept. A row with a Target and no Targets — one written before the column, or by a route of the
+// API, which reads one concept per route — answers one Targets of a page. An identifier: kept only
 // when the slug is a slug and the path is one a concept may have, never a refused path's text. No other field
 // holds content: never a query, a body, another argument or a token's value.
 type JournalEntry struct {
@@ -42,6 +46,7 @@ type JournalEntry struct {
 	Name    string    `json:"name"`
 	Bundle  string    `json:"bundle,omitempty"`
 	Target  string    `json:"target,omitempty"`
+	Targets []string  `json:"targets,omitempty"`
 	Status  string    `json:"status"`
 	Ms      int       `json:"ms"`
 }
