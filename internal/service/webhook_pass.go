@@ -233,7 +233,12 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 		if err != nil {
 			attempts := log.attempts + 1
 			next := nextWebhookAttempt(attempts, s.now())
-			werr := s.failWebhook(ctx, tok.ID, log.base, ch.Cursor, status, attempts, next)
+			var werr error
+			if log.base == "" {
+				werr = s.repo.WebhookFailed(ctx, tok.ID, ch.Cursor, status, attempts, next)
+			} else {
+				werr = s.repo.WebhookCursorFailed(ctx, tok.ID, log.base, ch.Cursor, status, attempts, next)
+			}
 			if werr != nil && !errors.Is(werr, store.ErrNotFound) {
 				s.webhookWarn(werr, "the webhook's failure was not recorded", tok.Name)
 			}
@@ -263,15 +268,6 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 		out.Posted++
 		*budget--
 	}
-}
-
-// failWebhook records a post the receiver did not take on the log's own state: the home's columns, or the cursors'
-// row of a base's log.
-func (s *Service) failWebhook(ctx context.Context, id, base string, cursor int64, status, attempts int, next *time.Time) error {
-	if base == "" {
-		return s.repo.WebhookFailed(ctx, id, cursor, status, attempts, next)
-	}
-	return s.repo.WebhookCursorFailed(ctx, id, base, cursor, status, attempts, next)
 }
 
 // postWebhook sends one change: the feed's row as the body — WebhookEvent, identifiers alone — signed over

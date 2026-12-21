@@ -53,17 +53,14 @@ const (
 	// The cursors: the same state on the log of a base in a database of its own, a row of the home's. Each stands on a
 	// token that still names a webhook — the set and the clear take the delivery over — and writes no other row.
 	//
-	//nolint:gosec // G101: a statement's text, not a credential
 	placeWebhookCursorSQL = `INSERT INTO token_webhook_cursors (token_id, database, cursor)
 		SELECT $1::text, $2::text, $3::bigint WHERE EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
 		ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor`
-	//nolint:gosec // G101: a statement's text, not a credential
 	deliverWebhookCursorSQL = `UPDATE token_webhook_cursors c
 		SET cursor = $3, attempts = 0, next_attempt_at = NULL, last_status = $4, failing_since = NULL
 		WHERE c.token_id = $1 AND c.database = $2
 			AND EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
 		RETURNING c.token_id`
-	//nolint:gosec // G101: a statement's text, not a credential
 	failWebhookCursorSQL = `UPDATE token_webhook_cursors c
 		SET attempts = $4, next_attempt_at = $6, last_status = $5,
 			failing_since = COALESCE(failing_since, clock_timestamp()),
@@ -74,11 +71,9 @@ const (
 		RETURNING c.token_id`
 	// resetWebhookCursorsSQL starts the delivery over on every base's log, as the set does on the home's: the count of
 	// the given up stays, as the token's column does.
-	//nolint:gosec // G101: a statement's text, not a credential
 	resetWebhookCursorsSQL = `UPDATE token_webhook_cursors
 		SET cursor = NULL, attempts = 0, next_attempt_at = NULL, last_status = NULL, failing_since = NULL
 		WHERE token_id = $1`
-	//nolint:gosec // G101: a statement's text, not a credential
 	clearWebhookCursorsSQL = `DELETE FROM token_webhook_cursors WHERE token_id = $1`
 )
 
@@ -93,8 +88,6 @@ var webhookDueSQL = `SELECT ` + tokenColumns + ` FROM tokens
 	ORDER BY created_at ASC, id ASC`
 
 // webhookCursorsSQL is the cursors of the tokens named, each row with the token it belongs to.
-//
-//nolint:gosec // G101: a statement's text, not a credential
 const webhookCursorsSQL = `SELECT token_id, database, cursor, attempts, next_attempt_at, last_status, failing_since, given_up
 	FROM token_webhook_cursors WHERE token_id = ANY($1) ORDER BY token_id, database`
 
