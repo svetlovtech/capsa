@@ -67,6 +67,7 @@ func Connections(t *testing.T, newStore Factory) {
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
 		aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t, newStore)
 		aCreateAndARevivalAreHeldToTheListing(t, newStore)
+		aFileOfADroppedConnectionIsClaimedByItsNextOne(t, newStore)
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
 		aStalePassKeepsTheNewerMark(t, newStore)
@@ -623,6 +624,52 @@ func aCreateAndARevivalAreHeldToTheListing(t *testing.T, newStore Factory) {
 	require.NoError(t, err, "live again")
 }
 
+// aFileOfADroppedConnectionIsClaimedByItsNextOne: a drop leaves the asset rows with no connection; a connection made
+// again under the same title lists the same file, and its write — the concept's body the same, the unchanged lane —
+// takes the row for the connection: found by its external id from then on, its mark the write's alone, never the
+// dropped connection's number, which would stand against the new listing. An upload's row is left alone.
+func aFileOfADroppedConnectionIsClaimedByItsNextOne(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	due := time.Now().Add(time.Hour)
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, due), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAsset(t, r, b, made.ID, "ext-1")
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "ext-1"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+		MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: 7}})
+	require.NoError(t, err)
+	require.NoError(t, r.DeleteConnection(ctx, made.ID, connectionAudit(store.ActionConnectionDelete, "admin:ada", nil)))
+
+	// The same title again: its page's write finds the concept's body its own, and the row is the connection's.
+	again, err := r.CreateConnection(ctx, aConnection(b.ID, due), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	_, _, _, err = r.AssetByExternal(ctx, again.ID, "ext-1")
+	require.ErrorIs(t, err, store.ErrNotFound, "the dropped connection's row is nobody's")
+	page := &store.ListingPage{Start: true, IDs: []string{"ext-9"}}
+	landed, err := r.ConnectionSynced(ctx, again.ID, "", "list-1", due, nil, page)
+	require.NoError(t, err)
+	require.True(t, landed)
+	res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "ext-1"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: again.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+		MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: page.Number}})
+	require.NoError(t, err)
+	assert.False(t, res.Changed, "the concept was not written")
+	a, _, version, err := r.AssetByExternal(ctx, again.ID, "ext-1")
+	require.NoError(t, err, "the row is found by the connection and its external id")
+	require.NotNil(t, a.ConnectionID)
+	assert.Equal(t, again.ID, *a.ConnectionID)
+	assert.Equal(t, store.AssetPending, a.State)
+	assert.Equal(t, 1, version, "the concept was not written")
+	// The mark is the write's alone — the number the write names is the row's, so the file is not absent under the
+	// listing that stands; the dropped connection's 7, kept, would stand against it and the file would be absent.
+	assert.Empty(t, absentUnder(t, r, again.ID, page.Number, 10), "the row carries the write's number")
+	_, _, _, err = r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.ErrorIs(t, err, store.ErrNotFound, "and the dropped connection's still")
+}
+
 // aGoneWriteOverATrashedGoneConceptAnswersUnchanged: two replicas on one deletion. The first's gone-write lands and
 // its trash follows; the second's — which read the file pending before — meets the concept in the trash holding the
 // gone body already. It answers as a write that changes nothing: the version the deletion gave, no liveAgain and no
@@ -657,6 +704,18 @@ func aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t *testing.T, newStore Fa
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetGone, a.State)
 	assert.Equal(t, first.Version, version)
+}
+
+// absentUnder answers the provider's ids of the absent under a number the caller names, from the head.
+func absentUnder(t *testing.T, r store.Store, connID int64, listing, limit int) []string {
+	t.Helper()
+	absent, err := r.ConnectionAbsent(t.Context(), connID, listing, 0, limit)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(absent))
+	for _, a := range absent {
+		ids = append(ids, a.ExternalID)
+	}
+	return ids
 }
 
 // goneUnderListing is a pass's gone-write of an asset under the number the pass saw: the row gone, its concept

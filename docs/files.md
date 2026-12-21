@@ -451,7 +451,12 @@ on one selection: the second's gone-write finds the concept in the trash with
 the gone body already, and answers as a write that changes nothing — the
 concept is never brought back only to be put away again; a trash that finds
 the concept gone already is the other replica's. The pass goes on past it,
-uncounted, and the turn is not its end. A number is never taken twice on a connection, and a row keeps the
+uncounted, and the turn is not its end. A connection dropped leaves its
+files' rows with no connection; one made again under the same title lists the
+same files, and its write — the concept's text its own, nothing changed —
+takes the row for the connection, with the write's mark alone: found by its
+id from then on, marked by the page that lands after, never asked as absent.
+An upload's row is never taken so. A number is never taken twice on a connection, and a row keeps the
 greater mark: a pass that read the connection under an old listing and writes
 after a newer one marked the file leaves the newer mark — the file stays named
 by the listing that stands. A mark is a number of one connection: a write

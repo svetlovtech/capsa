@@ -709,3 +709,53 @@ func TestConnectionPassWritesRelistedOnTheRowThatBeginsARelist(t *testing.T) {
 	assert.Equal(t, ConnectionCounts{}, counts)
 	assert.Len(t, syncRows(), 4, "the pass that ends the relist writes no row of its own")
 }
+
+// A connection dropped and made again under the same title lists the same files: the concept's body is its own, so
+// the write changes nothing — and the row, which the drop left with no connection, is taken by the new one in that
+// write. Found by its external id from then on, marked by the page that lands after, and asked as absent by no
+// listing; where before it was nobody's — found by no connection, marked by no page, written "created" at every pass.
+func TestConnectionPassTakesTheFilesOfADroppedConnectionMadeAgainUnderItsTitle(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	page := func() ([]source.Change, string, error) {
+		return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, true), nil
+	}
+	log := func() ([]source.Change, string, error) { return []source.Change{}, "c9", nil }
+	rival.pages = []func() ([]source.Change, string, error){page}
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.Equal(t, 1, counts.Created)
+	require.NoError(t, f.svc.DeleteConnection(t.Context(), f.tok, f.slug, c.ID))
+
+	again, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){page, page, log} // the rival's pages are taken in turn: the second listing is the next one
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, again)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts, "the file was nobody's: the pass writes it as created, once")
+	a, _, version := f.asset(t, again.ID, "id:a")
+	require.NotNil(t, a.ConnectionID)
+	assert.Equal(t, again.ID, *a.ConnectionID, "the row is the new connection's")
+	assert.Equal(t, store.AssetPending, a.State)
+	assert.Equal(t, 1, version, "the concept was not written again")
+	row, err := f.repo.GetConnection(t.Context(), again.ID)
+	require.NoError(t, err)
+	f.now = row.NextPassAt.Add(time.Second)
+
+	// The page's marks landed after the write took the row: the listing names the file, and nothing is absent.
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	a, _, _ = f.asset(t, again.ID, "id:a")
+	assert.Equal(t, store.AssetPending, a.State, "a file the listing named is not taken for absent")
+	row, _ = f.repo.GetConnection(t.Context(), again.ID)
+	assert.Zero(t, row.Listing, "nothing is absent: the number is cleared")
+}

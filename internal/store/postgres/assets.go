@@ -163,15 +163,27 @@ func holdUnchanged(ctx context.Context, tx *sql.Tx, id int64, version int) error
 	return nil
 }
 
-// markAsset is the unchanged lane's mark: a write that changes nothing sends no row, and the mark it carries
-// (AssetInput.Listed) is the one thing it writes — a live change's page names the file under the listing
-// whatever the write's lane. The greater of the row's and the write's is kept, as putAsset keeps it. The other
-// lanes take the mark with the row.
+// markAsset is the unchanged lane's write to the row: a write that changes nothing sends no row, and two things of
+// the file are its own — the mark it carries (AssetInput.Listed), and its connection where the row has none. The
+// mark is what a live change's page names the file with under the listing, whatever the write's lane; the greater
+// of the row's and the write's is kept, as putAsset keeps it. The other lanes take the mark with the row.
+//
+// The claim: a connection dropped leaves its rows with no connection, and a connection made again under the same
+// title lists the same files — the concept's body is the same, so the write changes nothing, and the row would
+// never be the new connection's: found by no external id, marked by no page, absent from no listing. A row of the
+// connection kind with no connection is taken by the write's connection, with the write's external id and its mark
+// alone — the dropped connection's number says nothing of the new one's listing, and kept it would stand against
+// it. An upload's row is never claimed: it is of another kind.
 func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
-	if a.Listed <= 0 {
+	if a.Listed <= 0 && a.ConnectionID == 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE assets SET listed = GREATEST(listed, $1) WHERE concept_id = $2`, a.Listed, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE assets SET
+		connection_id = COALESCE(connection_id, $3),
+		external_id = CASE WHEN connection_id IS NULL THEN $4 ELSE external_id END,
+		listed = CASE WHEN connection_id IS NULL THEN $1 ELSE GREATEST(listed, $1) END
+		WHERE concept_id = $2 AND (connection_id = $3 OR (connection_id IS NULL AND kind = $5 AND $3 <> 0))`,
+		a.Listed, id, a.ConnectionID, a.ExternalID, store.AssetConnection); err != nil {
 		return mapErr(err)
 	}
 	return nil
