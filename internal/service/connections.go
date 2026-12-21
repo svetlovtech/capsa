@@ -575,8 +575,10 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
+	// The change was read under the connection's listing, where one stands: the write marks the file with its
+	// number, so a reconciliation that selected the file before this write finds the mark and goes past it.
 	in := &store.AssetInput{Kind: store.AssetConnection, ConnectionID: c.ID, ExternalID: ch.ExternalID, Name: name, Path: filePath,
-		MediaType: mediaType, Size: ch.Size, SourceHash: ch.Hash, Link: ch.Link, State: store.AssetPending}
+		MediaType: mediaType, Size: ch.Size, SourceHash: ch.Hash, Link: ch.Link, State: store.AssetPending, Listed: c.Listing}
 	if !ch.ModifiedAt.IsZero() {
 		m := ch.ModifiedAt
 		in.ModifiedAt = &m

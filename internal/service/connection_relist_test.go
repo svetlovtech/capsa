@@ -342,6 +342,85 @@ func TestConnectionPassGoneWriteLandsUnderTheNumberThePassSaw(t *testing.T) {
 	assert.Len(t, connectionSyncRows(t, f), before, "the stale pass wrote no row")
 }
 
+// A rival's live change names an absent file between the pass's selection and its gone-write: the change's write
+// marks the row with the listing's number, the store refuses the gone-write (ErrAssetNamed), and the pass goes past
+// the file — the turn does not end, the file stands as the change wrote it and its concept is live; the provider's
+// page is read, and a pass that changed nothing writes no row.
+func TestConnectionPassGoesPastAnAbsentAChangeNamedUnderTheListing(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("c")}, source.WrapListing("c3", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+		func() ([]source.Change, string, error) { return nil, "log-1", nil },
+	}
+	row := rivalTurns(t, f, c, 3)
+	relister, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.Equal(t, 1, relister.Gone)
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, row.Listing)
+	before := len(connectionSyncRows(t, f))
+	b, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+
+	// The rival's pass writes c's live change — another hash, another modified time — under the listing the stale
+	// pass saw: the changed lane, a fresh version, the row pending.
+	named := false
+	between := &landedBetween{Store: f.repo, after: func() {
+		named = true
+		change := rivalFile("c")
+		change.Hash, change.ModifiedAt = "h-c-again", time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		skipped, err := f.svc.applyChange(t.Context(), f.repo, b, row, &change, &ConnectionCounts{})
+		require.NoError(t, err)
+		require.False(t, skipped)
+	}}
+	counts, status, err := f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.True(t, named, "the pass selected an absent asset")
+	assert.Equal(t, "", status, "the turn goes on: the listing did not move")
+	assert.Equal(t, ConnectionCounts{}, counts, "nothing is gone; the provider's page changed nothing")
+	a, cp, v := f.asset(t, c.ID, "id:c")
+	assert.Equal(t, store.AssetPending, a.State, "the file stands as the change wrote it")
+	assert.Equal(t, "h-c-again", a.SourceHash)
+	assert.Equal(t, 2, v, "written once by the change: gone-writes and the trash landed none")
+	_, err = f.repo.GetConcept(t.Context(), b.ID, cp)
+	require.NoError(t, err, "the concept is live, not in the trash")
+	absent, err := f.repo.ConnectionAbsent(t.Context(), c.ID, 2, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, absent, "the file is named under the listing: not absent")
+	after, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "log-1", after.Cursor, "the provider's page was read past the file")
+	assert.Len(t, connectionSyncRows(t, f), before, "a pass that changed nothing wrote no row")
+	rival.seen = 5
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, after)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts, "nothing is absent: the reconciliation ends with none taken")
+	after, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, after.Listing, "the number is cleared")
+}
+
 // A listing the source begins again inside the call — the provider no longer knew the listing's cursor — is
 // another listing: its page is a first one, the store gives it another number, and the files the listing left
 // behind, marked with the old one, are absent under the new — taken away as its last page lands, not kept for
