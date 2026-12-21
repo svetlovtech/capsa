@@ -66,6 +66,7 @@ func Connections(t *testing.T, newStore Factory) {
 		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
+		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
 		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
@@ -612,10 +613,70 @@ func absentExtsAfter(t *testing.T, r store.Store, connID int64, listing int, aft
 
 // aLiveWriteNamesItsFileUnderTheListing: a page's live write carries the listing the pass read the connection under
 // (AssetInput.Listed) and the row is marked in the write — the file is not absent under that number — in the
-// changed lane and in the unchanged one alike. A gone-write that selected the file a moment before finds the mark
-// and answers ErrAssetNamed — the listing stands where it did — and nothing lands: neither the row nor the concept.
-// A write that carries no number leaves the mark as it stands.
+// changed lane and in the unchanged one alike, each shown on a file that was absent before its write alone. A
+// gone-write that selected the file a moment before finds the mark and answers ErrAssetNamed — the listing stands
+// where it did — and nothing lands: neither the row nor the concept. A write that carries no number leaves the mark
+// as it stands.
 func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+	page := &store.ListingPage{Start: true, IDs: []string{"ext-9"}}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", time.Now().Add(time.Hour), nil, page)
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.Positive(t, page.Number)
+	require.ElementsMatch(t, []string{"ext-1", "ext-2"}, absentExts(t, r, made.ID, 10), "the listing named neither file")
+	live := func(ext, body string, listed int) {
+		t.Helper()
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, body), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+			MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: listed}})
+		require.NoError(t, err)
+	}
+	stands := func(ext string) (string, int) {
+		t.Helper()
+		a, _, version, err := r.AssetByExternal(ctx, made.ID, ext)
+		require.NoError(t, err)
+		return a.State, version
+	}
+
+	// The unchanged lane, on a file absent before its write: ext-1's content is the seed's, and a write of it under
+	// the number marks the row alone — no version.
+	live("ext-1", "ext-1", page.Number)
+	assert.Equal(t, []string{"ext-2"}, absentExts(t, r, made.ID, 10), "the unchanged lane marks: ext-1 is not absent")
+	state, version := stands("ext-1")
+	assert.Equal(t, store.AssetPending, state)
+	assert.Equal(t, 1, version, "the unchanged lane writes no version")
+
+	// The changed lane, on the other file absent before its write: a rival's live change names ext-2 under the
+	// number its pass saw, and the file is not absent. The gone-write the reconciliation decided before it lands
+	// nothing.
+	live("ext-2", "changed", page.Number)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a file a live change named under the listing is not absent")
+	require.ErrorIs(t, goneUnderListing(r, b, made.ID, "ext-2", page.Number), store.ErrAssetNamed)
+	state, version = stands("ext-2")
+	assert.Equal(t, store.AssetPending, state, "the gone-write landed nothing")
+	assert.Equal(t, 2, version, "the concept stands where the live write left it")
+
+	// A write that carries no number leaves the mark; the unchanged lane keeps the one it carries.
+	live("ext-1", "changed", 0)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "the mark stands")
+	live("ext-1", "changed", page.Number)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "the unchanged lane keeps the mark")
+}
+
+// aRevivedWriteNamesItsFileUnderTheListing: a gone-write took the file — the row gone, the concept in the trash —
+// and a live write of the content the concept holds brings it back under the listing's number: the revival lane
+// marks the row as the other lanes do, so the file is not absent — not asked again, and not trashed a moment
+// after it was made live.
+func aRevivedWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -629,29 +690,27 @@ func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
 	require.True(t, landed)
 	require.Positive(t, page.Number)
 	require.Equal(t, []string{"ext-1"}, absentExts(t, r, made.ID, 10), "the listing did not name ext-1")
-	live := func(body string, listed int) {
-		t.Helper()
-		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", body), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
-			ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
-			MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: listed}})
-		require.NoError(t, err)
-	}
 
-	// A rival's live change names ext-1 under the number its pass saw: the write marks the row, and the file is
-	// not absent. The gone-write the reconciliation decided before it lands nothing.
-	live("changed", page.Number)
-	assert.Empty(t, absentExts(t, r, made.ID, 10), "a file a live change named under the listing is not absent")
-	require.ErrorIs(t, goneUnderListing(r, b, made.ID, "ext-1", page.Number), store.ErrAssetNamed)
-	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	// The gone-write lands and the concept goes to the trash after it: the deletion is whole, the file taken already.
+	require.NoError(t, goneUnderListing(r, b, made.ID, "ext-1", page.Number))
+	assert.Equal(t, []string{"ext-1"}, absentExts(t, r, made.ID, 10), "between its two writes the deletion is asked again")
+	_, _, gone, err := r.AssetByExternal(ctx, made.ID, "ext-1")
 	require.NoError(t, err)
-	assert.Equal(t, store.AssetPending, a.State, "the gone-write landed nothing")
-	assert.Equal(t, 2, version, "the concept stands where the live write left it")
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-1", store.WriteOptions{ExpectedVersion: gone}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a gone asset whose concept is in the trash is taken already")
 
-	// A write that carries no number leaves the mark; the unchanged lane takes the one it carries.
-	live("changed", 0)
-	assert.Empty(t, absentExts(t, r, made.ID, 10), "the mark stands")
-	live("changed", page.Number)
-	assert.Empty(t, absentExts(t, r, made.ID, 10), "the unchanged lane marks too")
+	// The content the concept holds, written under the number, brings it back: the version grows, the row carries
+	// the number, and the turn after takes the file for absent no more.
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+		MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: page.Number}})
+	require.NoError(t, err)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a file a revival named under the listing is not absent")
+	_, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Greater(t, version, gone, "the revival is a write")
+	require.ErrorIs(t, goneUnderListing(r, b, made.ID, "ext-1", page.Number), store.ErrAssetNamed, "the row carries the number")
 }
 
 // aNumberAnEmptyListingTookIsNeverTakenAgain: a listing that named no file leaves no mark, and a replacement

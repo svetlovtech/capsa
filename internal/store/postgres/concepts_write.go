@@ -284,6 +284,13 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			if err := writeVersionRow(ctx, tx, stored.ID, stored.Version+1, actor, o.Imported, c); err != nil {
 				return res, read, false, err
 			}
+			if o.Asset != nil {
+				// Brought back under a listing's number, the file is named by it: without the mark the row would be
+				// asked as absent again, and trashed a moment after it was made live.
+				if err := markAsset(ctx, tx, stored.ID, o.Asset); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
 			id = stored.ID
 		default:
 			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
