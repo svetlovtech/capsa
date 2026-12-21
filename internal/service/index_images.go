@@ -23,7 +23,7 @@ func imageUnembeddedReason(err error) (string, bool) {
 		return store.AssetUnembeddedType, true
 	case errors.Is(err, embed.ErrImageLarge):
 		return store.AssetUnembeddedLarge, true
-	case errors.Is(err, ErrAssetBytes), errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, embed.ErrImageEmpty), errors.Is(err, ErrAssetBytes), errors.Is(err, store.ErrNotFound):
 		return store.AssetUnembeddedNoBytes, true
 	case embed.Classify(err) == embed.ClassRefused:
 		return store.AssetUnembeddedRefused, true
@@ -135,12 +135,18 @@ func pendingImageChunk(p *store.PendingImage) store.PendingChunk {
 	return store.PendingChunk{ConceptID: p.ConceptID, Ord: p.Ord, Version: p.Version, Path: p.Path}
 }
 
-// imageOf reads a picture's bytes from the file store, by the hash alone, within CAPSA_FILE_MAX_MB: a row whose
-// size is over the bound is refused before a byte is read, and a stream that flows past it is refused whole. The
+// imageOf reads a picture's bytes from the file store, by the hash alone, within CAPSA_FILE_MAX_MB. What the model
+// would refuse is refused before a byte is read: a type it does not take, a row whose size is over the file store's
+// bound or over the request's — its base64 alone —, and a stream that flows past the bound is refused whole. The
 // media type is the row's — what the reader of the bytes named them at the upload, never a client's alone.
 func (s *Service) imageOf(ctx context.Context, p *store.PendingImage) (embed.Image, error) {
 	bound := s.FileMaxBytes()
-	if p.Size > bound {
+	switch {
+	case !embed.TakesImageType(p.MediaType):
+		return embed.Image{}, embed.ErrImageType
+	case p.Size > bound:
+		return embed.Image{}, embed.ErrImageLarge
+	case p.Size > 0 && embed.ImageRequestBytes(p.Size) > embed.ImageBatchBase64:
 		return embed.Image{}, embed.ErrImageLarge
 	}
 	fs, err := s.assetStore()
@@ -156,7 +162,13 @@ func (s *Service) imageOf(ctx context.Context, p *store.PendingImage) (embed.Ima
 	if err != nil {
 		return embed.Image{}, fmt.Errorf("read the picture %s: %w", p.Path, err)
 	}
+	if len(data) == 0 {
+		return embed.Image{}, embed.ErrImageEmpty
+	}
 	if int64(len(data)) > bound {
+		return embed.Image{}, embed.ErrImageLarge
+	}
+	if embed.ImageRequestBytes(int64(len(data))) > embed.ImageBatchBase64 {
 		return embed.Image{}, embed.ErrImageLarge
 	}
 	return embed.Image{MediaType: p.MediaType, Data: data}, nil

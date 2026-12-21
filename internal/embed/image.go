@@ -110,6 +110,18 @@ func imageBytes(img Image) int {
 	return len("data:") + len(img.MediaType) + len(";base64,") + base64.StdEncoding.EncodedLen(len(img.Data))
 }
 
+// ImageRequestBytes is how much of a request's bound a picture of size bytes takes once sent: its data URI's
+// base64, as imageBytes counts it — for a row whose size is known before its bytes are read.
+func ImageRequestBytes(size int64) int64 {
+	if size < 0 {
+		return 0
+	}
+	if size > 1<<30 {
+		return ImageBatchBase64 + 1
+	}
+	return int64(len("data:image/webp;base64,")) + int64(base64.StdEncoding.EncodedLen(int(size)))
+}
+
 // checkImages refuses what the model does not take before anything is sent: a type, no bytes, one picture over the
 // bound. The error names the picture's place in the batch.
 func checkImages(images []Image) error {
