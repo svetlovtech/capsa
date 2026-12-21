@@ -1,0 +1,163 @@
+package storetest
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// seedTree stores what a bundle's tree is read over: documents at the root, under one folder, under two and under
+// three, one of them an asset with its row; a Task, a deprecated concept and one in the trash, which the tree
+// counts nowhere; and two other bundles, one whose slug has the first one's as its prefix. The bundle is "kb".
+func seedTree(t *testing.T, r store.Store) {
+	t.Helper()
+	kb := seedBundle(t, r, "kb")
+	seedFull(t, r, kb, &conceptSpec{path: "readme", typ: typeNote, content: "r"})
+	seedFull(t, r, kb, &conceptSpec{path: "Zed/top", typ: typeNote, content: "top!"})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/a", typ: typeNote, content: "aaa"})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/deploy/x", typ: typeNote, content: "xx"})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/deploy/y/z", typ: typeNote, content: "zzz"})
+	// The asset's text is longer than its row's size: the tree counts the size, the file's own.
+	_, err := r.UpsertConceptIn(t.Context(), assetConcept(kb.ID, "shots/one", "the text"), kb, "tok",
+		store.WriteOptions{Asset: upload("shots/one", assetSum(1), 12, store.AssetRead), Audit: &store.AuditRow{Actor: "tok", Action: store.ActionFilePut}})
+	require.NoError(t, err)
+	seedTask(t, r, kb, "tasks/x")
+	seedFull(t, r, kb, &conceptSpec{path: "notes/old", typ: typeNote, status: okf.StatusDeprecated, content: "old"})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/gone", typ: typeNote, content: "gone"})
+	gone, err := r.GetConcept(t.Context(), kb.ID, "notes/gone")
+	require.NoError(t, err)
+	_, err = r.TrashConcept(t.Context(), kb.ID, "notes/gone", store.WriteOptions{ExpectedVersion: gone.Version},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	zz := seedBundle(t, r, "zz")
+	seedFull(t, r, zz, &conceptSpec{path: "notes/other", typ: typeNote, content: "other!"})
+	kb2 := seedBundle(t, r, "kb2")
+	seedFull(t, r, kb2, &conceptSpec{path: "notes/two", typ: typeNote, content: "two"})
+}
+
+// Tree is the suite of a bundle's tree, through the store: the folders under the prefix asked, each level down to
+// the depth asked, with the documents under each and their bytes; a document as the default listing counts it and
+// an asset's bytes as its row's size; the page and its cursor; and the rows of another bundle never in the answer.
+func Tree(t *testing.T, newStore Factory) {
+	t.Helper()
+
+	t.Run("the prefix asked, then its folders, each level to the depth asked, with their documents and bytes", func(t *testing.T) {
+		r := newStore(t)
+		seedTree(t, r)
+		root := []store.TreeRow{
+			{Prefix: "/", Depth: 0, Documents: 6, Bytes: 25},
+			{Prefix: "Zed/", Depth: 1, Documents: 1, Bytes: 4},
+			{Prefix: "notes/", Depth: 1, Documents: 3, Bytes: 8},
+			{Prefix: "shots/", Depth: 1, Documents: 1, Bytes: 12},
+		}
+		for _, tc := range []struct {
+			depth int
+			want  []store.TreeRow
+		}{
+			{1, root},
+			{2, []store.TreeRow{root[0], root[1], root[2], {Prefix: "notes/deploy/", Depth: 2, Documents: 2, Bytes: 5}, root[3]}},
+			{3, []store.TreeRow{root[0], root[1], root[2], {Prefix: "notes/deploy/", Depth: 2, Documents: 2, Bytes: 5},
+				{Prefix: "notes/deploy/y/", Depth: 3, Documents: 1, Bytes: 3}, root[3]}},
+			{store.TreeMaxDepth, nil}, // the deepest folder is three levels down: nothing more to name
+			{99, nil},                 // a depth over the most is the most
+			{0, root},                 // a depth under one is one
+			{-2, root},
+		} {
+			got, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: tc.depth})
+			require.NoError(t, err, "depth %d", tc.depth)
+			if tc.want == nil {
+				tc.want = []store.TreeRow{root[0], root[1], root[2], {Prefix: "notes/deploy/", Depth: 2, Documents: 2, Bytes: 5},
+					{Prefix: "notes/deploy/y/", Depth: 3, Documents: 1, Bytes: 3}, root[3]}
+			}
+			assert.Equal(t, tc.want, got.Rows, "depth %d: in path order, a folder's documents those under it at any depth", tc.depth)
+			assert.False(t, got.Truncated, "depth %d", tc.depth)
+			assert.Empty(t, got.NextAfter, "depth %d: the last page names no cursor", tc.depth)
+		}
+	})
+
+	t.Run("a prefix asked names its own row first, as it is written or with its slash", func(t *testing.T) {
+		r := newStore(t)
+		seedTree(t, r)
+		want := []store.TreeRow{
+			{Prefix: "notes/deploy/", Depth: 0, Documents: 2, Bytes: 5},
+			{Prefix: "notes/deploy/y/", Depth: 1, Documents: 1, Bytes: 3},
+		}
+		for _, prefix := range []string{"notes/deploy", "notes/deploy/", "/notes/deploy/"} {
+			got, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Prefix: prefix, Depth: 2})
+			require.NoError(t, err, prefix)
+			assert.Equal(t, want, got.Rows, "prefix %q", prefix)
+		}
+		leaf, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Prefix: "notes/deploy/y/", Depth: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []store.TreeRow{{Prefix: "notes/deploy/y/", Depth: 0, Documents: 1, Bytes: 3}}, leaf.Rows,
+			"a depth of one names the folder's children, and a folder that holds a document alone stands as its own row")
+
+		// A folder is a whole segment: a prefix no document is under answers none, and so does a bundle that is not there.
+		for _, q := range []store.TreeQuery{{Prefix: "note"}, {Prefix: "notes/n"}, {Prefix: "nowhere"}, {Prefix: "tasks"}} {
+			got, err := r.BundleTree(t.Context(), "kb", q)
+			require.NoError(t, err, q.Prefix)
+			assert.Empty(t, got.Rows, "prefix %q", q.Prefix)
+		}
+		none, err := r.BundleTree(t.Context(), "nope", store.TreeQuery{Depth: 2})
+		require.NoError(t, err)
+		assert.Empty(t, none.Rows, "an unknown bundle answers no row")
+		none, err = r.BundleTree(t.Context(), "", store.TreeQuery{})
+		require.NoError(t, err)
+		assert.Empty(t, none.Rows, "no bundle answers no row")
+	})
+
+	t.Run("the limit cuts the page, the cursor asks for the rest, in the listings' byte order", func(t *testing.T) {
+		r := newStore(t)
+		seedTree(t, r)
+		got, err := r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: store.TreeMaxDepth, Limit: 3})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"/", "Zed/", "notes/"}, prefixesOf(got.Rows), "a capital letter sorts before a small one: the byte order")
+		assert.True(t, got.Truncated)
+		assert.Equal(t, "notes/", got.NextAfter, "the last prefix shown is the cursor")
+
+		got, err = r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: store.TreeMaxDepth, Limit: 3, After: "notes/"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"notes/deploy/", "notes/deploy/y/", "shots/"}, prefixesOf(got.Rows))
+		assert.False(t, got.Truncated)
+		assert.Empty(t, got.NextAfter)
+
+		got, err = r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: store.TreeMaxDepth, Limit: 3, After: "zzzz/"})
+		require.NoError(t, err)
+		assert.Empty(t, got.Rows, "a cursor past the end is an empty page")
+		got, err = r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: store.TreeMaxDepth, Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"/"}, prefixesOf(got.Rows), "a limit of one is one")
+		got, err = r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: store.TreeMaxDepth, Limit: -5})
+		require.NoError(t, err)
+		assert.Len(t, got.Rows, 6, "a limit under one is the bound itself")
+		got, err = r.BundleTree(t.Context(), "kb", store.TreeQuery{Depth: store.TreeMaxDepth, Limit: store.TreeLimit + 5})
+		require.NoError(t, err)
+		assert.Len(t, got.Rows, 6, "a limit over the bound is the bound")
+	})
+
+	t.Run("the rows of another bundle are never in the answer, a slug that has another as its prefix included", func(t *testing.T) {
+		r := newStore(t)
+		seedTree(t, r)
+		for slug, want := range map[string][]string{
+			"kb":  {"/", "Zed/", "notes/", "notes/deploy/", "notes/deploy/y/", "shots/"},
+			"kb2": {"/", "notes/"},
+			"zz":  {"/", "notes/"},
+		} {
+			got, err := r.BundleTree(t.Context(), slug, store.TreeQuery{Depth: store.TreeMaxDepth})
+			require.NoError(t, err, slug)
+			assert.Equal(t, want, prefixesOf(got.Rows), slug)
+		}
+	})
+}
+
+func prefixesOf(rows []store.TreeRow) []string {
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Prefix
+	}
+	return out
+}

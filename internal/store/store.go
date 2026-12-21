@@ -152,6 +152,14 @@ type Store interface {
 	// deprecated ones. A Task is never among the rows. The bundle asked for and the token's restriction hold as in
 	// every search mode: a bundle outside it keeps nothing.
 	ListConceptPaths(ctx context.Context, f *Filter, limit int) (rows []PathRow, count int, err error)
+	// BundleTree is one read of a bundle's tree: for the folder prefix of the query — and the levels under it, up to
+	// its depth — every path prefix a document stands under, with the count of those documents and the sum of their
+	// bytes, the first page of them in path order and the cursor of the page after. A document is what the default
+	// listing shows: a live concept of a current status, never a Task. A document's bytes are its content's, as the
+	// database holds it; an asset's are its row's size. One statement over the bundle's own keys: a bundle that is
+	// not there answers no row. The bundle asked for and the token's restriction hold as on every read by a slug —
+	// the service's one check before the store is asked.
+	BundleTree(ctx context.Context, slug string, q TreeQuery) (*Tree, error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
