@@ -1,8 +1,8 @@
 // Package yandextest is the fake of the Yandex Disk API for a test: a folder's listing paged by limit and
 // offset, a file's meta-information, its download link and its bytes, and the token exchange — each in the
 // provider's own shape, on an httptest.Server on the loopback. The client it answers carries the provider's
-// documented hosts to the server alone: a request to any other host fails before the network, so a test never
-// leaves the loopback.
+// documented hosts — the API's, the token endpoint's and the storage host a download redirects to — to the
+// server alone: a request to any other host fails before the network, so a test never leaves the loopback.
 package yandextest
 
 import (
@@ -16,7 +16,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/source"
 )
+
+// HostHeader carries, to the server, the host a request was sent to once its storage address is mapped to
+// the fake's: a handler reads it to know it was reached by the download's redirect.
+const HostHeader = "X-Yandextest-Host"
 
 // Resource is a file or a folder as the provider's Resource says it; Modified is the modified time as it comes.
 type Resource struct {
@@ -68,6 +75,18 @@ type Fake struct {
 	calls       []string
 	tokenCalls  int
 	badAuth     int
+	// redirect is the host /dl/ answers a 302 to instead of the bytes: the storage host the reference names,
+	// or another a test names — the plain scheme too, by the scheme the 302 is sent with.
+	redirect     string
+	redirectHTTP bool
+	// mispage makes the listing answer an offset other than the one asked.
+	mispage bool
+	// pause is the time between two chunks of a file's body.
+	pause time.Duration
+	// storageCalls and storageAuth count the requests the storage host answered, and those of it that
+	// carried an Authorization header — which the storage address needs not.
+	storageCalls int
+	storageAuth  int
 }
 
 // New starts a fake with nothing listed and no file: every access token is taken.
@@ -120,6 +139,45 @@ func (f *Fake) RefuseAPI(status int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.apiStatus = status
+}
+
+// RedirectDownloads makes /dl/ answer 302 to the storage host, as the reference names; the bytes are then
+// answered there alone. A host named is the one the 302 goes to instead.
+func (f *Fake) RedirectDownloads(host ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.redirect = storageHostName
+	if len(host) > 0 {
+		f.redirect = host[0]
+	}
+}
+
+// InsecureDownloads makes the download link and its 302 http, not https.
+func (f *Fake) InsecureDownloads() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.redirectHTTP = true
+}
+
+// Mispage toggles the listing answering offset off by one from the one asked.
+func (f *Fake) Mispage() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mispage = !f.mispage
+}
+
+// Trickle makes a file's body arrive in chunks with the pause between them.
+func (f *Fake) Trickle(pause time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pause = pause
+}
+
+// StorageCalls is how many requests the storage host answered, and how many of them carried a token.
+func (f *Fake) StorageCalls() (calls, withToken int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.storageCalls, f.storageAuth
 }
 
 // Calls is the log of the requests: the method, the path and the query, one line a request.
@@ -239,12 +297,21 @@ func (f *Fake) resources(w http.ResponseWriter, r *http.Request) {
 		offset = len(items)
 	}
 	end := min(offset+limit, len(items))
+	if f.mispage {
+		offset++
+	}
 	list := map[string]any{"sort": r.URL.Query().Get("sort"), "path": f.root, "limit": limit, "offset": offset,
 		"total": len(items)}
 	if len(items) > 0 {
 		list["items"] = items[offset:end]
 	}
 	write(w, http.StatusOK, jsonOf(map[string]any{"_embedded": list, "path": f.root, "type": "dir", "name": "root"}))
+}
+
+// storageHostOf says whether a request was sent to the storage host, read off the header the transport set.
+func storageHostOf(r *http.Request) bool {
+	h := r.Header.Get(HostHeader)
+	return h == "storage.yandex.net" || strings.HasSuffix(h, ".storage.yandex.net")
 }
 
 // download answers the file's download link: the fake's own address for its bytes, under the API's host.
@@ -264,15 +331,36 @@ func (f *Fake) download(w http.ResponseWriter, r *http.Request) {
 		refused(w, http.StatusNotFound, "DiskNotFoundError")
 		return
 	}
-	write(w, http.StatusOK, jsonOf(map[string]any{"href": "https://cloud-api.yandex.net/dl/" + url.PathEscape(p),
+	scheme := "https://"
+	if f.redirectHTTP {
+		scheme = "http://"
+	}
+	write(w, http.StatusOK, jsonOf(map[string]any{"href": scheme + "cloud-api.yandex.net/dl/" + url.PathEscape(p),
 		"method": "GET", "templated": false}))
 }
 
-// bytes answers a file's bytes by its path, under /dl/.
+// bytes answers a file's bytes by its path, under /dl/ — at once, or by a 302 to the storage host first.
 func (f *Fake) bytes(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.log(r.Method + " " + r.URL.Path)
+	host := "api"
+	if storageHostOf(r) {
+		host = "storage"
+		f.storageCalls++
+		if r.Header.Get("Authorization") != "" {
+			f.storageAuth++
+		}
+	}
+	f.log(r.Method + " " + r.URL.Path + " @" + host)
+	if f.redirect != "" && host == "api" {
+		scheme := "https://"
+		if f.redirectHTTP {
+			scheme = "http://"
+		}
+		w.Header().Set("Location", scheme+f.redirect+r.URL.Path)
+		w.WriteHeader(http.StatusFound)
+		return
+	}
 	p := strings.TrimPrefix(r.URL.Path, "/dl/")
 	if unescaped, err := url.PathUnescape(p); err == nil {
 		p = unescaped
@@ -284,25 +372,46 @@ func (f *Fake) bytes(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-	_, _ = w.Write(b)
+	if f.pause <= 0 {
+		_, _ = w.Write(b)
+		return
+	}
+	// A body in chunks with a pause between them: the headers are long answered while it still flows.
+	for len(b) > 0 {
+		k := min(5, len(b))
+		_, _ = w.Write(b[:k])
+		b = b[k:]
+		w.(http.Flusher).Flush()
+		time.Sleep(f.pause)
+	}
 }
 
 // ErrForeignHost is the client's refusal of a request to a host that is not the provider's.
 var ErrForeignHost = errors.New("yandextest: a host that is not the provider's")
 
-// Client answers the client a test hands a source: the provider's two hosts go to the fake's server, and any
-// other host is refused before the network. A redirect is not followed: the fake answers the bytes itself.
+// storageHostName is the host the reference names for a download's redirect.
+const storageHostName = "storage.yandex.net"
+
+// Client answers the client a test hands a source: of the shape of the one a source builds for itself
+// (source.NewClient), its transport carrying the provider's hosts — the API's, the token endpoint's and the
+// storage host's — to the fake's server, and refusing any other host before the network. A redirect is not
+// followed by this client: the source follows the download's by its own copy, and the fake answers the 302.
 func Client(f *Fake) *http.Client {
-	return &http.Client{Transport: &transport{f}, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	c := source.NewClient()
+	c.Transport = &transport{f: f, inner: c.Transport}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
 }
 
-type transport struct{ f *Fake }
+type transport struct {
+	f     *Fake
+	inner http.RoundTripper
+}
 
 func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
-	switch r.URL.Host {
-	case "cloud-api.yandex.net", "oauth.yandex.com":
+	switch {
+	case r.URL.Host == "cloud-api.yandex.net", r.URL.Host == "oauth.yandex.com":
+	case r.URL.Host == storageHostName || strings.HasSuffix(r.URL.Host, "."+storageHostName):
 	default:
 		return nil, ErrForeignHost
 	}
@@ -311,7 +420,8 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	out := r.Clone(r.Context())
 	out.URL = &u
 	out.Host = u.Host
-	res, err := http.DefaultTransport.RoundTrip(out)
+	out.Header.Set(HostHeader, r.URL.Host)
+	res, err := t.inner.RoundTrip(out)
 	if err != nil {
 		return nil, fmt.Errorf("yandextest: to the fake: %w", err)
 	}

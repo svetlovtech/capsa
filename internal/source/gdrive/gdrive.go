@@ -49,7 +49,6 @@ const Name = "gdrive"
 const (
 	apiBase       = "https://www.googleapis.com/drive/v3"
 	oauthEndpoint = "https://oauth2.googleapis.com/token"
-	timeout       = 30 * time.Second
 	maxPage       = 1000
 	jsonBound     = 8 << 20
 	maxIDBytes    = 1024
@@ -82,7 +81,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	}
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		client = source.NewClient()
 	}
 	token := source.NewRefreshGrant(client, oauthEndpoint,
 		source.Grant{ClientID: c.ClientID, ClientSecret: c.ClientSecret, RefreshToken: c.RefreshToken})

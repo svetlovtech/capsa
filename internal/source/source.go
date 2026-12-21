@@ -99,7 +99,7 @@ type Options struct {
 	Root      string
 	MaxBytes  int64
 	MimeTypes []string
-	// Client is the one the provider talks by; nil is the provider's default with its timeout.
+	// Client is the one the provider talks by; nil is NewClient's.
 	Client *http.Client
 }
 

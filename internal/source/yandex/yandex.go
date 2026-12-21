@@ -35,16 +35,23 @@
 //   - The id is the path, disk:/… as the provider writes it: a resource of a personal Disk has no other name.
 //     The hash is the md5, kept as `md5:<hex>`; the caller hashes the stream its own way.
 //   - The cursor is the newest modified the pass answered or walked past, as it came. The listing is asked
-//     sort=modified, ascending, and walked from offset 0: a file strictly newer than the cursor is a change,
-//     the oldest first, at most n. Cut at n, the cursor is the n-th change's modified and the next pass finds
-//     the rest; not cut, the newest file walked past — taken by the mime filter or not, for a file the filter
-//     leaves out is never a row. Descending cannot be cut at n without losing changes, because folders precede
-//     files in every sort. The cost is one request a page on every pass: the listing has no continuation.
-//   - The resolution is a second: a file modified in the cursor's own second, after the cursor's file in the
-//     listing's order, is seen by the next pass only if it is modified again later.
+//     sort=modified, ascending, and walked from offset 0 on every pass: at most n changes, the oldest first,
+//     and a cut at n never splits a second — the pass walks on through the n-th change's second and answers
+//     the rest of it, for the next pass asks that second again and would be cut at the same files. Not cut,
+//     the cursor is the newest file walked past — taken by the mime filter or not, for a file the filter
+//     leaves out is never a row. Descending cannot be cut at n without losing changes, because folders
+//     precede files in every sort. The cost is one request a page on every pass: the listing has no
+//     continuation, and a folder of T entries costs ⌈T/n⌉ requests a pass.
+//   - The resolution is a second, and a second the pass walked through is asked again until it is over by
+//     settled: behind a cursor, a file modified not before it is a change. So no file is missed — one
+//     modified in the cursor's second after the listing was taken, or listed behind a cut — and what the
+//     second held already is answered again, harmless by the hash; the passes after it answer nothing of
+//     it, for the cursor hands back the second after one that is over.
 //   - A listing sees no deletion: a file gone is simply absent, as a polling source sees it.
-//   - 401 is the credential's refusal; 404 is the file's; every other status is a refusal now. A 401 drops the
-//     access token and the next request asks the grant again, once.
+//   - A resource whose modified is not a timestamp is walked past without a word: it is no row, and nothing
+//     counts it — the provider gives every file one.
+//   - 401 is the credential's refusal; 404 is the file's, and the listing's is a refusal; every other status
+//     is a refusal now. A 401 drops the access token and the next request asks the grant again, once.
 package yandex
 
 import (
@@ -74,7 +81,6 @@ const Name = "yandex"
 const (
 	apiBase       = "https://cloud-api.yandex.net/v1"
 	oauthEndpoint = "https://oauth.yandex.com/token"
-	timeout       = 30 * time.Second
 	defaultLimit  = 100
 	maxLimit      = 1000
 	errBound      = 64 << 10
@@ -90,6 +96,18 @@ const (
 	metaFields   = "name,path,type,mime_type,size,md5,modified"
 	linkFields   = "href,method,templated"
 	modifiedSort = "modified"
+	// maxPages caps the pages of one call's listing: one pass of one connection reads at most maxPages
+	// requests from the provider, whatever the folder holds. A folder over maxPages × n entries — files
+	// and folders alike, for the provider counts both — is refused on every pass, and the connection's
+	// backoff says so; nothing is answered of it, for a part of a listing walked from its oldest page
+	// would follow the oldest files and never the newest. The cap is not continued by the cursor: every
+	// pass walks from offset 0.
+	maxPages = 100
+	// storageHost is the one the reference names for the download's redirect, and its subdomains.
+	storageHost = "storage.yandex.net"
+	// settled is how long after a second is over the pass still asks it: a file that lands in a second
+	// the listing was taken in is not missed while the host's clock and the provider's stand within it.
+	settled = 2 * time.Minute
 )
 
 // Credential is the secret's shape — the JSON an administrator pastes once, in one of two forms. A long-lived
@@ -106,6 +124,9 @@ type Credential struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// String says nothing of the secret: a credential never reaches a log line by a format verb.
+func (Credential) String() string { return "yandex.Credential" }
+
 // Build is the source.Build the registry stands under Name: the secret read before any request and the root a
 // folder's path as the provider takes one — the empty string the Disk's root, else disk:/foo or /foo, written
 // clean; the other settings are refused as source.ErrInvalidOptions.
@@ -116,7 +137,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	}
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		client = source.NewClient()
 	}
 	var tok authorizer
 	switch {
@@ -146,6 +167,9 @@ type fixedToken string
 
 func (t fixedToken) Token(context.Context) (string, error) { return string(t), nil }
 func (fixedToken) Drop()                                   {}
+
+// String says nothing of the token: it never reaches a log line by a format verb.
+func (fixedToken) String() string { return "yandex.fixedToken" }
 
 // Root answers the folder as the source keeps it — disk:/ for the Disk's root, else disk:/foo — and false for
 // a path the provider does not take: not written clean, over the bound, or with a line's end in it. The
@@ -189,8 +213,9 @@ func (s *src) inRoot(p string) bool {
 }
 
 // Changes is source.Source.Changes. An empty cursor is the first pass: every file of the folder is a change,
-// the oldest first. Behind a cursor, a file strictly newer than it is. At most n are answered, and the cursor
-// answered is the modified time to hand back, as it came.
+// the oldest first. Behind a cursor, a file modified not before it is. At most n are answered — and never a
+// part of a second: at the cut the pass walks on through the n-th change's second and answers the rest of
+// it — and the cursor answered is the modified time to hand back, as it came or a second past it (handBack).
 func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Change, string, error) {
 	if n <= 0 {
 		n = defaultLimit
@@ -204,10 +229,19 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 		}
 		after = t
 	}
+	// The clock is read before the listing is asked: a second over by settled is one nothing more lands in.
+	now := time.Now()
 	changes := []source.Change{}
-	newest, newestAt := cursor, after
-	for offset := 0; ; {
-		list, err := s.list(ctx, offset, n)
+	// saw says the cursor's instant was a file's this pass: alone then does it move past a settled second.
+	newest, newestAt, saw := cursor, after, false
+	// cutAt is the second the pass was cut at, once it is: the files of that second are answered still, and
+	// the first file after it ends the pass.
+	var cutAt time.Time
+	for page := 0; ; page++ {
+		if page == maxPages {
+			return nil, "", fmt.Errorf("%w: the folder is over what one pass walks", source.ErrRefused)
+		}
+		list, err := s.list(ctx, page*n, n)
 		if err != nil {
 			return nil, "", err
 		}
@@ -217,11 +251,16 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 				continue
 			}
 			modifiedAt, ok := r.modifiedAt()
-			if !ok || (cursor != "" && !modifiedAt.After(after)) || !s.inRoot(r.Path) {
+			if !ok || (cursor != "" && modifiedAt.Before(after)) || !s.inRoot(r.Path) {
 				continue
 			}
+			if !cutAt.IsZero() && !modifiedAt.Equal(cutAt) {
+				return changes, handBack(newest, newestAt, saw, now), nil
+			}
 			if modifiedAt.After(newestAt) {
-				newest, newestAt = r.Modified, modifiedAt
+				newest, newestAt, saw = r.Modified, modifiedAt, true
+			} else if !saw && modifiedAt.Equal(newestAt) {
+				newest, saw = r.Modified, true
 			}
 			ch, ok := r.change()
 			if !ok || !s.opts.Takes(ch.MediaType) || ch.Size > s.max {
@@ -229,17 +268,30 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 			}
 			changes = append(changes, ch)
 			if len(changes) == n {
-				return changes, r.Modified, nil
+				cutAt = modifiedAt
 			}
 		}
-		offset += len(list.Items)
+		offset := page*n + len(list.Items)
 		if len(list.Items) == 0 || list.Total > 0 && offset >= list.Total {
-			return changes, newest, nil
+			return changes, handBack(newest, newestAt, saw, now), nil
 		}
 	}
 }
 
-// list reads one page of the folder's listing: sorted by the modified time, ascending.
+// handBack is the cursor: the modified time as it came, or — a file's, and its second over by settled on the
+// pass's clock — the second after it; a pass that walked no file of the cursor's instant hands the cursor back
+// as it came, and never moves it on its own. Nothing more lands in a second that is past, and the pass answered every file of it;
+// asked again, they would be answered again on every pass, and a second holding n files or more would hold
+// the cursor for good, for the next pass is cut at the same files.
+func handBack(newest string, newestAt time.Time, saw bool, now time.Time) string {
+	if saw && newestAt.Add(time.Second+settled).Before(now) {
+		return newestAt.Add(time.Second).Format(time.RFC3339)
+	}
+	return newest
+}
+
+// list reads one page of the folder's listing: sorted by the modified time, ascending. A page that does not
+// say the offset it was asked at is not the page asked for, and is a refusal.
 func (s *src) list(ctx context.Context, offset, limit int) (*resourceList, error) {
 	q := url.Values{"path": {s.root}, "sort": {modifiedSort}, "fields": {listFields},
 		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
@@ -256,6 +308,9 @@ func (s *src) list(ctx context.Context, offset, limit int) (*resourceList, error
 	if f.Embedded == nil {
 		// An empty folder's answer carries no ResourceList.
 		return &resourceList{}, nil
+	}
+	if f.Embedded.Offset != offset {
+		return nil, fmt.Errorf("%w: the page is not the one asked for", source.ErrRefused)
 	}
 	return f.Embedded, nil
 }
@@ -289,7 +344,12 @@ func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.
 	if l.Href == "" || l.Templated || l.Method != "" && !strings.EqualFold(l.Method, http.MethodGet) {
 		return nil, source.Facts{}, fmt.Errorf("%w: the download link is not one to follow", source.ErrRefused)
 	}
-	res, err := s.open(ctx, l.Href)
+	u, err := url.Parse(l.Href)
+	// https alone: an http address would carry the OAuth token in clear.
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, source.Facts{}, fmt.Errorf("%w: the download link is not an https address", source.ErrRefused)
+	}
+	res, err := s.download(ctx, l.Href)
 	if err != nil {
 		return nil, source.Facts{}, err
 	}
@@ -388,6 +448,71 @@ func (s *src) json(ctx context.Context, u string, q url.Values, out any) error {
 	return nil
 }
 
+// download follows the download link once: by a copy of the client whose redirect is one hop — to the
+// storage host the reference names, which needs no token, and no further. The link itself is never kept
+// past this call and never written: an error says a status or the refusal alone, never the address.
+func (s *src) download(ctx context.Context, href string) (*http.Response, error) {
+	c := *s.client
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 1 || !storageHostOf(req.URL.Host) {
+			return errHop
+		}
+		req.Header.Del("Authorization")
+		return nil
+	}
+	for range 2 {
+		req, err := s.request(ctx, href)
+		if err != nil {
+			return nil, err
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			switch {
+			case errors.Is(err, errHop):
+				return nil, fmt.Errorf("%w: the download link's redirect is not one hop to the storage host", source.ErrRefused)
+			case errors.Is(err, source.ErrCredential):
+				return nil, source.ErrCredential
+			}
+			return nil, source.ErrRefused
+		}
+		// A 401 drops the token and the link is asked for again, once; the second refusal is the credential's.
+		if res.StatusCode != http.StatusUnauthorized {
+			if res.StatusCode < 200 || res.StatusCode > 299 {
+				_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, errBound))
+				_ = res.Body.Close()
+				return nil, &statusError{Code: res.StatusCode}
+			}
+			return res, nil
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, errBound))
+		_ = res.Body.Close()
+		s.token.Drop()
+	}
+	return nil, &statusError{Code: http.StatusUnauthorized}
+}
+
+// storageHostOf says whether the host is the storage one or a subdomain of it.
+func storageHostOf(h string) bool {
+	return h == storageHost || strings.HasSuffix(h, "."+storageHost)
+}
+
+// errHop is the redirect the download does not follow.
+var errHop = errors.New("yandex: a redirect that is not the download's one hop")
+
+func (s *src) request(ctx context.Context, u string) (*http.Request, error) {
+	at, err := s.token.Token(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the grant's own error, worded under the endpoint's status, wrapping the source's sentinel
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return nil, source.ErrRefused
+	}
+	req.Header.Set("Authorization", oauthScheme+at)
+	req.Header.Set("Accept", "application/json")
+	return req, nil
+}
+
 // open is one GET with the OAuth token. A 401 drops the token — it ran out between two requests, or was
 // revoked — and asks again: the second refusal is the credential's.
 func (s *src) open(ctx context.Context, u string) (*http.Response, error) {
@@ -401,16 +526,10 @@ func (s *src) open(ctx context.Context, u string) (*http.Response, error) {
 }
 
 func (s *src) send(ctx context.Context, u string) (*http.Response, error) {
-	at, err := s.token.Token(ctx)
+	req, err := s.request(ctx, u)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // the grant's own error, worded under the endpoint's status, wrapping the source's sentinel
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
-	if err != nil {
-		return nil, source.ErrRefused
-	}
-	req.Header.Set("Authorization", oauthScheme+at)
-	req.Header.Set("Accept", "application/json")
 	res, err := s.client.Do(req)
 	if err != nil {
 		return nil, source.ErrRefused

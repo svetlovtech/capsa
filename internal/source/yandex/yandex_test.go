@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,17 +95,18 @@ func TestChangesListsTheFolderAcrossPagesBehindTheCursor(t *testing.T) {
 	assert.Equal(t, "application/octet-stream", changes[0].MediaType, "a type the provider names not")
 	assert.False(t, changes[0].Deleted, "a listing sees no deletion")
 	assert.Equal(t, "application/pdf", changes[1].MediaType)
-	assert.Equal(t, "2026-12-20T11:00:00+03:00", cursor)
+	assert.Equal(t, "2026-12-20T11:00:01+03:00", cursor, "a second that is over: the cursor is the one after it")
 	assert.Contains(t, f.Calls()[0], "limit=2&offset=0&path=disk%3A%2Fnotes&sort=modified")
 
-	// Behind the cursor: the third alone, and the cursor moves to it.
+	// Behind the cursor: the third alone — the cursor handed back the second after b's, which is over — and
+	// the cursor moves past it.
 	changes, cursor, err = src.Changes(t.Context(), cursor, 2)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "disk:/notes/c.txt", changes[0].ExternalID)
-	assert.Equal(t, "2026-12-20T12:00:00+03:00", cursor)
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", cursor)
 
-	// Nothing newer: no change, the cursor as it came.
+	// Nothing newer: no change, and the cursor as it came.
 	changes, next, err := src.Changes(t.Context(), cursor, 2)
 	require.NoError(t, err)
 	assert.Empty(t, changes)
@@ -116,7 +120,7 @@ func TestChangesListsTheFolderAcrossPagesBehindTheCursor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "disk:/notes/c.txt", changes[0].ExternalID)
-	assert.Equal(t, "2026-12-21T09:00:00+03:00", next)
+	assert.Equal(t, "2026-12-21T09:00:01+03:00", next)
 
 	_, _, err = src.Changes(t.Context(), "not-a-time", 2)
 	assert.ErrorIs(t, err, source.ErrRefused, "a cursor that is not a modified time")
@@ -132,7 +136,7 @@ func TestChangesWalksPastWhatTheConnectionTakesNot(t *testing.T) {
 	changes, cursor, err := src.Changes(t.Context(), "", 10)
 	require.NoError(t, err)
 	require.Len(t, changes, 2, "the octet-stream files alone")
-	assert.Equal(t, "2026-12-20T12:00:00+03:00", cursor, "the newest file walked past, taken or not")
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", cursor, "the newest file walked past, taken or not, its second over")
 
 	f.SetRoot("disk:/notes", append(listing(), yandextest.Modified(yandextest.File("disk:/notes/other/x.txt", 1, ""), "2026-12-22T12:00:00+03:00"))...)
 	changes, _, err = src.Changes(t.Context(), cursor, 10)
@@ -169,7 +173,7 @@ func TestFetchAsksTheLinkAndFollowsItOnce(t *testing.T) {
 	require.Len(t, calls, 3)
 	assert.Contains(t, calls[0], "fields=name%2Cpath%2Ctype%2Cmime_type")
 	assert.Contains(t, calls[1], "/v1/disk/resources/download?fields=href%2Cmethod%2Ctemplated")
-	assert.Equal(t, "GET /dl/disk:/notes/a.txt", calls[2], "the link followed once")
+	assert.Equal(t, "GET /dl/disk:/notes/a.txt @api", calls[2], "the link asked once")
 
 	for name, ref := range map[string]source.Ref{
 		"gone":           {ExternalID: "disk:/notes/none.txt"},
@@ -199,6 +203,80 @@ func TestFetchAsksTheLinkAndFollowsItOnce(t *testing.T) {
 	f.SetRoot("disk:/notes", yandextest.Modified(yandextest.File("disk:/notes/a.txt", 3, ""), "2026-12-20T10:00:00+03:00"))
 	_, _, err = src.Fetch(t.Context(), source.Ref{ExternalID: "disk:/notes/a.txt"})
 	assert.ErrorIs(t, err, source.ErrRefused)
+}
+
+// A cut at n never splits a second: three files in one second and n = 2 — the pass answers the third too,
+// for the next pass asks that second again and would be cut at the same two.
+func TestChangesAnswersASecondWholeAtTheCut(t *testing.T) {
+	f := yandextest.New()
+	defer f.Close()
+	items := []yandextest.Resource{
+		yandextest.Modified(yandextest.File("disk:/notes/x.txt", 1, strings.Repeat("a", 32)), "2026-12-20T12:00:00+03:00"),
+		yandextest.Modified(yandextest.File("disk:/notes/y.txt", 2, strings.Repeat("b", 32)), "2026-12-20T12:00:00+03:00"),
+		yandextest.Modified(yandextest.File("disk:/notes/z.txt", 3, strings.Repeat("c", 32)), "2026-12-20T12:00:00+03:00"),
+		yandextest.Modified(yandextest.File("disk:/notes/later.txt", 4, strings.Repeat("d", 32)), "2026-12-20T12:00:01+03:00"),
+	}
+	f.SetRoot("disk:/notes", items...)
+	src := build(t, f, fixed, "/notes")
+
+	changes, cursor, err := src.Changes(t.Context(), "", 2)
+	require.NoError(t, err)
+	require.Len(t, changes, 3)
+	assert.Equal(t, "disk:/notes/z.txt", changes[2].ExternalID)
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", cursor, "the second after the cut's, which is over")
+
+	// The next pass: what is later alone — the second of three does not hold the cursor for good.
+	changes, cursor, err = src.Changes(t.Context(), cursor, 2)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	assert.Equal(t, "disk:/notes/later.txt", changes[0].ExternalID)
+	assert.Equal(t, "2026-12-20T12:00:02+03:00", cursor)
+
+	// A second not over yet is asked again: the file lands now, and is answered twice, harmless by the hash.
+	now := time.Now().UTC().Truncate(time.Second).Add(time.Hour).Format(time.RFC3339)
+	f.SetRoot("disk:/notes", yandextest.Modified(yandextest.File("disk:/notes/fresh.txt", 5, strings.Repeat("e", 32)), now))
+	changes, cursor, err = src.Changes(t.Context(), "", 10)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	assert.Equal(t, now, cursor, "as it came")
+	changes, again, err := src.Changes(t.Context(), cursor, 10)
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "asked again")
+	assert.Equal(t, cursor, again)
+
+	// A resource whose modified is not a timestamp is walked past, and the files around it are answered.
+	items[1] = yandextest.Modified(items[1], "yesterday")
+	f.SetRoot("disk:/notes", items...)
+	changes, _, err = src.Changes(t.Context(), "", 10)
+	require.NoError(t, err)
+	assert.Len(t, changes, 3)
+}
+
+// The pages of one call are bounded and each says the offset it was asked at: a page off by one is a refusal,
+// and a folder over maxPages pages is refused whole — never answered in part.
+func TestChangesRefusesAMispagedOrAnOverlongListing(t *testing.T) {
+	f := yandextest.New()
+	defer f.Close()
+	f.SetRoot("disk:/notes", listing()...)
+	src := build(t, f, fixed, "/notes")
+	f.Mispage()
+	_, _, err := src.Changes(t.Context(), "", 2)
+	require.ErrorIs(t, err, source.ErrRefused)
+	f.Mispage()
+	_, _, err = src.Changes(t.Context(), "", 2)
+	require.NoError(t, err, "the knob off again")
+
+	many := make([]yandextest.Resource, 0, 102)
+	for i := range 102 {
+		many = append(many, yandextest.File("disk:/notes/"+strconv.Itoa(i)+".txt", 1, ""))
+	}
+	f.SetRoot("disk:/notes", many...)
+	_, _, err = src.Changes(t.Context(), "", 1)
+	require.ErrorIs(t, err, source.ErrRefused, "102 entries by one a page: over the cap")
+	f.SetRoot("disk:/notes", many[:100]...)
+	changes, _, err := src.Changes(t.Context(), "", 1)
+	require.NoError(t, err, "100 entries by one a page: the cap itself is walked")
+	assert.Len(t, changes, 100, "and the cut's second is answered whole")
 }
 
 func TestTheRefusalsAreToldApart(t *testing.T) {
@@ -250,4 +328,48 @@ func TestTheRefusalsAreToldApart(t *testing.T) {
 	_, _, err = src.Changes(t.Context(), "", 10)
 	assert.ErrorIs(t, err, source.ErrRefused)
 	f.RefuseToken(0)
+}
+
+// The download link is followed once, to the storage host the reference names and without the token; a link
+// that is not https, or a redirect to any other host, is a refusal; a body that flows slowly lands whole — the
+// client waits for the headers and never cuts the stream.
+func TestFetchFollowsTheLinkOnceToTheStorageHost(t *testing.T) {
+	f := yandextest.New()
+	defer f.Close()
+	f.SetToken("at-1")
+	f.SetRoot("disk:/notes", listing()...)
+	body := []byte("hello-disks")
+	f.SetFiles(map[string][]byte{"disk:/notes/a.txt": body})
+	src := build(t, f, fixed, "/notes")
+	ref := source.Ref{ExternalID: "disk:/notes/a.txt"}
+
+	f.RedirectDownloads()
+	f.Trickle(20 * time.Millisecond)
+	rc, facts, err := src.Fetch(t.Context(), ref)
+	require.NoError(t, err)
+	got, err := io.ReadAll(rc)
+	require.NoError(t, err)
+	require.NoError(t, rc.Close())
+	assert.Equal(t, body, got, "the whole file, its body in chunks")
+	assert.Equal(t, int64(11), facts.Size)
+	calls, withToken := f.StorageCalls()
+	assert.Equal(t, 1, calls, "one hop")
+	assert.Zero(t, withToken, "the storage address needs no token")
+	require.Len(t, f.Calls(), 4)
+	assert.Equal(t, "GET /dl/disk:/notes/a.txt @storage", f.Calls()[3])
+
+	// A redirect to another host: refused, and the storage host is not asked again.
+	f.RedirectDownloads("cloud-api.yandex.net")
+	_, _, err = src.Fetch(t.Context(), ref)
+	require.ErrorIs(t, err, source.ErrRefused)
+	calls, _ = f.StorageCalls()
+	assert.Equal(t, 1, calls)
+	assert.NotContains(t, err.Error(), "dl/", "the error never says the address")
+
+	// A link over http: refused before it is followed.
+	f.RedirectDownloads()
+	f.InsecureDownloads()
+	_, _, err = src.Fetch(t.Context(), ref)
+	require.ErrorIs(t, err, source.ErrRefused)
+	require.Len(t, f.Calls(), 9, "the meta-information and the link were asked, the link not followed")
 }
