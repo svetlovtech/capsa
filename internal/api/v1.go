@@ -285,6 +285,7 @@ func (h *Handler) routes() []route {
 			query: []queryDoc{{"after", typeInteger, "the last ordinal the previous page showed"}, {paramLimit, typeInteger, defaultPageDoc}, {paramInspect, typeBoolean, inspectFactDoc}}}),
 		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),
 		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph),
+		adminOnly("GET", "/bundles/{slug}/tree", h.bundleTree),
 		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
 		consoleOnly("GET", "/pulse/freshness", store.ScopeRead, h.freshness),
 		consoleOnly("GET", "/pulse/growth", store.ScopeRead, h.growth),
@@ -348,6 +349,8 @@ func (h *Handler) routes() []route {
 		// A token's webhook — set, changed or cleared: an administrator's alone (tokens.go).
 		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook),
 		// A connection — a folder of a provider one bundle's files are followed by: the admin API's alone (connections.go).
+		// A base's assets are listed for the console's page of its files — the admin API's alone, the rows and no byte (assets.go).
+		adminOnly("GET", "/bundles/{slug}/assets", h.listAssets),
 		adminOnly("GET", "/bundles/{slug}/connections", h.listConnections),
 		adminOnly("POST", "/bundles/{slug}/connections", h.createConnection),
 		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection),

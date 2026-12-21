@@ -106,13 +106,10 @@ func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
 }
 
 // BundleFor is the bundle a slug names under the caller's restriction: an unknown one and a foreign one
-// answer alike (visible).
+// answer alike (visible). It is BundleForRow — the one read of a row — in the view a plugin reads.
 func (s *Service) BundleFor(ctx context.Context, c sdk.Caller, slug string) (sdk.Bundle, error) { //nolint:gocritic // the contract's signature (sdk.Host)
-	b, err := s.bundle(ctx, slug)
+	b, err := s.BundleForRow(ctx, tokenOf(&c), slug)
 	if err != nil {
-		return sdk.Bundle{}, err
-	}
-	if err := visible(tokenOf(&c), b); err != nil {
 		return sdk.Bundle{}, err
 	}
 	return bundleOf(b), nil
