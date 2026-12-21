@@ -132,7 +132,8 @@ func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 // that cannot be opened is skipped with a line at debug, and its cursor left where it is: one base holds no other.
 func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *WebhookPassStats) {
 	budget := WebhookPassChanges
-	s.deliverWebhookLog(ctx, tok, &webhookLog{}, s.repo, out, &budget)
+	home := &webhookLog{cursor: tok.WebhookCursor, attempts: tok.WebhookAttempts, next: tok.WebhookNextAttemptAt}
+	s.deliverWebhookLog(ctx, tok, home, s.repo, out, &budget)
 	if s.baseStores == nil {
 		return // every base is the home's: its log alone
 	}

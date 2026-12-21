@@ -1,0 +1,247 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
+)
+
+// The delivery with the setting on, over the pinned image: a base's audit log lives in the database of its own, and
+// the pass reads every base the token may read — a cursor a log, a backoff a log's own.
+
+// newDeliveryFixtureOn is the delivery's fixture with the setting on: the home's database and the template a base's
+// database is made from, and a base in a database of its own for every slug named. The clock, the receiver and the
+// writer are the home's fixture's.
+func newDeliveryFixtureOn(t *testing.T, slugs ...string) (*deliveryFixture, *strings.Builder, *sql.DB) {
+	t.Helper()
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	lines := &strings.Builder{}
+	open := baseOpener(t, dsn)
+	refusing := func(ctx context.Context, database string) (store.Store, error) {
+		// A database dropped by hand is refused by the opener, as the open of one that is not there is.
+		if stands, err := home.HasDatabase(ctx, database); err == nil && !stands {
+			return nil, errors.New("the database was dropped by hand")
+		}
+		return open(ctx, database)
+	}
+	svc := New(home, nil, slog.New(slog.NewTextHandler(lines, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Config{DatabasePerBase: true, OpenDatabase: refusing})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	f := &deliveryFixture{t: t, svc: svc, repo: home, clock: time.Unix(1_800_000_000, 0).UTC()}
+	svc.now = func() time.Time { return f.clock }
+	f.rec = newReceiver(t, nil)
+	svc.webhookClient = f.rec.srv.Client() // the seam: loopback is this test's receiver alone
+	f.writer = token(t, svc, store.ScopeRead, store.ScopeWrite)
+	for _, slug := range slugs {
+		b, err := svc.CreateBundle(t.Context(), "agent", slug, "", "")
+		require.NoError(t, err)
+		require.NotEmpty(t, b.Database, "the base is made in a database of its own")
+		dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	}
+	return f, lines, db
+}
+
+// cursorOf is the token's cursor on the log of the base named, as the home keeps it — nil where none stands.
+func (f *deliveryFixture) cursorOf(slug string) *store.WebhookCursor {
+	f.t.Helper()
+	for _, c := range f.due().WebhookCursors {
+		if c.Database == f.databaseOf(slug) {
+			return &c
+		}
+	}
+	return nil
+}
+
+// databaseOf is the name of the base's database, as the registry gives it.
+func (f *deliveryFixture) databaseOf(slug string) string {
+	f.t.Helper()
+	b, err := f.svc.bundle(f.t.Context(), slug)
+	require.NoError(f.t, err)
+	return b.Database
+}
+
+// failsFor makes the receiver answer 502 to every post of the bundle named and 204 to the rest.
+func (f *deliveryFixture) failsFor(bundle string) {
+	f.t.Helper()
+	f.rec.setAct(func(w http.ResponseWriter) {
+		if strings.Contains(f.rec.at(f.rec.count()-1).body, `"bundle":"`+bundle+`"`) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// postedAt is the receiver's place of a post, by `bundle/path`.
+func (f *deliveryFixture) postedAt(post string) int {
+	f.t.Helper()
+	return slices.Index(f.postedPaths(), post)
+}
+
+// postedPaths is what the receiver was sent, as `bundle/path` in the order it came.
+func (f *deliveryFixture) postedPaths() []string {
+	f.t.Helper()
+	out := make([]string, 0, f.rec.count())
+	for i := range f.rec.count() {
+		body := f.assertSigned(f.rec.at(i))
+		out = append(out, body["bundle"].(string)+"/"+body["path"].(string))
+	}
+	return out
+}
+
+// With the setting on the first pass places a cursor on every log — the home's and each base's — and posts nothing
+// from any; then a change in each base reaches the receiver, each signed, in the order of its own feed.
+func TestTheWebhookPassReadsEveryBaseUnderTheSetting(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
+	f.withWebhook()
+
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "the first pass places the cursors and posts nothing")
+	require.Zero(t, f.rec.count())
+	due := f.due()
+	require.Len(t, due.WebhookCursors, 2, "a cursor a base")
+	for _, c := range due.WebhookCursors {
+		require.NotNil(t, c.Cursor, "placed at the head of that base's feed")
+	}
+
+	f.write("ops", "notes/one")
+	f.write("lab", "notes/alpha")
+	f.write("ops", "notes/two")
+	f.clock = f.clock.Add(time.Second)
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 3}, st)
+	assert.ElementsMatch(t, []string{"ops/notes/one", "lab/notes/alpha", "ops/notes/two"}, f.postedPaths())
+	assert.Less(t, f.postedAt("ops/notes/one"), f.postedAt("ops/notes/two"), "in order within a base")
+
+	require.Equal(t, WebhookPassStats{Tokens: 1}, f.pass(), "a pass that finds nothing does nothing")
+	require.Equal(t, 3, f.rec.count(), "posted once")
+}
+
+// A receiver failing for one base's change puts the backoff on that base's cursor alone: the other base's changes
+// are still posted, and the failing one is tried again when its own backoff ends.
+func TestAWebhookFailingOnOneBaseHoldsNoOther(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
+	f.withWebhook()
+	f.pass()
+	f.failsFor("ops")
+
+	f.write("ops", "notes/stubborn")
+	f.write("lab", "notes/fine")
+	f.clock = f.clock.Add(time.Second)
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1, Failed: 1}, st)
+	ops, lab := f.cursorOf("ops"), f.cursorOf("lab")
+	require.NotNil(t, ops)
+	require.Equal(t, 1, ops.Attempts)
+	require.Equal(t, 502, *ops.LastStatus)
+	require.NotNil(t, ops.FailingSince)
+	require.Equal(t, f.clock.Add(time.Minute), *ops.NextAttemptAt, "the backoff is on that base's cursor")
+	require.NotNil(t, lab)
+	require.Zero(t, lab.Attempts, "the other base's cursor holds no failure")
+	require.Nil(t, lab.NextAttemptAt)
+
+	f.clock = f.clock.Add(30 * time.Second)
+	f.write("lab", "notes/again")
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st, "not due on the failing base; the other goes on")
+	require.Equal(t, 3, f.rec.count())
+
+	f.clock = f.clock.Add(30 * time.Second)
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st, "the backoff ended: the change is tried again")
+	ops = f.cursorOf("ops")
+	require.Equal(t, 2, ops.Attempts)
+	require.Equal(t, f.clock.Add(5*time.Minute), *ops.NextAttemptAt, "the second failure's backoff, five minutes")
+}
+
+// A base outside the token's restriction is not walked: nothing of it is posted, and no cursor is made for it.
+func TestAWebhookWalksTheBasesTheTokenMayRead(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
+	f.withWebhook("lab")
+	f.pass()
+
+	f.write("ops", "notes/hidden")
+	f.write("lab", "notes/shown")
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st)
+	assert.Equal(t, []string{"lab/notes/shown"}, f.postedPaths())
+	due := f.due()
+	require.Len(t, due.WebhookCursors, 1, "the base the token may not read has no cursor")
+}
+
+// A base whose database is missing is skipped — a line at debug, the pass ends well — and its cursor is left where
+// it is: the other bases are posted.
+func TestAWebhookPassSkipsABaseWhoseDatabaseIsMissing(t *testing.T) {
+	f, lines, db := newDeliveryFixtureOn(t, "ops", "lab")
+	f.withWebhook()
+	f.pass()
+	f.write("ops", "notes/one")
+	f.write("lab", "notes/two")
+	dropNow(t, db, f.databaseOf("ops"))
+
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st, "the pass ends well: the base that stands is posted")
+	assert.Equal(t, []string{"lab/notes/two"}, f.postedPaths())
+	assert.Contains(t, lines.String(), "the webhook's pass goes on without it")
+	assert.Contains(t, lines.String(), "base=ops")
+	assert.NotContains(t, lines.String(), f.rec.srv.URL)
+	assert.NotContains(t, lines.String(), fixtureWebhookSecret())
+}
+
+// dropNow drops a database at once — a base's database dropped by hand while the server runs.
+func dropNow(t *testing.T, db *sql.DB, name string) {
+	t.Helper()
+	_, err := db.ExecContext(t.Context(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+	require.NoError(t, err)
+}
+
+// due is the hooked token as the pass lists it, with its cursors.
+func (f *deliveryFixture) due() store.Token {
+	f.t.Helper()
+	due, err := f.repo.WebhookDue(f.t.Context(), f.clock)
+	require.NoError(f.t, err)
+	for i := range due {
+		if due[i].ID == f.hooked.ID {
+			return due[i]
+		}
+	}
+	f.t.Fatal("the token is not among the due")
+	return store.Token{}
+}
+
+// The walk's order: the home's log is never among a token's cursors, the bases follow the registry's order, and a
+// log without a cursor is one the first pass places.
+func TestWebhookLogsOf(t *testing.T) {
+	placed := int64(7)
+	next := time.Unix(1_800_000_060, 0)
+	rows := []store.BundleDatabase{
+		{Database: "", Bundle: store.Bundle{Slug: "home-base"}},
+		{Database: "db_b", Bundle: store.Bundle{Slug: "beta"}},
+		{Database: "db_a", Bundle: store.Bundle{Slug: "alpha"}},
+	}
+	tok := &store.Token{WebhookCursors: []store.WebhookCursor{
+		{Database: "db_b", Cursor: &placed, Attempts: 2, NextAttemptAt: &next},
+	}}
+	logs := webhookLogsOf(tok, rows)
+	require.Len(t, logs, 2, "the home's log is the token's own columns, never a cursor")
+	assert.Equal(t, "db_b", logs[0].base, "the registry's order")
+	assert.Equal(t, &placed, logs[0].cursor)
+	assert.Equal(t, 2, logs[0].attempts)
+	assert.Equal(t, &next, logs[0].next)
+	assert.Equal(t, "db_a", logs[1].base)
+	assert.Nil(t, logs[1].cursor, "a log not yet placed")
+	assert.Zero(t, logs[1].attempts)
+}

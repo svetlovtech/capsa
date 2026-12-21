@@ -59,7 +59,7 @@ const (
 		ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor`
 	//nolint:gosec // G101: a statement's text, not a credential
 	deliverWebhookCursorSQL = `UPDATE token_webhook_cursors c
-		SET cursor = $4, attempts = 0, next_attempt_at = NULL, last_status = $5, failing_since = NULL
+		SET cursor = $3, attempts = 0, next_attempt_at = NULL, last_status = $4, failing_since = NULL
 		WHERE c.token_id = $1 AND c.database = $2
 			AND EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
 		RETURNING c.token_id`
