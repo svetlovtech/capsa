@@ -87,16 +87,16 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	assert.Zero(t, downloads(disk))
 	row, err := f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "2026-12-20T11:00:00+03:00", row.Cursor, "the second's modified time: cut at n, the next pass finds the rest")
+	assert.Equal(t, "2026-12-20T11:00:01+03:00", row.Cursor, "the second after the second's modified time, which is over: cut at n, the next pass finds the rest")
 	assert.True(t, ms(f.now.Add(connectionInterval)).Equal(ms(row.NextPassAt)), "a minute to the next pass: %s", row.NextPassAt)
 
-	// The next pass behind the cursor: the third file alone, the newest modified time as it came.
+	// The next pass behind the cursor: the third file alone, and the cursor past its second.
 	f.now = row.NextPassAt.Add(time.Second)
 	st, err = f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, st.ConnectionCounts)
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
-	assert.Equal(t, "2026-12-20T12:00:00+03:00", row.Cursor)
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", row.Cursor)
 
 	// Nothing newer: no change, and the cursor as it came; no row is written.
 	head, err := f.repo.AuditHead(t.Context())
@@ -106,7 +106,7 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ConnectionCounts{}, st.ConnectionCounts)
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
-	assert.Equal(t, "2026-12-20T12:00:00+03:00", row.Cursor)
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", row.Cursor)
 	after, err := f.repo.AuditHead(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, head, after, "a pass that changed nothing writes no row")
@@ -124,7 +124,7 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	assert.Equal(t, "md5:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", a.SourceHash)
 	assert.Equal(t, 2, v)
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
-	assert.Equal(t, "2026-12-21T09:00:00+03:00", row.Cursor)
+	assert.Equal(t, "2026-12-21T09:00:01+03:00", row.Cursor)
 
 	// The same file again, its time moved but its hash not: nothing changes.
 	items[1] = yandextest.Modified(items[1], "2026-12-21T10:00:00+03:00")
@@ -134,7 +134,7 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ConnectionCounts{Changes: 1}, st.ConnectionCounts, "the same hash is no change: answered, and nothing written")
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
-	assert.Equal(t, "2026-12-21T10:00:00+03:00", row.Cursor, "and the cursor walked past it all the same")
+	assert.Equal(t, "2026-12-21T10:00:01+03:00", row.Cursor, "and the cursor walked past it all the same")
 
 	// A refused page: the backoff grows, the cursor stands.
 	disk.RefuseAPI(503)
@@ -145,7 +145,7 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	got, err := f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	assert.Equal(t, row.Cursor, got.Cursor)
-	assert.Equal(t, "2026-12-21T10:00:00+03:00", got.Cursor)
+	assert.Equal(t, "2026-12-21T10:00:01+03:00", got.Cursor)
 	assert.True(t, got.NextPassAt.After(f.now.Add(connectionInterval)), "the backoff: %s", got.NextPassAt)
 	disk.RefuseAPI(0)
 
@@ -180,7 +180,7 @@ func TestConnectionPassAnswersTheListingsNotFoundAsARefusal(t *testing.T) {
 	assert.True(t, row.NextPassAt.After(f.now.Add(connectionInterval)), "the backoff: %s", row.NextPassAt)
 	row, err = f.repo.GetConnection(t.Context(), kept.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "2026-12-20T11:00:00+03:00", row.Cursor)
+	assert.Equal(t, "2026-12-20T11:00:01+03:00", row.Cursor)
 }
 
 func TestConnectionYandexDiskAssetIsFetchedOnDemand(t *testing.T) {
