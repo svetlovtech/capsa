@@ -602,7 +602,10 @@ func aCreateAndARevivalAreHeldToTheListing(t *testing.T, newStore Factory) {
 		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, body), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
 			MediaType: "application/pdf", Size: 12, State: store.AssetPending, UnderListing: listing}})
-		return fmt.Errorf("a pending write under the listing: %w", err)
+		if err != nil {
+			return fmt.Errorf("a pending write under the listing: %w", err)
+		}
+		return nil
 	}
 	require.ErrorIs(t, pending("ext-2", "ext-2", page.Number), store.ErrListingMoved, "the create lane")
 	_, _, _, err = r.AssetByExternal(ctx, made.ID, "ext-2")
