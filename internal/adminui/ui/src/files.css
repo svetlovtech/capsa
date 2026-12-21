@@ -40,6 +40,11 @@
   font-size: var(--type-control);
 }
 
+/* What the state select cannot say in an option: a line under the controls, where the filter is a gone row. */
+.files-gone-note {
+  margin: 0 0 var(--space-3);
+}
+
 .files-list,
 .files-bases {
   margin: 0;

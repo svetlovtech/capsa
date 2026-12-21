@@ -8,7 +8,7 @@
 // dialog, a new secret for a refused one, and the make. A secret is typed unseen, sent in a body and dropped
 // with the answer — no state keeps it, no address carries it, no line says it. The reads are asked inspected
 // while the switch is on, as every read of the console.
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, notGiven } from './access.js'
 import { icon } from './icons.jsx'
@@ -32,6 +32,7 @@ import {
   maxMBOf,
   mergePage,
   mimeTypesOf,
+  newSecretBody,
   nextOf,
   pathSegments,
   providersOf,
@@ -113,7 +114,9 @@ function FileRow({ slug, row, connections }) {
 
 // FilesPanel is the files of the base, read once and paged on the page by the route's cursor — the newest
 // row first. The filter is the address's: the two controls write it as the Board's table does, and a change
-// reads again from the first page. The panel fails alone: the connections' stands.
+// reads again from the first page. The panel fails alone: the connections' stands. A «More» asked of one
+// list lands on that list alone: the read a change starts moves a counter, and an answer that comes back
+// behind it is dropped.
 function FilesPanel({ slug, filter, onFilter, connections, inspect }) {
   const [rows, setRows] = useState(null)
   const [next, setNext] = useState(null)
@@ -121,10 +124,12 @@ function FilesPanel({ slug, filter, onFilter, connections, inspect }) {
   const [moreError, setMoreError] = useState(null)
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
+  const flight = useRef(0)
   const { state, connection } = filter
 
   useEffect(() => {
     let live = true
+    flight.current += 1
     setRows(null)
     setError(null)
     setNext(null)
@@ -144,14 +149,17 @@ function FilesPanel({ slug, filter, onFilter, connections, inspect }) {
 
   async function more() {
     if (loading || !next) return
+    const asked = flight.current
     setLoading(true)
     try {
       const page = await api.get(assetsURL(slug, { state, connection, cursor: next, inspect }))
-      setRows((shown) => mergePage(shown, page))
-      setNext(nextOf(page))
-      setMoreError(null)
+      if (asked === flight.current) {
+        setRows((shown) => mergePage(shown, page))
+        setNext(nextOf(page))
+        setMoreError(null)
+      }
     } catch (err) {
-      setMoreError(err)
+      if (asked === flight.current) setMoreError(err)
     }
     setLoading(false)
   }
@@ -185,11 +193,17 @@ function FilesPanel({ slug, filter, onFilter, connections, inspect }) {
           </select>
         </label>
         {(state || connection) && (
-          <Link to={filesTo(slug)} className="btn btn-quiet">
+          <button type="button" className="btn btn-quiet" onClick={() => onFilter({ state: '', connection: '' })}>
             Clear
-          </Link>
+          </button>
         )}
       </div>
+      {state === 'gone' && (
+        <p className="help files-gone-note">
+          A file the source lost has its concept in the trash, and the listing stands on live concepts alone: a gone row is listed
+          once its concept is restored.
+        </p>
+      )}
       {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
       {!error && !rows && <Loading what={`the files of ${slug}`} />}
       {rows && rows.length === 0 && (
@@ -258,8 +272,9 @@ function ForgetDialog({ row, onForget, onClose }) {
 }
 
 // SecretDialog gives a refused connection its new secret: the one call is the change through the same PATCH
-// the pause goes by, the body the secret alone — what the body leaves out stays the connection's. The text is
-// dropped with the answer, a refusal or the row.
+// the pause goes by, the body the secret and the state `active` — the row was refused, and the store makes it
+// active only where the body says so: it is due for a pass now. What the body leaves out stays the
+// connection's. The text is dropped with the answer, a refusal or the row.
 function SecretDialog({ slug, row, onChanged, onClose }) {
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
@@ -278,7 +293,7 @@ function SecretDialog({ slug, row, onChanged, onClose }) {
     setError(null)
     setSecret('')
     try {
-      onChanged(await api.patch(connectionURL(slug, row.id), { secret: s.value }))
+      onChanged(await api.patch(connectionURL(slug, row.id), newSecretBody(s.value)))
     } catch (err) {
       setError(err)
     }
@@ -302,8 +317,8 @@ function SecretDialog({ slug, row, onChanged, onClose }) {
       }
     >
       <p>
-        <strong>{row.title}</strong> ({row.provider}) was refused: its token ran out or was taken. The secret replaces the one it keeps;
-        the other settings stay.
+        <strong>{row.title}</strong> ({row.provider}) was refused: its token ran out or was taken. The secret replaces the one it keeps, and
+        the connection is made active again — due for a pass now; the other settings stay.
       </p>
       <SecretField id="files-secret" value={secret} onChange={(e) => setSecret(e.target.value)} />
       <Told problem={problem} error={error} />
@@ -529,15 +544,10 @@ function ConnectionsPanel({ slug, inspect, onConnections }) {
     setAnswer(null)
     setError(null)
     api.get(connectionsURL(slug, { inspect })).then(
-      (a) => {
-        if (!live) return
-        setAnswer(a)
-        onConnections(connectionsOf(a))
-      },
+      (a) => live && setAnswer(a),
       (e) => {
         if (!live) return
         setError(e)
-        onConnections(null)
       },
     )
     return () => {
@@ -545,14 +555,17 @@ function ConnectionsPanel({ slug, inspect, onConnections }) {
     }
   }, [slug, inspect, revision])
 
-  // A write's answer replaces its row, a forgotten one leaves the list — and the files' panel hears of it.
+  // The files' panel hears of the rows as they stand — a read's answer, a write's, or none where the read
+  // failed — so a file names its connection by the title of its row.
+  useEffect(() => {
+    onConnections(answer ? connectionsOf(answer) : null)
+  }, [answer, onConnections])
+
+  // A write's answer replaces its row, a forgotten one leaves the list — each from the list as it stands at
+  // that answer, so two writes within one latency do not undo each other in the view.
   const rows = connectionsOf(answer)
-  const put = (list) => {
-    setAnswer((old) => ({ ...old, connections: list }))
-    onConnections(list)
-  }
-  const upsert = (row) => put([...rows.filter((c) => c.id !== row.id), row])
-  const remove = (row) => put(rows.filter((c) => c.id !== row.id))
+  const upsert = (row) => setAnswer((old) => ({ ...old, connections: [...connectionsOf(old).filter((c) => c.id !== row.id), row] }))
+  const remove = (row) => setAnswer((old) => ({ ...old, connections: connectionsOf(old).filter((c) => c.id !== row.id) }))
   const added = (row) => {
     upsert(row)
     setAdding(false)

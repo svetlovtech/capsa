@@ -161,6 +161,12 @@ export function secretOf(text) {
   }
 }
 
+// newSecretBody is the body that gives a refused connection its new secret: the secret, and the state
+// `active`. The store makes a row active only where the body's state says so — without it a refused row stays
+// refused, with neither Sync nor Resume — and a row made active is due for a pass now. What the body leaves
+// out stays the connection's.
+export const newSecretBody = (value) => ({ secret: value, state: 'active' })
+
 // basesOf is /files's list: the bases the session is answered, by slug, a row without one left out.
 export function basesOf(list) {
   return (Array.isArray(list) ? list : [])

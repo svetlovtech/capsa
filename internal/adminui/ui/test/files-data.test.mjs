@@ -20,6 +20,7 @@ import {
   hasDocument,
   maxMBOf,
   mergePage,
+  newSecretBody,
   mimeTypesOf,
   nextOf,
   pathSegments,
@@ -140,9 +141,28 @@ test('the make’s fields as the door takes them: the mime types by commas and l
   assert.match(secretOf('').problem, /due/)
   assert.match(secretOf('not json').problem, /not JSON/)
   assert.equal('value' in secretOf('not json'), false)
+  // A refused row is made active by the same call: the body says so, or the row stays refused.
+  assert.deepEqual(newSecretBody({ access_token: 'invented' }), { secret: { access_token: 'invented' }, state: 'active' })
+  assert.deepEqual(newSecretBody(''), { secret: '', state: 'active' })
 })
 
 test('a file names its connection by the title of its row; the connections not read yet name none', () => {
   assert.equal(connectionTitle({ connection_id: 7, kind: 'connection' }, null), 'a connection')
   assert.equal(connectionTitle({ connection_id: null, kind: 'upload' }, null), 'upload')
+})
+
+test('Clear empties the filter by the page’s own write — never a link to the route it is on, which moves nothing', () => {
+  const page = source('files.jsx')
+  // The router pushes nothing for the route the console is on: a link to the page under no filter would keep
+  // ?state= in the address, and the list filtered. The control is a button that writes the empty filter.
+  assert.match(page, /<button type="button" className="btn btn-quiet" onClick=\{\(\) => onFilter\(\{ state: '', connection: '' \}\)\}>\s*Clear\s*<\/button>/)
+  assert.doesNotMatch(page, /<Link[^>]*>\s*Clear\s*<\/Link>/)
+  // The address after it is the page under no filter, and what the page reads back from it is every row.
+  const address = page
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('//'))
+    .join('\n')
+  assert.match(address, /if \(next\.state\) q\.set\('state', next\.state\)\s+if \(next\.connection\) q\.set\('connection', next\.connection\)/)
+  assert.equal(filesTo('notes', { state: '', connection: '' }), '/files/notes')
+  assert.deepEqual(filterOf(filesTo('notes', { state: '', connection: '' }).split('?')[1] || ''), { state: '', connection: '' })
 })

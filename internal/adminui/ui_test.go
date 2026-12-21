@@ -628,7 +628,10 @@ func TestTheFilesScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(text, `type="password"`), "the one field a secret is typed into")
 	assert.Equal(t, 1, strings.Count(text, `autoComplete="new-password"`))
 	assert.Equal(t, 2, strings.Count(text, "setSecret('')"), "a secret is dropped with the answer, in the dialog that sent it")
-	assert.Contains(t, text, "{ secret: s.value }")
+	// A refused row's new secret goes by the module's body — the secret and the state active: without the
+	// state the store keeps the row refused.
+	assert.Contains(t, text, "newSecretBody(s.value)")
+	assert.Contains(t, data, "({ secret: value, state: 'active' })")
 	assert.Contains(t, text, "if (!isAdmin(me))")
 	assert.Contains(t, text, "notGiven(")
 	assert.Contains(t, text, "levelOn(me, name) === null")
