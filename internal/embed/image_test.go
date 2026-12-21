@@ -135,6 +135,18 @@ func TestOpenAIEmbedImageSendsInputTypeDocumentWithoutTheTextSetting(t *testing.
 	assert.NoError(t, err)
 }
 
+func TestOpenAIEmbedImageRefusesAnIndexOutsideTheBatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"index":5,"embedding":"` + packed(t, 5, 8) + `"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "pplx-embed-v2-context-9b", Dim: 8})
+	require.NoError(t, err)
+	_, err = p.EmbedImage(context.Background(), []Image{picture(3)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "index 5 for place 0")
+}
+
 func TestOpenAIEmbedImageIsBoundedByCountAndBytes(t *testing.T) {
 	p, bodies, _ := imageAPI(t, nil)
 	// 97 pictures: two requests, the second of one.

@@ -238,8 +238,10 @@ func (p *OpenAI) judgePacked(x *exchange, out packedResponse, parseErr error, wa
 	slices.SortFunc(out.Data, func(a, b packedItem) int { return a.Index - b.Index })
 	vecs := make([][]float32, want)
 	for i, d := range out.Data {
-		if i > 0 && d.Index == out.Data[i-1].Index {
-			return nil, fmt.Errorf("embeddings API returned index %d twice", d.Index)
+		// Sorted and of the count sent, an index other than its place is one outside 0..want−1 — given twice, or
+		// never asked for.
+		if d.Index != i {
+			return nil, fmt.Errorf("embeddings API returned index %d for place %d", d.Index, i)
 		}
 		v, err := decodeInt8(d.Embedding, p.cfg.Dim)
 		if err != nil {
