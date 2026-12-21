@@ -86,7 +86,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	}
 	token := source.NewRefreshGrant(client, oauthEndpoint,
 		source.Grant{ClientID: c.ClientID, ClientSecret: c.ClientSecret, RefreshToken: c.RefreshToken})
-	return &src{root: o.Root, max: o.MaxBytes, types: slices.Clone(o.MimeTypes), client: client, token: token}, nil
+	return &src{root: o.Root, max: o.MaxBytes, types: source.Options{MimeTypes: o.MimeTypes}.Takes, client: client, token: token}, nil
 }
 
 // idRunes are the characters an id takes.
@@ -102,9 +102,10 @@ func ID(s string) bool {
 }
 
 type src struct {
-	root   string
-	max    int64
-	types  []string
+	root string
+	max  int64
+	// types is the connection's mime types' filter — source.Options.Takes over the list the connection names.
+	types  func(string) bool
 	client *http.Client
 	// token is the refresh grant at the provider's token endpoint: the access token in memory is its own.
 	token *source.RefreshGrant
@@ -287,7 +288,7 @@ func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.
 // take maps a file the connection takes to a change; a file it takes not — the provider's own format, a type
 // filtered out, a size over the bound — is no row.
 func (s *src) take(f *file) (source.Change, bool) {
-	if f.ID == "" || strings.HasPrefix(f.MimeType, googleApps) || f.size() > s.max || !s.takes(f.MimeType) {
+	if f.ID == "" || strings.HasPrefix(f.MimeType, googleApps) || f.size() > s.max || !s.types(f.MimeType) {
 		return source.Change{}, false
 	}
 	mt := f.MimeType
@@ -296,22 +297,6 @@ func (s *src) take(f *file) (source.Change, bool) {
 	}
 	return source.Change{ExternalID: f.ID, Name: f.Name, Path: f.Name, MediaType: mt, Size: f.size(), Hash: f.MD5,
 		ModifiedAt: f.modifiedAt(), Link: f.Link}, true
-}
-
-// takes says whether the connection's mime types take the type: an empty list takes every one; «type/*» takes
-// the type.
-func (s *src) takes(mt string) bool {
-	if len(s.types) == 0 {
-		return true
-	}
-	mt = strings.ToLower(mt)
-	for _, t := range s.types {
-		t = strings.ToLower(t)
-		if t == mt || strings.HasSuffix(t, "/*") && strings.HasPrefix(mt, strings.TrimSuffix(t, "*")) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *src) inRoot(f *file) bool { return slices.Contains(f.Parents, s.root) }
