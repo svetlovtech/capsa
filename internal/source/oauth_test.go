@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -124,14 +125,30 @@ func TestRefreshGrantATransportThatDidNotAnswerIsARefusal(t *testing.T) {
 	assert.Equal(t, ErrRefused, err, "the transport's error — an address in it — is not carried")
 }
 
-func TestRefreshGrantKeepsAShortLifetimeLongerThanRenewIn(t *testing.T) {
+// TestRefreshGrantKeepsTheTokenForTheLifetimeTheEndpointSaid pins a short one: ten seconds are ten — the
+// margin shrinks to half of them instead of the lifetime growing — and the next exchange comes before the end.
+func TestRefreshGrantKeepsTheTokenForTheLifetimeTheEndpointSaid(t *testing.T) {
 	srv := newTokenServer(t)
 	srv.set(0, `{"access_token":"at-1","expires_in":10}`)
 	g := NewRefreshGrant(http.DefaultClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
-	for range 2 {
+	clock := time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC)
+	g.now = func() time.Time { return clock }
+	ask := func() {
+		t.Helper()
 		if _, err := g.Token(context.Background()); err != nil {
 			t.Fatalf("Token: %v", err)
 		}
 	}
-	assert.Equal(t, 1, srv.asked(), "a token of ten seconds is not exchanged at every ask")
+	ask()
+	assert.Equal(t, 1, srv.asked())
+	assert.Equal(t, clock.Add(10*time.Second), g.expires, "the token expires at ten seconds: the lifetime is the endpoint's")
+
+	clock = clock.Add(4 * time.Second)
+	ask()
+	assert.Equal(t, 1, srv.asked(), "nine seconds short of ten: the token stands")
+
+	clock = clock.Add(2 * time.Second)
+	ask()
+	assert.Equal(t, 2, srv.asked(), "eleven seconds short of ten: exchanged again, before the end")
+	assert.Equal(t, clock.Add(10*time.Second), g.expires)
 }

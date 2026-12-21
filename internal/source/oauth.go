@@ -40,6 +40,10 @@ type RefreshGrant struct {
 	mu      sync.Mutex
 	access  string
 	expires time.Time
+	// margin is how long before expires the next exchange comes: renewIn, or half of a shorter lifetime.
+	margin time.Duration
+	// now is the clock: time.Now, and a test's own.
+	now func() time.Time
 }
 
 // NewRefreshGrant stands a grant up over the form the endpoint takes. The client is used as it is: nil is
@@ -53,13 +57,20 @@ func NewRefreshGrant(client *http.Client, endpoint string, g Grant) *RefreshGran
 		"grant_type": {"refresh_token"}, "refresh_token": {g.RefreshToken}}}
 }
 
+func (g *RefreshGrant) nowOrClock() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
 // Token answers the access token. One exchange at a time. The endpoint's refusal of the grant is
 // ErrCredential — the refresh token was revoked or invalidated, and only a hand changes the secret; its 429,
 // its 5xx and a transport that did not answer are ErrRefused. The error says the status alone.
 func (g *RefreshGrant) Token(ctx context.Context) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.access != "" && time.Now().Add(renewIn).Before(g.expires) {
+	if g.access != "" && g.nowOrClock().Add(g.margin).Before(g.expires) {
 		return g.access, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, strings.NewReader(g.form.Encode()))
@@ -86,11 +97,11 @@ func (g *RefreshGrant) Token(ctx context.Context) (string, error) {
 	if json.NewDecoder(io.LimitReader(res.Body, jsonBound)).Decode(&out) != nil || out.AccessToken == "" {
 		return "", fmt.Errorf("%w: the token endpoint's answer is not in its shape", ErrCredential)
 	}
+	// The lifetime is the answer's, never made longer: the next exchange comes renewIn before its end, or
+	// half the lifetime before it when that is shorter. An answer that says none keeps the token for no time.
 	life := time.Duration(out.ExpiresIn) * time.Second
-	if life <= renewIn {
-		life = 2 * renewIn
-	}
-	g.access, g.expires = out.AccessToken, time.Now().Add(life)
+	g.access, g.expires = out.AccessToken, g.nowOrClock().Add(life)
+	g.margin = min(renewIn, life/2)
 	return g.access, nil
 }
 
