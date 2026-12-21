@@ -203,6 +203,9 @@ type src struct {
 // connection — or none.
 func (s *src) Account() string { return s.account }
 
+// Accounts is source.Inbox.Accounts.
+func (s *src) Accounts(body []byte) ([]string, bool) { return Accounts(body) }
+
 // Verify is source.Inbox.Verify: the signature is the hex HMAC-SHA256 of the body as it came under the
 // application's secret, compared in a time that depends on nothing of it; a signature not in hex is refused.
 func (s *src) Verify(body []byte, signature string) bool {

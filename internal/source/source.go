@@ -66,6 +66,8 @@ type Inbox interface {
 	Source
 	Account() string
 	Verify(body []byte, signature string) bool
+	// Accounts reads a verified body for the accounts it names; a body not in the provider's shape is refused.
+	Accounts(body []byte) ([]string, bool)
 }
 
 // The refusals a source answers, told apart by the caller's pass: the error carries a status alone — never a
