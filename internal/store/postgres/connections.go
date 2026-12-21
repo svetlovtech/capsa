@@ -335,6 +335,25 @@ func (s *Store) ConnectionDue(ctx context.Context, id int64) error {
 	return notFoundUnlessOne(res, "connection due")
 }
 
+// WakeConnections is Store.WakeConnections: a provider's webhook named the accounts of these connections —
+// the active ones among them are due at once, in one statement. Nothing else moves: no cursor, no failure, no
+// updated_at — a wake says that something changed and is no change of its own — and no row is written. The
+// count is of the rows moved; an id that is not there, paused or refused moves nothing and is no error.
+func (s *Store) WakeConnections(ctx context.Context, ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE connections SET next_pass_at = now() WHERE id = ANY($1::bigint[]) AND state = 'active'`, ids)
+	if err != nil {
+		return 0, fmt.Errorf("connections woken: %w", mapErr(err))
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("connections woken: %w", mapErr(err))
+	}
+	return int(n), nil
+}
+
 // AssetFetched is Store.AssetFetched: a fetch on demand's write, under the hash the asker read and the state
 // pending — one guarded statement. A row another ask fetched first changes nothing and answers false: the bytes
 // are the store's by their hash, so the asker opens them all the same. The audit row is written in the same

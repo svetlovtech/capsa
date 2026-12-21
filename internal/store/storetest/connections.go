@@ -47,6 +47,9 @@ func Connections(t *testing.T, newStore Factory) {
 	t.Run("the due are a page of the active alone, by their next pass", func(t *testing.T) {
 		theDueAreAPageOfTheActiveAlone(t, newStore)
 	})
+	t.Run("a wake makes the active ones among its ids due at once, and nothing else moves", func(t *testing.T) {
+		aWakeMakesTheActiveOnesDueAtOnce(t, newStore)
+	})
 	t.Run("the cursor moves under the cursor the pass read, its row last where changes stood", func(t *testing.T) {
 		theCursorMovesUnderTheCursorThePassRead(t, newStore)
 	})
@@ -242,6 +245,58 @@ func theDueAreAPageOfTheActiveAlone(t *testing.T, newStore Factory) {
 	due, err = r.ConnectionsDue(ctx, now.Add(-2*time.Hour), 10)
 	require.NoError(t, err)
 	assert.Empty(t, due, "nothing due before the first")
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aWakeMakesTheActiveOnesDueAtOnce(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	later := time.Now().Add(time.Hour)
+	mk := func(title, state string) *store.Connection {
+		c := aConnection(b.ID, later)
+		c.Title, c.State = title, state
+		c, err := r.CreateConnection(ctx, c, connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+		require.NoError(t, err)
+		return c
+	}
+	first := mk("First", store.ConnectionActive)
+	second := mk("Second", store.ConnectionActive)
+	paused := mk("Paused", store.ConnectionPaused)
+	refused := mk("Refused", store.ConnectionRefused)
+	require.NoError(t, r.ConnectionFailed(ctx, second.ID, time.Minute))
+	secondBefore, err := r.GetConnection(ctx, second.ID)
+	require.NoError(t, err)
+
+	n, err := r.WakeConnections(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 0, n, "no id named: nothing asked of the store that moves a row")
+	n, err = r.WakeConnections(ctx, []int64{first.ID, second.ID, paused.ID, refused.ID, second.ID + 1000})
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "the active alone, each once")
+
+	before := time.Now().Add(-time.Minute)
+	for _, id := range []int64{first.ID, second.ID} {
+		got, err := r.GetConnection(ctx, id)
+		require.NoError(t, err)
+		assert.False(t, got.NextPassAt.Before(before), "due at once")
+		assert.Equal(t, "", got.Cursor, "no cursor written")
+	}
+	got, err := r.GetConnection(ctx, second.ID)
+	require.NoError(t, err)
+	assert.Equal(t, secondBefore.Backoff, got.Backoff, "a wake forgives no failure")
+	assert.WithinDuration(t, secondBefore.UpdatedAt, got.UpdatedAt, time.Second, "a wake is no change of the row")
+	for _, id := range []int64{paused.ID, refused.ID} {
+		got, err := r.GetConnection(ctx, id)
+		require.NoError(t, err)
+		assert.False(t, got.NextPassAt.Before(later.Add(-time.Minute)), "not woken")
+	}
+	due, err := r.ConnectionsDue(ctx, time.Now(), 10)
+	require.NoError(t, err)
+	require.Len(t, due, 2, "the pass takes the woken two at its tick")
+	entries, err := r.AuditAfter(ctx, 0, 10)
+	require.NoError(t, err)
+	assert.Len(t, entries, 4, "the makes alone: a wake writes no row")
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest

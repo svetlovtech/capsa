@@ -1641,7 +1641,10 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   AND cursor = $4`, one statement, as a claim is: a second replica's write of the same page changes nothing and
   answers false — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
   is written only where it landed. `ConnectionFailed` grows `backoff` and moves `next_pass_at` by the service's
-  doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now». `AssetByExternal` finds the
+  doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now»; `WakeConnections` is a
+  provider's notification — `UPDATE … SET next_pass_at = now() WHERE id = ANY($1::bigint[]) AND state =
+  'active'`, the active ones among the ids named due at once, no cursor, no `updated_at` and no audit row: a
+  wake says that something changed and is no change of its own. `AssetByExternal` finds the
   asset a change names by `(connection_id, external_id)`, with its concept's path and version.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
   asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
