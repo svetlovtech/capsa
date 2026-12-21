@@ -133,7 +133,9 @@ func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *WebhookPassStats) {
 	budget := WebhookPassChanges
 	home := &webhookLog{cursor: tok.WebhookCursor, attempts: tok.WebhookAttempts, next: tok.WebhookNextAttemptAt}
-	s.deliverWebhookLog(ctx, tok, home, s.repo, out, &budget)
+	if !s.deliverWebhookLog(ctx, tok, home, s.repo, out, &budget) {
+		return // the webhook is gone under the pass: nothing more is posted with the loaded address
+	}
 	if s.baseStores == nil {
 		return // every base is the home's: its log alone
 	}
@@ -157,7 +159,10 @@ func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *Web
 			s.webhookWarn(err, "the database of a base was not opened", tok.Name)
 			continue
 		}
-		s.deliverWebhookLog(ctx, tok, webhookLogFor(tok, row.Database), repo, out, &budget)
+		if !s.deliverWebhookLog(ctx, tok, webhookLogFor(tok, row.Database), repo, out, &budget) {
+			done()
+			return // cleared or revoked under the pass: the token's turn ends, on every log
+		}
 		done()
 	}
 }
@@ -200,16 +205,18 @@ func webhookLogsOf(tok *store.Token, rows []store.BundleDatabase) []*webhookLog 
 // posted from it in this pass —, then the changes after it posted one by one, each delivered before the next is
 // sent, at most the changes the pass has left (budget). A post the receiver does not take ends the log's turn: the
 // next attempt is the backoff's on that log alone, and the fifth failure gives the change up. A log whose backoff
-// stands is not asked. The state is written in the home — the token's columns, or the cursors' row of that log.
-func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.Store, out *WebhookPassStats, budget *int) {
+// stands is not asked. The state is written in the home — the token's columns, or the cursors' row of that log. It
+// answers whether the token's turn goes on: false when a write answered ErrNotFound — the webhook was cleared, or
+// the token revoked or gone, under a post — and no change of another log is posted with the loaded address.
+func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.Store, out *WebhookPassStats, budget *int) bool {
 	if log.next != nil && log.next.After(s.now()) {
-		return
+		return true
 	}
 	if log.cursor == nil {
 		head, err := repo.AuditHead(ctx)
 		if err != nil {
 			s.webhookWarn(err, "the feed's head was not read", tok.Name)
-			return
+			return true
 		}
 		var werr error
 		if log.base == "" {
@@ -220,12 +227,12 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 		if werr != nil {
 			s.webhookWarn(werr, "the webhook's cursor was not placed", tok.Name)
 		}
-		return
+		return true
 	}
 	rows, _, err := repo.Changes(ctx, *log.cursor, *budget, tok.BundleIDs)
 	if err != nil {
 		s.webhookWarn(err, "the feed was not read", tok.Name)
-		return
+		return true
 	}
 	for i := range rows {
 		ch := &rows[i]
@@ -243,7 +250,7 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 				s.webhookWarn(werr, "the webhook's failure was not recorded", tok.Name)
 			}
 			if werr != nil {
-				return // cleared, revoked or not written: the next pass reads the row again
+				return !errors.Is(werr, store.ErrNotFound) // cleared or revoked: the token's turn ends; not written: the log's ends
 			}
 			out.Failed++
 			if next == nil {
@@ -252,7 +259,7 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 			} else {
 				s.logger.Warn("capsa: a webhook post failed", "token", tok.Name, "status", status, "attempts", attempts)
 			}
-			return
+			return true
 		}
 		if log.base == "" {
 			err = s.repo.WebhookDelivered(ctx, tok.ID, ch.Cursor, status)
@@ -263,11 +270,12 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 			if !errors.Is(err, store.ErrNotFound) {
 				s.webhookWarn(err, "the webhook's delivery was not recorded", tok.Name)
 			}
-			return
+			return !errors.Is(err, store.ErrNotFound)
 		}
 		out.Posted++
 		*budget--
 	}
+	return true
 }
 
 // postWebhook sends one change: the feed's row as the body — WebhookEvent, identifiers alone — signed over

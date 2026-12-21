@@ -201,6 +201,29 @@ func TestAWebhookPassSkipsABaseWhoseDatabaseIsMissing(t *testing.T) {
 	assert.NotContains(t, lines.String(), fixtureWebhookSecret())
 }
 
+// A webhook cleared under a post ends the token's turn: the change in hand reaches the receiver and is recorded
+// nowhere — the write answers ErrNotFound — and no other log's change is posted with the loaded address in that pass.
+func TestAWebhookClearedUnderAPostEndsTheTokensTurn(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
+	f.withWebhook()
+	f.pass()
+	f.write("ops", "notes/first")
+	f.write("lab", "notes/second")
+	f.rec.setAct(func(w http.ResponseWriter) {
+		f.rec.setAct(nil)
+		if err := f.repo.ClearTokenWebhook(context.Background(), f.hooked.ID, nil); err != nil {
+			t.Error("the clear under the post:", err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "posted once, recorded nowhere: the webhook was gone under the post")
+	require.Equal(t, 1, f.rec.count(), "one post, then the token's turn ends — whichever log the registry walks first")
+	require.Len(t, f.postedPaths(), 1)
+	require.Nil(t, f.row().Webhook, "the webhook is cleared")
+}
+
 // dropNow drops a database at once — a base's database dropped by hand while the server runs.
 func dropNow(t *testing.T, db *sql.DB, name string) {
 	t.Helper()
