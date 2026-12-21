@@ -357,6 +357,90 @@ func TestWebhookDelivery(t *testing.T) {
 	})
 }
 
+// The count of attempts is one change's, never a log's: a change that failed four times and was then delivered, and a
+// change given up, leave no count to the change after them — it fails at its first attempt, with the backoff's first
+// step, on the home's log as on a base's.
+func TestAWebhookCountsTheAttemptsOfOneChange(t *testing.T) {
+	for _, path := range []struct {
+		name  string
+		fresh func(t *testing.T) *deliveryFixture
+		state func(f *deliveryFixture) (attempts int, next *time.Time, givenUp int64)
+	}{
+		{"the home's log", func(t *testing.T) *deliveryFixture {
+			t.Helper()
+			return newDeliveryFixture(t, nil).withWebhook()
+		},
+			func(f *deliveryFixture) (int, *time.Time, int64) {
+				row := f.row()
+				return row.WebhookAttempts, row.WebhookNextAttemptAt, row.WebhookGivenUp
+			}},
+		{"a base's log", func(t *testing.T) *deliveryFixture {
+			t.Helper()
+			f, _, _ := newDeliveryFixtureOn(t, "ops")
+			return f.withWebhook()
+		},
+			func(f *deliveryFixture) (int, *time.Time, int64) {
+				c := f.cursorOf("ops")
+				require.NotNil(f.t, c)
+				return c.Attempts, c.NextAttemptAt, c.GivenUp
+			}},
+	} {
+		t.Run(path.name+": after a change is delivered on its fifth attempt", func(t *testing.T) {
+			f := path.fresh(t)
+			failsFor(f, "notes/stubborn")
+			f.pass()
+			f.write(fixtureOps, "notes/stubborn")
+			for range webhookMaxAttempts - 1 {
+				f.clock = f.clock.Add(2 * time.Hour)
+				require.Equal(t, 1, f.pass().Failed)
+			}
+			attempts, _, _ := path.state(f)
+			require.Equal(t, webhookMaxAttempts-1, attempts)
+			f.clock = f.clock.Add(2 * time.Hour)
+			f.write(fixtureOps, "notes/after")
+			failsFor(f, "notes/after") // the stubborn change is taken from now on; the one after it is not
+			st := f.pass()
+			require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1, Failed: 1}, st, "the stubborn change is taken; the one after it is not")
+			attempts, next, givenUp := path.state(f)
+			assert.Equal(t, 1, attempts, "the change after is at its first attempt")
+			require.NotNil(t, next)
+			assert.Equal(t, f.clock.Add(time.Minute), *next)
+			assert.Zero(t, givenUp)
+		})
+		t.Run(path.name+": after a change is given up", func(t *testing.T) {
+			f := path.fresh(t)
+			failsFor(f, "notes/lost")
+			f.pass()
+			f.write(fixtureOps, "notes/lost")
+			for range webhookMaxAttempts {
+				f.clock = f.clock.Add(2 * time.Hour)
+				require.Equal(t, 1, f.pass().Failed)
+			}
+			f.write(fixtureOps, "notes/after")
+			failsFor(f, "notes/after")
+			st := f.pass()
+			require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st, "nothing given up twice")
+			attempts, next, givenUp := path.state(f)
+			assert.Equal(t, 1, attempts, "the change after a given-up one is at its first attempt")
+			require.NotNil(t, next)
+			assert.Equal(t, f.clock.Add(time.Minute), *next)
+			assert.Equal(t, int64(1), givenUp)
+		})
+	}
+}
+
+// failsFor makes the receiver answer 502 to every post whose body names the path and 204 to the rest.
+func failsFor(f *deliveryFixture, path string) {
+	f.t.Helper()
+	f.rec.setAct(func(w http.ResponseWriter) {
+		if strings.Contains(f.rec.at(f.rec.count()-1).body, `"path":"`+path+`"`) {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
 // The dial's control refuses what the rule refuses, by the address a dial connects to: the production's client
 // never reaches a loopback or a private address even when a name resolved otherwise after the check.
 func TestWebhookDialControlRefusesWhatTheRuleRefuses(t *testing.T) {
