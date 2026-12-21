@@ -51,11 +51,18 @@ const (
 		RETURNING webhook_url`
 
 	// The cursors: the same state on the log of a base in a database of its own, a row of the home's. Each stands on a
-	// token that still names a webhook — the set and the clear take the delivery over — and writes no other row.
+	// token that still names a webhook — the set and the clear take the delivery over — and writes no other row. The
+	// placement locks the token's row in the statement itself, FOR SHARE: every write that takes the address away or
+	// starts the delivery over takes that row exclusively, so a placement that begins under a clear waits for it and
+	// reads the address again when it goes on — it writes no cursor for a webhook the clear took away. Two placements
+	// of one token, on two logs, meet no lock of each other's.
 	//
-	placeWebhookCursorSQL = `INSERT INTO token_webhook_cursors (token_id, database, cursor)
-		SELECT $1::text, $2::text, $3::bigint WHERE EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
-		ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor`
+	placeWebhookCursorSQL = `WITH live AS (
+		SELECT id FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL FOR SHARE
+	)
+	INSERT INTO token_webhook_cursors (token_id, database, cursor)
+	SELECT $1::text, $2::text, $3::bigint WHERE EXISTS (SELECT 1 FROM live)
+	ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor`
 	deliverWebhookCursorSQL = `UPDATE token_webhook_cursors c
 		SET cursor = $3, attempts = 0, next_attempt_at = NULL, last_status = $4, failing_since = NULL
 		WHERE c.token_id = $1 AND c.database = $2
