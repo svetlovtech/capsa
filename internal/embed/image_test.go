@@ -294,7 +294,7 @@ func TestOpenAIEmbedImageReadsTheAnswerByItsShape(t *testing.T) {
 		{"another width", `[1, 2, 3]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":` + tc.ans + `}]}`))
 			}))
 			t.Cleanup(srv.Close)

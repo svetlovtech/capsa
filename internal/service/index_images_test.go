@@ -269,7 +269,7 @@ type downImage struct {
 	calls int
 }
 
-func (d *downImage) EmbedImage(ctx context.Context, images []embed.Image) ([][]float32, error) {
+func (d *downImage) EmbedImage(_ context.Context, images []embed.Image) ([][]float32, error) {
 	d.calls++
 	return nil, &embed.ClassError{Class: embed.ClassUnreachable}
 }
@@ -303,7 +303,7 @@ type failingState struct {
 	store.Store
 }
 
-func (f failingState) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string) (bool, error) {
+func (f failingState) SetAssetUnembedded(_ context.Context, _ int64, _ string) (bool, error) {
 	return false, errors.New("the state is not written")
 }
 
