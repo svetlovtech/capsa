@@ -117,6 +117,20 @@ const TABLE = [
       '  strong:1-9 "**bold**"',
     ].join('\n'),
   ],
+  [
+    'an emphasis closes past a code span and past an escaped marker',
+    '*see `a*b` here* and *see a\\*b here*',
+    ['em:0-16 "*see `a*b` here*"', '  code:5-10 "`a*b`"', 'em:21-36 "*see a\\\\*b here*"'].join('\n'),
+  ],
+  // A link or an image that runs past the range it is read in is no link:
+  // the emphasis ends at its closer, and the rest is text.
+  ['a link past the end of its emphasis is text', '*[a*](b)', 'em:0-4 "*[a*"'],
+  ['an image past the end of its emphasis is text', '*![a*](b)', 'em:0-5 "*![a*"'],
+  [
+    'a bracket inside a label opens the link; an escaped one does not',
+    '[x [y](z) and [x \\[y](z)',
+    ['link:3-9 "[y](z)"', 'link:14-24 "[x \\\\[y](z)"'].join('\n'),
+  ],
 ]
 
 test('a Markdown text is read into the tokens it holds', () => {
@@ -163,6 +177,46 @@ test('the overlay is the whole text, in its order, and a token is a span of its 
     ['code', 'em', 'fence', 'frontmatter', 'heading', 'image', 'link', 'marker', 'quote', 'rule', 'strong'],
   )
   for (const type of types) assert.equal(tokenClass(type), `tok tok-${type}`)
+})
+
+// depthOf is how deep the first token is nested.
+const depthOf = (tokens) => (tokens.length ? 1 + depthOf(tokens[0].children) : 0)
+
+test('nothing is read inside one nested deeper than the bound, and the text stands whole', () => {
+  // 32 asterisks are eight strong, one inside the other.
+  assert.equal(
+    outline('x ' + '*'.repeat(32)),
+    [
+      'strong:2-34 "********************************"',
+      '  strong:4-32 "****************************"',
+      '    strong:6-30 "************************"',
+      '      strong:8-28 "********************"',
+      '        strong:10-26 "****************"',
+      '          strong:12-24 "************"',
+      '            strong:14-22 "********"',
+      '              strong:16-20 "****"',
+    ].join('\n'),
+  )
+  const stars = 'x ' + '*'.repeat(16000)
+  const tokens = tokenize(stars)
+  // The token at the bound's depth is the last one read: nothing is read
+  // inside it.
+  assert.equal(depthOf(tokens), 65)
+  assert.equal(plain(highlightNodes(stars)), stars)
+})
+
+// A line of unmatched brackets and a paragraph of openers with no closer are
+// read once for their length — the editor reads its text at every edit. The
+// bound is generous: read once, these take a few hundredths of a second on a
+// loaded machine, and the work it forbids — every one scanning the rest —
+// grows with the square and takes seconds at this size (2026-12-21, Node v22).
+test('a long line of unmatched brackets and a paragraph of openers are read once for their length', () => {
+  for (const text of ['['.repeat(64000), '*a '.repeat(32000)]) {
+    const started = performance.now()
+    const nodes = highlightNodes(text)
+    assert.deepEqual(nodes, [{ text }])
+    assert.ok(performance.now() - started < 2000, 'read once, the text takes a fraction of the bound')
+  }
 })
 
 test('the layer follows the area it is drawn over, and nothing follows a layer that is not there', () => {

@@ -817,6 +817,12 @@ pre.code[data-lang]::before {
   resize: vertical;
 }
 
+/* A selection keeps the global background, and its glyphs stay the overlay's:
+   the global foreground would draw the textarea's own over them. */
+.editor-area::selection {
+  color: transparent;
+}
+
 /* The overlay stands over the textarea, so the selection stays readable
    under its text; it is never under the pointer and never selected. */
 .editor-highlight {
