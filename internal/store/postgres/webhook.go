@@ -222,16 +222,17 @@ func (s *Store) SetTokenWebhook(ctx context.Context, id, whURL, secret string, a
 		if err != nil {
 			return fmt.Errorf("set token webhook: %w", mapErr(err))
 		}
+		// The delivery starts over on every base's log too — before the audit row, which is last in every write that
+		// carries one: a reset that fails takes the row back with it, and the counter counts a committed row alone.
+		if _, err := tx.ExecContext(ctx, resetWebhookCursorsSQL, id); err != nil {
+			return fmt.Errorf("set token webhook: %w", mapErr(err))
+		}
 		if audit != nil {
 			a := *audit
 			a.TokenID = id
 			if err := auditRow(ctx, tx, a, nil, id, a.Extra); err != nil {
 				return fmt.Errorf("set token webhook: %w", err)
 			}
-		}
-		// The delivery starts over on every base's log too.
-		if _, err := tx.ExecContext(ctx, resetWebhookCursorsSQL, id); err != nil {
-			return fmt.Errorf("set token webhook: %w", mapErr(err))
 		}
 		made = tok
 		return nil
