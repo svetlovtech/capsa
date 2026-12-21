@@ -29,7 +29,7 @@ func aListedFile(t *testing.T, s *Store) (*store.Bundle, *store.Connection, stor
 		MaxMB: 20, NextPassAt: time.Now().Add(time.Hour), State: store.ConnectionActive}, `{"refresh_token":"fixture"}`,
 		store.AuditRow{Action: store.ActionConnectionCreate})
 	require.NoError(t, err)
-	one, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "files/one", "one"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+	one, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "one"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 		ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "one", Path: "folder-1/one",
 		MediaType: "application/pdf", Size: 12, State: store.AssetPending}})
 	require.NoError(t, err)
@@ -41,8 +41,9 @@ func aListedFile(t *testing.T, s *Store) (*store.Bundle, *store.Connection, stor
 	return b, made, one, page.Number
 }
 
-// aFileConcept is a concept of the type Asset with the body named.
-func aFileConcept(bundleID, path, body string) *store.Concept {
+// aFileConcept is a concept of the type Asset with the body named, at the one path the fixture's file stands.
+func aFileConcept(bundleID, body string) *store.Concept {
+	const path = "files/one"
 	sum := sha256.Sum256([]byte(body))
 	return &store.Concept{BundleID: bundleID, Path: path, Type: okf.AssetType, Title: path, Status: "stable",
 		Frontmatter: []byte(`{"type":"Asset"}`), Content: "---\ntype: Asset\n---\n" + body,
@@ -65,7 +66,7 @@ func TestAGoneWriteReadsTheMarkAgainUnderTheConcept(t *testing.T) {
 
 	gone := make(chan error, 1)
 	go func() {
-		_, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "files/one", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		_, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 			ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "one", Path: "folder-1/one",
 			MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: number}})
 		gone <- err
@@ -104,7 +105,7 @@ func TestAnUnchangedWritesMarkIsHeldToTheConceptsRow(t *testing.T) {
 
 	gone := make(chan error, 1)
 	go func() {
-		_, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "files/one", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		_, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 			ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "one", Path: "folder-1/one",
 			MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: number}})
 		gone <- err
@@ -116,7 +117,7 @@ func TestAnUnchangedWritesMarkIsHeldToTheConceptsRow(t *testing.T) {
 	// The live write takes the concept's row, which the gone-write holds: it stands there until the gone-write commits.
 	live := make(chan error, 1)
 	go func() {
-		_, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "files/one", "one"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		_, err := s.UpsertConceptIn(ctx, aFileConcept(b.ID, "one"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 			ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "one", Path: "folder-1/one",
 			MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: number}})
 		live <- err
