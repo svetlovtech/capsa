@@ -148,6 +148,15 @@ func (h *Host) write(c sdk.Caller, b sdk.Bundle, in okf.Concept, o sdk.WriteOpti
 	if !mayWrite(&c) {
 		return sdk.WriteResult{}, fmt.Errorf("%w: the write scope", ErrRefused)
 	}
+	// Two options that disagree are refused before anything is read, a no-op no less than a change, as the
+	// service refuses them before the content: create-only against an expected version; ExceptLeaseOf, which
+	// exempts one holder, with AnyLeaseRefuses, which refuses whoever holds.
+	if o.MustNotExist && o.ExpectedVersion > 0 {
+		return sdk.WriteResult{}, fmt.Errorf("%w: create-only with the expected version %d; the two conditions disagree", ErrRefused, o.ExpectedVersion)
+	}
+	if o.ExceptLeaseOf != "" && o.AnyLeaseRefuses {
+		return sdk.WriteResult{}, fmt.Errorf("%w: ExceptLeaseOf %q and AnyLeaseRefuses", ErrRefused, o.ExceptLeaseOf)
+	}
 	key := stored.ID + "/" + in.ID
 	cur := h.concepts[key]
 	if o.ExpectedVersion < 0 || (o.MustNotExist && cur != nil) {

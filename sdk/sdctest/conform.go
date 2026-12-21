@@ -156,6 +156,11 @@ func (c *Checks) write(t *testing.T) {
 	require.Error(t, err, "a version the concept never reached is refused, whatever the content")
 	_, err = c.Host.Put(ctx, x, b, second, sdk.WriteOptions{MustNotExist: true})
 	require.Error(t, err, "create-only against a stored concept is refused")
+	// Two options that disagree are refused before the content is read, on a no-op no less than on a change.
+	_, err = c.Host.Put(ctx, x, b, second, sdk.WriteOptions{ExpectedVersion: 1, ExceptLeaseOf: x.ID, AnyLeaseRefuses: true})
+	require.Error(t, err, "ExceptLeaseOf with AnyLeaseRefuses is refused, whatever the content")
+	_, err = c.Host.Put(ctx, x, b, second, sdk.WriteOptions{MustNotExist: true, ExpectedVersion: 2})
+	require.Error(t, err, "create-only with an expected version is refused, whatever the content")
 	require.Len(t, c.Log.Rows(), stood+1, "a no-op and the refusals write no row")
 
 	// A live lease of another caller writes none: the rule is the type's, named by the caller or not.

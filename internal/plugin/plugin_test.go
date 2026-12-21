@@ -236,6 +236,14 @@ func TestARegisteredPluginSGroupIsAGroup(t *testing.T) {
 		_, err = ParseGroups(gone)
 		require.ErrorContains(t, err, "unknown tool group \""+gone+"\" (the "+gone+" group was removed: ", "the message is the removed group's")
 	}
+	// A group is one plugin's: a second plugin under the tickets group, a claim on a built-in group no plugin
+	// owns and a claim on the tasks group the Tasks plugin owns are refused; a plugin without a group stands.
+	require.Error(t, Register(Info{ID: "rival", Group: "tickets"}, fakeExt{}), "a group is one plugin's: the tickets group is taken")
+	for _, own := range []string{GroupCore, GroupMemory, GroupTasks, GroupLint, GroupLiteral} {
+		require.Error(t, Register(Info{ID: "claims-" + own, Group: own}, fakeExt{}), "the built-in group %q is the core's or the Tasks plugin's: no plugin claims it", own)
+	}
+	require.NoError(t, Register(Info{ID: "bare", Title: "Bare", Summary: "no group"}, fakeExt{}), "a plugin without a group stands")
+	require.True(t, Unregister("bare"))
 	require.Len(t, All, 2, "a refused registration adds no entry")
 
 	require.True(t, Unregister(tickets.ID))

@@ -70,6 +70,19 @@ func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the con
 	if info.Group == removedGroupSkills || info.Group == removedGroupConsolidate {
 		return fmt.Errorf("plugin group %q is a group that left capsa: no list selects it, and no plugin owns it", info.Group)
 	}
+	// A group is one plugin's: two plugins under one group would be switched together  a group kept on by
+	// one plugin admits the other's rows though its plugin is off  and a built-in group without an owner
+	// (core, memory, lint, literal) is the core's own. A plugin without a group stands without one.
+	if info.Group != "" {
+		for _, p := range All {
+			if p.Group == info.Group {
+				return fmt.Errorf("plugin group %q is the plugin %s's: a group is one plugin's", info.Group, p.ID)
+			}
+		}
+		if slices.Contains(coreGroups, info.Group) {
+			return fmt.Errorf("plugin group %q is the core's own: no plugin owns it", info.Group)
+		}
+	}
 	if _, ok := Lookup(info.ID); ok {
 		return fmt.Errorf("plugin %q is registered twice", info.ID)
 	}
@@ -185,6 +198,10 @@ const (
 	// both is memory.
 	GroupCore = "core"
 )
+
+// coreGroups are the built-in groups no plugin owns: the core's tools alone stand under them, and a plugin
+// claiming one would be switched with the core's own group. The tasks group is the Tasks plugin's (All).
+var coreGroups = []string{GroupCore, GroupMemory, GroupLint, GroupLiteral}
 
 // AllGroups is every built-in group that is on by default, in the order they are documented; the
 // literal group is not among them. The default selection as the registry stands is DefaultGroups: a
