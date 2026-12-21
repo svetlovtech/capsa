@@ -383,7 +383,8 @@ bundle-restricted token gets the 404 of a foreign bundle through
 
 | Method and path | What |
 |---|---|
-| `GET /api/admin/bundles/{slug}/connections` | the connections of the bundle, their state and cursor's age — no secret |
+| `GET /api/admin/bundles/{slug}/connections` | the connections of the bundle, their state and cursor's age — no secret — and `providers`, the registry's names |
+| `GET /api/admin/bundles/{slug}/assets` | the bundle's assets listed: a page, the newest row first, each beside its concept's path — the rows alone, no byte |
 | `POST /api/admin/bundles/{slug}/connections` | make one: the provider, the root, the filters, the secret |
 | `PATCH /api/admin/bundles/{slug}/connections/{id}` | change: the root, the filters, the title, the state (`active`, `paused`), the secret |
 | `DELETE /api/admin/bundles/{slug}/connections/{id}` | drop it: the assets stay (their `connection_id` becomes NULL), their bytes stay |
@@ -484,7 +485,14 @@ GIF, a WebP and a plain text — an attachment for every other type, HTML and
 SVG always. **The path is the concept's, not an id:** `/bundles/{slug}/files/{id}`
 is the shape the Document's door already holds (`files/{sha256}`), so the
 asset's door is `assets/{path}`, and one lookup — the row by the concept's path
-— serves the tool and the door. **What stands:** the tool, the door and the two counters of `capsa stats`
+— serves the tool and the door. **The listing:** `GET /api/admin/bundles/{slug}/assets`
+— the admin API's alone — answers a page of the bundle's assets, the newest
+row first by its id, each beside its concept's path (`concept_path`, the way
+to the document), by `limit` (a hundred at most), `state` (one of the five)
+and `connection` (a row's id), with `next_cursor` where a page stands after
+it — opaque, and refused with another base's. A read of rows alone: no byte
+of a file, no audit row; a concept in the trash keeps its row out.
+**What stands:** the tool, the door, the listing and the two counters of `capsa stats`
 (`assets_unread`, `image_unembedded`); the fetch on demand waits for a
 connection's store. **The bytes over MCP as
 a resource: not in v1** — a resource is a third shape of an answer beside text
