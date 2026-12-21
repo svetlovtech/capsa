@@ -344,7 +344,7 @@ service's decision.
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
 | `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, `deleted_at`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
-| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
+| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model`, `chunks_pictures` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
 | `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
@@ -1619,6 +1619,9 @@ method that calls the provider and in no answer.
   vector, as the indexing pass judged it (`store.AssetUnembeddedReasons`: `no_capability`, `type`, `large`,
   `no_bytes`, `refused`); NULL for every other asset. `ListPendingImagesAfter` is the pictures' page: it asks
   `adoptModel` first, as the texts' page does, and lists a picture by the chunks' rule or the adoption's flag.
+  The page reads the chunks of an empty text in `(concept_id, ord)` order, and `chunks_pictures` is a
+  partial index on `(concept_id, ord) WHERE text = ''` — the pictures' chunks alone, not the texts'; an
+  `EXPLAIN` test pins that it serves the page.
   `SetImageVector` is the pass's one write: the chunk takes its vector under the concept's version, as
   `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
   where the chunk took it, so a page's count is never under what was committed and a stamp never names a
