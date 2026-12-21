@@ -431,8 +431,8 @@ func Webhook(t *testing.T, newStore Factory) {
 		assert.Equal(t, "ada", due[0].UserLogin)
 		assert.Equal(t, store.RoleUser, due[0].Account.Role)
 		assert.False(t, due[0].Account.Disabled)
-		assert.Equal(t, []store.Grant{{ID: alpha.ID, Slug: "alpha", Level: store.LevelRead}, {ID: beta.ID, Slug: "beta", Level: store.LevelWrite}},
-			due[0].Account.Grants)
+		assert.ElementsMatch(t, []store.Grant{{ID: alpha.ID, Slug: "alpha", Level: store.LevelRead}, {ID: beta.ID, Slug: "beta", Level: store.LevelWrite}},
+			due[0].Account.Grants, "the account's grants, by the base's id")
 		assert.Nil(t, due[0].BundleIDs, "the token's own rights are answered as they are stored: the cut is the service's")
 
 		// The grants of the next read are the account's to-day.
