@@ -27,6 +27,9 @@ type Grant struct {
 	RefreshToken string
 }
 
+// String says nothing of the grant: its three are secrets, and never reach a log line by a format verb.
+func (Grant) String() string { return "source.Grant" }
+
 // RefreshGrant is the refresh grant at a provider's token endpoint — the one step its sources share. The access
 // token is exchanged for the refresh token and kept in memory for its lifetime as the answer's expires_in says
 // it; the next exchange comes before its end, or at once when the provider refused the one in memory (Drop).
@@ -63,6 +66,9 @@ func (g *RefreshGrant) nowOrClock() time.Time {
 	}
 	return time.Now()
 }
+
+// String says nothing of the grant: the form it sends is secrets, and never reaches a log line by a format verb.
+func (*RefreshGrant) String() string { return "source.RefreshGrant" }
 
 // Token answers the access token. One exchange at a time. The endpoint's refusal of the grant is
 // ErrCredential — the refresh token was revoked or invalidated, and only a hand changes the secret; its 429,
