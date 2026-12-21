@@ -16,7 +16,8 @@ import (
 
 // imageUnembeddedReason says whether err is the model's or the store's refusal of one picture — a reason for it
 // to stand without a vector — and names it. A failure that names none (a timeout, a provider away, a caller whose
-// time is over) is no reason: the picture waits for the next pass.
+// time is over) is no reason: the picture waits for the next pass. Nor is a refusal the client would ask again —
+// a rate limit, refused at every attempt and still retryable: a later pass asks, and the picture waits for it.
 func imageUnembeddedReason(err error) (string, bool) {
 	switch {
 	case errors.Is(err, embed.ErrImageType):
@@ -25,7 +26,7 @@ func imageUnembeddedReason(err error) (string, bool) {
 		return store.AssetUnembeddedLarge, true
 	case errors.Is(err, embed.ErrImageEmpty), errors.Is(err, ErrAssetBytes), errors.Is(err, store.ErrNotFound):
 		return store.AssetUnembeddedNoBytes, true
-	case embed.Classify(err) == embed.ClassRefused:
+	case embed.Classify(err) == embed.ClassRefused && !embed.Retryable(err):
 		return store.AssetUnembeddedRefused, true
 	}
 	return "", false
@@ -141,6 +142,9 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 			return fmt.Errorf("embed pictures: %w", ctx.Err())
 		}
 		one, err := ie.EmbedImage(ctx, images[i:i+1])
+		if ctx.Err() != nil {
+			return fmt.Errorf("embed pictures: %w", ctx.Err())
+		}
 		if err != nil {
 			if reason, ok := imageUnembeddedReason(err); ok {
 				if err := s.imageUnembedded(ctx, repo, &kept[i], reason, total); err != nil {

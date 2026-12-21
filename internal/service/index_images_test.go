@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -427,4 +429,70 @@ func TestAStepWhoseTimeEndsLeavesThePicturesPending(t *testing.T) {
 	assert.Equal(t, 1, pass.Images)
 	a = assetState(t, svc, path)
 	assert.Equal(t, store.AssetEmbedded, a.State)
+}
+
+// A rate limit is no judgement. A 429 that every attempt of the client met is a refusal by its class and
+// retryable by its mark: the step ends with it, as a text's does, and the picture stays pending — no reason is
+// written for the model. Written as refused, it would be in no page of the model again: its bytes would never be
+// sent after the limit lifted.
+func TestARateLimitedPictureStaysPending(t *testing.T) {
+	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(limited.Close)
+	client, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: limited.URL, Model: "pplx-embed-v2-context-0.6b",
+		Dim: store.VectorDim, Attempts: 1})
+	require.NoError(t, err)
+	svc, _ := newService(t, client)
+	svc.SetFileDir(t.TempDir())
+	_, err = svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	path := uploadPicture(t, svc)
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.Error(t, err)
+	assert.Equal(t, embed.ClassRefused, pass.Class(), "the provider's refusal ends the step")
+	assert.Equal(t, 1, pass.Failed, "counted as refused, once")
+	assert.Zero(t, pass.ImagesUnembedded, "no judgement was made")
+	a := assetState(t, svc, path)
+	assert.Equal(t, store.AssetRead, a.State, "no state was written: the picture waits for a later pass")
+	assert.Empty(t, a.Unembedded)
+}
+
+// cancellingOne is a model whose batch fails naming no reason and whose request for the picture alone ends the
+// caller's time.
+type cancellingOne struct {
+	embed.ImageEmbedder
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancellingOne) EmbedImage(ctx context.Context, _ []embed.Image) ([][]float32, error) {
+	c.calls++
+	if c.calls == 1 {
+		return nil, &embed.ClassError{Class: embed.ClassUnreachable}
+	}
+	c.cancel()
+	return nil, ctx.Err()
+}
+
+// A caller whose time ends while the picture alone is asked is not a refusal of the provider's: the step ends with
+// the cancellation, nothing is counted as refused and no failure of a provider is remembered — as when the cut
+// comes at the batch.
+func TestAStepCutAtThePictureAloneIsNotARefusal(t *testing.T) {
+	svc, _ := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	uploadPicture(t, svc)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := &cancellingOne{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim), cancel: cancel}
+	svc.embed = c
+
+	pass, err := svc.IndexPass(ctx, 8)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 2, c.calls, "the batch, then the picture alone")
+	assert.Zero(t, pass.Failed, "a caller's cut is not a refusal")
+	assert.Empty(t, svc.ProviderFailure(), "a pass cut short remembers no failure of a provider")
 }
