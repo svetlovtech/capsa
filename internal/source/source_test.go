@@ -55,7 +55,7 @@ func TestARegistryBuildsAConnectionsSourceByName(t *testing.T) {
 	_, err = r.Build("gdrive", Options{Root: "folder-1"}, nil)
 	require.ErrorIs(t, err, ErrInvalidSecret, "the provider's own refusal is answered as it is")
 
-	_, err = r.Build("yandex", Options{}, nil)
+	_, err = r.Build("no-such-provider", Options{}, nil)
 	require.ErrorIs(t, err, ErrUnknownProvider)
 
 	_, _, err = src.Changes(t.Context(), "", 10)

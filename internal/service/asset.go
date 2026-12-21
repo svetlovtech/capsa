@@ -222,3 +222,24 @@ func (s *Service) writeAssetAs(ctx context.Context, tok *store.Token, b *store.B
 	}
 	return nil, s.writeAnswer(ctx, repo, tok, stored, store.ErrVersionConflict)
 }
+
+// ListAssets is the listing of a base's assets — the rows beside their concepts' paths, a page at a time — for
+// the admin API's alone: the token's admin scope is asked first, then the bundle under the token's restriction,
+// as on every read (a foreign bundle answers as an unknown one). A read: no audit row and no write. The state
+// and the connection are the query's, taken as the door checked them; a limit outside the page's bound is the
+// page's own.
+func (s *Service) ListAssets(ctx context.Context, tok *store.Token, slug string, q store.AssetListQuery, after store.AssetListCursor, limit int) (*store.AssetListPage, error) {
+	repo, b, err := s.connectionBundle(ctx, tok, slug, false)
+	if err != nil {
+		return nil, err
+	}
+	var cursor *store.AssetListCursor
+	if after.ID > 0 {
+		cursor = &after
+	}
+	page, err := repo.ListAssets(ctx, b, q, cursor, limit)
+	if err != nil {
+		return nil, wrap("list assets", err)
+	}
+	return page, nil
+}

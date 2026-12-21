@@ -30,7 +30,7 @@ const SessionCookie = "capsa_session"
 // standing; a level below the route's scope: 403 naming the scope, as a token's. A route naming none gets the
 // union of the member's grants. An admin's session answers the admin scope on every route. The session is read
 // at every request, so a level changed is seen at the next one.
-func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handler {
+func WrapAdmin(svc authenticator, scope string, next http.Handler) http.Handler {
 	return WrapAdminAs(svc, scope, scope, next)
 }
 
@@ -38,7 +38,7 @@ func WrapAdmin(svc *service.Service, scope string, next http.Handler) http.Handl
 // admin API: a token's routes do not change. A session's cookie is held to sessionScope — the least a token needs
 // for that route today, and none at all for the console's own routes — except that a session of an admin answers the
 // admin scope, as it always did: nothing changes for it. The refusals are WrapAdmin's.
-func WrapAdminAs(svc *service.Service, scope, sessionScope string, next http.Handler) http.Handler {
+func WrapAdminAs(svc authenticator, scope, sessionScope string, next http.Handler) http.Handler {
 	return sessionGate(svc, sessionScope, Wrap(svc, scope, next), next)
 }
 
@@ -46,7 +46,7 @@ func WrapAdminAs(svc *service.Service, scope, sessionScope string, next http.Han
 // write. A bearer is held to own or to the admin scope, as on every route of the admin API: a token of that
 // scope reaches the line, and an administrator's token keeps it. A bearer with neither is refused naming own.
 // A session's cookie is held to sessionScope, as there. The refusals are WrapAdmin's.
-func WrapAdminEither(svc *service.Service, own, sessionScope string, next http.Handler) http.Handler {
+func WrapAdminEither(svc authenticator, own, sessionScope string, next http.Handler) http.Handler {
 	asBearer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok, ok := authenticate(svc, w, r)
 		if !ok {
@@ -64,7 +64,7 @@ func WrapAdminEither(svc *service.Service, own, sessionScope string, next http.H
 // sessionGate is the gate of the admin API around asBearer — the bearer's own gate, next inside it —: a request
 // with an Authorization header, or without a session's cookie, is the bearer's; a cookie is the session's, read
 // at the request.
-func sessionGate(svc *service.Service, sessionScope string, asBearer, next http.Handler) http.Handler {
+func sessionGate(svc authenticator, sessionScope string, asBearer, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			asBearer.ServeHTTP(w, r)

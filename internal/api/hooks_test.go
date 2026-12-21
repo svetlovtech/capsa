@@ -118,7 +118,8 @@ func TestDropboxWebhookNotificationWakesTheSignedAccounts(t *testing.T) {
 	after := f.nextPass(t)
 	assert.False(t, after.After(time.Now().Add(time.Minute)), "due at once")
 	assert.True(t, before.After(time.Now().Add(time.Minute)), "and it stood an hour away before")
-	due, err := f.st.ConnectionsDue(t.Context(), time.Now(), 10)
+	// a wake, a sync now, stamp next_pass_at with the database's now(), kept to the millisecond: read a second later, never a hair before it
+	due, err := f.st.ConnectionsDue(t.Context(), time.Now().Add(time.Second), 10)
 	require.NoError(t, err)
 	require.Len(t, due, 1, "the pass takes it at its tick")
 	assert.Equal(t, f.conn.ID, due[0].ID)

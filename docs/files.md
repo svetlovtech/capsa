@@ -122,8 +122,8 @@ no text model — its chunk pending, its vector a multimodal model's (§8's last
 row) — and a format no reader takes is stored with its facts alone and no
 chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
 `?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the
-sources and their connections, the console's page, an image's vector. The S3
-store stands (§2).
+sources and their connections and an image's vector. The console's page stands
+(§8). The S3 store stands (§2).
 
 ### 1. The asset
 
@@ -323,9 +323,55 @@ Per provider, from its own documentation:
   needs `files.metadata.read` for the notifications
   ([Webhooks](https://www.dropbox.com/developers/reference/webhooks), read on
   2026-12-20). A wake-up alone.
-- **Yandex Disk** — not looked up (2026-12-20: the reference pages
-  tried answered 404). The default stands until the step that builds it reads the
-  reference: polling by the modified time where no webhook stands.
+- **Yandex Disk** — the reference lives under the provider's Yandex 360
+  section and was read there 2026-12-21
+  (`https://yandex.ru/dev/yandex-360/disk/rest/ru/reference/`, every page as
+  markdown with `.md` beside it): a folder's meta-information is
+  `GET /v1/disk/resources?path=&limit=&offset=&sort=`, answered by a
+  `Resource` whose `_embedded.items` are the folder's resources — folders
+  before files whatever the sort — each with `path` (`disk:/foo/photo.png`),
+  `type`, `mime_type`, `size`, `md5` and `modified` (ISO 8601), and no resource
+  id on a personal Disk; a file is downloaded through
+  `GET /v1/disk/resources/download?path=`, which answers a `Link{href}` whose
+  lifetime «is limited» — 200 with the body, or 302 to `*.storage.yandex.net`;
+  every request of the API carries `Authorization: OAuth <token>`. **The
+  reference names no events feed and no webhook**: the source polls. **What
+  stands** (`internal/source/yandex`, its fake `yandextest`): the id is the
+  path and the hash `md5:<hex>`. The listing is asked `sort=modified` and
+  walked ascending from `offset` 0 on every pass, at most 100 pages of `n` —
+  a page that does not say the `offset` it was asked at, and a folder over the
+  cap, are refusals (the connection's backoff; nothing of such a folder is
+  answered, for a part walked from its oldest page would never reach its
+  newest); a folder of T entries costs ⌈T/n⌉ requests a pass. A file modified
+  not before the cursor is a change, the oldest first, at most `n` — and never
+  a part of a second: at the cut the pass walks on through the n-th change's
+  second. The cursor is the newest `modified` the pass answered or walked
+  past, as it came — and, once that second is over by two minutes on the
+  pass's clock (read before the listing is asked), the second after it; a pass
+  that walked no file of the cursor's instant hands it back unchanged. So the
+  resolution is a second and no file is missed: the cursor's second is asked
+  again until it is over, harmless by the hash. 401 is `ErrCredential`; the
+  listing's 404 is a refusal (a folder renamed or mistyped at the make: the
+  backoff, and the pass reads its next connection), a download's the unknown
+  file. **A fetch** asks the file's meta-information first — the size and the
+  filters before a byte flows —, then the download link: its `href` is
+  `https` alone (an `http` address would carry the token in clear), followed
+  one hop to the storage host, which needs no token (the `Authorization` is
+  dropped on the hop), and no further; never kept, never written; a body whose
+  length is not the declared size is refused whole. **The client** of the
+  three sources is `source.NewClient()`: the default transport cloned, waiting
+  thirty seconds for the headers and with no `Client.Timeout` — that one
+  covered the reading of the body too, and cut a file that needed over thirty
+  seconds at the read door; a stream is bounded by its context and the
+  connection's byte bound. A listing sees no deletion — the pass's
+  reconciliation is the next step's, and a complete listing is this same walk
+  with `total` in the answer. The credential is `{"access_token"}` — a
+  long-lived OAuth token, `ErrCredential` when the provider refuses it — or
+  `{"client_id","client_secret","refresh_token"}` through the shared
+  `RefreshGrant` at `https://oauth.yandex.com/token` ([Update a
+  token](https://yandex.ru/dev/id/doc/en/tokens/refresh-client), read
+  2026-12-21: the answer carries a new refresh token, which the grant does not
+  keep).
 - **S3 as a source** — not in v1: the bucket a store writes to is capsa's own,
   and a source that reads the same bucket would read back what capsa wrote. A
   second bucket as a source is to be weighed after the store is built.
@@ -450,7 +496,8 @@ bundle-restricted token gets the 404 of a foreign bundle through
 
 | Method and path | What |
 |---|---|
-| `GET /api/admin/bundles/{slug}/connections` | the connections of the bundle, their state and cursor's age — no secret |
+| `GET /api/admin/bundles/{slug}/connections` | the connections of the bundle, their state and cursor's age — no secret — and `providers`, the registry's names |
+| `GET /api/admin/bundles/{slug}/assets` | the bundle's assets listed: a page, the newest row first, each beside its concept's path — the rows alone, no byte |
 | `POST /api/admin/bundles/{slug}/connections` | make one: the provider, the root, the filters, the secret |
 | `PATCH /api/admin/bundles/{slug}/connections/{id}` | change: the root, the filters, the title, the state (`active`, `paused`), the secret |
 | `DELETE /api/admin/bundles/{slug}/connections/{id}` | drop it: the assets stay (their `connection_id` becomes NULL), their bytes stay |
@@ -505,19 +552,28 @@ unchanged.
 **An image.** No text: its chunk is one, of an empty text, and a vector only if
 the model takes an image. `embed.Kind` says which side of a search a text is on
 (`embed.go:6-7`), not what a model takes; the capability is declared by the
-provider:
+provider, and `Provider` itself is not grown — a provider built before the
+capability takes text alone, and the service asks through `embed.ImageEmbedderOf`:
 
 ```go
 // internal/embed
 type Modality uint8
-const (Text Modality = 1 << iota; Image; Document)
-// Modalities is what a provider takes; Provider grows it, and EmbedImage.
+const (ModalityText Modality = 1 << iota; ModalityImage; ModalityDocument)
+type Image struct{ MediaType string; Data []byte }
+// ImageEmbedder is a Provider that embeds pictures too.
 Modalities() Modality
+EmbedImage(ctx context.Context, images []Image) ([][]float32, error)
 ```
 
-A model without `Image` leaves the image's chunk pending no longer: the asset's
-state is `embedded` with `image_unembedded` in `capsa stats`. **pplx-embed-v2,
-looked up on 2026-12-20** ([Create Embeddings](https://docs.perplexity.ai/api-reference/embeddings-post)):
+The OpenAI-compatible client (`internal/embed/image.go`) declares pictures by the
+model's name, sends each as a base64 data URI under `input_type: document`, in
+batches under the model's count and byte bounds, and names no encoding: OpenRouter
+— where the default model is served — takes `float` and `base64` alone by name
+(its Create embeddings page, looked up on 2026-12-21), and the answer is read by
+its shape — an array of numbers, or base64 of one signed byte a dimension. The wrappers
+carry it: `Cached` keeps a picture's vector by the model's name and the bytes'
+hash — never the bytes; `Failover` asks a mirror only when it takes pictures too.
+**pplx-embed-v2, looked up on 2026-12-21** ([Create Embeddings](https://docs.perplexity.ai/api-reference/embeddings-post)):
 the models `pplx-embed-v2-context-0.6b` and `pplx-embed-v2-context-9b` take
 «a string, an array of strings, pre-chunked documents … or image objects»; an
 image is a base64 data URI (`data:image/png;base64,…`) — JPEG, PNG and WebP,
@@ -525,9 +581,39 @@ not an animated one; at most 96 images and 20 MB of base64 image data a request;
 `input_type` is required for v2 (`query` or `document`), and an image requires
 `document`; `dimensions` — 1024 for the 0.6b (not MRL-trained), 1024 or 2048
 for the 9b; `encoding_format` — `base64_int8` (the default) or
-`base64_binary`: the vector comes back packed, not as floats. The step that builds an image's vector takes these
-three facts — the data URI, `input_type`, the int8 decoding — before it names a
-model in a setting.
+`base64_binary`: at the native endpoint the vector comes back packed, not as
+floats. **The request names no encoding:** OpenRouter takes `float` and
+`base64` alone (its Create embeddings page, looked up on 2026-12-21), so each
+endpoint answers in its own default and the client reads a vector by its shape
+— an array of numbers, or base64 of one signed byte a dimension; anything else
+is refused, and the message echoes nothing of the answer. No figure of the
+model is claimed: none was measured (docs/benchmark.md names none).
+
+What stands (`internal/service/index_images.go`, the pictures' step of the
+indexing pass, after the texts' on every database): the chunks of an empty text
+pending for the configured identity are listed by the rule of the chunks — never
+by the asset's state, so a model switched to one that takes pictures, run by
+`capsa index`, lists what a model without the capability left —, each is read
+from the file store under its hash within `CAPSA_FILE_MAX_MB`, and its vector is
+stored as a text's is, under the concept's version and with the model that made
+it. A model without the capability embeds nothing: in one statement every
+picture pending for it stands at `embedded` with the reason `no_capability`
+(`assets.unembedded`, the migration `0033`), and the ticks that follow write
+nothing. A picture refused by name — a type the model does not take (`type`),
+over the bound (`large`), bytes the store holds not (`no_bytes`), a refusal
+alone (`refused`) — stands at embedded with its reason and no vector, judged by
+the model that asked (`assets.unembedded_model`): refused, of a type the model
+takes not or without bytes, it is in no page and no count of that model again —
+its bytes go to the provider once — and in every other's; a failure
+that names none ends the step and the pictures wait for the next pass. The type
+and the size are judged before a byte is read: a type the model does not take,
+a size over the bound or over the request's. A picture of a connection whose
+bytes were never fetched — no hash yet — is in no page: it waits for the
+connection's fetch, not for the pass.
+`capsa stats` answers `image_unembedded` with its detail, `image_unembedded_by`
+— a figure a reason, and `waiting` for a picture the pass has not judged — and
+`capsa index` names the count on stderr. A path and a reason reach a log line;
+never a byte.
 
 ### 6. The doors
 
@@ -551,7 +637,16 @@ GIF, a WebP and a plain text — an attachment for every other type, HTML and
 SVG always. **The path is the concept's, not an id:** `/bundles/{slug}/files/{id}`
 is the shape the Document's door already holds (`files/{sha256}`), so the
 asset's door is `assets/{path}`, and one lookup — the row by the concept's path
-— serves the tool and the door. **What stands:** the tool, the door and the two counters of `capsa stats`
+— serves the tool and the door. **The listing:** `GET /api/admin/bundles/{slug}/assets`
+— the admin API's alone — answers a page of the bundle's assets, the newest
+row first by its id, each beside its concept's path (`concept_path`, the way
+to the document), by `limit` (a hundred at most), `state` (one of the five)
+and `connection` (a row's id), with `next_cursor` where a page stands after
+it — opaque, and refused with another base's. A read of rows alone: no byte
+of a file, no audit row; a concept in the trash keeps its row out — a `gone`
+row's concept is in the trash, so `?state=gone` answers empty until one is
+restored.
+**What stands:** the tool, the door, the listing and the two counters of `capsa stats`
 (`assets_unread`, `image_unembedded`); the fetch on demand waits for a
 connection's store. **The bytes over MCP as
 a resource: not in v1** — a resource is a third shape of an answer beside text
@@ -603,9 +698,9 @@ piece re-reads them the day it starts, and binds its code to them.
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
 | An invalidated cursor relists, the absent are gone — done | the envelope of a listing's cursor in `internal/source`; the listing's number and the marks (`0034`); the reconciliation after the last page and at the head of a turn (`connection_relist.go`) | none — the pass's own |
-| Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
-| The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
-| An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |
+| Yandex Disk as a source — done | `source.Source` over the folder's listing by the modified time, the pass `sync-connections`, the fetch on demand | the worker's list |
+| The console's page — done | the connections, their state, the assets of a bundle | none — Memory's eighth screen in the console's rail (`/files`, [DESIGN.md](../internal/adminui/DESIGN.md), «Files») |
+| An image by a multimodal model | `embed.ImageEmbedder` (`Modalities`, `EmbedImage`) beside `Provider`, asked for through `ImageEmbedderOf`; the wrappers carry it; the pictures' step of the indexing pass; `assets.unembedded` (the migration `0033`) | done — the provider is the leaf (`internal/embed`); no figure of the model is claimed |
 
 Each is a plugin's group in `internal/plugin` or a part of the core, as the
 step that builds it decides on the tree of its day; a plugin off is a feature

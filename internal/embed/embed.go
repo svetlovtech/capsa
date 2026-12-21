@@ -1,7 +1,11 @@
 // Package embed defines the providers that turn text into vectors: a search query on one side, the chunks of a concept on the other.
 package embed
 
-import "context"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // Kind tells a provider which side of a search a text is on; a provider that needs an instruction or an input_type for a query takes it from the kind.
 type Kind int
@@ -18,4 +22,73 @@ type Provider interface {
 	Dim() int
 	// Name identifies the provider and model; the service records it with every bundle it indexes.
 	Name() string
+}
+
+// Modality is what a model takes as an input, a flag set: a provider declares its own, and nobody names it for it.
+type Modality uint8
+
+// The modalities. Text is every provider's; Image is a multimodal model's; Document — a file's bytes, not a picture's —
+// is taken by none of the providers built, and stands so that one which does declares it.
+const (
+	ModalityText Modality = 1 << iota
+	ModalityImage
+	ModalityDocument
+)
+
+// Has says whether m takes every modality of want.
+func (m Modality) Has(want Modality) bool { return m&want == want }
+
+// String names the modalities of m, for a log line and a document.
+func (m Modality) String() string {
+	var names []string
+	if m.Has(ModalityText) {
+		names = append(names, "text")
+	}
+	if m.Has(ModalityImage) {
+		names = append(names, "image")
+	}
+	if m.Has(ModalityDocument) {
+		names = append(names, "document")
+	}
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ",")
+}
+
+// Image is a picture as a provider takes it: its bytes and its media type — image/png, image/jpeg or image/webp for the
+// documented model. The bytes never reach a log line, an error or an answer: a provider that refuses one names its
+// place in the batch, never its content.
+type Image struct {
+	MediaType string
+	Data      []byte
+}
+
+// ErrNoImage marks a provider that does not take pictures: asked for one, it answers this and sends nothing.
+var ErrNoImage = errors.New("embed: the provider does not take pictures")
+
+// ImageEmbedder is a Provider that embeds pictures too. The capability is the provider's to declare (Modalities): a
+// model without it leaves a picture without a vector, and the service asks through ImageEmbedderOf, never by a setting.
+// EmbedImage answers one vector per picture, in order, a document's vector — the side of the search an indexed chunk is on.
+type ImageEmbedder interface {
+	Provider
+	// Modalities is what the model takes.
+	Modalities() Modality
+	EmbedImage(ctx context.Context, images []Image) ([][]float32, error)
+}
+
+// ImageEmbedderOf answers p as an ImageEmbedder when it declares that it takes pictures, and false for every other
+// provider: one that declares nothing — built before the capability — takes text alone. A wrapper declares what it
+// wraps, so the question is asked of the outermost.
+func ImageEmbedderOf(p Provider) (ImageEmbedder, bool) {
+	ie, ok := p.(ImageEmbedder)
+	return ie, ok && ie.Modalities().Has(ModalityImage)
+}
+
+// ModalitiesOf is what p declares; a provider outside ImageEmbedder declares text.
+func ModalitiesOf(p Provider) Modality {
+	if ie, ok := p.(ImageEmbedder); ok {
+		return ie.Modalities()
+	}
+	return ModalityText
 }

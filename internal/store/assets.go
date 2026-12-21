@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,7 +20,9 @@ const (
 	// AssetRead: the text is the concept's and its chunks wait for their vectors, or no reader took the file
 	// and there is no chunk.
 	AssetRead = "read"
-	// AssetEmbedded: every chunk has its vector.
+	// AssetEmbedded: every chunk has its vector — or a picture's has none and the indexing pass judged it, the
+	// reason in Unembedded: nothing waits for the pass on its behalf, and a model that takes pictures lists it again
+	// unless it is the model that judged it refused, of a type it takes not or without bytes.
 	AssetEmbedded = "embedded"
 	// AssetFailed: a read failed and an attempt waits.
 	AssetFailed = "failed"
@@ -99,6 +102,45 @@ type Asset struct {
 	FetchedAt     *time.Time `json:"fetched_at"`
 	ReadAt        *time.Time `json:"read_at"`
 	EmbeddedAt    *time.Time `json:"embedded_at"`
+	// Unembedded is why a picture's asset stands at embedded with no vector — one of the AssetUnembedded
+	// reasons — and "" for every other asset. The indexing pass writes it; the state alone cannot say it. The
+	// model whose pass wrote it is a column of the store's alone (assets.unembedded_model): it decides whether the
+	// model's page lists the picture again.
+	Unembedded string `json:"unembedded,omitempty"`
+}
+
+// The reasons a picture stands without a vector, as the indexing pass judges it. Each is the model's or the
+// store's to answer, never a person's to set: a model that takes pictures lists the asset again whatever
+// the reason was.
+const (
+	// AssetUnembeddedNoCapability: the configured model takes no pictures.
+	AssetUnembeddedNoCapability = "no_capability"
+	// AssetUnembeddedType: a type the model does not take.
+	AssetUnembeddedType = "type"
+	// AssetUnembeddedLarge: the bytes are over CAPSA_FILE_MAX_MB.
+	AssetUnembeddedLarge = "large"
+	// AssetUnembeddedNoBytes: the file store holds nothing under the asset's hash.
+	AssetUnembeddedNoBytes = "no_bytes"
+	// AssetUnembeddedRefused: the provider refused the picture.
+	AssetUnembeddedRefused = "refused"
+)
+
+// AssetUnembeddedReasons is the vocabulary, whole: a reason the store is given is one of them. An array, so
+// nothing appends to it.
+var AssetUnembeddedReasons = [...]string{AssetUnembeddedNoCapability, AssetUnembeddedType, AssetUnembeddedLarge, AssetUnembeddedNoBytes, AssetUnembeddedRefused}
+
+// PendingImage is a stored chunk of a picture — of an empty text — pending for the model: with the asset's hash and
+// media type, by which the indexing pass reads the bytes and asks for the vector. The chunk's text is empty and is
+// not carried.
+type PendingImage struct {
+	ConceptID int64
+	Ord       int
+	Version   int
+	// Path is the concept's: what a log line may name.
+	Path      string
+	SHA256    string
+	MediaType string
+	Size      int64
 }
 
 // AssetCursor is where a page of the waiting assets stopped: the next attempt and the id of its last row.
@@ -156,4 +198,37 @@ func mediaTypeWellFormed(mt string) bool {
 		}
 	}
 	return true
+}
+
+// AssetListQuery is what the listing of a base's assets asks: a state, a connection, both or neither — each
+// empty names none.
+type AssetListQuery struct {
+	State        string
+	ConnectionID int64
+}
+
+// AssetListed is a row of the listing of a base's assets: the row of the assets beside its concept's path —
+// the way to the concept, which is not the file's path as its source knows it.
+type AssetListed struct {
+	Asset
+	ConceptPath string `json:"concept_path"`
+}
+
+// AssetListCursor is where a page of the listing stopped: the id of its last row.
+type AssetListCursor struct {
+	ID int64 `json:"id"`
+}
+
+// AssetListPage is one page of a base's assets, the newest row first: Next is zero when no row stands after it.
+type AssetListPage struct {
+	Assets []AssetListed
+	Next   AssetListCursor
+}
+
+// AssetStates is every state an asset's row stands at, as the listing's filter takes them.
+var AssetStates = []string{AssetPending, AssetRead, AssetEmbedded, AssetFailed, AssetGone}
+
+// KnownAssetState says whether a state is one of the five the table keeps.
+func KnownAssetState(state string) bool {
+	return slices.Contains(AssetStates, state)
 }

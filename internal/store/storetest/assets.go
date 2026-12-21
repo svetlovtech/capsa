@@ -31,6 +31,227 @@ func Assets(t *testing.T, newStore Factory) {
 	})
 	t.Run("the waiting are a page by their next attempt", func(t *testing.T) { theWaitingAssetsAreAPage(t, newStore) })
 	t.Run("the assets are counted unread and unembedded", func(t *testing.T) { theAssetsAreCountedUnreadAndUnembedded(t, newStore) })
+	t.Run("a base's assets are a page by the newest row", func(t *testing.T) { theAssetsOfABaseAreAPageByTheNewestRow(t, newStore) })
+	t.Run("the pictures are a page pending for the model, judged and stamped by the pass", func(t *testing.T) {
+		thePicturesArePagedJudgedAndStamped(t, newStore)
+	})
+}
+
+// thePicturesArePagedJudgedAndStamped: a picture's chunk — of an empty text — is listed pending for the model by the
+// rule of the chunks, with its asset's hash, a page after a key; a model without the capability marks every one in a
+// statement that changes nothing twice, and they are still listed for a model that takes them; a vector stored under
+// the concept's version and the asset stamped embedded clear the reason; a reason outside the vocabulary is refused;
+// a concept in the trash is in no page and in no count; a picture the model itself judged — refused, type, no_bytes — is in no
+// page, no count and no statement of that model, and in all of another's.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	one, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/one", ""), b, "tok",
+		store.WriteOptions{Chunks: []store.ChunkInput{{Text: ""}}, Asset: upload("shots/one", assetSum(1), 12, store.AssetRead)})
+	require.NoError(t, err)
+	two, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/two", ""), b, "tok",
+		store.WriteOptions{Chunks: []store.ChunkInput{{Text: ""}}, Asset: upload("shots/two", assetSum(2), 12, store.AssetRead)})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "notes/text", "a text"), b, "tok",
+		store.WriteOptions{Chunks: []store.ChunkInput{{Text: "a text"}}, Asset: upload("notes/text", assetSum(3), 5, store.AssetRead)})
+	require.NoError(t, err)
+
+	page, err := r.ListPendingImagesAfter(ctx, 1, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	require.Len(t, page, 1, "a page of one")
+	assert.Equal(t, one.ID, page[0].ConceptID, "the first picture by the chunk's key")
+	assert.Equal(t, assetSum(1), page[0].SHA256, "the asset's hash, by which the bytes are read")
+	assert.Equal(t, int64(12), page[0].Size)
+	assert.Equal(t, "shots/one", page[0].Path, "the concept's path is carried for a log line")
+	page, err = r.ListPendingImagesAfter(ctx, 1, "m", store.ChunkKey{ConceptID: page[0].ConceptID, Ord: page[0].Ord})
+	require.NoError(t, err)
+	require.Len(t, page, 1, "the next page: the second alone")
+	assert.Equal(t, two.ID, page[0].ConceptID)
+	page, err = r.ListPendingImagesAfter(ctx, 1, "m", store.ChunkKey{ConceptID: page[0].ConceptID, Ord: page[0].Ord})
+	require.NoError(t, err)
+	assert.Empty(t, page, "no third: a text's chunk is no picture")
+
+	// A model without the capability: one statement judges every picture, and changes nothing twice.
+	n, err := r.MarkImagesUnembedded(ctx, "m", store.AssetUnembeddedNoCapability)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	n, err = r.MarkImagesUnembedded(ctx, "m", store.AssetUnembeddedNoCapability)
+	require.NoError(t, err)
+	assert.Zero(t, n, "judged so before: no row is written")
+	a, err := r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetEmbedded, a.State, "nothing waits for the pass on its behalf")
+	assert.Equal(t, store.AssetUnembeddedNoCapability, a.Unembedded)
+	by, err := r.CountImagesUnembeddedBy(ctx, "m")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 2}, by, "the counter's detail")
+	all, err := r.CountImagesUnembedded(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), all)
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 2, "the state is not asked: a model that takes pictures lists them again")
+
+	// A vector stored as a text's is and the asset stamped in the same transaction: embedded, the reason cleared. The
+	// chunk that has its vector takes nothing the second time, and then the asset is not written either.
+	ord := page[0].Ord
+	stored, err := r.SetImageVector(ctx, one.ID, one.Version, "m", ord, unitVector(1))
+	require.NoError(t, err)
+	assert.True(t, stored)
+	stored, err = r.SetImageVector(ctx, one.ID, one.Version, "m", ord, unitVector(1))
+	require.NoError(t, err)
+	assert.False(t, stored, "the chunk has the model's vector: nothing is taken and nothing is stamped")
+	a, err = r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetEmbedded, a.State)
+	assert.Empty(t, a.Unembedded)
+	require.NotNil(t, a.EmbeddedAt, "the stamp of the embedding")
+	by, err = r.CountImagesUnembeddedBy(ctx, "m")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 1}, by, "the one with its vector is not counted")
+	by, err = r.CountImagesUnembeddedBy(ctx, "other")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 1, "": 1}, by,
+		"for another model the vector is another's: a picture without one, counted as its page lists it")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 1, "the one without a vector is pending for the model that made the other")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "other", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 2, "another model: the vector is stale for it, as a text's is")
+
+	// The first model is named again: its page adopts it, as the text's page does, and the adoption of the other
+	// flagged the picture — the flag stands until the vector is made again. The write takes it and clears the flag.
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	require.Len(t, page, 2, "a model adopted again lists the flagged picture beside the one without a vector")
+	again, err := r.SetChunkEmbeddings(ctx, one.ID, one.Version, "m", []int{ord}, [][]float32{unitVector(1)})
+	require.NoError(t, err)
+	require.Equal(t, 1, again, "the flagged picture takes its vector again under the model named again")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 1, "made again: the one without a vector alone waits")
+
+	// A reason outside the vocabulary is refused before anything is written.
+	_, err = r.SetAssetUnembedded(ctx, two.ID, "because", "m", two.Version)
+	require.ErrorIs(t, err, store.ErrInvalidAsset)
+	_, err = r.MarkImagesUnembedded(ctx, "m", "because")
+	require.ErrorIs(t, err, store.ErrInvalidAsset)
+	// A judgement is written under the version the pass read: one for a revision the concept is not at writes nothing.
+	changed, err := r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType, "other", two.Version+1)
+	require.NoError(t, err)
+	assert.False(t, changed, "a revision the concept is not at: no row is written")
+	a, err = r.GetAsset(ctx, b, "shots/two")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetUnembeddedNoCapability, a.Unembedded, "the reason that stood is left")
+	changed, err = r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType, "other", two.Version)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	changed, err = r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType, "other", two.Version)
+	require.NoError(t, err)
+	assert.False(t, changed, "the same reason by the same model: no row is written")
+
+	// A concept in the trash is in no page and in no count.
+	_, err = r.TrashConcept(ctx, b.ID, "shots/two", store.WriteOptions{ExpectedVersion: two.Version},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Empty(t, page)
+	by, err = r.CountImagesUnembeddedBy(ctx, "m")
+	require.NoError(t, err)
+	assert.Empty(t, by)
+	// A concept written again is not judged by a result of the pass that read its last revision: the vector is not
+	// stored and the asset is not stamped — the replacement's state is its own write's.
+	rewritten, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/one", "again"), b, "tok",
+		store.WriteOptions{ExpectedVersion: one.Version, Chunks: []store.ChunkInput{{Text: ""}},
+			Asset: upload("shots/one", assetSum(1), 12, store.AssetRead)})
+	require.NoError(t, err)
+	require.True(t, rewritten.Changed, "a changed write: the concept takes a version and the row its new facts")
+	stored, err = r.SetImageVector(ctx, one.ID, one.Version, "m", ord, unitVector(1))
+	require.NoError(t, err)
+	assert.False(t, stored, "the revision the pass read is gone: nothing is stored and nothing is stamped")
+	a, err = r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetRead, a.State, "the replacement's state is its own write's")
+	assert.NotEqual(t, one.Version, rewritten.Version, "the concept took a version")
+
+	// A picture the model itself judged — refused, type or no_bytes — is in no page, no count and no statement of
+	// that model: the pass asked once, and its bytes go to the provider no more. Another model lists it and counts it.
+	// The judging model is the other one: the chunk still carries the first model's vector — the rewrite kept it —
+	// and a judgement is written only for a model the picture is pending for.
+	changed, err = r.SetAssetUnembedded(ctx, one.ID, store.AssetUnembeddedRefused, "other", rewritten.Version)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	changed, err = r.SetAssetUnembedded(ctx, one.ID, store.AssetUnembeddedRefused, "other", rewritten.Version)
+	require.NoError(t, err)
+	assert.False(t, changed, "the same reason by the same model: no row is written")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "other", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Empty(t, page, "judged by the model asked of: not listed again")
+	by, err = r.CountImagesUnembeddedBy(ctx, "other")
+	require.NoError(t, err)
+	assert.Empty(t, by, "and in no count of it")
+	n, err = r.MarkImagesUnembedded(ctx, "other", store.AssetUnembeddedNoCapability)
+	require.NoError(t, err)
+	assert.Zero(t, n, "and in no statement of it")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	require.Len(t, page, 1, "another model lists it: it has no vector")
+	assert.Equal(t, one.ID, page[0].ConceptID)
+	by, err = r.CountImagesUnembeddedBy(ctx, "m")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{store.AssetUnembeddedRefused: 1}, by, "and counts it, with the reason that stands")
+	// The other model judges it no_capability: the judgement is its own now, and the first model — which takes
+	// pictures — lists the picture again. Judged no_capability is never left out.
+	n, err = r.MarkImagesUnembedded(ctx, "m", store.AssetUnembeddedNoCapability)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "a row judged by another model is in the statement again")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "other", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 1, "judged no_capability, by whatever model: a model that takes pictures lists it")
+	by, err = r.CountImagesUnembeddedBy(ctx, "other")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 1}, by)
+	// Judged again by the first model, then its vector made: the reason and the model that wrote it go with it.
+	changed, err = r.SetAssetUnembedded(ctx, one.ID, store.AssetUnembeddedRefused, "other", rewritten.Version)
+	require.NoError(t, err)
+	assert.True(t, changed, "another reason by the model asked of: a judgement")
+	changed, err = r.SetAssetUnembedded(ctx, one.ID, store.AssetUnembeddedType, "other", rewritten.Version)
+	require.NoError(t, err)
+	assert.True(t, changed, "another reason is a judgement, written under the version as any is")
+	stored, err = r.SetImageVector(ctx, one.ID, rewritten.Version, "other", 0, unitVector(1))
+	require.NoError(t, err)
+	assert.True(t, stored, "the chunk is pending for the model by the chunks' rule: the vector is stored")
+	a, err = r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Empty(t, a.Unembedded, "the reason cleared with the vector")
+	by, err = r.CountImagesUnembeddedBy(ctx, "other")
+	require.NoError(t, err)
+	assert.Empty(t, by)
+	by, err = r.CountImagesUnembeddedBy(ctx, "m")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"": 1}, by, "the model that wrote the reason is gone with it: another model counts a picture not judged")
+
+	// A judgement that comes late — a second pass listed the picture before the first stored the model's vector —
+	// writes nothing: the picture is not pending for the model any more, and its stamp stands. Another model's
+	// judgement is written — the vector is another's for it — and the vector stays.
+	changed, err = r.SetAssetUnembedded(ctx, one.ID, store.AssetUnembeddedRefused, "other", rewritten.Version)
+	require.NoError(t, err)
+	assert.False(t, changed, "the model's own vector stands: a late judgement is not written")
+	a, err = r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Empty(t, a.Unembedded, "no reason over the vector")
+	require.NotNil(t, a.EmbeddedAt, "the stamp stands")
+	changed, err = r.SetAssetUnembedded(ctx, one.ID, store.AssetUnembeddedRefused, "m", rewritten.Version)
+	require.NoError(t, err)
+	assert.True(t, changed, "for another model the vector is another's: the picture is judged")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "other", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Empty(t, page, "and the model's vector is its own still: its page lists nothing")
 }
 
 // theAssetsAreCountedUnreadAndUnembedded: one asset at read with no chunk — a format no reader took — is
@@ -305,4 +526,94 @@ func theWaitingAssetsAreAPage(t *testing.T, newStore Factory) {
 	none, err := r.AssetsWaiting(ctx, &store.AssetCursor{NextAttemptAt: time.Now().Add(time.Hour), ID: 1 << 40}, 10)
 	require.NoError(t, err)
 	assert.Empty(t, none)
+}
+
+// theAssetsOfABaseAreAPageByTheNewestRow: the listing answers the rows of one base alone, the newest by its id
+// first, each beside its concept's path; the cursor's row is never answered again and the last page carries no
+// cursor; a state and a connection narrow the page; a concept in the trash keeps its row out of it.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	other := seedBundle(t, r, "other")
+	// A connection's row is the one the assets' foreign key names.
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret,
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	put := func(bundle *store.Bundle, path string, sum int, state string, conn int64) int {
+		in := upload(path, assetSum(sum), int64(sum), state)
+		if conn != 0 {
+			in.Kind, in.ConnectionID = store.AssetConnection, conn
+		}
+		res, err := r.UpsertConceptIn(ctx, assetConcept(bundle.ID, path, "the text"), bundle, "tok", store.WriteOptions{Asset: in})
+		require.NoError(t, err)
+		return res.Version
+	}
+	put(b, "files/a", 1, store.AssetRead, 0)
+	put(b, "files/b", 2, store.AssetPending, made.ID)
+	put(b, "files/c", 3, store.AssetEmbedded, made.ID)
+	failedVersion := put(b, "files/d", 4, store.AssetFailed, 0)
+	put(other, "files/e", 5, store.AssetRead, 0)
+
+	page, err := r.ListAssets(ctx, b, store.AssetListQuery{}, nil, 2)
+	require.NoError(t, err)
+	require.Len(t, page.Assets, 2)
+	assert.Equal(t, "files/d", page.Assets[0].Path, "the newest row is the first")
+	assert.Equal(t, "files/d", page.Assets[0].ConceptPath, "a row stands beside its concept's path")
+	assert.Equal(t, "files/c", page.Assets[1].Path)
+	assert.True(t, page.Next.ID > 0, "a row stands after the page")
+
+	last, err := r.ListAssets(ctx, b, store.AssetListQuery{}, &page.Next, 2)
+	require.NoError(t, err)
+	require.Len(t, last.Assets, 2)
+	assert.Equal(t, "files/b", last.Assets[0].Path)
+	assert.Equal(t, "files/a", last.Assets[1].Path)
+	assert.Zero(t, last.Next.ID, "the last page carries no cursor")
+
+	narrowed, err := r.ListAssets(ctx, b, store.AssetListQuery{ConnectionID: made.ID}, nil, 0)
+	require.NoError(t, err)
+	require.Len(t, narrowed.Assets, 2)
+	assert.Equal(t, "files/c", narrowed.Assets[0].Path)
+	assert.Equal(t, "files/b", narrowed.Assets[1].Path)
+	assert.Equal(t, "files/c", narrowed.Assets[0].ConceptPath)
+	states, err := r.ListAssets(ctx, b, store.AssetListQuery{State: store.AssetFailed}, nil, 0)
+	require.NoError(t, err)
+	require.Len(t, states.Assets, 1)
+	assert.Equal(t, "files/d", states.Assets[0].Path)
+
+	// A concept in the trash keeps its row out of the listing.
+	_, err = r.TrashConcept(ctx, b.ID, "files/d", store.WriteOptions{ExpectedVersion: failedVersion},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	none, err := r.ListAssets(ctx, b, store.AssetListQuery{State: store.AssetFailed}, nil, 0)
+	require.NoError(t, err)
+	assert.Empty(t, none.Assets, "the row of a concept in the trash is not listed")
+
+	// A connection of another base names no row of this one — the bundle's predicate stands on the connection's
+	// filter as on every read.
+	foreign, err := r.CreateConnection(ctx, aConnection(other.ID, time.Now().Add(time.Hour)), connectionSecret,
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	foreignPage, err := r.ListAssets(ctx, b, store.AssetListQuery{ConnectionID: foreign.ID}, nil, 0)
+	require.NoError(t, err)
+	assert.Empty(t, foreignPage.Assets, "a connection of another base")
+	assert.Zero(t, foreignPage.Next.ID)
+
+	// A limit outside the bound is the page's own: over it is cut to the bound, none or a negative one is the
+	// default page.
+	for i := range store.AssetPageLimit {
+		put(other, fmt.Sprintf("files/f%03d", i), 10+i, store.AssetRead, 0)
+	}
+	whole, err := r.ListAssets(ctx, other, store.AssetListQuery{}, nil, store.AssetPageLimit*5)
+	require.NoError(t, err)
+	assert.Len(t, whole.Assets, store.AssetPageLimit, "a limit over the bound is cut to it")
+	assert.True(t, whole.Next.ID > 0, "a row stands after the cut page")
+	for _, limit := range []int{0, -5} {
+		page, err := r.ListAssets(ctx, other, store.AssetListQuery{}, nil, limit)
+		require.NoError(t, err)
+		assert.Len(t, page.Assets, store.AssetPageLimit, "limit %d is the default page", limit)
+		assert.True(t, page.Next.ID > 0)
+	}
 }

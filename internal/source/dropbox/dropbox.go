@@ -68,7 +68,6 @@ const (
 	rpcBase       = "https://api.dropboxapi.com/2"
 	contentBase   = "https://content.dropboxapi.com/2"
 	oauthEndpoint = "https://api.dropboxapi.com/oauth2/token"
-	timeout       = 30 * time.Second
 	maxPage       = 2000
 	errBound      = 64 << 10
 	jsonBound     = 8 << 20
@@ -106,7 +105,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	}
 	client := o.Client
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		client = source.NewClient()
 	}
 	if c.AccountID != "" && !account(c.AccountID) {
 		return nil, source.ErrInvalidSecret

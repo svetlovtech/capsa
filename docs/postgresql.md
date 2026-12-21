@@ -344,7 +344,7 @@ service's decision.
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
 | `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, `deleted_at`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
-| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
+| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model`, `chunks_pictures` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
 | `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
@@ -1270,8 +1270,8 @@ the account the read below brings with the token.
 | --- | --- | --- |
 | `CreateTokenWithGroups`, `CreateTokenWithExpiry`, `CreateTokenFor` | one transaction: `INSERT … RETURNING`, then the audit row; the last writes `user_id`, NULL for the other two | `token.name`, `token.hash`, `users_pkey` (the reference) |
 | `GetTokenByHash` | one statement: `FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.hash = $1`, and a subselect over `user_bundles` for the account's grants as they stand | `token.hash`, `users_pkey`, `user_bundles_pkey` |
-| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1`; then `ChangesPending` once, on a token that names a webhook with a cursor | `tokens_pkey`, `token.name` |
-| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1`; the rows are closed before `ChangesPending` is asked, once a token that names a webhook with a cursor | `tokens_newest_first`, `users_pkey` |
+| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1`; then `ChangesPending` once, on a token that names a webhook with a cursor, and its cursors' rows once (`token_webhook_cursors`, the primary key) | `tokens_pkey`, `token.name` |
+| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1`; the rows are closed before `ChangesPending` and the cursors' rows are asked, once a token that names a webhook | `tokens_newest_first`, `users_pkey` |
 | `RevokeToken` | one transaction: `SELECT … FOR UPDATE`, one guarded `UPDATE`, then the audit row | `tokens_pkey` |
 | `SetTokenWebhook` | one transaction: `UPDATE … WHERE id = $1 AND revoked_at IS NULL RETURNING`, then the audit row (`token.webhook`) | `tokens_pkey` |
 | `ClearTokenWebhook` | one transaction: `SELECT webhook_url IS NOT NULL … FOR UPDATE`, the `UPDATE` alone where a webhook stands, then the audit row (`token.webhook`) | `tokens_pkey` |
@@ -1615,6 +1615,32 @@ method that calls the provider and in no answer.
   keyset page after a cursor `(next_attempt_at, id)` in that order; the write
   sets `next_attempt_at` with a waiting state, so a waiting row always has it.
   An `EXPLAIN` test pins that the index serves the page.
+- **A picture without a vector.** `0033` adds `assets.unembedded`: why a picture's asset stands at `embedded` with no
+  vector, as the indexing pass judged it (`store.AssetUnembeddedReasons`: `no_capability`, `type`, `large`,
+  `no_bytes`, `refused`); NULL for every other asset. `ListPendingImagesAfter` is the pictures' page: it asks
+  `adoptModel` first, as the texts' page does, and lists a picture by the chunks' rule or the adoption's flag.
+  The page reads the chunks of an empty text in `(concept_id, ord)` order, and `chunks_pictures` is a
+  partial index on `(concept_id, ord) WHERE text = ''` — the pictures' chunks alone, not the texts'; an
+  `EXPLAIN` test pins that it serves the page.
+  `SetImageVector` is the pass's one write: the chunk takes its vector under the concept's version, as
+  `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
+  where the chunk took it, so a page's count is never under what was committed and a stamp never names a
+  replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
+  pass's fact, not a person's write), the latter under the version the pass read and only while the picture is
+  still pending for the model — a judgement that comes after the model's own vector writes nothing —, and beside it
+  `assets.unembedded_model` — the identity of the model whose pass judged it. A picture the model asked
+  of judged by itself `refused`, `type` or `no_bytes` is in no page, no statement and no count of that
+  model: its bytes go to the provider once, not every tick. One judged `no_capability`, or by another
+  model, is listed again. A vector another model
+  made stays — never ranked, pending until it is made again. A changed write of the concept clears the
+  reason and its model. The stamp and the judgement take the concept's row `FOR SHARE` before they read its version and
+  hold it to the commit: a write of the concept takes the row first and the asset's row last, so under the
+  hold the pass's statement finds the row as the version's. A guard by a subquery on the version alone
+  does not — under read committed an `UPDATE` that waits for a write holding the asset's row re-checks the
+  version from the snapshot of its start, the one the write replaced, and stamps the replacement.
+  `CountImagesUnembeddedBy` is the count `capsa stats` names: the pictures pending for the
+  configured model, by the rule of the chunks beside the adoption's flag, as their page lists them — a
+  status read that writes nothing.
 - **The read.** `GetAsset` is one statement — the row joined to its concept
   under `deleted_at IS NULL`, by the bundle and the path — and a concept in the
   trash, an unknown path and a concept with no row answer `ErrNotFound` alike.
@@ -1729,6 +1755,58 @@ secret itself.
   rows before it asks: a count asked while the rows were open held one
   connection of the pool waiting for another, and as many listings at once as
   the pool holds connections waited for each other.
+
+### The webhook's cursors (`0032_token_webhook_cursors.sql`)
+
+`token_webhook_cursors` is the delivery's state of a token's webhook on a log
+beside the home's: with `CAPSA_DATABASE_PER_BASE=on` the audit log of a base
+lives in the database of its own (§4), and the worker's pass reads every base
+the token may read — the home's log first, as it always did, then each base's
+through the store of its database. The columns of `tokens` (the section above)
+stay the home's feed's alone; a base's log keeps its cursor and its per-change
+state in a row of its own, in the home, where the tokens stand: `(token_id,
+database)` is the key, and `cursor`, `attempts`, `next_attempt_at`,
+`last_status`, `failing_since` and `given_up` mean what the token's columns do,
+for that log alone. No row is a cursor not yet placed: the pass makes the row at
+a base's first turn and puts the cursor at the head of that base's feed, and
+nothing is posted from that log before. A placed cursor is not placed again:
+two servers' passes that saw one log unplaced each read a head, and the second
+moves the first's cursor nowhere — the changes between the two heads are
+neither skipped nor posted twice. A set stands the cursors unplaced — the row
+stays, its cursor NULL — and an unplaced one is placed.
+
+- **The walk and the bounds.** The order is each feed's own: the delivery is
+  at least once and ordered within a base, never across — across bases it is
+  the registry's. A repeat is told by the bundle and the cursor together, as
+  the event carries both: a base's log is numbered on its own, and the same
+  number stands on another change of another log. The bounds are the pass's in
+  all — 50 changes over the home's log and every base's, 10 seconds a post,
+  five attempts and the backoff of 1, 5, 15 and 60 minutes. A backoff on one
+  log holds no other: a token is due when any of its logs is, and a log whose
+  next attempt stands is not asked. A database that cannot be opened is skipped
+  with a line at debug, its cursor left where it is. With the setting off no
+  row is made and the home's log alone is read, as before.
+- **The writes.** `WebhookCursorPlaced` makes the row where none stands and puts
+  the cursor there where none is placed — on a token that names a webhook
+  alone, else nothing is written and it is no error; where a cursor is placed
+  already, nothing is written either. `WebhookCursorDelivered` moves the cursor and
+  clears the failure; `WebhookCursorFailed` keeps the cursor, counts the attempt
+  and sets the next, and a next attempt NULL gives the change up — the cursor
+  moves to it and the count of the given up grows once, as on the home's. Each
+  stands on a token that still names a webhook and a cursor placed on that log;
+  else `ErrNotFound`.
+- **The set and the clear.** `SetTokenWebhook` starts the delivery over on every
+  log in the same transaction — the cursors stand unplaced, and the count of the
+  given up stays, as the token's column does. `ClearTokenWebhook` takes the rows
+  away with the address.
+- **The view** answers what it always did from the token's columns, and over
+  every log what is counted: `given_up` is summed and `failing_since` is the
+  earliest moment any log began to fail — the reads that answer a listing and
+  one token ask the cursors' rows once more. `pending` and `last_status` name the
+  home's log alone.
+- **`WebhookDue`** lists a token when the home's next attempt is due or any
+  cursor's is, and answers each token with its cursors (`Token.WebhookCursors`),
+  read in one statement for the tokens listed.
 
 ### The record of the weeks (`0026_reads_weekly.sql`)
 

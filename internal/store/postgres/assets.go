@@ -49,7 +49,7 @@ func putAsset(conflict bool) string {
 		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
 		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
 		listed = CASE WHEN EXCLUDED.listed <> 0 THEN EXCLUDED.listed ELSE assets.listed END,
-		attempts = 0, read_at = NULL, embedded_at = NULL`
+		attempts = 0, read_at = NULL, embedded_at = NULL, unembedded = NULL, unembedded_model = NULL`
 }
 
 func assetArgs(id int64, a *store.AssetInput) []any {
@@ -119,7 +119,7 @@ func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) e
 // assetColumns is a row of the assets as GetAsset and AssetsWaiting read it.
 const assetColumns = `a.id, a.concept_id, a.connection_id, a.external_id, a.kind, a.name, a.path, a.media_type, a.size,
 	a.source_hash, a.sha256, a.modified_at, a.link, a.state, a.attempts, a.next_attempt_at, a.created_at, a.updated_at, a.fetched_at,
-	a.read_at, a.embedded_at`
+	a.read_at, a.embedded_at, a.unembedded`
 
 // scanner is what a row and rows have alike: one row's Scan.
 type scanner interface {
@@ -127,13 +127,15 @@ type scanner interface {
 }
 
 // scanAsset reads one row of the assets: the nullable columns into the asset's pointers, and nothing of a file.
-func scanAsset(sc scanner) (*store.Asset, error) {
+// A read that joins a column of its own after the row's hands its destination in extra.
+func scanAsset(sc scanner, extra ...any) (*store.Asset, error) {
 	var a store.Asset
 	var ext, kind, name, p, mt, state string
 	var sourceHash, sum, link sql.NullString
 	var modified, fetched, read, embedded, next sql.NullTime
-	err := sc.Scan(&a.ID, &a.ConceptID, &a.ConnectionID, &ext, &kind, &name, &p, &mt, &a.Size, &sourceHash, &sum,
-		&modified, &link, &state, &a.Attempts, &next, &a.CreatedAt, &a.UpdatedAt, &fetched, &read, &embedded)
+	var unembedded sql.NullString
+	err := sc.Scan(append([]any{&a.ID, &a.ConceptID, &a.ConnectionID, &ext, &kind, &name, &p, &mt, &a.Size, &sourceHash, &sum,
+		&modified, &link, &state, &a.Attempts, &next, &a.CreatedAt, &a.UpdatedAt, &fetched, &read, &embedded, &unembedded}, extra...)...)
 	if err != nil {
 		// As it came: sql.ErrNoRows is the caller's to read before any mapping.
 		return nil, fmt.Errorf("scan asset: %w", err)
@@ -143,6 +145,7 @@ func scanAsset(sc scanner) (*store.Asset, error) {
 	a.SourceHash, a.SHA256, a.Link = sourceHash.String, sum.String, link.String
 	a.ModifiedAt, a.FetchedAt, a.ReadAt, a.EmbeddedAt = nullableTime(modified), nullableTime(fetched), nullableTime(read), nullableTime(embedded)
 	a.NextAttemptAt = nullableTime(next)
+	a.Unembedded = unembedded.String
 	return &a, nil
 }
 
@@ -207,7 +210,8 @@ func (s *Store) CountAssetsUnread(ctx context.Context) (int64, error) {
 }
 
 // CountImagesUnembedded is Store.CountImagesUnembedded: the assets whose chunk is a picture's — of an empty
-// text — with no vector. The state is not asked: a picture stands at read until a multimodal model makes it.
+// text — with no vector. The state is not asked: a picture stands at embedded without a vector when the pass
+// judged it and no model took it.
 func (s *Store) CountImagesUnembedded(ctx context.Context) (int64, error) {
 	return s.assetCount(ctx, "count images unembedded", `SELECT count(*) FROM assets a
 		JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
@@ -221,4 +225,54 @@ func (s *Store) assetCount(ctx context.Context, what, q string) (int64, error) {
 		return 0, fmt.Errorf("%s: %w", what, mapErr(err))
 	}
 	return n, nil
+}
+
+// ListAssets is Store.ListAssets: a page of a base's assets whose concept is live — the trash's predicate stands
+// on every read — the newest row first by its id, after the cursor's row. The id is the primary key: the order
+// asks no index of its own. One statement, cursor or none: without one the cursor's parameter is NULL and the
+// condition stands open, as with a state and a connection. One row more than the limit says whether a page
+// stands after this one.
+func (s *Store) ListAssets(ctx context.Context, b *store.Bundle, q store.AssetListQuery, after *store.AssetListCursor, limit int) (*store.AssetListPage, error) {
+	if limit <= 0 || limit > store.AssetPageLimit {
+		limit = store.AssetPageLimit
+	}
+	var cursor, state, connection any
+	if after != nil && after.ID > 0 {
+		cursor = after.ID
+	}
+	if q.State != "" {
+		state = q.State
+	}
+	if q.ConnectionID != 0 {
+		connection = q.ConnectionID
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+assetColumns+`, c.path FROM assets a
+		JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
+		WHERE c.bundle_id = $1 AND ($2::bigint IS NULL OR a.id < $2)
+			AND ($3::text IS NULL OR a.state = $3) AND ($4::bigint IS NULL OR a.connection_id = $4)
+		ORDER BY a.id DESC LIMIT $5`, b.ID, cursor, state, connection, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("list assets: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	page := &store.AssetListPage{Assets: []store.AssetListed{}}
+	for rows.Next() {
+		var row store.AssetListed
+		a, err := scanAsset(rows, &row.ConceptPath)
+		if err != nil {
+			return nil, fmt.Errorf("list assets: %w", mapErr(err))
+		}
+		row.Asset = *a
+		if len(page.Assets) == limit {
+			// One row more than the limit was read: the page is not the last, and its own last row is where the
+			// next page continues — after it.
+			page.Next = store.AssetListCursor{ID: page.Assets[limit-1].ID}
+			break
+		}
+		page.Assets = append(page.Assets, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list assets: %w", mapErr(err))
+	}
+	return page, nil
 }

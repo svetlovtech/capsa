@@ -152,6 +152,14 @@ type Store interface {
 	// deprecated ones. A Task is never among the rows. The bundle asked for and the token's restriction hold as in
 	// every search mode: a bundle outside it keeps nothing.
 	ListConceptPaths(ctx context.Context, f *Filter, limit int) (rows []PathRow, count int, err error)
+	// BundleTree is one read of a bundle's tree: for the folder prefix of the query — and the levels under it, up to
+	// its depth — every path prefix a document stands under, with the count of those documents and the sum of their
+	// bytes, the first page of them in path order and the cursor of the page after. A document is what the default
+	// listing shows: a live concept of a current status, never a Task. A document's bytes are its content's, as the
+	// database holds it; an asset's are its row's size. One statement over the bundle's own keys: a bundle that is
+	// not there answers no row. The bundle asked for and the token's restriction hold as on every read by a slug —
+	// the service's one check before the store is asked.
+	BundleTree(ctx context.Context, slug string, q TreeQuery) (*Tree, error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
@@ -280,6 +288,34 @@ type Store interface {
 	// whole database, and a concept in the trash is not counted.
 	CountAssetsUnread(ctx context.Context) (int64, error)
 	CountImagesUnembedded(ctx context.Context) (int64, error)
+	// CountImagesUnembeddedBy is the same count by the reason the pass wrote (Asset.Unembedded), "" for a picture
+	// the pass has not judged — over the pictures pending for model, by the rule of the chunks beside the
+	// adoption's flag, as their page lists them: a vector another model made is a picture without one for this
+	// model, and a picture this model judged — refused, type, no_bytes — is none: asked once, it is not asked again
+	// until the model changes. A status read: nothing is written and the model is not adopted. The pictures' own pass:
+	// ListPendingImagesAfter answers one page of the chunks of an empty text pending for model — the model adopted
+	// first as the text's page adopts it, so a vector at another width under the model's own identity waits too;
+	// never by the asset's state, so a model that takes pictures lists what a model without the capability left,
+	// and a picture the model itself judged is left out until another model asks —
+	// after the chunk key, at most limit rows (no limit when 0), in the order of the key. SetImageVector is the
+	// pass's one write: the chunk ord takes its vector under the concept's version, with the model that made it, as
+	// SetChunkEmbeddings stores a text's, and in the same transaction the asset is stamped embedded, the reason
+	// cleared — only where the chunk took the vector: never a count under what was committed, never a stamp on a
+	// replacement; false when the chunk took nothing (a concept rewritten meanwhile, a chunk no longer pending).
+	// SetAssetUnembedded puts it at embedded with the reason, for the model whose pass judged it, and no stamp, only
+	// while the concept stands at version — its row held FOR SHARE from the read of the version to the commit, as
+	// the stamp's is, so a write of the concept in flight stands first and the pass's write finds the asset's row as
+	// the version's; a judgement of a revision the concept left is not written, and one that stands as it is written
+	// again is no change; a judgement that comes late, after the model's own vector stands on the picture — a second
+	// pass listed it before the first stored — writes nothing, the picture being no longer pending for the model;
+	// a vector another model made stays, never ranked, pending until it is made again. MarkImagesUnembedded does
+	// the same for every picture of the
+	// database pending for model, and answers how many rows it changed. None writes an audit row.
+	CountImagesUnembeddedBy(ctx context.Context, model string) (map[string]int64, error)
+	ListPendingImagesAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingImage, error)
+	SetImageVector(ctx context.Context, conceptID int64, version int, model string, ord int, vec []float32) (bool, error)
+	SetAssetUnembedded(ctx context.Context, conceptID int64, reason, model string, version int) (bool, error)
+	MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error)
 	// The connections — a folder of a provider one bundle's files are followed by (docs/files.md §4). The doors'
 	// writes — CreateConnection, UpdateConnection, DeleteConnection — take their audit row and write it last, in
 	// the write's own transaction; a view answers the row without the secret (Connection) and the secret is read by
@@ -328,6 +364,11 @@ type Store interface {
 	// the audit row it is given is written only where it landed. An unknown path is ErrNotFound.
 	AssetFetched(ctx context.Context, b *Bundle, path, expect, sha256 string, audit AuditRow) (bool, error)
 	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
+	// ListAssets answers one page of a base's assets whose concept is live, the newest row first by its id, after
+	// the cursor — the listing of the console's page of a base's files (docs/files.md §6): a row beside its
+	// concept's path, one row more than the limit saying whether a page stands after it. The query's state and
+	// connection narrow the page; neither names none.
+	ListAssets(ctx context.Context, b *Bundle, q AssetListQuery, after *AssetListCursor, limit int) (*AssetListPage, error)
 	// BundleByID is a bundle's row by its id — the pass of the connections reads it to write into the bundle a
 	// connection is bound to. An unknown id is ErrNotFound.
 	BundleByID(ctx context.Context, id string) (*Bundle, error)
@@ -368,7 +409,8 @@ type Store interface {
 	// on nothing is posted to it. An unknown id is ErrNotFound; a token with no webhook is left as it is.
 	ClearTokenWebhook(ctx context.Context, id string, audit *AuditRow) error
 	// WebhookDue lists the live tokens whose webhook is due: an address stands, and no next attempt is set or its
-	// moment has passed at now. The oldest first.
+	// moment has passed at now — on the home's log or on any base's. The oldest first. Each token answered carries its
+	// cursors, the state on every base's log (Token.WebhookCursors).
 	WebhookDue(ctx context.Context, now time.Time) ([]Token, error)
 	// WebhookPlaced puts a webhook's cursor at the head of the feed: a webhook with no cursor is placed there by its
 	// first pass, so it receives what changes from then on and never the log before it.
@@ -380,6 +422,16 @@ type Store interface {
 	// status and the moment the failure began — the first one's stands. nextAttemptAt is when the pass comes
 	// again; nil is the change given up, and then the cursor moves past it and the count of the given up grows.
 	WebhookFailed(ctx context.Context, id string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error
+	// WebhookCursorPlaced puts a webhook's cursor on the log of a base in a database of its own at the head of that
+	// base's feed: where no cursor stands on that log, the row is made there by its first pass, and nothing is posted
+	// from that log before. A token that names no webhook is left as it is — no row is made.
+	WebhookCursorPlaced(ctx context.Context, id, database string, cursor int64) error
+	// WebhookCursorDelivered records, on that log, a change delivered — as WebhookDelivered does on the home's.
+	// The write stands on a token that still names a webhook and a cursor placed on that log; else ErrNotFound.
+	WebhookCursorDelivered(ctx context.Context, id, database string, cursor int64, status int) error
+	// WebhookCursorFailed records, on that log, a post the receiver did not take — as WebhookFailed does on the
+	// home's, the backoff and the given up that log's alone. It stands as WebhookCursorDelivered does.
+	WebhookCursorFailed(ctx context.Context, id, database string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error
 	// ChangesPending counts the changes of the feed after the cursor, of the given bundles alone (none: every
 	// bundle) — what a webhook with that cursor still has to post.
 	ChangesPending(ctx context.Context, after int64, bundleIDs []string) (int64, error)

@@ -55,7 +55,7 @@ func connectionGoneBody(a *store.Asset) string {
 var connectionToken = &store.Token{Name: ConnectionActor, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 
 // SetSources names the registry of the providers a connection's Source is built by — the composition root
-// registers gdrive and dropbox. Nil: no provider is known, and no connection is made.
+// registers gdrive, dropbox and yandex. Nil: no provider is known, and no connection is made.
 func (s *Service) SetSources(r *source.Registry) { s.sources = r }
 
 // SetSourceClient names the client the sources talk by: a test's own, to its fake. Nil: each provider's default,
@@ -128,6 +128,15 @@ func (s *Service) Connections(ctx context.Context, tok *store.Token, slug string
 		return nil, wrap("list connections", err)
 	}
 	return cs, nil
+}
+
+// Providers answers the registry's names — the providers a connection can be made of, in order. The console's
+// page offers them; a list written in the page would lie the day a provider is added. No registry: none.
+func (s *Service) Providers() []string {
+	if s.sources == nil {
+		return []string{}
+	}
+	return s.sources.Names()
 }
 
 // CreateConnection makes a connection of a bundle: the provider known, the secret and the settings taken by the

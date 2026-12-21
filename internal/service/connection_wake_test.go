@@ -51,7 +51,7 @@ func TestWakeConnectionsVerifiesThenNamesTheAccount(t *testing.T) {
 		"another account":     {dropbox.Name, right, `{"list_folder":{"accounts":["dbid:OTHER"]}}`},
 		"a body out of shape": {dropbox.Name, dropboxtest.Signature("app-s", []byte(`{"accounts":[]}`)), `{"accounts":[]}`},
 		"over the bound":      {dropbox.Name, dropboxtest.Signature("app-s", []byte("a"+string(make([]byte, dropbox.MaxNotificationBytes)))), "a" + string(make([]byte, dropbox.MaxNotificationBytes))},
-		"no provider":         {"yandex", right, string(body)},
+		"no provider":         {"no-such-provider", right, string(body)},
 		"the other provider":  {"gdrive", right, string(body)},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -72,7 +72,8 @@ func TestWakeConnectionsVerifiesThenNamesTheAccount(t *testing.T) {
 	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Minute)), "due at once")
 	assert.Equal(t, 1, got.Backoff, "a wake forgives no failure")
 	assert.Equal(t, "", got.Cursor, "the pass follows by its cursor: none is written")
-	due, err := f.repo.ConnectionsDue(t.Context(), time.Now(), 10)
+	// a wake, a sync now, stamp next_pass_at with the database's now(), kept to the millisecond: read a second later, never a hair before it
+	due, err := f.repo.ConnectionsDue(t.Context(), time.Now().Add(time.Second), 10)
 	require.NoError(t, err)
 	require.Len(t, due, 2, "the pass takes the woken one and the other provider's at its tick")
 	assert.Equal(t, []int64{drive.ID, box.ID}, []int64{due[0].ID, due[1].ID}, "by their next pass: the woken one after the earlier one")
