@@ -26,9 +26,10 @@
 //   - The metadata says no media type: a file is application/octet-stream, and a connection that names its
 //     types takes from Dropbox what its list makes of that one.
 //   - A file is asked for by get_metadata first — the size and the filters before a byte flows — and then
-//     downloaded: POST to the content host, the argument in the Dropbox-API-Arg header, the bytes the body, the
-//     metadata once more in the Dropbox-API-Result header. content_hash is the provider's own scheme, kept as
-//     the hash it is; the caller hashes the stream its own way.
+//     downloaded: POST to the content host, the argument in the Dropbox-API-Arg header (headerArg: ASCII
+//     alone, its escapes \uXXXX), the bytes the body, the metadata once more in the Dropbox-API-Result
+//     header. content_hash is the provider's own scheme, kept as the hash it is; the caller hashes the stream
+//     its own way.
 //   - is_downloadable false is a file the provider keeps in its own format — never a row.
 //   - A cursor the provider invalidated (reset) starts the listing again, once: the files seen again change
 //     nothing. A 401 drops the access token and the next request exchanges it again, once.
@@ -293,8 +294,11 @@ func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.
 	if !ok || m.PathLower != p || !s.opts.Takes(octetStream) {
 		return nil, source.Facts{}, source.ErrUnknownFile
 	}
-	arg, _ := json.Marshal(pathArg{Path: p})
-	res, err := s.open(ctx, contentBase+"/files/download", nil, string(arg))
+	arg, ok := headerArg(pathArg{Path: p})
+	if !ok {
+		return nil, source.Facts{}, source.ErrRefused
+	}
+	res, err := s.open(ctx, contentBase+"/files/download", nil, arg)
 	if err != nil {
 		return nil, source.Facts{}, err
 	}
@@ -303,6 +307,32 @@ func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.
 		return nil, source.Facts{}, source.ErrTooLarge
 	}
 	return res.Body, source.Facts{Name: ch.Name, MediaType: octetStream, Size: m.Size, ModifiedAt: ch.ModifiedAt}, nil
+}
+
+// headerArg is the value of the Dropbox-API-Arg header: the argument as JSON made HTTP-header safe — the
+// character 0x7F and every character that is not ASCII written as JSON-style \uXXXX escapes, two of them for a
+// character outside the BMP. The provider's page on the encoding of JSON arguments asks it of the header
+// (https://www.dropbox.com/developers/reference/json-encoding, read on 2026-12-21); the RPC bodies stay as
+// encoding/json writes them.
+func headerArg(v any) (string, bool) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", false
+	}
+	var out strings.Builder
+	out.Grow(len(b))
+	for _, r := range string(b) {
+		switch {
+		case r <= 0x7E:
+			out.WriteRune(r)
+		case r <= 0xFFFF:
+			_, _ = fmt.Fprintf(&out, `\u%04x`, r)
+		default:
+			r -= 0x10000
+			_, _ = fmt.Fprintf(&out, `\u%04x\u%04x`, 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+		}
+	}
+	return out.String(), true
 }
 
 // The provider's resources, the fields read alone.

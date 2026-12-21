@@ -86,6 +86,7 @@ type Fake struct {
 	token       string
 	tokenN      int
 	calls       []string
+	args        []string
 	badAuth     int
 }
 
@@ -146,6 +147,13 @@ func (f *Fake) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.calls...)
+}
+
+// APIArgs answers the Dropbox-API-Arg headers of the downloads as they came.
+func (f *Fake) APIArgs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.args...)
 }
 
 // TokenCalls is how many times the access token was asked for.
@@ -316,6 +324,18 @@ func (f *Fake) metadata(w http.ResponseWriter, r *http.Request) {
 func (f *Fake) download(w http.ResponseWriter, r *http.Request) {
 	if !f.api(w, r) {
 		return
+	}
+	header := r.Header.Get("Dropbox-API-Arg")
+	f.mu.Lock()
+	f.args = append(f.args, header)
+	f.mu.Unlock()
+	// The provider's rule of the header — its page on the encoding of JSON arguments: ASCII alone, 0x7F and
+	// what is not ASCII as \uXXXX. Another is an argument refused.
+	for i := 0; i < len(header); i++ {
+		if header[i] > 0x7E {
+			write(w, http.StatusBadRequest, `{"error_summary":"bad_request/.","error":{".tag":"other"}}`)
+			return
+		}
 	}
 	var a arg
 	if json.Unmarshal([]byte(r.Header.Get("Dropbox-API-Arg")), &a) != nil {

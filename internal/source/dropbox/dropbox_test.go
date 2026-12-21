@@ -285,3 +285,32 @@ func TestFetchAsksTheTypeFilterBeforeTheBytes(t *testing.T) {
 	}
 	assert.Len(t, f.APIArgs(), 3)
 }
+
+// The Dropbox-API-Arg header is ASCII alone, as the provider's page on the encoding of JSON arguments asks:
+// é is \u00e9, a character outside the BMP is the two escapes of its surrogate pair, and 0x7F — which
+// encoding/json writes raw — is \u007f. Over the wire the fake refuses a header that is not ASCII, as the
+// provider does, and answers the bytes for one that is.
+func TestFetchSendsTheArgumentHeaderInASCII(t *testing.T) {
+	for _, in := range []struct{ name, path, header string }{
+		{"a letter with an accent", "/notes/r\u00e9sum\u00e9.txt", `{"path":"/notes/r\u00e9sum\u00e9.txt"}`},
+		{"outside the BMP", "/notes/\U0001F600.txt", `{"path":"/notes/\ud83d\ude00.txt"}`},
+		{"DEL", "/notes/a\x7fb.txt", `{"path":"/notes/a\u007fb.txt"}`},
+	} {
+		got, ok := headerArg(pathArg{Path: in.path})
+		require.True(t, ok, in.name)
+		assert.Equal(t, in.header, got, in.name)
+	}
+
+	f := dropboxtest.New()
+	defer f.Close()
+	for _, p := range []string{"/notes/r\u00e9sum\u00e9.txt", "/notes/\U0001F600.txt"} {
+		f.SetFiles(map[string]dropboxtest.File{p: {Meta: dropboxtest.FileMeta("id:1", p, 5, ""), Bytes: []byte("hello")}})
+		s := newSource(t, f, source.Options{})
+		body, _, err := s.Fetch(context.Background(), source.Ref{ExternalID: p})
+		if assert.NoError(t, err, "%q: %v", p, f.Calls()) {
+			_ = body.Close()
+		}
+	}
+	assert.Equal(t, []string{`{"path":"/notes/r\u00e9sum\u00e9.txt"}`, `{"path":"/notes/\ud83d\ude00.txt"}`}, f.APIArgs(),
+		"the header as it came")
+}
