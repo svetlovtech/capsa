@@ -317,6 +317,11 @@ type ConnectionCounts struct {
 
 func (c ConnectionCounts) changed() bool { return c.Created+c.Updated+c.Gone > 0 }
 
+// plus answers the counts of two parts of one turn — the head's reconcile and the provider's page — as one.
+func (c ConnectionCounts) plus(o ConnectionCounts) ConnectionCounts {
+	return ConnectionCounts{Changes: c.Changes + o.Changes, Created: c.Created + o.Created, Updated: c.Updated + o.Updated, Gone: c.Gone + o.Gone}
+}
+
 // ConnectionPassStats are what the worker's pass did, over every database.
 type ConnectionPassStats struct {
 	Connections int `json:"connections"`
@@ -387,6 +392,9 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 			return counts, "", nil
 		}
 	}
+	// The head's reconcile wrote its own row where it took something: the provider's page counts apart — its row,
+	// and the row of a listing that ends with it, are the page's alone — and the turn answers both.
+	var page ConnectionCounts
 	src, err := s.sourceOf(ctx, repo, c)
 	if err != nil {
 		if errors.Is(err, source.ErrInvalidSecret) || errors.Is(err, source.ErrInvalidOptions) || errors.Is(err, source.ErrUnknownProvider) {
@@ -437,14 +445,14 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 		listing = &store.ListingPage{IDs: namedIDs(changes)}
 	}
 	for i := range changes {
-		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &counts)
+		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &page)
 		if err != nil {
 			if skipped {
 				s.logger.Warn("capsa: a connection's change was refused by a write's rule; it is left as it stands",
 					"connection", c.ID, "refusal", refusalClass(err))
 				continue
 			}
-			return counts, "", err
+			return counts.plus(page), "", err
 		}
 	}
 	// A listing's page keeps its cursor enveloped until the last page: there the source's own cursor is kept — the
@@ -456,22 +464,22 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	// A relist writes its row on the page that begins it and on the one that ends it, changed or not: the provider
 	// forgetting a cursor is the connection's own change, and a listing of more than one page carries the fact.
 	var audit *store.AuditRow
-	if (counts.changed() || relisted) && !endsListing {
-		audit = connectionSyncRow(c.ID, &counts, relisted)
+	if (page.changed() || relisted) && !endsListing {
+		audit = connectionSyncRow(c.ID, &page, relisted)
 	}
 	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, keep, s.now().Add(connectionInterval), audit, listing)
 	if err != nil {
-		return counts, "", wrap("connection synced", err)
+		return counts.plus(page), "", wrap("connection synced", err)
 	}
 	if !landed {
-		return counts, "skipped", nil
+		return counts.plus(page), "skipped", nil
 	}
 	if endsListing {
-		if _, err := s.reconcileListing(ctx, repo, c, &counts, relisted); err != nil {
-			return counts, "", err
+		if _, err := s.reconcileListing(ctx, repo, c, &page, relisted); err != nil {
+			return counts.plus(page), "", err
 		}
 	}
-	return counts, "", nil
+	return counts.plus(page), "", nil
 }
 
 // sourceOf is the one method that reads a connection's secret: built into the provider's Source with the

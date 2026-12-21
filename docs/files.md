@@ -375,7 +375,11 @@ files. The pass that begins a relist writes its row with `relisted: true`,
 changed or not; the one that ends it does so too where the relist is one
 page. An absent asset whose gone-write a write's rule refuses
 — a Task another token claims, a version met — is left as it stands and asked
-again at the next pass: counted in one line a turn, never named. A changed
+again at the next pass: counted in one line a turn, never named. The same
+refusal on a change of the log ends the turn instead — the cursor stands and
+the page is read again, for the cursor passes a change once. A turn whose head
+took absent away writes their count on the head's row alone; the page's row
+carries the page's counts. A changed
 root is a first pass again — the listing left behind stands for nothing — and
 the old root's assets, absent from the new root's listing, go the same way.
 Google Drive answers the envelope to a cursor that came in one or to none: a
