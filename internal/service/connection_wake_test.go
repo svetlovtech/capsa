@@ -2,15 +2,19 @@ package service
 
 import (
 	"encoding/json"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/source/dropbox"
 	"github.com/svetlovtech/capsa/internal/source/dropbox/dropboxtest"
 	"github.com/svetlovtech/capsa/internal/source/gdrive"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // The webhook's door over the fake's signature: a notification signed by a connection's own secret and naming
@@ -81,4 +85,53 @@ func TestWakeConnectionsNamesNoConnectionOfAProviderWithoutAWebhook(t *testing.T
 	n, err := f.svc.WakeConnections(t.Context(), gdrive.Name, []byte(`{}`), "sig")
 	assert.ErrorIs(t, err, ErrWakeRefused, "no candidate stands an Inbox: nothing verified")
 	assert.Equal(t, 0, n)
+}
+
+// The setting on — the base in a database of its own: the wake walks the home and then the base's database, and the
+// connection the base holds is made due at once there. No row in either log: a wake is not a change.
+func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	reg := &source.Registry{}
+	reg.Register(dropbox.Name, dropbox.Build)
+	svc.SetSources(reg)
+	ctx := t.Context()
+	b, err := svc.CreateBundle(ctx, "agent", "own", "", "")
+	require.NoError(t, err)
+	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	require.NotEmpty(t, b.Database, "the base lives in a database of its own")
+	tok := &store.Token{Name: "admin", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	c, err := svc.CreateConnection(ctx, tok, b.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5,
+		Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	own, err := svc.storeOf(ctx, b)
+	require.NoError(t, err)
+	require.NoError(t, own.ConnectionFailed(ctx, c.ID, time.Hour), "the next pass an hour away")
+	ownHead, err := own.AuditHead(ctx)
+	require.NoError(t, err)
+	homeHead, err := home.AuditHead(ctx)
+	require.NoError(t, err)
+
+	body := []byte(`{"list_folder":{"accounts":["dbid:A"]}}`)
+	n, err := svc.WakeConnections(ctx, dropbox.Name, body, dropboxtest.Signature("another", body))
+	assert.ErrorIs(t, err, ErrWakeRefused, "a signature no secret of the base's connection made")
+	assert.Equal(t, 0, n)
+
+	n, err = svc.WakeConnections(ctx, dropbox.Name, body, dropboxtest.Signature("app-s", body))
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the connection in the base's database")
+	own, err = svc.storeOf(ctx, b)
+	require.NoError(t, err)
+	got, err := own.GetConnection(ctx, c.ID)
+	require.NoError(t, err)
+	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Minute)), "due at once")
+	assert.Equal(t, 1, got.Backoff, "a wake forgives no failure")
+	after, err := own.AuditHead(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ownHead, after, "no row in the base's log")
+	after, err = home.AuditHead(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, homeHead, after, "no row in the home's")
 }
