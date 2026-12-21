@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -305,6 +306,7 @@ func ms(t time.Time) time.Time { return t.Truncate(time.Millisecond) }
 func TestRefusedByRule(t *testing.T) {
 	assert.True(t, refusedByRule(&policyError{reason: "x", cause: ErrForbidden}))
 	assert.True(t, refusedByRule(ErrInvalidPath))
+	assert.True(t, refusedByRule(fmt.Errorf("%w: a path", store.ErrLeaseHeld)), "a lease held by another token is a rule's refusal")
 	assert.False(t, refusedByRule(errors.New("the store's")))
 	assert.False(t, refusedByRule(nil))
 }
