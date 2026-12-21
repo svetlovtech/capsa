@@ -47,7 +47,7 @@ func putAsset(conflict bool) string {
 		source_hash = EXCLUDED.source_hash, sha256 = EXCLUDED.sha256, modified_at = EXCLUDED.modified_at, link = EXCLUDED.link,
 		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
 		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
-		attempts = 0, read_at = NULL, embedded_at = NULL, unembedded = NULL`
+		attempts = 0, read_at = NULL, embedded_at = NULL, unembedded = NULL, unembedded_model = NULL`
 }
 
 func assetArgs(id int64, a *store.AssetInput) []any {

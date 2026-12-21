@@ -20,7 +20,8 @@ const (
 	// and there is no chunk.
 	AssetRead = "read"
 	// AssetEmbedded: every chunk has its vector — or a picture's has none and the indexing pass judged it, the
-	// reason in Unembedded: nothing waits for the pass on its behalf, and a model that takes pictures lists it again.
+	// reason in Unembedded: nothing waits for the pass on its behalf, and a model that takes pictures lists it again
+	// unless it is the model that judged it refused, of a type it takes not or without bytes.
 	AssetEmbedded = "embedded"
 	// AssetFailed: a read failed and an attempt waits.
 	AssetFailed = "failed"
@@ -89,7 +90,9 @@ type Asset struct {
 	ReadAt        *time.Time `json:"read_at"`
 	EmbeddedAt    *time.Time `json:"embedded_at"`
 	// Unembedded is why a picture's asset stands at embedded with no vector — one of the AssetUnembedded
-	// reasons — and "" for every other asset. The indexing pass writes it; the state alone cannot say it.
+	// reasons — and "" for every other asset. The indexing pass writes it; the state alone cannot say it. The
+	// model whose pass wrote it is a column of the store's alone (assets.unembedded_model): it decides whether the
+	// model's page lists the picture again.
 	Unembedded string `json:"unembedded,omitempty"`
 }
 

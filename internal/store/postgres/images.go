@@ -28,14 +28,27 @@ func (s *Store) picturesRule(ctx context.Context, model string, args []any) (rul
 }
 
 // picturesRuleOf is picturesRule's condition alone, for a status read — which writes nothing and adopts no model:
-// the rule by identity beside the flag an adoption raised, as CountPendingChunks reads it.
+// the rule by identity beside the flag an adoption raised, as CountPendingChunks reads it. With a model named, a
+// picture that model itself judged — refused, type, no_bytes (imageJudged) — is left out: the pass asked, the answer
+// was a reason, and its bytes do not go to the provider every tick. Judged no_capability it is not left out — a
+// model that takes pictures lists what a model without the capability left — and judged by another model it is not
+// either. With no model named nothing is judged by it and only a missing vector counts.
 func picturesRuleOf(model string, args []any) (rule string, out []any) {
 	rule, out = pendingRule(model, args, false)
-	if model != "" {
-		rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(out)) + `)`
+	if model == "" {
+		return rule, out
 	}
-	return rule, out
+	rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(out)) + `) AND NOT ` + fmt.Sprintf(imageJudged, len(out)+1)
+	return rule, append(out, model)
 }
+
+// imageJudged is a picture the model asked of ($1) judged by itself: the asset's reason is one the pass answers
+// for the picture alone — the provider refused it, a type it does not take, no bytes under the hash — and the
+// model that wrote it is the one asked. Such a picture is in no page and no count of the model. Both columns are
+// read through COALESCE: a NULL under NOT is no row, and a picture with no reason, or one judged by no model
+// named, is every model's to list.
+const imageJudged = `(COALESCE(a.unembedded, '') IN ('` + store.AssetUnembeddedRefused + `', '` + store.AssetUnembeddedType + `', ` +
+	`'` + store.AssetUnembeddedNoBytes + `') AND COALESCE(a.unembedded_model, '') = $%[1]d)`
 
 // pendingImages is the statement of ListPendingImagesAfter: a picture's chunk with its concept and its asset's row,
 // pending for the model by the pictures' rule (picturesRule, $3), after the key ($1, $2 — the keyset on the chunk's own
@@ -141,7 +154,7 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 		}
 		stored = true
 		if _, err := tx.ExecContext(ctx, `UPDATE assets SET state = 'embedded', embedded_at = now(), unembedded = NULL,
-			updated_at = now() WHERE concept_id = $1
+			unembedded_model = NULL, updated_at = now() WHERE concept_id = $1
 			AND (state <> 'embedded' OR unembedded IS NOT NULL OR embedded_at IS NULL)`, conceptID); err != nil {
 			return fmt.Errorf("set asset embedded: %w", mapErr(err))
 		}
@@ -150,10 +163,11 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 	return stored, err
 }
 
-// SetAssetUnembedded is Store.SetAssetUnembedded: the asset at embedded with the reason, no stamp — only while the
-// concept stands at version, its row held from the read to the commit (conceptHeldAt). A vector another model made
-// is left where it is: never ranked, pending until it is made again, as a text's is.
-func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string, version int) (bool, error) {
+// SetAssetUnembedded is Store.SetAssetUnembedded: the asset at embedded with the reason, for the model whose pass
+// judged it, and no stamp — only while the concept stands at version, its row held from the read to the commit
+// (conceptHeldAt). Changed when the reason or the model differs from what stands. A vector another model made is
+// left where it is: never ranked, pending until it is made again, as a text's is.
+func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason, model string, version int) (bool, error) {
 	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
 		return false, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
@@ -164,30 +178,36 @@ func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason 
 		if err != nil || !at {
 			return err
 		}
-		stamped, err = assetStamped(ctx, tx, what, `UPDATE assets SET state = 'embedded', unembedded = $2, embedded_at = NULL, updated_at = now()
-			WHERE concept_id = $1 AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2)`, conceptID, reason)
+		stamped, err = assetStamped(ctx, tx, what, `UPDATE assets SET state = 'embedded', unembedded = $2,
+			unembedded_model = NULLIF($3, ''), embedded_at = NULL, updated_at = now()
+			WHERE concept_id = $1 AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2
+				OR unembedded_model IS DISTINCT FROM NULLIF($3, ''))`, conceptID, reason, model)
 		return err
 	})
 	return stamped, err
 }
 
 // MarkImagesUnembedded is Store.MarkImagesUnembedded: one statement over every picture of the database pending for
-// the model — the rule of the chunks, $2 — that does not already stand at embedded for the reason. How many rows
-// it changed; none when the pass judged them so before.
+// the model — the rule of the chunks, with the pictures that model itself judged left out — that does not already
+// stand at embedded for the reason and the model. How many rows it changed; none when the pass judged them so before.
 func (s *Store) MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error) {
 	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
 		return 0, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
-	args := []any{reason}
+	args := make([]any, 0, 2)
+	args = append(args, reason)
 	rule, args, err := s.picturesRule(ctx, model, args)
 	if err != nil {
 		return 0, err
 	}
-	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
-	res, err := s.db.ExecContext(ctx, `UPDATE assets a SET state = 'embedded', unembedded = $1, embedded_at = NULL, updated_at = now()
+	// The model is bound once more for the column it is written to: with none named the rule has no parameter.
+	args = append(args, model)
+	res, err := s.db.ExecContext(ctx, fmt.Sprintf(`UPDATE assets a SET state = 'embedded', unembedded = $1,
+		unembedded_model = NULLIF($%[1]d, ''), embedded_at = NULL, updated_at = now()
 		FROM chunks k JOIN concepts c ON c.id = k.concept_id
 		WHERE k.concept_id = a.concept_id AND c.deleted_at IS NULL AND k.text = '' AND a.sha256 IS NOT NULL AND (`+rule+`)
-			AND (a.state <> 'embedded' OR a.unembedded IS DISTINCT FROM $1 OR a.embedded_at IS NOT NULL)`, args...)
+			AND (a.state <> 'embedded' OR a.unembedded IS DISTINCT FROM $1
+				OR a.unembedded_model IS DISTINCT FROM NULLIF($%[1]d, '') OR a.embedded_at IS NOT NULL)`, len(args)), args...)
 	if err != nil {
 		return 0, fmt.Errorf("mark images unembedded: %w", mapErr(err))
 	}
@@ -200,8 +220,9 @@ func (s *Store) MarkImagesUnembedded(ctx context.Context, model, reason string) 
 
 // CountImagesUnembeddedBy is Store.CountImagesUnembeddedBy: the pictures pending for the model — by the rule of the
 // chunks beside the adoption's flag, as their page lists them, so a vector another model made is a picture without
-// one for this model — a count a reason, "" for one the pass has not judged. A status read: nothing is written and
-// the model is not adopted. A concept in the trash is not counted.
+// one for this model, and a picture this model judged — refused, type, no_bytes — is none — a count a reason, ""
+// for one the pass has not judged. A status read: nothing is written and the model is not adopted. A concept in
+// the trash is not counted.
 func (s *Store) CountImagesUnembeddedBy(ctx context.Context, model string) (map[string]int64, error) {
 	rule, args := picturesRuleOf(model, nil)
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter

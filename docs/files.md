@@ -487,7 +487,10 @@ picture pending for it stands at `embedded` with the reason `no_capability`
 (`assets.unembedded`, the migration `0033`), and the ticks that follow write
 nothing. A picture refused by name — a type the model does not take (`type`),
 over the bound (`large`), bytes the store holds not (`no_bytes`), a refusal
-alone (`refused`) — stands at embedded with its reason and no vector; a failure
+alone (`refused`) — stands at embedded with its reason and no vector, judged by
+the model that asked (`assets.unembedded_model`): refused, of a type the model
+takes not or without bytes, it is in no page and no count of that model again —
+its bytes go to the provider once — and in every other's; a failure
 that names none ends the step and the pictures wait for the next pass. The type
 and the size are judged before a byte is read: a type the model does not take,
 a size over the bound or over the request's. A picture of a connection whose

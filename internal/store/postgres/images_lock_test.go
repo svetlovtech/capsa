@@ -77,7 +77,7 @@ func TestAJudgementWaitsForAWriteOfThePicture(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		var err error
-		changed, err = s.SetAssetUnembedded(ctx, shot.ID, store.AssetUnembeddedType, pic.Version)
+		changed, err = s.SetAssetUnembedded(ctx, shot.ID, store.AssetUnembeddedType, "m", pic.Version)
 		done <- err
 	}()
 	awaitBlockedBy(t, db, holder, done)
@@ -92,7 +92,7 @@ func TestAJudgementWaitsForAWriteOfThePicture(t *testing.T) {
 	assert.Empty(t, a.Unembedded)
 
 	// A judgement for the version the concept stands at is written.
-	changed, err = s.SetAssetUnembedded(ctx, shot.ID, store.AssetUnembeddedType, pic.Version+1)
+	changed, err = s.SetAssetUnembedded(ctx, shot.ID, store.AssetUnembeddedType, "m", pic.Version+1)
 	require.NoError(t, err)
 	assert.True(t, changed)
 }

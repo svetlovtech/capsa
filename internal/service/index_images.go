@@ -37,8 +37,9 @@ func imageUnembeddedReason(err error) (string, bool) {
 // and embedded — one request's pictures at a time: a page stops at imagePageEnd, and the rest is listed again from
 // the cursor. A model without the capability embeds nothing: every picture pending for it is put at embedded with
 // the reason no_capability in one statement, which changes nothing on the ticks that follow. A picture the model or
-// the store refuses by name stands at embedded with its reason and no vector; a failure that names none ends the
-// step there and the pictures wait for the next pass. What it did is summed into total. The bytes never reach a
+// the store refuses by name stands at embedded with its reason, for the model that judged it, and no vector — and is
+// not listed again for that model, so its bytes go to the provider once; a failure that names none ends the step
+// there and the pictures wait for the next pass. What it did is summed into total. The bytes never reach a
 // log line, an error or an answer: a path and a reason alone.
 func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, total *IndexResult) error {
 	if s.embed == nil {
@@ -240,7 +241,7 @@ func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []st
 // writes not ends the step with its error: the judgement is the step's work, and a pass that could not record it does
 // not answer that it did. What was judged before it stands counted.
 func (s *Service) imageUnembedded(ctx context.Context, repo store.Store, c *store.PendingChunk, reason string, total *IndexResult) error {
-	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason, c.Version)
+	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason, s.chunkIdentity(), c.Version)
 	if err != nil {
 		return fmt.Errorf("set the state of %s: %w", c.Path, err)
 	}

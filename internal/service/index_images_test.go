@@ -263,6 +263,65 @@ func TestABatchTheModelRefusesIsAskedOnePictureAtATime(t *testing.T) {
 	}
 }
 
+// refusingOne is a model that refuses every request that holds a picture of one media type — the batch's and its
+// own — and answers the rest.
+type refusingOne struct {
+	embed.ImageEmbedder
+	refuses  string
+	refusals int // the requests refused
+	answered int // the pictures answered
+}
+
+func (r *refusingOne) EmbedImage(ctx context.Context, images []embed.Image) ([][]float32, error) {
+	for _, img := range images {
+		if img.MediaType == r.refuses {
+			r.refusals++
+			return nil, &embed.ClassError{Class: embed.ClassRefused}
+		}
+	}
+	r.answered += len(images)
+	return r.ImageEmbedder.EmbedImage(ctx, images)
+}
+
+// A picture the model refuses stands with the reason refused, for the model that judged it — and is not listed
+// again for it: the next pass sends nothing, counts nothing and changes nothing. For another model it is a picture
+// without a vector: asked again, judged again.
+func TestAPictureTheModelRefusesIsAskedOnceAModel(t *testing.T) {
+	svc, _ := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	jpg := uploadBytes(t, svc, "blue-4x2.jpg", "image/jpeg", readFixture(t, "blue-4x2.jpg"))
+	webp := uploadBytes(t, svc, "green-6x3.webp", "image/webp", readFixture(t, "green-6x3.webp"))
+	r := &refusingOne{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim), refuses: "image/webp"}
+	svc.embed = r
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 2, r.refusals, "the batch and the picture alone were refused")
+	assert.Equal(t, 1, r.answered)
+	assert.Equal(t, 1, pass.Images)
+	assert.Equal(t, 1, pass.ImagesUnembedded)
+	a := assetState(t, svc, webp)
+	assert.Equal(t, store.AssetEmbedded, a.State)
+	assert.Equal(t, store.AssetUnembeddedRefused, a.Unembedded)
+	assert.Empty(t, assetState(t, svc, jpg).Unembedded)
+
+	again, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 2, r.refusals, "the refused picture is not sent again")
+	assert.Equal(t, 1, r.answered)
+	assert.Zero(t, again.Images+again.ImagesUnembedded, "judged so before: the tick writes nothing")
+
+	// Another identity — the title before the text — is another model: the picture is asked again and judged again.
+	svc.cfg.EmbeddingsTitleFirst = true
+	other, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 4, r.refusals, "the batch and the picture alone, for the other model")
+	assert.Equal(t, 1, other.ImagesUnembedded)
+	assert.Equal(t, store.AssetUnembeddedRefused, assetState(t, svc, webp).Unembedded)
+}
+
 // downImage is a model whose every request fails in a way that names no reason.
 type downImage struct {
 	embed.ImageEmbedder
@@ -303,7 +362,7 @@ type failingState struct {
 	store.Store
 }
 
-func (f failingState) SetAssetUnembedded(_ context.Context, _ int64, _ string, _ int) (bool, error) {
+func (f failingState) SetAssetUnembedded(_ context.Context, _ int64, _, _ string, _ int) (bool, error) {
 	return false, errors.New("the state is not written")
 }
 

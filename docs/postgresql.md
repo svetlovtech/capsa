@@ -1626,9 +1626,13 @@ method that calls the provider and in no answer.
   `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
   where the chunk took it, so a page's count is never under what was committed and a stamp never names a
   replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
-  pass's fact, not a person's write), the latter under the version the pass read; a vector another model
+  pass's fact, not a person's write), the latter under the version the pass read, and beside it
+  `assets.unembedded_model` — the identity of the model whose pass judged it. A picture the model asked
+  of judged by itself `refused`, `type` or `no_bytes` is in no page, no statement and no count of that
+  model: its bytes go to the provider once, not every tick. One judged `no_capability`, or by another
+  model, is listed again. A vector another model
   made stays — never ranked, pending until it is made again. A changed write of the concept clears the
-  reason. The stamp and the judgement take the concept's row `FOR SHARE` before they read its version and
+  reason and its model. The stamp and the judgement take the concept's row `FOR SHARE` before they read its version and
   hold it to the commit: a write of the concept takes the row first and the asset's row last, so under the
   hold the pass's statement finds the row as the version's. A guard by a subquery on the version alone
   does not — under read committed an `UPDATE` that waits for a write holding the asset's row re-checks the
