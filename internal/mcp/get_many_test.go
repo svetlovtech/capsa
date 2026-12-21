@@ -316,7 +316,9 @@ func TestMemoryGetListComposesPerEntry(t *testing.T) {
 	kept := rows()
 	require.Len(t, kept, had+1, "one row for the call")
 	assert.Equal(t, store.JournalAnswered, kept[len(kept)-1].Status)
-	assert.Equal(t, "", kept[len(kept)-1].Target, "the row's key is the last document read's: here, one that was not there")
+	assert.Equal(t, opsBundle+"/notes/a", kept[len(kept)-1].Target, "the row's target is the first document the answer holds")
+	assert.Equal(t, []string{opsBundle + "/notes/a", opsBundle + "/notes/b", opsBundle + "/notes/c"}, kept[len(kept)-1].Targets,
+		"the row carries each document the answer holds, in the order answered — the entry with an error is not among them")
 
 	// outline: the headings of every entry, and no body.
 	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Row. ", 3)))
@@ -497,4 +499,65 @@ func TestMemoryGetOutputSchemaServesBothShapes(t *testing.T) {
 	assert.Nil(t, schema.Required, "every key is optional")
 	assert.Equal(t, "object", properties["documents"].Items.Type, "an entry is an object of the answer's own keys")
 	assert.Contains(t, properties["documents"].Items.Properties, "error")
+}
+
+// TestMemoryGetListKeysEveryDocumentItAnswers: the row of a read of several documents carries each document
+// the answer holds — the target its first key, the targets every key in the order answered — and no other: an
+// entry that stands with an error and one the byte budget dropped are not among them. The sections of one
+// document answer one key, the document's; a path named twice is one document; a read of one path answers one
+// key; a read that found nothing answers none.
+func TestMemoryGetListKeysEveryDocumentItAnswers(t *testing.T) {
+	f, e := threeNotes(t)
+	last := func() store.JournalEntry {
+		page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		require.NotEmpty(t, page.Journal)
+		return page.Journal[len(page.Journal)-1]
+	}
+	key := func(p string) string { return opsBundle + "/" + p }
+
+	// An entry with an error among the documents answered: its document is not among the keys.
+	e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/ghost","notes/c"]}`)
+	row := last()
+	assert.Equal(t, []string{key("notes/a"), key("notes/c")}, row.Targets)
+	assert.Equal(t, key("notes/a"), row.Target, "the first document the answer holds")
+
+	// A path named twice is one document, at its first place.
+	e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/c","notes/a","notes/c"]}`)
+	assert.Equal(t, []string{key("notes/c"), key("notes/a")}, last().Targets)
+
+	// The sections of one document: one key, the document's, whatever the headings asked and though one of them
+	// is not in the body.
+	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Check the row counts. ", 4)))
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","sections":["Start","Ghost","Deep","Stop"]}`)
+	row = last()
+	assert.Equal(t, []string{key("notes/runbook")}, row.Targets, "sections of one document answer the document's key alone")
+	assert.Equal(t, key("notes/runbook"), row.Target)
+
+	// One path: one key, the target and one target.
+	e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/b"}`)
+	row = last()
+	assert.Equal(t, store.JournalAnswered, row.Status)
+	assert.Equal(t, key("notes/b"), row.Target)
+	assert.Equal(t, []string{key("notes/b")}, row.Targets)
+
+	// Nothing found: none.
+	e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/ghost","notes/another-ghost"]}`)
+	row = last()
+	assert.Equal(t, "", row.Target)
+	assert.Empty(t, row.Targets)
+
+	// The byte budget drops an entry: it is not among the keys, and a cut entry that stands is.
+	whole := e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"],"inspect":true}`)
+	rows := listed(t, whole)
+	require.Len(t, rows, 3)
+	full := jsonBytes(whole)
+	half := len(compact(t, rows[1])) / 2
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: full - len(compact(t, rows[2])) - 1 - half})
+	wide := f.endpoint(t, f.plain[tokenReader])
+	got := wide.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c"]}`)
+	assert.Equal(t, float64(1), got["dropped"], "the third entry is dropped")
+	require.Len(t, listed(t, got), 2)
+	assert.Equal(t, []string{key("notes/a"), key("notes/b")}, last().Targets, "the dropped entry's document is not among the keys")
+	assert.Equal(t, key("notes/a"), last().Target)
 }

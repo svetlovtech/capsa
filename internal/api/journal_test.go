@@ -123,9 +123,10 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, readStatus[5], "a path that hides a segment: 404")
 	assert.Equal(t, http.StatusNotFound, readStatus[7], "a concept asked for under another's path: 404")
 	assert.Equal(t, http.StatusNotFound, readStatus[8], "a token's value as the path: 404")
-	// With the keys of the gets taken out, a concept's path and a query are in no column.
+	// With the keys of the gets taken out — the target and the targets, which answer the same key — a
+	// concept's path and a query are in no column.
 	for i := range page.Journal {
-		page.Journal[i].Target = ""
+		page.Journal[i].Target, page.Journal[i].Targets = "", nil
 	}
 	raw, err := json.Marshal(page)
 	require.NoError(t, err)

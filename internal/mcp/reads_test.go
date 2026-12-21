@@ -321,6 +321,7 @@ func TestGetInspectedCountsNoOpeningAndLeavesNoRow(t *testing.T) {
 	require.Len(t, kept, had+2, "two calls of to-day's are two rows")
 	assert.Equal(t, store.JournalAnswered, kept[len(kept)-1].Status)
 	assert.Equal(t, opsBundle+"/notes/a", kept[len(kept)-1].Target, "the row keeps the key of the concept the read found")
+	assert.Equal(t, []string{opsBundle + "/notes/a"}, kept[len(kept)-1].Targets, "and one key alone in its list")
 
 	// Another tool's row is as before.
 	e.must(toolMemoryList, `{"bundle":"ops"}`)
