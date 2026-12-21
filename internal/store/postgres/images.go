@@ -210,7 +210,6 @@ func picturePending(ctx context.Context, tx *sql.Tx, what string, conceptID int6
 		q += ` OR ` + fmt.Sprintf(adoptedFlag, len(args))
 	}
 	var pending bool
-	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	if err := tx.QueryRowContext(ctx, q+`))`, args...).Scan(&pending); err != nil {
 		return false, fmt.Errorf("%s: %w", what, mapErr(err))
 	}
