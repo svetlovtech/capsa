@@ -78,10 +78,13 @@ const (
 )
 
 // webhookDueSQL lists the live tokens whose webhook is due: an address stands, and no next attempt is set or its
-// moment has passed — on the home's log, or on the log of any base the cursors keep. The oldest token first, so a
+// moment has passed — on the home's log, or on the log of any base the cursors keep —, or a base in a database of
+// its own stands in the registry that the token may read and no cursor of its log was placed yet: one registered
+// while every log stood in a backoff is not left waiting for a backoff to end. The oldest token first, so a
 // webhook made before is served before a newer one. Each token comes with the account it is made for as it stands
 // at this read — the shape of tokenByHashSQL — so the pass cuts it to what the account holds to-day, as every door
-// does: the token's own columns carry the rights it was made with, not the account's.
+// does: the token's own columns carry the rights it was made with, not the account's. The bases a token may read
+// here are its own stored restriction; an account's cut can only narrow the walk, never make a token due.
 //
 //nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 var webhookDueSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login, u.role, u.disabled_at, ` + grantsOfToken + `
@@ -89,7 +92,12 @@ var webhookDueSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login, u.rol
 	WHERE t.webhook_url IS NOT NULL AND t.revoked_at IS NULL
 		AND (t.webhook_next_attempt_at IS NULL OR t.webhook_next_attempt_at <= $1
 			OR EXISTS (SELECT 1 FROM token_webhook_cursors c WHERE c.token_id = t.id
-				AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= $1)))
+				AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= $1))
+			OR EXISTS (SELECT 1 FROM bundles b
+				WHERE COALESCE(b.database, '') <> ''
+					AND (jsonb_typeof(t.data->'bundle_ids') IS DISTINCT FROM 'array'
+						OR b.id IN (SELECT jsonb_array_elements_text(t.data->'bundle_ids')))
+					AND NOT EXISTS (SELECT 1 FROM token_webhook_cursors c WHERE c.token_id = t.id AND c.database = b.database)))
 	ORDER BY t.created_at ASC, t.id ASC`
 
 // webhookCursorsSQL is the cursors of the tokens named, each row with the token it belongs to.
@@ -295,8 +303,8 @@ func (s *Store) ClearTokenWebhook(ctx context.Context, id string, audit *store.A
 	return nil
 }
 
-// WebhookDue lists the live tokens whose webhook is due at now, the oldest first — on the home's log or on any
-// base's. A revoked or an expired-by-its-row token is none of them: revoked_at stands on the row. The currency of a
+// WebhookDue lists the live tokens whose webhook is due at now, the oldest first — on the home's log, on any
+// base's, or on a base registered since that has no cursor yet. A revoked or an expired-by-its-row token is none of them: revoked_at stands on the row. The currency of a
 // life that ran out is the service's. Each token answered carries its cursors, the state on every base's log, and
 // the account it is made for as it stands now — cut by nothing here, as GetTokenByHash answers it.
 func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, error) {

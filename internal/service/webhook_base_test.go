@@ -215,6 +215,41 @@ func TestAWebhookWalksTheBasesTheAccountHoldsToDay(t *testing.T) {
 	assert.Equal(t, 1, f.rec.count(), "nothing more was posted")
 }
 
+// A base registered while every log of the token stands in a backoff is not left waiting for one to end: the token
+// is due, and the pass places the new base's cursor and posts nothing — each log in its backoff is not asked. The
+// home's log is put in a backoff by a base's deletion, a change of the home's feed alone.
+func TestABaseRegisteredUnderABackoffMakesTheTokenDue(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "gone")
+	f.withWebhook()
+	f.pass()
+	f.failsFor("ops")
+	f.write("ops", "notes/stubborn")
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st)
+	f.failsFor("gone")
+	require.NoError(t, f.svc.DeleteBundle(t.Context(), "agent", "gone"))
+	f.clock = f.clock.Add(time.Second)
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st, "the home's log takes the deletion and is not given it")
+	posted := f.rec.count()
+	require.NotNil(t, f.row().WebhookNextAttemptAt, "the home's log is in a backoff")
+	ops := f.cursorOf("ops")
+	require.NotNil(t, ops)
+	require.NotNil(t, ops.NextAttemptAt, "the base's log is in a backoff")
+
+	newBase, err := f.svc.CreateBundle(t.Context(), "agent", "lab", "", "")
+	require.NoError(t, err)
+	require.NotEmpty(t, newBase.Database, "registered in a database of its own, after every log stood in a backoff")
+	require.Nil(t, f.cursorOf("lab"), "no cursor yet")
+
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "due by the base that has no cursor; nothing posted: every log stands in its backoff")
+	require.Equal(t, posted, f.rec.count())
+	lab := f.cursorOf("lab")
+	require.NotNil(t, lab, "the new base's cursor is placed")
+	require.NotNil(t, lab.Cursor)
+}
+
 // A base outside the token's restriction is not walked: nothing of it is posted, and no cursor is made for it.
 func TestAWebhookWalksTheBasesTheTokenMayRead(t *testing.T) {
 	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
