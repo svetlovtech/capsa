@@ -122,8 +122,8 @@ no text model — its chunk pending, its vector a multimodal model's (§8's last
 row) — and a format no reader takes is stored with its facts alone and no
 chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
 `?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the
-sources and their connections, the console's page, an image's vector. The S3
-store stands (§2).
+sources and their connections and an image's vector. The console's page stands
+(§8). The S3 store stands (§2).
 
 ### 1. The asset
 
@@ -544,7 +544,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
 | Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
-| The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
+| The console's page — done | the connections, their state, the assets of a bundle | none — Memory's seventh screen in the console's rail (`/files`, [DESIGN.md](../internal/adminui/DESIGN.md), «Files») |
 | An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |
 
 Each is a plugin's group in `internal/plugin` or a part of the core, as the
