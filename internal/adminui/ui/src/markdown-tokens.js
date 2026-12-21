@@ -42,6 +42,17 @@ const isSpace = (ch) => ch !== undefined && /\s/.test(ch)
 const isWord = (ch) => ch !== undefined && /[0-9A-Za-z]/.test(ch)
 const token = (type, start, end, children = []) => ({ type, start, end, children })
 
+// The scans' steps since the last read: a test's measure of the work — never a clock, which a slow
+// machine breaks (AGENTS.md's rule 8). Nothing on the page reads it.
+let steps = 0
+
+/** stepsTaken answers the steps of the scans since its last call and starts the count again. */
+export function stepsTaken() {
+  const n = steps
+  steps = 0
+  return n
+}
+
 function linesOf(text) {
   const out = []
   const breaks = /\r\n|\n|\r/g
@@ -60,6 +71,7 @@ function codeEnd(text, s, n, to) {
   const runs = /`+/g
   runs.lastIndex = s + n
   for (let m = runs.exec(text); m && m.index < to; m = runs.exec(text)) {
+    steps++
     if (m[0].length === n) return m.index + n
   }
   return -1
@@ -82,6 +94,7 @@ function emphEnd(text, s, marker, to) {
   const scan = new RegExp(CLOSER.source, 'g')
   scan.lastIndex = s + n
   for (let m = scan.exec(text); m && m.index < to; m = scan.exec(text)) {
+    steps++
     if (m[0].startsWith('\\')) continue
     if (m[1]) {
       // An unclosed run is text, and the scan goes on after it.
@@ -107,6 +120,7 @@ function labelOpens(text, from, c) {
   const scan = /\\.|(?=\[)/g
   scan.lastIndex = from
   for (let m = scan.exec(text); m && m.index < c; m = scan.exec(text)) {
+    steps++
     if (!m[0]) return false
   }
   return true
@@ -129,6 +143,7 @@ function inline(text, from, to, depth = 0) {
   let labelAt = -1
   const labelEnd = (i) => {
     if (i < labelFrom || i > labelAt) {
+      steps++
       LABEL_END.lastIndex = i
       const m = LABEL_END.exec(text)
       labelFrom = i

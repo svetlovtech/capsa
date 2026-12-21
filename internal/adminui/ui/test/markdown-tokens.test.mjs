@@ -4,7 +4,7 @@
 // text, one line, CRLF. The texts are invented for the test.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { followScroll, highlightNodes, tokenClass, tokenize } from '../src/markdown-tokens.js'
+import { followScroll, highlightNodes, stepsTaken, tokenClass, tokenize } from '../src/markdown-tokens.js'
 
 // outline prints a text's tokens: a type and its span a line, the tokens it
 // holds under it, and what each covers.
@@ -68,6 +68,11 @@ const TABLE = [
       'link:14-27 "[three](four)"',
       'marker:28-30 "1."',
     ].join('\n'),
+  ],
+  [
+    'an emphasis across a line break of its paragraph',
+    'x *a\nb* y',
+    'em:2-7 "*a\\nb*"',
   ],
   [
     'setext headings: the lines under the line that underlines them',
@@ -207,15 +212,18 @@ test('nothing is read inside one nested deeper than the bound, and the text stan
 
 // A line of unmatched brackets and a paragraph of openers with no closer are
 // read once for their length — the editor reads its text at every edit. The
-// bound is generous: read once, these take a few hundredths of a second on a
-// loaded machine, and the work it forbids — every one scanning the rest —
-// grows with the square and takes seconds at this size (2026-12-21, Node v22).
+// measure is the scans' steps, never a clock: read once, they stay within a
+// few steps of each character, and the work it forbids — every one scanning
+// the rest — grows with the square (2026-12-21, Node v22: 64,000 brackets
+// took 1 step and 32,000 openers 31,999, one an opener, against some 2,000
+// and 1,500 million steps if every one had scanned the rest).
 test('a long line of unmatched brackets and a paragraph of openers are read once for their length', () => {
   for (const text of ['['.repeat(64000), '*a '.repeat(32000)]) {
-    const started = performance.now()
+    stepsTaken()
     const nodes = highlightNodes(text)
     assert.deepEqual(nodes, [{ text }])
-    assert.ok(performance.now() - started < 2000, 'read once, the text takes a fraction of the bound')
+    const taken = stepsTaken()
+    assert.ok(taken <= 8 * text.length, `read once, the text takes a few steps a character: ${taken} for ${text.length}`)
   }
 })
 
