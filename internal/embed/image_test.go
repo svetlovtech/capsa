@@ -136,7 +136,7 @@ func TestOpenAIEmbedImageSendsInputTypeDocumentWithoutTheTextSetting(t *testing.
 }
 
 func TestOpenAIEmbedImageRefusesAnIndexOutsideTheBatch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"index":5,"embedding":"` + packed(t, 5, 8) + `"}]}`))
 	}))
 	t.Cleanup(srv.Close)
