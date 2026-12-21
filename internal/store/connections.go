@@ -90,6 +90,9 @@ func (c *Connection) Check() error {
 type ListingPage struct {
 	Start bool
 	IDs   []string
+	// Number is the store's answer where the page landed: the listing's number — the first page's own, or the one
+	// that stood — the number a pass reconciles under. A page that did not land leaves it zero.
+	Number int
 }
 
 // AbsentAsset is an asset a whole listing did not name: its row and its concept's path. The pass takes it away as it

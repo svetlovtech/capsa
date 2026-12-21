@@ -283,20 +283,20 @@ func (s *Store) ConnectionsDue(ctx context.Context, now time.Time, limit int) ([
 // their own, and none is ever cleared: a number never repeats on a connection, so an old mark is never mistaken.
 func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *store.AuditRow, listing *store.ListingPage) (bool, error) {
 	landed, written := false, false
+	var number int
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE connections SET cursor = $2, cursor_at = now(), backoff = 0, next_pass_at = $3,
+		err := tx.QueryRowContext(ctx, `UPDATE connections SET cursor = $2, cursor_at = now(), backoff = 0, next_pass_at = $3,
 			updated_at = now(), listing = CASE WHEN $5 = 1 THEN (SELECT COALESCE(MAX(a.listed), 0) + 1 FROM assets a WHERE a.connection_id = $1)
-			ELSE listing END WHERE id = $1 AND cursor = $4`, id, cursor, next, from, listingStep(listing))
-		if err != nil {
+			ELSE listing END WHERE id = $1 AND cursor = $4 RETURNING listing`, id, cursor, next, from, listingStep(listing)).Scan(&number)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapErr(err)
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return mapErr(err)
-		}
-		landed = n == 1
+		landed = err == nil
 		if !landed {
 			return nil
+		}
+		if listing != nil {
+			listing.Number = number
 		}
 		if listing != nil && len(listing.IDs) > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE assets a SET listed = n.listing FROM connections n
@@ -337,15 +337,17 @@ func listingStep(l *store.ListingPage) int {
 
 // ConnectionAbsent is Store.ConnectionAbsent: a page of the assets a whole listing did not name — the connection's,
 // taken by a pass, not gone, their mark not the listing's number — by their id, at most limit rows
-// (ConnectionPageLimit when none is named — the ceiling, whatever a pass asks above it). The statement is one and bounded; a pass that takes the page away
+// (ConnectionPageLimit when none is named — the ceiling, whatever a pass asks above it), by their id past after, and
+// only where the connection's number is the listing the pass saw: under another, the listing was begun again and
+// the statement is one and bounded; a pass that takes the page away
 // asks again, and the next pass reads the rest. An unknown id answers no row.
-func (s *Store) ConnectionAbsent(ctx context.Context, id int64, limit int) ([]store.AbsentAsset, error) {
+func (s *Store) ConnectionAbsent(ctx context.Context, id int64, listing int, after int64, limit int) ([]store.AbsentAsset, error) {
 	if limit <= 0 || limit > store.ConnectionPageLimit {
 		limit = store.ConnectionPageLimit
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+assetColumns+`, c.path FROM assets a
 		JOIN concepts c ON c.id = a.concept_id JOIN connections n ON `+absentPredicate+`
-		WHERE a.connection_id = $1 ORDER BY a.id LIMIT $4`, id, store.AssetConnection, store.AssetGone, limit)
+		WHERE a.connection_id = $1 AND n.listing = $5 AND a.id > $6 ORDER BY a.id LIMIT $4`, id, store.AssetConnection, store.AssetGone, limit, listing, after)
 	if err != nil {
 		return nil, fmt.Errorf("connection absent: %w", mapErr(err))
 	}
@@ -380,17 +382,19 @@ func (r *absentRow) Scan(dest ...any) error {
 
 // ConnectionReconciled is Store.ConnectionReconciled: the end of a pass that took a page of the absent away. Where
 // an asset of the connection is absent still, the listing's number stands and the next pass is due at once — the
-// pass goes on with the next page; where none is, the number is cleared: the listing is whole. One statement,
-// both from the same predicate. audit, when not nil, is the row the pass records — in the same transaction, last
-// — and the feed's reader is woken once it has committed. An unknown id is ErrNotFound.
-func (s *Store) ConnectionReconciled(ctx context.Context, id int64, audit *store.AuditRow) error {
+// pass goes on with the next page; where none is, the number is cleared: the listing is whole. Under the number
+// the pass saw: where the connection's is another, the listing was begun again under the pass, and ErrNotFound
+// answers — nothing is reconciled and no row is written. One statement, both from the same predicate. audit, when
+// not nil, is the row the pass records — in the same transaction, last — and the feed's reader is woken once it has
+// committed. An unknown id is ErrNotFound.
+func (s *Store) ConnectionReconciled(ctx context.Context, id int64, listing int, audit *store.AuditRow) error {
 	written := false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		absent := `EXISTS (SELECT 1 FROM assets a JOIN connections n ON ` + absentPredicate + ` WHERE n.id = $1)`
+		absent := `EXISTS (SELECT 1 FROM assets a JOIN connections n ON ` + absentPredicate + ` WHERE n.id = $1 AND n.listing = $4)`
 		res, err := tx.ExecContext(ctx, `UPDATE connections SET
 			next_pass_at = CASE WHEN `+absent+` THEN now() ELSE next_pass_at END,
 			listing = CASE WHEN `+absent+` THEN listing ELSE 0 END,
-			updated_at = now() WHERE id = $1`, id, store.AssetConnection, store.AssetGone)
+			updated_at = now() WHERE id = $1 AND listing = $4`, id, store.AssetConnection, store.AssetGone, listing)
 		if err != nil {
 			return mapErr(err)
 		}

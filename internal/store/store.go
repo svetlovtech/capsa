@@ -290,9 +290,12 @@ type Store interface {
 	// it landed; a page of a listing (ListingPage) grows the listing's number where it is the listing's first and
 	// marks the files it names with it, in the same statement's transaction, only where it landed;
 	// ConnectionAbsent answers a page of the assets a whole listing did not name — the connection's, not gone,
-	// their mark not the listing's number — at most limit rows; ConnectionReconciled ends a pass that took a page
-	// of the absent away: the number stands and the connection is due at once where one is absent still, else the
-	// number is cleared — the audit row it is given is written last, in the same transaction;
+	// their mark not the number — the number the pass saw, listing: where the connection's number is another, the
+	// listing was begun again under the pass and no row is its — by their id past after, at most limit rows;
+	// ConnectionReconciled ends a pass that took a page of the absent away, under the number the pass saw: ErrNotFound
+	// where the connection's number is another — nothing of the pass is reconciled — the number stands and the
+	// connection is due at once where one is absent still, else the number is cleared — the audit row it is given is
+	// written last, in the same transaction;
 	// ConnectionFailed grows the failures in a row and moves the next pass by the delay;
 	// ConnectionRefused marks a credential the provider refused; ConnectionDue is a hand's «sync now», the next
 	// pass at once; WakeConnections is a provider's notification — the active ones among the ids due at once, in
@@ -308,8 +311,8 @@ type Store interface {
 	ConnectionSecret(ctx context.Context, id int64) (string, error)
 	ConnectionsDue(ctx context.Context, now time.Time, limit int) ([]Connection, error)
 	ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *AuditRow, listing *ListingPage) (bool, error)
-	ConnectionAbsent(ctx context.Context, id int64, limit int) ([]AbsentAsset, error)
-	ConnectionReconciled(ctx context.Context, id int64, audit *AuditRow) error
+	ConnectionAbsent(ctx context.Context, id int64, listing int, after int64, limit int) ([]AbsentAsset, error)
+	ConnectionReconciled(ctx context.Context, id int64, listing int, audit *AuditRow) error
 	ConnectionFailed(ctx context.Context, id int64, delay time.Duration) error
 	ConnectionRefused(ctx context.Context, id int64) error
 	ConnectionDue(ctx context.Context, id int64) error

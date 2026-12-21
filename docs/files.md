@@ -369,7 +369,12 @@ kept not the page. More absent than a page (`CAPSA_CONNECTION_PAGE` bounds
 that page too, at most 100 — the store's ceiling, whatever the setting names
 above it): a turn takes one page of them away and the connection is due at
 once until none is. A turn of a listing in progress reconciles nothing: a
-page's files are not all named until the last. A file the change log makes
+page's files are not all named until the last, and under the number the pass
+saw: a listing another pass began again in the meantime is left alone — the
+turn ends as skipped, nothing reconciled, no row written, for the files the
+new listing has not named yet are not absent. A refused absent holds back no
+one: the turn asks the page again from the id that follows it, and the refused
+is asked again at the next pass, from the head. A file the change log makes
 while the number stands is marked with it, as a listing's page marks its
 files. The pass that begins a relist writes its row with `relisted: true`,
 changed or not; the one that ends it does so too where the relist is one

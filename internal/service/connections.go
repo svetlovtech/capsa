@@ -374,7 +374,8 @@ func (s *Service) ConnectionPass(ctx context.Context) (ConnectionPassStats, erro
 
 // passConnection is one connection's turn: a page of changes behind its cursor, each written, the cursor kept
 // under the one the pass read. The status says how it ended: "" a page kept, "failed" a page the provider
-// refused now, "refused" a credential the provider refused, "skipped" a page another replica kept first.
+// refused now, "refused" a credential the provider refused, "skipped" a page another replica kept first — or a listing
+// begun again under the pass, which reconciles nothing.
 // A listing is the source's own: its pages answer the envelope of a cursor, and the pass marks the files a page
 // names where the cursor lands. A listing begun on a cursor that is not a listing's is a relist — the provider
 // no longer knew the cursor — never a refusal: no backoff. The turn a listing's last page lands takes the absent
@@ -384,9 +385,12 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	var counts ConnectionCounts
 	_, _, readingListing := source.UnwrapListing(c.Cursor)
 	if c.Listing != 0 && !readingListing {
-		full, err := s.reconcileListing(ctx, repo, c, &counts, false)
+		full, moved, err := s.reconcileListing(ctx, repo, c, &counts, false)
 		if err != nil {
 			return counts, "", err
+		}
+		if moved {
+			return counts, "skipped", nil
 		}
 		if full {
 			return counts, "", nil
@@ -475,8 +479,14 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 		return counts.plus(page), "skipped", nil
 	}
 	if endsListing {
-		if _, err := s.reconcileListing(ctx, repo, c, &page, relisted); err != nil {
+		// A first page that is the last too made the number with its landing: the store answered it there.
+		if listing.Start {
+			c.Listing = listing.Number
+		}
+		if _, moved, err := s.reconcileListing(ctx, repo, c, &page, relisted); err != nil {
 			return counts.plus(page), "", err
+		} else if moved {
+			return counts.plus(page), "skipped", nil
 		}
 	}
 	return counts.plus(page), "", nil

@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -499,10 +500,22 @@ func connectionAsset(t *testing.T, r store.Store, b *store.Bundle, connID int64,
 	require.NoError(t, err)
 }
 
-// absentExts answers the provider's ids of the absent the store names, by their id.
+// absentExts answers the provider's ids of the absent the store names under the connection's number, by their id
+// from the head; an unknown connection has none.
 func absentExts(t *testing.T, r store.Store, connID int64, limit int) []string {
 	t.Helper()
-	absent, err := r.ConnectionAbsent(t.Context(), connID, limit)
+	row, err := r.GetConnection(t.Context(), connID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	require.NoError(t, err)
+	return absentExtsAfter(t, r, connID, row.Listing, 0, limit)
+}
+
+// absentExtsAfter answers the absent under a number the pass names, by their id past after.
+func absentExtsAfter(t *testing.T, r store.Store, connID int64, listing int, after int64, limit int) []string {
+	t.Helper()
+	absent, err := r.ConnectionAbsent(t.Context(), connID, listing, after, limit)
 	require.NoError(t, err)
 	out := make([]string, 0, len(absent))
 	for i := range absent {
@@ -561,7 +574,13 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	// The reconciliation ends where none is absent: the number is cleared, and the row it is given is written.
 	before := time.Now().Add(-time.Second)
 	row := connectionAudit(store.ActionConnectionSync, "worker:connection", map[string]any{"gone": 1})
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, &row))
+	// Under another number the end is refused by name, and nothing moves: the listing was begun again under the pass.
+	require.ErrorIs(t, r.ConnectionReconciled(ctx, made.ID, got.Listing+1, &row), store.ErrNotFound)
+	// The page is asked past an id: the one behind a refused is reached.
+	behind, err := r.ConnectionAbsent(ctx, made.ID, got.Listing, 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, behind, "nothing is absent under the number once every file is marked")
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, got.Listing, &row))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Listing, "the number is cleared where none is absent")
@@ -578,9 +597,17 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	landed, err = r.ConnectionSynced(ctx, made.ID, "list-2", "list-3", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
 	require.NoError(t, err)
 	require.True(t, landed)
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	number := got.Listing
 	assert.Equal(t, []string{"ext-2", "ext-3"}, absentExts(t, r, made.ID, 10))
 	assert.Equal(t, []string{"ext-2"}, absentExts(t, r, made.ID, 1))
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, &row))
+	behind, err = r.ConnectionAbsent(ctx, made.ID, number, 0, 1)
+	require.NoError(t, err)
+	past := absentExtsAfter(t, r, made.ID, number, behind[0].ID, 10)
+	assert.Equal(t, []string{"ext-3"}, past, "the page after the first row's id is the one behind it")
+	assert.Empty(t, absentExtsAfter(t, r, made.ID, number+1, 0, 10), "under another number nothing is absent")
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, &row))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.Listing, "never a number an old mark holds: one above the greatest, and it stands where one is absent still")
@@ -594,12 +621,12 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 		MediaType: "application/pdf", Size: 12, State: store.AssetGone}})
 	require.NoError(t, err)
 	assert.Empty(t, absentExts(t, r, made.ID, 10), "a gone asset is not absent")
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, nil))
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, nil))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Listing)
 
-	err = r.ConnectionReconciled(ctx, made.ID+100, nil)
+	err = r.ConnectionReconciled(ctx, made.ID+100, 0, nil)
 	require.ErrorIs(t, err, store.ErrNotFound, "an unknown id is refused by name")
 }
 
