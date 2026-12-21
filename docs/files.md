@@ -382,14 +382,18 @@ holds the connection's row to it — and where a rival moved the number between
 the selection and the write, the store refuses it (`ErrListingMoved`): the
 concept is neither written nor trashed, and the turn ends the same way. A
 refused absent holds back no
-one: the turn asks the page again from the id that follows it, and the refused
-is asked again at the next pass, from the head. A file the change log makes
+one: the turn asks the page again from the id that follows it, and the next
+pass asks from where the turn stopped (`connections.reconcile_after`) — never
+the same refused ones again; a turn that asks at most sixteen pages and ends
+by that bound keeps the id of the last asset it looked at, and one that
+reaches the end hands the head back, the refused asked again on that round. A file the change log makes
 while the number stands is marked with it, as a listing's page marks its
 files. The pass that begins a relist writes its row with `relisted: true`,
 changed or not; the one that ends it does so too where the relist is one
 page. An absent asset whose gone-write a write's rule refuses
 — a Task another token claims, a version met — is left as it stands and asked
-again at the next pass: counted in one line a turn, never named. The same
+again once a turn reaches the end of the absent: counted in one line a turn,
+never named. The same
 refusal on a change of the log ends the turn instead — the cursor stands and
 the page is read again, for the cursor passes a change once. A turn whose head
 took absent away writes their count on the head's row alone; the page's row

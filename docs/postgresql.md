@@ -1621,7 +1621,7 @@ method that calls the provider and in no answer.
   `scanAsset` reads the nullable columns into the row's pointers and nothing
   of a file: the row is names, a hash and stamps — never a text.
 
-### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`)
+### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`, `0035_connections_reconcile_after.sql`)
 
 The tables are `0028`'s: `connections` — a bundle's row, `UNIQUE (bundle_id, title)`, its settings as the
 design's columns and the pass's `cursor`, `next_pass_at`, `backoff` and `state` — and `connection_secrets`, one
@@ -1659,8 +1659,11 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   the number's, where the number is not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
   asks the same predicate, the concept joined. `ConnectionReconciled` ends the turn: where an asset is absent
   still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
-  `connection.sync` row is written there, last. `UpdateConnection` with another root stands the cursor empty
-  and the next pass now.
+  `connection.sync` row is written there, last. `connections.reconcile_after` (`0035`) is where the next pass
+  asks the absent from: the id of the last asset a turn looked at, kept by `ConnectionReconciled` where one is
+  absent still, 0 where the number is cleared — the next round asks from the head. A listing's first page
+  stands it at 0 beside its number, and `UpdateConnection` with another root stands the cursor empty, the
+  number and `reconcile_after` at 0, and the next pass now.
 - **A gone-write under the number.** `AssetInput.UnderListing`, when positive, is the number of the connection's
   listing the write was decided under: in the changed lane the request holds the connection's row to it
   (`FOR SHARE`, so a page that would move the number waits for the write), another number answers
