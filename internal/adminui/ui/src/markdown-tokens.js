@@ -42,15 +42,27 @@ const isSpace = (ch) => ch !== undefined && /\s/.test(ch)
 const isWord = (ch) => ch !== undefined && /[0-9A-Za-z]/.test(ch)
 const token = (type, start, end, children = []) => ({ type, start, end, children })
 
-// The scans' steps since the last read: a test's measure of the work — never a clock, which a slow
-// machine breaks (AGENTS.md's rule 8). Nothing on the page reads it.
+// The characters the scans read since the last read: a test's measure of the
+// work — never a clock, which a slow machine breaks (AGENTS.md's rule 8).
+// Nothing on the page reads it.
 let steps = 0
 
-/** stepsTaken answers the steps of the scans since its last call and starts the count again. */
+/** stepsTaken answers the characters the scans read since its last call and starts the count again. */
 export function stepsTaken() {
   const n = steps
   steps = 0
   return n
+}
+
+// read is one step of a scan: what the expression found from where it stood
+// — nothing, at the text's end. The characters read to get there are the
+// work: a scan that starts again behind every opener reads the text again,
+// and the count grows with it where a count of scans would stay linear.
+function read(scan, text) {
+  const from = scan.lastIndex
+  const m = scan.exec(text)
+  steps += (m ? m.index + m[0].length : text.length) - from
+  return m
 }
 
 function linesOf(text) {
@@ -70,8 +82,7 @@ function linesOf(text) {
 function codeEnd(text, s, n, to) {
   const runs = /`+/g
   runs.lastIndex = s + n
-  for (let m = runs.exec(text); m && m.index < to; m = runs.exec(text)) {
-    steps++
+  for (let m = read(runs, text); m && m.index < to; m = read(runs, text)) {
     if (m[0].length === n) return m.index + n
   }
   return -1
@@ -93,8 +104,7 @@ function emphEnd(text, s, marker, to) {
   const ch = marker[0]
   const scan = new RegExp(CLOSER.source, 'g')
   scan.lastIndex = s + n
-  for (let m = scan.exec(text); m && m.index < to; m = scan.exec(text)) {
-    steps++
+  for (let m = read(scan, text); m && m.index < to; m = read(scan, text)) {
     if (m[0].startsWith('\\')) continue
     if (m[1]) {
       // An unclosed run is text, and the scan goes on after it.
@@ -119,8 +129,7 @@ function emphEnd(text, s, marker, to) {
 function labelOpens(text, from, c) {
   const scan = /\\.|(?=\[)/g
   scan.lastIndex = from
-  for (let m = scan.exec(text); m && m.index < c; m = scan.exec(text)) {
-    steps++
+  for (let m = read(scan, text); m && m.index < c; m = read(scan, text)) {
     if (!m[0]) return false
   }
   return true
@@ -143,15 +152,14 @@ function inline(text, from, to, depth = 0) {
   let labelAt = -1
   const labelEnd = (i) => {
     if (i < labelFrom || i > labelAt) {
-      steps++
       LABEL_END.lastIndex = i
-      const m = LABEL_END.exec(text)
+      const m = read(LABEL_END, text)
       labelFrom = i
       labelAt = m && m.index < to ? m.index : to
     }
     return labelAt
   }
-  for (let m = scan.exec(text); m && m.index < to; m = scan.exec(text)) {
+  for (let m = read(scan, text); m && m.index < to; m = read(scan, text)) {
     const s = m.index
     const [whole, ticks, bracket] = m
     if (whole.startsWith('\\')) continue

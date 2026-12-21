@@ -212,18 +212,19 @@ test('nothing is read inside one nested deeper than the bound, and the text stan
 
 // A line of unmatched brackets and a paragraph of openers with no closer are
 // read once for their length — the editor reads its text at every edit. The
-// measure is the scans' steps, never a clock: read once, they stay within a
-// few steps of each character, and the work it forbids — every one scanning
-// the rest — grows with the square (2026-12-21, Node v22: 64,000 brackets
-// took 1 step and 32,000 openers 31,999, one an opener, against some 2,000
-// and 1,500 million steps if every one had scanned the rest).
+// measure is the characters the scans read, never a clock: read once, each
+// text is read twice — once for its openers and once for its label's end or
+// its closer — and the work it forbids — every one scanning the rest — grows
+// with the square (2026-12-21, Node v22: 64,000 brackets read 127,999
+// characters and 32,000 openers 191,999, against some 2,000 and 1,500
+// million with the cache of either scan off).
 test('a long line of unmatched brackets and a paragraph of openers are read once for their length', () => {
   for (const text of ['['.repeat(64000), '*a '.repeat(32000)]) {
     stepsTaken()
     const nodes = highlightNodes(text)
     assert.deepEqual(nodes, [{ text }])
-    const taken = stepsTaken()
-    assert.ok(taken <= 8 * text.length, `read once, the text takes a few steps a character: ${taken} for ${text.length}`)
+    const read = stepsTaken()
+    assert.ok(read <= 8 * text.length, `read once, the text is read a few times over: ${read} for ${text.length}`)
   }
 })
 
