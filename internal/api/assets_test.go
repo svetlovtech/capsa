@@ -266,7 +266,8 @@ func TestAnAssetInABucketIsServedByTheReadDoor(t *testing.T) {
 
 // A base's assets are listed at the bare path — the admin API's alone: a page, the newest row first, each row
 // beside its concept's path, and a cursor where a page stands after it; the last page carries none. A state that
-// is not one of the five, a connection that is not a row's id and a cursor of another base are 400. A token
+// is not one of the five, a connection that is not a row's id and a cursor of another base — or one this route
+// did not make — are 400; a limit outside the page's bound is the page's own. A token
 // without the admin scope is refused, and one restricted to another base reads a foreign base as unknown: 404,
 // its own open. The rows alone: the answer carries no byte of a file.
 func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
@@ -314,9 +315,23 @@ func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
 	assert.Equal(t, "one.txt", rest[0].(map[string]any)["name"], "the page continues after the cursor's row")
 	assert.NotContains(t, r.raw, "next_cursor")
 	assert.Equal(t, http.StatusBadRequest, list("else/assets?cursor="+cursor, admin).status, "a cursor of another base is refused")
+	// A cursor this route did not make — not of the encoding, not JSON, or made for another base — is 400; a limit
+	// outside the page's bound is the page's own.
+	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?cursor=%3F%3F", admin).status, "a cursor that is not the encoding")
+	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?cursor=YWJj", admin).status, "a cursor that is not JSON")
+	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?cursor=eyJzbHVnIjoib3RoZXIiLCJpZCI6MX0", admin).status, "a cursor made for another base")
+	for _, limit := range []string{"-1", "1000"} {
+		r = list(nameTest+"/assets?limit="+limit, admin)
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Len(t, r.obj()["assets"], 2, "limit=%s: a limit outside the bound is the page's own", limit)
+	}
 
 	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?state=shelved", admin).status, "a state that is not one of the five")
 	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?connection=abc", admin).status, "a connection that is not a row's id")
+	r = list(nameTest+"/assets?connection=999999", admin)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Empty(t, r.obj()["assets"], "an id no row of this base holds names no file — as one of another base's connections does")
+	assert.NotContains(t, r.raw, "next_cursor")
 	assert.Equal(t, http.StatusOK, list(nameTest+"/assets?state=read", admin).status)
 	assert.Empty(t, list(nameTest+"/assets?state=failed", admin).obj()["assets"], "a state no row stands at answers an empty page")
 

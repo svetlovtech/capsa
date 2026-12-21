@@ -370,4 +370,30 @@ func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
 	none, err := r.ListAssets(ctx, b, store.AssetListQuery{State: store.AssetFailed}, nil, 0)
 	require.NoError(t, err)
 	assert.Empty(t, none.Assets, "the row of a concept in the trash is not listed")
+
+	// A connection of another base names no row of this one — the bundle's predicate stands on the connection's
+	// filter as on every read.
+	foreign, err := r.CreateConnection(ctx, aConnection(other.ID, time.Now().Add(time.Hour)), connectionSecret,
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	foreignPage, err := r.ListAssets(ctx, b, store.AssetListQuery{ConnectionID: foreign.ID}, nil, 0)
+	require.NoError(t, err)
+	assert.Empty(t, foreignPage.Assets, "a connection of another base")
+	assert.Zero(t, foreignPage.Next.ID)
+
+	// A limit outside the bound is the page's own: over it is cut to the bound, none or a negative one is the
+	// default page.
+	for i := range store.AssetPageLimit {
+		put(other, fmt.Sprintf("files/f%03d", i), 10+i, store.AssetRead, 0)
+	}
+	whole, err := r.ListAssets(ctx, other, store.AssetListQuery{}, nil, store.AssetPageLimit*5)
+	require.NoError(t, err)
+	assert.Len(t, whole.Assets, store.AssetPageLimit, "a limit over the bound is cut to it")
+	assert.True(t, whole.Next.ID > 0, "a row stands after the cut page")
+	for _, limit := range []int{0, -5} {
+		page, err := r.ListAssets(ctx, other, store.AssetListQuery{}, nil, limit)
+		require.NoError(t, err)
+		assert.Len(t, page.Assets, store.AssetPageLimit, "limit %d is the default page", limit)
+		assert.True(t, page.Next.ID > 0)
+	}
 }
