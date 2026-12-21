@@ -189,6 +189,9 @@ func TestRouteTable(t *testing.T) {
 		if rt.method == http.MethodGet {
 			want = store.ScopeRead
 		}
+		if rt.open {
+			want = "" // a line a provider calls stands behind no scope: the signature is the credential
+		}
 		require.Equal(t, want, rt.scope, "%s %s: the least scope that fits it", rt.method, rt.pattern)
 		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
 		// An export answers an archive and a file by its hash answers bytes: the document names the media type,
@@ -202,10 +205,10 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	// 37 is the tree's count: every line of /api/v1, among them the trash's listing on both doors, the
-	// upload of a file as an asset and the asset's read door.
-	require.Equal(t, 37, v1, "the lines of /api/v1")
-	require.Len(t, ids, 37, "an operation id a line")
+	// 39 is the tree's count: every line of /api/v1, among them the trash's listing on both doors, the
+	// upload of a file as an asset, the asset's read door and Dropbox's webhook — the two open lines.
+	require.Equal(t, 39, v1, "the lines of /api/v1")
+	require.Len(t, ids, 39, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

@@ -71,6 +71,22 @@ func (p workerPass) due(now time.Time) bool {
 	return p.stamp == nil || p.stamp.IsZero() || now.Sub(*p.stamp) >= queryLogPruneInterval
 }
 
+// Pass is the seam's row as a plugin brings it: the same type as the worker's (an alias). A
+// plugin's package cannot name the fields, so it builds its rows with NewPass — the name it says
+// in the log, the plugin it belongs to, its stamp (nil: a pass of every tick), its bound and its run.
+type Pass = workerPass
+
+// Passes is what a plugin gives of the worker: its rows, which allPasses joins after the core's.
+// A row carries its plugin, so the list of a tick leaves it out while the plugin is off
+// (withoutOff) and takes it back when the plugin is on again. A plugin without a pass does not
+// implement it.
+type Passes interface{ Passes() []Pass }
+
+// NewPass is a plugin's row of the worker's list.
+func NewPass(name, pluginID string, stamp *time.Time, bound time.Duration, run func(ctx context.Context) error) Pass {
+	return Pass{name: name, plugin: pluginID, stamp: stamp, bound: bound, run: run}
+}
+
 // withoutOff leaves out of a list the passes whose plugin is off: on answers for a plugin's id. Asked once, where
 // the list of a tick is built — never by a pass under its own context.
 func withoutOff(all []workerPass, on func(id string) bool) []workerPass {
@@ -190,6 +206,13 @@ func (s *Server) allPasses(first bool) []workerPass {
 	list = append(list, workerPass{name: "make-normalised-words", bound: passBound, run: s.normOnce})
 	if s.embed != nil {
 		list = append(list, workerPass{name: "index", bound: indexBound, run: s.indexOnce})
+	}
+	// The registered extensions' rows join after the core's, in the registry's order: each carries its
+	// plugin, and the list of a tick leaves out the ones whose plugin is off.
+	for _, e := range plugin.All {
+		if p, ok := e.Ext.(Passes); ok {
+			list = append(list, p.Passes()...)
+		}
 	}
 	return list
 }

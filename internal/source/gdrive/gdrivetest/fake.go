@@ -126,6 +126,13 @@ func (f *Fake) Refuse(token, api int) {
 	f.tokenStatus, f.status = token, api
 }
 
+// SetToken makes the provider answer another access token: the one a source keeps in memory is the old one.
+func (f *Fake) SetToken(tok string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.token = tok
+}
+
 // Calls answers the log: one line a request, the method, the path and the query.
 func (f *Fake) Calls() []string {
 	f.mu.Lock()

@@ -29,10 +29,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/source/dropbox"
 	"github.com/svetlovtech/capsa/internal/source/gdrive"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // Defaults. The embeddings model is pplx-embed-v2 at its own width; a local
@@ -1664,6 +1666,8 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
 		TrashDays:             c.TrashDays,
 		FileMaxBytes:          c.FileMaxBytes(),
+		// The Host's byte budget is the door's (CAPSA_MCP_MAX_RESULT_BYTES): a plugin's answer is fitted by the same.
+		MaxResultBytes: c.MaxResultBytes,
 	}
 	if c.AdminPassword != "" {
 		svcCfg.EnvAdmin = c.EnvAdminLogin()
@@ -1677,13 +1681,22 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	}
 	svc.SetFileStore(fs)
 	svc.SetSources(sourceRegistry())
+	// Every registered extension that takes its Host after its construction is handed the service, once,
+	// before the first request (sdk.Hosted); a plugin built with the Host needs nothing here.
+	for _, e := range plugin.All {
+		if h, ok := e.Ext.(sdk.Hosted); ok {
+			h.UseHost(svc)
+		}
+	}
 	return svc, nil
 }
 
-// sourceRegistry is the providers a connection is made with — one registry an installation, gdrive to-day.
+// sourceRegistry is the providers a connection is made with — one registry an installation, gdrive and dropbox
+// to-day.
 func sourceRegistry() *source.Registry {
 	r := &source.Registry{}
 	r.Register(gdrive.Name, gdrive.Build)
+	r.Register(dropbox.Name, dropbox.Build)
 	return r
 }
 

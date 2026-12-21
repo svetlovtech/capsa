@@ -138,7 +138,7 @@ func (s *Service) MergeConcept(ctx context.Context, tok *store.Token, slug, keep
 		}
 	}
 	// The merge's own row: what was done, and whether all of it was. Identifiers and counts alone.
-	s.audit(ctx, repo, tok.ID, tok.Name, store.ActionConceptMerge, b.ID, kept, map[string]any{
+	s.auditNote(ctx, repo, tok.ID, tok.Name, store.ActionConceptMerge, b.ID, kept, map[string]any{
 		"keep": kept, "drop": dropped, "sections": res.Sections, "relinked": res.Relinked, "complete": failure == nil})
 	if failure != nil {
 		return nil, failure

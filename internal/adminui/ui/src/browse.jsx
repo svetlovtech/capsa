@@ -28,6 +28,7 @@ import { Frontmatter, Reader, browseTo, isCurrent, splitFile, statusKind, status
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { CONTEXT, diffLines, rowsOf } from './diff.js'
+import { followScroll, highlightNodes, tokenClass } from './markdown-tokens.js'
 import * as walker from './walker.js'
 import { InspectSwitch, useInspect } from './inspect.jsx'
 import { withInspect } from './inspect.js'
@@ -216,8 +217,22 @@ function useGuard(dirty, what) {
   }, [dirty])
 }
 
-// Editor is the whole file in a monospace textarea. Save and Ctrl+S send the
-// content with expected_version, the version the editor opened.
+// Editor is the whole file in a monospace textarea over the highlight of its
+// Markdown (markdown-tokens.js): the overlay draws the tokens, the textarea
+// alone holds the text. Save and Ctrl+S send the content with
+// expected_version, the version the editor opened.
+function Highlight({ nodes }) {
+  return nodes.map((node, i) =>
+    node.type ? (
+      <span key={i} className={tokenClass(node.type)}>
+        <Highlight nodes={node.nodes} />
+      </span>
+    ) : (
+      node.text
+    ),
+  )
+}
+
 function Editor({ slug, initial, onSaved, onClosed }) {
   const isNew = !initial
   const original = initial ? initial.content : NEW_CONCEPT
@@ -229,6 +244,8 @@ function Editor({ slug, initial, onSaved, onClosed }) {
   const st = useSave(onSaved, () => onClosed(path, true))
   const dirty = content !== original || (isNew && typed.trim() !== '')
   useGuard(dirty, path || 'the new concept')
+  // The overlay follows the textarea's scroll: it has none of its own.
+  const layer = useRef(null)
   // The overwrite needs the editor's text at the moment of the answer. The
   // dialog stays, locked, while the write is in flight: its answer closes it
   // — a saved concept closes the editor with it, a refusal is the editor's
@@ -291,17 +308,25 @@ function Editor({ slug, initial, onSaved, onClosed }) {
       )}
       <div className="field">
         <label htmlFor="edit-content">The whole file</label>
-        <textarea
-          id="edit-content"
-          className="editor-area mono"
-          rows={24}
-          spellCheck={false}
-          autoComplete="off"
-          required
-          value={content}
-          aria-describedby="edit-help"
-          onChange={(e) => setContent(e.target.value)}
-        />
+        <div className="editor-stack">
+          <textarea
+            id="edit-content"
+            className="editor-area mono"
+            rows={24}
+            spellCheck={false}
+            autoComplete="off"
+            required
+            value={content}
+            aria-describedby="edit-help"
+            onChange={(e) => setContent(e.target.value)}
+            onScroll={(e) => followScroll(e.currentTarget, layer.current)}
+          />
+          {/* The overlay is drawn over the textarea, whose text is transparent: no control, no selection, nothing for a screen reader. */}
+          <pre className="editor-highlight mono" aria-hidden="true" ref={layer}>
+            <Highlight nodes={highlightNodes(content)} />
+            {'\n'}
+          </pre>
+        </div>
         <p className="help" id="edit-help">
           YAML frontmatter with a non-empty type, then markdown. Ctrl+S saves.{' '}
           {isNew ? 'Creates the concept at the path you give.' : `Saving stores version ${version + 1}; version ${version} stays in the history.`}
