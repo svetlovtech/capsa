@@ -265,6 +265,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				}
 			}
 			if o.Asset != nil {
+				// The concept's row at the version read, before its file is marked: a gone-write may hold it since
+				// the read, and the mark would land under the write whose trash then takes the concept.
+				if err := holdUnchanged(ctx, tx, stored.ID, read); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
 				if err := markAsset(ctx, tx, stored.ID, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}

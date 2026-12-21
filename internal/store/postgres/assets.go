@@ -133,6 +133,28 @@ func namedSince(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept in
 	return nil
 }
 
+// holdUnchanged is the unchanged lane's guard before its file's mark: the concept's row at the version the write
+// read, taken as the changed lane takes it. The gone-write of a reconciliation holds that row from its own write
+// to its commit; a live write that read the concept before it and finds nothing changed would mark the file under
+// the listing while the gone-write stands — and the trash that ends the deletion, which reads the version alone,
+// would take a concept the listing named. Zero rows — the concept moved on since the read — answers errWriteAgain:
+// the write is read again and takes the lane the concept stands at, the changed one over a gone-write, which
+// brings the file back under its mark.
+func holdUnchanged(ctx context.Context, tx *sql.Tx, id int64, version int) error {
+	written, err := tx.ExecContext(ctx, `UPDATE concepts SET version = version WHERE id = $1 AND version = $2`, id, version)
+	if err != nil {
+		return mapErr(err)
+	}
+	n, err := written.RowsAffected()
+	if err != nil {
+		return mapErr(err)
+	}
+	if n == 0 {
+		return errWriteAgain
+	}
+	return nil
+}
+
 // markAsset is the unchanged lane's mark: a write that changes nothing sends no row, and the mark it carries
 // (AssetInput.Listed) is the one thing it writes — a live change's page names the file under the listing
 // whatever the write's lane. The greater of the row's and the write's is kept, as putAsset keeps it. The other
