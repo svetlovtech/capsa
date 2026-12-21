@@ -55,7 +55,7 @@ func connectionGoneBody(a *store.Asset) string {
 var connectionToken = &store.Token{Name: ConnectionActor, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 
 // SetSources names the registry of the providers a connection's Source is built by — the composition root
-// registers gdrive. Nil: no provider is known, and no connection is made.
+// registers gdrive and dropbox. Nil: no provider is known, and no connection is made.
 func (s *Service) SetSources(r *source.Registry) { s.sources = r }
 
 // SetSourceClient names the client the sources talk by: a test's own, to its fake. Nil: each provider's default,

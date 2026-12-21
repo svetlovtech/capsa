@@ -1,0 +1,240 @@
+package dropbox
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/source/dropbox/dropboxtest"
+)
+
+const secret = `{"client_id":"app-1","client_secret":"s-1","refresh_token":"r-1"}`
+
+func newSource(t *testing.T, f *dropboxtest.Fake, o source.Options) source.Source {
+	t.Helper()
+	if o.Client == nil {
+		o.Client = dropboxtest.Client(f)
+	}
+	if o.Root == "" {
+		o.Root = "/notes"
+	}
+	if o.MaxBytes == 0 {
+		o.MaxBytes = 1 << 20
+	}
+	s, err := Build(o, []byte(secret))
+	require.NoError(t, err)
+	return s
+}
+
+func TestBuildRefusesBeforeAnyRequest(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	for name, sec := range map[string]string{
+		"no id":               `{"client_secret":"s","refresh_token":"r"}`,
+		"no secret":           `{"client_id":"i","refresh_token":"r"}`,
+		"no refresh token":    `{"client_id":"i","client_secret":"s"}`,
+		"the token's shape":   `{"access_token":"a"}`,
+		"the wrong key names": `{"app_key":"i","app_secret":"s","refresh_token":"r"}`,
+		"not JSON":            `app`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Build(source.Options{Root: "/notes", Client: dropboxtest.Client(f)}, []byte(sec))
+			assert.ErrorIs(t, err, source.ErrInvalidSecret)
+		})
+	}
+	for name, o := range map[string]source.Options{
+		"a path without the slash":  {Root: "notes"},
+		"a path not clean":          {Root: "/notes/"},
+		"an id":                     {Root: "id:a4ayc_80"},
+		"the root with two slashes": {Root: "//notes"},
+		"a negative bound":          {Root: "", MaxBytes: -1},
+		"an empty type":             {Root: "", MimeTypes: []string{""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Build(o, []byte(secret))
+			assert.ErrorIs(t, err, source.ErrInvalidOptions)
+		})
+	}
+	// The empty root is the root of the account; an optional account id is read and not asked for.
+	_, err := Build(source.Options{Client: dropboxtest.Client(f)}, []byte(`{"client_id":"i","client_secret":"s","refresh_token":"r","account_id":"dbid:1"}`))
+	assert.NoError(t, err)
+	assert.Empty(t, f.Calls(), "nothing is asked before the first change")
+}
+
+func TestChangesFirstPassListsTheFolderAndKeepsTheProvidersCursor(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:1", "/notes/a.txt", 5, "h-1"),
+		dropboxtest.Folder("/notes/sub"),
+		dropboxtest.FileMeta("id:2", "/notes/b.txt", 0, ""),
+	}, Cursor: "cur-1", HasMore: true})
+	s := newSource(t, f, source.Options{})
+
+	changes, cur, err := s.Changes(context.Background(), "", 50)
+	require.NoError(t, err)
+	assert.Equal(t, "cur-1", cur, "the provider's cursor is kept as it came")
+	require.Len(t, changes, 2)
+	assert.Equal(t, source.Change{ExternalID: "/notes/a.txt", Name: "a.txt", Path: "/notes/a.txt",
+		MediaType: "application/octet-stream", Size: 5, Hash: "h-1",
+		ModifiedAt: changes[0].ModifiedAt}, changes[0])
+	assert.Equal(t, "2026-12-20T10:00:00Z", changes[0].ModifiedAt.UTC().Format(timeLayout))
+	assert.Empty(t, changes[1].Hash, "no content hash: the hash is empty")
+
+	calls := f.Calls()
+	require.Len(t, calls, 2)
+	assert.Equal(t, "POST /oauth2/token client_id=app-1 client_secret grant_type=refresh_token refresh_token", calls[0])
+	assert.Equal(t, "POST /2/files/list_folder path=/notes", calls[1], "the folder by its path")
+	assert.Equal(t, 1, f.TokenCalls(), "one exchange for the request")
+}
+
+func TestChangesContinuesBehindTheCursorAndSeesADeletion(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetList("/notes", dropboxtest.Page{Cursor: "cur-1"})
+	f.SetPages(map[string]dropboxtest.Page{"cur-1": {Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:3", "/notes/c.txt", 3, "h-3"),
+		dropboxtest.Deleted("/notes/a.txt"),
+	}, Cursor: "cur-2", HasMore: true}})
+	s := newSource(t, f, source.Options{})
+
+	changes, cur, err := s.Changes(context.Background(), "cur-1", 50)
+	require.NoError(t, err)
+	assert.Equal(t, "cur-2", cur)
+	require.Len(t, changes, 2)
+	assert.Equal(t, "/notes/c.txt", changes[0].ExternalID)
+	assert.Equal(t, source.Change{ExternalID: "/notes/a.txt", Name: "a.txt", Path: "/notes/a.txt", Deleted: true}, changes[1],
+		"a deletion is told by its path: the provider gives no id for it")
+	assert.Contains(t, f.Calls()[1], "POST /2/files/list_folder/continue cursor=cur-1")
+}
+
+func TestChangesTakesNotAFileOverTheBoundOrOfATypeFilteredOut(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	no := false
+	over := dropboxtest.FileMeta("id:4", "/notes/big.bin", 9, "")
+	own := dropboxtest.FileMeta("id:5", "/notes/doc.gdoc", 1, "")
+	own.IsDownloadable = &no
+	f.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:6", "/notes/a.txt", 5, ""),
+		over, own,
+	}, Cursor: "cur-1"})
+	s := newSource(t, f, source.Options{MaxBytes: 8})
+	changes, _, err := s.Changes(context.Background(), "", 50)
+	require.NoError(t, err)
+	require.Len(t, changes, 1, "a file over the bound and one the provider keeps in its own format are no row")
+	assert.Equal(t, "/notes/a.txt", changes[0].ExternalID)
+
+	typed := newSource(t, f, source.Options{MimeTypes: []string{"text/plain"}})
+	changes, _, err = typed.Changes(context.Background(), "", 50)
+	require.NoError(t, err)
+	assert.Empty(t, changes, "the provider says no media type: a list of other types takes nothing")
+
+	typed = newSource(t, f, source.Options{MaxBytes: 8, MimeTypes: []string{"application/*"}})
+	changes, _, err = typed.Changes(context.Background(), "", 50)
+	require.NoError(t, err)
+	assert.Len(t, changes, 1)
+}
+
+func TestChangesAResetCursorListsTheFolderAgain(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{dropboxtest.FileMeta("id:1", "/notes/a.txt", 5, "")}, Cursor: "cur-9"})
+	f.SetPages(map[string]dropboxtest.Page{"cur-old": {Reset: true}})
+	s := newSource(t, f, source.Options{})
+
+	changes, cur, err := s.Changes(context.Background(), "cur-old", 50)
+	require.NoError(t, err)
+	assert.Equal(t, "cur-9", cur)
+	assert.Len(t, changes, 1)
+	assert.Contains(t, f.Calls()[1], "cursor=cur-old")
+	assert.Contains(t, f.Calls()[2], "POST /2/files/list_folder path=/notes", "the listing starts again")
+}
+
+func TestChangesRefusedAndCredentialRefused(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetList("/notes", dropboxtest.Page{Cursor: "cur-1"})
+	s := newSource(t, f, source.Options{})
+	f.Refuse(0, http.StatusTooManyRequests)
+	_, _, err := s.Changes(context.Background(), "", 50)
+	assert.ErrorIs(t, err, source.ErrRefused)
+	assert.NotErrorIs(t, err, source.ErrCredential)
+
+	f.Refuse(0, http.StatusServiceUnavailable)
+	_, _, err = s.Changes(context.Background(), "", 50)
+	assert.ErrorIs(t, err, source.ErrRefused)
+
+	f.Refuse(0, http.StatusUnauthorized)
+	_, _, err = s.Changes(context.Background(), "", 50)
+	assert.ErrorIs(t, err, source.ErrCredential)
+	assert.Equal(t, 2, f.TokenCalls(), "the first refusal dropped the token once; the second is the credential's")
+	assert.Equal(t, 0, f.BadAuth(), "every request carried the token: the refusal is the provider's status")
+
+	f.Refuse(http.StatusBadRequest, 0)
+	s = newSource(t, f, source.Options{})
+	_, _, err = s.Changes(context.Background(), "", 50)
+	assert.ErrorIs(t, err, source.ErrCredential)
+	assert.NotErrorIs(t, err, source.ErrRefused)
+	assert.Equal(t, source.ErrCredential, errors.Unwrap(err), "the status alone is said")
+}
+
+func TestFetchAsksTheMetadataThenTheBytes(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	a := dropboxtest.FileMeta("id:1", "/notes/a.txt", 5, "h-1")
+	f.SetFiles(map[string]dropboxtest.File{"/notes/a.txt": {Meta: a, Bytes: []byte("hello")},
+		"/other/b.txt": {Meta: dropboxtest.FileMeta("id:2", "/other/b.txt", 1, ""), Bytes: []byte("b")}})
+	s := newSource(t, f, source.Options{MaxBytes: 8})
+
+	body, facts, err := s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
+	require.NoError(t, err)
+	b, err := io.ReadAll(body)
+	require.NoError(t, err)
+	_ = body.Close()
+	assert.Equal(t, "hello", string(b))
+	assert.Equal(t, source.Facts{Name: "a.txt", MediaType: "application/octet-stream", Size: 5, ModifiedAt: a2Time()}, facts)
+	calls := f.Calls()
+	require.Len(t, calls, 3)
+	assert.Equal(t, "POST /2/files/get_metadata path=/notes/a.txt", calls[1])
+	assert.Equal(t, "POST /2/files/download path=/notes/a.txt", calls[2])
+
+	// Over the bound: said after the metadata, before a byte flows.
+	f.SetFiles(map[string]dropboxtest.File{"/notes/a.txt": {Meta: dropboxtest.FileMeta("id:1", "/notes/a.txt", 9, ""), Bytes: nil}})
+	_, _, err = s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
+	assert.ErrorIs(t, err, source.ErrTooLarge)
+	assert.Len(t, f.Calls(), 4, "the metadata alone was asked")
+
+	// Gone, outside the folder, or not a path: unknown, and nothing is asked for what is not the folder's.
+	f.SetFiles(map[string]dropboxtest.File{})
+	_, _, err = s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/gone.txt"})
+	assert.ErrorIs(t, err, source.ErrUnknownFile)
+	n := len(f.Calls())
+	for _, p := range []string{"/other/b.txt", "notes/a.txt", "", "id:1", "/notes/sub/a.txt"} {
+		_, _, err = s.Fetch(context.Background(), source.Ref{ExternalID: p})
+		assert.ErrorIs(t, err, source.ErrUnknownFile, p)
+	}
+	assert.Len(t, f.Calls(), n, "a path that is not the folder's file is refused before any request")
+}
+
+func a2Time() time.Time {
+	t, _ := time.Parse(timeLayout, "2026-12-20T10:00:00Z")
+	return t
+}
+
+func TestFetchRefused(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetFiles(map[string]dropboxtest.File{"/notes/a.txt": {Meta: dropboxtest.FileMeta("id:1", "/notes/a.txt", 5, ""), Bytes: []byte("hello")}})
+	s := newSource(t, f, source.Options{})
+	f.Refuse(0, http.StatusServiceUnavailable)
+	_, _, err := s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
+	assert.ErrorIs(t, err, source.ErrRefused)
+}

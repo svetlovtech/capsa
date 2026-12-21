@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -90,11 +91,27 @@ type Options struct {
 	Client *http.Client
 }
 
+// Takes says whether the mime types the connection names take the type: an empty list takes every one;
+// «type/*» takes the type. The type is matched in the lower case.
+func (o Options) Takes(mt string) bool {
+	if len(o.MimeTypes) == 0 {
+		return true
+	}
+	mt = strings.ToLower(mt)
+	for _, t := range o.MimeTypes {
+		t = strings.ToLower(t)
+		if t == mt || strings.HasSuffix(t, "/*") && strings.HasPrefix(mt, strings.TrimSuffix(t, "*")) {
+			return true
+		}
+	}
+	return false
+}
+
 // Build stands a connection's Source up from its settings and its secret — the JSON text the connection keeps,
 // read by the service in the one method that calls the provider and handed to the build alone.
 type Build func(o Options, secret json.RawMessage) (Source, error)
 
-// Registry is the providers by name: gdrive to-day; dropbox and yandex as their steps stand them. The zero value
+// Registry is the providers by name: gdrive and dropbox to-day; yandex as its step stands it. The zero value
 // is an empty registry.
 type Registry struct {
 	providers map[string]Build
