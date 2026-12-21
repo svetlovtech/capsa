@@ -2,7 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,4 +163,72 @@ func TestDropboxWebhookRefusesWhatNoSecretSigned(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, hook(t, f.h, http.MethodPost, Prefix+"/hooks/dropbox", right, body).Code, "the admin API has no webhook")
 	assert.Equal(t, http.StatusMethodNotAllowed, hook(t, f.h, http.MethodDelete, V1Prefix+"/hooks/dropbox", right, body).Code)
+}
+
+// The setting on (CAPSA_DATABASE_PER_BASE): a base's database that cannot be opened ends the wake where it stood,
+// and the door answers 503 — the provider's next notification asks again — after the wake that stood: the
+// connection of a base of the home is due at once, and the answer names no account. Once the database answers
+// again, the next notification is 200 and repeats the wake that stood beside the base's own.
+func TestDropboxWebhookAnswersUnavailableWhenABaseDatabaseCannotBeOpened(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	standTemplate(t, db, dsn)
+	dark := ""
+	opener := baseOpener(t, dsn)
+	closed := func(ctx context.Context, database string) (store.Store, error) {
+		if database == dark {
+			return nil, errors.New("the database was dropped by hand")
+		}
+		return opener(ctx, database)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: closed})
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	reg := &source.Registry{}
+	reg.Register(dropbox.Name, dropbox.Build)
+	svc.SetSources(reg)
+	ctx := t.Context()
+	tok := &store.Token{Name: "admin", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
+	box := &service.ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5, Secret: json.RawMessage(hookSecret)}
+	// A base of the home — made as the setting is off — holds one connection; a base in a database of its own another.
+	plain := service.New(home, nil, logger, service.Config{})
+	plain.SetSources(reg)
+	_, err := plain.CreateBundle(ctx, "agent", "home", "", "")
+	require.NoError(t, err)
+	atHome, err := plain.CreateConnection(ctx, tok, "home", box)
+	require.NoError(t, err)
+	require.NoError(t, home.ConnectionFailed(ctx, atHome.ID, time.Hour), "the next pass an hour away")
+	own, err := svc.CreateBundle(ctx, "agent", "own", "", "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.DatabaseName(own.ID, own.Slug)+`" WITH (FORCE)`)
+	})
+	inBase, err := svc.CreateConnection(ctx, tok, "own", box)
+	require.NoError(t, err)
+	require.NoError(t, svc.CloseBaseStores(), "nothing held: the walk opens the base's database again — and cannot")
+	dark = own.Database
+	mux := http.NewServeMux()
+	NewHandler(svc).Register(mux)
+
+	body := []byte(`{"list_folder":{"accounts":["dbid:A"]}}`)
+	right := dropboxtest.Signature("app-s", body)
+	rec := hook(t, mux, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"detail"`)
+	assert.NotContains(t, rec.Body.String(), "dbid:", "the body's accounts are echoed nowhere")
+	got, err := home.GetConnection(ctx, atHome.ID)
+	require.NoError(t, err)
+	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Minute)), "the home's connection was woken, and its wake stands")
+
+	// The database answers again: the next notification repeats the wake that stood and wakes the base's own.
+	dark = ""
+	rec = hook(t, mux, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var view hookWakeView
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
+	assert.Equal(t, 2, view.Woken, "the one at home and the one in the base's database")
+	there, err := opener(ctx, own.Database)
+	require.NoError(t, err)
+	inOwn, err := there.GetConnection(ctx, inBase.ID)
+	require.NoError(t, err)
+	assert.False(t, inOwn.NextPassAt.After(time.Now().Add(time.Minute)), "the base's connection is due at once after the retry")
 }
