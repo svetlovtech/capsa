@@ -14,9 +14,10 @@ import { isAdmin, levelOn, notGiven } from './access.js'
 import { icon } from './icons.jsx'
 import { InspectSwitch, useInspect } from './inspect.jsx'
 import { browseTo } from './reader.jsx'
-import { Link, addressOf } from './router.jsx'
+import { Link } from './router.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { withInspect } from './inspect.js'
 import {
   ASSET_STATES,
   assetsURL,
@@ -83,7 +84,8 @@ function Told({ problem, error }) {
 // FileRow is one file of the base: its path as its source knows it, the state as the store names it — a chip
 // of no colour of good or bad, and a state the page does not know is drawn as it came — its size, its media
 // type, the connection it came through and the ref, and the document it made, by the concept's path the
-// listing carries. A file the source lost has its concept in the trash: no way to it.
+// listing carries — the concept's key, of which browseTo makes the address once: made twice, a key ending in
+// `.md` reached another concept. A file the source lost has its concept in the trash: no way to it.
 function FileRow({ slug, row, connections }) {
   return (
     <li className="files-row">
@@ -105,7 +107,7 @@ function FileRow({ slug, row, connections }) {
       </p>
       {hasDocument(row) && (
         <p className="files-doc">
-          <Link to={browseTo(slug, addressOf(row.concept_path))}>{row.concept_path}</Link>
+          <Link to={browseTo(slug, row.concept_path)}>{row.concept_path}</Link>
         </p>
       )}
     </li>
@@ -274,7 +276,8 @@ function ForgetDialog({ row, onForget, onClose }) {
 // SecretDialog gives a refused connection its new secret: the one call is the change through the same PATCH
 // the pause goes by, the body the secret and the state `active` — the row was refused, and the store makes it
 // active only where the body says so: it is due for a pass now. What the body leaves out stays the
-// connection's. The text is dropped with the answer, a refusal or the row.
+// connection's. The text is dropped with the answer, a refusal or the row; the dialog closes on the row and
+// stays on a refusal.
 function SecretDialog({ slug, row, onChanged, onClose }) {
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
@@ -294,6 +297,7 @@ function SecretDialog({ slug, row, onChanged, onClose }) {
     setSecret('')
     try {
       onChanged(await api.patch(connectionURL(slug, row.id), newSecretBody(s.value)))
+      onClose()
     } catch (err) {
       setError(err)
     }
@@ -431,8 +435,9 @@ function AddDialog({ slug, providers, onAdded, onClose }) {
 // types and the bound, the state as the API names it, the backoff and the cursor's place — never its value.
 // The actions are the admin API's: Sync now for an active row alone, Pause and Resume, Forget behind its
 // dialog, and a new secret for a refused one. One click is one call; a refusal is told in the row, which
-// stays, and the counts of a sync are said under it.
-function ConnectionRow({ slug, row, onChanged, onRemoved }) {
+// stays, and the counts of a sync are said under it. The counts do not say where the pass left the row —
+// refused when the provider turned its credential away — so the row is read again after a sync.
+function ConnectionRow({ slug, row, onChanged, onRemoved, onSynced }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [dialog, setDialog] = useState(null)
@@ -455,6 +460,7 @@ function ConnectionRow({ slug, row, onChanged, onRemoved }) {
   async function sync() {
     const counts = await run(() => api.post(syncURL(slug, row.id)))
     if (counts) setSynced(syncWords(counts))
+    onSynced(row.id)
   }
 
   async function toggle() {
@@ -532,19 +538,30 @@ function ConnectionRow({ slug, row, onChanged, onRemoved }) {
 }
 
 // ConnectionsPanel is the base's connections, in one read and no cursor. A write's answer replaces its row;
-// a forgotten one leaves the list. The panel fails alone: the files' stands.
+// a forgotten one leaves the list, and after a sync its row is read again. A read that was in flight while
+// a write landed answers a snapshot older than the list: it is dropped and the list is read again, never
+// shown over the write. The panel fails alone: the files' stands.
 function ConnectionsPanel({ slug, inspect, onConnections }) {
   const [answer, setAnswer] = useState(null)
   const [error, setError] = useState(null)
   const [revision, setRevision] = useState(0)
   const [adding, setAdding] = useState(false)
+  const writes = useRef(0)
 
   useEffect(() => {
     let live = true
+    const asked = writes.current
     setAnswer(null)
     setError(null)
     api.get(connectionsURL(slug, { inspect })).then(
-      (a) => live && setAnswer(a),
+      (a) => {
+        if (!live) return
+        if (writes.current !== asked) {
+          setRevision((r) => r + 1)
+          return
+        }
+        setAnswer(a)
+      },
       (e) => {
         if (!live) return
         setError(e)
@@ -562,14 +579,33 @@ function ConnectionsPanel({ slug, inspect, onConnections }) {
   }, [answer, onConnections])
 
   // A write's answer replaces its row, a forgotten one leaves the list — each from the list as it stands at
-  // that answer, so two writes within one latency do not undo each other in the view.
+  // that answer, so two writes within one latency do not undo each other in the view. Each moves the counter
+  // the read compares its start with: an answer older than a write is not shown over it.
   const rows = connectionsOf(answer)
-  const upsert = (row) => setAnswer((old) => ({ ...old, connections: [...connectionsOf(old).filter((c) => c.id !== row.id), row] }))
-  const remove = (row) => setAnswer((old) => ({ ...old, connections: connectionsOf(old).filter((c) => c.id !== row.id) }))
+  const upsert = (row) => {
+    writes.current += 1
+    setAnswer((old) => ({ ...old, connections: [...connectionsOf(old).filter((c) => c.id !== row.id), row] }))
+  }
+  const remove = (row) => {
+    writes.current += 1
+    setAnswer((old) => ({ ...old, connections: connectionsOf(old).filter((c) => c.id !== row.id) }))
+  }
   const added = (row) => {
     upsert(row)
     setAdding(false)
   }
+  // A sync's row is read again and replaces its own where the list stands; a list being read again carries
+  // it in its answer. A read that fails leaves the row as it stands.
+  const reread = (id) =>
+    api
+      .get(connectionsURL(slug, { inspect }))
+      .then((a) => {
+        const fresh = connectionsOf(a).find((c) => c.id === id)
+        if (!fresh) return
+        writes.current += 1
+        setAnswer((old) => (old ? { ...old, connections: connectionsOf(old).map((c) => (c.id === id ? fresh : c)) } : old))
+      })
+      .catch(() => {})
 
   return (
     <section className="files-section" aria-labelledby="files-conn-title">
@@ -583,7 +619,7 @@ function ConnectionsPanel({ slug, inspect, onConnections }) {
       {answer && rows.length > 0 && (
         <ol className="files-list">
           {rows.map((c) => (
-            <ConnectionRow key={c.id} slug={slug} row={c} onChanged={upsert} onRemoved={remove} />
+            <ConnectionRow key={c.id} slug={slug} row={c} onChanged={upsert} onRemoved={remove} onSynced={reread} />
           ))}
         </ol>
       )}
@@ -630,23 +666,26 @@ function Base({ slug }) {
   )
 }
 
-// Bases is /files: one line a base the session is answered — a way to its files.
+// Bases is /files: one line a base the session is answered — a way to its files. The read is asked inspected
+// while the switch is on, as every read of the console: the switch is one state for every page, and this
+// page draws none of its own.
 function Bases() {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState(null)
   const [revision, setRevision] = useState(0)
+  const inspect = useInspect()
   useEffect(() => {
     let live = true
     setRows(null)
     setError(null)
-    api.get('/api/admin/bundles').then(
+    api.get(withInspect('/api/admin/bundles', inspect)).then(
       (list) => live && setRows(basesOf(list)),
       (e) => live && setError(e),
     )
     return () => {
       live = false
     }
-  }, [revision])
+  }, [revision, inspect])
   return (
     <View title="Files">
       <p className="lede">The files of each base and the connections that follow a folder for it.</p>

@@ -600,7 +600,7 @@ func TestTheFilesScreenAsksItsRoutesAlone(t *testing.T) {
 	require.NotEmpty(t, text)
 	data := sources(t, ".js")["ui/src/files-data.js"]
 	require.NotEmpty(t, data)
-	assert.Contains(t, text, "api.get('/api/admin/bundles')")
+	assert.Contains(t, text, "api.get(withInspect('/api/admin/bundles', inspect))")
 	// Every address the screen names is the list of the bases — a comment may quote the two listings.
 	for _, part := range strings.Split(text, "/api/admin")[1:] {
 		call := part
@@ -635,6 +635,31 @@ func TestTheFilesScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.Contains(t, text, "if (!isAdmin(me))")
 	assert.Contains(t, text, "notGiven(")
 	assert.Contains(t, text, "levelOn(me, name) === null")
+}
+
+// TestTheFilesScreenKeepsItsListCurrent: what a review found on the page, each held by its line — the
+// document's link names the concept's key to browseTo alone, which makes the address of it once (twice, a key
+// ending in `.md` reached another concept); a new secret's dialog closes on the row and stays on a refusal; a
+// sync's row is read again, for the counts do not say where the pass left it; a read that was in flight while
+// a write landed is dropped for a read again, never shown over the write; and the bases' read is asked
+// inspected while the switch is on, as every read of the console — through inspect.js, the module of it.
+func TestTheFilesScreenKeepsItsListCurrent(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/files.jsx"]
+	require.NotEmpty(t, text)
+	code := regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(text, "")
+	assert.Contains(t, code, "browseTo(slug, row.concept_path)")
+	assert.NotContains(t, code, "browseTo(slug, addressOf(")
+	assert.Regexp(t, `onChanged\(await api\.patch\(connectionURL\(slug, row\.id\), newSecretBody\(s\.value\)\)\)\s*onClose\(\)`, code)
+	assert.Regexp(t, `if \(counts\) setSynced\(syncWords\(counts\)\)\s*onSynced\(row\.id\)`, code)
+	assert.Contains(t, code, "onSynced={reread}")
+	assert.Regexp(t, `const fresh = connectionsOf\(a\)\.find\(\(c\) => c\.id === id\)\s*if \(!fresh\) return`, code)
+	assert.Contains(t, code, "if (writes.current !== asked) {")
+	assert.Regexp(t, `const upsert = \(row\) => \{\s*writes\.current \+= 1`, code)
+	assert.Regexp(t, `const remove = \(row\) => \{\s*writes\.current \+= 1`, code)
+	assert.Contains(t, code, "api.get(withInspect('/api/admin/bundles', inspect))")
+	assert.Regexp(t, `const inspect = useInspect\(\)`, code)
+	assert.Regexp(t, `\}, \[revision, inspect\]\)`, code)
+	assert.Contains(t, text, "import { withInspect } from './inspect.js'")
 }
 
 // TestEveryNameOfAccessIsImported: a source that uses a name of access.js imports it — or declares its own

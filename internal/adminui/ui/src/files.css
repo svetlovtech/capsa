@@ -38,6 +38,14 @@
   flex-direction: column;
   gap: var(--space-1);
   font-size: var(--type-control);
+  /* A connection's title may be long, and the select is as wide as its longest option: the label shrinks
+     inside the row and the select inside the label, and never the page sideways. */
+  min-width: 0;
+  max-width: 100%;
+}
+
+.files-filter select {
+  max-width: 100%;
 }
 
 /* What the state select cannot say in an option: a line under the controls, where the filter is a gone row. */
