@@ -452,9 +452,11 @@ EmbedImage(ctx context.Context, images []Image) ([][]float32, error)
 ```
 
 The OpenAI-compatible client (`internal/embed/image.go`) declares pictures by the
-model's name, sends each as a base64 data URI under `input_type: document` and
-`encoding_format: base64_int8`, in batches under the model's count and byte
-bounds, and decodes the packed answer: one signed byte a dimension. The wrappers
+model's name, sends each as a base64 data URI under `input_type: document`, in
+batches under the model's count and byte bounds, and names no encoding: OpenRouter
+— where the default model is served — takes `float` and `base64` alone by name
+(its Create embeddings page, looked up on 2026-12-21), and the answer is read by
+its shape — an array of numbers, or base64 of one signed byte a dimension. The wrappers
 carry it: `Cached` keeps a picture's vector by the model's name and the bytes'
 hash — never the bytes; `Failover` asks a mirror only when it takes pictures too.
 **pplx-embed-v2, looked up on 2026-12-21** ([Create Embeddings](https://docs.perplexity.ai/api-reference/embeddings-post)):

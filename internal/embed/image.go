@@ -16,17 +16,16 @@ import (
 // pplx-embed-v2-context-9b take pictures, and the v1 models take text alone; a request holds text or pictures, never
 // both; at most 96 pictures and 20 MB of base64 image data a request; a picture is a base64 data URI of a JPEG, a PNG
 // or a WebP, not an animated one; input_type is document; the answer is base64_int8 — one signed byte a dimension,
-// cast to float32 — and float is not an encoding the model answers.
+// cast to float32 — and float is not an encoding the model answers. The request names no encoding: OpenRouter, the
+// documented hosted setup, takes float and base64 alone (its Create embeddings page, looked up 2026-12-21), and a
+// gateway that names the model under a prefix is asked in the shape both take — each endpoint answers in its own
+// default — and the answer is read by its shape: an array of numbers, or base64 of one signed byte a dimension.
 
 // ImageBatch is the most pictures one request carries, as the documented model bounds it.
 const ImageBatch = 96
 
 // ImageBatchBase64 is the most bytes of base64 image data one request carries, as the documented model bounds it.
 const ImageBatchBase64 = 20 * 1000 * 1000
-
-// encodingInt8 is the answer's encoding the image path asks for by name: the model's default, written so the decoding
-// and the request say one thing.
-const encodingInt8 = "base64_int8"
 
 // ErrImageType marks a picture of a type the model does not take: refused before anything is sent.
 var ErrImageType = errors.New("embed: the model does not take a picture of this type")
@@ -67,23 +66,23 @@ type imageInput struct {
 	Image string `json:"image"`
 }
 
-// imageRequest is a request of pictures: input_type is document, an image requires it; the encoding is named.
+// imageRequest is a request of pictures: input_type is document, an image requires it. No encoding is named: the
+// endpoints differ in what they take by name, and the answer is read by its shape (decodeShape).
 type imageRequest struct {
-	Model          string        `json:"model"`
-	Input          []imageInput  `json:"input"`
-	Dimensions     int           `json:"dimensions"`
-	InputType      string        `json:"input_type"`
-	EncodingFormat string        `json:"encoding_format"`
-	Provider       *providerPref `json:"provider,omitempty"`
+	Model      string        `json:"model"`
+	Input      []imageInput  `json:"input"`
+	Dimensions int           `json:"dimensions"`
+	InputType  string        `json:"input_type"`
+	Provider   *providerPref `json:"provider,omitempty"`
 }
 
-// packedItem is one vector of a packed answer: base64 of signed bytes, one a dimension.
+// packedItem is one vector of an answer: an array of numbers or base64 of signed bytes, one a dimension, as it came.
 type packedItem struct {
-	Embedding string `json:"embedding"`
-	Index     int    `json:"index"`
+	Embedding json.RawMessage `json:"embedding"`
+	Index     int             `json:"index"`
 }
 
-// packedResponse is an answer of the packed encoding.
+// packedResponse is an answer of the image path.
 type packedResponse struct {
 	Data  []packedItem `json:"data"`
 	Error *struct {
@@ -154,7 +153,7 @@ func imageBatchEnd(images []Image, start int) int {
 }
 
 // EmbedImage sends the pictures in batches under the model's bounds — its count and its bytes — and answers one vector
-// per picture, in order, decoded from the packed answer. A picture the model does not take is refused before anything
+// per picture, in order, decoded from the answer's shape. A picture the model does not take is refused before anything
 // is sent. A failing request is tried again as a text's is: three attempts on what can change, and a request that runs
 // out of time has its batch split in halves, down to one picture.
 func (p *OpenAI) EmbedImage(ctx context.Context, images []Image) ([][]float32, error) {
@@ -201,7 +200,7 @@ func (p *OpenAI) imageBatch(ctx context.Context, batch []Image) ([][]float32, er
 
 // imageRequest posts one batch of pictures and retries what can change; a timeout comes back at once for imageBatch to split.
 func (p *OpenAI) imageRequest(ctx context.Context, batch []Image) ([][]float32, error) {
-	req := imageRequest{Model: p.cfg.Model, Dimensions: p.cfg.Dim, InputType: "document", EncodingFormat: encodingInt8}
+	req := imageRequest{Model: p.cfg.Model, Dimensions: p.cfg.Dim, InputType: "document"}
 	for _, img := range batch {
 		req.Input = append(req.Input, imageInput{Type: "image", Image: dataURI(img)})
 	}
@@ -215,9 +214,10 @@ func (p *OpenAI) imageRequest(ctx context.Context, batch []Image) ([][]float32, 
 	return p.withRetries(ctx, len(batch), func() ([][]float32, error) { return p.postImages(ctx, body, len(batch)) })
 }
 
-// postImages is one exchange of the image path, counted once it has returned: the answer is the packed encoding.
+// postImages is one exchange of the image path, counted once it has returned: the answer is read by its shape.
 func (p *OpenAI) postImages(ctx context.Context, body []byte, want int) ([][]float32, error) {
-	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
+	// A dimension as a number in JSON takes more room than the byte of the packed encoding.
+	limit := int64(want)*int64(p.cfg.Dim)*48 + 1<<16
 	x, err := p.send(ctx, body, limit)
 	if err != nil {
 		p.report(Document, want, nil, err)
@@ -230,8 +230,8 @@ func (p *OpenAI) postImages(ctx context.Context, body []byte, want int) ([][]flo
 	return vecs, err
 }
 
-// judgePacked reads an answer of the packed encoding as judge reads one of floats: the status, an error in the answer,
-// a count other than the pictures sent, then the vectors.
+// judgePacked reads an answer as judge reads one of floats: the status, an error in the answer, a count other than
+// the pictures sent, then the vectors, each by its shape.
 func (p *OpenAI) judgePacked(x *exchange, out packedResponse, parseErr error, want int) ([][]float32, error) {
 	if parseErr != nil && x.status == http.StatusOK {
 		return nil, errors.New("embeddings API answer does not parse")
@@ -255,7 +255,7 @@ func (p *OpenAI) judgePacked(x *exchange, out packedResponse, parseErr error, wa
 		if d.Index != i {
 			return nil, fmt.Errorf("embeddings API returned index %d for place %d", d.Index, i)
 		}
-		v, err := decodeInt8(d.Embedding, p.cfg.Dim)
+		v, err := decodeShape(d.Embedding, p.cfg.Dim)
 		if err != nil {
 			return nil, err
 		}
@@ -264,10 +264,30 @@ func (p *OpenAI) judgePacked(x *exchange, out packedResponse, parseErr error, wa
 	return vecs, nil
 }
 
-// decodeInt8 is a base64_int8 vector as the floats of dim dimensions: one signed byte a dimension, cast as the
-// documented model says — a scale common to the whole vector changes no cosine. A text not of the encoding, or of
-// another width than the configuration's, is refused by a message that carries neither: the answer's bytes are the
-// provider's and may echo what was sent.
+// decodeShape is one vector of an answer as the floats of dim dimensions, by the shape it came in: an array of
+// numbers, as a text's vector comes; or a text of base64 — base64_int8, one signed byte a dimension, cast as the
+// documented model says (a scale common to the whole vector changes no cosine). Anything else, or another width than
+// the configuration's, is refused by a message that carries neither: the answer's bytes are the provider's and may
+// echo what was sent.
+func decodeShape(raw json.RawMessage, dim int) ([]float32, error) {
+	if len(raw) > 0 && raw[0] == '[' {
+		var v []float32
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, errors.New("embeddings API answer does not parse")
+		}
+		if len(v) != dim {
+			return nil, fmt.Errorf("embeddings API returned %d dimensions, want %d (is `dimensions` supported by the model?)", len(v), dim)
+		}
+		return v, nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, errors.New("embeddings API answer does not parse")
+	}
+	return decodeInt8(s, dim)
+}
+
+// decodeInt8 is a base64_int8 vector as the floats of dim dimensions.
 func decodeInt8(s string, dim int) ([]float32, error) {
 	raw, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {

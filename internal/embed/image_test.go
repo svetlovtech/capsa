@@ -110,7 +110,8 @@ func TestOpenAIEmbedImageSendsTheDataURIAndDecodesThePackedAnswer(t *testing.T) 
 	body := (*bodies)[0]
 	assert.Equal(t, "pplx-embed-v2-context-0.6b", body["model"])
 	assert.Equal(t, "document", body["input_type"], "an image requires document, whatever the text path sends")
-	assert.Equal(t, encodingInt8, body["encoding_format"])
+	// No encoding is named: the endpoints differ in what they take by name, and the answer is read by its shape.
+	assert.NotContains(t, body, "encoding_format")
 	assert.InDelta(t, float64(8), body["dimensions"], 1e-9)
 	assert.NotContains(t, body, "provider")
 	input, ok := body["input"].([]any)
@@ -255,6 +256,56 @@ func TestOpenAISplitsAnImageBatchThatRunsOutOfTime(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, vecs, 4)
 	assert.GreaterOrEqual(t, calls.Load(), int32(6), "four alone after the splits")
+}
+
+// TestOpenAIEmbedImageReadsTheAnswerByItsShape: a request names no encoding, so an endpoint answers in its own
+// default — an array of numbers where only float and base64 are taken by name, base64_int8 where that is the
+// default — and each is the same vector; an answer of neither shape is refused by a message that echoes nothing.
+func TestOpenAIEmbedImageReadsTheAnswerByItsShape(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ans  string
+		want []float32
+	}{
+		{"an array of numbers", `[0.5,1,-1,0]`, []float32{0.5, 1, -1, 0}},
+		{"base64 of signed bytes", `"` + base64.StdEncoding.EncodeToString([]byte{0, 1, 0xff, 0}) + `"`, []float32{0, 1, -1, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				assert.NotContains(t, string(raw), "encoding_format")
+				_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":` + tc.ans + `}]}`))
+			}))
+			t.Cleanup(srv.Close)
+			p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "pplx-embed-v2-context-0.6b", Dim: 4})
+			require.NoError(t, err)
+			p.backoff = time.Millisecond
+			vecs, err := p.EmbedImage(context.Background(), []Image{picture(3)})
+			require.NoError(t, err)
+			assert.Equal(t, [][]float32{tc.want}, vecs)
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		ans  string
+	}{
+		{"a number", `7`},
+		{"a text that is not base64", `"secret-bytes-of-the-answer"`},
+		{"another width", `[1, 2, 3]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":` + tc.ans + `}]}`))
+			}))
+			t.Cleanup(srv.Close)
+			p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "pplx-embed-v2-context-0.6b", Dim: 4})
+			require.NoError(t, err)
+			p.backoff = time.Millisecond
+			_, err = p.EmbedImage(context.Background(), []Image{picture(3)})
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "secret-bytes")
+		})
+	}
 }
 
 func TestDecodeInt8RefusesWhatIsNotTheEncoding(t *testing.T) {
