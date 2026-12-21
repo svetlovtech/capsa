@@ -290,8 +290,10 @@ type Store interface {
 	// it landed; ConnectionFailed grows the failures in a row and moves the next pass by the delay;
 	// ConnectionRefused marks a credential the provider refused; ConnectionDue is a hand's «sync now», the next
 	// pass at once; WakeConnections is a provider's notification — the active ones among the ids due at once, in
-	// one statement, no audit row and no cursor written. AssetByExternal is the asset a connection knows by the provider's id of the file, with its
-	// concept's path and version — what a pass finds a change by.
+	// one statement, no audit row and no cursor written; ConnectionsOfProvider answers the active connections
+	// of one provider, by id — the candidates a notification verifies before it names any. AssetByExternal is
+	// the asset a connection knows by the provider's id of the file, with its concept's path and version —
+	// what a pass finds a change by.
 	CreateConnection(ctx context.Context, c *Connection, secret string, audit AuditRow) (*Connection, error)
 	UpdateConnection(ctx context.Context, id int64, c *Connection, secret string, audit AuditRow) (*Connection, error)
 	DeleteConnection(ctx context.Context, id int64, audit AuditRow) error
@@ -304,6 +306,7 @@ type Store interface {
 	ConnectionRefused(ctx context.Context, id int64) error
 	ConnectionDue(ctx context.Context, id int64) error
 	WakeConnections(ctx context.Context, ids []int64) (int, error)
+	ConnectionsOfProvider(ctx context.Context, provider string) ([]Connection, error)
 	// AssetFetched is a fetch on demand's write: the sha256 of the asset under a concept's path and its state at
 	// read, under the hash the asker read ("" a row that had none) and the state pending — one guarded statement,
 	// as a cursor is: false when the row is no longer as it was read, another ask having fetched it first, and

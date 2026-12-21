@@ -1644,7 +1644,9 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now»; `WakeConnections` is a
   provider's notification — `UPDATE … SET next_pass_at = now() WHERE id = ANY($1::bigint[]) AND state =
   'active'`, the active ones among the ids named due at once, no cursor, no `updated_at` and no audit row: a
-  wake says that something changed and is no change of its own. `AssetByExternal` finds the
+  wake says that something changed and is no change of its own; `ConnectionsOfProvider` answers the active
+  connections of one provider by id — the candidates a notification verifies before it names any.
+  `AssetByExternal` finds the
   asset a change names by `(connection_id, external_id)`, with its concept's path and version.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
   asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and

@@ -335,6 +335,29 @@ func (s *Store) ConnectionDue(ctx context.Context, id int64) error {
 	return notFoundUnlessOne(res, "connection due")
 }
 
+// ConnectionsOfProvider is Store.ConnectionsOfProvider: the active connections of one provider, by id. A
+// notification's door verifies the candidates it answers before any is named.
+func (s *Store) ConnectionsOfProvider(ctx context.Context, provider string) ([]store.Connection, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+connectionColumns+` FROM connections c
+		WHERE c.provider = $1 AND c.state = 'active' ORDER BY c.id`, provider)
+	if err != nil {
+		return nil, fmt.Errorf("connections of a provider: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.Connection{}
+	for rows.Next() {
+		c, err := scanConnection(rows)
+		if err != nil {
+			return nil, fmt.Errorf("connections of a provider: %w", mapErr(err))
+		}
+		out = append(out, *c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("connections of a provider: %w", mapErr(err))
+	}
+	return out, nil
+}
+
 // WakeConnections is Store.WakeConnections: a provider's webhook named the accounts of these connections —
 // the active ones among them are due at once, in one statement. Nothing else moves: no cursor, no failure, no
 // updated_at — a wake says that something changed and is no change of its own — and no row is written. The
