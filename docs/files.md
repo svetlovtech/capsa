@@ -477,7 +477,7 @@ from the file store under its hash within `CAPSA_FILE_MAX_MB`, and its vector is
 stored as a text's is, under the concept's version and with the model that made
 it. A model without the capability embeds nothing: in one statement every
 picture pending for it stands at `embedded` with the reason `no_capability`
-(`assets.unembedded`, the migration `0032`), and the ticks that follow write
+(`assets.unembedded`, the migration `0033`), and the ticks that follow write
 nothing. A picture refused by name — a type the model does not take (`type`),
 over the bound (`large`), bytes the store holds not (`no_bytes`), a refusal
 alone (`refused`) — stands at embedded with its reason and no vector; a failure
@@ -562,7 +562,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
 | Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
 | The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
-| An image by a multimodal model | `embed.ImageEmbedder` (`Modalities`, `EmbedImage`) beside `Provider`, asked for through `ImageEmbedderOf`; the wrappers carry it; the pictures' step of the indexing pass; `assets.unembedded` (the migration `0032`) | done — the provider is the leaf (`internal/embed`); no figure of the model is claimed |
+| An image by a multimodal model | `embed.ImageEmbedder` (`Modalities`, `EmbedImage`) beside `Provider`, asked for through `ImageEmbedderOf`; the wrappers carry it; the pictures' step of the indexing pass; `assets.unembedded` (the migration `0033`) | done — the provider is the leaf (`internal/embed`); no figure of the model is claimed |
 
 Each is a plugin's group in `internal/plugin` or a part of the core, as the
 step that builds it decides on the tree of its day; a plugin off is a feature

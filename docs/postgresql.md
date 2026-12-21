@@ -1615,6 +1615,13 @@ method that calls the provider and in no answer.
   keyset page after a cursor `(next_attempt_at, id)` in that order; the write
   sets `next_attempt_at` with a waiting state, so a waiting row always has it.
   An `EXPLAIN` test pins that the index serves the page.
+- **A picture without a vector.** `0033` adds `assets.unembedded`: why a picture's asset stands at `embedded` with no
+  vector, as the indexing pass judged it (`store.AssetUnembeddedReasons`: `no_capability`, `type`, `large`,
+  `no_bytes`, `refused`); NULL for every other asset. `ListPendingImagesAfter` is the pictures' page: it asks
+  `adoptModel` first, as the texts' page does, and lists a picture by the chunks' rule or the adoption's flag.
+  `MarkImagesUnembedded`, `SetAssetEmbedded` and `SetAssetUnembedded` write the reason or the state with no audit
+  row (the pass's fact, not a person's write); a changed write of the concept clears the reason.
+  `CountImagesUnembeddedBy` is the count `capsa stats` names.
 - **The read.** `GetAsset` is one statement — the row joined to its concept
   under `deleted_at IS NULL`, by the bundle and the path — and a concept in the
   trash, an unknown path and a concept with no row answer `ErrNotFound` alike.
