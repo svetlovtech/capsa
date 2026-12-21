@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -341,5 +342,65 @@ func TestConnectionPassForgetsAnAbandonedListingOnAnotherRoot(t *testing.T) {
 	assert.Equal(t, store.AssetGone, b.State)
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
 	assert.Equal(t, "c5", row.Cursor)
+	assert.Equal(t, 0, row.Listing)
+}
+
+// rootBetween is the store of a pass whose first read of the page's files — after the listing, before its
+// landing — is followed by a change of the connection's root.
+type rootBetween struct {
+	store.Store
+	moved func()
+	done  bool
+}
+
+func (s *rootBetween) AssetByExternal(ctx context.Context, connID int64, ext string) (a *store.Asset, p string, v int, err error) {
+	if !s.done {
+		s.done = true
+		s.moved()
+	}
+	return s.Store.AssetByExternal(ctx, connID, ext)
+}
+
+// A root changed between the listing and its landing: the pass read the connection at one root and built its
+// Source over it. The page is that root's, and landed under the empty cursor it would keep the old folder's
+// listing cursor and follow the old folder. The store lands a page only where the connection stands at the root
+// the pass read: the page is kept not, the cursor stays empty and the listing stands for nothing, the file the
+// page wrote is marked by no listing, and the next pass is the new root's first.
+func TestConnectionPassKeepsNotAPageListedUnderAnotherRoot(t *testing.T) {
+	f, box := newBoxFixture(t)
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+	}, Cursor: "c1"})
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
+		Root: "/notes", MaxMB: 5, Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	row, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	moved := false
+	between := &rootBetween{Store: f.repo, moved: func() {
+		moved = true
+		box.SetList("/books", dropboxtest.Page{Entries: []dropboxtest.Metadata{}, Cursor: "q1"})
+		_, err := f.svc.UpdateConnection(t.Context(), f.tok, f.slug, c.ID, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
+			Root: "/books", MaxMB: 5})
+		require.NoError(t, err)
+	}}
+	_, status, err := f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.True(t, moved, "the root changed between the listing and its landing")
+	assert.Equal(t, "skipped", status, "the page of another root lands not")
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "", row.Cursor, "the cursor stays the first pass's")
+	assert.Equal(t, 0, row.Listing, "no listing was begun")
+	// The next pass is the new root's first: its listing, whole and empty, names the file of the old root not —
+	// the mark is the store's, and a file no page marked is absent under the number this listing takes.
+	f.now = row.NextPassAt.Add(time.Second)
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Gone: 1}, st)
+	a, _, _ := f.asset(t, c.ID, "/notes/a.txt")
+	assert.Equal(t, store.AssetGone, a.State, "absent from the new root's complete listing")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "q1", row.Cursor, "the new root's listing cursor is kept")
 	assert.Equal(t, 0, row.Listing)
 }

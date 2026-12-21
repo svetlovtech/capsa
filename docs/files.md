@@ -425,7 +425,10 @@ once until none is. A turn of a listing in progress reconciles nothing: a
 page's files are not all named until the last, and under the number the pass
 saw: a listing another pass began again in the meantime is left alone — the
 turn ends as skipped, nothing reconciled, no row written, for the files the
-new listing has not named yet are not absent. The gone-write is under that
+new listing has not named yet are not absent. A root changed while the page
+is read — between the listing and its landing — keeps the page not the same
+way: it was listed over the old root, and the pass that follows is the new
+root's first. The gone-write is under that
 number too: it lands only while the connection stands at it — the request
 holds the connection's row to it — and where a rival moved the number between
 the selection and the write, the store refuses it (`ErrListingMoved`): the

@@ -93,6 +93,10 @@ func (c *Connection) Check() error {
 type ListingPage struct {
 	Start bool
 	IDs   []string
+	// Root is the root the pass built its page over — the connection's as the pass read it. The page lands only
+	// while the connection stands at it: a root changed between the listing and the landing makes the page another
+	// folder's. Empty, the root is not asked of the page.
+	Root string
 	// Number is the store's answer where the page landed: the listing's number — the first page's own, or the one
 	// that stood — the number a pass reconciles under. A page that did not land leaves it zero.
 	Number int

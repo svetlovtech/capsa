@@ -450,7 +450,7 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	relisted, endsListing := false, false
 	if _, first, last, isListing := source.UnwrapListing(cursor); isListing {
 		endsListing = last
-		listing = &store.ListingPage{Start: first, IDs: namedIDs(changes)}
+		listing = &store.ListingPage{Start: first, IDs: namedIDs(changes), Root: c.Root}
 		if relisted = first && c.Cursor != ""; relisted {
 			s.logger.Info("capsa: a connection's cursor is no longer the provider's; the folder is listed again",
 				"connection", c.ID, "provider", c.Provider)
@@ -458,7 +458,7 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	} else if c.Listing != 0 {
 		// A change page's files are in the folder too: marked with the number that stands, so the turn after does not
 		// take for absent a file the change log made while the number stood.
-		listing = &store.ListingPage{IDs: namedIDs(changes)}
+		listing = &store.ListingPage{IDs: namedIDs(changes), Root: c.Root}
 	}
 	for i := range changes {
 		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &page)

@@ -294,12 +294,19 @@ func (s *Store) ConnectionsDue(ctx context.Context, now time.Time, limit int) ([
 func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *store.AuditRow, listing *store.ListingPage) (bool, error) {
 	landed, written := false, false
 	var number int
+	// The page lands only where the connection stands at the root the pass listed: one changed between the two
+	// makes the page another folder's — kept not, whoever changed it.
+	root := ""
+	if listing != nil {
+		root = listing.Root
+	}
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `UPDATE connections SET cursor = $2, cursor_at = now(), backoff = 0, next_pass_at = $3,
 			updated_at = now(), listing = CASE WHEN $5 = 1 THEN `+listingNumber+` ELSE listing END,
 			listing_max = CASE WHEN $5 = 1 THEN `+listingNumber+` ELSE listing_max END,
 			reconcile_after = CASE WHEN $5 = 1 THEN 0 ELSE reconcile_after END
-			WHERE id = $1 AND cursor = $4 RETURNING listing`, id, cursor, next, from, listingStep(listing)).Scan(&number)
+			WHERE id = $1 AND cursor = $4 AND root = CASE WHEN $6 = '' THEN root ELSE $6 END RETURNING listing`,
+			id, cursor, next, from, listingStep(listing), root).Scan(&number)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapErr(err)
 		}

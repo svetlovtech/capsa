@@ -1665,7 +1665,8 @@ pass kept one; the age alone is in a view, never the value — and the partial i
 - **The pass.** `ConnectionsDue` is one statement over `connections_due`, at most `ConnectionPageLimit` rows by
   `next_pass_at` and `id`. `ConnectionSynced` moves the cursor under the cursor the pass read — `WHERE id = $1
   AND cursor = $4`, one statement, as a claim is: a second replica's write of the same page changes nothing and
-  answers false — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
+  answers false — and a listing's page lands only where the connection stands at the root the pass read
+  (`ListingPage.Root`): a root changed between the listing and the landing keeps the page not — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
   is written only where it landed. `ConnectionFailed` grows `backoff` and moves `next_pass_at` by the service's
   doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now»; `WakeConnections` is a
   provider's notification — `UPDATE … SET next_pass_at = now() WHERE id = ANY($1::bigint[]) AND state =
