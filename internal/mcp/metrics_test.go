@@ -44,7 +44,9 @@ func TestToolCallsAreCountedByTheirName(t *testing.T) {
 	)
 	before := seriesOf(t, string(metrics.Default().Body()))
 	// The registry is the process's: a server another test made, with the literal group on, has declared its tool
-	// there too. So a name in the label is a name of the whole catalog, as a server with every group lists it.
+	// there too. So a name in the label is a name of the whole catalog, as a server with every group lists it. And
+	// a plugin's tool a test's server declared stays there after the test, as the count of its call does: a series
+	// that stood before this test's calls is not this test's to read.
 	whole := mustNames(t, f.served(t, New(f.svc, &Options{Version: testVersion, Groups: groupNames}), f.plain[tokenAdmin]))
 	assert.Len(t, whole, len(everyTool())+1, "every group on: the whole catalog, memory_grep beside the rest")
 	admin.must(toolMemorySearch, `{"query":"`+text+`"}`)
@@ -61,6 +63,9 @@ func TestToolCallsAreCountedByTheirName(t *testing.T) {
 	assert.InDelta(t, 0.0, after[create]-before[create], 0, "a call refused for its scope")
 	for name := range after {
 		assert.NotContains(t, name, text, "a query never stands in a series")
+		if _, another := before[name]; another {
+			continue // a series that stood before is another test's: the registry is the process's
+		}
 		if value, found := strings.CutPrefix(name, `capsa_mcp_tool_calls_total{tool="`); found {
 			tool, _, _ := strings.Cut(value, `"`)
 			assert.Contains(t, whole, tool, "the label is a name of the catalog")
