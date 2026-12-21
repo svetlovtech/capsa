@@ -282,9 +282,10 @@ type Store interface {
 	CountImagesUnembedded(ctx context.Context) (int64, error)
 	// CountImagesUnembeddedBy is the same count by the reason the pass wrote (Asset.Unembedded), "" for a picture
 	// the pass has not judged. The pictures' own pass: ListPendingImagesAfter answers one page of the chunks of an
-	// empty text pending for model — by the rule of the chunks, never by the asset's state, so a model that takes
-	// pictures lists what a model without the capability left — after the chunk key, at most limit rows (no limit
-	// when 0), in the order of the key. SetAssetEmbedded puts the asset at embedded with the stamp, its reason
+	// empty text pending for model — by the rule of the chunks, the model adopted first as the text's page adopts
+	// it, so a vector at another width under the model's own identity waits too; never by the asset's state, so a
+	// model that takes pictures lists what a model without the capability left — after the chunk key, at most limit
+	// rows (no limit when 0), in the order of the key. SetAssetEmbedded puts the asset at embedded with the stamp, its reason
 	// cleared; SetAssetUnembedded puts it at embedded with the reason and no vector; MarkImagesUnembedded does the
 	// same for every picture of the database pending for model, and answers how many rows it changed. Each answers
 	// whether anything changed; none writes an audit row.

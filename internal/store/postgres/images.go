@@ -13,8 +13,24 @@ import (
 // asset's hash and media type, and the asset's state written by the pass alone. A picture's vector is never asked of
 // the text's page: its rule is the chunk's, its state the asset's.
 
+// picturesRule is the rule that makes a picture's chunk k pending for the model in the statement being built — the
+// text's page's rule, which the counts read too: pending by identity, or flagged by the adoption — a vector at
+// another width under the model's own identity, which the rule by identity alone leaves out for good. The model is
+// adopted first, as the text's page adopts it: a marker that names the model at the store's width is one read. With
+// no model named nothing is adopted and only a missing vector counts.
+func (s *Store) picturesRule(ctx context.Context, model string, args []any) (rule string, out []any, err error) {
+	if adoptErr := s.adoptModel(ctx, model); adoptErr != nil {
+		return "", nil, adoptErr
+	}
+	rule, out = pendingRule(model, args, false)
+	if model != "" {
+		rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(out)) + `)`
+	}
+	return rule, out, nil
+}
+
 // pendingImages is the statement of ListPendingImagesAfter: a picture's chunk with its concept and its asset's row,
-// pending for the model by the rule of the chunks ($3), after the key ($1, $2 — the keyset on the chunk's own
+// pending for the model by the pictures' rule (picturesRule, $3), after the key ($1, $2 — the keyset on the chunk's own
 // columns: the page is a picture a concept, and small), at most $4 rows. The hash is asked for: a row whose bytes
 // were never fetched is no picture to read.
 const pendingImages = `SELECT k.concept_id, k.ord, c.version, c.path, a.sha256, a.media_type, a.size
@@ -24,7 +40,10 @@ const pendingImages = `SELECT k.concept_id, k.ord, c.version, c.path, a.sha256, 
 // ListPendingImagesAfter is Store.ListPendingImagesAfter.
 func (s *Store) ListPendingImagesAfter(ctx context.Context, limit int, model string, after store.ChunkKey) ([]store.PendingImage, error) {
 	args := []any{after.ConceptID, after.Ord}
-	rule, args := pendingRule(model, args, false)
+	rule, args, err := s.picturesRule(ctx, model, args)
+	if err != nil {
+		return nil, err
+	}
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	q := pendingImages + rule + `) ORDER BY k.concept_id, k.ord`
 	if limit > 0 {
@@ -91,7 +110,10 @@ func (s *Store) MarkImagesUnembedded(ctx context.Context, model, reason string) 
 		return 0, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
 	args := []any{reason}
-	rule, args := pendingRule(model, args, false)
+	rule, args, err := s.picturesRule(ctx, model, args)
+	if err != nil {
+		return 0, err
+	}
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	res, err := s.db.ExecContext(ctx, `UPDATE assets a SET state = 'embedded', unembedded = $1, updated_at = now()
 		FROM chunks k JOIN concepts c ON c.id = k.concept_id

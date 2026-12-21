@@ -119,6 +119,18 @@ func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Len(t, page, 2, "another model: the vector is stale for it, as a text's is")
 
+	// The first model is named again: its page adopts it, as the text's page does, and the adoption of the other
+	// flagged the picture — the flag stands until the vector is made again. The write takes it and clears the flag.
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	require.Len(t, page, 2, "a model adopted again lists the flagged picture beside the one without a vector")
+	again, err := r.SetChunkEmbeddings(ctx, one.ID, one.Version, "m", []int{ord}, [][]float32{unitVector(1)})
+	require.NoError(t, err)
+	require.Equal(t, 1, again, "the flagged picture takes its vector again under the model named again")
+	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 1, "made again: the one without a vector alone waits")
+
 	// A reason outside the vocabulary is refused before anything is written.
 	_, err = r.SetAssetUnembedded(ctx, two.ID, "because")
 	require.ErrorIs(t, err, store.ErrInvalidAsset)
