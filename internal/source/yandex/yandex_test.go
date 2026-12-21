@@ -219,8 +219,14 @@ func TestTheRefusalsAreToldApart(t *testing.T) {
 		})
 	}
 
+	// The listing's 404 is a refusal: the folder's own; a download's stays the file's.
+	elsewhere := build(t, f, fixed, "/elsewhere")
+	_, _, err := elsewhere.Changes(t.Context(), "", 10)
+	require.ErrorIs(t, err, source.ErrRefused)
+	assert.False(t, errors.Is(err, source.ErrUnknownFile))
+
 	f.SetToken("another")
-	_, _, err := src.Changes(t.Context(), "", 10)
+	_, _, err = src.Changes(t.Context(), "", 10)
 	require.ErrorIs(t, err, source.ErrCredential)
 	assert.Equal(t, 2, f.BadAuth(), "a 401 is asked again once")
 	assert.NotContains(t, err.Error(), "another", "the error says the status alone")

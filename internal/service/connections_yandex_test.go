@@ -159,6 +159,30 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	assert.Equal(t, store.ConnectionRefused, got.State)
 }
 
+// A listing's 404 — a folder renamed, or a root mistyped at the make — is the provider's refusal: the backoff
+// grows and the pass goes on to the next connection. A download's 404 stays the file's (source.ErrUnknownFile).
+func TestConnectionPassAnswersTheListingsNotFoundAsARefusal(t *testing.T) {
+	f, disk := newDiskFixture(t)
+	disk.SetRoot("disk:/notes", diskListing()...)
+	gone, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: yandex.Name,
+		Title: "a folder that is not", Root: "/mistyped", MaxMB: 5, Secret: json.RawMessage(diskSecret)})
+	require.NoError(t, err)
+	kept := f.diskConnection(t)
+
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err, "the pass does not stop at the connection")
+	assert.Equal(t, 2, st.Connections)
+	assert.Equal(t, 1, st.Failed)
+	assert.Equal(t, 2, st.Created, "the next connection was read: its page of two")
+	row, err := f.repo.GetConnection(t.Context(), gone.ID)
+	require.NoError(t, err)
+	assert.Empty(t, row.Cursor)
+	assert.True(t, row.NextPassAt.After(f.now.Add(connectionInterval)), "the backoff: %s", row.NextPassAt)
+	row, err = f.repo.GetConnection(t.Context(), kept.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-20T11:00:00+03:00", row.Cursor)
+}
+
 func TestConnectionYandexDiskAssetIsFetchedOnDemand(t *testing.T) {
 	f, disk := newDiskFixture(t)
 	f.svc.SetFileDir(t.TempDir())

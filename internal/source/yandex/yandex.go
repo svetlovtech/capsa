@@ -245,6 +245,12 @@ func (s *src) list(ctx context.Context, offset, limit int) (*resourceList, error
 		"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
 	var f folder
 	if err := s.json(ctx, apiBase+"/disk/resources", q, &f); err != nil {
+		// The listing's 404 is not a file's: the folder was renamed or mistyped at the make, and the
+		// provider refuses it — the pass writes its backoff and reads its next connection, where an
+		// unknown file ends the pass.
+		if errors.Is(err, source.ErrUnknownFile) {
+			return nil, fmt.Errorf("%w: the folder is not", source.ErrRefused)
+		}
 		return nil, err
 	}
 	if f.Embedded == nil {
