@@ -389,9 +389,23 @@ bundle-restricted token gets the 404 of a foreign bundle through
 | `DELETE /api/admin/bundles/{slug}/connections/{id}` | drop it: the assets stay (their `connection_id` becomes NULL), their bytes stay |
 | `POST /api/admin/bundles/{slug}/connections/{id}/sync` | sync now: `next_pass_at` to now, the pass run in line and its counts answered |
 
-A webhook's own route — a provider's `POST`, outside the bearer as the login's
-routes are, under the signature and the challenge — is the Dropbox step's to
-place, with the provider's page; Google Drive's pass needs none.
+**A webhook's own routes** (built 2026-12-21) — `GET /api/v1/hooks/dropbox` and
+`POST /api/v1/hooks/dropbox`, the table's open class: outside the bearer, not
+loopback-only, the one routes of the API a caller without a token reaches. The
+`GET` echoes the `challenge` of its query as `text/plain` with
+`X-Content-Type-Options: nosniff`, a challenge of at most 512 bytes; the `POST`
+reads the body under 4 KiB — over it, 413 — and hands it, with
+`X-Dropbox-Signature`, to `Service.WakeConnections`: in every database the
+provider's active connections are the candidates, each one's secret verifies the
+signature before the body is read for the accounts it names, and the connections
+whose account is named have `next_pass_at` set to now by one statement — no
+cursor written, no audit row, no log line of the body; the pass follows by its
+cursor at its tick. The account a notification names is the one the connection's
+secret names (`account_id`, pasted once at the make: the refresh grant's answer
+carries none, so no column was added); a connection whose secret names none is
+never woken. Nothing verified — a wrong signature, a body out of the provider's
+shape, a body naming no connection's account — is 403, and nothing changed.
+Google Drive's pass needs no webhook.
 
 ### 5. Ingestion
 
@@ -517,7 +531,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | The asset and the local store | the three tables, the store of the directory, an upload, the text, the vectors, `memory_file`, the two HTTP doors — two steps if the first grows past one | nothing that blocks: to-day a family is a file of `internal/store/` and its implementation on PostgreSQL, in the same pull request; the day the composed store lands, the family becomes a store of its own |
 | S3 as a store | a second `filestore.Store` | none — outside `store.Store`, behind the interface of answer 2 |
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
-| Dropbox as a source | `source.Source` over `list_folder`, its pass, the webhook's route | the worker's list, and the webhook's route pattern (#1071) |
+| Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
 | Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
 | The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
 | An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |
