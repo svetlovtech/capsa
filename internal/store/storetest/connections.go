@@ -3,6 +3,7 @@ package storetest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -499,6 +500,7 @@ func anAssetIsFoundByTheProvidersId(t *testing.T, newStore Factory) {
 // only while the connection stands at that number — another answers ErrListingMoved, and neither the row nor the
 // concept is written; under the number that stands it lands.
 func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
+	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -511,7 +513,7 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
 			MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: listing}})
-		return err
+		return fmt.Errorf("gone %s under %d: %w", ext, listing, err)
 	}
 	stands := func(ext string) {
 		t.Helper()
