@@ -3,7 +3,9 @@ package api
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -315,11 +317,22 @@ func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
 	assert.Equal(t, "one.txt", rest[0].(map[string]any)["name"], "the page continues after the cursor's row")
 	assert.NotContains(t, r.raw, "next_cursor")
 	assert.Equal(t, http.StatusBadRequest, list("else/assets?cursor="+cursor, admin).status, "a cursor of another base is refused")
-	// A cursor this route did not make — not of the encoding, not JSON, or made for another base — is 400; a limit
-	// outside the page's bound is the page's own.
+	// A cursor this route did not make — not of the encoding, not JSON, or made for another base — is 400, and
+	// one of this base without the id of a row — absent, zero or negative — as well: the first page is asked
+	// without a cursor, never through one. A limit outside the page's bound is the page's own.
 	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?cursor=%3F%3F", admin).status, "a cursor that is not the encoding")
 	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?cursor=YWJj", admin).status, "a cursor that is not JSON")
 	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?cursor=eyJzbHVnIjoib3RoZXIiLCJpZCI6MX0", admin).status, "a cursor made for another base")
+	for _, c := range []struct{ body, why string }{
+		{fmt.Sprintf(`{"slug":%q}`, nameTest), "a cursor without an id"},
+		{fmt.Sprintf(`{"slug":%q,"id":0}`, nameTest), "a cursor whose id is zero"},
+		{fmt.Sprintf(`{"slug":%q,"id":-1}`, nameTest), "a cursor whose id is negative"},
+		{fmt.Sprintf(`{"slug":%q,"id":1.5}`, nameTest), "a cursor whose id is not a whole number"},
+		{fmt.Sprintf(`{"slug":%q,"id":"1"}`, nameTest), "a cursor whose id is not a number"},
+	} {
+		r := list(nameTest+"/assets?cursor="+base64.RawURLEncoding.EncodeToString([]byte(c.body)), admin)
+		assert.Equal(t, http.StatusBadRequest, r.status, "%s: %s", c.why, c.body)
+	}
 	for _, limit := range []string{"-1", "1000"} {
 		r = list(nameTest+"/assets?limit="+limit, admin)
 		require.Equal(t, http.StatusOK, r.status, r.raw)

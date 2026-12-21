@@ -153,7 +153,8 @@ type assetListCursor struct {
 // listAssets lists a base's assets — the admin API's alone — the newest row first by the id: the page of the
 // console's page of a base's files (docs/files.md §6). The bundle is asked first, the token's restriction as on
 // every read: a foreign bundle is as unknown. A limit cuts the page (a hundred by default) and next_cursor
-// continues it; a cursor of another base, or one this route did not make, is 400. The state is one of the five
+// continues it; a cursor of another base, one without the id of a row, or one this route did not make, is 400.
+// The state is one of the five
 // the table keeps — any other is 400 — and the connection a row's id. The rows alone: no byte of a file is read.
 func (h *Handler) listAssets(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
@@ -163,9 +164,10 @@ func (h *Handler) listAssets(w http.ResponseWriter, r *http.Request) {
 	}
 	var c assetListCursor
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		// The start of a listing needs no cursor; one given must be this base's own.
+		// The start of a listing needs no cursor; one given must be this base's own and carry the id of a row —
+		// the route makes a cursor only where a page stands after one, so one without it was never made.
 		decoded, err := base64.RawURLEncoding.DecodeString(raw)
-		if err != nil || json.Unmarshal(decoded, &c) != nil || c.Slug != slug {
+		if err != nil || json.Unmarshal(decoded, &c) != nil || c.Slug != slug || c.ID < 1 {
 			respond(w, nil, &httpx.StatusError{Code: http.StatusBadRequest, Message: "the cursor is not one this route made for this base; start again without it"})
 			return
 		}
