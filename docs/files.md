@@ -432,7 +432,12 @@ the selection and the write, the store refuses it (`ErrListingMoved`): the
 concept is neither written nor trashed, and the turn ends the same way. A
 live change that names the file under the number between the two marks the
 row in its own write, and the gone-write finds the mark (`ErrAssetNamed`):
-nothing lands, the file is not absent, and the turn goes on. A
+nothing lands, the file is not absent, and the turn goes on. The mark is read
+once more under the concept's row, so one that lands after the first read is
+found too. A number is never taken twice on a connection, and a row keeps the
+greater mark: a pass that read the connection under an old listing and writes
+after a newer one marked the file leaves the newer mark — the file stays named
+by the listing that stands. A
 refused absent holds back no
 one: the turn asks the page again from the id that follows it, and the next
 pass asks from where the turn stopped (`connections.reconcile_after`) — never

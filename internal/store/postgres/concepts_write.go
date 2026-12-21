@@ -298,6 +298,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			}
 			id = stored.ID
 			if o.Asset != nil {
+				// Under a listing's number, the row is read again once the concept's row is held: a live write's mark
+				// may have landed since holdListing's read, and the upsert would keep it and set the row gone.
+				if err := namedSince(ctx, tx, o.Asset, id); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
 				if err := upsertAsset(ctx, tx, id, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}

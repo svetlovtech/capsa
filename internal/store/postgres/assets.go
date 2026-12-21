@@ -31,8 +31,10 @@ func assetOf(o *store.WriteOptions, c *store.Concept) error {
 }
 
 // putAsset is the row's statement: the concept's facts under the server's clock. fetched_at is written where
-// the bytes' hash is known, and the next attempt where the state waits. The mark is the write's where it carries
-// one (AssetInput.Listed) and stands as it was where it carries none. With conflict, a row that stands is set
+// the bytes' hash is known, and the next attempt where the state waits. The mark is the greater of the row's and
+// the write's where it carries one (AssetInput.Listed), and stands as it was where it carries none: a number is
+// never taken twice on a connection, so a pass that read the connection under an old listing writes under a newer
+// mark and leaves it — the file stays named by the listing that stands. With conflict, a row that stands is set
 // anew — the changed lane; without, it is the write's refusal.
 func putAsset(conflict bool) string {
 	//nolint:dupword // the server's clock is written twice on purpose
@@ -48,7 +50,7 @@ func putAsset(conflict bool) string {
 		source_hash = EXCLUDED.source_hash, sha256 = EXCLUDED.sha256, modified_at = EXCLUDED.modified_at, link = EXCLUDED.link,
 		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
 		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
-		listed = CASE WHEN EXCLUDED.listed <> 0 THEN EXCLUDED.listed ELSE assets.listed END,
+		listed = GREATEST(assets.listed, EXCLUDED.listed),
 		attempts = 0, read_at = NULL, embedded_at = NULL, unembedded = NULL, unembedded_model = NULL`
 }
 
@@ -103,14 +105,39 @@ func holdListing(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept i
 	return nil
 }
 
+// namedSince is holdListing's read of the asset's row again, under the concept's row: the changed lane holds the
+// concept — changeConcept took its row — and a live write's mark takes the asset's alone, so between the first
+// read and the upsert one may land: the upsert keeps the mark and sets the row gone. Read for share after the
+// concept's row, the mark is seen and the write answers store.ErrAssetNamed, nothing landing. The order is the
+// lane's own — the concept's row, then the asset's — never the other way: a changed write of the same file takes
+// them so, and a lock taken before the concept's would stand in a cycle with it.
+func namedSince(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept int64) error {
+	if a.UnderListing <= 0 {
+		return nil
+	}
+	var listed int
+	err := tx.QueryRowContext(ctx, `SELECT listed FROM assets WHERE concept_id = $1 AND connection_id = $2 FOR SHARE`,
+		concept, a.ConnectionID).Scan(&listed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return mapErr(err)
+	case listed == a.UnderListing:
+		return store.ErrAssetNamed
+	}
+	return nil
+}
+
 // markAsset is the unchanged lane's mark: a write that changes nothing sends no row, and the mark it carries
 // (AssetInput.Listed) is the one thing it writes — a live change's page names the file under the listing
-// whatever the write's lane. The other lanes take the mark with the row (putAsset).
+// whatever the write's lane. The greater of the row's and the write's is kept, as putAsset keeps it. The other
+// lanes take the mark with the row.
 func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
 	if a.Listed <= 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE assets SET listed = $1 WHERE concept_id = $2`, a.Listed, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE assets SET listed = GREATEST(listed, $1) WHERE concept_id = $2`, a.Listed, id); err != nil {
 		return mapErr(err)
 	}
 	return nil

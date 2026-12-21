@@ -67,6 +67,7 @@ func Connections(t *testing.T, newStore Factory) {
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
+		aStalePassKeepsTheNewerMark(t, newStore)
 		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
@@ -670,6 +671,52 @@ func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
 	assert.Empty(t, absentExts(t, r, made.ID, 10), "the mark stands")
 	live("ext-1", "changed", page.Number)
 	assert.Empty(t, absentExts(t, r, made.ID, 10), "the unchanged lane keeps the mark")
+}
+
+// aStalePassKeepsTheNewerMark: a pass that read the connection under an old listing writes a file after a
+// replacement listing marked it with its own number — in the changed lane and in the unchanged one. The row
+// keeps the greater mark, the standing listing's: the file is not absent under it, and a gone-write under that
+// listing is refused. A write under the standing number over an old mark takes it, in both lanes.
+func aStalePassKeepsTheNewerMark(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2", "ext-3", "ext-4"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+	next := time.Now().Add(time.Hour)
+	first := &store.ListingPage{Start: true, IDs: []string{"ext-3", "ext-4"}}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, first)
+	require.NoError(t, err)
+	require.True(t, landed)
+	// The replacement listing marks ext-1 and ext-2 with its number; the stale pass still carries the first's.
+	second := &store.ListingPage{Start: true, IDs: []string{"ext-1", "ext-2"}}
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-2", next, nil, second)
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.Greater(t, second.Number, first.Number, "a number is never taken twice")
+	live := func(ext, body string, listed int) {
+		t.Helper()
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, body), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+			MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: listed}})
+		require.NoError(t, err)
+	}
+
+	// The stale pass's writes under the old number — a changed one and an unchanged one — leave the newer mark:
+	// the file is named by the listing that stands, and its gone-write under that listing is refused.
+	live("ext-1", "changed", first.Number)
+	live("ext-2", "ext-2", first.Number)
+	assert.Equal(t, []string{"ext-3", "ext-4"}, absentExts(t, r, made.ID, 10), "the newer listing named ext-1 and ext-2 alone")
+	require.ErrorIs(t, goneUnderListing(r, b, made.ID, "ext-1", second.Number), store.ErrAssetNamed, "named by the listing that stands")
+
+	// The standing number over an old mark is taken, in both lanes.
+	live("ext-3", "ext-3", second.Number)
+	live("ext-4", "changed", second.Number)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a write under the standing number names its file")
 }
 
 // aRevivedWriteNamesItsFileUnderTheListing: a gone-write took the file — the row gone, the concept in the trash —
