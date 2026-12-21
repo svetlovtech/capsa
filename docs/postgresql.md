@@ -1626,7 +1626,8 @@ method that calls the provider and in no answer.
   `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
   where the chunk took it, so a page's count is never under what was committed and a stamp never names a
   replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
-  pass's fact, not a person's write), the latter under the version the pass read, and beside it
+  pass's fact, not a person's write), the latter under the version the pass read and only while the picture is
+  still pending for the model — a judgement that comes after the model's own vector writes nothing —, and beside it
   `assets.unembedded_model` — the identity of the model whose pass judged it. A picture the model asked
   of judged by itself `refused`, `type` or `no_bytes` is in no page, no statement and no count of that
   model: its bytes go to the provider once, not every tick. One judged `no_capability`, or by another

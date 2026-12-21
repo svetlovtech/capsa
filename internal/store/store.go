@@ -306,8 +306,10 @@ type Store interface {
 	// while the concept stands at version — its row held FOR SHARE from the read of the version to the commit, as
 	// the stamp's is, so a write of the concept in flight stands first and the pass's write finds the asset's row as
 	// the version's; a judgement of a revision the concept left is not written, and one that stands as it is written
-	// again is no change; a vector another model made stays,
-	// never ranked, pending until it is made again. MarkImagesUnembedded does the same for every picture of the
+	// again is no change; a judgement that comes late, after the model's own vector stands on the picture — a second
+	// pass listed it before the first stored — writes nothing, the picture being no longer pending for the model;
+	// a vector another model made stays, never ranked, pending until it is made again. MarkImagesUnembedded does
+	// the same for every picture of the
 	// database pending for model, and answers how many rows it changed. None writes an audit row.
 	CountImagesUnembeddedBy(ctx context.Context, model string) (map[string]int64, error)
 	ListPendingImagesAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingImage, error)

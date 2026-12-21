@@ -165,7 +165,10 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 
 // SetAssetUnembedded is Store.SetAssetUnembedded: the asset at embedded with the reason, for the model whose pass
 // judged it, and no stamp — only while the concept stands at version, its row held from the read to the commit
-// (conceptHeldAt). Changed when the reason or the model differs from what stands. A vector another model made is
+// (conceptHeldAt), and only while the picture is still pending for that model (picturePending): a judgement that
+// comes after the model's own vector — a second pass listed the picture before the first stored — writes nothing,
+// so a reason never stands over a current vector. The adoption's lock is taken first, as SetImageVector takes it.
+// Changed when the reason or the model differs from what stands. A vector another model made is
 // left where it is: never ranked, pending until it is made again, as a text's is.
 func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason, model string, version int) (bool, error) {
 	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
@@ -174,8 +177,17 @@ func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason,
 	const what = "set asset unembedded"
 	stamped := false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
+		// The adoption's lock first, as SetImageVector takes it: a vector's write and a judgement of one picture
+		// stand in order, and the judgement reads what the write left or is read by it.
+		if err := lockAdoption(ctx, tx, what); err != nil {
+			return err
+		}
 		at, err := conceptHeldAt(ctx, tx, what, conceptID, version)
 		if err != nil || !at {
+			return err
+		}
+		pending, err := picturePending(ctx, tx, what, conceptID, model)
+		if err != nil || !pending {
 			return err
 		}
 		stamped, err = assetStamped(ctx, tx, what, `UPDATE assets SET state = 'embedded', unembedded = $2,
@@ -185,6 +197,24 @@ func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason,
 		return err
 	})
 	return stamped, err
+}
+
+// picturePending says whether the picture of the concept is pending for the model — by the rule of the chunks
+// beside the adoption's flag, as its page lists it and as setVectors takes its vector, and whatever reason stands
+// on the asset. It is read in a transaction that holds the adoption's lock and the concept's row.
+func picturePending(ctx context.Context, tx *sql.Tx, what string, conceptID int64, model string) (bool, error) {
+	args := []any{conceptID}
+	rule, args := pendingRule(model, args, false)
+	q := `SELECT EXISTS (SELECT 1 FROM chunks k WHERE k.concept_id = $1 AND k.text = '' AND (` + rule
+	if model != "" {
+		q += ` OR ` + fmt.Sprintf(adoptedFlag, len(args))
+	}
+	var pending bool
+	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+	if err := tx.QueryRowContext(ctx, q+`))`, args...).Scan(&pending); err != nil {
+		return false, fmt.Errorf("%s: %w", what, mapErr(err))
+	}
+	return pending, nil
 }
 
 // MarkImagesUnembedded is Store.MarkImagesUnembedded: one statement over every picture of the database pending for
