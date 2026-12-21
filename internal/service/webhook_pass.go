@@ -102,7 +102,9 @@ type WebhookPassStats struct {
 // is not its news. A post the receiver does not take ends the token's pass: the next attempt is the backoff's
 // and the fifth failure gives the change up. A token cleared or revoked under its post writes nothing, and the
 // pass ends there. Two servers on one database may post one change twice: the delivery is at least once, and a
-// receiver reads the cursor to tell one. A pass that finds nothing does nothing.
+// receiver reads the cursor to tell one. A pass that finds nothing does nothing. The token's account is read with
+// it, as at every door, and the token is cut to what the account holds to-day before a log is asked: a base whose
+// grant was revoked is walked no more, and its cursor stays where it was.
 func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 	var out WebhookPassStats
 	now := s.now()
@@ -114,19 +116,23 @@ func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 		if err := ctx.Err(); err != nil {
 			return out, fmt.Errorf("webhook pass: %w", err)
 		}
-		tok := &due[i]
+		tok := due[i] // a copy: the cut is the pass's own, the row's rights are written nowhere — as at a door
 		if tok.ExpiresAt != nil && !tok.ExpiresAt.After(now) {
 			continue
 		}
+		if tok.Account != nil && (tok.Account.Disabled || !cutToAccount(&tok)) {
+			continue // a disabled account's token, or one whose account holds no base it reaches: refused as at a door
+		}
 		out.Tokens++
-		s.deliverWebhook(ctx, tok, &out)
+		s.deliverWebhook(ctx, &tok, &out)
 	}
 	return out, nil
 }
 
 // deliverWebhook is one token's turn in the pass: the home's log first, as it always was, then — with a base in a
 // database of its own — every base the token may read, in the registry's order, each through the store of its
-// database as every read does. A cursor a log: the home's is the token's column, a base's its row of the cursors; a
+// database as every read does — the bases the token reaches to-day, its account's grants where it is an account's.
+// A cursor a log: the home's is the token's column, a base's its row of the cursors; a
 // backoff on one log holds no other. The pass's changes are counted in all — the home's log and every base's — and
 // the order is each feed's own: the delivery is at least once and ordered within a base, never across. A database
 // that cannot be opened is skipped with a line at debug, and its cursor left where it is: one base holds no other.

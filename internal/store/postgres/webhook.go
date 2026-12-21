@@ -79,13 +79,18 @@ const (
 
 // webhookDueSQL lists the live tokens whose webhook is due: an address stands, and no next attempt is set or its
 // moment has passed — on the home's log, or on the log of any base the cursors keep. The oldest token first, so a
-// webhook made before is served before a newer one.
-var webhookDueSQL = `SELECT ` + tokenColumns + ` FROM tokens
-	WHERE webhook_url IS NOT NULL AND revoked_at IS NULL
-		AND (webhook_next_attempt_at IS NULL OR webhook_next_attempt_at <= $1
-			OR EXISTS (SELECT 1 FROM token_webhook_cursors c WHERE c.token_id = tokens.id
+// webhook made before is served before a newer one. Each token comes with the account it is made for as it stands
+// at this read — the shape of tokenByHashSQL — so the pass cuts it to what the account holds to-day, as every door
+// does: the token's own columns carry the rights it was made with, not the account's.
+//
+//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+var webhookDueSQL = `SELECT ` + qualified("t", tokenColumns) + `, u.login, u.role, u.disabled_at, ` + grantsOfToken + `
+	FROM tokens t LEFT JOIN users u ON u.id = t.user_id
+	WHERE t.webhook_url IS NOT NULL AND t.revoked_at IS NULL
+		AND (t.webhook_next_attempt_at IS NULL OR t.webhook_next_attempt_at <= $1
+			OR EXISTS (SELECT 1 FROM token_webhook_cursors c WHERE c.token_id = t.id
 				AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= $1)))
-	ORDER BY created_at ASC, id ASC`
+	ORDER BY t.created_at ASC, t.id ASC`
 
 // webhookCursorsSQL is the cursors of the tokens named, each row with the token it belongs to.
 const webhookCursorsSQL = `SELECT token_id, database, cursor, attempts, next_attempt_at, last_status, failing_since, given_up
@@ -292,7 +297,8 @@ func (s *Store) ClearTokenWebhook(ctx context.Context, id string, audit *store.A
 
 // WebhookDue lists the live tokens whose webhook is due at now, the oldest first — on the home's log or on any
 // base's. A revoked or an expired-by-its-row token is none of them: revoked_at stands on the row. The currency of a
-// life that ran out is the service's. Each token answered carries its cursors, the state on every base's log.
+// life that ran out is the service's. Each token answered carries its cursors, the state on every base's log, and
+// the account it is made for as it stands now — cut by nothing here, as GetTokenByHash answers it.
 func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, error) {
 	const op = "webhook due"
 	rows, err := s.db.QueryContext(ctx, webhookDueSQL, now)
@@ -302,9 +308,20 @@ func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, e
 	defer func() { _ = rows.Close() }()
 	list := make([]store.Token, 0, 4)
 	for rows.Next() {
-		tok, err := scanToken(rows.Scan)
+		var (
+			login    sql.NullString
+			role     sql.NullString
+			disabled sql.NullTime
+			grants   []byte
+		)
+		tok, err := scanToken(rows.Scan, &login, &role, &disabled, &grants)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		if role.Valid {
+			if err := accountOn(tok, op, login, role, disabled, grants); err != nil {
+				return nil, err
+			}
 		}
 		list = append(list, *tok)
 	}

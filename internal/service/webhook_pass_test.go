@@ -366,12 +366,16 @@ func TestAWebhookCountsTheAttemptsOfOneChange(t *testing.T) {
 		fresh func(t *testing.T) *deliveryFixture
 		state func(f *deliveryFixture) (attempts int, next *time.Time, givenUp int64)
 	}{
-		{"the home's log", func(t *testing.T) *deliveryFixture { return newDeliveryFixture(t, nil).withWebhook() },
+		{"the home's log", func(t *testing.T) *deliveryFixture {
+			t.Helper()
+			return newDeliveryFixture(t, nil).withWebhook()
+		},
 			func(f *deliveryFixture) (int, *time.Time, int64) {
 				row := f.row()
 				return row.WebhookAttempts, row.WebhookNextAttemptAt, row.WebhookGivenUp
 			}},
 		{"a base's log", func(t *testing.T) *deliveryFixture {
+			t.Helper()
 			f, _, _ := newDeliveryFixtureOn(t, "ops")
 			return f.withWebhook()
 		},

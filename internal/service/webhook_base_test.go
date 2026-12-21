@@ -168,6 +168,53 @@ func TestAWebhookFailingOnOneBaseHoldsNoOther(t *testing.T) {
 	require.Equal(t, f.clock.Add(5*time.Minute), *ops.NextAttemptAt, "the second failure's backoff, five minutes")
 }
 
+// The account's rights are read before the walk, as at every door: a token made for an account walks the bases the
+// account holds to-day, not those its row names from the day it was made. A grant revoked between two passes ends
+// that base's delivery — its change is not posted and its cursor stands where it was — and a disabled account's
+// token is skipped as at a door: nothing is posted for it.
+func TestAWebhookWalksTheBasesTheAccountHoldsToDay(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
+	ops, err := f.svc.bundle(t.Context(), "ops")
+	require.NoError(t, err)
+	lab, err := f.svc.bundle(t.Context(), "lab")
+	require.NoError(t, err)
+	ada, err := f.repo.CreateUserAs(t.Context(), "ada", "held", store.RoleUser,
+		[]store.Grant{{ID: ops.ID, Level: store.LevelRead}, {ID: lab.ID, Level: store.LevelRead}}, nil)
+	require.NoError(t, err)
+	made, err := f.repo.CreateTokenFor(t.Context(), ada.ID, "hooked-ada", hashToken("hooked-ada"), "sk-capsa-",
+		[]string{store.ScopeRead}, nil, nil, nil, nil)
+	require.NoError(t, err)
+	_, err = f.repo.SetTokenWebhook(t.Context(), made.ID, f.rec.srv.URL, fixtureWebhookSecret(), nil)
+	require.NoError(t, err)
+	f.hooked = made
+
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "the first pass places a cursor on every base the account holds, and posts nothing")
+	due := f.due()
+	require.Len(t, due.WebhookCursors, 2, "both bases of the account")
+	require.NotNil(t, due.Account, "the token comes with the account it is made for")
+	require.Equal(t, "ada", due.UserLogin)
+	f.write("ops", "notes/one")
+	f.write("lab", "notes/alpha")
+	before := f.cursorOf("lab")
+	require.NotNil(t, before)
+
+	require.NoError(t, f.repo.SetUserBundles(t.Context(), ada.ID, []store.Grant{{ID: ops.ID, Level: store.LevelRead}}, nil))
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st)
+	assert.Equal(t, []string{"ops/notes/one"}, f.postedPaths(), "nothing of the base the account lost")
+	after := f.cursorOf("lab")
+	require.NotNil(t, after)
+	assert.Equal(t, before.Cursor, after.Cursor, "the cursor of the base the account lost stands where it was")
+	assert.Zero(t, after.Attempts)
+
+	require.NoError(t, f.repo.SetUserDisabled(t.Context(), ada.ID, true, nil))
+	f.write("ops", "notes/two")
+	st = f.pass()
+	assert.Equal(t, WebhookPassStats{}, st, "a disabled account's token is skipped as at a door: not a token of the pass")
+	assert.Equal(t, 1, f.rec.count(), "nothing more was posted")
+}
+
 // A base outside the token's restriction is not walked: nothing of it is posted, and no cursor is made for it.
 func TestAWebhookWalksTheBasesTheTokenMayRead(t *testing.T) {
 	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")

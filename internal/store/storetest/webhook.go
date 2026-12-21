@@ -411,6 +411,40 @@ func Webhook(t *testing.T, newStore Factory) {
 		assert.Empty(t, due[0].WebhookCursors)
 	})
 
+	t.Run("a due token comes with the account it is made for as it stands at the read, cut by nothing in the store", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		alpha := seedBundle(t, r, "alpha")
+		beta := seedBundle(t, r, "beta")
+		ada, err := r.CreateUserAs(ctx, "ada", "held", store.RoleUser,
+			[]store.Grant{{ID: alpha.ID, Level: store.LevelRead}, {ID: beta.ID, Level: store.LevelWrite}}, nil)
+		require.NoError(t, err)
+		made, err := r.CreateTokenFor(ctx, ada.ID, "agent-1", "hash-1", "mem_", []string{store.ScopeRead}, nil, nil, nil, nil)
+		require.NoError(t, err)
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+		require.NoError(t, err)
+
+		due, err := r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+		require.NotNil(t, due[0].Account, "the account is read in the same statement as the token")
+		assert.Equal(t, "ada", due[0].UserLogin)
+		assert.Equal(t, store.RoleUser, due[0].Account.Role)
+		assert.False(t, due[0].Account.Disabled)
+		assert.Equal(t, []store.Grant{{ID: alpha.ID, Slug: "alpha", Level: store.LevelRead}, {ID: beta.ID, Slug: "beta", Level: store.LevelWrite}},
+			due[0].Account.Grants)
+		assert.Nil(t, due[0].BundleIDs, "the token's own rights are answered as they are stored: the cut is the service's")
+
+		// The grants of the next read are the account's to-day.
+		require.NoError(t, r.SetUserBundles(ctx, ada.ID, []store.Grant{{ID: beta.ID, Level: store.LevelRead}}, nil))
+		require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, nil))
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		require.Len(t, due, 1, "the store lists it; whether it is served is the service's")
+		require.NotNil(t, due[0].Account)
+		assert.True(t, due[0].Account.Disabled)
+		assert.Equal(t, []store.Grant{{ID: beta.ID, Slug: "beta", Level: store.LevelRead}}, due[0].Account.Grants)
+	})
 }
 
 // WebhookListingUnderThePool is the suite of a listing made over the pool at its own size — given by the

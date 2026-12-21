@@ -283,19 +283,27 @@ func (s *Store) GetTokenByHash(ctx context.Context, hash string) (*store.Token, 
 	if !role.Valid {
 		return tok, nil // the installation's token: bound to no account
 	}
+	return tok, accountOn(tok, op, login, role, disabled, grants)
+}
+
+// accountOn is the account a read of a token selects beside it — GetTokenByHash's and WebhookDue's — set on the
+// token: the login, the role, whether it is disabled and the grants, as the row stands at that read. A role that
+// stands is an account; an account that holds no base has no grants.
+func accountOn(tok *store.Token, op string, login, role sql.NullString, disabled sql.NullTime, grants []byte) error {
 	tok.UserLogin = login.String
 	tok.Account = &store.TokenAccount{Role: role.String, Disabled: disabled.Valid}
-	if len(grants) > 0 {
-		var given []store.Grant
-		if err := json.Unmarshal(grants, &given); err != nil {
-			return nil, fmt.Errorf("%s: the grants of a token's account: %w", op, err)
-		}
-		if len(given) > 0 {
-			tok.Account.Grants = given // none is nil, never an empty list
-		}
-		noEmptyGroups(tok.Account.Grants)
+	if len(grants) == 0 {
+		return nil
 	}
-	return tok, nil
+	var given []store.Grant
+	if err := json.Unmarshal(grants, &given); err != nil {
+		return fmt.Errorf("%s: the grants of a token's account: %w", op, err)
+	}
+	if len(given) > 0 {
+		tok.Account.Grants = given // none is nil, never an empty list
+	}
+	noEmptyGroups(tok.Account.Grants)
+	return nil
 }
 
 // GetToken returns the token by id.
