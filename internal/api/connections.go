@@ -18,6 +18,8 @@ import (
 
 type connectionListView struct {
 	Connections []store.Connection `json:"connections"`
+	// Providers is the registry's names: the providers a connection is made of, for the console's choice.
+	Providers []string `json:"providers"`
 }
 
 func (h *Handler) listConnections(w http.ResponseWriter, r *http.Request) {
@@ -27,7 +29,7 @@ func (h *Handler) listConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.svc.Connections(r.Context(), adminToken(r), slug)
-	respond(w, connectionListView{Connections: out}, err)
+	respond(w, connectionListView{Connections: out, Providers: h.svc.Providers()}, err)
 }
 
 func (h *Handler) createConnection(w http.ResponseWriter, r *http.Request) {

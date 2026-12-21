@@ -301,7 +301,8 @@ func aWakeMakesTheActiveOnesDueAtOnce(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.False(t, got.NextPassAt.Before(later.Add(-time.Minute)), "not woken")
 	}
-	due, err := r.ConnectionsDue(ctx, time.Now(), 10)
+	// a wake, a sync now, stamp next_pass_at with the database's now(), kept to the millisecond: read a second later, never a hair before it
+	due, err := r.ConnectionsDue(ctx, time.Now().Add(time.Second), 10)
 	require.NoError(t, err)
 	require.Len(t, due, 2, "the pass takes the woken two at its tick")
 	entries, err := r.AuditAfter(ctx, 0, 10)
@@ -383,7 +384,7 @@ func aRefusedPageGrowsTheFailures(t *testing.T, newStore Factory) {
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now(), got.NextPassAt, time.Minute, "a hand's sync now: due at once")
-	due2, err := r.ConnectionsDue(ctx, time.Now(), 10)
+	due2, err := r.ConnectionsDue(ctx, time.Now().Add(time.Second), 10)
 	require.NoError(t, err)
 	require.Len(t, due2, 1)
 
@@ -392,7 +393,7 @@ func aRefusedPageGrowsTheFailures(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Equal(t, store.ConnectionRefused, got.State)
 	assert.Equal(t, 2, got.Backoff, "and the rest stands")
-	due2, err = r.ConnectionsDue(ctx, time.Now(), 10)
+	due2, err = r.ConnectionsDue(ctx, time.Now().Add(time.Second), 10)
 	require.NoError(t, err)
 	assert.Empty(t, due2, "a refused connection is not followed")
 

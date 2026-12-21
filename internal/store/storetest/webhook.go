@@ -318,6 +318,183 @@ func Webhook(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Equal(t, head+withWebhook, after, "a row a token: the second clear of a pair writes none")
 	})
+	t.Run("a cursor a log: placed, failed and delivered on its own, due by its own backoff, and gone with the webhook", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		made, err := r.CreateToken(ctx, "agent-1", "hash-1", "mem_", []string{store.ScopeRead}, nil, nil)
+		require.NoError(t, err)
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 3), "no webhook: no row, and no error")
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+		require.NoError(t, err)
+		due, err := r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+		require.Empty(t, due[0].WebhookCursors, "no row stood before the webhook")
+
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_b", 9))
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 3))
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		cursors := due[0].WebhookCursors
+		require.Len(t, cursors, 2)
+		require.NotNil(t, cursors[0].Cursor)
+		assert.Equal(t, int64(3), *cursors[0].Cursor, "by the database's name")
+		assert.Equal(t, made.ID, cursors[0].TokenID)
+		assert.Equal(t, "db_b", cursors[1].Database)
+		assert.Zero(t, cursors[0].Attempts)
+		assert.Nil(t, cursors[0].NextAttemptAt)
+
+		// A failure on one log: its backoff is its own, and the view sums the logs.
+		home, base := time.Now().Add(10*time.Minute), time.Now().Add(time.Minute)
+		other := time.Now().Add(2 * time.Minute)
+		require.NoError(t, r.WebhookPlaced(ctx, made.ID, 5))
+		require.NoError(t, r.WebhookFailed(ctx, made.ID, 5, 503, 1, &home))
+		require.NoError(t, r.WebhookCursorFailed(ctx, made.ID, "db_a", 4, 502, 1, &base))
+		require.NoError(t, r.WebhookCursorFailed(ctx, made.ID, "db_b", 10, 500, 1, &other))
+		due, err = r.WebhookDue(ctx, time.Now().Add(30*time.Second))
+		require.NoError(t, err)
+		assert.Empty(t, due, "every log waits: the token is not due")
+		due, err = r.WebhookDue(ctx, time.Now().Add(90*time.Second))
+		require.NoError(t, err)
+		require.Len(t, due, 1, "one log's backoff ended while the home's stands: the token is due")
+		cursors = due[0].WebhookCursors
+		require.Len(t, cursors, 2)
+		assert.Equal(t, 1, cursors[0].Attempts)
+		require.NotNil(t, cursors[0].LastStatus)
+		assert.Equal(t, 502, *cursors[0].LastStatus)
+		assert.Equal(t, 1, cursors[1].Attempts)
+		got, err := r.GetToken(ctx, made.ID)
+		require.NoError(t, err)
+		require.NotNil(t, got.Webhook)
+		assert.Zero(t, got.Webhook.GivenUp)
+		require.NotNil(t, got.Webhook.FailingSince)
+
+		// The fifth failure gives the change up on that log alone, counted once; a delivery clears the other.
+		require.NoError(t, r.WebhookCursorFailed(ctx, made.ID, "db_a", 4, 502, 5, nil))
+		require.NoError(t, r.WebhookCursorFailed(ctx, made.ID, "db_a", 4, 502, 5, nil))
+		require.NoError(t, r.WebhookCursorDelivered(ctx, made.ID, "db_b", 12, 204))
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		cursors = due[0].WebhookCursors
+		assert.Equal(t, int64(1), cursors[0].GivenUp, "one change given up, counted once")
+		assert.Equal(t, 5, cursors[0].Attempts)
+		assert.Nil(t, cursors[0].NextAttemptAt)
+		require.NotNil(t, cursors[0].Cursor)
+		assert.Equal(t, int64(4), *cursors[0].Cursor, "the cursor moved past the change given up")
+		assert.NotNil(t, cursors[0].FailingSince, "a failure keeps the moment it began; a delivery clears it")
+		assert.Equal(t, int64(12), *cursors[1].Cursor)
+		assert.Equal(t, 204, *cursors[1].LastStatus)
+		assert.Zero(t, cursors[1].Attempts)
+		got, err = r.GetToken(ctx, made.ID)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), got.Webhook.GivenUp, "the view sums the logs")
+
+		// A set starts the delivery over on every log and keeps the count; a clear takes the rows away.
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookOtherURL, webhookSecret, nil)
+		require.NoError(t, err)
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		cursors = due[0].WebhookCursors
+		require.Len(t, cursors, 2)
+		assert.Nil(t, cursors[0].Cursor, "not placed again")
+		assert.Equal(t, int64(1), cursors[0].GivenUp)
+		require.NoError(t, r.ClearTokenWebhook(ctx, made.ID, nil))
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		assert.Empty(t, due)
+		assert.ErrorIs(t, r.WebhookCursorDelivered(ctx, made.ID, "db_b", 13, 204), store.ErrNotFound)
+		assert.ErrorIs(t, r.WebhookCursorFailed(ctx, made.ID, "db_a", 4, 502, 1, nil), store.ErrNotFound)
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+		require.NoError(t, err)
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		assert.Empty(t, due[0].WebhookCursors)
+	})
+
+	t.Run("a placed cursor is not placed again: a second pass's head moves it nowhere, and a log the set stood unplaced takes one", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		made, err := r.CreateToken(ctx, "agent-1", "hash-1", "mem_", []string{store.ScopeRead}, nil, nil)
+		require.NoError(t, err)
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+		require.NoError(t, err)
+		theCursor := func(t *testing.T) *store.WebhookCursor {
+			t.Helper()
+			due, err := r.WebhookDue(ctx, time.Now())
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.Len(t, due[0].WebhookCursors, 1, "one row, the log's")
+			return &due[0].WebhookCursors[0]
+		}
+		standsAt := func(t *testing.T, want int64) {
+			t.Helper()
+			c := theCursor(t)
+			require.NotNil(t, c.Cursor)
+			assert.Equal(t, want, *c.Cursor)
+		}
+
+		// Two servers' passes saw the log unplaced and each read a head: the first places, and the second's — ahead
+		// of the first's — is not written over it.
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 3))
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 9))
+		standsAt(t, 3)
+
+		// The first pass's deliveries move the cursor; a late placement ahead of it moves it nowhere, and the state
+		// of the delivery stands with it.
+		require.NoError(t, r.WebhookCursorDelivered(ctx, made.ID, "db_a", 5, 200))
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 9))
+		standsAt(t, 5)
+		c := theCursor(t)
+		require.NotNil(t, c.LastStatus)
+		assert.Equal(t, 200, *c.LastStatus)
+
+		// The slow reader read its head before the first pass placed, and places it after: behind the cursor, it
+		// moves the cursor nowhere — what was delivered is not posted again.
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 4))
+		standsAt(t, 5)
+
+		// The set stands the cursors unplaced — the row stays, its cursor NULL — and the next pass places the log.
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookOtherURL, webhookSecret, nil)
+		require.NoError(t, err)
+		assert.Nil(t, theCursor(t).Cursor)
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 11))
+		standsAt(t, 11)
+	})
+
+	t.Run("a due token comes with the account it is made for as it stands at the read, cut by nothing in the store", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		alpha := seedBundle(t, r, "alpha")
+		beta := seedBundle(t, r, "beta")
+		ada, err := r.CreateUserAs(ctx, "ada", "held", store.RoleUser,
+			[]store.Grant{{ID: alpha.ID, Level: store.LevelRead}, {ID: beta.ID, Level: store.LevelWrite}}, nil)
+		require.NoError(t, err)
+		made, err := r.CreateTokenFor(ctx, ada.ID, "agent-1", "hash-1", "mem_", []string{store.ScopeRead}, nil, nil, nil, nil)
+		require.NoError(t, err)
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+		require.NoError(t, err)
+
+		due, err := r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		require.Len(t, due, 1)
+		require.NotNil(t, due[0].Account, "the account is read in the same statement as the token")
+		assert.Equal(t, "ada", due[0].UserLogin)
+		assert.Equal(t, store.RoleUser, due[0].Account.Role)
+		assert.False(t, due[0].Account.Disabled)
+		assert.ElementsMatch(t, []store.Grant{{ID: alpha.ID, Slug: "alpha", Level: store.LevelRead}, {ID: beta.ID, Slug: "beta", Level: store.LevelWrite}},
+			due[0].Account.Grants, "the account's grants, by the base's id")
+		assert.Nil(t, due[0].BundleIDs, "the token's own rights are answered as they are stored: the cut is the service's")
+
+		// The grants of the next read are the account's to-day.
+		require.NoError(t, r.SetUserBundles(ctx, ada.ID, []store.Grant{{ID: beta.ID, Level: store.LevelRead}}, nil))
+		require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, nil))
+		due, err = r.WebhookDue(ctx, time.Now())
+		require.NoError(t, err)
+		require.Len(t, due, 1, "the store lists it; whether it is served is the service's")
+		require.NotNil(t, due[0].Account)
+		assert.True(t, due[0].Account.Disabled)
+		assert.Equal(t, []store.Grant{{ID: beta.ID, Slug: "beta", Level: store.LevelRead}}, due[0].Account.Grants)
+	})
 }
 
 // WebhookListingUnderThePool is the suite of a listing made over the pool at its own size — given by the

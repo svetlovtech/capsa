@@ -1,0 +1,184 @@
+/* The Tree: the bases' list, the depth's links and the rows — a folder, its
+   documents, its size and a bar of its share among the rows of its level. The
+   indent and the width come through custom properties the style object sets
+   (the CSSOM), never a style attribute: the CSP has no inline style. */
+
+.tree-bases {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-bases li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tree-bases li span {
+  color: var(--color-muted);
+  font-size: var(--type-body);
+}
+
+/* The depth: links in a row, the chosen one in the accent and underlined. */
+.tree-depth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 var(--space-4);
+  font-size: var(--type-control);
+  color: var(--color-muted);
+}
+
+.tree-depth a {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.tree-depth a:hover {
+  border-color: var(--color-border-strong);
+}
+
+.tree-depth a[aria-current='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.tree-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-body);
+}
+
+.tree-table th {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-strong);
+  color: var(--color-muted);
+  font-size: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.tree-table th.num,
+.tree-table td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tree-row td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+/* A row's folder: its name as the link, its path under it in the mono, the
+   whole indented by its level — a level is 1.25rem. */
+.tree-indent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: calc(var(--depth, 0) * 1.25rem);
+}
+
+.tree-name {
+  color: var(--color-fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tree-name:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.tree-name[aria-current='true'] {
+  color: var(--color-accent);
+}
+
+/* A path breaks between its segments alone, as every path does (DESIGN.md): a
+   segment is a box of its own (.tree-seg) and is never cut inside — a hyphen
+   in it is a place a line may break, so the box wraps nothing. A segment wider
+   than its cell is contained: it scrolls inside its box, and the table's
+   wrapper holds whatever overflows. The lede's prefix is drawn the same way. */
+.tree-path {
+  color: var(--color-muted);
+  min-width: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.tree-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* The bar: a track with a fill, as Pulse's — the fill's width is the share. */
+.tree-bar {
+  display: block;
+  position: relative;
+  height: 10px;
+  min-width: 6rem;
+  max-width: 16rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.tree-bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--share, 0%);
+  background: var(--color-accent);
+}
+
+.tree-more {
+  margin-top: var(--space-3);
+}
+
+@media (max-width: 760px) {
+  /* The bar's column stands under the figures on a narrow pane: a row is two lines. */
+  .tree-table th:last-child,
+  .tree-table td:last-child {
+    display: table-cell;
+  }
+
+  .tree-bar {
+    min-width: 4rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tree-bar::after {
+    transition: width 160ms ease-out;
+  }
+}
+
+@media print {
+  .tree-depth {
+    display: none;
+  }
+}

@@ -1,11 +1,14 @@
 package api
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/adminui"
@@ -131,6 +134,70 @@ func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteError(w, http.StatusBadRequest, "content: 1 alone names the bytes; absent, the asset's row")
 	}
+}
+
+// assetListView is the listing's answer: a page of the base's assets, each beside its concept's path, and,
+// where a page stands after this one, the cursor that continues it.
+type assetListView struct {
+	Assets     []store.AssetListed `json:"assets"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+}
+
+// assetListCursor is the cursor as the route makes it: the store's row under a name of this route's own,
+// bound to the base it was made for.
+type assetListCursor struct {
+	Slug string `json:"slug"`
+	store.AssetListCursor
+}
+
+// listAssets lists a base's assets — the admin API's alone — the newest row first by the id: the page of the
+// console's page of a base's files (docs/files.md §6). The bundle is asked first, the token's restriction as on
+// every read: a foreign bundle is as unknown. A limit cuts the page (a hundred by default) and next_cursor
+// continues it; a cursor of another base, one without the id of a row, or one this route did not make, is 400.
+// The state is one of the five
+// the table keeps — any other is 400 — and the connection a row's id. The rows alone: no byte of a file is read.
+func (h *Handler) listAssets(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var c assetListCursor
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		// The start of a listing needs no cursor; one given must be this base's own and carry the id of a row —
+		// the route makes a cursor only where a page stands after one, so one without it was never made.
+		decoded, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil || json.Unmarshal(decoded, &c) != nil || c.Slug != slug || c.ID < 1 {
+			respond(w, nil, &httpx.StatusError{Code: http.StatusBadRequest, Message: "the cursor is not one this route made for this base; start again without it"})
+			return
+		}
+	}
+	state := r.URL.Query().Get("state")
+	if state != "" && !store.KnownAssetState(state) {
+		httpx.WriteError(w, http.StatusBadRequest, "state: one of pending, read, embedded, failed, gone; absent, every asset")
+		return
+	}
+	var connectionID int64
+	if connection := r.URL.Query().Get("connection"); connection != "" {
+		id, err := strconv.ParseInt(connection, 10, 64)
+		if err != nil || id < 1 {
+			httpx.WriteError(w, http.StatusBadRequest, "connection: the id of a row; absent, every connection")
+			return
+		}
+		connectionID = id
+	}
+	page, err := h.svc.ListAssets(r.Context(), adminToken(r), slug,
+		store.AssetListQuery{State: state, ConnectionID: connectionID}, c.AssetListCursor, httpx.QueryInt(r, "limit", 0))
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := assetListView{Assets: page.Assets}
+	if page.Next.ID > 0 {
+		encoded, _ := json.Marshal(assetListCursor{Slug: slug, AssetListCursor: page.Next}) //nolint:errchkjson // a slug and a number
+		view.NextCursor = base64.RawURLEncoding.EncodeToString(encoded)
+	}
+	respond(w, view, nil)
 }
 
 // assetReadError is what the read door answers of an asset's refusal: no store set 503, naming the setting.

@@ -19,9 +19,18 @@ const tokenKey ctxKey = 0
 
 type ctxKey int
 
+// authenticator is the gate's whole need of the service: Authenticate turns a bearer's text into its token, and
+// SessionOn reads a session's cookie on the route's base. The gates take it rather than the service, so what a door
+// asks of the service is written here once. It is unexported: every door passes the service, which satisfies it, and
+// none names the type.
+type authenticator interface {
+	Authenticate(ctx context.Context, plaintext string) (*store.Token, error)
+	SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error)
+}
+
 // Wrap requires a valid bearer token on every request and, when scope is not empty, that the token carries it.
 // A token store that fails answers 503, not "invalid token": the latter made agents re-issue perfectly good tokens.
-func Wrap(svc *service.Service, scope string, next http.Handler) http.Handler {
+func Wrap(svc authenticator, scope string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok, ok := authenticate(svc, w, r)
 		if !ok {
@@ -33,7 +42,7 @@ func Wrap(svc *service.Service, scope string, next http.Handler) http.Handler {
 
 // authenticate reads the bearer token of r. False is a refusal already written: 401 without a bearer header,
 // 403 for a token that is unknown or inactive, 503 for a store that fails.
-func authenticate(svc *service.Service, w http.ResponseWriter, r *http.Request) (*store.Token, bool) {
+func authenticate(svc authenticator, w http.ResponseWriter, r *http.Request) (*store.Token, bool) {
 	auth := r.Header.Get("Authorization")
 	if !strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		writeError(w, http.StatusUnauthorized, "Missing or invalid Authorization header")

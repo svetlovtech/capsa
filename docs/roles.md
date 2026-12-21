@@ -51,6 +51,7 @@ login. The MCP door and `/api/v1` read no cookie: a token alone opens them.
 | Tokens of the installation: list, make, revoke | yes | no (403): the token routes answer the session's own account alone (the section on a token for an account) | `admin` |
 | A token's webhook: set, change or clear | yes: `PUT /api/admin/tokens/{id}/webhook`; an empty `url` clears | no (403) | `admin` |
 | A connection of a base — a folder of a provider followed: see, make, change, drop, sync now | yes: `GET` and `POST /api/admin/bundles/{slug}/connections`, `PATCH` and `DELETE …/connections/{id}`, `POST …/connections/{id}/sync` — the secret in no answer | no (403); a base not given is 404 | `admin` |
+| A base's files listed — the rows of its assets, no byte of a file | yes: `GET /api/admin/bundles/{slug}/assets` — a page by the cursor, by `state` and `connection` | no (403); a base not given is 404 | `admin` |
 | The server's configuration (embeddings, reranker) | through the files on the server; **not built** in the console | no | — |
 | Status, stats, the documents first written over the last days (`GET /recent`), each number of Home beside last week's (`GET /trends`), usage, the query log, the audit log, the update check | yes | no (403) | `admin` |
 | What the agents asked and did not find (`GET /api/admin/queries/misses`, `GET /api/v1/queries/misses`) | yes: every base | yes: over the bases they are given | `read`, or `admin`: over the bases the token is given |
@@ -137,7 +138,7 @@ cookie is answered on the admin API:
 | Class | The sessions | The routes |
 |---|---|---|
 | The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the recent documents (`GET /recent`) and their week against the one before (`GET /trends`), the query log, the audit log, the journal, the users' six routes, the plugins' two routes, a token's webhook (`PUT /tokens/{id}/webhook`), the reviewed set's three routes |
-| The installation, on a base | the admin alone; a base not given is 404 | deleting a base; the curator's two writes: a document confirmed current (`POST …/verify/{path}`) and the open document merged into the one it duplicates (`POST …/merge/{path}`) |
+| The installation, on a base | the admin alone; a base not given is 404 | deleting a base; the curator's two writes: a document confirmed current (`POST …/verify/{path}`) and the open document merged into the one it duplicates (`POST …/merge/{path}`); a bundle's tree (`GET …/tree`) |
 | A base, at read | every member given the base; a base not given is 404 | the concepts, the trash, the versions, the chunks, the succession of a concept, the lint report, the hygiene, the review, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a file stored as written (`PUT …/files/{path}`), a file uploaded as an asset (`POST …/files`), a stored file by its hash (`GET …/files/{sha256}`), a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
 | The union | every member given a base | `GET /bundles`, `GET /changes`; the console's: `GET /search`, `GET /pulse`, `GET /pulse/freshness`, `GET /pulse/growth` |

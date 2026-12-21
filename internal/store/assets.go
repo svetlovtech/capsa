@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -144,4 +145,37 @@ func mediaTypeWellFormed(mt string) bool {
 		}
 	}
 	return true
+}
+
+// AssetListQuery is what the listing of a base's assets asks: a state, a connection, both or neither — each
+// empty names none.
+type AssetListQuery struct {
+	State        string
+	ConnectionID int64
+}
+
+// AssetListed is a row of the listing of a base's assets: the row of the assets beside its concept's path —
+// the way to the concept, which is not the file's path as its source knows it.
+type AssetListed struct {
+	Asset
+	ConceptPath string `json:"concept_path"`
+}
+
+// AssetListCursor is where a page of the listing stopped: the id of its last row.
+type AssetListCursor struct {
+	ID int64 `json:"id"`
+}
+
+// AssetListPage is one page of a base's assets, the newest row first: Next is zero when no row stands after it.
+type AssetListPage struct {
+	Assets []AssetListed
+	Next   AssetListCursor
+}
+
+// AssetStates is every state an asset's row stands at, as the listing's filter takes them.
+var AssetStates = []string{AssetPending, AssetRead, AssetEmbedded, AssetFailed, AssetGone}
+
+// KnownAssetState says whether a state is one of the five the table keeps.
+func KnownAssetState(state string) bool {
+	return slices.Contains(AssetStates, state)
 }
