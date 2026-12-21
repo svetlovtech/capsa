@@ -250,7 +250,7 @@ func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 // A read whose service method takes the token (GetFile) asks the restriction itself and has no call here.
 func (h *Handler) existingBundle(r *http.Request, slug string) error {
 	_, err := h.svc.BundleForRow(r.Context(), adminToken(r), slug)
-	return err
+	return err //nolint:wrapcheck // the service's refusal, answered as it came: respond maps it to its status, and its text is the detail
 }
 
 // adminToken is the token the request was authenticated with: it carries the
