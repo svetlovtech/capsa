@@ -160,6 +160,9 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 // (route.bearerScope). Inside each stands the door of the plugins, then the door of the tool groups, the
 // line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
+	if rt.open {
+		return nil, h.wrapped(rt.h) // a line a provider calls stands behind no gate: the signature is the credential
+	}
 	held := h.pluginsDoor(rt.group, h.holding(rt.group, rt.h)) // a plugin that is off is asked before the group
 	if rt.owners {
 		held = h.owning(held) // who the caller is on the base is asked before the door of the groups
@@ -348,7 +351,8 @@ func errorStatus(err error) int {
 	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin),
-		errors.Is(err, service.ErrBelowOwner), errors.Is(err, service.ErrOwnersHand), errors.Is(err, service.ErrMemberIsAdmin):
+		errors.Is(err, service.ErrBelowOwner), errors.Is(err, service.ErrOwnersHand), errors.Is(err, service.ErrMemberIsAdmin),
+		errors.Is(err, service.ErrWakeRefused): // a notification no connection's secret signed: nothing was read past the body, nothing changed
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrSecrets),
 		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),

@@ -44,17 +44,19 @@ const (
 	keySchema      = "schema"
 	paramInPath    = "path"
 	paramInQuery   = "query"
+	paramInHeader  = "header"
 )
 
 // opDoc is what the document says of one operation of the table: its
 // summary, the resource it is of (the document's tag), the query parameters
-// the handler reads, and the Go types of its body and its answer — nil for
-// a body it has none. status is the answer's code: 200 unless the operation
-// creates, then 201.
+// the handler reads, the headers it requires, and the Go types of its body
+// and its answer — nil for a body it has none. status is the answer's code:
+// 200 unless the operation creates, then 201.
 type opDoc struct {
 	summary string
 	kind    string
 	query   []queryDoc
+	header  []headerDoc
 	body    reflect.Type
 	answer  reflect.Type
 	status  int
@@ -70,6 +72,9 @@ type opDoc struct {
 	// multipartDoc is set when the operation takes a file's upload as a multipart body in place of JSON: a POST
 	// takes it under multipart/form-data — the first part that names a file is the file.
 	multipartDoc string
+	// media is the media type of the bytes a line answers when it is not application/octet-stream: a provider's
+	// verification echoes its challenge as text/plain. Empty is the default.
+	media string
 	// noContent says the operation answers 204 with no body beside its answer: a line whose answer depends on a
 	// parameter and carries nothing when the parameter is absent.
 	noContent bool
@@ -78,6 +83,12 @@ type opDoc struct {
 // queryDoc is one query parameter a handler reads.
 type queryDoc struct {
 	name, typ, description string
+}
+
+// headerDoc is one header an operation requires — the credential of a line a provider calls, which the handler
+// reads as it came. The document names it required, under its description.
+type headerDoc struct {
+	name, description string
 }
 
 // openAPIDocument builds the document of /api/v1: every line of the table
@@ -119,6 +130,7 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 const documentIntro = "The routes of /api/v1, each behind the least scope that fits it: read for a read, " +
 	"write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on every route, " +
 	"like an unknown one. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
+	"A provider's webhook is the exception: it carries no token — its credential is the signature under a connection's secret. " +
 	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, a token's webhook (the admin " +
 	"API's alone), and the console's session cookie. A route marked planned is in this document and on no server yet."
 
@@ -130,8 +142,14 @@ func operation(rt *route) (*yaml.Node, error) {
 		nodePair{"operationId", ystr(operationID(rt))},
 		nodePair{"summary", ystr(rt.doc.summary)},
 		nodePair{"tags", yseq(ystr(rt.doc.kind))},
-		nodePair{"security", yseq(ymap(nodePair{securityScheme, yseq()}))},
 	)
+	if rt.open {
+		// A line a provider calls carries no token: the root's bearerAuth does not apply to it — said by an empty
+		// list, the document's way out of a root security.
+		put(op, "security", yseq())
+	} else {
+		put(op, "security", yseq(ymap(nodePair{securityScheme, yseq()})))
+	}
 	if rt.scope != "" {
 		put(op, "x-scope", ystr(rt.scope))
 	}
@@ -175,7 +193,8 @@ func pathDoc(rt *route, name string) string {
 }
 
 // operationParameters is the operation's parameters: the {names} of its
-// pattern, then the query parameters its handler reads.
+// pattern, then the query parameters its handler reads, then the headers it
+// requires.
 func operationParameters(rt *route) *yaml.Node {
 	params := yseq()
 	for _, name := range pathParams(rt.pattern) {
@@ -183,6 +202,9 @@ func operationParameters(rt *route) *yaml.Node {
 	}
 	for _, q := range rt.doc.query {
 		params.Content = append(params.Content, parameter(q.name, paramInQuery, q.typ, q.description))
+	}
+	for _, h := range rt.doc.header {
+		params.Content = append(params.Content, parameter(h.name, paramInHeader, typeString, h.description))
 	}
 	return params
 }
@@ -244,7 +266,11 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 		return binaryAnswer(rt), nil
 	}
 	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet && rt.doc.answer == nil {
-		return bytesAnswer(rt.doc.summary, mimeOctetStream, rt.doc.bytesDoc, errorDescription(rt.doc)), nil
+		media := rt.doc.media
+		if media == "" {
+			media = mimeOctetStream
+		}
+		return bytesAnswer(rt.doc.summary, media, rt.doc.bytesDoc, errorDescription(rt)), nil
 	}
 	if rt.doc.answer == nil {
 		return nil, errors.New("the document needs the answer's type")
@@ -271,7 +297,7 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 	}
 	responses := ymap(answers...)
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr(errorDescription(rt.doc))},
+		nodePair{keyDescription, ystr(errorDescription(rt))},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses, nil
@@ -287,7 +313,7 @@ func requiredBinary(media, doc string) *yaml.Node {
 // binaryAnswer is the answer of an export: the archive under application/gzip, and the default — the body
 // of every error.
 func binaryAnswer(rt *route) *yaml.Node {
-	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt.doc))
+	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt))
 }
 
 // bytesAnswer is an answer of bytes under a media type, with what the operation says of them, and the default
@@ -311,9 +337,13 @@ func binarySchema(doc string) *yaml.Node {
 	return ymap(nodePair{keyType, ystr(typeString)}, nodePair{"format", ystr("binary")}, nodePair{"description", ystr(doc)})
 }
 
-// errorDescription is the document's line for an operation's errors: its own 400s stand among the common causes.
-func errorDescription(doc *opDoc) string {
-	return "An error with {\"detail\": …}: 400 an invalid argument or body" + extra400(doc) + ", 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one."
+// errorDescription is the document's line for an operation's errors: its own 400s stand among the common causes —
+// and a line a provider calls has no token, no scope and no bundle: its refusals are the signature's and the body's.
+func errorDescription(rt *route) string {
+	if rt.open {
+		return "An error with {\"detail\": …}" + extra400(rt.doc) + "."
+	}
+	return "An error with {\"detail\": …}: 400 an invalid argument or body" + extra400(rt.doc) + ", 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one."
 }
 
 // extra400 is what one operation answers 400 for beside an invalid argument, with its comma; empty for most.
@@ -362,7 +392,7 @@ func pathParams(pattern string) []string {
 }
 
 func parameter(name, in, typ, description string) *yaml.Node {
-	required := in == paramInPath || (name == keyPath && in == paramInQuery)
+	required := in == paramInPath || in == paramInHeader || (name == keyPath && in == paramInQuery)
 	return ymap(
 		nodePair{keyName, ystr(name)}, nodePair{"in", ystr(in)}, nodePair{"required", ybool(required)},
 		nodePair{keyDescription, ystr(description)}, nodePair{keySchema, ymap(nodePair{keyType, ystr(typ)})},

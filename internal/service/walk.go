@@ -47,6 +47,21 @@ func (s *Service) walkDatabases(ctx context.Context, pass string, run func(ctx c
 // walkRegistry is walkDatabases with the registry's row handed to the pass beside the store — the base's slug and
 // its database — where a pass names the base in its answer. The home's row is the zero value.
 func (s *Service) walkRegistry(ctx context.Context, pass string, run func(ctx context.Context, repo store.Store, row store.BundleDatabase) error) error {
+	return s.walk(ctx, pass, false, run)
+}
+
+// walkDatabasesAnswering is walkDatabases for a door that answers one caller at once — the webhook's: a
+// database of a base that cannot be opened ends the walk with ErrBaseDatabase after what the databases before
+// it did, and the door answers 503 — the provider's next notification asks again. A pass goes on without the
+// base (walkDatabases); a door must not say yes to a wake that did not stand.
+func (s *Service) walkDatabasesAnswering(ctx context.Context, pass string, run func(ctx context.Context, repo store.Store, database string) error) error {
+	return s.walk(ctx, pass, true, func(ctx context.Context, repo store.Store, row store.BundleDatabase) error {
+		return run(ctx, repo, row.Database)
+	})
+}
+
+// walk is the walk itself: closedEnds says a database that cannot be opened ends it, instead of being skipped.
+func (s *Service) walk(ctx context.Context, pass string, closedEnds bool, run func(ctx context.Context, repo store.Store, row store.BundleDatabase) error) error {
 	var rows []store.BundleDatabase
 	if s.baseStores != nil {
 		var err error
@@ -63,7 +78,7 @@ func (s *Service) walkRegistry(ctx context.Context, pass string, run func(ctx co
 			continue // the home's: run was there already
 		}
 		repo, done, err := s.holdStore(ctx, b)
-		if errors.Is(err, ErrBaseDatabase) {
+		if errors.Is(err, ErrBaseDatabase) && !closedEnds {
 			s.logger.Warn("capsa: the database of a base cannot be opened, the pass over every base goes on without it", "pass", pass, "base", b.Slug)
 			continue
 		}
