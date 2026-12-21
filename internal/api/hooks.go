@@ -55,6 +55,7 @@ func (h *Handler) dropboxChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mimeTextPlain+"; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	//nolint:gosec // G705: the challenge is echoed as text/plain under nosniff — the provider's own value, and no markup is interpreted
 	_, _ = io.WriteString(w, challenge)
 }
 
@@ -64,8 +65,7 @@ func (h *Handler) dropboxChallenge(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) dropboxNotify(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, dropbox.MaxNotificationBytes))
 	if err != nil {
-		var over *http.MaxBytesError
-		if errors.As(err, &over) {
+		if _, over := errors.AsType[*http.MaxBytesError](err); over {
 			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "the notification's body is over its bound")
 			return
 		}
