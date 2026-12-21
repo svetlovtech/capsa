@@ -50,13 +50,13 @@ func TestConnectionPassCountsTheHeadsAbsentOnItsRowAlone(t *testing.T) {
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a"), rivalFile("b")}, source.WrapListing("c1", false), nil
+			return []source.Change{rivalFile("a"), rivalFile("b")}, source.WrapListing("c1", true, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("c"), rivalFile("d")}, source.WrapListing("c2", true), nil
+			return []source.Change{rivalFile("c"), rivalFile("d")}, source.WrapListing("c2", false, true), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
 		},
 		func() ([]source.Change, string, error) { return nil, "log-1", nil },
 	}
@@ -171,16 +171,16 @@ func TestConnectionPassTakesTheAbsentBehindARefusedOne(t *testing.T) {
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false), nil
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("c")}, source.WrapListing("c3", true), nil
+			return []source.Change{rivalFile("c")}, source.WrapListing("c3", false, true), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
 		},
 	}
 	row := rivalTurns(t, f, c, 3)
@@ -220,16 +220,16 @@ func TestConnectionPassReconcilesNothingUnderAListingBegunAgain(t *testing.T) {
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false), nil
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("c")}, source.WrapListing("c3", true), nil
+			return []source.Change{rivalFile("c")}, source.WrapListing("c3", false, true), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
 		},
 	}
 	row := rivalTurns(t, f, c, 3)
@@ -243,7 +243,7 @@ func TestConnectionPassReconcilesNothingUnderAListingBegunAgain(t *testing.T) {
 	before := len(connectionSyncRows(t, f))
 
 	// The rival lands the replacement listing's first page under the cursor the pass read.
-	landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, row.Cursor, source.WrapListing("x1", false), time.Now(), nil,
+	landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, row.Cursor, source.WrapListing("x1", true, false), time.Now(), nil,
 		&store.ListingPage{Start: true, IDs: []string{"id:a"}})
 	require.NoError(t, err)
 	require.True(t, landed)
@@ -257,7 +257,7 @@ func TestConnectionPassReconcilesNothingUnderAListingBegunAgain(t *testing.T) {
 	after, err := f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 3, after.Listing, "the replacement's number stands")
-	assert.Equal(t, source.WrapListing("x1", false), after.Cursor, "and its cursor")
+	assert.Equal(t, source.WrapListing("x1", true, false), after.Cursor, "and its cursor")
 	assert.Len(t, connectionSyncRows(t, f), before, "the stale pass wrote no row")
 }
 
@@ -291,16 +291,16 @@ func TestConnectionPassGoneWriteLandsUnderTheNumberThePassSaw(t *testing.T) {
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false), nil
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("c")}, source.WrapListing("c3", true), nil
+			return []source.Change{rivalFile("c")}, source.WrapListing("c3", false, true), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
 		},
 	}
 	row := rivalTurns(t, f, c, 3)
@@ -319,7 +319,7 @@ func TestConnectionPassGoneWriteLandsUnderTheNumberThePassSaw(t *testing.T) {
 	landed := false
 	between := &landedBetween{Store: f.repo, after: func() {
 		landed = true
-		ok, err := f.repo.ConnectionSynced(t.Context(), c.ID, row.Cursor, source.WrapListing("x1", false), time.Now(), nil,
+		ok, err := f.repo.ConnectionSynced(t.Context(), c.ID, row.Cursor, source.WrapListing("x1", true, false), time.Now(), nil,
 			&store.ListingPage{Start: true, IDs: []string{"id:a"}})
 		require.NoError(t, err)
 		require.True(t, ok)
@@ -339,4 +339,51 @@ func TestConnectionPassGoneWriteLandsUnderTheNumberThePassSaw(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, after.Listing, "the replacement's number stands")
 	assert.Len(t, connectionSyncRows(t, f), before, "the stale pass wrote no row")
+}
+
+// A listing the source begins again inside the call — the provider no longer knew the listing's cursor — is
+// another listing: its page is a first one, the store gives it another number, and the files the listing left
+// behind, marked with the old one, are absent under the new — taken away as its last page lands, not kept for
+// good. The turn's row says relisted.
+func TestConnectionPassTakesAListingBegunAgainInsideTheCallForAnother(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, false), nil
+		},
+		// The provider forgot c2: the source lists the folder again, and answers the page one it got.
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	require.Equal(t, 1, row.Listing, "the listing's number stands while its pages are read")
+	_, _, _, readingListing := source.UnwrapListing(row.Cursor)
+	require.True(t, readingListing, "the cursor the pass holds is the listing's")
+
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Gone: 1}, counts, "a is named again and stands; b, which the listing left behind named, is gone")
+	a, _, _ := f.asset(t, c.ID, "id:a")
+	assert.Equal(t, store.AssetPending, a.State)
+	b, _, _ := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetGone, b.State, "a file of the listing left behind is not kept for good")
+	after, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, after.Listing, "the other listing is whole: none is absent under its number")
+	rows := connectionSyncRows(t, f)
+	require.Len(t, rows, 3, "the two pages' rows, and the turn's that begins and ends the other listing")
+	assert.Equal(t, true, rows[2]["relisted"], "the turn's row says relisted")
+	assert.Equal(t, float64(1), rows[2]["gone"])
+	assert.NotContains(t, rows[1], "relisted", "the pages of the listing left behind said nothing of it")
 }

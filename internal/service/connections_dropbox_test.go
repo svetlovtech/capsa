@@ -176,7 +176,7 @@ func TestConnectionPassGoesTheAbsentAfterTheLastPageAlone(t *testing.T) {
 		assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1}, st, "the turn %d of a listing in progress takes nothing away", turn+1)
 		pending("b", "c", "d")
 		row, _ = f.repo.GetConnection(t.Context(), c.ID)
-		got, last, isListing := source.UnwrapListing(row.Cursor)
+		got, _, last, isListing := source.UnwrapListing(row.Cursor)
 		require.True(t, isListing, "the cursor of a listing in progress is kept enveloped: %q", row.Cursor)
 		assert.Equal(t, inner, got)
 		assert.False(t, last)

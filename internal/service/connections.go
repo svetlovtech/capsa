@@ -383,7 +383,7 @@ func (s *Service) ConnectionPass(ctx context.Context) (ConnectionPassStats, erro
 // whose files are not all named yet: there the absent of the listing before are left for its last page.
 func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store.Connection) (ConnectionCounts, string, error) {
 	var counts ConnectionCounts
-	_, _, readingListing := source.UnwrapListing(c.Cursor)
+	_, _, _, readingListing := source.UnwrapListing(c.Cursor)
 	if c.Listing != 0 && !readingListing {
 		full, moved, err := s.reconcileListing(ctx, repo, c, &counts, false)
 		if err != nil {
@@ -431,15 +431,18 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	if err != nil {
 		return counts, "", wrap("bundle by id", err)
 	}
-	// The page's place: a listing's pages answer the envelope. The first page of a listing is one begun on a
-	// cursor that is not a listing's — empty, a first pass; one the provider no longer knew, a relist. The pass
-	// that ends a listing writes its row after the absent are taken away, with their counts in it.
+	// The page's place: a listing's pages answer the envelope, which says of its first page. A first page begun
+	// on a cursor that is not a listing's — empty, a first pass; one the provider no longer knew — is a relist;
+	// so is one the source began again inside the call, on a cursor that was a listing's: its page is the new
+	// listing's first, and the store gives it another number — the files the listing left behind marked with the
+	// old one are absent under the new, and not kept for good. The pass that ends a listing writes its row after
+	// the absent are taken away, with their counts in it.
 	var listing *store.ListingPage
 	relisted, endsListing := false, false
-	if _, last, isListing := source.UnwrapListing(cursor); isListing {
+	if _, first, last, isListing := source.UnwrapListing(cursor); isListing {
 		endsListing = last
-		listing = &store.ListingPage{Start: !readingListing, IDs: namedIDs(changes)}
-		if relisted = !readingListing && c.Cursor != ""; relisted {
+		listing = &store.ListingPage{Start: first, IDs: namedIDs(changes)}
+		if relisted = first && c.Cursor != ""; relisted {
 			s.logger.Info("capsa: a connection's cursor is no longer the provider's; the folder is listed again",
 				"connection", c.ID, "provider", c.Provider)
 		}
@@ -463,7 +466,7 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	// change log's — for the pass that follows reads the log, not the listing.
 	keep := cursor
 	if endsListing {
-		keep, _, _ = source.UnwrapListing(cursor)
+		keep, _, _, _ = source.UnwrapListing(cursor)
 	}
 	// A relist writes its row on the page that begins it and on the one that ends it, changed or not: the provider
 	// forgetting a cursor is the connection's own change, and a listing of more than one page carries the fact.

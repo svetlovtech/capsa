@@ -100,7 +100,7 @@ func TestChangesFirstPassListsTheFolderThenKeepsTheStartToken(t *testing.T) {
 	assert.Equal(t, source.Change{ExternalID: "f1", Name: "notes.txt", Path: "notes.txt", MediaType: "text/plain", Size: 12,
 		Hash: "aa", ModifiedAt: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC), Link: "https://drive.google.com/file/d/f1"}, changes[0])
 	assert.Equal(t, "f3", changes[1].ExternalID, "the provider's own format, a filtered type and an over-bound size are no change")
-	inner, last, ok := source.UnwrapListing(cur)
+	inner, _, last, ok := source.UnwrapListing(cur)
 	require.True(t, ok, "the listing's cursor is in the envelope")
 	assert.False(t, last, "the listing goes on")
 	var c cursor
@@ -111,7 +111,7 @@ func TestChangesFirstPassListsTheFolderThenKeepsTheStartToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "f6", changes[0].ExternalID)
-	inner, last, ok = source.UnwrapListing(cur)
+	inner, _, last, ok = source.UnwrapListing(cur)
 	require.True(t, ok)
 	assert.True(t, last, "the listing ended with this page")
 	assert.Equal(t, encode(cursor{K: kChg, P: "start-1"}), inner, "the change log behind the start token")
@@ -152,13 +152,13 @@ func TestChangesAnswersABareListingCursorBare(t *testing.T) {
 
 	_, cur, err := s.Changes(context.Background(), bare, 100)
 	require.NoError(t, err)
-	_, _, enveloped := source.UnwrapListing(cur)
+	_, _, _, enveloped := source.UnwrapListing(cur)
 	assert.False(t, enveloped, "a bare cursor is answered bare: %q", cur)
 	assert.Equal(t, last, cur, "the last page's cursor is the change log's")
 
-	_, cur, err = s.Changes(context.Background(), source.WrapListing(bare, false), 100)
+	_, cur, err = s.Changes(context.Background(), source.WrapListing(bare, false, false), 100)
 	require.NoError(t, err)
-	inner, isLast, enveloped := source.UnwrapListing(cur)
+	inner, _, isLast, enveloped := source.UnwrapListing(cur)
 	assert.True(t, enveloped, "the envelope is answered to a cursor that came in one: %q", cur)
 	assert.True(t, isLast)
 	assert.Equal(t, last, inner)

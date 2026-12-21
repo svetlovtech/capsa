@@ -81,7 +81,7 @@ func TestChangesFirstPassListsTheFolderAndKeepsTheProvidersCursor(t *testing.T) 
 
 	changes, cur, err := s.Changes(context.Background(), "", 50)
 	require.NoError(t, err)
-	inner, last, ok := source.UnwrapListing(cur)
+	inner, _, last, ok := source.UnwrapListing(cur)
 	require.True(t, ok, "the listing's cursor is in the envelope")
 	assert.False(t, last, "the listing goes on: has_more")
 	assert.Equal(t, "cur-1", inner, "the provider's cursor is kept inside the envelope")
@@ -154,10 +154,12 @@ func TestChangesAResetCursorListsTheFolderAgain(t *testing.T) {
 	f.SetPages(map[string]dropboxtest.Page{"cur-old": {Reset: true}})
 	s := newSource(t, f, source.Options{})
 
-	changes, cur, err := s.Changes(context.Background(), "cur-old", 50)
+	// The cursor is the listing's own, a page that is not its first: the call reads a listing and begins another.
+	changes, cur, err := s.Changes(context.Background(), source.WrapListing("cur-old", false, false), 50)
 	require.NoError(t, err)
-	inner, last, ok := source.UnwrapListing(cur)
+	inner, first, last, ok := source.UnwrapListing(cur)
 	require.True(t, ok, "the listing again answers the envelope: the caller sees the page is a listing's")
+	assert.True(t, first, "and that it begins a listing: the one asked for is left behind, its marks mean nothing")
 	assert.True(t, last, "the listing has one page")
 	assert.Equal(t, "cur-9", inner)
 	assert.Len(t, changes, 1)

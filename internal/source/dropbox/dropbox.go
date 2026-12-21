@@ -245,7 +245,7 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 	}
 	// UnwrapListing answers the inner cursor, then whether the listing ends with the page that gave it, then whether
 	// the cursor carried the envelope at all.
-	inner, last, listing := source.UnwrapListing(cursor)
+	inner, _, last, listing := source.UnwrapListing(cursor)
 	if inner == "" {
 		return s.list(ctx, listArg{Path: s.root, Limit: n})
 	}
@@ -259,7 +259,7 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 		return nil, "", err
 	}
 	if listing && !last {
-		return out.changes(s), source.WrapListing(out.Cursor, !out.HasMore), nil
+		return out.changes(s), source.WrapListing(out.Cursor, false, !out.HasMore), nil
 	}
 	return out.changes(s), out.Cursor, nil
 }
@@ -270,7 +270,7 @@ func (s *src) list(ctx context.Context, a listArg) ([]source.Change, string, err
 	if err != nil {
 		return nil, "", err
 	}
-	return out.changes(s), source.WrapListing(out.Cursor, !out.HasMore), nil
+	return out.changes(s), source.WrapListing(out.Cursor, true, !out.HasMore), nil
 }
 
 func (s *src) page(ctx context.Context, p string, body any) (page, error) {

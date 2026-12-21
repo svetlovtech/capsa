@@ -356,7 +356,11 @@ pass until the last page. Dropbox answers a continuation whose cursor it
 invalidated with `reset` of `error_summary`, and the source starts the listing
 again inside the same call: the connection is never `refused`, its backoff
 does not grow, and one line of the log says «relisted» with the connection's
-id and the provider's name alone (2026-12-21). Google Drive's page tokens do
+id and the provider's name alone (2026-12-21). The envelope says of its page
+that it begins a listing — `WrapListing(inner, first, last)` — so the pass
+hands the page to the store as a first one: the listing left behind stands for
+nothing, its number is replaced, and the files it had marked are absent under
+the new one once that listing's last page lands — never kept for good. Google Drive's page tokens do
 not expire — `changes.list`, read on 2026-12-21: «The page token doesn't
 expire», of `nextPageToken` and `newStartPageToken` — and its pages name no
 answer for one it no longer knows: a refused page is the backoff, as before.

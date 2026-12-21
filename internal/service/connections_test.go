@@ -420,13 +420,13 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c1", false), nil
+			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c1", true, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			_, err := f.repo.ConnectionSynced(t.Context(), c.ID, source.WrapListing("c1", false), "the-rival's", time.Now(), nil, nil)
+			_, err := f.repo.ConnectionSynced(t.Context(), c.ID, source.WrapListing("c1", true, false), "the-rival's", time.Now(), nil, nil)
 			require.NoError(t, err)
 			require.NoError(t, err)
-			return []source.Change{}, source.WrapListing("c2", true), nil
+			return []source.Change{}, source.WrapListing("c2", false, true), nil
 		},
 	}
 	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
@@ -434,7 +434,7 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	assert.Equal(t, "", status)
 	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts)
 	row, _ := f.repo.GetConnection(t.Context(), c.ID)
-	assert.Equal(t, source.WrapListing("c1", false), row.Cursor, "the first page's cursor, enveloped: the listing goes on")
+	assert.Equal(t, source.WrapListing("c1", true, false), row.Cursor, "the first page's cursor, enveloped: the listing goes on")
 
 	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
 	require.NoError(t, err)
@@ -466,13 +466,13 @@ func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRiva
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("b")}, source.WrapListing("c2", true), nil
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
 		},
 		func() ([]source.Change, string, error) {
-			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
 		},
 	}
 	row = c
@@ -568,12 +568,12 @@ func TestConnectionPassWritesRelistedOnTheRowThatBeginsARelist(t *testing.T) {
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) {
-			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c0", true), nil
+			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c0", true, true), nil
 		},
-		func() ([]source.Change, string, error) { return nil, source.WrapListing("c1", false), nil },
-		func() ([]source.Change, string, error) { return nil, source.WrapListing("c2", true), nil },
-		func() ([]source.Change, string, error) { return nil, source.WrapListing("c3", false), nil },
-		func() ([]source.Change, string, error) { return nil, source.WrapListing("c4", true), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c1", true, false), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c2", false, true), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c3", true, false), nil },
+		func() ([]source.Change, string, error) { return nil, source.WrapListing("c4", false, true), nil },
 	}
 	syncRows := func() []map[string]any {
 		t.Helper()
