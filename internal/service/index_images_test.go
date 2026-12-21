@@ -269,7 +269,7 @@ type downImage struct {
 	calls int
 }
 
-func (d *downImage) EmbedImage(_ context.Context, images []embed.Image) ([][]float32, error) {
+func (d *downImage) EmbedImage(_ context.Context, _ []embed.Image) ([][]float32, error) {
 	d.calls++
 	return nil, &embed.ClassError{Class: embed.ClassUnreachable}
 }
