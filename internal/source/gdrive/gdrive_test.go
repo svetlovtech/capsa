@@ -190,10 +190,7 @@ func TestChangesRenewsARunOutTokenOnce(t *testing.T) {
 	_, _, err := s.Changes(context.Background(), encode(cursor{K: kChg, P: "p1"}), 10)
 	require.NoError(t, err)
 	// The token in memory is not the provider's any more: the first answer is 401, the exchange makes another.
-	in := s.(*src)
-	in.mu.Lock()
-	in.access = "at-old"
-	in.mu.Unlock()
+	f.SetToken("at-2")
 	_, _, err = s.Changes(context.Background(), encode(cursor{K: kChg, P: "p1"}), 10)
 	require.NoError(t, err)
 	assert.Equal(t, 2, f.TokenCalls())
