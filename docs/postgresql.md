@@ -1659,6 +1659,11 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
   `connection.sync` row is written there, last. `UpdateConnection` with another root stands the cursor empty
   and the next pass now.
+- **A gone-write under the number.** `AssetInput.UnderListing`, when positive, is the number of the connection's
+  listing the write was decided under: in the changed lane the request holds the connection's row to it
+  (`FOR SHARE`, so a page that would move the number waits for the write), another number answers
+  `ErrListingMoved` before the row is sent, and nothing of the write lands — the concept with it. The
+  reconciliation's gone-writes carry it; a page's own deletions carry none.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
   asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
   answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row

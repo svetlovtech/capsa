@@ -62,6 +62,7 @@ func Connections(t *testing.T, newStore Factory) {
 	})
 	t.Run("a listing's page marks its files, the absent are a page of the connection's alone, and a finished reconciliation clears the number", func(t *testing.T) {
 		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
+		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
 		anotherRootIsAFirstPassAgain(t, newStore)
@@ -489,6 +490,53 @@ func anAssetIsFoundByTheProvidersId(t *testing.T, newStore Factory) {
 	require.NoError(t, err, "found in the trash too")
 	assert.Equal(t, "files/one", path)
 	assert.Equal(t, 2, version, "the trash hides the concept and writes no version")
+}
+
+// aGoneWriteUnderAnotherListingIsRefused: an asset's write that names the connection's listing (UnderListing) lands
+// only while the connection stands at that number — another answers ErrListingMoved, and neither the row nor the
+// concept is written; under the number that stands it lands.
+func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+	gone := func(ext string, listing int) error {
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+			MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: listing}})
+		return err
+	}
+	stands := func(ext string) {
+		t.Helper()
+		a, _, version, err := r.AssetByExternal(ctx, made.ID, ext)
+		require.NoError(t, err)
+		assert.Equal(t, store.AssetPending, a.State, "the row of %s stands", ext)
+		assert.Equal(t, 1, version, "the concept of %s was not written", ext)
+	}
+
+	// The connection reads no listing: a write naming a number is refused, and nothing of it landed.
+	require.ErrorIs(t, gone("ext-1", 1), store.ErrListingMoved)
+	stands("ext-1")
+
+	// Under the number that stands the write lands; under one the connection left, it is refused again.
+	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.NoError(t, gone("ext-1", 1))
+	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetGone, a.State)
+	assert.Equal(t, 2, version)
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-2", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.ErrorIs(t, gone("ext-2", 1), store.ErrListingMoved)
+	stands("ext-2")
 }
 
 // connectionAsset seeds an asset a pass took: pending, the connection's, under files/<ext>.
