@@ -55,14 +55,18 @@ const (
 	// placement locks the token's row in the statement itself, FOR SHARE: every write that takes the address away or
 	// starts the delivery over takes that row exclusively, so a placement that begins under a clear waits for it and
 	// reads the address again when it goes on — it writes no cursor for a webhook the clear took away. Two placements
-	// of one token, on two logs, meet no lock of each other's.
+	// of one token, on two logs, meet no lock of each other's. A cursor stands where one is placed already: two
+	// servers' passes that saw one log unplaced each read a head, and the second moves the first's cursor nowhere —
+	// the changes between the two heads are neither skipped nor posted twice. The set stands the cursors unplaced,
+	// and a log unplaced is placed again.
 	//
 	placeWebhookCursorSQL = `WITH live AS (
 		SELECT id FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL FOR SHARE
 	)
 	INSERT INTO token_webhook_cursors (token_id, database, cursor)
 	SELECT $1::text, $2::text, $3::bigint WHERE EXISTS (SELECT 1 FROM live)
-	ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor`
+	ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor
+			WHERE token_webhook_cursors.cursor IS NULL`
 	deliverWebhookCursorSQL = `UPDATE token_webhook_cursors c
 		SET cursor = $3, attempts = 0, next_attempt_at = NULL, last_status = $4, failing_since = NULL
 		WHERE c.token_id = $1 AND c.database = $2
@@ -369,7 +373,8 @@ func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, e
 
 // WebhookCursorPlaced puts a webhook's cursor on the log of a base in a database of its own at the head of that
 // base's feed, making the row where none stands. A token with no webhook, or none by that id, writes no row: the
-// statement is no error.
+// statement is no error. A cursor placed on that log already is moved nowhere: only a row unplaced — none, or one
+// the set stood unplaced — takes the head.
 func (s *Store) WebhookCursorPlaced(ctx context.Context, id, database string, cursor int64) error {
 	if _, err := s.db.ExecContext(ctx, placeWebhookCursorSQL, id, database, cursor); err != nil {
 		return fmt.Errorf("place webhook cursor: %w", mapErr(err))

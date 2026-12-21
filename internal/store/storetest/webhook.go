@@ -411,6 +411,56 @@ func Webhook(t *testing.T, newStore Factory) {
 		assert.Empty(t, due[0].WebhookCursors)
 	})
 
+	t.Run("a placed cursor is not placed again: a second pass's head moves it nowhere, and a log the set stood unplaced takes one", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		made, err := r.CreateToken(ctx, "agent-1", "hash-1", "mem_", []string{store.ScopeRead}, nil, nil)
+		require.NoError(t, err)
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookURL, webhookSecret, nil)
+		require.NoError(t, err)
+		theCursor := func(t *testing.T) *store.WebhookCursor {
+			t.Helper()
+			due, err := r.WebhookDue(ctx, time.Now())
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.Len(t, due[0].WebhookCursors, 1, "one row, the log's")
+			return &due[0].WebhookCursors[0]
+		}
+		standsAt := func(t *testing.T, want int64) {
+			t.Helper()
+			c := theCursor(t)
+			require.NotNil(t, c.Cursor)
+			assert.Equal(t, want, *c.Cursor)
+		}
+
+		// Two servers' passes saw the log unplaced and each read a head: the first places, and the second's — ahead
+		// of the first's — is not written over it.
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 3))
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 9))
+		standsAt(t, 3)
+
+		// The first pass's deliveries move the cursor; a late placement ahead of it moves it nowhere, and the state
+		// of the delivery stands with it.
+		require.NoError(t, r.WebhookCursorDelivered(ctx, made.ID, "db_a", 5, 200))
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 9))
+		standsAt(t, 5)
+		c := theCursor(t)
+		require.NotNil(t, c.LastStatus)
+		assert.Equal(t, 200, *c.LastStatus)
+
+		// The slow reader read its head before the first pass placed, and places it after: behind the cursor, it
+		// moves the cursor nowhere — what was delivered is not posted again.
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 4))
+		standsAt(t, 5)
+
+		// The set stands the cursors unplaced — the row stays, its cursor NULL — and the next pass places the log.
+		_, err = r.SetTokenWebhook(ctx, made.ID, webhookOtherURL, webhookSecret, nil)
+		require.NoError(t, err)
+		assert.Nil(t, theCursor(t).Cursor)
+		require.NoError(t, r.WebhookCursorPlaced(ctx, made.ID, "db_a", 11))
+		standsAt(t, 11)
+	})
+
 	t.Run("a due token comes with the account it is made for as it stands at the read, cut by nothing in the store", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()

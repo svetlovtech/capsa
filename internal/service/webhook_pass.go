@@ -102,9 +102,10 @@ type WebhookPassStats struct {
 // is not its news. A post the receiver does not take ends the token's pass: the next attempt is the backoff's
 // and the fifth failure gives the change up. A token cleared or revoked under its post writes nothing, and the
 // pass ends there. Two servers on one database may post one change twice: the delivery is at least once, and a
-// receiver reads the cursor to tell one. A pass that finds nothing does nothing. The token's account is read with
-// it, as at every door, and the token is cut to what the account holds to-day before a log is asked: a base whose
-// grant was revoked is walked no more, and its cursor stays where it was.
+// receiver reads the bundle and the cursor to tell one — a base's log is numbered on its own, and one number
+// stands on another change of another log. A pass that finds nothing does nothing. The token's account is read
+// with it, as at every door, and the token is cut to what the account holds to-day before a log is asked: a base
+// whose grant was revoked is walked no more, and its cursor stays where it was.
 func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 	var out WebhookPassStats
 	now := s.now()

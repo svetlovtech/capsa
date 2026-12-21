@@ -1706,20 +1706,27 @@ database)` is the key, and `cursor`, `attempts`, `next_attempt_at`,
 `last_status`, `failing_since` and `given_up` mean what the token's columns do,
 for that log alone. No row is a cursor not yet placed: the pass makes the row at
 a base's first turn and puts the cursor at the head of that base's feed, and
-nothing is posted from that log before.
+nothing is posted from that log before. A placed cursor is not placed again:
+two servers' passes that saw one log unplaced each read a head, and the second
+moves the first's cursor nowhere — the changes between the two heads are
+neither skipped nor posted twice. A set stands the cursors unplaced — the row
+stays, its cursor NULL — and an unplaced one is placed.
 
 - **The walk and the bounds.** The order is each feed's own: the delivery is
   at least once and ordered within a base, never across — across bases it is
-  the registry's. The bounds are the pass's in all — 50 changes over the home's
-  log and every base's, 10 seconds a post, five attempts and the backoff of
-  1, 5, 15 and 60 minutes. A backoff on one log holds no other: a token is due
-  when any of its logs is, and a log whose next attempt stands is not asked. A
-  database that cannot be opened is skipped with a line at debug, its cursor
-  left where it is. With the setting off no row is made and the home's log
-  alone is read, as before.
+  the registry's. A repeat is told by the bundle and the cursor together, as
+  the event carries both: a base's log is numbered on its own, and the same
+  number stands on another change of another log. The bounds are the pass's in
+  all — 50 changes over the home's log and every base's, 10 seconds a post,
+  five attempts and the backoff of 1, 5, 15 and 60 minutes. A backoff on one
+  log holds no other: a token is due when any of its logs is, and a log whose
+  next attempt stands is not asked. A database that cannot be opened is skipped
+  with a line at debug, its cursor left where it is. With the setting off no
+  row is made and the home's log alone is read, as before.
 - **The writes.** `WebhookCursorPlaced` makes the row where none stands and puts
-  the cursor there — on a token that names a webhook alone, else nothing is
-  written and it is no error. `WebhookCursorDelivered` moves the cursor and
+  the cursor there where none is placed — on a token that names a webhook
+  alone, else nothing is written and it is no error; where a cursor is placed
+  already, nothing is written either. `WebhookCursorDelivered` moves the cursor and
   clears the failure; `WebhookCursorFailed` keeps the cursor, counts the attempt
   and sets the next, and a next attempt NULL gives the change up — the cursor
   moves to it and the count of the given up grows once, as on the home's. Each
