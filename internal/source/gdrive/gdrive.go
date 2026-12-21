@@ -131,7 +131,11 @@ func encode(c cursor) string {
 }
 
 // Changes is source.Source.Changes. n is the page's size as the provider takes it: 100 when none is named, 1000
-// at most.
+// at most. Every page of the listing — the first pass's, and the one a cursor the provider no longer knows starts
+// again — answers its cursor in the envelope of a listing (source.WrapListing); the last page's inner cursor is
+// the change log's. The other pages answer the source's own cursor. A change log's page token the provider no
+// longer knows stands refused: the provider's pages name no answer for one (changes.list and its guide, read on
+// 2026-12-21, say the tokens do not expire and name no status), so the source takes the backoff and stands.
 func (s *src) Changes(ctx context.Context, cur string, n int) ([]source.Change, string, error) {
 	if n <= 0 {
 		n = 100
@@ -139,6 +143,7 @@ func (s *src) Changes(ctx context.Context, cur string, n int) ([]source.Change, 
 	if n > maxPage {
 		n = maxPage
 	}
+	cur, _, _ = source.UnwrapListing(cur)
 	if cur == "" {
 		start, err := s.start(ctx)
 		if err != nil {
@@ -171,7 +176,8 @@ func (s *src) start(ctx context.Context) (string, error) {
 
 // list reads one page of the folder's listing — the folder's files alone, not trashed. A page token the provider
 // refuses starts the listing again from its first page, once: the files seen again change nothing. The cursor
-// kept is the next listing page, or — at the end — the change log behind the start token.
+// answered is the listing's, in the envelope: the next listing page's, or — at the end, the page that says last —
+// the change log behind the start token.
 func (s *src) list(ctx context.Context, c cursor, n int, restart bool) ([]source.Change, string, error) {
 	q := "'" + s.root + "' in parents and trashed = false"
 	var out struct {
@@ -198,9 +204,9 @@ func (s *src) list(ctx context.Context, c cursor, n int, restart bool) ([]source
 	}
 	if out.Next != "" {
 		c.P = out.Next
-		return changes, encode(c), nil
+		return changes, source.WrapListing(encode(c), false), nil
 	}
-	return changes, encode(cursor{K: kChg, P: c.S}), nil
+	return changes, source.WrapListing(encode(cursor{K: kChg, P: c.S}), true), nil
 }
 
 // changePage reads one page of the change log behind the page token. The cursor kept is the next page's token, or

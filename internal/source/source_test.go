@@ -62,3 +62,24 @@ func TestARegistryBuildsAConnectionsSourceByName(t *testing.T) {
 	require.True(t, errors.Is(err, ErrRefused))
 	assert.False(t, errors.Is(ErrRefused, ErrCredential), "the two refusals are told apart")
 }
+
+// The envelope: a listing's cursor answers its inner one and its last page's mark, whatever the inner one holds;
+// a cursor without it — a provider's own, a source's JSON, a JSON of another shape, an envelope without an inner
+// cursor — is answered as it stands and is not a listing's.
+func TestTheEnvelopeOfAListing(t *testing.T) {
+	for _, inner := range []string{"AAEvnXN0abcd", `{"k":"chg","p":"start-1"}`, "a cursor with \"quotes\" and é"} {
+		for _, last := range []bool{false, true} {
+			got, gotLast, ok := UnwrapListing(WrapListing(inner, last))
+			require.True(t, ok)
+			assert.Equal(t, inner, got)
+			assert.Equal(t, last, gotLast)
+		}
+	}
+	for _, bare := range []string{"", "AAEvnXN0abcd", `{"k":"chg","p":"start-1"}`, `{"k":"list","s":"s-1","p":"p-1"}`,
+		`{"capsa":"other","cursor":"x"}`, `{"capsa":"listing","cursor":""}`, `{"capsa":"listing","last":true}`, "not json"} {
+		inner, last, ok := UnwrapListing(bare)
+		assert.False(t, ok, "the cursor %q", bare)
+		assert.False(t, last, "the cursor %q", bare)
+		assert.Equal(t, bare, inner, "the cursor %q", bare)
+	}
+}

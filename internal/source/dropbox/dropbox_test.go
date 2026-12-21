@@ -81,7 +81,10 @@ func TestChangesFirstPassListsTheFolderAndKeepsTheProvidersCursor(t *testing.T) 
 
 	changes, cur, err := s.Changes(context.Background(), "", 50)
 	require.NoError(t, err)
-	assert.Equal(t, "cur-1", cur, "the provider's cursor is kept as it came")
+	inner, last, ok := source.UnwrapListing(cur)
+	require.True(t, ok, "the listing's cursor is in the envelope")
+	assert.False(t, last, "the listing goes on: has_more")
+	assert.Equal(t, "cur-1", inner, "the provider's cursor is kept inside the envelope")
 	require.Len(t, changes, 2)
 	assert.Equal(t, source.Change{ExternalID: "/notes/a.txt", Name: "a.txt", Path: "/notes/a.txt",
 		MediaType: "application/octet-stream", Size: 5, Hash: "h-1",
@@ -153,7 +156,10 @@ func TestChangesAResetCursorListsTheFolderAgain(t *testing.T) {
 
 	changes, cur, err := s.Changes(context.Background(), "cur-old", 50)
 	require.NoError(t, err)
-	assert.Equal(t, "cur-9", cur)
+	inner, last, ok := source.UnwrapListing(cur)
+	require.True(t, ok, "the listing again answers the envelope: the caller sees the page is a listing's")
+	assert.True(t, last, "the listing has one page")
+	assert.Equal(t, "cur-9", inner)
 	assert.Len(t, changes, 1)
 	assert.Contains(t, f.Calls()[1], "cursor=cur-old")
 	assert.Contains(t, f.Calls()[2], "POST /2/files/list_folder path=/notes", "the listing starts again")
