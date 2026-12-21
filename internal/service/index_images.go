@@ -98,7 +98,9 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 		return fmt.Errorf("embed pictures: %w", ctx.Err())
 	}
 	if batchErr == nil {
-		return s.storeImages(ctx, repo, kept, vecs)
+		n, err := s.storeImages(ctx, repo, kept, vecs)
+		total.Images += n
+		return err
 	}
 	stored := 0
 	for i := range kept {
@@ -117,10 +119,12 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 			}
 			continue
 		}
-		if err := s.storeImages(ctx, repo, kept[i:i+1], one); err != nil {
+		n, err := s.storeImages(ctx, repo, kept[i:i+1], one)
+		if err != nil {
 			return err
 		}
-		stored++
+		total.Images += n
+		stored += n
 	}
 	return nil
 }
@@ -159,26 +163,28 @@ func (s *Service) imageOf(ctx context.Context, p *store.PendingImage) (embed.Ima
 }
 
 // storeImages stores each picture's vector — as a text's is stored, under the version, with the model that made
-// it — and, where it was stored, puts the asset at embedded: the reason cleared, the stamp written. A concept
-// written again meanwhile kept its old chunk's vector out: that chunk is the new write's to embed, and its asset's
-// state is left to that write.
-func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []store.PendingChunk, vecs [][]float32) error {
+// it — and, where it was stored, puts the asset at embedded: the reason cleared, the stamp written. It answers how
+// many were stored. A concept written again meanwhile kept its old chunk's vector out: that chunk is the new write's
+// to embed, and its asset's state is left to that write.
+func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []store.PendingChunk, vecs [][]float32) (int, error) {
 	if len(vecs) != len(chunks) {
-		return fmt.Errorf("store embeddings: %d vectors for %d pictures", len(vecs), len(chunks))
+		return 0, fmt.Errorf("store embeddings: %d vectors for %d pictures", len(vecs), len(chunks))
 	}
+	stored := 0
 	for i, c := range chunks {
 		n, err := repo.SetChunkEmbeddings(ctx, c.ConceptID, c.Version, s.chunkIdentity(), []int{c.Ord}, [][]float32{vecs[i]})
 		if err != nil {
-			return fmt.Errorf("store embeddings: %w", err)
+			return stored, fmt.Errorf("store embeddings: %w", err)
 		}
 		if n == 0 {
 			continue
 		}
 		if _, err := repo.SetAssetEmbedded(ctx, c.ConceptID); err != nil {
-			return fmt.Errorf("store embeddings: %w", err)
+			return stored, fmt.Errorf("store embeddings: %w", err)
 		}
+		stored++
 	}
-	return nil
+	return stored, nil
 }
 
 // imageUnembedded puts a picture's asset at embedded with the reason it stands without a vector, and counts it

@@ -438,19 +438,26 @@ unchanged.
 **An image.** No text: its chunk is one, of an empty text, and a vector only if
 the model takes an image. `embed.Kind` says which side of a search a text is on
 (`embed.go:6-7`), not what a model takes; the capability is declared by the
-provider:
+provider, and `Provider` itself is not grown — a provider built before the
+capability takes text alone, and the service asks through `embed.ImageEmbedderOf`:
 
 ```go
 // internal/embed
 type Modality uint8
-const (Text Modality = 1 << iota; Image; Document)
-// Modalities is what a provider takes; Provider grows it, and EmbedImage.
+const (ModalityText Modality = 1 << iota; ModalityImage; ModalityDocument)
+type Image struct{ MediaType string; Data []byte }
+// ImageEmbedder is a Provider that embeds pictures too.
 Modalities() Modality
+EmbedImage(ctx context.Context, images []Image) ([][]float32, error)
 ```
 
-A model without `Image` leaves the image's chunk pending no longer: the asset's
-state is `embedded` with `image_unembedded` in `capsa stats`. **pplx-embed-v2,
-looked up on 2026-12-20** ([Create Embeddings](https://docs.perplexity.ai/api-reference/embeddings-post)):
+The OpenAI-compatible client (`internal/embed/image.go`) declares pictures by the
+model's name, sends each as a base64 data URI under `input_type: document` and
+`encoding_format: base64_int8`, in batches under the model's count and byte
+bounds, and decodes the packed answer: one signed byte a dimension. The wrappers
+carry it: `Cached` keeps a picture's vector by the model's name and the bytes'
+hash — never the bytes; `Failover` asks a mirror only when it takes pictures too.
+**pplx-embed-v2, looked up on 2026-12-21** ([Create Embeddings](https://docs.perplexity.ai/api-reference/embeddings-post)):
 the models `pplx-embed-v2-context-0.6b` and `pplx-embed-v2-context-9b` take
 «a string, an array of strings, pre-chunked documents … or image objects»; an
 image is a base64 data URI (`data:image/png;base64,…`) — JPEG, PNG and WebP,
@@ -458,9 +465,27 @@ not an animated one; at most 96 images and 20 MB of base64 image data a request;
 `input_type` is required for v2 (`query` or `document`), and an image requires
 `document`; `dimensions` — 1024 for the 0.6b (not MRL-trained), 1024 or 2048
 for the 9b; `encoding_format` — `base64_int8` (the default) or
-`base64_binary`: the vector comes back packed, not as floats. The step that builds an image's vector takes these
-three facts — the data URI, `input_type`, the int8 decoding — before it names a
-model in a setting.
+`base64_binary`: the vector comes back packed, not as floats. No figure of the
+model is claimed: none was measured (docs/benchmark.md names none).
+
+What stands (`internal/service/index_images.go`, the pictures' step of the
+indexing pass, after the texts' on every database): the chunks of an empty text
+pending for the configured identity are listed by the rule of the chunks — never
+by the asset's state, so a model switched to one that takes pictures, run by
+`capsa index`, lists what a model without the capability left —, each is read
+from the file store under its hash within `CAPSA_FILE_MAX_MB`, and its vector is
+stored as a text's is, under the concept's version and with the model that made
+it. A model without the capability embeds nothing: in one statement every
+picture pending for it stands at `embedded` with the reason `no_capability`
+(`assets.unembedded`, the migration `0032`), and the ticks that follow write
+nothing. A picture refused by name — a type the model does not take (`type`),
+over the bound (`large`), bytes the store holds not (`no_bytes`), a refusal
+alone (`refused`) — stands at embedded with its reason and no vector; a failure
+that names none ends the step and the pictures wait for the next pass.
+`capsa stats` answers `image_unembedded` with its detail, `image_unembedded_by`
+— a figure a reason, and `waiting` for a picture the pass has not judged — and
+`capsa index` names the count on stderr. A path and a reason reach a log line;
+never a byte.
 
 ### 6. The doors
 
@@ -537,7 +562,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
 | Yandex Disk as a source | `source.Source` by the modified time | the worker's list |
 | The console's page | the connections, their state, the assets of a bundle | none — a section of the console's rail |
-| An image by a multimodal model | `embed.Provider` grown by `Modalities`, and its wrappers (`Cached`, `Failover`) | none — the provider is the leaf (`internal/embed`) |
+| An image by a multimodal model | `embed.ImageEmbedder` (`Modalities`, `EmbedImage`) beside `Provider`, asked for through `ImageEmbedderOf`; the wrappers carry it; the pictures' step of the indexing pass; `assets.unembedded` (the migration `0032`) | done — the provider is the leaf (`internal/embed`); no figure of the model is claimed |
 
 Each is a plugin's group in `internal/plugin` or a part of the core, as the
 step that builds it decides on the tree of its day; a plugin off is a feature

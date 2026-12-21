@@ -56,7 +56,7 @@ func (s *Store) ListPendingImagesAfter(ctx context.Context, limit int, model str
 // (the stamp written, the reason cleared) when reason is "", or embedded with the reason and no vector. A row that
 // already says it is not written. No version is asked: the caller stores the vectors under the concept's version
 // first, and writes the state only for what it stored.
-func (s *Store) assetStamped(ctx context.Context, what string, q string, args ...any) (bool, error) {
+func (s *Store) assetStamped(ctx context.Context, what, q string, args ...any) (bool, error) {
 	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", what, mapErr(err))
