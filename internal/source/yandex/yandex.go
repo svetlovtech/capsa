@@ -49,6 +49,7 @@ package yandex
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -117,7 +118,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	if client == nil {
 		client = &http.Client{Timeout: timeout}
 	}
-	var tok token
+	var tok authorizer
 	switch {
 	case c.AccessToken != "" && c.ClientID == "" && c.ClientSecret == "" && c.RefreshToken == "":
 		tok = fixedToken(c.AccessToken)
@@ -135,8 +136,8 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 		token: tok}, nil
 }
 
-// token is what the requests are authorized by: the refresh grant's two methods, or a fixed token's.
-type token interface {
+// authorizer is what the requests are authorized by: the refresh grant's two methods, or a fixed token's.
+type authorizer interface {
 	Token(ctx context.Context) (string, error)
 	Drop()
 }
@@ -174,7 +175,7 @@ type src struct {
 	opts   source.Options
 	client *http.Client
 	// token answers the access token: the grant's, exchanged when it is asked for, or the fixed one.
-	token token
+	token authorizer
 }
 
 // inRoot says whether p is a file of the connection's folder — the folder's own files alone, as the listing is
@@ -345,7 +346,7 @@ func (r *resource) change() (source.Change, bool) {
 	if ch.Name == "" {
 		ch.Name = r.Path[strings.LastIndex(r.Path, "/")+1:]
 	}
-	if b, err := hex.DecodeString(r.MD5); err == nil && len(b) == 16 {
+	if b, err := hex.DecodeString(r.MD5); err == nil && len(b) == md5.Size {
 		ch.Hash = "md5:" + strings.ToLower(r.MD5)
 	}
 	ch.ModifiedAt, _ = r.modifiedAt()
