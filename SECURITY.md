@@ -268,9 +268,9 @@ itself, so a chunk is findable by its words from the moment it is written.
   cursor past it and is counted on the token.
 
 **A connection's credential never leaves the database but for the provider.**
-A source's connection (Google Drive to-day) keeps what its provider is called
-with — a refresh token with the application's id and secret — in
-`connection_secrets`, protected as the database's own disk is
+A source's connection (Google Drive and Dropbox to-day) keeps what its
+provider is called with — a refresh token with the application's id and
+secret — in `connection_secrets`, protected as the database's own disk is
 ([docs/hardening.md](docs/hardening.md)): the service reads it in the one
 method that builds the provider's source, and it is in no listing, no log
 line, no error and no answer. The source's client talks to the provider's
