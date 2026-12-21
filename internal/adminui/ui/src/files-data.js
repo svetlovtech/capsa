@@ -70,14 +70,15 @@ export const providersOf = (answer) => (Array.isArray(answer?.providers) ? answe
 // connectionTitle is what a row of a file says of its connection: the title of the connection whose id is the
 // file's, else its kind (`upload`), else «no connection» — a connection forgotten leaves the id empty.
 export function connectionTitle(row, connections) {
-  if (row?.connection_id) {
-    const c = connectionsOf({ connections }).find((x) => x?.id === row.connection_id)
-    if (!c) return 'a forgotten connection'
-    const t = String(c.title || '').trim()
-    return t || String(row?.kind || 'no connection')
-  }
-  if (row?.kind === 'connection') return 'no connection'
-  return String(row?.kind || 'no connection')
+  const kind = String(row?.kind || 'no connection')
+  if (!row?.connection_id) return kind === 'connection' ? 'no connection' : kind
+  // The connections not read yet — their panel is loading, or failed — name no title: the row says a
+  // connection, never that it is forgotten.
+  if (!Array.isArray(connections)) return 'a connection'
+  const c = connections.find((x) => x?.id === row.connection_id)
+  if (!c) return 'a forgotten connection'
+  const t = String(c.title || '').trim()
+  return t || kind
 }
 
 // sizeWords is a file's size in bytes as the page shows it — the bytes in the browser's words; the number is
@@ -110,6 +111,54 @@ export function syncWords(counts) {
   const updated = n(counts?.updated)
   const gone = n(counts?.gone)
   return `${changes} ${changes === 1 ? 'change' : 'changes'} — ${created} new, ${updated} changed, ${gone} gone`
+}
+
+// filesTo is the console's address of a base's page under a filter: the filter is the address's — a bookmark
+// keeps it — and the cursor never stands in it.
+export function filesTo(slug, { state, connection } = {}) {
+  const q = new URLSearchParams()
+  if (state) q.set('state', state)
+  if (connection) q.set('connection', String(connection))
+  const s = q.toString()
+  return `/files/${enc(slug)}${s ? `?${s}` : ''}`
+}
+
+// filterOf reads the page's filter from its address — ?state= one of the five and ?connection= an id — and
+// drops what the route would refuse; the page asks nothing ill-formed.
+export function filterOf(search) {
+  const q = new URLSearchParams(String(search || ''))
+  const state = q.get('state')
+  const connection = q.get('connection')
+  return {
+    state: ASSET_STATES.includes(state) ? state : '',
+    connection: /^[1-9]\d*$/.test(connection || '') ? connection : '',
+  }
+}
+
+// mimeTypesOf is the field of the mime types as the door takes it: split by commas and lines, each trimmed,
+// the empty ones out.
+export const mimeTypesOf = (text) =>
+  String(text || '')
+    .split(/[\n,]/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+
+// maxMBOf is the field of the bound as the door takes it: the whole megabytes typed, 0 for what is not one.
+export function maxMBOf(text) {
+  const t = String(text || '').trim()
+  return /^\d+$/.test(t) ? Number(t) : 0
+}
+
+// secretOf is the field of a secret as the door takes it: the provider's JSON as it was typed. What is not
+// JSON is a problem said in the dialog; the text is dropped with the call that carried it.
+export function secretOf(text) {
+  const t = String(text || '').trim()
+  if (!t) return { problem: 'The secret is due: the provider’s JSON, as its page gives it.' }
+  try {
+    return { value: JSON.parse(t) }
+  } catch {
+    return { problem: 'The secret is not JSON: paste it as the provider gives it.' }
+  }
 }
 
 // basesOf is /files's list: the bases the session is answered, by slug, a row without one left out.

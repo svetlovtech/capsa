@@ -15,11 +15,16 @@ import {
   connectionsOf,
   connectionsURL,
   cursorWords,
+  filterOf,
+  filesTo,
   hasDocument,
+  maxMBOf,
   mergePage,
+  mimeTypesOf,
   nextOf,
   pathSegments,
   providersOf,
+  secretOf,
   sizeWords,
   syncURL,
   syncWords,
@@ -44,6 +49,8 @@ test('no address of the module asks a byte of a file, a secret or the MCP door',
   const text = source('files-data.js')
     .split('\n')
     .filter((line) => !line.trimStart().startsWith('//'))
+    // The console's own address of the page (`/files/<slug>`, under /admin) is no address the page asks.
+    .filter((line) => !line.includes('return `/files/'))
     .join('\n')
   assert.doesNotMatch(text, /content=1/)
   assert.doesNotMatch(text, /\/files\//)
@@ -108,4 +115,34 @@ test('the providers are the server’s list, never one written in the page; the 
       { slug: 'b', title: 'Beta' },
     ],
   )
+})
+
+test('the filter is the address’s and the cursor never is: the console’s address under a filter, and what the page reads back from it', () => {
+  assert.equal(filesTo('notes'), '/files/notes')
+  assert.equal(filesTo('notes', { state: 'failed' }), '/files/notes?state=failed')
+  assert.equal(filesTo('notes', { state: 'gone', connection: '7' }), '/files/notes?state=gone&connection=7')
+  assert.equal(filesTo('a b'), '/files/a%20b')
+  assert.deepEqual(filterOf(''), { state: '', connection: '' })
+  assert.deepEqual(filterOf('?state=embedded&connection=12'), { state: 'embedded', connection: '12' })
+  // What the route would refuse is dropped: the page asks nothing ill-formed.
+  assert.deepEqual(filterOf('?state=read&state=nope&connection=0'), { state: 'read', connection: '' })
+  assert.deepEqual(filterOf('?state=nope&connection=x'), { state: '', connection: '' })
+})
+
+test('the make’s fields as the door takes them: the mime types by commas and lines, the bound in whole megabytes, the secret as JSON or a problem', () => {
+  assert.deepEqual(mimeTypesOf('application/pdf, text/markdown\nimage/png,'), ['application/pdf', 'text/markdown', 'image/png'])
+  assert.deepEqual(mimeTypesOf(''), [])
+  assert.equal(maxMBOf('12'), 12)
+  assert.equal(maxMBOf(' 5 '), 5)
+  assert.equal(maxMBOf('1.5'), 0)
+  assert.equal(maxMBOf(''), 0)
+  assert.deepEqual(secretOf('{"access_token": "invented"}'), { value: { access_token: 'invented' } })
+  assert.match(secretOf('').problem, /due/)
+  assert.match(secretOf('not json').problem, /not JSON/)
+  assert.equal('value' in secretOf('not json'), false)
+})
+
+test('a file names its connection by the title of its row; the connections not read yet name none', () => {
+  assert.equal(connectionTitle({ connection_id: 7, kind: 'connection' }, null), 'a connection')
+  assert.equal(connectionTitle({ connection_id: null, kind: 'upload' }, null), 'upload')
 })
