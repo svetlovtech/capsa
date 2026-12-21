@@ -1,0 +1,164 @@
+/* Files: the two panels of a base — the files, ruled rows of a path over its facts; the connections, a
+   row of a name over its facts with the actions at the right, and a narrow screen puts the actions under
+   the facts. The shapes are the console's, as the Trash's: the muted ink of a fact line, a segment a box of
+   its own. A state is a chip of the console's — no colour of good or bad. */
+
+.files-back {
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-control);
+}
+
+.files-toolbar {
+  margin-bottom: var(--space-3);
+}
+
+.files-section {
+  margin-top: var(--space-6);
+}
+
+.files-section > h2 {
+  margin: 0 0 var(--space-2);
+}
+
+.files-section > .help {
+  margin-bottom: var(--space-4);
+}
+
+/* The filter is two labelled controls and the way back to every file. */
+.files-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.files-filter label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--type-control);
+  /* A connection's title may be long, and the select is as wide as its longest option: the label shrinks
+     inside the row and the select inside the label, and never the page sideways. */
+  min-width: 0;
+  max-width: 100%;
+}
+
+.files-filter select {
+  max-width: 100%;
+}
+
+/* What the state select cannot say in an option: a line under the controls, where the filter is a gone row. */
+.files-gone-note {
+  margin: 0 0 var(--space-3);
+}
+
+.files-list,
+.files-bases {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files-list {
+  border-top: 1px solid var(--color-border);
+}
+
+/* A row takes the width it is given and never the page's: every box of it may shrink, a path wraps
+   anywhere, and the actions stand beside the facts where the width allows and under them where it does not. */
+.files-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.files-row-main {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.files-act {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.files-path,
+.files-name,
+.files-doc {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.files-path {
+  max-width: 100%;
+}
+
+.files-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.files-doc {
+  margin-top: var(--space-1);
+  font-size: var(--type-data);
+}
+
+/* A segment is a box of its own and is never cut between its characters — the path breaks after a
+   slash alone; a segment wider than the row scrolls inside its box. */
+.files-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.files-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  color: var(--color-muted);
+  font-size: var(--type-data);
+}
+
+/* The size is a figure at the row's right edge of the facts, tabular; the link's title is its target. */
+.files-size {
+  margin-left: auto;
+}
+
+.files-error,
+.files-synced {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+}
+
+.files-error {
+  color: var(--color-danger);
+}
+
+.files-bases li {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+@media (max-width: 760px) {
+  .files-row {
+    flex-direction: column;
+  }
+
+  .files-act {
+    width: 100%;
+  }
+}

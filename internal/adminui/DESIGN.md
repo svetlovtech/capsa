@@ -37,7 +37,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses`, `/recent`, every bundle's hygiene |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash; `/files`, `/files/<slug>` — Files, an administrator's alone | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back; a base's files and the connections that bring them | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash; a base's assets by the listing, its connections |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed, the query log and the journal; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
@@ -73,7 +73,7 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen, and the bell beside it. A switcher below the introduction connects
-sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review · Trash**,
+sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review · Trash · Files**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
@@ -514,6 +514,35 @@ button purges**: the purge is the worker's, behind the setting. The reads carry
 `inspect=true` while the switch is on. A list, never a table: a row is a block
 on every width, and the button stands beside the facts where the width allows
 and under them where it does not.
+
+**Memory — Files** (`/files`, `/files/<slug>`). A base's files and the
+connections that bring them — an administrator's alone: every route the page
+asks is the admin API's, and a session that is not one is told so in one line
+and the page asks nothing. `/files` is one line a base; `/files/<slug>` is two
+panels. The files are as `GET /api/admin/bundles/{slug}/assets` answers them —
+the newest row first, a page of a hundred and more by the cursor, which stays
+in the page's memory; the filter (`?state=`, `?connection=`) is the address's.
+A row is the file's path as its source knows it, the state as the store names
+it — a chip of no colour of good or bad, and a state the page does not know is
+drawn as it came — the size in bytes, tabular, the media type, the connection
+it came through, the ref, the day it was first seen and the day it changed,
+and the document it made: a link to Browse by the concept's path the listing
+carries, and none for a file the source lost. The page reads rows alone: never
+a byte of a file, never a host path, never the cursor's value. The connections
+are as `GET …/connections` answers them, in one read: the provider, the title,
+the root as the provider names it, the mime types and the bound, the state as
+the API names it, the backoff and the cursor's place. The actions are the
+admin API's and no more — **Sync now** for an active row alone, with its counts
+said in a line under it; **Pause** and **Resume**; **Forget** behind a
+destructive dialog that says the assets stay and lose their connection; a new
+secret for a refused one; and **Add a connection**, its provider chosen from
+the list the server names. A secret is typed unseen, sent in a body and dropped
+with the answer: no state keeps it, no address carries it, no line says it.
+A panel fails alone and the other stands; a refusal is told inside its dialog,
+which stays. The reads carry `inspect=true` while the switch is on. A list,
+never a table: the actions stand beside the facts where the width allows and
+under them where it does not.
+
 **Memory — Browse, the curator's mode** (`/browse/<slug>?curator=1`). A
 checklist over a bundle's catalogue, for an administrator alone: the toggle
 «Curator» stands at the right of the catalogue's filters, and a reader is shown

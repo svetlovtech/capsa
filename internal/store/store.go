@@ -321,6 +321,11 @@ type Store interface {
 	// the audit row it is given is written only where it landed. An unknown path is ErrNotFound.
 	AssetFetched(ctx context.Context, b *Bundle, path, expect, sha256 string, audit AuditRow) (bool, error)
 	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
+	// ListAssets answers one page of a base's assets whose concept is live, the newest row first by its id, after
+	// the cursor — the listing of the console's page of a base's files (docs/files.md §6): a row beside its
+	// concept's path, one row more than the limit saying whether a page stands after it. The query's state and
+	// connection narrow the page; neither names none.
+	ListAssets(ctx context.Context, b *Bundle, q AssetListQuery, after *AssetListCursor, limit int) (*AssetListPage, error)
 	// BundleByID is a bundle's row by its id — the pass of the connections reads it to write into the bundle a
 	// connection is bound to. An unknown id is ErrNotFound.
 	BundleByID(ctx context.Context, id string) (*Bundle, error)
