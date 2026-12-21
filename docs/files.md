@@ -366,9 +366,19 @@ files it names with the listing's number (`connections.listing`,
 page's cursor landed, the assets the listing did not name are `gone` the way a
 page's deletion goes — never after a partial page, never by a replica that
 kept not the page. More absent than a page (`CAPSA_CONNECTION_PAGE` bounds
-that page too): a turn takes one page of them away and the connection is due
-at once until none is. A changed root is a first pass again: the old root's
-assets, absent from the new root's listing, go the same way.
+that page too, at most 100 — the store's ceiling, whatever the setting names
+above it): a turn takes one page of them away and the connection is due at
+once until none is. A turn of a listing in progress reconciles nothing: a
+page's files are not all named until the last. A file the change log makes
+while the number stands is marked with it, as a listing's page marks its
+files. The pass that begins a relist and the one that ends it write their row
+with `relisted: true`. An absent asset whose gone-write a write's rule refuses
+— a Task another token claims, a version met — is left as it stands and asked
+again at the next pass: counted in one line a turn, never named. A changed
+root is a first pass again — the listing left behind stands for nothing — and
+the old root's assets, absent from the new root's listing, go the same way.
+Google Drive answers the envelope to a cursor that came in one or to none: a
+bare listing cursor of a first pass in progress is followed as it was.
 
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
