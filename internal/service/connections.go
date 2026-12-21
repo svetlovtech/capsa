@@ -130,6 +130,15 @@ func (s *Service) Connections(ctx context.Context, tok *store.Token, slug string
 	return cs, nil
 }
 
+// Providers answers the registry's names — the providers a connection can be made of, in order. The console's
+// page offers them; a list written in the page would lie the day a provider is added. No registry: none.
+func (s *Service) Providers() []string {
+	if s.sources == nil {
+		return nil
+	}
+	return s.sources.Names()
+}
+
 // CreateConnection makes a connection of a bundle: the provider known, the secret and the settings taken by the
 // provider's build — before anything is written, and with no request sent — the bound under the service's own.
 // Its first pass is due at once.

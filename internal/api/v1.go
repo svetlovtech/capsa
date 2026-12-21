@@ -348,6 +348,8 @@ func (h *Handler) routes() []route {
 		// A token's webhook — set, changed or cleared: an administrator's alone (tokens.go).
 		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook),
 		// A connection — a folder of a provider one bundle's files are followed by: the admin API's alone (connections.go).
+		// A base's assets are listed for the console's page of its files — the admin API's alone, the rows and no byte (assets.go).
+		adminOnly("GET", "/bundles/{slug}/assets", h.listAssets),
 		adminOnly("GET", "/bundles/{slug}/connections", h.listConnections),
 		adminOnly("POST", "/bundles/{slug}/connections", h.createConnection),
 		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection),
