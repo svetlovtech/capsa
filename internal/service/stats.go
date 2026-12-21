@@ -91,13 +91,13 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		Resends: s.repo.Resends()}, nil
 }
 
-// imagesUnembedded is the count of the pictures without a vector over every database — the home's first, and the sum —
-// with its detail: the count a reason, and waiting for a picture the pass has not judged. One statement a database
-// answers the counter and its detail.
+// imagesUnembedded is the count of the pictures without a vector for the configured model over every database — the
+// home's first, and the sum — with its detail: the count a reason, and waiting for a picture the pass has not judged.
+// One statement a database answers the counter and its detail.
 func (s *Service) imagesUnembedded(ctx context.Context) (total int64, by map[string]int64, err error) {
 	by = map[string]int64{}
 	err = s.walkDatabases(ctx, "image_unembedded", func(ctx context.Context, repo store.Store, _ string) error {
-		m, err := repo.CountImagesUnembeddedBy(ctx)
+		m, err := repo.CountImagesUnembeddedBy(ctx, s.chunkIdentity())
 		if err != nil {
 			return fmt.Errorf("count the pictures without a vector: %w", err)
 		}

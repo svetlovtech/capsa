@@ -303,7 +303,7 @@ type failingState struct {
 	store.Store
 }
 
-func (f failingState) SetAssetUnembedded(_ context.Context, _ int64, _ string) (bool, error) {
+func (f failingState) SetAssetUnembedded(_ context.Context, _ int64, _ string, _ int) (bool, error) {
 	return false, errors.New("the state is not written")
 }
 

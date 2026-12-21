@@ -83,7 +83,7 @@ func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetEmbedded, a.State, "nothing waits for the pass on its behalf")
 	assert.Equal(t, store.AssetUnembeddedNoCapability, a.Unembedded)
-	by, err := r.CountImagesUnembeddedBy(ctx)
+	by, err := r.CountImagesUnembeddedBy(ctx, "m")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 2}, by, "the counter's detail")
 	all, err := r.CountImagesUnembedded(ctx)
@@ -93,25 +93,27 @@ func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Len(t, page, 2, "the state is not asked: a model that takes pictures lists them again")
 
-	// A vector stored as a text's is, then the asset stamped: embedded, the reason cleared; once.
+	// A vector stored as a text's is and the asset stamped in the same transaction: embedded, the reason cleared. The
+	// chunk that has its vector takes nothing the second time, and then the asset is not written either.
 	ord := page[0].Ord
-	stored, err := r.SetChunkEmbeddings(ctx, one.ID, one.Version, "m", []int{ord}, [][]float32{unitVector(1)})
+	stored, err := r.SetImageVector(ctx, one.ID, one.Version, "m", ord, unitVector(1))
 	require.NoError(t, err)
-	require.Equal(t, 1, stored)
-	changed, err := r.SetAssetEmbedded(ctx, one.ID)
+	assert.True(t, stored)
+	stored, err = r.SetImageVector(ctx, one.ID, one.Version, "m", ord, unitVector(1))
 	require.NoError(t, err)
-	assert.True(t, changed)
-	changed, err = r.SetAssetEmbedded(ctx, one.ID)
-	require.NoError(t, err)
-	assert.False(t, changed, "stamped before: no row is written")
+	assert.False(t, stored, "the chunk has the model's vector: nothing is taken and nothing is stamped")
 	a, err = r.GetAsset(ctx, b, "shots/one")
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetEmbedded, a.State)
 	assert.Empty(t, a.Unembedded)
 	require.NotNil(t, a.EmbeddedAt, "the stamp of the embedding")
-	by, err = r.CountImagesUnembeddedBy(ctx)
+	by, err = r.CountImagesUnembeddedBy(ctx, "m")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 1}, by, "the one with its vector is not counted")
+	by, err = r.CountImagesUnembeddedBy(ctx, "other")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{store.AssetUnembeddedNoCapability: 1, "": 1}, by,
+		"for another model the vector is another's: a picture without one, counted as its page lists it")
 	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
 	require.NoError(t, err)
 	assert.Len(t, page, 1, "the one without a vector is pending for the model that made the other")
@@ -132,14 +134,21 @@ func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
 	assert.Len(t, page, 1, "made again: the one without a vector alone waits")
 
 	// A reason outside the vocabulary is refused before anything is written.
-	_, err = r.SetAssetUnembedded(ctx, two.ID, "because")
+	_, err = r.SetAssetUnembedded(ctx, two.ID, "because", two.Version)
 	require.ErrorIs(t, err, store.ErrInvalidAsset)
 	_, err = r.MarkImagesUnembedded(ctx, "m", "because")
 	require.ErrorIs(t, err, store.ErrInvalidAsset)
-	changed, err = r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType)
+	// A judgement is written under the version the pass read: one for a revision the concept is not at writes nothing.
+	changed, err := r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType, two.Version+1)
+	require.NoError(t, err)
+	assert.False(t, changed, "a revision the concept is not at: no row is written")
+	a, err = r.GetAsset(ctx, b, "shots/two")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetUnembeddedNoCapability, a.Unembedded, "the reason that stood is left")
+	changed, err = r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType, two.Version)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	changed, err = r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType)
+	changed, err = r.SetAssetUnembedded(ctx, two.ID, store.AssetUnembeddedType, two.Version)
 	require.NoError(t, err)
 	assert.False(t, changed)
 
@@ -150,9 +159,23 @@ func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
 	page, err = r.ListPendingImagesAfter(ctx, 0, "m", store.ChunkKey{})
 	require.NoError(t, err)
 	assert.Empty(t, page)
-	by, err = r.CountImagesUnembeddedBy(ctx)
+	by, err = r.CountImagesUnembeddedBy(ctx, "m")
 	require.NoError(t, err)
 	assert.Empty(t, by)
+	// A concept written again is not judged by a result of the pass that read its last revision: the vector is not
+	// stored and the asset is not stamped — the replacement's state is its own write's.
+	rewritten, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "shots/one", "again"), b, "tok",
+		store.WriteOptions{ExpectedVersion: one.Version, Chunks: []store.ChunkInput{{Text: ""}},
+			Asset: upload("shots/one", assetSum(1), 12, store.AssetRead)})
+	require.NoError(t, err)
+	require.True(t, rewritten.Changed, "a changed write: the concept takes a version and the row its new facts")
+	stored, err = r.SetImageVector(ctx, one.ID, one.Version, "m", ord, unitVector(1))
+	require.NoError(t, err)
+	assert.False(t, stored, "the revision the pass read is gone: nothing is stored and nothing is stamped")
+	a, err = r.GetAsset(ctx, b, "shots/one")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetRead, a.State, "the replacement's state is its own write's")
+	assert.NotEqual(t, one.Version, rewritten.Version, "the concept took a version")
 }
 
 // theAssetsAreCountedUnreadAndUnembedded: one asset at read with no chunk — a format no reader took — is

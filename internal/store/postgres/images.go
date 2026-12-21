@@ -22,11 +22,18 @@ func (s *Store) picturesRule(ctx context.Context, model string, args []any) (rul
 	if adoptErr := s.adoptModel(ctx, model); adoptErr != nil {
 		return "", nil, adoptErr
 	}
+	rule, out = picturesRuleOf(model, args)
+	return rule, out, nil
+}
+
+// picturesRuleOf is picturesRule's condition alone, for a status read — which writes nothing and adopts no model:
+// the rule by identity beside the flag an adoption raised, as CountPendingChunks reads it.
+func picturesRuleOf(model string, args []any) (rule string, out []any) {
 	rule, out = pendingRule(model, args, false)
 	if model != "" {
 		rule = `(` + rule + ` OR ` + fmt.Sprintf(adoptedFlag, len(out)) + `)`
 	}
-	return rule, out, nil
+	return rule, out
 }
 
 // pendingImages is the statement of ListPendingImagesAfter: a picture's chunk with its concept and its asset's row,
@@ -71,10 +78,9 @@ func (s *Store) ListPendingImagesAfter(ctx context.Context, limit int, model str
 	return out, mapErr(rows.Err())
 }
 
-// assetStamped is the one statement of the asset's state after the pass: embedded — every chunk with its vector
-// (the stamp written, the reason cleared) when reason is "", or embedded with the reason and no vector. A row that
-// already says it is not written. No version is asked: the caller stores the vectors under the concept's version
-// first, and writes the state only for what it stored.
+// assetStamped runs one statement of the asset's state after the pass and answers whether a row changed. The
+// state is written under the concept's version: a late result of the pass — for a revision the concept left —
+// writes nothing, and the replacement's state is its own write's.
 func (s *Store) assetStamped(ctx context.Context, what, q string, args ...any) (bool, error) {
 	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
@@ -87,19 +93,54 @@ func (s *Store) assetStamped(ctx context.Context, what, q string, args ...any) (
 	return n > 0, nil
 }
 
-// SetAssetEmbedded is Store.SetAssetEmbedded.
-func (s *Store) SetAssetEmbedded(ctx context.Context, conceptID int64) (bool, error) {
-	return s.assetStamped(ctx, "set asset embedded", `UPDATE assets SET state = 'embedded', embedded_at = now(), unembedded = NULL,
-		updated_at = now() WHERE concept_id = $1 AND (state <> 'embedded' OR unembedded IS NOT NULL OR embedded_at IS NULL)`, conceptID)
+// atVersion is the guard of every statement of the asset's state the pass writes: the concept stands at the
+// version the pass read. n is the number of the parameter that carries the version.
+func atVersion(n int) string {
+	return fmt.Sprintf(`$%d = (SELECT c.version FROM concepts c WHERE c.id = assets.concept_id)`, n)
 }
 
-// SetAssetUnembedded is Store.SetAssetUnembedded.
-func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string) (bool, error) {
+// SetImageVector is Store.SetImageVector: the pictures' pass's one write, as SetChunkEmbeddings is the texts' — the
+// chunk takes its vector under the concept's version, only while pending for the model, under the adoption's lock —
+// and, in the same transaction, where the chunk took it, the asset is stamped embedded. The count of a page is never
+// under what was committed, and a stamp never names a replacement: a concept rewritten meanwhile takes nothing, and
+// its asset is not written either.
+func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int, model string, ord int, vec []float32) (bool, error) {
+	ords, vecs := []int{ord}, [][]float32{vec}
+	if err := s.usableAll(opEmbeddings, "", ords, vecs); err != nil {
+		return false, err
+	}
+	stored := false
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := lockAdoption(ctx, tx, opEmbeddings); err != nil {
+			return err
+		}
+		n, err := setVectors(ctx, tx, conceptID, version, model, ords, vecs)
+		if err != nil {
+			return fmt.Errorf("%s: %w", opEmbeddings, err)
+		}
+		if n == 0 {
+			return nil
+		}
+		stored = true
+		if _, err := tx.ExecContext(ctx, `UPDATE assets SET state = 'embedded', embedded_at = now(), unembedded = NULL,
+			updated_at = now() WHERE concept_id = $1 AND `+atVersion(2)+`
+			AND (state <> 'embedded' OR unembedded IS NOT NULL OR embedded_at IS NULL)`, conceptID, version); err != nil {
+			return fmt.Errorf("set asset embedded: %w", mapErr(err))
+		}
+		return nil
+	})
+	return stored, err
+}
+
+// SetAssetUnembedded is Store.SetAssetUnembedded: the asset at embedded with the reason, no stamp — only while the
+// concept stands at version. A vector another model made is left where it is: never ranked, pending until it is made
+// again, as a text's is.
+func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string, version int) (bool, error) {
 	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
 		return false, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
 	return s.assetStamped(ctx, "set asset unembedded", `UPDATE assets SET state = 'embedded', unembedded = $2, embedded_at = NULL, updated_at = now()
-		WHERE concept_id = $1 AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2)`, conceptID, reason)
+		WHERE concept_id = $1 AND `+atVersion(3)+` AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2)`, conceptID, reason, version)
 }
 
 // MarkImagesUnembedded is Store.MarkImagesUnembedded: one statement over every picture of the database pending for
@@ -129,13 +170,17 @@ func (s *Store) MarkImagesUnembedded(ctx context.Context, model, reason string) 
 	return n, nil
 }
 
-// CountImagesUnembeddedBy is Store.CountImagesUnembeddedBy: the pictures with no vector, a count a reason — ""
-// for one the pass has not judged. A concept in the trash is not counted.
-func (s *Store) CountImagesUnembeddedBy(ctx context.Context) (map[string]int64, error) {
+// CountImagesUnembeddedBy is Store.CountImagesUnembeddedBy: the pictures pending for the model — by the rule of the
+// chunks beside the adoption's flag, as their page lists them, so a vector another model made is a picture without
+// one for this model — a count a reason, "" for one the pass has not judged. A status read: nothing is written and
+// the model is not adopted. A concept in the trash is not counted.
+func (s *Store) CountImagesUnembeddedBy(ctx context.Context, model string) (map[string]int64, error) {
+	rule, args := picturesRuleOf(model, nil)
+	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(a.unembedded, ''), count(*) FROM assets a
 		JOIN concepts c ON c.id = a.concept_id AND c.deleted_at IS NULL
-		JOIN chunks k ON k.concept_id = a.concept_id AND k.text = '' AND k.embedding IS NULL
-		GROUP BY 1`)
+		JOIN chunks k ON k.concept_id = a.concept_id AND k.text = '' AND (`+rule+`)
+		GROUP BY 1`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("count images unembedded: %w", mapErr(err))
 	}

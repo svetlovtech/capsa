@@ -212,37 +212,35 @@ func (s *Service) imageOf(ctx context.Context, p *store.PendingImage) (embed.Ima
 	return embed.Image{MediaType: p.MediaType, Data: data}, nil
 }
 
-// storeImages stores each picture's vector — as a text's is stored, under the version, with the model that made
-// it — and, where it was stored, puts the asset at embedded: the reason cleared, the stamp written. It answers how
-// many were stored. A concept written again meanwhile kept its old chunk's vector out: that chunk is the new write's
-// to embed, and its asset's state is left to that write.
+// storeImages stores each picture's vector — as a text's is stored, under the version, with the model that made it
+// — and, in the same transaction, stamps its asset embedded: the reason cleared, the stamp written. It answers how
+// many were stored: never under what was committed, for the stamp cannot fail apart from the vector. A concept
+// written again meanwhile took nothing — its old chunk's vector is the new write's to embed, and its asset's state
+// is that write's.
 func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []store.PendingChunk, vecs [][]float32) (int, error) {
 	if len(vecs) != len(chunks) {
 		return 0, fmt.Errorf("store embeddings: %d vectors for %d pictures", len(vecs), len(chunks))
 	}
 	stored := 0
 	for i, c := range chunks {
-		n, err := repo.SetChunkEmbeddings(ctx, c.ConceptID, c.Version, s.chunkIdentity(), []int{c.Ord}, [][]float32{vecs[i]})
+		took, err := repo.SetImageVector(ctx, c.ConceptID, c.Version, s.chunkIdentity(), c.Ord, vecs[i])
 		if err != nil {
 			return stored, fmt.Errorf("store embeddings: %w", err)
 		}
-		if n == 0 {
-			continue
+		if took {
+			stored++
 		}
-		if _, err := repo.SetAssetEmbedded(ctx, c.ConceptID); err != nil {
-			return stored, fmt.Errorf("store embeddings: %w", err)
-		}
-		stored++
 	}
 	return stored, nil
 }
 
-// imageUnembedded puts a picture's asset at embedded with the reason it stands without a vector, and counts it
-// when the row changed: the path and the reason are the line, never a byte. A state the store writes not ends the
-// step with its error: the judgement is the step's work, and a pass that could not record it does not answer that
-// it did. What was judged before it stands counted.
+// imageUnembedded puts a picture's asset at embedded with the reason it stands without a vector for the model, and
+// counts it when the row changed: the path and the reason are the line, never a byte. The judgement is written under
+// the version the pass read: a concept written again since is not judged, and nothing is counted. A state the store
+// writes not ends the step with its error: the judgement is the step's work, and a pass that could not record it does
+// not answer that it did. What was judged before it stands counted.
 func (s *Service) imageUnembedded(ctx context.Context, repo store.Store, c *store.PendingChunk, reason string, total *IndexResult) error {
-	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason)
+	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason, c.Version)
 	if err != nil {
 		return fmt.Errorf("set the state of %s: %w", c.Path, err)
 	}

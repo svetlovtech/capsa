@@ -1619,9 +1619,15 @@ method that calls the provider and in no answer.
   vector, as the indexing pass judged it (`store.AssetUnembeddedReasons`: `no_capability`, `type`, `large`,
   `no_bytes`, `refused`); NULL for every other asset. `ListPendingImagesAfter` is the pictures' page: it asks
   `adoptModel` first, as the texts' page does, and lists a picture by the chunks' rule or the adoption's flag.
-  `MarkImagesUnembedded`, `SetAssetEmbedded` and `SetAssetUnembedded` write the reason or the state with no audit
-  row (the pass's fact, not a person's write); a changed write of the concept clears the reason.
-  `CountImagesUnembeddedBy` is the count `capsa stats` names.
+  `SetImageVector` is the pass's one write: the chunk takes its vector under the concept's version, as
+  `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
+  where the chunk took it, so a page's count is never under what was committed and a stamp never names a
+  replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
+  pass's fact, not a person's write), the latter under the version the pass read; a vector another model
+  made stays — never ranked, pending until it is made again. A changed write of the concept clears the
+  reason. `CountImagesUnembeddedBy` is the count `capsa stats` names: the pictures pending for the
+  configured model, by the rule of the chunks beside the adoption's flag, as their page lists them — a
+  status read that writes nothing.
 - **The read.** `GetAsset` is one statement — the row joined to its concept
   under `deleted_at IS NULL`, by the bundle and the path — and a concept in the
   trash, an unknown path and a concept with no row answer `ErrNotFound` alike.

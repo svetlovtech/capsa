@@ -229,12 +229,9 @@ func APictureUnderTheBareName(t *testing.T, database ADatabase) {
 	assert.Equal(t, int64(1), changed, "a model that takes no pictures judges it by the same rule")
 
 	// A model that takes pictures makes the vector again at the store's width: nothing waits, the reason is cleared.
-	n, err = then.SetChunkEmbeddings(ctx, shot.ID, shot.Version, bare, []int{0}, [][]float32{unitAs(128, 0)})
+	stamped, err := then.SetImageVector(ctx, shot.ID, shot.Version, bare, 0, unitAs(128, 0))
 	require.NoError(t, err)
-	require.Equal(t, 1, n)
-	stamped, err := then.SetAssetEmbedded(ctx, shot.ID)
-	require.NoError(t, err)
-	assert.True(t, stamped)
+	assert.True(t, stamped, "the vector and the stamp in one transaction")
 	page, err = then.ListPendingImagesAfter(ctx, 0, bare, store.ChunkKey{})
 	require.NoError(t, err)
 	assert.Empty(t, page, "nothing waits at the width the store opened at")

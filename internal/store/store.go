@@ -281,18 +281,25 @@ type Store interface {
 	CountAssetsUnread(ctx context.Context) (int64, error)
 	CountImagesUnembedded(ctx context.Context) (int64, error)
 	// CountImagesUnembeddedBy is the same count by the reason the pass wrote (Asset.Unembedded), "" for a picture
-	// the pass has not judged. The pictures' own pass: ListPendingImagesAfter answers one page of the chunks of an
-	// empty text pending for model — by the rule of the chunks, the model adopted first as the text's page adopts
-	// it, so a vector at another width under the model's own identity waits too; never by the asset's state, so a
-	// model that takes pictures lists what a model without the capability left — after the chunk key, at most limit
-	// rows (no limit when 0), in the order of the key. SetAssetEmbedded puts the asset at embedded with the stamp, its reason
-	// cleared; SetAssetUnembedded puts it at embedded with the reason and no vector; MarkImagesUnembedded does the
-	// same for every picture of the database pending for model, and answers how many rows it changed. Each answers
-	// whether anything changed; none writes an audit row.
-	CountImagesUnembeddedBy(ctx context.Context) (map[string]int64, error)
+	// the pass has not judged — over the pictures pending for model, by the rule of the chunks beside the
+	// adoption's flag, as their page lists them: a vector another model made is a picture without one for this
+	// model. A status read: nothing is written and the model is not adopted. The pictures' own pass:
+	// ListPendingImagesAfter answers one page of the chunks of an empty text pending for model — the model adopted
+	// first as the text's page adopts it, so a vector at another width under the model's own identity waits too;
+	// never by the asset's state, so a model that takes pictures lists what a model without the capability left —
+	// after the chunk key, at most limit rows (no limit when 0), in the order of the key. SetImageVector is the
+	// pass's one write: the chunk ord takes its vector under the concept's version, with the model that made it, as
+	// SetChunkEmbeddings stores a text's, and in the same transaction the asset is stamped embedded, the reason
+	// cleared — only where the chunk took the vector: never a count under what was committed, never a stamp on a
+	// replacement; false when the chunk took nothing (a concept rewritten meanwhile, a chunk no longer pending).
+	// SetAssetUnembedded puts it at embedded with the reason and no stamp, only while the concept stands at
+	// version — a judgement of a revision the concept left is not written; a vector another model made stays,
+	// never ranked, pending until it is made again. MarkImagesUnembedded does the same for every picture of the
+	// database pending for model, and answers how many rows it changed. None writes an audit row.
+	CountImagesUnembeddedBy(ctx context.Context, model string) (map[string]int64, error)
 	ListPendingImagesAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingImage, error)
-	SetAssetEmbedded(ctx context.Context, conceptID int64) (bool, error)
-	SetAssetUnembedded(ctx context.Context, conceptID int64, reason string) (bool, error)
+	SetImageVector(ctx context.Context, conceptID int64, version int, model string, ord int, vec []float32) (bool, error)
+	SetAssetUnembedded(ctx context.Context, conceptID int64, reason string, version int) (bool, error)
 	MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error)
 	// The connections — a folder of a provider one bundle's files are followed by (docs/files.md §4). The doors'
 	// writes — CreateConnection, UpdateConnection, DeleteConnection — take their audit row and write it last, in
