@@ -45,7 +45,8 @@ func connectionSyncRow(id int64, counts *ConnectionCounts, relisted bool) *store
 // is the number is cleared. The pass's row is written there, last, where something changed or the pass ends a
 // relist. An absent asset is read again by its external id, as a page's change is: one another replica took
 // already stands gone and is skipped. One whose gone-write a write's rule refuses — a Task claimed, a version met —
-// is left as it stands and counted, one line a turn, never named: it is asked again at the next pass. full says the
+// is left as it stands and counted, one line a turn, never named: it is asked again at the next pass — a lease of
+// another token too, which on a change of the log would end the turn instead. full says the
 // assets TAKEN were as many as the store's page — ConnectionPageLimit at most: more may be absent, and the next
 // pass takes them before the provider's page.
 func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *store.Connection, counts *ConnectionCounts, relisted bool) (full bool, err error) {
@@ -71,7 +72,7 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 			return false, wrap("asset by external", err)
 		}
 		if err := s.assetGone(ctx, repo, b, c, a, p); err != nil {
-			if refusedByRule(err) {
+			if refusedForNow(err) {
 				refused++
 				continue
 			}

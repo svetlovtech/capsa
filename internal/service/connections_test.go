@@ -306,7 +306,9 @@ func ms(t time.Time) time.Time { return t.Truncate(time.Millisecond) }
 func TestRefusedByRule(t *testing.T) {
 	assert.True(t, refusedByRule(&policyError{reason: "x", cause: ErrForbidden}))
 	assert.True(t, refusedByRule(ErrInvalidPath))
-	assert.True(t, refusedByRule(fmt.Errorf("%w: a path", store.ErrLeaseHeld)), "a lease held by another token is a rule's refusal")
+	assert.False(t, refusedByRule(fmt.Errorf("%w: a path", store.ErrLeaseHeld)), "a lease held by another token ends the pass: the page is read again")
+	assert.True(t, refusedForNow(fmt.Errorf("%w: a path", store.ErrLeaseHeld)), "the reconciliation alone goes on past it")
+	assert.True(t, refusedForNow(ErrVersionConflict), "a rule's refusal is refused for now too")
 	assert.False(t, refusedByRule(errors.New("the store's")))
 	assert.False(t, refusedByRule(nil))
 }

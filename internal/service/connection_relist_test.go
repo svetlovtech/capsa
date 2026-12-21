@@ -3,13 +3,18 @@ package service
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/source"
+	"github.com/svetlovtech/capsa/internal/source/gdrive/gdrivetest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
+
+// The two rows one turn may write — the head's reconcile and the provider's page — and the turn a change of the
+// log ends on: a deletion a lease of another token refuses is read again, not passed by its cursor.
 
 // connectionSyncRows answers the rows of the connection passes so far — their detail alone — oldest first.
 func connectionSyncRows(t *testing.T, f *connectionFixture) []map[string]any {
@@ -80,4 +85,57 @@ func TestConnectionPassCountsTheHeadsAbsentOnItsRowAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "log-1", row.Cursor, "the provider's page's cursor is kept")
 	assert.Equal(t, 0, row.Listing, "none is absent: the number is cleared")
+}
+
+// A deletion of the change log whose gone-write a lease of another token refuses ends the turn: the cursor stands,
+// no failure is recorded, and the next turn reads the page again — once the lease is released the deletion lands.
+// The cursor passes a change once, so a lease there is no rule's refusal to skip by; the reconciliation alone goes
+// on past one.
+func TestConnectionPassReadsAgainADeletionARefusalKeeps(t *testing.T) {
+	f := newConnectionFixture(t)
+	f.fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{f.driveFile("f1", "notes.txt", "12", "aa")}}})
+	c := f.connect(t)
+	_, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	_, p, _ := f.asset(t, c.ID, "f1")
+	_, _, err = f.svc.PutConcept(t.Context(), f.tok, f.slug, p, "---\ntype: Task\ntitle: f1\nstatus: open\n---\nwork\n")
+	require.NoError(t, err)
+	concept, err := f.repo.GetConcept(t.Context(), c.BundleID, p)
+	require.NoError(t, err)
+	_, ok, err := f.repo.ClaimTaskRowBy(t.Context(), concept.ID, "another-token", store.Claimant{Holder: "another", Session: "session-1"}, time.Hour)
+	require.NoError(t, err)
+	require.True(t, ok, "the task is claimed by another token")
+
+	row, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	before := row.Cursor
+	f.now = row.NextPassAt.Add(time.Second)
+	f.fake.SetPages(map[string]gdrivetest.Page{
+		"start-1": {Changes: []gdrivetest.Entry{{FileID: "f1", Removed: true}}, NewStart: "ns-1"},
+	})
+	_, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.Error(t, err, "the turn ends on the lease: the deletion is not skipped")
+	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	assert.Equal(t, "", status)
+	a, _, _ := f.asset(t, c.ID, "f1")
+	assert.Equal(t, store.AssetPending, a.State, "the asset is left as it stands")
+	_, err = f.repo.GetConcept(t.Context(), c.BundleID, p)
+	require.NoError(t, err, "and its concept is not in the trash")
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before, row.Cursor, "the cursor is not moved past the deletion")
+	assert.Equal(t, 0, row.Backoff, "and no failure is recorded")
+
+	released, err := f.repo.ReleaseTaskLease(t.Context(), c.BundleID, concept.ID, "another-token")
+	require.NoError(t, err)
+	require.True(t, released)
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Gone: 1}, counts, "the page is read again, and the deletion lands")
+	a, _, _ = f.asset(t, c.ID, "f1")
+	assert.Equal(t, store.AssetGone, a.State)
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, `{"k":"chg","p":"ns-1"}`, row.Cursor)
 }

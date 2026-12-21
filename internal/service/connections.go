@@ -607,11 +607,19 @@ func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bund
 }
 
 // refusedByRule says whether a write's refusal is a rule's — the path, the type over a stored concept, the
-// bundle's policy, a version met, a lease of a Task held by another token — and not the store's failure: the change is skipped, never the pass's end.
+// bundle's policy, a version met — and not the store's failure: the change is skipped, never the pass's end.
+// A lease of a Task held by another token is not one here: a change of the log is passed by its cursor once, so
+// the pass ends on it and reads the page again (refusedForNow says it of the absent).
 func refusedByRule(err error) bool {
 	var pe *policyError
-	return errors.As(err, &pe) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrVersionConflict) ||
-		errors.Is(err, store.ErrLeaseHeld)
+	return errors.As(err, &pe) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrVersionConflict)
+}
+
+// refusedForNow says of an absent asset's gone-write that a rule refuses it, or a lease of a Task another token
+// holds: the reconciliation goes on past it and asks again — the listing's number stands until none is absent,
+// so the asset needs no record of its own to be found.
+func refusedForNow(err error) bool {
+	return refusedByRule(err) || errors.Is(err, store.ErrLeaseHeld)
 }
 
 // refusalClass names a write's refusal by its rule alone: the error's text carries a concept's path, which never
