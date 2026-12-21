@@ -517,6 +517,22 @@ test('a read is a journal row that read a concept of this base: another base’s
   assert.equal(day.events.filter((e) => e.kind === 'read').length, 0)
 })
 
+test('a read of several documents is an event a document: every key of the row’s list, of this base alone, in the order answered', () => {
+  const batch = { ...row(2, when(10), 'guide/run'), kind: 'tool', name: 'memory_get', targets: ['guide/run', 'other/x', 'guide/print'] }
+  const journal = { cut: false, rows: [row(1, when(0), 'guide/run'), batch, row(3, when(20), '')] }
+  const m = buildReplay({ ...rows, journal, now: NOW })
+  const reads = m.events.filter((e) => e.kind === 'read')
+  assert.deepEqual(
+    reads.map((e) => [e.key, e.path, e.star]),
+    [
+      ['guide/run', 'run', 0],
+      ['guide/run', 'run', 0],
+      ['guide/print', 'print', 1],
+    ],
+    'a key of another base is none of the Replay’s, as a row that read no concept',
+  )
+})
+
 test('a walk is a token’s events with gaps under five minutes: a hop is found by a link and by the same token, and none across walks', () => {
   assert.equal(WALK_GAP, 300000)
   // The link graph: run and print are linked both ways; tasks/one stands alone.

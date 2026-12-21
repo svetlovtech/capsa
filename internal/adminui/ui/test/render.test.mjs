@@ -662,8 +662,15 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const model_ = readFileSync(path.join(ui, 'src', 'replay-data.js'), 'utf8')
   const fromRow = model_.indexOf('for (const r of reads.rows')
   const journalLoop = model_.slice(fromRow, model_.indexOf('const key = (e) =>', fromRow))
-  assert.ok(fromRow > 0 && journalLoop.includes('r.target'))
+  assert.ok(fromRow > 0 && journalLoop.includes('targetsOf(r)'))
   assert.doesNotMatch(journalLoop, /r\.(name|status|actor|kind|ms|seq_[a-z]+)/)
+  // The keys are read by the one reader of the Journal page: every document a call read, and the target where
+  // the row is of the shape before the list — nothing else of the row.
+  const pageData = readFileSync(path.join(ui, 'src', 'journal-data.js'), 'utf8')
+  const keysReader = pageData.slice(pageData.indexOf('export function targetsOf'), pageData.indexOf('export function outcomeOf'))
+  assert.match(keysReader, /row\.targets/)
+  assert.match(keysReader, /row\.target/)
+  assert.doesNotMatch(keysReader, /row\.(name|status|actor|kind|ms|seq_[a-z]+)/)
   // The walks are listed under the events: an agent, its span, its searches, its documents, its hops and its refined asks.
   assert.match(replay, /<table className="table replay-walks">/)
   for (const word of ['Agent', 'From', 'To', 'Searches', 'Documents', 'Hops', 'Refined asks']) assert.match(replay, new RegExp(`<th scope="col"[^>]*>\\s*${word}\\s*</th>`))

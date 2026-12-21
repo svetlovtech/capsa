@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetOf, windowSince } from '../src/journal-data.js'
+import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetOf, targetsOf, windowSince } from '../src/journal-data.js'
 
 const row = (seq, status = 'answered', ms = 5) => ({ seq, at: '2026-12-12T09:00:00Z', token_id: 't1', actor: 'agent', kind: 'tool', name: 'memory_search', bundle: 'guide', status, ms })
 
@@ -81,6 +81,18 @@ test('a row’s key — slug/path, the concept a call read — is read as the ro
   assert.equal(targetOf('notes'), null)
   assert.equal(targetOf('notes/'), null)
   assert.equal(targetOf('/one'), null)
+})
+
+test('a row’s keys — every document a call read, the first of them the target — are the page’s links: the list in its order; a row of the shape before the list keeps its one key; a row that read none keeps none', () => {
+  assert.deepEqual(targetsOf({ target: 'notes/a', targets: ['notes/a', 'notes/b', 'notes/c'] }), ['notes/a', 'notes/b', 'notes/c'])
+  // The shape before the list — the API's row, which reads one concept per route, and an older row.
+  assert.deepEqual(targetsOf({ target: 'notes/a' }), ['notes/a'])
+  // Nothing read — a search, a write, a refused path — and a list that is not one.
+  assert.deepEqual(targetsOf({}), [])
+  assert.deepEqual(targetsOf({ target: '', targets: [] }), [])
+  assert.deepEqual(targetsOf({ targets: [null, 7, ''] }), [])
+  assert.deepEqual(targetsOf({ targets: 'notes/a' }), [])
+  assert.deepEqual(targetsOf(null), [])
 })
 
 test('the figures are of the rows shown: the calls by outcome and the slowest', () => {

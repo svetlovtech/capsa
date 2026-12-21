@@ -5,6 +5,7 @@
 // identifiers and counters, and — on a search alone — its query's text: for
 // the card under the stage and the caption, drawn nowhere else.
 import { api } from './api.js'
+import { targetsOf } from './journal-data.js'
 import { hueOf } from './stars.js'
 
 const PAGE = 1000
@@ -178,19 +179,22 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     const unlinked = keys.filter((k, j) => answered[j] < 0).map((k) => k.slice(prefix.length))
     events.push({ t, at: q.created_at, kind: 'search', actor: actor(q.token_id ? names.get(q.token_id) || q.token_id : CONSOLE), mode: q.mode, results: q.results, hits, answered, unlinked, query: q.query || '', id: q.id })
   }
-  // A read is a call that asked for one concept: the journal's row keeps the key of the concept its
-  // read found — this base's alone, for a row of another base is none of the Replay's, as a call
-  // that read no concept. The actor is the token's, named as a search's; the star is the concept's
-  // when the link graph holds it, and -1 when it does not: born later, or gone.
+  // A read is a call that asked for one concept, or for several in one list: the journal's row keeps
+  // the key of every document its read answered — `targets`, in the order answered, the first of them
+  // `target`; a row of the shape before the list keeps the one key alone — and each key of this base
+  // is an event of its own. A key of another base is none of the Replay's, as a call that read no
+  // concept. The actor is the token's, named as a search's; the star is the concept's when the link
+  // graph holds it, and -1 when it does not: born later, or gone.
   const keyPrefix = `${slug}/`
   for (const r of reads.rows || []) {
-    const key = r.target || ''
-    if (!key.startsWith(keyPrefix)) continue
     const t = ms(r.at)
     if (!(t >= from)) continue
-    const path = key.slice(keyPrefix.length)
-    const star = at.get(path)
-    events.push({ t, at: r.at, kind: 'read', actor: actor(r.token_id ? names.get(r.token_id) || r.token_id : NO_ACTOR), star: star === undefined ? -1 : star, path, key, id: r.seq })
+    for (const key of targetsOf(r)) {
+      if (!key.startsWith(keyPrefix)) continue
+      const path = key.slice(keyPrefix.length)
+      const star = at.get(path)
+      events.push({ t, at: r.at, kind: 'read', actor: actor(r.token_id ? names.get(r.token_id) || r.token_id : NO_ACTOR), star: star === undefined ? -1 : star, path, key, id: r.seq })
+    }
   }
   const key = (e) => `${e.feed || e.kind}`
   events.sort((a, b) => a.t - b.t || key(a).localeCompare(key(b)) || (a.id || 0) - (b.id || 0))
