@@ -333,18 +333,40 @@ Per provider, from its own documentation:
   `type`, `mime_type`, `size`, `md5` and `modified` (ISO 8601), and no resource
   id on a personal Disk; a file is downloaded through
   `GET /v1/disk/resources/download?path=`, which answers a `Link{href}` whose
-  lifetime «is limited», followed once with the same OAuth token; every request
-  carries `Authorization: OAuth <token>`. **The reference names no events feed
-  and no webhook**: the source polls. **What stands** (`internal/source/yandex`,
-  its fake `yandextest`): the listing is asked `sort=modified` and walked
-  ascending from `offset` 0 on every pass — a file strictly newer than the
-  cursor is a change, the oldest first, at most `n`; the cursor is the newest
-  `modified` the pass answered or walked past, as it came, cut at `n` at the
-  n-th change's; the id is the path and the hash `md5:<hex>`; the resolution is
-  a second, and a listing sees no deletion — the pass's reconciliation is the
-  next step's, and a complete listing is this same walk with `total` in the
-  answer. The credential is `{"access_token"}` — a long-lived OAuth token,
-  `ErrCredential` when the provider refuses it — or
+  lifetime «is limited» — 200 with the body, or 302 to `*.storage.yandex.net`;
+  every request of the API carries `Authorization: OAuth <token>`. **The
+  reference names no events feed and no webhook**: the source polls. **What
+  stands** (`internal/source/yandex`, its fake `yandextest`): the id is the
+  path and the hash `md5:<hex>`. The listing is asked `sort=modified` and
+  walked ascending from `offset` 0 on every pass, at most 100 pages of `n` —
+  a page that does not say the `offset` it was asked at, and a folder over the
+  cap, are refusals (the connection's backoff; nothing of such a folder is
+  answered, for a part walked from its oldest page would never reach its
+  newest); a folder of T entries costs ⌈T/n⌉ requests a pass. A file modified
+  not before the cursor is a change, the oldest first, at most `n` — and never
+  a part of a second: at the cut the pass walks on through the n-th change's
+  second. The cursor is the newest `modified` the pass answered or walked
+  past, as it came — and, once that second is over by two minutes on the
+  pass's clock (read before the listing is asked), the second after it; a pass
+  that walked no file of the cursor's instant hands it back unchanged. So the
+  resolution is a second and no file is missed: the cursor's second is asked
+  again until it is over, harmless by the hash. 401 is `ErrCredential`; the
+  listing's 404 is a refusal (a folder renamed or mistyped at the make: the
+  backoff, and the pass reads its next connection), a download's the unknown
+  file. **A fetch** asks the file's meta-information first — the size and the
+  filters before a byte flows —, then the download link: its `href` is
+  `https` alone (an `http` address would carry the token in clear), followed
+  one hop to the storage host, which needs no token (the `Authorization` is
+  dropped on the hop), and no further; never kept, never written; a body whose
+  length is not the declared size is refused whole. **The client** of the
+  three sources is `source.NewClient()`: the default transport cloned, waiting
+  thirty seconds for the headers and with no `Client.Timeout` — that one
+  covered the reading of the body too, and cut a file that needed over thirty
+  seconds at the read door; a stream is bounded by its context and the
+  connection's byte bound. A listing sees no deletion — the pass's
+  reconciliation is the next step's, and a complete listing is this same walk
+  with `total` in the answer. The credential is `{"access_token"}` — a
+  long-lived OAuth token, `ErrCredential` when the provider refuses it — or
   `{"client_id","client_secret","refresh_token"}` through the shared
   `RefreshGrant` at `https://oauth.yandex.com/token` ([Update a
   token](https://yandex.ru/dev/id/doc/en/tokens/refresh-client), read
