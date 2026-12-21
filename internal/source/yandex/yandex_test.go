@@ -135,7 +135,7 @@ func TestChangesWalksPastWhatTheConnectionTakesNot(t *testing.T) {
 	assert.Equal(t, "2026-12-20T12:00:00+03:00", cursor, "the newest file walked past, taken or not")
 
 	f.SetRoot("disk:/notes", append(listing(), yandextest.Modified(yandextest.File("disk:/notes/other/x.txt", 1, ""), "2026-12-22T12:00:00+03:00"))...)
-	changes, cursor, err = src.Changes(t.Context(), cursor, 10)
+	changes, _, err = src.Changes(t.Context(), cursor, 10)
 	require.NoError(t, err)
 	assert.Empty(t, changes, "a file under a folder is not the connection's")
 

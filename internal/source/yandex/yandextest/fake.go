@@ -41,10 +41,16 @@ func Folder(path string) Resource {
 }
 
 // Modified sets a resource's modified time.
-func Modified(r Resource, modified string) Resource { r.Modified = modified; return r }
+func Modified(r Resource, modified string) Resource { //nolint:gocritic // a fluent setter of a fixture: the value in, the value out, shared by nobody
+	r.Modified = modified
+	return r
+}
 
 // Mime sets a file's media type.
-func Mime(r Resource, mimeType string) Resource { r.MimeType = mimeType; return r }
+func Mime(r Resource, mimeType string) Resource { //nolint:gocritic // a fluent setter of a fixture: the value in, the value out, shared by nobody
+	r.MimeType = mimeType
+	return r
+}
 
 // Fake is the server. Its maps are set before the first request and read after the last: the calls are a log
 // of what the source asked, one line a request.

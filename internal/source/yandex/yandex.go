@@ -49,7 +49,7 @@ package yandex
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // the provider names a file by its md5: the import gives the hash's length alone, and nothing is protected by it
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -399,7 +399,7 @@ func (s *src) send(ctx context.Context, u string) (*http.Response, error) {
 	if err != nil {
 		return nil, err //nolint:wrapcheck // the grant's own error, worded under the endpoint's status, wrapping the source's sentinel
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return nil, source.ErrRefused
 	}
