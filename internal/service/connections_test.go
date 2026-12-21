@@ -445,6 +445,107 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing
 	assert.Equal(t, 1, row.Listing, "the number stands: the rival landed the last page without its marks, and the next turn reads the absent")
 }
 
+// rivalFile is a file a rival's page names.
+func rivalFile(id string) source.Change {
+	return source.Change{ExternalID: "id:" + id, Name: id + ".txt", MediaType: "text/plain", Size: 3, Hash: "h-" + id}
+}
+
+// relistLeavingBBehind lists a and b in two pages, then relists the folder with one page that names a alone: b is
+// absent, and its concept is a Task another token holds the lease of, so its gone-write is refused and b is left
+// as it stands — the second listing's number stands on the connection. The page of one each makes every absent a
+// whole page. The claim is the store's own: the service's claim wants a token the store knows.
+func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRival) (c *store.Connection, row *store.Connection, seen int) {
+	t.Helper()
+	f.svc.cfg.ConnectionPage = 1
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) { return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil },
+		func() ([]source.Change, string, error) { return []source.Change{rivalFile("b")}, source.WrapListing("c2", true), nil },
+		func() ([]source.Change, string, error) { return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil },
+	}
+	row = c
+	for range 2 {
+		_, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+		require.NoError(t, err)
+		require.Equal(t, "", status)
+		row, err = f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+	}
+	_, pb, _ := f.asset(t, c.ID, "id:b")
+	_, _, err = f.svc.PutConcept(t.Context(), f.tok, f.slug, pb, "---\ntype: Task\ntitle: b\nstatus: open\n---\nwork\n")
+	require.NoError(t, err)
+	concept, err := f.repo.GetConcept(t.Context(), c.BundleID, pb)
+	require.NoError(t, err)
+	_, ok, err := f.repo.ClaimTaskRowBy(t.Context(), concept.ID, "another-token", store.Claimant{Holder: "another", Session: "session-1"}, time.Hour)
+	require.NoError(t, err)
+	require.True(t, ok, "the task is claimed by another token")
+
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.Equal(t, 0, counts.Gone, "the absent is refused: nothing is gone")
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, row.Listing, "the second listing's number stands while one is absent")
+	return c, row, rival.seen
+}
+
+// An absent asset whose gone-write a rule refuses — a Task another token holds the lease of — is left as it
+// stands and counted, and the pass goes on: full is said of the assets TAKEN, so a page of refused alone does not
+// end the turn: the provider is asked, and the refused is asked again next pass.
+func TestConnectionPassGoesOnPastAnAbsentARefusalKeeps(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	c, row, _ := relistLeavingBBehind(t, f, rival)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) { return nil, "log-1", nil },
+	}
+	rival.seen = 0
+
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	assert.Equal(t, 1, rival.seen, "the provider is asked: a page of refused is not a full page")
+	b, _, _ := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetPending, b.State, "the refused absent is left as it stands")
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, row.Listing, "the number stands while one is absent")
+	assert.Equal(t, "log-1", row.Cursor, "the turn went on to the provider's page and kept its cursor")
+}
+
+// A file the change log makes while a listing's number stands is marked with the number, as a listing's page
+// marks its files: the turn after does not take it for absent.
+func TestConnectionPassMarksAChangePagesFilesWhileTheNumberStands(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	c, row, _ := relistLeavingBBehind(t, f, rival)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) { return []source.Change{rivalFile("c")}, "log-2", nil },
+		func() ([]source.Change, string, error) { return nil, "log-3", nil },
+	}
+	rival.seen = 0
+
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts)
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{}, counts, "only the refused absent is asked: the new file is in the folder")
+	made, _, _ := f.asset(t, c.ID, "id:c")
+	assert.Equal(t, store.AssetPending, made.State, "a file the change log made while the number stood is not absent")
+}
+
 // A relist of more than one page carries its fact on the row of the pass that begins it, written changed or not;
 // the row that ends the listing is the reconcile's, with its counts, and says relisted where the relist is one
 // page. The row says relisted beside the connection's id and its counts — identifiers and numbers alone. The first
