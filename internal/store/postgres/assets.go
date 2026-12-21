@@ -31,14 +31,15 @@ func assetOf(o *store.WriteOptions, c *store.Concept) error {
 }
 
 // putAsset is the row's statement: the concept's facts under the server's clock. fetched_at is written where
-// the bytes' hash is known, and the next attempt where the state waits. With conflict, a row that stands is
-// set anew — the changed lane; without, it is the write's refusal.
+// the bytes' hash is known, and the next attempt where the state waits. The mark is the write's where it carries
+// one (AssetInput.Listed) and stands as it was where it carries none. With conflict, a row that stands is set
+// anew — the changed lane; without, it is the write's refusal.
 func putAsset(conflict bool) string {
 	//nolint:dupword // the server's clock is written twice on purpose
 	q := `INSERT INTO assets (concept_id, connection_id, external_id, kind, name, path, media_type, size, source_hash, sha256,
-		modified_at, link, state, next_attempt_at, created_at, updated_at, fetched_at)
+		modified_at, link, state, next_attempt_at, created_at, updated_at, fetched_at, listed)
 	VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8, nullif($9, ''), nullif($10, ''), $11, nullif($12, ''), $13,
-		CASE WHEN $13 IN ('pending', 'failed') THEN now() END, now(), now(), CASE WHEN $10 <> '' THEN now() END)`
+		CASE WHEN $13 IN ('pending', 'failed') THEN now() END, now(), now(), CASE WHEN $10 <> '' THEN now() END, $14)`
 	if !conflict {
 		return q
 	}
@@ -47,12 +48,13 @@ func putAsset(conflict bool) string {
 		source_hash = EXCLUDED.source_hash, sha256 = EXCLUDED.sha256, modified_at = EXCLUDED.modified_at, link = EXCLUDED.link,
 		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
 		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
+		listed = CASE WHEN EXCLUDED.listed <> 0 THEN EXCLUDED.listed ELSE assets.listed END,
 		attempts = 0, read_at = NULL, embedded_at = NULL`
 }
 
 func assetArgs(id int64, a *store.AssetInput) []any {
 	return []any{id, a.ConnectionID, a.ExternalID, a.Kind, a.Name, a.Path, a.MediaType, a.Size, a.SourceHash, a.SHA256,
-		a.ModifiedAt, a.Link, a.State}
+		a.ModifiedAt, a.Link, a.State, a.Listed}
 }
 
 // insertAsset is the create lane's row. A row that stands for the concept is a unique violation — the store's
@@ -69,8 +71,11 @@ func upsertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput)
 // holdListing is the guard of a write decided under a listing's number (AssetInput.UnderListing): the connection is
 // held to that number — a shared lock on its row, so a listing's page that would move it waits for this write, and
 // one that moved it already is seen — before the write's lane is chosen, so every lane answers it alike: another
-// number is store.ErrListingMoved and nothing of the write lands, a lane that would send no row included.
-func holdListing(ctx context.Context, tx *sql.Tx, a *store.AssetInput) error {
+// number is store.ErrListingMoved and nothing of the write lands, a lane that would send no row included. The
+// asset's own row is read after it, in the same transaction (concept is its concept's id): one marked with the
+// number was named by a live change under the listing since the selection — it is not absent, and the write
+// answers store.ErrAssetNamed and lands nothing either.
+func holdListing(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept int64) error {
 	if a.UnderListing <= 0 {
 		return nil
 	}
@@ -81,6 +86,31 @@ func holdListing(ctx context.Context, tx *sql.Tx, a *store.AssetInput) error {
 	case errors.Is(err, sql.ErrNoRows):
 		return store.ErrListingMoved
 	case err != nil:
+		return mapErr(err)
+	}
+	if concept == 0 {
+		return nil
+	}
+	var named bool
+	err = tx.QueryRowContext(ctx, `SELECT count(*) > 0 FROM assets WHERE concept_id = $1 AND connection_id = $2 AND listed = $3`,
+		concept, a.ConnectionID, a.UnderListing).Scan(&named)
+	switch {
+	case err != nil:
+		return mapErr(err)
+	case named:
+		return store.ErrAssetNamed
+	}
+	return nil
+}
+
+// markAsset is the unchanged lane's mark: a write that changes nothing sends no row, and the mark it carries
+// (AssetInput.Listed) is the one thing it writes — a live change's page names the file under the listing
+// whatever the write's lane. The other lanes take the mark with the row (putAsset).
+func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
+	if a.Listed <= 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE assets SET listed = $1 WHERE concept_id = $2`, a.Listed, id); err != nil {
 		return mapErr(err)
 	}
 	return nil

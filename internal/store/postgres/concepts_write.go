@@ -230,13 +230,14 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		case stored != nil && o.MustNotExist:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
 		}
+		var storedID int64
 		if stored != nil {
-			read = stored.Version
+			read, storedID = stored.Version, stored.ID
 		}
 		if o.Asset != nil {
 			// A write decided under a listing's number is held to it before its lane is chosen: one that would send
 			// no row answers the guard as the changed lane does.
-			if err := holdListing(ctx, tx, o.Asset); err != nil {
+			if err := holdListing(ctx, tx, o.Asset, storedID); err != nil {
 				return res, read, false, fmt.Errorf("upsert concept: %w", err)
 			}
 		}
@@ -260,6 +261,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			// Unchanged, at or past the version the caller read: nothing is written but the row.
 			if o.Audit != nil {
 				if err := auditRow(ctx, tx, *o.Audit, b, c.Path, writeDetail(o, false, false, read, c.ContentHash)); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
+			if o.Asset != nil {
+				if err := markAsset(ctx, tx, stored.ID, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 			}

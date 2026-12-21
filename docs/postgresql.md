@@ -1671,8 +1671,15 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   listing the write was decided under: before the write's lane is chosen the request holds the connection's row to
   it (`FOR SHARE`, so a page that would move the number waits for the write), another number answers
   `ErrListingMoved` and nothing of the write lands — the concept with it; a write that would send no row — the
-  content the concept's already — answers the guard alike. The reconciliation's gone-writes carry it; a page's own
-  deletions carry none.
+  content the concept's already — answers the guard alike. Then the asset's own row, in the same transaction:
+  one marked with the number was named by a live change under the listing since the selection, and the write
+  answers `ErrAssetNamed` and lands nothing either — the listing stands where it did. The reconciliation's
+  gone-writes carry the number; a page's own deletions carry none.
+- **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
+  change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
+  create and the changed lane, alone in the unchanged one, where nothing else is written — so a file a live
+  change names under a listing is never absent from it, from the write on and not from the page's landing. A
+  write that carries none leaves the mark as it stands.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
   asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
   answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row

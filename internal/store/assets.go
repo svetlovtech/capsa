@@ -61,10 +61,17 @@ type AssetInput struct {
 	ModifiedAt   *time.Time
 	Link         string
 	State        string
+	// Listed, when positive, is the number of the connection's listing the change that wrote the row was read
+	// under: the row is marked with it in this write — a file a live change names under a listing is not absent
+	// from it. A write that carries none leaves the mark as it stands. A page's live writes carry it; the
+	// reconciliation's gone-writes and an upload's row carry none.
+	Listed int
 	// UnderListing, when positive, is the number of the connection's listing the write was decided under: the
 	// row lands only while the connection stands at it, and the request holds the connection to it — another
-	// number answers ErrListingMoved and nothing of the write lands, the concept with it. The reconciliation's
-	// gone-writes carry it; a page's writes carry none.
+	// number answers ErrListingMoved and nothing of the write lands, the concept with it — and while the asset's
+	// own row carries no mark of that number: one a live change named under the listing since the selection
+	// answers ErrAssetNamed, and nothing lands either. The reconciliation's gone-writes carry it; a page's
+	// writes carry none.
 	UnderListing int
 }
 

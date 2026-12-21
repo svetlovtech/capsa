@@ -65,6 +65,7 @@ func Connections(t *testing.T, newStore Factory) {
 	t.Run("a listing's page marks its files, the absent are a page of the connection's alone, and a finished reconciliation clears the number", func(t *testing.T) {
 		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
+		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
@@ -527,11 +528,14 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	require.ErrorIs(t, gone("ext-1", 1), store.ErrListingMoved)
 	stands("ext-1")
 
-	// Under the number that stands the write lands; under one the connection left, it is refused again.
+	// Under the number that stands the write lands — for a file the listing did not name; one it named is not
+	// absent, and its gone-write answers ErrAssetNamed — and under one the connection left it is refused again.
 	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
-	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-2"}})
 	require.NoError(t, err)
 	require.True(t, landed)
+	require.ErrorIs(t, gone("ext-2", 1), store.ErrAssetNamed, "the page named ext-2: it is not absent")
+	stands("ext-2")
 	require.NoError(t, gone("ext-1", 1))
 	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
 	require.NoError(t, err)
@@ -603,6 +607,50 @@ func absentExtsAfter(t *testing.T, r store.Store, connID int64, listing int, aft
 		assert.Equal(t, "files/"+absent[i].ExternalID, absent[i].Path)
 	}
 	return out
+}
+
+// aLiveWriteNamesItsFileUnderTheListing: a page's live write carries the listing the pass read the connection under
+// (AssetInput.Listed) and the row is marked in the write — the file is not absent under that number — in the
+// changed lane and in the unchanged one alike. A gone-write that selected the file a moment before finds the mark
+// and answers ErrAssetNamed — the listing stands where it did — and nothing lands: neither the row nor the concept.
+// A write that carries no number leaves the mark as it stands.
+func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAsset(t, r, b, made.ID, "ext-1")
+	page := &store.ListingPage{Start: true, IDs: []string{"ext-9"}}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", time.Now().Add(time.Hour), nil, page)
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.Positive(t, page.Number)
+	require.Equal(t, []string{"ext-1"}, absentExts(t, r, made.ID, 10), "the listing did not name ext-1")
+	live := func(body string, listed int) {
+		t.Helper()
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", body), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+			MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: listed}})
+		require.NoError(t, err)
+	}
+
+	// A rival's live change names ext-1 under the number its pass saw: the write marks the row, and the file is
+	// not absent. The gone-write the reconciliation decided before it lands nothing.
+	live("changed", page.Number)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "a file a live change named under the listing is not absent")
+	require.ErrorIs(t, goneUnderListing(r, b, made.ID, "ext-1", page.Number), store.ErrAssetNamed)
+	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetPending, a.State, "the gone-write landed nothing")
+	assert.Equal(t, 2, version, "the concept stands where the live write left it")
+
+	// A write that carries no number leaves the mark; the unchanged lane takes the one it carries.
+	live("changed", 0)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "the mark stands")
+	live("changed", page.Number)
+	assert.Empty(t, absentExts(t, r, made.ID, 10), "the unchanged lane marks too")
 }
 
 // aNumberAnEmptyListingTookIsNeverTakenAgain: a listing that named no file leaves no mark, and a replacement

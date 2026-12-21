@@ -384,6 +384,9 @@ number too: it lands only while the connection stands at it — the request
 holds the connection's row to it — and where a rival moved the number between
 the selection and the write, the store refuses it (`ErrListingMoved`): the
 concept is neither written nor trashed, and the turn ends the same way. A
+live change that names the file under the number between the two marks the
+row in its own write, and the gone-write finds the mark (`ErrAssetNamed`):
+nothing lands, the file is not absent, and the turn goes on. A
 refused absent holds back no
 one: the turn asks the page again from the id that follows it, and the next
 pass asks from where the turn stopped (`connections.reconcile_after`) — never
