@@ -18,7 +18,7 @@ import { pathSegments } from './path-segments.jsx'
 import { Link } from './router.jsx'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetOf, windowSince } from './journal-data.js'
+import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetsOf, targetOf, windowSince } from './journal-data.js'
 import './journal.css'
 
 const POLL_MS = 5000
@@ -76,13 +76,14 @@ function OutcomeCell({ status }) {
 }
 
 // Row is one call. In the column of the call, under the tool's name or the
-// route's pattern, the path of the concept the call read — where the row
-// keeps one — is a link to the concept: the bundle and each segment of the
-// path encoded on its own, each segment drawn a box, the path text nodes. A
-// row that read none shows the name alone, and a key that is not one links
-// nothing.
+// route's pattern, the path of each concept the call read — where the row
+// keeps any: one for a read of one document, each for a read of several, in
+// the order answered — is a link to the concept: the bundle and each segment
+// of the path encoded on its own, each segment drawn a box, the path text
+// nodes. A row that read none shows the name alone, and a key that is not one
+// links nothing.
 export function Row({ row }) {
-  const read = targetOf(row.target)
+  const reads = targetsOf(row).map(targetOf).filter(Boolean)
   return (
     <tr>
       <td className="nowrap">
@@ -93,7 +94,11 @@ export function Row({ row }) {
       </td>
       <td className="mono journal-name">
         {row.name || '—'}
-        {read && <Link className="journal-target" to={browseTo(read.slug, read.path)}>{pathSegments(read.path, 'journal-seg')}</Link>}
+        {reads.map((read) => (
+          <Link key={`${read.slug}/${read.path}`} className="journal-target" to={browseTo(read.slug, read.path)}>
+            {pathSegments(read.path, 'journal-seg')}
+          </Link>
+        ))}
       </td>
       <td className="mono">{row.actor || '—'}</td>
       <td className="mono">
