@@ -3,7 +3,9 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,28 +13,36 @@ import (
 )
 
 // A call is one row of the journal, each column its own: every column is what a page filters, orders or
-// deletes by, and none holds content — the target is the key of the one concept a call reads, an identifier.
+// deletes by, and none holds content — the target is the key of a concept a call reads and the targets the
+// keys of the documents a read of several answers, identifiers.
 
 // journalColumns is what a page selects of a row, in scanJournal's order. A row that names no bundle, or reads
-// no one concept, answers an empty string for the one it lacks.
-const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, COALESCE(target, '') AS target, status, ms`
+// no concept, answers an empty string for the one it lacks. The targets come as the text of a JSON list —
+// array_to_json's, `[]` when the column is empty — for the driver answers an array as bytes.
+const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, COALESCE(target, '') AS target, array_to_json(targets)::text AS targets, status, ms`
 
 // journalPageSQL reads one page of the journal and the head — the newest number a row took — in one statement,
 // so the two are one snapshot. cond is made of this file's constants; every value is a parameter. An empty page
 // answers one row of NULLs beside the head: the page's columns come back empty, and seq comes back NULL,
 // which is how journalRows tells that row from a call's.
 const journalPageSQL = `SELECT p.seq, p.at, COALESCE(p.token_id, ''), COALESCE(p.actor, ''), COALESCE(p.kind, ''),
-	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.target, ''), COALESCE(p.status, ''), COALESCE(p.ms, 0), h.value
+	COALESCE(p.name, ''), COALESCE(p.bundle, ''), COALESCE(p.target, ''), COALESCE(p.targets, '[]'), COALESCE(p.status, ''), COALESCE(p.ms, 0), h.value
 FROM (SELECT COALESCE((SELECT seq FROM journal ORDER BY seq DESC LIMIT 1), 0) AS value) AS h
 LEFT JOIN (
 	SELECT ` + journalColumns + ` FROM journal WHERE `
 
 // Journal writes one call: the row alone, in a statement of its own, with no counter and no audit row. The
-// send options change nothing: the statement is always awaited by a caller that bounded its wait.
+// target and the targets are written as the row carries them — the targets an empty list where the row has
+// none, the column's own rule — and the page is what makes a row with one key and no list answer a list of
+// one. The send options change nothing: the statement is always awaited by a caller that bounded its wait.
 func (s *Store) Journal(ctx context.Context, e store.JournalEntry, _ ...store.SendOption) error { //nolint:gocritic // the interface takes a row by value, as the usage's deltas are
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, target, status, ms)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9)`,
-		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Target, e.Status, e.Ms); err != nil {
+	targets := slices.Clip(e.Targets)
+	if targets == nil {
+		targets = []string{} // an empty list, never a NULL: the column's own rule
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO journal (at, token_id, actor, kind, name, bundle, target, targets, status, ms)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $10::text[], $8, $9)`,
+		e.At.UTC(), e.TokenID, e.Actor, e.Kind, e.Name, e.Bundle, e.Target, e.Status, e.Ms, targets); err != nil {
 		return fmt.Errorf("journal: %w", mapErr(err))
 	}
 	return nil
@@ -99,15 +109,28 @@ func (s *Store) journalRows(ctx context.Context, statement string, args ...any) 
 	out := []store.JournalEntry{}
 	for r.Next() {
 		var (
-			e   store.JournalEntry
-			at  sql.NullTime
-			seq sql.NullInt64
+			e       store.JournalEntry
+			at      sql.NullTime
+			seq     sql.NullInt64
+			targets string
 		)
-		if err := r.Scan(&seq, &at, &e.TokenID, &e.Actor, &e.Kind, &e.Name, &e.Bundle, &e.Target, &e.Status, &e.Ms, &head); err != nil {
+		if err := r.Scan(&seq, &at, &e.TokenID, &e.Actor, &e.Kind, &e.Name, &e.Bundle, &e.Target, &targets, &e.Status, &e.Ms, &head); err != nil {
 			return nil, 0, fmt.Errorf("journal: %w", mapErr(err))
 		}
 		if seq.Valid {
-			e.Seq, e.At = seq.Int64, utc(at.Time)
+			keys, err := keysOf(targets)
+			if err != nil {
+				return nil, 0, err
+			}
+			// A row with a key and no list — one older than the column, or one a route of the API wrote, which
+			// reads one concept per route — answers a list of one; a call that reads no concept answers none.
+			if len(keys) == 0 && e.Target != "" {
+				keys = []string{e.Target}
+			}
+			if len(keys) == 0 {
+				keys = nil
+			}
+			e.Seq, e.At, e.Targets = seq.Int64, utc(at.Time), keys
 			out = append(out, e)
 		}
 	}
@@ -115,6 +138,16 @@ func (s *Store) journalRows(ctx context.Context, statement string, args ...any) 
 		return nil, 0, fmt.Errorf("journal: %w", mapErr(err))
 	}
 	return out, head, nil
+}
+
+// keysOf reads the text of a page's targets: a JSON list of keys, `[]` when the column is empty. A column
+// that is not one is the store's error, and its text never leaves the package.
+func keysOf(text string) ([]string, error) {
+	var keys []string
+	if err := json.Unmarshal([]byte(text), &keys); err != nil {
+		return nil, fmt.Errorf("journal: %w", mapErr(err))
+	}
+	return keys, nil
 }
 
 // PruneJournal deletes up to limit rows older than before, the oldest first, and answers how many it took.
