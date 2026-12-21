@@ -134,7 +134,7 @@ func (s *Service) Connections(ctx context.Context, tok *store.Token, slug string
 // page offers them; a list written in the page would lie the day a provider is added. No registry: none.
 func (s *Service) Providers() []string {
 	if s.sources == nil {
-		return nil
+		return []string{}
 	}
 	return s.sources.Names()
 }
