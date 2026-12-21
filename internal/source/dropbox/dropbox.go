@@ -222,10 +222,11 @@ func (s *src) Verify(body []byte, signature string) bool {
 	return hmac.Equal(sig, m.Sum(nil))
 }
 
-// inRoot says whether p is a file of the connection's folder — the folder's own files alone.
+// inRoot says whether p is a file of the connection's folder — the folder's own files alone. A path that does
+// not start with the folder is refused before anything is read of it: /outside.txt is not /notes'.
 func (s *src) inRoot(p string) bool {
-	rel := strings.TrimPrefix(p, s.root)
-	return strings.HasPrefix(rel, "/") && strings.Count(rel, "/") == 1
+	rel, ok := strings.CutPrefix(p, s.root)
+	return ok && strings.HasPrefix(rel, "/") && strings.Count(rel, "/") == 1
 }
 
 // Changes is source.Source.Changes. An empty cursor is the first pass: the folder is listed. n is the page's

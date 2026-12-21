@@ -239,3 +239,26 @@ func TestFetchRefused(t *testing.T) {
 	_, _, err := s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
 	assert.ErrorIs(t, err, source.ErrRefused)
 }
+
+// A path outside the folder is refused before anything is read of it: the folder's prefix is asked first. The
+// folder's own files alone pass — a file under a folder of it is not the connection's, as at the other provider.
+func TestInRootTakesTheFoldersOwnFilesAlone(t *testing.T) {
+	for name, in := range map[string]struct {
+		root   string
+		take   []string
+		refuse []string
+	}{
+		"a folder":           {"/notes", []string{"/notes/a.txt", "/notes/b c.txt"}, []string{"/outside.txt", "/notes.txt", "/notes/sub/a.txt", "/notesx/a.txt", "notes/a.txt"}},
+		"the account's root": {"", []string{"/a.txt"}, []string{"a.txt", "/notes/a.txt", "/sub/a.txt"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &src{root: in.root}
+			for _, p := range in.take {
+				assert.True(t, s.inRoot(p), p)
+			}
+			for _, p := range in.refuse {
+				assert.False(t, s.inRoot(p), p)
+			}
+		})
+	}
+}
