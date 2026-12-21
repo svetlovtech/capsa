@@ -2,6 +2,8 @@ package service
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -178,4 +181,128 @@ func TestAPageOfPicturesStopsAtTheBoundsOfARequest(t *testing.T) {
 			assert.Equal(t, c.want, imagePageEnd(c.page))
 		})
 	}
+}
+
+// uploadBytes stores content as a picture of the bundle, under a name and the media type the upload names, and
+// answers the concept's path.
+func uploadBytes(t *testing.T, svc *Service, slug, name, mediaType string, content []byte) string {
+	t.Helper()
+	tok := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	a, err := svc.PutAsset(t.Context(), tok, slug, name, "", mediaType, int64(len(content)), bytes.NewReader(content))
+	require.NoError(t, err)
+	return a.Path
+}
+
+// readFixture reads a picture of the reader's fixtures.
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("..", "filetext", "testdata", name))
+	require.NoError(t, err)
+	return content
+}
+
+// A picture of a type the model does not take — a GIF — stands with the reason type before a byte is read: the file
+// store is not asked, as a store that holds nothing would answer no_bytes. The pass goes on, and the next pass
+// writes nothing.
+func TestAPictureOfATypeTheModelTakesNotIsRefusedBeforeAByteIsRead(t *testing.T) {
+	gif, err := base64.StdEncoding.DecodeString("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+	require.NoError(t, err)
+	svc, _ := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err = svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	path := uploadBytes(t, svc, "kb", "dot.gif", "image/gif", gif)
+	svc.SetFileDir(t.TempDir()) // a store that holds nothing under the hash
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pass.ImagesUnembedded)
+	assert.Zero(t, pass.Images)
+	a := assetState(t, svc, path)
+	assert.Equal(t, store.AssetEmbedded, a.State)
+	assert.Equal(t, store.AssetUnembeddedType, a.Unembedded)
+	again, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Zero(t, again.Images+again.ImagesUnembedded, "judged so before: the tick writes nothing")
+}
+
+// refusingBatch is a model that refuses every request of more than one picture and answers one.
+type refusingBatch struct {
+	embed.ImageEmbedder
+	batches, singles int
+}
+
+func (r *refusingBatch) EmbedImage(ctx context.Context, images []embed.Image) ([][]float32, error) {
+	if len(images) > 1 {
+		r.batches++
+		return nil, &embed.ClassError{Class: embed.ClassRefused}
+	}
+	r.singles++
+	return r.ImageEmbedder.EmbedImage(ctx, images)
+}
+
+// A batch the model refuses is asked for one picture at a time: each answer is stored, and no picture stands with
+// a reason.
+func TestABatchTheModelRefusesIsAskedOnePictureAtATime(t *testing.T) {
+	svc, _ := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	jpg := uploadBytes(t, svc, "kb", "blue-4x2.jpg", "image/jpeg", readFixture(t, "blue-4x2.jpg"))
+	webp := uploadBytes(t, svc, "kb", "green-6x3.webp", "image/webp", readFixture(t, "green-6x3.webp"))
+	r := &refusingBatch{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim)}
+	svc.embed = r
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 1, r.batches, "the batch was asked once")
+	assert.Equal(t, 2, r.singles, "then each picture alone")
+	assert.Equal(t, 2, pass.Images)
+	assert.Zero(t, pass.Failed)
+	assert.Zero(t, pass.ImagesUnembedded)
+	for _, path := range []string{jpg, webp} {
+		a := assetState(t, svc, path)
+		assert.Equal(t, store.AssetEmbedded, a.State)
+		assert.Empty(t, a.Unembedded)
+	}
+}
+
+// cancellingImage is a model whose first request ends the caller's time.
+type cancellingImage struct {
+	embed.ImageEmbedder
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancellingImage) EmbedImage(ctx context.Context, images []embed.Image) ([][]float32, error) {
+	c.calls++
+	c.cancel()
+	return c.ImageEmbedder.EmbedImage(ctx, images)
+}
+
+// A step whose time ends at the model's answer ends there: the pictures stay pending — no vector, no state —, and
+// the next pass embeds them.
+func TestAStepWhoseTimeEndsLeavesThePicturesPending(t *testing.T) {
+	svc, _ := newService(t, embedtest.NewFakeImage(store.VectorDim))
+	svc.SetFileDir(t.TempDir())
+	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	path := uploadPicture(t, svc, "kb")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := &cancellingImage{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim), cancel: cancel}
+	svc.embed = c
+
+	_, err = svc.IndexPass(ctx, 8)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, c.calls)
+	a := assetState(t, svc, path)
+	assert.Equal(t, store.AssetRead, a.State, "no state was written")
+	assert.Empty(t, a.Unembedded)
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pass.Images)
+	a = assetState(t, svc, path)
+	assert.Equal(t, store.AssetEmbedded, a.State)
 }
