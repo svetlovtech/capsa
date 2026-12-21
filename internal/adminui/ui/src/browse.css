@@ -783,17 +783,85 @@ pre.code[data-lang]::before {
   width: 100%;
 }
 
-.editor-area {
+.editor-stack {
+  position: relative;
   width: 100%;
-  min-height: 24rem;
+}
+
+/* The textarea holds the text and the overlay draws it: one font, one size,
+   one line height, one padding and one border, so a glyph stands over its
+   glyph. The two reserve the scrollbar's gutter alike: a line wraps at the
+   same place whether the text scrolls or not. */
+.editor-area,
+.editor-highlight {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  letter-spacing: normal;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  scrollbar-gutter: stable;
   padding: var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
+}
+
+.editor-area {
+  display: block;
+  width: 100%;
+  min-height: 24rem;
   background: var(--color-raised);
-  color: var(--color-fg);
-  font-size: var(--text-sm);
-  line-height: 1.5;
+  /* The text is the overlay's; the caret is the textarea's own. */
+  color: transparent;
+  caret-color: var(--color-fg);
   resize: vertical;
+}
+
+/* The overlay stands over the textarea, so the selection stays readable
+   under its text; it is never under the pointer and never selected. */
+.editor-highlight {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  border-color: transparent;
+  color: var(--color-fg);
+}
+
+.tok-frontmatter,
+.tok-rule {
+  color: var(--color-muted);
+}
+
+.tok-heading,
+.tok-quote,
+.tok-link {
+  color: var(--color-accent);
+}
+
+.tok-heading,
+.tok-marker {
+  font-weight: 650;
+}
+
+.tok-strong {
+  font-weight: 700;
+}
+
+.tok-em {
+  font-style: italic;
+}
+
+.tok-code,
+.tok-fence {
+  color: var(--color-success);
+}
+
+.tok-marker,
+.tok-image {
+  color: var(--color-warning);
 }
 
 .form-actions {
