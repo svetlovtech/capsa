@@ -29,8 +29,11 @@ const connectionColumns = `c.id, c.bundle_id, c.provider, c.title, c.root, array
 	c.cursor_at, c.next_pass_at, c.backoff, c.state, c.created_at, c.updated_at, c.listing`
 
 // absentPredicate says of an asset's row that a whole listing did not name it: the connection's, taken by a pass,
-// not gone, and marked with a number that is not the listing's — a connection reading no listing (0) has none.
-const absentPredicate = `a.connection_id = n.id AND a.kind = $2 AND a.state <> $3 AND a.listed <> n.listing AND n.listing <> 0`
+// marked with a number that is not the listing's — a connection reading no listing (0) has none — and not gone, or
+// gone with its concept still live: the write that set the row gone landed and the trash after it did not, and the
+// deletion is asked again until it is whole. A gone asset whose concept is in the trash is taken already. The
+// statement joins the concept (c).
+const absentPredicate = `a.connection_id = n.id AND a.kind = $2 AND a.listed <> n.listing AND n.listing <> 0 AND (a.state <> $3 OR c.deleted_at IS NULL)`
 
 // scanConnection reads one row of the connections: the cursor's instant as the asset's nullable columns are.
 func scanConnection(sc scanner) (*store.Connection, error) {
@@ -336,7 +339,8 @@ func listingStep(l *store.ListingPage) int {
 }
 
 // ConnectionAbsent is Store.ConnectionAbsent: a page of the assets a whole listing did not name — the connection's,
-// taken by a pass, not gone, their mark not the listing's number — by their id, at most limit rows
+// taken by a pass, not gone or gone with its concept live, their mark not the listing's number — by their id, at
+// most limit rows
 // (ConnectionPageLimit when none is named — the ceiling, whatever a pass asks above it), by their id past after, and
 // only where the connection's number is the listing the pass saw: under another, the listing was begun again and
 // the statement is one and bounded; a pass that takes the page away
@@ -390,7 +394,7 @@ func (r *absentRow) Scan(dest ...any) error {
 func (s *Store) ConnectionReconciled(ctx context.Context, id int64, listing int, audit *store.AuditRow) error {
 	written := false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
-		absent := `EXISTS (SELECT 1 FROM assets a JOIN connections n ON ` + absentPredicate + ` WHERE n.id = $1 AND n.listing = $4)`
+		absent := `EXISTS (SELECT 1 FROM assets a JOIN concepts c ON c.id = a.concept_id JOIN connections n ON ` + absentPredicate + ` WHERE n.id = $1 AND n.listing = $4)`
 		res, err := tx.ExecContext(ctx, `UPDATE connections SET
 			next_pass_at = CASE WHEN `+absent+` THEN now() ELSE next_pass_at END,
 			listing = CASE WHEN `+absent+` THEN listing ELSE 0 END,

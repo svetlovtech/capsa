@@ -396,6 +396,11 @@ took absent away writes their count on the head's row alone; the page's row
 carries the page's counts. A changed
 root is a first pass again — the listing left behind stands for nothing — and
 the old root's assets, absent from the new root's listing, go the same way.
+A deletion is two writes — the row gone through its concept's, then the
+concept to the trash — and a failure between them leaves the row gone and the
+concept live: such an asset is absent still, and the next listing that does
+not name it finishes the deletion under the version the pass reads then; a
+gone asset whose concept is in the trash is taken already, and is not asked.
 Google Drive answers the envelope to a cursor that came in one or to none: a
 bare listing cursor of a first pass in progress is followed as it was.
 

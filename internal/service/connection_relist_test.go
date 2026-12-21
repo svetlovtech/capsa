@@ -387,3 +387,61 @@ func TestConnectionPassTakesAListingBegunAgainInsideTheCallForAnother(t *testing
 	assert.Equal(t, float64(1), rows[2]["gone"])
 	assert.NotContains(t, rows[1], "relisted", "the pages of the listing left behind said nothing of it")
 }
+
+// An absent asset whose row went gone and whose concept stayed live — the write landed and the trash after it
+// did not — is asked again: the next listing that does not name it finishes the deletion, the concept trashed
+// under the version read then, and counted gone. Before, the absent query passed a gone row by, and the concept
+// stood live for good.
+func TestConnectionPassFinishesADeletionWhoseTrashDidNotLand(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c8", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.Equal(t, 1, counts.Gone, "the relist does not name b: it is gone")
+	b, pb, version := f.asset(t, c.ID, "id:b")
+	require.Equal(t, store.AssetGone, b.State)
+	row, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	require.Zero(t, row.Listing, "the listing is whole")
+	f.now = row.NextPassAt.Add(time.Second)
+
+	// The state a failure between the two writes leaves: the row gone, the concept live.
+	_, err = f.svc.RestoreConcept(t.Context(), f.tok, f.slug, pb)
+	require.NoError(t, err)
+	live, _, liveVersion, err := f.repo.AssetByExternal(t.Context(), c.ID, "id:b")
+	require.NoError(t, err)
+	require.Equal(t, store.AssetGone, live.State)
+	require.NotEqual(t, version, liveVersion, "the concept stands live again, at another version")
+
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Gone: 1}, counts, "a is named again; b's deletion is finished")
+	_, err = f.repo.GetConcept(t.Context(), c.BundleID, pb)
+	require.ErrorIs(t, err, store.ErrNotFound, "the concept is in the trash")
+	after, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Zero(t, after.Listing, "the listing is whole: none is absent")
+}

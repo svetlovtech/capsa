@@ -668,6 +668,19 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 		ConnectionID: made.ID, ExternalID: "ext-3", Kind: store.AssetConnection, Name: "ext-3", Path: "folder-1/ext-3",
 		MediaType: "application/pdf", Size: 12, State: store.AssetGone}})
 	require.NoError(t, err)
+	// A gone asset whose concept is live is absent still: the write that set the row gone landed and the trash
+	// after it did not — the deletion is asked again until it is whole. One whose concept is in the trash is taken.
+	assert.Equal(t, []string{"ext-2", "ext-3"}, absentExts(t, r, made.ID, 10))
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-2", store.WriteOptions{}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ext-3"}, absentExts(t, r, made.ID, 10), "a gone asset whose concept is in the trash is not absent")
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, nil))
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, number, got.Listing, "the number stands while a deletion is not whole, and the pass is due at once")
+	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)))
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-3", store.WriteOptions{}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
 	assert.Empty(t, absentExts(t, r, made.ID, 10), "a gone asset is not absent")
 	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, nil))
 	got, err = r.GetConnection(ctx, made.ID)

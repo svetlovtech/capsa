@@ -6,7 +6,9 @@ package service
 // are gone, each the way a page's deletion goes; never before the last page, and never by a replica that kept
 // not the page. The absent can be more than a page: the listing's number stands on the connection until none is
 // absent, the connection due at once, and a pass takes a page of them away before it reads the provider's. An
-// asset whose gone-write a rule refuses comes back at the next pass, counted, never named.
+// asset whose gone-write a rule refuses comes back at the next pass, counted, never named; so does one whose row
+// went gone and whose concept stayed live — the write landed and the trash after it did not: the deletion is
+// finished under the version read then.
 
 import (
 	"context"
@@ -56,7 +58,9 @@ const reconcileAsks = 16
 // rule refuses — a Task claimed, a version met — is left as it stands and counted, one line a turn, never named:
 // the turn goes on past it, asking the page again from the id that follows, so one refused never holds back the
 // ones behind it; it is asked again at the next pass, from the head — a lease of another token too, which on a
-// change of the log would end the turn instead. full says the assets TAKEN were as many as the store's page —
+// change of the log would end the turn instead. One read again gone whose concept stands live — the row's write
+// landed and the trash after it did not — is trashed under the version read now and counted gone; one whose
+// concept is in the trash already is another replica's, and skipped. full says the assets TAKEN were as many as the store's page —
 // ConnectionPageLimit at most: more may be absent, and the next pass takes them before the provider's page.
 func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *store.Connection, counts *ConnectionCounts, relisted bool) (full, moved bool, err error) {
 	b, err := repo.BundleByID(ctx, c.BundleID)
@@ -77,12 +81,32 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 		}
 		for i := range absent {
 			after = absent[i].ID
-			a, p, _, err := repo.AssetByExternal(ctx, c.ID, absent[i].ExternalID)
-			if errors.Is(err, store.ErrNotFound) || err == nil && a.State == store.AssetGone {
+			a, p, version, err := repo.AssetByExternal(ctx, c.ID, absent[i].ExternalID)
+			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
 			if err != nil {
 				return false, false, wrap("asset by external", err)
+			}
+			if a.State == store.AssetGone {
+				// The row is gone and the concept was live as the page named it: the deletion is finished here.
+				// ErrNotFound: the concept went to the trash between the two reads — another replica's.
+				if err := trashGone(ctx, repo, b, p, version); err != nil {
+					if errors.Is(err, store.ErrNotFound) {
+						continue
+					}
+					if refusedForNow(err) {
+						refused++
+						continue
+					}
+					return false, false, err
+				}
+				counts.Gone++
+				taken++
+				if taken == limit {
+					break
+				}
+				continue
 			}
 			if err := s.assetGone(ctx, repo, b, c, a, p, c.Listing); err != nil {
 				if errors.Is(err, store.ErrListingMoved) {

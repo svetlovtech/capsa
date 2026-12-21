@@ -615,7 +615,13 @@ func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bund
 	if err != nil {
 		return err
 	}
-	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, store.WriteOptions{ExpectedVersion: res.Version},
+	return trashGone(ctx, repo, b, conceptPath, res.Version)
+}
+
+// trashGone is the second half of a deletion: the concept of an asset whose row is gone to the trash, under the
+// version its write answered — or the one a reread answered, where the first half landed and this did not.
+func trashGone(ctx context.Context, repo store.Store, b *store.Bundle, conceptPath string, version int) error {
+	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, store.WriteOptions{ExpectedVersion: version},
 		store.AuditRow{Actor: ConnectionActor, Action: store.ActionConceptDelete}); err != nil {
 		return fmt.Errorf("trash the asset: %w", err)
 	}

@@ -1654,8 +1654,10 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   the greatest mark on the connection's assets — never a number an old mark holds, so no mark is cleared — and
   the files the page names are marked with the number — in
   the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
-  connection's assets, taken by a pass, not gone, their mark not the number's, where the number is not 0 — at
-  most `ConnectionPageLimit` rows by `id`. `ConnectionReconciled` ends the turn: where an asset is absent
+  connection's assets, taken by a pass, not gone or gone with their concept still live (the write that set the
+  row gone landed and the trash after it did not: the deletion is asked again until it is whole), their mark not
+  the number's, where the number is not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
+  asks the same predicate, the concept joined. `ConnectionReconciled` ends the turn: where an asset is absent
   still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
   `connection.sync` row is written there, last. `UpdateConnection` with another root stands the cursor empty
   and the next pass now.
