@@ -100,7 +100,7 @@ func Journal(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.Len(t, rows, 3)
 		assert.Equal(t, tool.Name, rows[0].Name)
-		assert.Equal(t, batch.Targets, rows[2].Targets, "a row the retention keeps keeps its list")
+		assert.Equal(t, batch.Targets, rows[2].Targets, "the retention leaves a row's list with its row")
 		n, err = r.PruneJournal(ctx, at.Add(time.Hour), 1)
 		require.NoError(t, err)
 		assert.Equal(t, 1, n, "a page is bounded")
