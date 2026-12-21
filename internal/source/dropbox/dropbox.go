@@ -32,11 +32,18 @@
 //   - is_downloadable false is a file the provider keeps in its own format — never a row.
 //   - A cursor the provider invalidated (reset) starts the listing again, once: the files seen again change
 //     nothing. A 401 drops the access token and the next request exchanges it again, once.
+//   - The provider's webhook is the Inbox: the secret may name the account the connection follows
+//     (account_id), a notification names accounts alone, and its X-Dropbox-Signature is the hex HMAC-SHA256
+//     of the body under the application's secret (https://www.dropbox.com/developers/reference/webhooks,
+//     read on 2026-12-21). The source verifies; the service wakes — a wake is no change and writes no row.
 package dropbox
 
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,10 +107,68 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	if client == nil {
 		client = &http.Client{Timeout: timeout}
 	}
+	if c.AccountID != "" && !account(c.AccountID) {
+		return nil, source.ErrInvalidSecret
+	}
 	token := source.NewRefreshGrant(client, oauthEndpoint,
 		source.Grant{ClientID: c.ClientID, ClientSecret: c.ClientSecret, RefreshToken: c.RefreshToken})
 	opts := source.Options{MimeTypes: slices.Clone(o.MimeTypes)}
-	return &src{root: strings.ToLower(o.Root), max: o.MaxBytes, opts: opts, client: client, token: token}, nil
+	return &src{root: strings.ToLower(o.Root), max: o.MaxBytes, opts: opts, client: client, token: token,
+		account: c.AccountID, appSecret: c.ClientSecret}, nil
+}
+
+// The webhook, read on 2026-12-21 (https://www.dropbox.com/developers/reference/webhooks): a POST whose body
+// is {"list_folder":{"accounts":["dbid:…"]}} and names the accounts alone, signed in X-Dropbox-Signature — the
+// hex HMAC-SHA256 of the body under the application's secret; a GET whose challenge is echoed. The body is
+// bounded at MaxNotificationBytes: a notification names accounts, and nothing else is read of it.
+const (
+	MaxNotificationBytes = 4096
+	maxAccounts          = 10
+	maxAccountBytes      = 255
+)
+
+// account says whether s is an account's id as the provider writes it: dbid:… — letters, digits, a colon,
+// an underscore or a dash alone, at most 255 bytes.
+func account(s string) bool {
+	if s == "" || len(s) > maxAccountBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == ':' || b == '_' || b == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// Accounts reads a notification's body: the accounts it names, each once, in the order of the body — at most
+// ten, and each an id the provider writes. A body over the bound, not JSON, or not the provider's shape is
+// refused; the body is read no further than its accounts.
+func Accounts(body []byte) ([]string, bool) {
+	if len(body) > MaxNotificationBytes {
+		return nil, false
+	}
+	var n struct {
+		ListFolder struct {
+			Accounts []string `json:"accounts"`
+		} `json:"list_folder"`
+	}
+	if json.Unmarshal(body, &n) != nil || n.ListFolder.Accounts == nil || len(n.ListFolder.Accounts) > maxAccounts {
+		return nil, false
+	}
+	seen, out := map[string]bool{}, []string{}
+	for _, a := range n.ListFolder.Accounts {
+		if !account(a) || seen[a] {
+			continue
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	if len(out) == 0 {
+		return nil, false
+	}
+	return out, true
 }
 
 // Root says whether s is a folder as the provider takes one in a connection: the empty string is the root of
@@ -128,6 +193,26 @@ type src struct {
 	client *http.Client
 	// token is the refresh grant at the provider's token endpoint: the access token in memory is its own.
 	token *source.RefreshGrant
+	// account is the account the connection follows, as the secret names it — empty where it names none;
+	// appSecret is the application's secret, for the webhook's signature alone.
+	account   string
+	appSecret string
+}
+
+// Account is source.Inbox.Account: the account the secret names — the one a notification names to wake the
+// connection — or none.
+func (s *src) Account() string { return s.account }
+
+// Verify is source.Inbox.Verify: the signature is the hex HMAC-SHA256 of the body as it came under the
+// application's secret, compared in a time that depends on nothing of it; a signature not in hex is refused.
+func (s *src) Verify(body []byte, signature string) bool {
+	sig, err := hex.DecodeString(signature)
+	if err != nil {
+		return false
+	}
+	m := hmac.New(sha256.New, []byte(s.appSecret))
+	m.Write(body)
+	return hmac.Equal(sig, m.Sum(nil))
 }
 
 // inRoot says whether p is a file of the connection's folder — the folder's own files alone.

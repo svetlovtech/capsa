@@ -58,6 +58,16 @@ type Source interface {
 	Fetch(ctx context.Context, ref Ref) (io.ReadCloser, Facts, error)
 }
 
+// Inbox is a Source whose provider wakes capsa by a call to its webhook: Account is the provider's id of the
+// account the connection follows — empty where the secret names none, and then no call names the connection —
+// and Verify says whether a notification's body carries the signature the provider makes of it under the
+// connection's own secret. A provider without a webhook stands no Inbox.
+type Inbox interface {
+	Source
+	Account() string
+	Verify(body []byte, signature string) bool
+}
+
 // The refusals a source answers, told apart by the caller's pass: the error carries a status alone — never a
 // body, a credential or a file's name.
 var (

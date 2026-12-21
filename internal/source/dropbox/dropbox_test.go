@@ -37,12 +37,13 @@ func TestBuildRefusesBeforeAnyRequest(t *testing.T) {
 	f := dropboxtest.New()
 	defer f.Close()
 	for name, sec := range map[string]string{
-		"no id":               `{"client_secret":"s","refresh_token":"r"}`,
-		"no secret":           `{"client_id":"i","refresh_token":"r"}`,
-		"no refresh token":    `{"client_id":"i","client_secret":"s"}`,
-		"the token's shape":   `{"access_token":"a"}`,
-		"the wrong key names": `{"app_key":"i","app_secret":"s","refresh_token":"r"}`,
-		"not JSON":            `app`,
+		"no id":                `{"client_secret":"s","refresh_token":"r"}`,
+		"no secret":            `{"client_id":"i","refresh_token":"r"}`,
+		"no refresh token":     `{"client_id":"i","client_secret":"s"}`,
+		"the token's shape":    `{"access_token":"a"}`,
+		"the wrong key names":  `{"app_key":"i","app_secret":"s","refresh_token":"r"}`,
+		"an account not an id": `{"client_id":"i","client_secret":"s","refresh_token":"r","account_id":"a b"}`,
+		"not JSON":             `app`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Build(source.Options{Root: "/notes", Client: dropboxtest.Client(f)}, []byte(sec))
