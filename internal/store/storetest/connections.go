@@ -67,6 +67,9 @@ func Connections(t *testing.T, newStore Factory) {
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
 		anotherRootIsAFirstPassAgain(t, newStore)
 	})
+	t.Run("a reconciliation keeps where the next pass starts; a listing's first page and another root stand it at the head", func(t *testing.T) {
+		aReconciliationKeepsWhereTheNextPassStarts(t, newStore)
+	})
 	t.Run("an asset is found by the connection and the provider's id of it", func(t *testing.T) {
 		anAssetIsFoundByTheProvidersId(t, newStore)
 	})
@@ -623,15 +626,16 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	before := time.Now().Add(-time.Second)
 	row := connectionAudit(store.ActionConnectionSync, "worker:connection", map[string]any{"gone": 1})
 	// Under another number the end is refused by name, and nothing moves: the listing was begun again under the pass.
-	require.ErrorIs(t, r.ConnectionReconciled(ctx, made.ID, got.Listing+1, &row), store.ErrNotFound)
+	require.ErrorIs(t, r.ConnectionReconciled(ctx, made.ID, got.Listing+1, 0, &row), store.ErrNotFound)
 	// The page is asked past an id: the one behind a refused is reached.
 	behind, err := r.ConnectionAbsent(ctx, made.ID, got.Listing, 0, 10)
 	require.NoError(t, err)
 	require.Empty(t, behind, "nothing is absent under the number once every file is marked")
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, got.Listing, &row))
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, got.Listing, 0, &row))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Listing, "the number is cleared where none is absent")
+	assert.Zero(t, got.After, "and where the next pass starts is the head")
 	assert.False(t, got.UpdatedAt.Before(before))
 	entries, err := r.AuditAfter(ctx, 0, 10)
 	require.NoError(t, err)
@@ -655,10 +659,11 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	past := absentExtsAfter(t, r, made.ID, number, behind[0].ID, 10)
 	assert.Equal(t, []string{"ext-3"}, past, "the page after the first row's id is the one behind it")
 	assert.Empty(t, absentExtsAfter(t, r, made.ID, number+1, 0, 10), "under another number nothing is absent")
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, &row))
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, behind[0].ID, &row))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.Listing, "never a number an old mark holds: one above the greatest, and it stands where one is absent still")
+	assert.Equal(t, behind[0].ID, got.After, "and so does the id the next pass asks the absent past")
 	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)), "due at once: the next pass takes the rest")
 	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-2", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 		ConnectionID: made.ID, ExternalID: "ext-2", Kind: store.AssetConnection, Name: "ext-2", Path: "folder-1/ext-2",
@@ -674,21 +679,82 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	_, err = r.TrashConcept(ctx, b.ID, "files/ext-2", store.WriteOptions{}, store.AuditRow{Action: store.ActionConceptDelete})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ext-3"}, absentExts(t, r, made.ID, 10), "a gone asset whose concept is in the trash is not absent")
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, nil))
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, behind[0].ID, nil))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Equal(t, number, got.Listing, "the number stands while a deletion is not whole, and the pass is due at once")
+	assert.Equal(t, behind[0].ID, got.After, "and where the next pass starts")
 	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)))
 	_, err = r.TrashConcept(ctx, b.ID, "files/ext-3", store.WriteOptions{}, store.AuditRow{Action: store.ActionConceptDelete})
 	require.NoError(t, err)
 	assert.Empty(t, absentExts(t, r, made.ID, 10), "a gone asset is not absent")
-	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, nil))
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, number, behind[0].ID, nil))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Listing)
+	assert.Zero(t, got.After, "cleared with the number: the next listing is asked from the head")
 
-	err = r.ConnectionReconciled(ctx, made.ID+100, 0, nil)
+	err = r.ConnectionReconciled(ctx, made.ID+100, 0, 0, nil)
 	require.ErrorIs(t, err, store.ErrNotFound, "an unknown id is refused by name")
+}
+
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func aReconciliationKeepsWhereTheNextPassStarts(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2", "ext-3"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
+	land := func(listing *store.ListingPage) {
+		t.Helper()
+		row, err := r.GetConnection(ctx, made.ID)
+		require.NoError(t, err)
+		landed, err := r.ConnectionSynced(ctx, made.ID, row.Cursor, "list-"+row.Cursor, next, nil, listing)
+		require.NoError(t, err)
+		require.True(t, landed)
+	}
+
+	// The listing names one file: the other two are absent. The turn that ends by its bound hands the id of the
+	// first, and the row keeps it beside the number that stands.
+	land(&store.ListingPage{Start: true, IDs: []string{"ext-1"}})
+	first, _, _, err := r.AssetByExternal(ctx, made.ID, "ext-2")
+	require.NoError(t, err)
+	last, _, _, err := r.AssetByExternal(ctx, made.ID, "ext-3")
+	require.NoError(t, err)
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, 1, first.ID, nil))
+	got, err := r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Listing)
+	assert.Equal(t, first.ID, got.After, "the next pass asks the absent past the id the turn looked at")
+
+	// A page of the listing after its first moves neither.
+	land(&store.ListingPage{IDs: []string{"ext-1"}})
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, got.After)
+
+	// A listing's first page stands it at the head beside the new number: nothing of that listing is passed over.
+	land(&store.ListingPage{Start: true, IDs: []string{"ext-1", "ext-2"}})
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Listing)
+	assert.Zero(t, got.After)
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, 2, last.ID, nil))
+	got, err = r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, last.ID, got.After)
+
+	// Another root: the listing left behind stands for nothing, and the reconciliation starts from the head.
+	other := aConnection(b.ID, next)
+	other.Root = "folder-2"
+	got, err = r.UpdateConnection(ctx, made.ID, other, "", store.AuditRow{Action: store.ActionConnectionUpdate})
+	require.NoError(t, err)
+	assert.Zero(t, got.Listing)
+	assert.Zero(t, got.After)
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest

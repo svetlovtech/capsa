@@ -57,7 +57,10 @@ type Connection struct {
 	CursorAt  *time.Time `json:"cursor_at"`
 	// Listing is the number of the listing the pass reads — 0 where none is being read: bookkeeping of the pass,
 	// in no view and no answer.
-	Listing    int       `json:"-"`
+	Listing int `json:"-"`
+	// After is where the next pass of a reconciliation asks the absent from — past the id of the last asset a
+	// turn looked at, 0 from the head: bookkeeping of the pass, in no view and no answer.
+	After      int64     `json:"-"`
 	NextPassAt time.Time `json:"next_pass_at"`
 	Backoff    int       `json:"backoff"`
 	State      string    `json:"state"`

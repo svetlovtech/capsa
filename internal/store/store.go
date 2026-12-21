@@ -295,8 +295,11 @@ type Store interface {
 	// listing was begun again under the pass and no row is its — by their id past after, at most limit rows;
 	// ConnectionReconciled ends a pass that took a page of the absent away, under the number the pass saw: ErrNotFound
 	// where the connection's number is another — nothing of the pass is reconciled — the number stands and the
-	// connection is due at once where one is absent still, else the number is cleared — the audit row it is given is
-	// written last, in the same transaction;
+	// connection is due at once where one is absent still, else the number is cleared and after with it — the
+	// audit row it is given is written last, in the same transaction. after is where the next pass asks the absent
+	// from: the id of the last asset the turn looked at, kept on the row where one is absent still; 0 — from the
+	// head — where the turn reached the end, so the refused are asked again on the next round. A listing's first
+	// page and another root stand it at the head beside the number;
 	// ConnectionFailed grows the failures in a row and moves the next pass by the delay;
 	// ConnectionRefused marks a credential the provider refused; ConnectionDue is a hand's «sync now», the next
 	// pass at once; WakeConnections is a provider's notification — the active ones among the ids due at once, in
@@ -313,7 +316,7 @@ type Store interface {
 	ConnectionsDue(ctx context.Context, now time.Time, limit int) ([]Connection, error)
 	ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *AuditRow, listing *ListingPage) (bool, error)
 	ConnectionAbsent(ctx context.Context, id int64, listing int, after int64, limit int) ([]AbsentAsset, error)
-	ConnectionReconciled(ctx context.Context, id int64, listing int, audit *AuditRow) error
+	ConnectionReconciled(ctx context.Context, id int64, listing int, after int64, audit *AuditRow) error
 	ConnectionFailed(ctx context.Context, id int64, delay time.Duration) error
 	ConnectionRefused(ctx context.Context, id int64) error
 	ConnectionDue(ctx context.Context, id int64) error

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -444,4 +445,100 @@ func TestConnectionPassFinishesADeletionWhoseTrashDidNotLand(t *testing.T) {
 	after, err := f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	assert.Zero(t, after.Listing, "the listing is whole: none is absent")
+}
+
+// absentAsks is the store of a pass that records the id each page of the absent was asked past.
+type absentAsks struct {
+	store.Store
+	after []int64
+}
+
+func (s *absentAsks) ConnectionAbsent(ctx context.Context, id int64, listing int, after int64, limit int) ([]store.AbsentAsset, error) {
+	s.after = append(s.after, after)
+	return s.Store.ConnectionAbsent(ctx, id, listing, after, limit)
+}
+
+// Sixteen absent a lease of another token refuses, and one eligible behind them, a page of one: a turn asks its
+// sixteen pages and ends by its bound with the last id it looked at on the row — the next turn asks past it and
+// takes the eligible one; the turn after reaches the end and hands the head back, and the refused come round again.
+func TestConnectionPassTakesTheAbsentPastSixteenRefused(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	const named = 17
+	pages := []func() ([]source.Change, string, error){}
+	for i := 1; i <= named; i++ {
+		id := fmt.Sprintf("f%02d", i)
+		pages = append(pages, func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile(id)}, source.WrapListing("c"+id, i == 1, i == named), nil
+		})
+	}
+	pages = append(pages,
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("f18")}, source.WrapListing("c9", true, true), nil
+		},
+		func() ([]source.Change, string, error) { return nil, "log-1", nil },
+	)
+	rival.pages = pages
+	row := rivalTurns(t, f, c, named)
+
+	// The relist names one file: the seventeen it does not name are absent, by their id; the first sixteen are
+	// Tasks another token holds.
+	refuse := func(ext string) {
+		t.Helper()
+		_, p, _ := f.asset(t, c.ID, ext)
+		_, _, err := f.svc.PutConcept(t.Context(), f.tok, f.slug, p, "---\ntype: Task\ntitle: t\nstatus: open\n---\nwork\n")
+		require.NoError(t, err)
+		concept, err := f.repo.GetConcept(t.Context(), c.BundleID, p)
+		require.NoError(t, err)
+		_, ok, err := f.repo.ClaimTaskRowBy(t.Context(), concept.ID, "another-token", store.Claimant{Holder: "another", Session: "session-1"}, time.Hour)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	last, eligible := "f16", "f17"
+	for i := 1; i <= 16; i++ {
+		refuse(fmt.Sprintf("id:f%02d", i))
+	}
+	sixteenth, _, _ := f.asset(t, c.ID, "id:"+last)
+	seventeenth, _, _ := f.asset(t, c.ID, "id:"+eligible)
+	asked := &absentAsks{Store: f.repo}
+	turn := func(asks int, from int64) ConnectionCounts {
+		t.Helper()
+		asked.after = nil
+		counts, status, err := f.svc.passConnection(t.Context(), asked, row)
+		require.NoError(t, err)
+		require.Equal(t, "", status)
+		require.Len(t, asked.after, asks, "the pages of the absent the turn asked")
+		assert.Equal(t, from, asked.after[0], "the id the first page was asked past")
+		row, err = f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		f.now = row.NextPassAt.Add(time.Second)
+		return counts
+	}
+
+	counts := turn(reconcileAsks, 0)
+	assert.Zero(t, counts.Gone, "sixteen refused: the turn ends by its bound")
+	assert.Equal(t, 2, row.Listing)
+	assert.Equal(t, sixteenth.ID, row.After, "the row keeps the id of the last asset the turn looked at")
+
+	counts = turn(1, sixteenth.ID)
+	assert.Equal(t, 1, counts.Gone, "the next turn asks past the refused and takes the eligible one")
+	a, _, _ := f.asset(t, c.ID, "id:"+eligible)
+	assert.Equal(t, store.AssetGone, a.State)
+	assert.Equal(t, seventeenth.ID, row.After)
+
+	turn(1, seventeenth.ID)
+	assert.Equal(t, 2, row.Listing, "the refused keep the number standing")
+	assert.Zero(t, row.After, "the turn reached the end: the next starts from the head")
+
+	counts = turn(reconcileAsks, 0)
+	assert.Zero(t, counts.Gone)
+	assert.Equal(t, sixteenth.ID, row.After, "the refused were asked again, and the turn ended by its bound")
+	a, _, _ = f.asset(t, c.ID, "id:f01")
+	assert.Equal(t, store.AssetPending, a.State, "the refused absent is left as it stands")
 }

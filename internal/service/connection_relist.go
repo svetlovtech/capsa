@@ -4,11 +4,13 @@ package service
 // connection's folder — spans passes, so what it named is the database's: each page marks its files with the
 // listing's number where the page's cursor lands. Once the last page landed, the files the listing did not name
 // are gone, each the way a page's deletion goes; never before the last page, and never by a replica that kept
-// not the page. The absent can be more than a page: the listing's number stands on the connection until none is
-// absent, the connection due at once, and a pass takes a page of them away before it reads the provider's. An
-// asset whose gone-write a rule refuses comes back at the next pass, counted, never named; so does one whose row
-// went gone and whose concept stayed live — the write landed and the trash after it did not: the deletion is
-// finished under the version read then.
+// not the page. The absent can be more than a page or than a turn asks: the listing's number stands on the
+// connection until none is absent, the connection due at once, and a pass takes a page of them away before it
+// reads the provider's — from where the turn before stopped (Connection.After), so the absent past the bound are
+// the next pass's, not the same refused ones again. An asset whose gone-write a rule refuses is left where it
+// stands, counted, never named, and asked again once a turn reaches the end: that turn hands the head back; so
+// does one whose row went gone and whose concept stayed live — the write landed and the trash after it did not:
+// the deletion is finished under the version read then.
 
 import (
 	"context"
@@ -41,8 +43,8 @@ func connectionSyncRow(id int64, counts *ConnectionCounts, relisted bool) *store
 	return &store.AuditRow{Actor: ConnectionActor, Action: store.ActionConnectionSync, Extra: extra}
 }
 
-// reconcileAsks is the most pages of the absent one turn asks past the first: the turn is bounded, and what is
-// left beyond them is the next pass's, from the head again.
+// reconcileAsks is the most pages of the absent one turn asks: the turn is bounded, and what is left beyond them
+// is the next pass's, from the id this turn stopped at.
 const reconcileAsks = 16
 
 // reconcileListing takes a page of the absent away: the assets a whole listing did not name — asked only once the
@@ -57,8 +59,10 @@ const reconcileAsks = 16
 // page's change is: one another replica took already stands gone and is skipped. One whose gone-write a write's
 // rule refuses — a Task claimed, a version met — is left as it stands and counted, one line a turn, never named:
 // the turn goes on past it, asking the page again from the id that follows, so one refused never holds back the
-// ones behind it; it is asked again at the next pass, from the head — a lease of another token too, which on a
-// change of the log would end the turn instead. One read again gone whose concept stands live — the row's write
+// ones behind it — a lease of another token too, which on a change of the log would end the turn instead. A turn
+// that ends by its bound hands the store the id of the last asset it looked at, and the next pass asks past it;
+// one that reaches the end hands 0, and the next pass asks from the head: the refused come round again then, and
+// never keep the ones behind them from their turn. One read again gone whose concept stands live — the row's write
 // landed and the trash after it did not — is trashed under the version read now and counted gone; one whose
 // concept is in the trash already is another replica's, and skipped. full says the assets TAKEN were as many as the store's page —
 // ConnectionPageLimit at most: more may be absent, and the next pass takes them before the provider's page.
@@ -71,7 +75,9 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 		return false, false, wrap("bundle by id", err)
 	}
 	limit := min(s.connectionPage(), store.ConnectionPageLimit)
-	taken, refused, after, asks := 0, 0, int64(0), 0
+	taken, refused, asks := 0, 0, 0
+	// after is the id of the last asset this turn looked at; whole says the turn reached the end of the absent.
+	after, whole := c.After, false
 	for taken < limit && asks < reconcileAsks {
 		asks++
 		ask := limit - taken
@@ -125,7 +131,8 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 			}
 		}
 		if len(absent) < ask {
-			break // nothing absent past the page: the listing is whole, or the page took all it named
+			whole = true // nothing absent past the page: the round is whole, and the next starts from the head
+			break
 		}
 	}
 	if refused > 0 {
@@ -136,7 +143,12 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 	if counts.changed() || relisted {
 		audit = connectionSyncRow(c.ID, counts, relisted)
 	}
-	if err := repo.ConnectionReconciled(ctx, c.ID, c.Listing, audit); err != nil {
+	// The next pass asks past the last id this turn looked at — from the head where the round is whole.
+	hand := after
+	if whole {
+		hand = 0
+	}
+	if err := repo.ConnectionReconciled(ctx, c.ID, c.Listing, hand, audit); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return false, true, nil
 		}

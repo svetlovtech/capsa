@@ -482,9 +482,10 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 		return counts.plus(page), "skipped", nil
 	}
 	if endsListing {
-		// A first page that is the last too made the number with its landing: the store answered it there.
+		// A first page that is the last too made the number with its landing: the store answered it there, and
+		// stood the reconciliation at the head beside it.
 		if listing.Start {
-			c.Listing = listing.Number
+			c.Listing, c.After = listing.Number, 0
 		}
 		if _, moved, err := s.reconcileListing(ctx, repo, c, &page, relisted); err != nil {
 			return counts.plus(page), "", err
