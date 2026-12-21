@@ -277,14 +277,16 @@ func (s *Store) ConnectionsDue(ctx context.Context, now time.Time, limit int) ([
 // recorded. A pass that lands has its failures forgotten and its next pass at next. audit, when not nil, is the
 // row a pass that changed something records — in the same transaction, last; a pass that changed nothing writes no
 // row. An unknown id answers false. listing, when not nil, is a page of a listing: where the page is the
-// listing's first the connection's number grows by one, and the files the page names are marked with the number —
-// in the same transaction as the cursor and only where it landed, so a replica that kept not the page marks
-// nothing. The marks are bookkeeping: no row and no wake of their own.
+// listing's first the connection takes a number no mark of its assets holds — one above the greatest — and the
+// files the page names are marked with the number — in the same transaction as the cursor and only where it
+// landed, so a replica that kept not the page marks nothing. The marks are bookkeeping: no row and no wake of
+// their own, and none is ever cleared: a number never repeats on a connection, so an old mark is never mistaken.
 func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor string, next time.Time, audit *store.AuditRow, listing *store.ListingPage) (bool, error) {
 	landed, written := false, false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE connections SET cursor = $2, cursor_at = now(), backoff = 0, next_pass_at = $3,
-			updated_at = now(), listing = listing + $5 WHERE id = $1 AND cursor = $4`, id, cursor, next, from, listingStep(listing))
+			updated_at = now(), listing = CASE WHEN $5 = 1 THEN (SELECT COALESCE(MAX(a.listed), 0) + 1 FROM assets a WHERE a.connection_id = $1)
+			ELSE listing END WHERE id = $1 AND cursor = $4`, id, cursor, next, from, listingStep(listing))
 		if err != nil {
 			return mapErr(err)
 		}
@@ -295,13 +297,6 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 		landed = n == 1
 		if !landed {
 			return nil
-		}
-		if listingStep(listing) == 1 {
-			// The listing's first page: the marks of the listing before stand for nothing — a number grown from a
-			// cleared one is a number an old mark can hold again — so every mark of the connection starts at none.
-			if _, err := tx.ExecContext(ctx, `UPDATE assets a SET listed = 0 WHERE a.connection_id = $1 AND a.listed <> 0`, id); err != nil {
-				return mapErr(err)
-			}
 		}
 		if listing != nil && len(listing.IDs) > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE assets a SET listed = n.listing FROM connections n
@@ -331,8 +326,8 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 	return landed, nil
 }
 
-// listingStep is by how much a page moves the connection's listing's number: one where the page is a listing's
-// first, none where it is not a listing's page or is one of its pages after the first.
+// listingStep says whether a page is a listing's first: one where it is, none where it is not a listing's page
+// or is one of its pages after the first.
 func listingStep(l *store.ListingPage) int {
 	if l != nil && l.Start {
 		return 1

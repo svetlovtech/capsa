@@ -571,9 +571,10 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	require.Len(t, entries, 2, "the make and the pass's row; the marks none")
 	assert.Equal(t, store.ActionConnectionSync, entries[1].Action)
 
-	// A new listing names one file: the two it does not name are absent — the marks of the listing before, a
-	// number the cleared one grew to again, stand for nothing; a page of one leaves one — the number stands, the
-	// next pass due at once, the row written; the ones left gone are not absent, and the number is cleared.
+	// A new listing names one file: the two it does not name are absent — their marks are the listing before's,
+	// a number the new one never takes again: it is one above the greatest mark on the connection's assets. A page
+	// of one leaves one — the number stands, the next pass due at once, the row written; the ones left gone are
+	// not absent, and the number is cleared.
 	landed, err = r.ConnectionSynced(ctx, made.ID, "list-2", "list-3", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
 	require.NoError(t, err)
 	require.True(t, landed)
@@ -582,7 +583,7 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, &row))
 	got, err = r.GetConnection(ctx, made.ID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, got.Listing, "the number stands where one is absent still")
+	assert.Equal(t, 2, got.Listing, "never a number an old mark holds: one above the greatest, and it stands where one is absent still")
 	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)), "due at once: the next pass takes the rest")
 	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-2", "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 		ConnectionID: made.ID, ExternalID: "ext-2", Kind: store.AssetConnection, Name: "ext-2", Path: "folder-1/ext-2",

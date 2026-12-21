@@ -180,7 +180,7 @@ func TestConnectionPassGoesTheAbsentAfterTheLastPageAlone(t *testing.T) {
 		require.True(t, isListing, "the cursor of a listing in progress is kept enveloped: %q", row.Cursor)
 		assert.Equal(t, inner, got)
 		assert.False(t, last)
-		assert.Equal(t, 1, row.Listing)
+		assert.Equal(t, 2, row.Listing, "the second listing of the connection: a number no mark of the first holds")
 		f.now = row.NextPassAt.Add(time.Second)
 	}
 
@@ -224,7 +224,7 @@ func TestConnectionPassTakesTheAbsentAPageATurn(t *testing.T) {
 		a, _, _ := f.asset(t, c.ID, ext)
 		assert.Equal(t, store.AssetGone, a.State, "the turn %d takes %s", i+1, ext[7:])
 		if i < 2 {
-			assert.Equal(t, 1, row.Listing, "the number stands while one is absent")
+			assert.Equal(t, 2, row.Listing, "the number stands while one is absent")
 		}
 		assert.Equal(t, "c9", row.Cursor)
 		f.now = row.NextPassAt.Add(time.Second)
@@ -311,7 +311,7 @@ func TestConnectionPassForgetsAnAbandonedListingOnAnotherRoot(t *testing.T) {
 	_, err = f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
 	row, _ = f.repo.GetConnection(t.Context(), c.ID)
-	require.Equal(t, 1, row.Listing, "the relist is in progress")
+	require.Equal(t, 2, row.Listing, "the relist is in progress")
 
 	// The root changes before the listing's last page: the number goes with the cursor.
 	box.SetList("/books", dropboxtest.Page{Entries: []dropboxtest.Metadata{

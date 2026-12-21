@@ -1650,8 +1650,9 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   asset a change names by `(connection_id, external_id)`, with its concept's path and version.
 - **A listing's stamp** (`0034`). `connections.listing` is the number of the listing a pass reads — 0 where
   none is — and `assets.listed` the mark of the listing that named the file: bookkeeping columns, in no view.
-  `ConnectionSynced` takes a page of a listing: where the page is the listing's first the number grows by one
-  and every mark of the connection stands at 0, and the files the page names are marked with the number — in
+  `ConnectionSynced` takes a page of a listing: where the page is the listing's first the number is one above
+  the greatest mark on the connection's assets — never a number an old mark holds, so no mark is cleared — and
+  the files the page names are marked with the number — in
   the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
   connection's assets, taken by a pass, not gone, their mark not the number's, where the number is not 0 — at
   most `ConnectionPageLimit` rows by `id`. `ConnectionReconciled` ends the turn: where an asset is absent
