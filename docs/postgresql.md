@@ -344,7 +344,7 @@ service's decision.
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
 | `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, `deleted_at`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
-| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
+| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model`, `chunks_pictures` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
 | `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
@@ -1615,6 +1615,32 @@ method that calls the provider and in no answer.
   keyset page after a cursor `(next_attempt_at, id)` in that order; the write
   sets `next_attempt_at` with a waiting state, so a waiting row always has it.
   An `EXPLAIN` test pins that the index serves the page.
+- **A picture without a vector.** `0033` adds `assets.unembedded`: why a picture's asset stands at `embedded` with no
+  vector, as the indexing pass judged it (`store.AssetUnembeddedReasons`: `no_capability`, `type`, `large`,
+  `no_bytes`, `refused`); NULL for every other asset. `ListPendingImagesAfter` is the pictures' page: it asks
+  `adoptModel` first, as the texts' page does, and lists a picture by the chunks' rule or the adoption's flag.
+  The page reads the chunks of an empty text in `(concept_id, ord)` order, and `chunks_pictures` is a
+  partial index on `(concept_id, ord) WHERE text = ''` — the pictures' chunks alone, not the texts'; an
+  `EXPLAIN` test pins that it serves the page.
+  `SetImageVector` is the pass's one write: the chunk takes its vector under the concept's version, as
+  `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
+  where the chunk took it, so a page's count is never under what was committed and a stamp never names a
+  replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
+  pass's fact, not a person's write), the latter under the version the pass read and only while the picture is
+  still pending for the model — a judgement that comes after the model's own vector writes nothing —, and beside it
+  `assets.unembedded_model` — the identity of the model whose pass judged it. A picture the model asked
+  of judged by itself `refused`, `type` or `no_bytes` is in no page, no statement and no count of that
+  model: its bytes go to the provider once, not every tick. One judged `no_capability`, or by another
+  model, is listed again. A vector another model
+  made stays — never ranked, pending until it is made again. A changed write of the concept clears the
+  reason and its model. The stamp and the judgement take the concept's row `FOR SHARE` before they read its version and
+  hold it to the commit: a write of the concept takes the row first and the asset's row last, so under the
+  hold the pass's statement finds the row as the version's. A guard by a subquery on the version alone
+  does not — under read committed an `UPDATE` that waits for a write holding the asset's row re-checks the
+  version from the snapshot of its start, the one the write replaced, and stamps the replacement.
+  `CountImagesUnembeddedBy` is the count `capsa stats` names: the pictures pending for the
+  configured model, by the rule of the chunks beside the adoption's flag, as their page lists them — a
+  status read that writes nothing.
 - **The read.** `GetAsset` is one statement — the row joined to its concept
   under `deleted_at IS NULL`, by the bundle and the path — and a concept in the
   trash, an unknown path and a concept with no row answer `ErrNotFound` alike.

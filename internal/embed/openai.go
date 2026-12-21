@@ -209,7 +209,7 @@ func (p *OpenAI) request(ctx context.Context, batch []string, kind Kind) ([][]fl
 	if err != nil {
 		return nil, err
 	}
-	return p.withRetries(ctx, body, len(batch), kind)
+	return p.withRetries(ctx, len(batch), func() ([][]float32, error) { return p.post(ctx, body, len(batch), kind) })
 }
 
 func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
@@ -227,7 +227,9 @@ func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
 	return body, nil
 }
 
-func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int, kind Kind) ([][]float32, error) {
+// withRetries is the attempts of one request of either path: ask is the exchange — the text's or the pictures' —
+// and want how many vectors it asked for.
+func (p *OpenAI) withRetries(ctx context.Context, want int, ask func() ([][]float32, error)) ([][]float32, error) {
 	var lastErr error
 	for attempt := range p.attempts {
 		if attempt > 0 {
@@ -238,7 +240,7 @@ func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int, kind Ki
 			case <-time.After(wait):
 			}
 		}
-		vecs, err := p.post(ctx, body, want, kind)
+		vecs, err := ask()
 		if err == nil {
 			return vecs, nil
 		}

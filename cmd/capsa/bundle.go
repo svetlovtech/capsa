@@ -282,6 +282,9 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 	if r.Failed > 0 {
 		_, _ = fmt.Fprintf(w, "%d chunk(s) the provider refused, each tried alone, stay pending, in %s\n", r.Failed, strings.Join(r.FailedPaths, ", "))
 	}
+	if r.ImagesUnembedded > 0 {
+		_, _ = fmt.Fprintf(w, "%d picture(s) stand without a vector: the model takes none, or refused them by name, or the file store holds not their bytes; `capsa stats` counts them by reason (image_unembedded)\n", r.ImagesUnembedded)
+	}
 }
 
 // refreshStatistics makes the statistics the searches' plans read fresh after a run that changed
@@ -446,7 +449,7 @@ a server: it needs the database.`,
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
-		Short: "Embed chunks a write or an import left pending, and make the near edges",
+		Short: "Embed chunks a write or an import left pending — pictures by a model that takes them — and make the near edges",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
@@ -459,7 +462,7 @@ func newIndexCmd(c *cli) *cobra.Command {
 			// them before the document goes out, by the counts of what it completed — a pass that
 			// makes some and then fails is refreshed too, for a retry finds nothing pending.
 			analyzed := refreshStatistics(cmd.Context(), os.Stderr, svc,
-				step.Embedded > 0 || step.Normalised > 0, "what the pass wrote stands")
+				step.Embedded > 0 || step.Images > 0 || step.Normalised > 0, "what the pass wrote stands")
 			// What was done stands, even when the embedding step failed; why is the error, on stderr.
 			printJSON(struct {
 				service.IndexResult

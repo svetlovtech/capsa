@@ -27,6 +27,7 @@ func TestSuiteSearch(t *testing.T) {
 	storetest.AnotherWidth(t, atWidth)
 	storetest.WidthSwitch(t, aDatabase)
 	storetest.WidthUnderTheBareName(t, aDatabase)
+	storetest.APictureUnderTheBareName(t, aDatabase)
 	storetest.WidthLeftAtTheOldWidth(t, aDatabase)
 }
 

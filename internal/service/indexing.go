@@ -138,6 +138,12 @@ type IndexResult struct {
 	First  error `json:"-"`
 	// FailedPaths are the concepts whose chunks were refused, each once: identifiers for a log line, never a text.
 	FailedPaths []string `json:"-"`
+	// Images is how many pictures were stored — by the model's image path, as a text's vector is.
+	Images int `json:"images,omitempty"`
+	// ImagesUnembedded is how many pictures were put at embedded without a vector in this pass, by a reason
+	// (store.AssetUnembedded): the model takes none, or refused one by name, or the store holds not its bytes. The
+	// counter of `capsa stats` (image_unembedded) says how many stand so, a figure a reason.
+	ImagesUnembedded int `json:"images_unembedded,omitempty"`
 }
 
 // Class is why the first refused chunk was refused: one of the classes the client names its failures
@@ -164,6 +170,8 @@ func (r *IndexResult) add(o IndexResult) {
 	if r.First == nil {
 		r.First = o.First
 	}
+	r.Images += o.Images
+	r.ImagesUnembedded += o.ImagesUnembedded
 	// A concept's chunks can straddle two batches: its path once.
 	if n := len(r.FailedPaths); n > 0 && len(o.FailedPaths) > 0 && r.FailedPaths[n-1] == o.FailedPaths[0] {
 		o.FailedPaths = o.FailedPaths[1:]
@@ -190,8 +198,8 @@ type indexStep struct {
 }
 
 // IndexPass is one pass over the pending chunks of every database — the home's first, then every base
-// that has a database, one after another (walkDatabases): batch by batch until the end of them there, and
-// the vectors are stored in the database the chunks wait in. A chunk's key is its database's own, so the
+// that has a database, one after another (walkDatabases): batch by batch until the end of them there, then the
+// pictures' step (indexImages), and the vectors are stored in the database the chunks wait in. A chunk's key is its database's own, so the
 // cursor starts again in each. What the pass answers is the sum. A chunk the provider refused is still
 // pending behind the pass, and the next pass tries it again. The error is nil unless the pass ended
 // before the end; then the result holds what the pass had done.
@@ -208,11 +216,22 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 			if step.result.Embedded > 0 {
 				s.logger.Info("capsa: embedded pending chunks", "count", step.result.Embedded)
 			}
-			if err != nil || step.listed < batch {
+			if err != nil {
 				return err
+			}
+			if step.listed < batch {
+				break
 			}
 			after = step.last
 		}
+		// The texts are through: the pictures' step, on the same database.
+		if err := s.indexImages(ctx, repo, batch, &total); err != nil {
+			return err
+		}
+		if total.Images > 0 {
+			s.logger.Info("capsa: embedded pictures", "count", total.Images)
+		}
+		return nil
 	})
 	s.rememberPass(ctx, total, err)
 	return total, err
