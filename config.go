@@ -31,6 +31,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/source/dropbox"
 	"github.com/svetlovtech/capsa/internal/source/gdrive"
+	"github.com/svetlovtech/capsa/internal/source/yandex"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
@@ -1691,12 +1692,13 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	return svc, nil
 }
 
-// sourceRegistry is the providers a connection is made with — one registry an installation, gdrive and dropbox
-// to-day.
+// sourceRegistry is the providers a connection is made with — one registry an installation: gdrive, dropbox and
+// yandex.
 func sourceRegistry() *source.Registry {
 	r := &source.Registry{}
 	r.Register(gdrive.Name, gdrive.Build)
 	r.Register(dropbox.Name, dropbox.Build)
+	r.Register(yandex.Name, yandex.Build)
 	return r
 }
 

@@ -123,7 +123,7 @@ func (o Options) Takes(mt string) bool {
 // read by the service in the one method that calls the provider and handed to the build alone.
 type Build func(o Options, secret json.RawMessage) (Source, error)
 
-// Registry is the providers by name: gdrive and dropbox to-day; yandex as its step stands it. The zero value
+// Registry is the providers by name: gdrive, dropbox and yandex. The zero value
 // is an empty registry.
 type Registry struct {
 	providers map[string]Build

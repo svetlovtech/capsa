@@ -51,7 +51,7 @@ func TestWakeConnectionsVerifiesThenNamesTheAccount(t *testing.T) {
 		"another account":     {dropbox.Name, right, `{"list_folder":{"accounts":["dbid:OTHER"]}}`},
 		"a body out of shape": {dropbox.Name, dropboxtest.Signature("app-s", []byte(`{"accounts":[]}`)), `{"accounts":[]}`},
 		"over the bound":      {dropbox.Name, dropboxtest.Signature("app-s", []byte("a"+string(make([]byte, dropbox.MaxNotificationBytes)))), "a" + string(make([]byte, dropbox.MaxNotificationBytes))},
-		"no provider":         {"yandex", right, string(body)},
+		"no provider":         {"no-such-provider", right, string(body)},
 		"the other provider":  {"gdrive", right, string(body)},
 	} {
 		t.Run(name, func(t *testing.T) {

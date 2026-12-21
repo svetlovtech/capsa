@@ -271,7 +271,7 @@ func aWakeMakesTheActiveOnesDueAtOnce(t *testing.T, newStore Factory) {
 	require.Len(t, ofProvider, 2, "the active ones of the provider alone, by id")
 	assert.Equal(t, first.ID, ofProvider[0].ID)
 	assert.Equal(t, second.ID, ofProvider[1].ID)
-	ofProvider, err = r.ConnectionsOfProvider(ctx, "yandex")
+	ofProvider, err = r.ConnectionsOfProvider(ctx, "no-such-provider")
 	require.NoError(t, err)
 	assert.Empty(t, ofProvider)
 	require.NoError(t, r.ConnectionFailed(ctx, second.ID, time.Minute))
