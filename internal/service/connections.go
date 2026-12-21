@@ -370,8 +370,21 @@ func (s *Service) ConnectionPass(ctx context.Context) (ConnectionPassStats, erro
 // passConnection is one connection's turn: a page of changes behind its cursor, each written, the cursor kept
 // under the one the pass read. The status says how it ended: "" a page kept, "failed" a page the provider
 // refused now, "refused" a credential the provider refused, "skipped" a page another replica kept first.
+// A listing is the source's own: its pages answer the envelope of a cursor, and the pass marks the files a page
+// names where the cursor lands. A listing begun on a cursor that is not a listing's is a relist — the provider
+// no longer knew the cursor — never a refusal: no backoff. The turn a listing's last page lands takes the absent
+// away (reconcileListing), and so does the head of a turn where the absent were more than a page.
 func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store.Connection) (ConnectionCounts, string, error) {
 	var counts ConnectionCounts
+	if c.Listing != 0 {
+		full, err := s.reconcileListing(ctx, repo, c, &counts, false)
+		if err != nil {
+			return counts, "", err
+		}
+		if full {
+			return counts, "", nil
+		}
+	}
 	src, err := s.sourceOf(ctx, repo, c)
 	if err != nil {
 		if errors.Is(err, source.ErrInvalidSecret) || errors.Is(err, source.ErrInvalidOptions) || errors.Is(err, source.ErrUnknownProvider) {
@@ -404,6 +417,20 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	if err != nil {
 		return counts, "", wrap("bundle by id", err)
 	}
+	// The page's place: a listing's pages answer the envelope. The first page of a listing is one begun on a
+	// cursor that is not a listing's — empty, a first pass; one the provider no longer knew, a relist. The pass
+	// that ends a listing writes its row after the absent are taken away, with their counts in it.
+	_, _, wasListing := source.UnwrapListing(c.Cursor)
+	var listing *store.ListingPage
+	relisted, endsListing := false, false
+	if _, last, isListing := source.UnwrapListing(cursor); isListing {
+		endsListing = last
+		listing = &store.ListingPage{Start: !wasListing, IDs: namedIDs(changes)}
+		if relisted = !wasListing && c.Cursor != ""; relisted {
+			s.logger.Info("capsa: a connection's cursor is no longer the provider's; the folder is listed again",
+				"connection", c.ID, "provider", c.Provider)
+		}
+	}
 	for i := range changes {
 		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &counts)
 		if err != nil {
@@ -418,20 +445,24 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	// A listing's page keeps its cursor enveloped until the last page: there the source's own cursor is kept — the
 	// change log's — for the pass that follows reads the log, not the listing.
 	keep := cursor
-	if inner, isListing, last := source.UnwrapListing(cursor); isListing && last {
-		keep = inner
+	if endsListing {
+		keep, _, _ = source.UnwrapListing(cursor)
 	}
 	var audit *store.AuditRow
-	if counts.changed() {
-		audit = &store.AuditRow{Actor: ConnectionActor, Action: store.ActionConnectionSync,
-			Extra: map[string]any{"connection": c.ID, "created": counts.Created, "updated": counts.Updated, "gone": counts.Gone}}
+	if counts.changed() && !endsListing {
+		audit = connectionSyncRow(c.ID, &counts, false)
 	}
-	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, keep, s.now().Add(connectionInterval), audit, nil)
+	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, keep, s.now().Add(connectionInterval), audit, listing)
 	if err != nil {
 		return counts, "", wrap("connection synced", err)
 	}
 	if !landed {
 		return counts, "skipped", nil
+	}
+	if endsListing {
+		if _, err := s.reconcileListing(ctx, repo, c, &counts, relisted); err != nil {
+			return counts, "", err
+		}
 	}
 	return counts, "", nil
 }

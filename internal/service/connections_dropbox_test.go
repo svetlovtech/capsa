@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,4 +91,178 @@ func TestConnectionPassFollowsDropboxBehindItsCursor(t *testing.T) {
 	after, err := f.repo.AuditHead(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, head, after, "a pass that changed nothing writes no row")
+}
+
+// An invalidated cursor relists: the continuation answers reset, the listing starts again inside the same call
+// and its cursor is kept — the connection active, its backoff at none — and a file the complete listing no
+// longer names is gone after its last page. A first pass reconciles nothing.
+func TestConnectionPassRelistsAnInvalidatedCursorAndTheAbsentAreGone(t *testing.T) {
+	f, box := newBoxFixture(t)
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+		dropboxtest.FileMeta("id:b", "/notes/b.txt", 4, "h2"),
+	}, Cursor: "c1"})
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
+		Root: "/notes", MaxMB: 5, Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 2, Created: 2}, st)
+	row, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "c1", row.Cursor, "a listing of one page: the change log's cursor is kept at once")
+	assert.Equal(t, 0, row.Listing, "a first pass reconciles nothing: the listing is whole and its number cleared")
+
+	// The continuation's reset: the listing again, whole on one page, naming a alone.
+	f.now = row.NextPassAt.Add(time.Second)
+	box.SetPages(map[string]dropboxtest.Page{"c1": {Reset: true}})
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+	}, Cursor: "c9"})
+	st, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Gone: 1}, st)
+	a, _, _ := f.asset(t, c.ID, "/notes/a.txt")
+	assert.Equal(t, store.AssetPending, a.State, "a file the listing names again, by the same hash, changes nothing")
+	b, _, _ := f.asset(t, c.ID, "/notes/b.txt")
+	assert.Equal(t, store.AssetGone, b.State, "absent from the complete listing: gone")
+	_, err = f.repo.GetAsset(t.Context(), f.base(t), "b")
+	assert.ErrorIs(t, err, store.ErrNotFound, "and its concept is in the trash")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "c9", row.Cursor, "the new listing's cursor is kept")
+	assert.Equal(t, store.ConnectionActive, row.State)
+	assert.Equal(t, 0, row.Backoff, "a relist is never a refusal")
+	assert.Equal(t, 0, row.Listing)
+}
+
+// The absent go after the last page alone: a relist of two pages names a on its first page and c on its last; b,
+// absent from both, stands pending after the first and is gone after the second — the cursor enveloped, the
+// listing's number on the row, meanwhile.
+func TestConnectionPassGoesTheAbsentAfterTheLastPageAlone(t *testing.T) {
+	f, box := newBoxFixture(t)
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+		dropboxtest.FileMeta("id:b", "/notes/b.txt", 4, "h2"),
+	}, Cursor: "c1"})
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
+		Root: "/notes", MaxMB: 5, Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	f.now = row.NextPassAt.Add(time.Second)
+
+	box.SetPages(map[string]dropboxtest.Page{
+		"c1": {Reset: true},
+		"p1": {Entries: []dropboxtest.Metadata{dropboxtest.FileMeta("id:c", "/notes/c.txt", 3, "h3")}, Cursor: "c9"},
+	})
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+	}, Cursor: "p1", HasMore: true})
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1}, st, "a page in the middle of a listing writes nothing")
+	b, _, _ := f.asset(t, c.ID, "/notes/b.txt")
+	assert.Equal(t, store.AssetPending, b.State, "never after a partial page")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	inner, last, isListing := source.UnwrapListing(row.Cursor)
+	require.True(t, isListing, "the cursor of a listing in progress is kept enveloped")
+	assert.Equal(t, "p1", inner)
+	assert.False(t, last)
+	assert.Equal(t, 1, row.Listing)
+
+	f.now = row.NextPassAt.Add(time.Second)
+	st, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1, Gone: 1}, st)
+	b, _, _ = f.asset(t, c.ID, "/notes/b.txt")
+	assert.Equal(t, store.AssetGone, b.State, "gone after the last page")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "c9", row.Cursor, "the last page's inner cursor is the change log's")
+	assert.Equal(t, 0, row.Listing)
+}
+
+// More absent than a page: a turn takes one page of them away and ends, the connection due at once and the
+// provider not asked, until none is absent — then the number is cleared and a turn goes on to the provider's page.
+func TestConnectionPassTakesTheAbsentAPageATurn(t *testing.T) {
+	f, box := newBoxFixture(t)
+	f.svc.cfg.ConnectionPage = 1
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+		dropboxtest.FileMeta("id:b", "/notes/b.txt", 4, "h2"),
+		dropboxtest.FileMeta("id:c", "/notes/c.txt", 3, "h3"),
+	}, Cursor: "c1"})
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
+		Root: "/notes", MaxMB: 5, Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	f.now = row.NextPassAt.Add(time.Second)
+
+	// The folder emptied: the relist's one page names nothing, and three files are absent — a page of one each.
+	box.SetPages(map[string]dropboxtest.Page{"c1": {Reset: true}, "c9": {Entries: []dropboxtest.Metadata{}, Cursor: "c9"}})
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{}, Cursor: "c9"})
+	for i, ext := range []string{"/notes/a.txt", "/notes/b.txt", "/notes/c.txt"} {
+		st, err := f.svc.ConnectionPass(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, ConnectionPassStats{Connections: 1, Gone: 1}, st, "the turn %d", i+1)
+		row, _ = f.repo.GetConnection(t.Context(), c.ID)
+		a, _, _ := f.asset(t, c.ID, ext)
+		assert.Equal(t, store.AssetGone, a.State, "the turn %d takes %s", i+1, ext[7:])
+		if i < 2 {
+			assert.Equal(t, 1, row.Listing, "the number stands while one is absent")
+		}
+		assert.Equal(t, "c9", row.Cursor)
+		f.now = row.NextPassAt.Add(time.Second)
+	}
+	assert.Equal(t, 0, row.Listing, "none absent: the number is cleared")
+	continuations := func() int {
+		n := 0
+		for _, line := range box.Calls() {
+			if strings.Contains(line, "list_folder/continue") {
+				n++
+			}
+		}
+		return n
+	}
+	asked := continuations()
+	assert.Equal(t, 1, asked, "the relist's turn alone asked the provider; the turns of the absent asked nothing")
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1}, st, "the turn goes on to the provider's page, which is empty")
+	assert.Equal(t, asked+1, continuations())
+}
+
+// A changed root is a first pass again: the cursor stands empty, the next turn lists the new folder, and the old
+// root's assets, absent from its listing, are gone after its last page.
+func TestConnectionPassListsANewRootAndGoesTheOldRootsAssets(t *testing.T) {
+	f, box := newBoxFixture(t)
+	box.SetList("/notes", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:a", "/notes/a.txt", 12, "h1"),
+	}, Cursor: "c1"})
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box",
+		Root: "/notes", MaxMB: 5, Secret: json.RawMessage(boxSecret)})
+	require.NoError(t, err)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	box.SetList("/books", dropboxtest.Page{Entries: []dropboxtest.Metadata{
+		dropboxtest.FileMeta("id:z", "/books/z.txt", 3, "hz"),
+	}, Cursor: "c5"})
+	moved, err := f.svc.UpdateConnection(t.Context(), f.tok, f.slug, c.ID, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/books", MaxMB: 5})
+	require.NoError(t, err)
+	assert.Equal(t, "", moved.Cursor, "another root stands the cursor empty")
+	assert.Equal(t, "/books", moved.Root)
+
+	f.now = moved.NextPassAt.Add(time.Second)
+	st, err := f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1, Gone: 1}, st)
+	z, _, _ := f.asset(t, c.ID, "/books/z.txt")
+	assert.Equal(t, store.AssetPending, z.State)
+	a, _, _ := f.asset(t, c.ID, "/notes/a.txt")
+	assert.Equal(t, store.AssetGone, a.State, "the old root's file is absent from the new root's listing")
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "c5", row.Cursor)
+	assert.Equal(t, 0, row.Listing)
 }

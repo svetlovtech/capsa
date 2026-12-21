@@ -382,3 +382,61 @@ func TestConnectionAssetIsFetchedOnDemand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, lost.SHA256, "nothing was written for it")
 }
+
+// listingRival is a provider whose pages of a listing a test names, each a function: one keeps the page before
+// the pass does, as another replica's write of the same page would.
+type listingRival struct {
+	pages []func() ([]source.Change, string, error)
+	seen  int
+}
+
+func (r *listingRival) Changes(context.Context, string, int) ([]source.Change, string, error) {
+	i := r.seen
+	r.seen++
+	if i >= len(r.pages) {
+		return nil, "rival-cursor", nil
+	}
+	return r.pages[i]()
+}
+
+func (r *listingRival) Fetch(context.Context, source.Ref) (io.ReadCloser, source.Facts, error) {
+	return nil, source.Facts{}, source.ErrUnknownFile
+}
+
+// A listing's last page that another replica kept first reconciles nothing: the marks and the cursor land
+// together or not at all, and the file the relist did not name stands as it was.
+func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPage(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{{ExternalID: "id:a", Name: "a.txt", MediaType: "text/plain", Size: 3, Hash: "h1"}}, source.WrapListing("c1", true), nil
+		},
+		func() ([]source.Change, string, error) {
+			_, err := f.repo.ConnectionSynced(t.Context(), c.ID, "c1", "the-rival's", time.Now(), nil, nil)
+			require.NoError(t, err)
+			return nil, source.WrapListing("c2", true), nil
+		},
+	}
+	counts, status, err := f.svc.passConnection(t.Context(), f.repo, c)
+	require.NoError(t, err)
+	assert.Equal(t, "", status)
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, counts)
+	row, _ := f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "c1", row.Cursor)
+
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, row)
+	require.NoError(t, err)
+	assert.Equal(t, "skipped", status)
+	assert.Equal(t, ConnectionCounts{}, counts)
+	a, _, _ := f.asset(t, c.ID, "id:a")
+	assert.Equal(t, store.AssetPending, a.State, "nothing is reconciled by a replica that kept not the page")
+	row, _ = f.repo.GetConnection(t.Context(), c.ID)
+	assert.Equal(t, "the-rival's", row.Cursor)
+	assert.Equal(t, 0, row.Listing)
+}
