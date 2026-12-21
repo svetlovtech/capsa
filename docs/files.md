@@ -467,7 +467,12 @@ not an animated one; at most 96 images and 20 MB of base64 image data a request;
 `input_type` is required for v2 (`query` or `document`), and an image requires
 `document`; `dimensions` — 1024 for the 0.6b (not MRL-trained), 1024 or 2048
 for the 9b; `encoding_format` — `base64_int8` (the default) or
-`base64_binary`: the vector comes back packed, not as floats. No figure of the
+`base64_binary`: at the native endpoint the vector comes back packed, not as
+floats. **The request names no encoding:** OpenRouter takes `float` and
+`base64` alone (its Create embeddings page, looked up on 2026-12-21), so each
+endpoint answers in its own default and the client reads a vector by its shape
+— an array of numbers, or base64 of one signed byte a dimension; anything else
+is refused, and the message echoes nothing of the answer. No figure of the
 model is claimed: none was measured (docs/benchmark.md names none).
 
 What stands (`internal/service/index_images.go`, the pictures' step of the
