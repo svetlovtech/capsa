@@ -12,6 +12,7 @@ import './switcher.css'
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
   { path: '/map', label: 'Graph' },
+  { path: '/tree', label: 'Tree' },
   { path: '/hygiene', label: 'Hygiene' },
   { path: '/base', label: 'Bases' },
   { path: '/review', label: 'Review' },
