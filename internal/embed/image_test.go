@@ -82,7 +82,10 @@ func TestOpenAIDeclaresImagesByTheModel(t *testing.T) {
 	}{
 		{"pplx-embed-v2-context-0.6b", ModalityText | ModalityImage},
 		{"pplx-embed-v2-context-9b", ModalityText | ModalityImage},
+		{"perplexity/pplx-embed-v2-context-0.6b", ModalityText | ModalityImage},
+		{"some-router/perplexity/pplx-embed-v2-context-9b", ModalityText | ModalityImage},
 		{"pplx-embed-v1-4b", ModalityText},
+		{"perplexity/pplx-embed-v1-4b", ModalityText},
 		{"bge-m3", ModalityText},
 	} {
 		p, err := NewOpenAI(&OpenAIConfig{BaseURL: urlX, Model: tc.model, Dim: 8})

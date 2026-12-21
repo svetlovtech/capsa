@@ -38,9 +38,15 @@ var ErrImageEmpty = errors.New("embed: a picture of no bytes")
 // is refused here without a round trip. The error names the bound, never the picture.
 var ErrImageLarge = errors.New("embed: one picture is over the bound of a request")
 
-// TakesImages says whether the model takes pictures, by its name: the documented models of the v2 family, wherever
-// an OpenAI-compatible endpoint serves them.
-func TakesImages(model string) bool { return strings.HasPrefix(model, "pplx-embed-v2") }
+// TakesImages says whether the model takes pictures, by the last segment of its name: the documented models of the
+// v2 family wherever an OpenAI-compatible endpoint serves them — bare, or under a provider's prefix as the default
+// is named (`perplexity/pplx-embed-v2-context-0.6b`).
+func TakesImages(model string) bool {
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		model = model[i+1:]
+	}
+	return strings.HasPrefix(model, "pplx-embed-v2")
+}
 
 // TakesImageType says whether the model takes a picture of this media type.
 func TakesImageType(mediaType string) bool {
