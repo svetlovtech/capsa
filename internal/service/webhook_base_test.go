@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +223,32 @@ func TestAWebhookClearedUnderAPostEndsTheTokensTurn(t *testing.T) {
 	require.Equal(t, 1, f.rec.count(), "one post, then the token's turn ends — whichever log the registry walks first")
 	require.Len(t, f.postedPaths(), 1)
 	require.Nil(t, f.row().Webhook, "the webhook is cleared")
+}
+
+// The pass's bound counts every post attempted — one the receiver does not take as one it does: a base that fails on
+// its fiftieth change spends the pass's count as a delivering one does, and the next base's changes wait for the
+// next pass.
+func TestAWebhookPassCountsEveryPostAttempted(t *testing.T) {
+	f, _, _ := newDeliveryFixtureOn(t, "ops", "lab")
+	f.withWebhook()
+	f.pass()
+	for _, slug := range []string{"ops", "lab"} {
+		for i := range WebhookPassChanges {
+			f.write(slug, "notes/many-"+strconv.Itoa(i))
+		}
+	}
+	failsFor(f, "notes/many-"+strconv.Itoa(WebhookPassChanges-1)) // the fiftieth change of either base is not taken
+
+	st := f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: WebhookPassChanges - 1, Failed: 1}, st)
+	require.Equal(t, WebhookPassChanges, f.rec.count(), "no fifty-first post: the base walked second waits for the next pass")
+	for len(f.rec.seen) > 0 {
+		<-f.rec.seen // the receiver's signal holds one value a post, sixty-four at most: drained before the next pass
+	}
+
+	st = f.pass()
+	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: WebhookPassChanges - 1, Failed: 1}, st, "the base walked second has its turn; the first is in its backoff")
+	require.Equal(t, 2*WebhookPassChanges, f.rec.count())
 }
 
 // dropNow drops a database at once — a base's database dropped by hand while the server runs.

@@ -245,6 +245,7 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 		ch := &rows[i]
 		attempts := pending + 1
 		pending = 0
+		*budget-- // a post attempted is one of the pass's, taken or not: the bound is on the receiver's waits
 		status, err := s.postWebhook(ctx, tok, ch)
 		if err != nil {
 			next := nextWebhookAttempt(attempts, s.now())
@@ -281,7 +282,6 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 			return !errors.Is(err, store.ErrNotFound)
 		}
 		out.Posted++
-		*budget--
 	}
 	return true
 }

@@ -386,7 +386,7 @@ func TestAWebhookCountsTheAttemptsOfOneChange(t *testing.T) {
 			failsFor(f, "notes/stubborn")
 			f.pass()
 			f.write(fixtureOps, "notes/stubborn")
-			for range webhookMaxAttempts-1 {
+			for range webhookMaxAttempts - 1 {
 				f.clock = f.clock.Add(2 * time.Hour)
 				require.Equal(t, 1, f.pass().Failed)
 			}
