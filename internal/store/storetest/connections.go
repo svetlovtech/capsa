@@ -712,8 +712,8 @@ func absentUnder(t *testing.T, r store.Store, connID int64, listing, limit int) 
 	absent, err := r.ConnectionAbsent(t.Context(), connID, listing, 0, limit)
 	require.NoError(t, err)
 	ids := make([]string, 0, len(absent))
-	for _, a := range absent {
-		ids = append(ids, a.ExternalID)
+	for i := range absent {
+		ids = append(ids, absent[i].ExternalID)
 	}
 	return ids
 }
