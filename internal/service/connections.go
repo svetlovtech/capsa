@@ -326,6 +326,11 @@ type ConnectionCounts struct {
 
 func (c ConnectionCounts) changed() bool { return c.Created+c.Updated+c.Gone > 0 }
 
+// plus answers the counts of two parts of one turn — the head's reconcile and the provider's page — as one.
+func (c ConnectionCounts) plus(o ConnectionCounts) ConnectionCounts {
+	return ConnectionCounts{Changes: c.Changes + o.Changes, Created: c.Created + o.Created, Updated: c.Updated + o.Updated, Gone: c.Gone + o.Gone}
+}
+
 // ConnectionPassStats are what the worker's pass did, over every database.
 type ConnectionPassStats struct {
 	Connections int `json:"connections"`
@@ -378,9 +383,31 @@ func (s *Service) ConnectionPass(ctx context.Context) (ConnectionPassStats, erro
 
 // passConnection is one connection's turn: a page of changes behind its cursor, each written, the cursor kept
 // under the one the pass read. The status says how it ended: "" a page kept, "failed" a page the provider
-// refused now, "refused" a credential the provider refused, "skipped" a page another replica kept first.
+// refused now, "refused" a credential the provider refused, "skipped" a page another replica kept first — or a listing
+// begun again under the pass, which reconciles nothing.
+// A listing is the source's own: its pages answer the envelope of a cursor, and the pass marks the files a page
+// names where the cursor lands. A listing begun on a cursor that is not a listing's is a relist — the provider
+// no longer knew the cursor — never a refusal: no backoff. The turn a listing's last page lands takes the absent
+// away (reconcileListing), and so does the head of a turn that reads the provider's log — never a listing's page,
+// whose files are not all named yet: there the absent of the listing before are left for its last page.
 func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store.Connection) (ConnectionCounts, string, error) {
 	var counts ConnectionCounts
+	_, _, _, readingListing := source.UnwrapListing(c.Cursor)
+	if c.Listing != 0 && !readingListing {
+		full, moved, err := s.reconcileListing(ctx, repo, c, &counts, false)
+		if err != nil {
+			return counts, "", err
+		}
+		if moved {
+			return counts, "skipped", nil
+		}
+		if full {
+			return counts, "", nil
+		}
+	}
+	// The head's reconcile wrote its own row where it took something: the provider's page counts apart — its row,
+	// and the row of a listing that ends with it, are the page's alone — and the turn answers both.
+	var page ConnectionCounts
 	src, err := s.sourceOf(ctx, repo, c)
 	if err != nil {
 		if errors.Is(err, source.ErrInvalidSecret) || errors.Is(err, source.ErrInvalidOptions) || errors.Is(err, source.ErrUnknownProvider) {
@@ -413,30 +440,69 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 	if err != nil {
 		return counts, "", wrap("bundle by id", err)
 	}
+	// The page's place: a listing's pages answer the envelope, which says of its first page. A first page begun
+	// on a cursor that is not a listing's — empty, a first pass; one the provider no longer knew — is a relist;
+	// so is one the source began again inside the call, on a cursor that was a listing's: its page is the new
+	// listing's first, and the store gives it another number — the files the listing left behind marked with the
+	// old one are absent under the new, and not kept for good. The pass that ends a listing writes its row after
+	// the absent are taken away, with their counts in it.
+	var listing *store.ListingPage
+	relisted, endsListing := false, false
+	if _, first, last, isListing := source.UnwrapListing(cursor); isListing {
+		endsListing = last
+		listing = &store.ListingPage{Start: first, IDs: namedIDs(changes), Root: c.Root}
+		if relisted = first && c.Cursor != ""; relisted {
+			s.logger.Info("capsa: a connection's cursor is no longer the provider's; the folder is listed again",
+				"connection", c.ID, "provider", c.Provider)
+		}
+	} else if c.Listing != 0 {
+		// A change page's files are in the folder too: marked with the number that stands, so the turn after does not
+		// take for absent a file the change log made while the number stood.
+		listing = &store.ListingPage{IDs: namedIDs(changes), Root: c.Root}
+	}
 	for i := range changes {
-		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &counts)
+		skipped, err := s.applyChange(ctx, repo, b, c, &changes[i], &page)
 		if err != nil {
 			if skipped {
 				s.logger.Warn("capsa: a connection's change was refused by a write's rule; it is left as it stands",
-					"connection", c.ID, "error", oneLine(shortErr(err)))
+					"connection", c.ID, "refusal", refusalClass(err))
 				continue
 			}
-			return counts, "", err
+			return counts.plus(page), "", err
 		}
 	}
-	var audit *store.AuditRow
-	if counts.changed() {
-		audit = &store.AuditRow{Actor: ConnectionActor, Action: store.ActionConnectionSync,
-			Extra: map[string]any{"connection": c.ID, "created": counts.Created, "updated": counts.Updated, "gone": counts.Gone}}
+	// A listing's page keeps its cursor enveloped until the last page: there the source's own cursor is kept — the
+	// change log's — for the pass that follows reads the log, not the listing.
+	keep := cursor
+	if endsListing {
+		keep, _, _, _ = source.UnwrapListing(cursor)
 	}
-	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, cursor, s.now().Add(connectionInterval), audit)
+	// A relist writes its row on the page that begins it and on the one that ends it, changed or not: the provider
+	// forgetting a cursor is the connection's own change, and a listing of more than one page carries the fact.
+	var audit *store.AuditRow
+	if (page.changed() || relisted) && !endsListing {
+		audit = connectionSyncRow(c.ID, &page, relisted)
+	}
+	landed, err := repo.ConnectionSynced(ctx, c.ID, c.Cursor, keep, s.now().Add(connectionInterval), audit, listing)
 	if err != nil {
-		return counts, "", wrap("connection synced", err)
+		return counts.plus(page), "", wrap("connection synced", err)
 	}
 	if !landed {
-		return counts, "skipped", nil
+		return counts.plus(page), "skipped", nil
 	}
-	return counts, "", nil
+	if endsListing {
+		// A first page that is the last too made the number with its landing: the store answered it there, and
+		// stood the reconciliation at the head beside it.
+		if listing.Start {
+			c.Listing, c.After = listing.Number, 0
+		}
+		if _, moved, err := s.reconcileListing(ctx, repo, c, &page, relisted); err != nil {
+			return counts.plus(page), "", err
+		} else if moved {
+			return counts.plus(page), "skipped", nil
+		}
+	}
+	return counts.plus(page), "", nil
 }
 
 // sourceOf is the one method that reads a connection's secret: built into the provider's Source with the
@@ -497,7 +563,10 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 		if !known || a.State == store.AssetGone {
 			return false, nil
 		}
-		if err := s.assetGone(ctx, repo, b, c, a, p); err != nil {
+		if err := s.assetGone(ctx, repo, b, c, a, p, 0); err != nil {
+			if errors.Is(err, errTakenAlready) {
+				return false, nil // another replica's deletion landed whole: not counted, and not the pass's end
+			}
 			return refusedByRule(err), err
 		}
 		counts.Gone++
@@ -518,8 +587,10 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
+	// The change was read under the connection's listing, where one stands: the write marks the file with its
+	// number, so a reconciliation that selected the file before this write finds the mark and goes past it.
 	in := &store.AssetInput{Kind: store.AssetConnection, ConnectionID: c.ID, ExternalID: ch.ExternalID, Name: name, Path: filePath,
-		MediaType: mediaType, Size: ch.Size, SourceHash: ch.Hash, Link: ch.Link, State: store.AssetPending}
+		MediaType: mediaType, Size: ch.Size, SourceHash: ch.Hash, Link: ch.Link, State: store.AssetPending, Listed: c.Listing}
 	if !ch.ModifiedAt.IsZero() {
 		m := ch.ModifiedAt
 		in.ModifiedAt = &m
@@ -547,17 +618,46 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 }
 
 // assetGone is a deletion: the asset's row at gone through its concept's write, then the concept to the trash
-// under the version that write answered.
-func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Connection, a *store.Asset, conceptPath string) error {
+// under the version that write answered. listing is the number of the connection's listing the deletion was
+// decided under — the reconciliation's, whose gone-write lands only while the connection stands at it and
+// answers store.ErrListingMoved where it moved; a page's deletion carries none.
+func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Connection, a *store.Asset, conceptPath string, listing int) error {
 	in := &store.AssetInput{Kind: store.AssetConnection, ConnectionID: c.ID, ExternalID: a.ExternalID, Name: a.Name, Path: a.Path,
-		MediaType: a.MediaType, Size: a.Size, SourceHash: a.SourceHash, SHA256: a.SHA256, ModifiedAt: a.ModifiedAt, Link: a.Link, State: store.AssetGone}
+		MediaType: a.MediaType, Size: a.Size, SourceHash: a.SourceHash, SHA256: a.SHA256, ModifiedAt: a.ModifiedAt, Link: a.Link, State: store.AssetGone,
+		UnderListing: listing}
 	concept := okf.WrapAsset(conceptPath, path.Dir(conceptPath), a.Name, connectionGoneBody(a), a.SHA256, a.MediaType, okf.AssetConnection)
 	res, err := s.writeAssetAs(ctx, connectionToken, b, conceptPath, concept, false, in, "", FileText{Reader: connectionGoneReader}, store.ActionAssetUpsert)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The write answered unchanged over a concept in the trash with the gone body already — another replica's
+			// deletion, whole — and the row is read under a live concept alone: nothing is left to finish.
+			return errTakenAlready
+		}
 		return err
 	}
-	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, store.WriteOptions{ExpectedVersion: res.Version},
-		store.AuditRow{Actor: ConnectionActor, Action: store.ActionConceptDelete}); err != nil {
+	return trashGone(ctx, repo, b, conceptPath, res.Version, listing, c.ID)
+}
+
+// errTakenAlready says of a deletion that another replica's landed whole: the gone-write found the concept in the
+// trash with the gone body already, or the trash after it found it gone. The pass goes on past it, uncounted — never
+// the turn's end, as a store's failure is: the deletion is another's, and it is finished.
+var errTakenAlready = errors.New("the deletion landed already")
+
+// trashGone is the second half of a deletion: the concept of an asset whose row is gone to the trash, under the
+// version its write answered — or the one a reread answered, where the first half landed and this did not — and,
+// where the deletion was decided under a listing's number (listing above zero), held to it as the gone-write was:
+// a page that named the file under the number since marks the row without a write, so the version did not move;
+// the store reads the mark and answers store.ErrAssetNamed, and nothing is trashed.
+func trashGone(ctx context.Context, repo store.Store, b *store.Bundle, conceptPath string, version, listing int, conn int64) error {
+	o := store.WriteOptions{ExpectedVersion: version}
+	if listing > 0 {
+		o.Asset = &store.AssetInput{ConnectionID: conn, UnderListing: listing}
+	}
+	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, o, store.AuditRow{Actor: ConnectionActor, Action: store.ActionConceptDelete}); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// In the trash already — another replica's deletion landed between this pass's read and its trash.
+			return errTakenAlready
+		}
 		return fmt.Errorf("trash the asset: %w", err)
 	}
 	return nil
@@ -565,7 +665,35 @@ func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bund
 
 // refusedByRule says whether a write's refusal is a rule's — the path, the type over a stored concept, the
 // bundle's policy, a version met — and not the store's failure: the change is skipped, never the pass's end.
+// A lease of a Task held by another token is not one here: a change of the log is passed by its cursor once, so
+// the pass ends on it and reads the page again (refusedForNow says it of the absent).
 func refusedByRule(err error) bool {
 	var pe *policyError
 	return errors.As(err, &pe) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrVersionConflict)
+}
+
+// refusedForNow says of an absent asset's gone-write that a rule refuses it, or a lease of a Task another token
+// holds: the reconciliation goes on past it and asks again — the listing's number stands until none is absent,
+// so the asset needs no record of its own to be found.
+func refusedForNow(err error) bool {
+	return refusedByRule(err) || errors.Is(err, store.ErrLeaseHeld)
+}
+
+// refusalClass names a write's refusal by its rule alone: the error's text carries a concept's path, which never
+// reaches a log line.
+func refusalClass(err error) string {
+	var pe *policyError
+	switch {
+	case errors.As(err, &pe):
+		return "policy"
+	case errors.Is(err, store.ErrLeaseHeld):
+		return "lease"
+	case errors.Is(err, ErrInvalidPath):
+		return "path"
+	case errors.Is(err, ErrForbidden):
+		return "forbidden"
+	case errors.Is(err, ErrVersionConflict):
+		return "version"
+	}
+	return "rule"
 }

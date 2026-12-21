@@ -14,6 +14,14 @@ import (
 // The asset's row, written by the concept's own write (concepts_write.go): in the create lane an insert, in the
 // changed lane an upsert by the concept — one row for one concept — and never in a write that changes nothing,
 // where the row stands as it was. Last of the lanes and before the audit row: a refused write leaves no row.
+//
+// The order of the locks is one, and no request takes it otherwise: the bundle's row (holdBase, FOR SHARE), then
+// the connection's (holdListing, FOR SHARE; the UPDATEs of ConnectionSynced, ConnectionReconciled and
+// UpdateConnection), then the concept's (the UPDATEs of changeConcept, liveAgain, putAway and holdUnchanged), then
+// the asset's (namedSince, FOR SHARE; the UPDATEs of the upsert, of markAsset and of ConnectionSynced's marks), and
+// the audit's advisory lock last. No request takes an asset's row before its concept's; ConnectionSynced takes the
+// connection's and then the assets' with no concept between; nothing holding an asset's row waits for a connection's
+// or a concept's — so no two stand in a cycle.
 
 // assetOf refuses, before anything is sent, an asset the write carries on a concept of another type and one
 // whose facts are not well-formed.
@@ -31,14 +39,20 @@ func assetOf(o *store.WriteOptions, c *store.Concept) error {
 }
 
 // putAsset is the row's statement: the concept's facts under the server's clock. fetched_at is written where
-// the bytes' hash is known, and the next attempt where the state waits. With conflict, a row that stands is
-// set anew — the changed lane; without, it is the write's refusal.
+// the bytes' hash is known, and the next attempt where the state waits. The mark is the greater of the row's and
+// the write's where it carries one (AssetInput.Listed), and stands as it was where it carries none: a number is
+// never taken twice on a connection, so a pass that read the connection under an old listing writes under a newer
+// mark and leaves it — the file stays named by the listing that stands. A mark is a number of one connection:
+// where the write moves the row to another connection — one path under two connections of a bundle — the row's
+// mark is the old connection's number and says nothing of the new, so the write's is taken; kept, a greater one
+// would stand against the new connection's listing, and the file would be asked as absent under it. With
+// conflict, a row that stands is set anew — the changed lane; without, it is the write's refusal.
 func putAsset(conflict bool) string {
 	//nolint:dupword // the server's clock is written twice on purpose
 	q := `INSERT INTO assets (concept_id, connection_id, external_id, kind, name, path, media_type, size, source_hash, sha256,
-		modified_at, link, state, next_attempt_at, created_at, updated_at, fetched_at)
+		modified_at, link, state, next_attempt_at, created_at, updated_at, fetched_at, listed)
 	VALUES ($1, nullif($2, 0), $3, $4, $5, $6, $7, $8, nullif($9, ''), nullif($10, ''), $11, nullif($12, ''), $13,
-		CASE WHEN $13 IN ('pending', 'failed') THEN now() END, now(), now(), CASE WHEN $10 <> '' THEN now() END)`
+		CASE WHEN $13 IN ('pending', 'failed') THEN now() END, now(), now(), CASE WHEN $10 <> '' THEN now() END, $14)`
 	if !conflict {
 		return q
 	}
@@ -47,12 +61,14 @@ func putAsset(conflict bool) string {
 		source_hash = EXCLUDED.source_hash, sha256 = EXCLUDED.sha256, modified_at = EXCLUDED.modified_at, link = EXCLUDED.link,
 		state = EXCLUDED.state, next_attempt_at = EXCLUDED.next_attempt_at, updated_at = now(),
 		fetched_at = CASE WHEN assets.sha256 IS DISTINCT FROM EXCLUDED.sha256 THEN now() ELSE assets.fetched_at END,
+		listed = CASE WHEN assets.connection_id IS NOT DISTINCT FROM EXCLUDED.connection_id
+			THEN GREATEST(assets.listed, EXCLUDED.listed) ELSE EXCLUDED.listed END,
 		attempts = 0, read_at = NULL, embedded_at = NULL, unembedded = NULL, unembedded_model = NULL`
 }
 
 func assetArgs(id int64, a *store.AssetInput) []any {
 	return []any{id, a.ConnectionID, a.ExternalID, a.Kind, a.Name, a.Path, a.MediaType, a.Size, a.SourceHash, a.SHA256,
-		a.ModifiedAt, a.Link, a.State}
+		a.ModifiedAt, a.Link, a.State, a.Listed}
 }
 
 // insertAsset is the create lane's row. A row that stands for the concept is a unique violation — the store's
@@ -64,6 +80,113 @@ func insertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput)
 // upsertAsset is the changed lane's row: the facts set anew under the concept.
 func upsertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
 	return mapErr(tx.QueryRowContext(ctx, putAsset(true)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
+}
+
+// holdListing is the guard of a write decided under a listing's number (AssetInput.UnderListing): the connection is
+// held to that number — a shared lock on its row, so a listing's page that would move it waits for this write, and
+// one that moved it already is seen — before the write's lane is chosen, so every lane answers it alike: another
+// number is store.ErrListingMoved and nothing of the write lands, a lane that would send no row included. The
+// asset's own row is read after it, in the same transaction (concept is its concept's id): one marked with the
+// number was named by a live change under the listing since the selection — it is not absent, and the write
+// answers store.ErrAssetNamed and lands nothing either.
+func holdListing(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept int64) error {
+	if a.UnderListing <= 0 {
+		return nil
+	}
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM connections WHERE id = $1 AND listing = $2 FOR SHARE`,
+		a.ConnectionID, a.UnderListing).Scan(&one)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return store.ErrListingMoved
+	case err != nil:
+		return mapErr(err)
+	}
+	if concept == 0 {
+		return nil
+	}
+	var named bool
+	err = tx.QueryRowContext(ctx, `SELECT count(*) > 0 FROM assets WHERE concept_id = $1 AND connection_id = $2 AND listed = $3`,
+		concept, a.ConnectionID, a.UnderListing).Scan(&named)
+	switch {
+	case err != nil:
+		return mapErr(err)
+	case named:
+		return store.ErrAssetNamed
+	}
+	return nil
+}
+
+// namedSince is holdListing's read of the asset's row again, under the concept's row: the changed lane holds the
+// concept — changeConcept took its row — and a live write's mark takes the asset's alone, so between the first
+// read and the upsert one may land: the upsert keeps the mark and sets the row gone. Read for share after the
+// concept's row, the mark is seen and the write answers store.ErrAssetNamed, nothing landing. The order is the
+// lane's own — the concept's row, then the asset's — never the other way: a changed write of the same file takes
+// them so, and a lock taken before the concept's would stand in a cycle with it.
+func namedSince(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept int64) error {
+	if a.UnderListing <= 0 {
+		return nil
+	}
+	var listed int
+	err := tx.QueryRowContext(ctx, `SELECT listed FROM assets WHERE concept_id = $1 AND connection_id = $2 FOR SHARE`,
+		concept, a.ConnectionID).Scan(&listed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return mapErr(err)
+	case listed == a.UnderListing:
+		return store.ErrAssetNamed
+	}
+	return nil
+}
+
+// holdUnchanged is the unchanged lane's guard before its file's mark: the concept's row at the version the write
+// read, taken as the changed lane takes it. The gone-write of a reconciliation holds that row from its own write
+// to its commit; a live write that read the concept before it and finds nothing changed would mark the file under
+// the listing while the gone-write stands — and the trash that ends the deletion, which reads the version alone,
+// would take a concept the listing named. Zero rows — the concept moved on since the read — answers errWriteAgain:
+// the write is read again and takes the lane the concept stands at, the changed one over a gone-write, which
+// brings the file back under its mark.
+func holdUnchanged(ctx context.Context, tx *sql.Tx, id int64, version int) error {
+	written, err := tx.ExecContext(ctx, `UPDATE concepts SET version = version WHERE id = $1 AND version = $2`, id, version)
+	if err != nil {
+		return mapErr(err)
+	}
+	n, err := written.RowsAffected()
+	if err != nil {
+		return mapErr(err)
+	}
+	if n == 0 {
+		return errWriteAgain
+	}
+	return nil
+}
+
+// markAsset is the unchanged lane's write to the row: a write that changes nothing sends no row, and two things of
+// the file are its own — the mark it carries (AssetInput.Listed), and its connection where the row has none. The
+// mark is what a live change's page names the file with under the listing, whatever the write's lane; the greater
+// of the row's and the write's is kept, as putAsset keeps it. The other lanes take the mark with the row.
+//
+// The claim: a connection dropped leaves its rows with no connection, and a connection made again under the same
+// title lists the same files — the concept's body is the same, so the write changes nothing, and the row would
+// never be the new connection's: found by no external id, marked by no page, absent from no listing. A row of the
+// connection kind with no connection is taken by the write's connection, with the write's external id and its mark
+// alone — the dropped connection's number says nothing of the new one's listing, and kept it would stand against
+// it. An upload's row is never claimed: it is of another kind.
+func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
+	if a.Listed <= 0 && a.ConnectionID == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE assets SET
+		connection_id = COALESCE(connection_id, $3),
+		external_id = CASE WHEN connection_id IS NULL THEN $4 ELSE external_id END,
+		listed = CASE WHEN connection_id IS NULL THEN $1 ELSE GREATEST(listed, $1) END
+		WHERE concept_id = $2 AND (connection_id = $3 OR (connection_id IS NULL AND kind = $5 AND $3 <> 0))`,
+		a.Listed, id, a.ConnectionID, a.ExternalID, store.AssetConnection); err != nil {
+		return mapErr(err)
+	}
+	return nil
 }
 
 // assetColumns is a row of the assets as GetAsset and AssetsWaiting read it.

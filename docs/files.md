@@ -394,6 +394,105 @@ second replica's write of the same page is refused and its pass ends. A
 webhook only sets `next_pass_at` to now — it says that something changed and
 never what (the rule of `internal/feedsignal`).
 
+**A cursor the provider no longer knows, and the files a listing no longer
+names.** A listing — the pages that name every file of the folder, a first
+pass's or the one an invalidated cursor starts again — answers its cursor in
+the envelope of `internal/source` (`WrapListing`, `UnwrapListing`), kept by the
+pass until the last page. Dropbox answers a continuation whose cursor it
+invalidated with `reset` of `error_summary`, and the source starts the listing
+again inside the same call: the connection is never `refused`, its backoff
+does not grow, and one line of the log says «relisted» with the connection's
+id and the provider's name alone (2026-12-21). The envelope says of its page
+that it begins a listing — `WrapListing(inner, first, last)` — so the pass
+hands the page to the store as a first one: the listing left behind stands for
+nothing, its number is replaced, and the files it had marked are absent under
+the new one once that listing's last page lands — never kept for good. A listing takes a number above every
+number the connection's listings took, an empty one's too (`connections.listing_max`): a listing that named
+no file leaves no mark, and the listing another root begins under a pass of it takes another number — the
+stale pass's gone-writes are refused, as under any listing begun again. Google Drive's page tokens do
+not expire — `changes.list`, read on 2026-12-21: «The page token doesn't
+expire», of `nextPageToken` and `newStartPageToken` — and its pages name no
+answer for one it no longer knows: a refused page is the backoff, as before.
+A listing spans passes, so its memory is the database's: each page marks the
+files it names with the listing's number (`connections.listing`,
+`assets.listed` — bookkeeping, as the cursor's write is), and once the last
+page's cursor landed, the assets the listing did not name are `gone` the way a
+page's deletion goes — never after a partial page, never by a replica that
+kept not the page. More absent than a page (`CAPSA_CONNECTION_PAGE` bounds
+that page too, at most 100 — the store's ceiling, whatever the setting names
+above it): a turn takes one page of them away and the connection is due at
+once until none is. A turn of a listing in progress reconciles nothing: a
+page's files are not all named until the last, and under the number the pass
+saw: a listing another pass began again in the meantime is left alone — the
+turn ends as skipped, nothing reconciled, no row written, for the files the
+new listing has not named yet are not absent. A root changed while the page
+is read — between the listing and its landing — keeps the page not the same
+way: it was listed over the old root, and the pass that follows is the new
+root's first. The gone-write is under that
+number too: it lands only while the connection stands at it — the request
+holds the connection's row to it — and where a rival moved the number between
+the selection and the write, the store refuses it (`ErrListingMoved`): the
+concept is neither written nor trashed, and the turn ends the same way. A
+live change that names the file under the number between the two marks the
+row in its own write, and the gone-write finds the mark (`ErrAssetNamed`):
+nothing lands, the file is not absent, and the turn goes on. The mark is read
+once more under the concept's row, so one that lands after the first read is
+found too. A live write that changes nothing takes the concept's row first —
+at the version it read, as a write that changes does — and marks the file
+after: a gone-write holding that row since the read makes the write read the
+concept again and take the changed lane, which brings the file back, and the
+trash of the gone-write conflicts. **The order of the locks is one, and no
+request takes it otherwise:** the bundle's row, then the connection's, then
+the concept's, then the asset's, and the audit's advisory lock last. A
+listing's page takes the connection's row and then the assets' — no concept
+between; nothing that holds an asset's row waits for a connection's or for a
+concept's, so no two requests stand in a cycle. Two replicas on one deletion or
+on one selection: the second's gone-write finds the concept in the trash with
+the gone body already, and answers as a write that changes nothing — the
+concept is never brought back only to be put away again; a trash that finds
+the concept gone already is the other replica's. The pass goes on past it,
+uncounted, and the turn is not its end. A connection dropped leaves its
+files' rows with no connection; one made again under the same title lists the
+same files, and its write — the concept's text its own, nothing changed —
+takes the row for the connection, with the write's mark alone: found by its
+id from then on, marked by the page that lands after, never asked as absent.
+An upload's row is never taken so. A number is never taken twice on a connection, and a row keeps the
+greater mark: a pass that read the connection under an old listing and writes
+after a newer one marked the file leaves the newer mark — the file stays named
+by the listing that stands. A mark is a number of one connection: a write
+that moves a row to another connection — one path under two connections of a
+bundle — takes its own number, never the old connection's. A
+refused absent holds back no
+one: the turn asks the page again from the id that follows it, and the next
+pass asks from where the turn stopped (`connections.reconcile_after`) — never
+the same refused ones again; a turn that asks at most sixteen pages and ends
+by that bound keeps the id of the last asset it looked at, and one that
+reaches the end hands the head back, the refused asked again on that round. A file the change log makes
+while the number stands is marked with it, as a listing's page marks its
+files. The pass that begins a relist writes its row with `relisted: true`,
+changed or not; the one that ends it does so too where the relist is one
+page. An absent asset whose gone-write a write's rule refuses
+— a Task another token claims, a version met — is left as it stands and asked
+again once a turn reaches the end of the absent: counted in one line a turn,
+never named. On a change of the log the two part ways. A rule's refusal skips
+the change: the pass goes on and keeps the cursor with the page. A lease
+another token holds ends the turn: the cursor stands and the page is read
+again, for the cursor passes a change once. A turn whose head
+took absent away writes their count on the head's row alone; the page's row
+carries the page's counts. A changed
+root is a first pass again — the listing left behind stands for nothing — and
+the old root's assets, absent from the new root's listing, go the same way.
+A deletion is two writes — the row gone through its concept's, then the
+concept to the trash — and a failure between them leaves the row gone and the
+concept live: such an asset is absent still, and the next listing that does
+not name it finishes the deletion under the version the pass reads then — and
+under the listing's number, as its gone-write was: a page that named the file
+under the number since marks the row without a write, so the version did not
+move, and the trash finds the mark (`ErrAssetNamed`) and trashes nothing; a
+gone asset whose concept is in the trash is taken already, and is not asked.
+Google Drive answers the envelope to a cursor that came in one or to none: a
+bare listing cursor of a first pass in progress is followed as it was.
+
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
 their hash, and the asset's `sha256` is written: the next ask opens the store.
@@ -630,6 +729,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | S3 as a store | a second `filestore.Store` | none — outside `store.Store`, behind the interface of answer 2 |
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
+| An invalidated cursor relists, the absent are gone — done | the envelope of a listing's cursor in `internal/source`; the listing's number and the marks (`0034`); the reconciliation after the last page and at the head of a turn (`connection_relist.go`) | none — the pass's own |
 | Yandex Disk as a source — done | `source.Source` over the folder's listing by the modified time, the pass `sync-connections`, the fetch on demand | the worker's list |
 | The console's page — done | the connections, their state, the assets of a bundle | none — Memory's eighth screen in the console's rail (`/files`, [DESIGN.md](../internal/adminui/DESIGN.md), «Files») |
 | An image by a multimodal model | `embed.ImageEmbedder` (`Modalities`, `EmbedImage`) beside `Provider`, asked for through `ImageEmbedderOf`; the wrappers carry it; the pictures' step of the indexing pass; `assets.unembedded` (the migration `0033`) | done — the provider is the leaf (`internal/embed`); no figure of the model is claimed |

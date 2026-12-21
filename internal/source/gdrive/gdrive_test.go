@@ -100,18 +100,31 @@ func TestChangesFirstPassListsTheFolderThenKeepsTheStartToken(t *testing.T) {
 	assert.Equal(t, source.Change{ExternalID: "f1", Name: "notes.txt", Path: "notes.txt", MediaType: "text/plain", Size: 12,
 		Hash: "aa", ModifiedAt: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC), Link: "https://drive.google.com/file/d/f1"}, changes[0])
 	assert.Equal(t, "f3", changes[1].ExternalID, "the provider's own format, a filtered type and an over-bound size are no change")
+	inner, _, last, ok := source.UnwrapListing(cur)
+	require.True(t, ok, "the listing's cursor is in the envelope")
+	assert.False(t, last, "the listing goes on")
 	var c cursor
-	require.NoError(t, json.Unmarshal([]byte(cur), &c))
+	require.NoError(t, json.Unmarshal([]byte(inner), &c))
 	assert.Equal(t, cursor{K: kList, S: "start-1", P: "list-2"}, c)
 
 	changes, cur, err = s.Changes(context.Background(), cur, 100)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "f6", changes[0].ExternalID)
-	assert.Equal(t, encode(cursor{K: kChg, P: "start-1"}), cur, "the listing ended: the change log behind the start token")
+	inner, _, last, ok = source.UnwrapListing(cur)
+	require.True(t, ok)
+	assert.True(t, last, "the listing ended with this page")
+	assert.Equal(t, encode(cursor{K: kChg, P: "start-1"}), inner, "the change log behind the start token")
+	// The cursor handed back is the change log's: the page's own token, not the listing's again.
+	f.SetPages(map[string]gdrivetest.Page{"start-1": {NewStart: "start-2"}})
+	changes, cur, err = s.Changes(context.Background(), cur, 100)
+	require.NoError(t, err)
+	assert.Empty(t, changes)
+	assert.Equal(t, encode(cursor{K: kChg, P: "start-2"}), cur, "the change log's page answers the source's own cursor")
+	assert.Contains(t, f.Calls()[len(f.Calls())-1], "pageToken=start-1", "an ended listing's cursor is the change log's")
 
 	calls := f.Calls()
-	require.Len(t, calls, 4)
+	require.Len(t, calls, 5)
 	assert.Equal(t, "POST /token client_id=id-1.apps client_secret grant_type=refresh_token refresh_token", calls[0],
 		"the refresh grant; the keys of a credential without their values")
 	assert.Equal(t, "GET /drive/v3/changes/startPageToken", calls[1])
@@ -122,6 +135,33 @@ func TestChangesFirstPassListsTheFolderThenKeepsTheStartToken(t *testing.T) {
 	assert.Contains(t, calls[3], "pageToken=list-2")
 	assert.Equal(t, 1, f.TokenCalls(), "one exchange for the four requests")
 	assert.Zero(t, f.BadAuth())
+}
+
+// A bare listing cursor — a first pass in progress before the envelope was — is answered bare, as it was followed
+// before; the envelope is answered to a cursor that came in one, or to none. A bare cursor taken for the
+// envelope's would mark the pages applied before it as absent.
+func TestChangesAnswersABareListingCursorBare(t *testing.T) {
+	f := gdrivetest.New("start-1")
+	defer f.Close()
+	f.SetList(map[string]gdrivetest.ListPage{
+		"list-2": {Files: []gdrivetest.File{inRoot("f6", "second.txt", "text/plain", "4", "dd")}},
+	})
+	s := newSource(t, f, source.Options{MimeTypes: []string{"text/*"}})
+	bare := encode(cursor{K: kList, S: "start-1", P: "list-2"})
+	last := encode(cursor{K: kChg, P: "start-1"})
+
+	_, cur, err := s.Changes(context.Background(), bare, 100)
+	require.NoError(t, err)
+	_, _, _, enveloped := source.UnwrapListing(cur)
+	assert.False(t, enveloped, "a bare cursor is answered bare: %q", cur)
+	assert.Equal(t, last, cur, "the last page's cursor is the change log's")
+
+	_, cur, err = s.Changes(context.Background(), source.WrapListing(bare, false, false), 100)
+	require.NoError(t, err)
+	inner, _, isLast, enveloped := source.UnwrapListing(cur)
+	assert.True(t, enveloped, "the envelope is answered to a cursor that came in one: %q", cur)
+	assert.True(t, isLast)
+	assert.Equal(t, last, inner)
 }
 
 func TestChangesWalksTheChangeLog(t *testing.T) {

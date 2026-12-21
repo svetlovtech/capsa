@@ -199,8 +199,10 @@ func putAway(ctx context.Context, tx *sql.Tx, stored *store.Concept) error {
 // and the audit row stands last in the same transaction, so a refused row takes nothing. The options carry the
 // expected version: one that is not the stored version is the write's conflict; the lease rule is the trash's own,
 // AnyLeaseRefuses — a concept a live lease sits on is not trashed, whoever holds it. A path that is not there, or is
-// in the trash already, answers ErrNotFound, as an unknown one. The concept's marks go with it; its row, its
-// versions, its chunks and its links stay, and the concept is answered as it stood, in the trash.
+// in the trash already, answers ErrNotFound, as an unknown one. An asset the options carry (WriteOptions.Asset)
+// with a listing's number (UnderListing) holds the trash to it, as a gone-write is held. The concept's marks go
+// with it; its row, its versions, its chunks and its links stay, and the concept is answered as it stood, in the
+// trash.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (s *Store) TrashConcept(ctx context.Context, bundleID, path string, o store.WriteOptions, audit store.AuditRow) (*store.Concept, error) {
@@ -231,6 +233,14 @@ func (s *Store) TrashConcept(ctx context.Context, bundleID, path string, o store
 				return &store.VersionConflictError{Path: path, Stored: read.Version, Expected: o.ExpectedVersion}
 			case held:
 				return store.ErrLeaseHeld
+			}
+			if o.Asset != nil {
+				// The trash that finishes a deletion decided under a listing's number is held to it, as its gone-write
+				// was: a page that named the file under the number since marks the row without a write, so the version
+				// did not move — ErrAssetNamed, nothing trashed; a listing moved under it, ErrListingMoved.
+				if err := holdListing(ctx, tx, o.Asset, read.ID); err != nil {
+					return fmt.Errorf("%s: %w", opTrash, err)
+				}
 			}
 			if err := putAway(ctx, tx, read); err != nil {
 				return fmt.Errorf("%s: %w", opTrash, err)

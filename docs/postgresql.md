@@ -1647,7 +1647,7 @@ method that calls the provider and in no answer.
   `scanAsset` reads the nullable columns into the row's pointers and nothing
   of a file: the row is names, a hash and stamps — never a text.
 
-### The connections (`0028_assets.sql`, `0030_connections.sql`)
+### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`, `0035_connections_reconcile_after.sql`, `0036_connections_listing_max.sql`)
 
 The tables are `0028`'s: `connections` — a bundle's row, `UNIQUE (bundle_id, title)`, its settings as the
 design's columns and the pass's `cursor`, `next_pass_at`, `backoff` and `state` — and `connection_secrets`, one
@@ -1665,7 +1665,8 @@ pass kept one; the age alone is in a view, never the value — and the partial i
 - **The pass.** `ConnectionsDue` is one statement over `connections_due`, at most `ConnectionPageLimit` rows by
   `next_pass_at` and `id`. `ConnectionSynced` moves the cursor under the cursor the pass read — `WHERE id = $1
   AND cursor = $4`, one statement, as a claim is: a second replica's write of the same page changes nothing and
-  answers false — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
+  answers false — and a listing's page lands only where the connection stands at the root the pass read
+  (`ListingPage.Root`): a root changed between the listing and the landing keeps the page not — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
   is written only where it landed. `ConnectionFailed` grows `backoff` and moves `next_pass_at` by the service's
   doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now»; `WakeConnections` is a
   provider's notification — `UPDATE … SET next_pass_at = now() WHERE id = ANY($1::bigint[]) AND state =
@@ -1674,6 +1675,38 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   connections of one provider by id — the candidates a notification verifies before it names any.
   `AssetByExternal` finds the
   asset a change names by `(connection_id, external_id)`, with its concept's path and version.
+- **A listing's stamp** (`0034`). `connections.listing` is the number of the listing a pass reads — 0 where
+  none is — and `assets.listed` the mark of the listing that named the file: bookkeeping columns, in no view.
+  `ConnectionSynced` takes a page of a listing: where the page is the listing's first the number is one above
+  the greatest mark on the connection's assets and above `connections.listing_max` (`0036`), the greatest number
+  a listing of the connection ever took — the first page stands it at the number too — never a number an old mark
+  holds nor one a listing took, so no mark is cleared; a listing that named no file leaves no mark, and the
+  replacement listing another root begins under a pass of it takes another number — and
+  the files the page names are marked with the number — in
+  the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
+  connection's assets, taken by a pass, not gone or gone with their concept still live (the write that set the
+  row gone landed and the trash after it did not: the deletion is asked again until it is whole), their mark not
+  the number's, where the number is not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
+  asks the same predicate, the concept joined. `ConnectionReconciled` ends the turn: where an asset is absent
+  still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
+  `connection.sync` row is written there, last. `connections.reconcile_after` (`0035`) is where the next pass
+  asks the absent from: the id of the last asset a turn looked at, kept by `ConnectionReconciled` where one is
+  absent still, 0 where the number is cleared — the next round asks from the head. A listing's first page
+  stands it at 0 beside its number, and `UpdateConnection` with another root stands the cursor empty, the
+  number and `reconcile_after` at 0, and the next pass now.
+- **A gone-write under the number.** `AssetInput.UnderListing`, when positive, is the number of the connection's
+  listing the write was decided under: before the write's lane is chosen the request holds the connection's row to
+  it (`FOR SHARE`, so a page that would move the number waits for the write), another number answers
+  `ErrListingMoved` and nothing of the write lands — the concept with it; a write that would send no row — the
+  content the concept's already — answers the guard alike. Then the asset's own row, in the same transaction:
+  one marked with the number was named by a live change under the listing since the selection, and the write
+  answers `ErrAssetNamed` and lands nothing either — the listing stands where it did. The reconciliation's
+  gone-writes carry the number; a page's own deletions carry none.
+- **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
+  change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
+  create and the changed lane, alone in the unchanged one, where nothing else is written — so a file a live
+  change names under a listing is never absent from it, from the write on and not from the page's landing. A
+  write that carries none leaves the mark as it stands.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
   asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
   answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row

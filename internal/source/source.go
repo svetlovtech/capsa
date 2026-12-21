@@ -53,6 +53,9 @@ type Source interface {
 	// Changes answers at most n changes after the cursor and the cursor to keep. An empty cursor is a
 	// connection's first pass: the provider says what it answers there. A page that refused is ErrRefused; a
 	// credential the provider refused is ErrCredential — and the error says never more than the status.
+	// A page of a listing — the first pass's, or the one an invalidated cursor starts again, inside the same
+	// call — answers its cursor in the envelope (WrapListing), its first page marked so; the other pages answer
+	// the source's own.
 	Changes(ctx context.Context, cursor string, n int) ([]Change, string, error)
 	// Fetch answers the bytes and the facts; the stream is counted by the caller.
 	Fetch(ctx context.Context, ref Ref) (io.ReadCloser, Facts, error)
@@ -117,6 +120,43 @@ func (o Options) Takes(mt string) bool {
 		}
 	}
 	return false
+}
+
+// The envelope of a listing's cursor. A listing — the pages that name every file of a folder, a first pass's or
+// the one a provider's invalidated cursor starts again — spans passes, and a Source lives one: what the caller
+// must know of the page it was answered travels in the cursor alone, the one thing of a pass that lives.
+// WrapListing makes the cursor a source answers for a page of a listing; UnwrapListing reads one. A cursor that
+// carries no envelope is the source's own, as before the envelope stood: handed back as it is. The envelope says
+// whether its page is the listing's first: a listing begun again under a call — a cursor the provider no longer
+// knew — answers its first page's envelope as a first pass does, so the caller knows the listing is another one
+// while its cursor was a listing's.
+const listingMark = "listing"
+
+type listingCursor struct {
+	Envelope string `json:"capsa"`
+	First    bool   `json:"first"`
+	Last     bool   `json:"last"`
+	Cursor   string `json:"cursor"`
+}
+
+// WrapListing answers the cursor of a page of a listing: inner is the source's own cursor for the page that
+// follows, first says the page begins a listing, and last says the listing ends with this one — then inner is the
+// cursor of the change log the source walks once the listing is whole.
+func WrapListing(inner string, first, last bool) string {
+	b, _ := json.Marshal(listingCursor{Envelope: listingMark, First: first, Last: last, Cursor: inner})
+	return string(b)
+}
+
+// UnwrapListing reads a cursor. ok says whether it carries the envelope of a listing; then inner is the source's
+// own cursor, first whether the page that answered it begins a listing, and last whether the listing ends with
+// it. A cursor without the envelope is answered as it stands, ok false. An envelope written before the first
+// page's mark stood is read as a page that continues its listing.
+func UnwrapListing(cursor string) (inner string, first, last, ok bool) {
+	var l listingCursor
+	if json.Unmarshal([]byte(cursor), &l) != nil || l.Envelope != listingMark || l.Cursor == "" {
+		return cursor, false, false, false
+	}
+	return l.Cursor, l.First, l.Last, true
 }
 
 // Build stands a connection's Source up from its settings and its secret — the JSON text the connection keeps,

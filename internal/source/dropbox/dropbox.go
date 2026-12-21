@@ -231,7 +231,10 @@ func (s *src) inRoot(p string) bool {
 
 // Changes is source.Source.Changes. An empty cursor is the first pass: the folder is listed. n is the page's
 // size as the provider takes it — 100 when none is named, 2000 at most — on a first pass alone: a continuation
-// answers what changed, as long as it is. The cursor answered is the provider's, to hand back.
+// answers what changed, as long as it is. Every page of a listing — the first pass's, or the one a cursor the
+// provider invalidated starts again inside the same call — answers its cursor in the envelope of a listing
+// (source.WrapListing): the provider's own inside it, and whether the listing ends with the page. The other
+// pages answer the provider's cursor, to hand back to list_folder/continue.
 func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Change, string, error) {
 	if n <= 0 {
 		n = 100
@@ -239,10 +242,13 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 	if n > maxPage {
 		n = maxPage
 	}
-	if cursor == "" {
+	// UnwrapListing answers the inner cursor, then whether the listing ends with the page that gave it, then whether
+	// the cursor carried the envelope at all.
+	inner, _, last, listing := source.UnwrapListing(cursor)
+	if inner == "" {
 		return s.list(ctx, listArg{Path: s.root, Limit: n})
 	}
-	out, err := s.page(ctx, "/files/list_folder/continue", continueArg{Cursor: cursor})
+	out, err := s.page(ctx, "/files/list_folder/continue", continueArg{Cursor: inner})
 	var se *statusError
 	if errors.As(err, &se) && se.reset {
 		// The provider invalidated the cursor: the listing starts again from the folder.
@@ -251,15 +257,19 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 	if err != nil {
 		return nil, "", err
 	}
+	if listing && !last {
+		return out.changes(s), source.WrapListing(out.Cursor, false, !out.HasMore), nil
+	}
 	return out.changes(s), out.Cursor, nil
 }
 
+// list reads the first page of the folder's listing; its cursor is the listing's, in the envelope.
 func (s *src) list(ctx context.Context, a listArg) ([]source.Change, string, error) {
 	out, err := s.page(ctx, "/files/list_folder", a)
 	if err != nil {
 		return nil, "", err
 	}
-	return out.changes(s), out.Cursor, nil
+	return out.changes(s), source.WrapListing(out.Cursor, true, !out.HasMore), nil
 }
 
 func (s *src) page(ctx context.Context, p string, body any) (page, error) {

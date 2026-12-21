@@ -230,8 +230,16 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		case stored != nil && o.MustNotExist:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: stored.Version, MustNotExist: true}
 		}
+		var storedID int64
 		if stored != nil {
-			read = stored.Version
+			read, storedID = stored.Version, stored.ID
+		}
+		if o.Asset != nil {
+			// A write decided under a listing's number is held to it before its lane is chosen: one that would send
+			// no row answers the guard as the changed lane does.
+			if err := holdListing(ctx, tx, o.Asset, storedID); err != nil {
+				return res, read, false, fmt.Errorf("upsert concept: %w", err)
+			}
 		}
 		var id int64
 		switch {
@@ -256,10 +264,26 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
 			}
+			if o.Asset != nil {
+				// The concept's row at the version read, before its file is marked: a gone-write may hold it since
+				// the read, and the mark would land under the write whose trash then takes the concept.
+				if err := holdUnchanged(ctx, tx, stored.ID, read); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+				if err := markAsset(ctx, tx, stored.ID, o.Asset); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
 			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
 			return res, read, false, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+		case stored.Trashed && stored.ContentHash == c.ContentHash && o.Asset != nil && o.Asset.State == store.AssetGone:
+			// A gone-write over a concept in the trash that holds the gone body already: another replica's deletion
+			// landed whole. Answered as a write that changes nothing — no liveAgain, no row — so it is never brought
+			// back only to be put away again; the pass's trash after it finds the concept gone and goes on.
+			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
+			return res, read, false, nil
 		case stored.Trashed && stored.ContentHash == c.ContentHash:
 			// A write of what a concept in the trash holds makes it live again: the version grows, the chunks,
 			// the links and the near edges stand as they were, and the row is written as of a changed write.
@@ -271,6 +295,13 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			if err := writeVersionRow(ctx, tx, stored.ID, stored.Version+1, actor, o.Imported, c); err != nil {
 				return res, read, false, err
 			}
+			if o.Asset != nil {
+				// Brought back under a listing's number, the file is named by it: without the mark the row would be
+				// asked as absent again, and trashed a moment after it was made live.
+				if err := markAsset(ctx, tx, stored.ID, o.Asset); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
 			id = stored.ID
 		default:
 			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
@@ -278,6 +309,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			}
 			id = stored.ID
 			if o.Asset != nil {
+				// Under a listing's number, the row is read again once the concept's row is held: a live write's mark
+				// may have landed since holdListing's read, and the upsert would keep it and set the row gone.
+				if err := namedSince(ctx, tx, o.Asset, id); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
 				if err := upsertAsset(ctx, tx, id, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
