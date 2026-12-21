@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -162,7 +163,7 @@ type AssetListed struct {
 
 // AssetListCursor is where a page of the listing stopped: the id of its last row.
 type AssetListCursor struct {
-	ID int64
+	ID int64 `json:"id"`
 }
 
 // AssetListPage is one page of a base's assets, the newest row first: Next is zero when no row stands after it.
@@ -176,10 +177,5 @@ var AssetStates = []string{AssetPending, AssetRead, AssetEmbedded, AssetFailed, 
 
 // KnownAssetState says whether a state is one of the five the table keeps.
 func KnownAssetState(state string) bool {
-	for _, s := range AssetStates {
-		if s == state {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AssetStates, state)
 }
