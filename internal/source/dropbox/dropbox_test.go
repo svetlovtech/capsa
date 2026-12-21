@@ -262,3 +262,26 @@ func TestInRootTakesTheFoldersOwnFilesAlone(t *testing.T) {
 		})
 	}
 }
+
+// The connection's filter is asked of the metadata before the download: a pending asset whose type the filter
+// no longer takes is refused as unknown and nothing is downloaded. An empty filter and application/* take.
+func TestFetchAsksTheTypeFilterBeforeTheBytes(t *testing.T) {
+	f := dropboxtest.New()
+	defer f.Close()
+	f.SetFiles(map[string]dropboxtest.File{"/notes/a.txt": {Meta: dropboxtest.FileMeta("id:1", "/notes/a.txt", 5, ""), Bytes: []byte("hello")}})
+	s := newSource(t, f, source.Options{MimeTypes: []string{"text/plain"}})
+	_, _, err := s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
+	assert.ErrorIs(t, err, source.ErrUnknownFile)
+	calls := f.Calls()
+	assert.Equal(t, "POST /2/files/get_metadata path=/notes/a.txt", calls[len(calls)-1], "the metadata alone was asked")
+	assert.Empty(t, f.APIArgs(), "nothing was downloaded")
+
+	for _, filter := range [][]string{{}, {"application/*"}, {"application/octet-stream", "text/plain"}} {
+		s := newSource(t, f, source.Options{MimeTypes: filter})
+		body, _, err := s.Fetch(context.Background(), source.Ref{ExternalID: "/notes/a.txt"})
+		if assert.NoError(t, err, "%v", filter) {
+			_ = body.Close()
+		}
+	}
+	assert.Len(t, f.APIArgs(), 3)
+}

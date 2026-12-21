@@ -274,8 +274,8 @@ func (s *src) page(ctx context.Context, p string, body any) (page, error) {
 }
 
 // Fetch is source.Source.Fetch: the file's metadata — the size and the filters asked there, before a byte
-// flows — then its bytes. A file gone, outside the folder, or one the connection takes not is
-// source.ErrUnknownFile; one over the bound source.ErrTooLarge.
+// flows — then its bytes. A file gone, outside the folder, or one the connection takes not — a type its filter
+// leaves out, as the listing leaves it — is source.ErrUnknownFile; one over the bound source.ErrTooLarge.
 func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.Facts, error) {
 	p := ref.ExternalID
 	if !file(p) || !s.inRoot(p) {
@@ -290,7 +290,7 @@ func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.
 		return nil, source.Facts{}, source.ErrTooLarge
 	}
 	ch, ok := m.change()
-	if !ok || m.PathLower != p {
+	if !ok || m.PathLower != p || !s.opts.Takes(octetStream) {
 		return nil, source.Facts{}, source.ErrUnknownFile
 	}
 	arg, _ := json.Marshal(pathArg{Path: p})
