@@ -491,7 +491,9 @@ row first by its id, each beside its concept's path (`concept_path`, the way
 to the document), by `limit` (a hundred at most), `state` (one of the five)
 and `connection` (a row's id), with `next_cursor` where a page stands after
 it — opaque, and refused with another base's. A read of rows alone: no byte
-of a file, no audit row; a concept in the trash keeps its row out.
+of a file, no audit row; a concept in the trash keeps its row out — a `gone`
+row's concept is in the trash, so `?state=gone` answers empty until one is
+restored.
 **What stands:** the tool, the door, the listing and the two counters of `capsa stats`
 (`assets_unread`, `image_unembedded`); the fetch on demand waits for a
 connection's store. **The bytes over MCP as
