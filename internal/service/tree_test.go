@@ -1,0 +1,109 @@
+package service
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A bundle's tree is read under the token — the folders with their documents and their bytes — and what is not
+// asked is refused before anything is read: a depth outside 1 to 8, a prefix and a cursor outside the path's grammar.
+func TestBundleTreeIsReadUnderTheTokenAndRefusesWhatIsNotAsked(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	writer := systemToken("cli")
+	files := map[string]string{
+		"readme":           "---\ntype: Note\n---\nr\n",
+		"notes/deploy/x":   "---\ntype: Note\n---\nxx\n",
+		"notes/deploy/y/z": "---\ntype: Note\n---\nzzz\n",
+		"shots/one":        "---\ntype: Note\n---\nthe text\n",
+	}
+	for path, content := range files {
+		_, _, err := svc.PutConcept(ctx, writer, "kb", path, content)
+		require.NoError(t, err, path)
+	}
+	b, err := repo.GetBundle(ctx, "kb")
+	require.NoError(t, err)
+
+	t.Run("the folders under the prefix asked, to the depth asked, with their documents and bytes", func(t *testing.T) {
+		tree, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 2})
+		require.NoError(t, err)
+		require.Len(t, tree.Rows, 4)
+		assert.Equal(t, []string{"/", "notes/", "notes/deploy/", "shots/"}, []string{tree.Rows[0].Prefix, tree.Rows[1].Prefix, tree.Rows[2].Prefix, tree.Rows[3].Prefix})
+		assert.Equal(t, []int{0, 1, 2, 1}, []int{tree.Rows[0].Depth, tree.Rows[1].Depth, tree.Rows[2].Depth, tree.Rows[3].Depth})
+		assert.Equal(t, int64(4), tree.Rows[0].Documents, "every document of the bundle is under its root")
+		assert.Equal(t, int64(2), tree.Rows[1].Documents, "a folder's documents are those under it at any depth")
+		assert.Equal(t, int64(2), tree.Rows[2].Documents)
+		stored := map[string]int64{}
+		var whole int64
+		for path := range files {
+			c, err := repo.GetConcept(ctx, b.ID, path)
+			require.NoError(t, err)
+			stored[path] = int64(len(c.Content))
+			whole += stored[path]
+		}
+		assert.Equal(t, whole, tree.Rows[0].Bytes, "a document's bytes are its content's as the database holds it")
+		assert.Equal(t, stored["notes/deploy/x"]+stored["notes/deploy/y/z"], tree.Rows[1].Bytes, "a folder's bytes are its documents', its sub-folders' included")
+		assert.Equal(t, tree.Rows[1].Bytes, tree.Rows[2].Bytes, "the folder under it holds all that its parent does")
+		assert.Equal(t, stored["shots/one"], tree.Rows[3].Bytes)
+		assert.False(t, tree.Truncated)
+		assert.Empty(t, tree.NextAfter)
+
+		tree, err = svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Prefix: "notes/deploy", Depth: 8})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"notes/deploy/", "notes/deploy/y/"}, []string{tree.Rows[0].Prefix, tree.Rows[1].Prefix}, "the prefix as written, without its slash")
+		tree, err = svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 8, Limit: 1})
+		require.NoError(t, err)
+		require.Len(t, tree.Rows, 1)
+		assert.True(t, tree.Truncated)
+		assert.Equal(t, "/", tree.NextAfter)
+		tree, err = svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 8, Limit: 1, After: tree.NextAfter})
+		require.NoError(t, err)
+		require.Len(t, tree.Rows, 1)
+		assert.Equal(t, "notes/", tree.Rows[0].Prefix, "the cursor asks for the page after")
+
+		empty, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Prefix: "nowhere", Depth: 1})
+		require.NoError(t, err)
+		assert.Empty(t, empty.Rows)
+	})
+
+	t.Run("a bundle the token may not read answers as an unknown one", func(t *testing.T) {
+		stranger := &store.Token{Name: "stranger", Scopes: []string{store.ScopeRead}, BundleIDs: []string{"another-base"}}
+		_, err := svc.BundleTree(ctx, stranger, "kb", store.TreeQuery{Depth: 1})
+		require.ErrorIs(t, err, ErrNoBundle)
+		assert.EqualError(t, err, "capsa: bundle not found: kb", "the slug the caller gave, and nothing more")
+		_, err = svc.BundleTree(ctx, stranger, "nope", store.TreeQuery{Depth: 1})
+		require.ErrorIs(t, err, ErrNoBundle)
+		assert.EqualError(t, err, "capsa: bundle not found: nope")
+		_, err = svc.BundleTree(ctx, writer, "nope", store.TreeQuery{Depth: 1})
+		require.ErrorIs(t, err, ErrNoBundle)
+		member := &store.Token{Name: "member", Scopes: []string{store.ScopeRead}, BundleIDs: []string{b.ID}}
+		tree, err := svc.BundleTree(ctx, member, "kb", store.TreeQuery{Depth: 1})
+		require.NoError(t, err, "a token given the bundle reads it")
+		require.Len(t, tree.Rows, 3)
+	})
+
+	t.Run("what is not asked is refused before anything is read", func(t *testing.T) {
+		for _, depth := range []int{0, -1, store.TreeMaxDepth + 1, 99} {
+			_, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: depth})
+			require.ErrorIs(t, err, ErrInvalidDepth, "depth %d", depth)
+		}
+		for _, depth := range []int{1, store.TreeMaxDepth} {
+			_, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: depth})
+			require.NoError(t, err, "depth %d", depth)
+		}
+		for _, prefix := range []string{"../x", "notes/../x", ".hidden/x", "notes/.hidden", "/notes/../y"} {
+			_, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 1, Prefix: prefix})
+			require.ErrorIs(t, err, ErrInvalidPath, "prefix %q", prefix)
+			assert.True(t, strings.HasPrefix(err.Error(), "capsa: invalid concept path: "), "the refusal names no content: %q", err.Error())
+		}
+		_, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 1, After: "../x/"})
+		require.ErrorIs(t, err, ErrInvalidPath)
+		_, err = svc.BundleTree(ctx, writer, "nope", store.TreeQuery{Depth: 0})
+		require.ErrorIs(t, err, ErrInvalidDepth, "refused before the bundle is looked for")
+	})
+}
