@@ -143,7 +143,7 @@ func TestAPictureWhoseBytesTheStoreHoldsNotStandsWithAReason(t *testing.T) {
 	pass, err := svc.IndexPass(t.Context(), 8)
 	require.NoError(t, err)
 	assert.Equal(t, 1, pass.ImagesUnembedded)
-	a = assetState(t, svc, path)
+	a := assetState(t, svc, path)
 	assert.Equal(t, store.AssetEmbedded, a.State)
 	assert.Equal(t, store.AssetUnembeddedNoBytes, a.Unembedded)
 }
