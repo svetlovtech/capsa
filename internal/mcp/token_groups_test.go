@@ -32,7 +32,7 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{GroupCore, GroupMemory}, got, "both are kept as written: the meet reads core within memory")
 	// The service's names for a token's groups are the server's.
-	assert.ElementsMatch(t, groupNames, service.TokenGroups)
+	assert.ElementsMatch(t, groupNames, service.TokenGroups())
 	assert.Len(t, groupNames, len(AllGroups)+2) // beside the default groups: core, and literal — the one that is off by default
 }
 
@@ -40,7 +40,7 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 // it cannot import this package, which imports the service. List by list: the groups ToolGroups names
 // are the groups normalizeGroups has on, in the order of TokenGroups, which is not a parsed list's.
 func TestServiceNamesTheGroupsTheServerHasOn(t *testing.T) {
-	rank := func(name string) int { return slices.Index(service.TokenGroups, name) }
+	rank := func(name string) int { return slices.Index(service.TokenGroups(), name) }
 	for _, list := range [][]string{{GroupTasks}, {GroupLiteral}, {GroupCore}, {GroupCore, GroupTasks}, nil} {
 		svc := service.New(nil, nil, nil, service.Config{Tools: list})
 		named := svc.ToolGroups()

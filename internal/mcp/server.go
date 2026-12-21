@@ -265,7 +265,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order, skipped, bounds := s.registerTools(sdk, set, eff, nil)
+	order, skipped, bounds := s.registerTools(sdk, set, eff, s.extensionLines(eff))
 	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
@@ -292,8 +292,9 @@ const (
 	GroupCore    = plugin.GroupCore
 )
 
-// AllGroups is every group that is on by default, in the order they are documented; the literal
-// group is not among them.
+// AllGroups is every built-in group that is on by default, in the order they are documented; the
+// literal group is not among them. The default selection as the registry stands is the registry's
+// (plugin.DefaultGroups): a registered plugin's group joins it when the plugin's Default says so.
 var AllGroups = plugin.AllGroups
 
 // groupNames is every name a group list may hold: the groups and core.
@@ -311,7 +312,7 @@ func ParseGroups(s string) ([]string, error) { return plugin.ParseGroups(s) } //
 // configuration was validated before it got here.
 func normalizeGroups(list []string) groups {
 	if len(list) == 0 {
-		return AllGroups
+		return plugin.DefaultGroups()
 	}
 	set, _ := ParseGroups(strings.Join(list, ","))
 	return set
@@ -330,8 +331,9 @@ func (g groups) has(name string) bool {
 }
 
 // met is the catalog's group set of a token with tool groups of its own: the installation's
-// met with the token's; nil is the installation's. A group is listed when both hold it. A
-// list that names nothing both hold leaves the core tools: the least a token is shown.
+// met with the token's; nil is the installation's. A group is listed when both hold it — every
+// registered group, a plugin's as a built-in's, for the installation's set holds registered names
+// alone. A list that names nothing both hold leaves the core tools: the least a token is shown.
 func (g groups) met(tokGroups []string) groups {
 	if len(tokGroups) == 0 {
 		return g
@@ -343,8 +345,11 @@ func (g groups) met(tokGroups []string) groups {
 	} else if g.has(GroupCore) && t.has(GroupCore) {
 		out = append(out, GroupCore)
 	}
-	for _, name := range []string{GroupTasks, GroupLint, GroupLiteral} {
-		if slices.Contains(g, name) && slices.Contains(t, name) {
+	for _, name := range g {
+		if name == GroupMemory || name == GroupCore {
+			continue // met above: memory and core stand to each other
+		}
+		if slices.Contains(t, name) {
 			out = append(out, name)
 		}
 	}
@@ -394,10 +399,10 @@ func scopesOf(tok *store.Token) scopes {
 	return set
 }
 
-// registerTools walks the table — the built-in groups' rows, then the extensions' (ext; none
-// stands until a plugin's group brings its own) — and adds the tools the group set and the
-// scopes both allow, returning them in the order tools/list answers them, with the tools the
-// scopes leave out and the scope each needs. A tool of a group the set does not hold is an
+// registerTools walks the table — the built-in groups' rows, then the extensions' (ext) — and
+// adds the tools the group set and the scopes both allow, returning them in the order
+// tools/list answers them, with the tools the scopes leave out and the scope each needs. A tool
+// of a group the set does not hold — a plugin off, or a group CAPSA_TOOLS leaves out — is an
 // unknown tool on this server.
 func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []toolLine) (order []string, skipped map[string]string, bounds argumentBounds) {
 	skipped = map[string]string{}
@@ -416,6 +421,23 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []
 	// memory_whoami is not gated: it is every valid token's, whatever the groups — after the table.
 	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
 	return order, skipped, bounds
+}
+
+// extensionLines is the extensions' rows of the table: the Tools of every registered extension that gives
+// a group (ToolGroup) whose group the effective set holds — the same set the catalog's key is made of, read
+// once. A second read of the plugins' state here could find a plugin turned off after the key was made,
+// and cache a catalog without its tools under the key that names its group. Their gating is registerTools':
+// by the scope, as a built-in's.
+func (s *Server) extensionLines(eff groups) []toolLine {
+	var lines []toolLine
+	for _, entry := range plugin.All {
+		ext, ok := entry.Ext.(ToolGroup)
+		if !ok || !eff.has(entry.Group) {
+			continue
+		}
+		lines = append(lines, ext.Tools()...)
+	}
+	return lines
 }
 
 // inGroups says whether the group set holds the row's tool: its own group, or the core group
