@@ -360,7 +360,10 @@ id and the provider's name alone (2026-12-21). The envelope says of its page
 that it begins a listing — `WrapListing(inner, first, last)` — so the pass
 hands the page to the store as a first one: the listing left behind stands for
 nothing, its number is replaced, and the files it had marked are absent under
-the new one once that listing's last page lands — never kept for good. Google Drive's page tokens do
+the new one once that listing's last page lands — never kept for good. A listing takes a number above every
+number the connection's listings took, an empty one's too (`connections.listing_max`): a listing that named
+no file leaves no mark, and the listing another root begins under a pass of it takes another number — the
+stale pass's gone-writes are refused, as under any listing begun again. Google Drive's page tokens do
 not expire — `changes.list`, read on 2026-12-21: «The page token doesn't
 expire», of `nextPageToken` and `newStartPageToken` — and its pages name no
 answer for one it no longer knows: a refused page is the backoff, as before.

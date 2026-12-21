@@ -1621,7 +1621,7 @@ method that calls the provider and in no answer.
   `scanAsset` reads the nullable columns into the row's pointers and nothing
   of a file: the row is names, a hash and stamps — never a text.
 
-### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`, `0035_connections_reconcile_after.sql`)
+### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`, `0035_connections_reconcile_after.sql`, `0036_connections_listing_max.sql`)
 
 The tables are `0028`'s: `connections` — a bundle's row, `UNIQUE (bundle_id, title)`, its settings as the
 design's columns and the pass's `cursor`, `next_pass_at`, `backoff` and `state` — and `connection_secrets`, one
@@ -1651,7 +1651,10 @@ pass kept one; the age alone is in a view, never the value — and the partial i
 - **A listing's stamp** (`0034`). `connections.listing` is the number of the listing a pass reads — 0 where
   none is — and `assets.listed` the mark of the listing that named the file: bookkeeping columns, in no view.
   `ConnectionSynced` takes a page of a listing: where the page is the listing's first the number is one above
-  the greatest mark on the connection's assets — never a number an old mark holds, so no mark is cleared — and
+  the greatest mark on the connection's assets and above `connections.listing_max` (`0036`), the greatest number
+  a listing of the connection ever took — the first page stands it at the number too — never a number an old mark
+  holds nor one a listing took, so no mark is cleared; a listing that named no file leaves no mark, and the
+  replacement listing another root begins under a pass of it takes another number — and
   the files the page names are marked with the number — in
   the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
   connection's assets, taken by a pass, not gone or gone with their concept still live (the write that set the

@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,7 @@ func Connections(t *testing.T, newStore Factory) {
 	t.Run("a listing's page marks its files, the absent are a page of the connection's alone, and a finished reconciliation clears the number", func(t *testing.T) {
 		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
+		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
 		anotherRootIsAFirstPassAgain(t, newStore)
@@ -510,10 +512,7 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 		connectionAsset(t, r, b, made.ID, ext)
 	}
 	gone := func(ext string, listing int) error {
-		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
-			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
-			MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: listing}})
-		return fmt.Errorf("gone %s under %d: %w", ext, listing, err)
+		return goneUnderListing(r, b, made.ID, ext, listing)
 	}
 	stands := func(ext string) {
 		t.Helper()
@@ -542,6 +541,18 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	require.True(t, landed)
 	require.ErrorIs(t, gone("ext-2", 1), store.ErrListingMoved)
 	stands("ext-2")
+}
+
+// goneUnderListing is a pass's gone-write of an asset under the number the pass saw: the row gone, its concept
+// written, refused by the store where the connection stands at another number.
+func goneUnderListing(r store.Store, b *store.Bundle, connID int64, ext string, listing int) error {
+	_, err := r.UpsertConceptIn(context.Background(), assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: connID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+		MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: listing}})
+	if err != nil {
+		return fmt.Errorf("gone %s under %d: %w", ext, listing, err)
+	}
+	return nil
 }
 
 // connectionAsset seeds an asset a pass took: pending, the connection's, under files/<ext>.
@@ -576,6 +587,56 @@ func absentExtsAfter(t *testing.T, r store.Store, connID int64, listing int, aft
 		assert.Equal(t, "files/"+absent[i].ExternalID, absent[i].Path)
 	}
 	return out
+}
+
+// aNumberAnEmptyListingTookIsNeverTakenAgain: a listing that named no file leaves no mark, and a replacement
+// listing begun under a pass of it — by another root — would take its number from the marks alone. The number is
+// the connection's to give once: the replacement takes another, and the stale pass's gone-writes — of the file the
+// replacement named already and of the one it has not named yet — are refused, its end with them.
+func aNumberAnEmptyListingTookIsNeverTakenAgain(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		connectionAsset(t, r, b, made.ID, ext)
+	}
+	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
+
+	// An empty listing, whole: its first page is its last, no file is marked, and both assets are absent from it.
+	empty := &store.ListingPage{Start: true}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, empty)
+	require.NoError(t, err)
+	require.True(t, landed)
+	absent, err := r.ConnectionAbsent(ctx, made.ID, empty.Number, 0, 16)
+	require.NoError(t, err)
+	require.Len(t, absent, 2, "the stale pass's page, read under the empty listing's number")
+
+	// Another root begins the replacement listing under that pass; its first page names the first asset alone.
+	other := aConnection(b.ID, next)
+	other.Root = "folder-2"
+	_, err = r.UpdateConnection(ctx, made.ID, other, "", store.AuditRow{Action: store.ActionConnectionUpdate})
+	require.NoError(t, err)
+	replacement := &store.ListingPage{Start: true, IDs: []string{"ext-1"}}
+	landed, err = r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, replacement)
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.NotEqual(t, empty.Number, replacement.Number, "a number an empty listing took is never taken again")
+
+	// The stale pass's gone-writes land under neither: of the file the replacement named and of the one it did not.
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		require.ErrorIs(t, goneUnderListing(r, b, made.ID, ext, empty.Number), store.ErrListingMoved)
+		a, _, version, err := r.AssetByExternal(ctx, made.ID, ext)
+		require.NoError(t, err)
+		assert.Equal(t, store.AssetPending, a.State, "the row of %s stands", ext)
+		assert.Equal(t, 1, version, "the concept of %s was not written", ext)
+	}
+
+	// Its end is refused too; the replacement's own gone-write lands under its number.
+	require.ErrorIs(t, r.ConnectionReconciled(ctx, made.ID, empty.Number, 0, nil), store.ErrNotFound)
+	require.NoError(t, goneUnderListing(r, b, made.ID, "ext-2", replacement.Number))
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest

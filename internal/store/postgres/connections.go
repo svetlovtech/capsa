@@ -282,7 +282,9 @@ func (s *Store) ConnectionsDue(ctx context.Context, now time.Time, limit int) ([
 // recorded. A pass that lands has its failures forgotten and its next pass at next. audit, when not nil, is the
 // row a pass that changed something records — in the same transaction, last; a pass that changed nothing writes no
 // row. An unknown id answers false. listing, when not nil, is a page of a listing: where the page is the
-// listing's first the connection takes a number no mark of its assets holds — one above the greatest — and the
+// listing's first the connection takes a number no mark of its assets holds — one above the greatest mark, and
+// above the greatest number a listing of the connection ever took (listing_max, which the first page stands at
+// the number too: a listing that named no file leaves no mark, and its number is never taken again) — and the
 // files the page names are marked with the number — in the same transaction as the cursor and only where it
 // landed, so a replica that kept not the page marks nothing. The marks are bookkeeping: no row and no wake of
 // their own, and none is ever cleared: a number never repeats on a connection, so an old mark is never mistaken.
@@ -293,8 +295,9 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 	var number int
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `UPDATE connections SET cursor = $2, cursor_at = now(), backoff = 0, next_pass_at = $3,
-			updated_at = now(), listing = CASE WHEN $5 = 1 THEN (SELECT COALESCE(MAX(a.listed), 0) + 1 FROM assets a WHERE a.connection_id = $1)
-			ELSE listing END, reconcile_after = CASE WHEN $5 = 1 THEN 0 ELSE reconcile_after END
+			updated_at = now(), listing = CASE WHEN $5 = 1 THEN `+listingNumber+` ELSE listing END,
+			listing_max = CASE WHEN $5 = 1 THEN `+listingNumber+` ELSE listing_max END,
+			reconcile_after = CASE WHEN $5 = 1 THEN 0 ELSE reconcile_after END
 			WHERE id = $1 AND cursor = $4 RETURNING listing`, id, cursor, next, from, listingStep(listing)).Scan(&number)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapErr(err)
@@ -333,6 +336,12 @@ func (s *Store) ConnectionSynced(ctx context.Context, id int64, from, cursor str
 	}
 	return landed, nil
 }
+
+// listingNumber is the number a listing's first page takes: one above the greatest mark on the connection's assets
+// and above the greatest number a listing of the connection ever took — a listing that named no file leaves no
+// mark, and its number is not taken again by a replacement listing begun under a pass of it. $1 is the connection.
+const listingNumber = `(SELECT GREATEST(COALESCE((SELECT MAX(a.listed) FROM assets a WHERE a.connection_id = n.id), 0), n.listing_max) + 1
+			FROM connections n WHERE n.id = $1)`
 
 // listingStep says whether a page is a listing's first: one where it is, none where it is not a listing's page
 // or is one of its pages after the first.
