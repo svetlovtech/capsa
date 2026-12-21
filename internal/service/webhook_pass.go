@@ -234,11 +234,19 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 		s.webhookWarn(err, "the feed was not read", tok.Name)
 		return true
 	}
+	// pending is the count the row holds for the change waiting at the cursor: a backoff stands, and the first row of
+	// the page is that change, tried again. Every change after it starts at its first attempt — the count is one
+	// change's, never a log's: a change delivered or given up leaves none to the one after it.
+	pending := 0
+	if log.next != nil {
+		pending = log.attempts
+	}
 	for i := range rows {
 		ch := &rows[i]
+		attempts := pending + 1
+		pending = 0
 		status, err := s.postWebhook(ctx, tok, ch)
 		if err != nil {
-			attempts := log.attempts + 1
 			next := nextWebhookAttempt(attempts, s.now())
 			var werr error
 			if log.base == "" {
