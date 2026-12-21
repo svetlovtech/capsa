@@ -463,9 +463,15 @@ func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRiva
 	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
 	require.NoError(t, err)
 	rival.pages = []func() ([]source.Change, string, error){
-		func() ([]source.Change, string, error) { return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil },
-		func() ([]source.Change, string, error) { return []source.Change{rivalFile("b")}, source.WrapListing("c2", true), nil },
-		func() ([]source.Change, string, error) { return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil },
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true), nil
+		},
 	}
 	row = c
 	for range 2 {
