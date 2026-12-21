@@ -263,3 +263,65 @@ func TestAnAssetInABucketIsServedByTheReadDoor(t *testing.T) {
 	assert.Equal(t, "text/plain", out.contentType)
 	assert.Equal(t, "inline", out.disposition, "a plain text is one a browser may be shown")
 }
+
+// A base's assets are listed at the bare path — the admin API's alone: a page, the newest row first, each row
+// beside its concept's path, and a cursor where a page stands after it; the last page carries none. A state that
+// is not one of the five, a connection that is not a row's id and a cursor of another base are 400. A token
+// without the admin scope is refused, and one restricted to another base reads a foreign base as unknown: 404,
+// its own open. The rows alone: the answer carries no byte of a file.
+func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
+	st := teststore.Store(t)
+	svc, mux, admin := adminOver(t, st)
+	_, err := svc.CreateBundle(t.Context(), "test", nameTest, "Test", "")
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "test", "else", "Else", "")
+	require.NoError(t, err)
+	svc.SetFileDir(t.TempDir())
+	writer, _, err := svc.CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "list-admin", []string{store.ScopeAdmin}, []string{"else"})
+	require.NoError(t, err)
+	text := []byte("The harbour lights are on from the first of November.\n")
+	for _, name := range []string{"one.txt", "two.txt"} {
+		ct, body := uploadBody(t, name, "text/plain", text)
+		require.Equal(t, http.StatusCreated, postFile(t, mux, writer, nameTest, ct, body, "").status)
+	}
+	const door = "/api/admin/bundles/"
+	list := func(path, jwt string) resp { return call(t, mux, methodGET, door+path, jwt, "") }
+
+	r := list(nameTest+"/assets", admin)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	rows := r.obj()["assets"].([]any)
+	require.Len(t, rows, 2)
+	first := rows[0].(map[string]any)
+	assert.Equal(t, "two.txt", first["name"], "the newest row is the first")
+	assert.Equal(t, "two", first["concept_path"], "a row stands beside its concept's path — the file's name without its extension")
+	assert.Equal(t, "read", first["state"])
+	assert.NotContains(t, r.raw, "next_cursor", "the last page carries no cursor")
+	assert.NotContains(t, r.raw, "The harbour lights", "no byte of a file is in a listing")
+
+	r = list(nameTest+"/assets?limit=1", admin)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	require.Len(t, r.obj()["assets"], 1)
+	cursor := r.obj()["next_cursor"].(string)
+	assert.NotEmpty(t, cursor, "a page stands after this one")
+	r = list(nameTest+"/assets?limit=1&cursor="+cursor, admin)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	rest := r.obj()["assets"].([]any)
+	require.Len(t, rest, 1)
+	assert.Equal(t, "one.txt", rest[0].(map[string]any)["name"], "the page continues after the cursor's row")
+	assert.NotContains(t, r.raw, "next_cursor")
+	assert.Equal(t, http.StatusBadRequest, list("else/assets?cursor="+cursor, admin).status, "a cursor of another base is refused")
+
+	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?state=shelved", admin).status, "a state that is not one of the five")
+	assert.Equal(t, http.StatusBadRequest, list(nameTest+"/assets?connection=abc", admin).status, "a connection that is not a row's id")
+	assert.Equal(t, http.StatusOK, list(nameTest+"/assets?state=read", admin).status)
+	assert.Empty(t, list(nameTest+"/assets?state=failed", admin).obj()["assets"], "a state no row stands at answers an empty page")
+
+	assert.Equal(t, http.StatusForbidden, list(nameTest+"/assets", reader).status, "the admin API needs the admin scope")
+	assert.Equal(t, http.StatusNotFound, list(nameTest+"/assets", restricted).status, "a base the token was not given is as unknown")
+	assert.Equal(t, http.StatusNotFound, list("ghost/assets", admin).status, "an unknown base")
+	assert.Equal(t, http.StatusOK, list("else/assets", restricted).status, "its own base it reads")
+}

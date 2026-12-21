@@ -161,11 +161,14 @@ func (h *Handler) listAssets(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	raw, _ := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("cursor"))
 	var c assetListCursor
-	if err := json.Unmarshal(raw, &c); err != nil || c.Slug != slug {
-		respond(w, nil, &httpx.StatusError{Code: http.StatusBadRequest, Message: "the cursor is not one this route made for this base; start again without it"})
-		return
+	if raw := r.URL.Query().Get("cursor"); raw != "" {
+		// The start of a listing needs no cursor; one given must be this base's own.
+		decoded, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil || json.Unmarshal(decoded, &c) != nil || c.Slug != slug {
+			respond(w, nil, &httpx.StatusError{Code: http.StatusBadRequest, Message: "the cursor is not one this route made for this base; start again without it"})
+			return
+		}
 	}
 	state := r.URL.Query().Get("state")
 	if state != "" && !store.KnownAssetState(state) {

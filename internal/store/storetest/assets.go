@@ -318,6 +318,10 @@ func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	other := seedBundle(t, r, "other")
+	// A connection's row is the one the assets' foreign key names.
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret,
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
 	put := func(bundle *store.Bundle, path string, sum int, state string, conn int64) int {
 		in := upload(path, assetSum(sum), int64(sum), state)
 		if conn != 0 {
@@ -328,8 +332,8 @@ func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
 		return res.Version
 	}
 	put(b, "files/a", 1, store.AssetRead, 0)
-	put(b, "files/b", 2, store.AssetPending, 7)
-	put(b, "files/c", 3, store.AssetEmbedded, 7)
+	put(b, "files/b", 2, store.AssetPending, made.ID)
+	put(b, "files/c", 3, store.AssetEmbedded, made.ID)
 	failedVersion := put(b, "files/d", 4, store.AssetFailed, 0)
 	put(other, "files/e", 5, store.AssetRead, 0)
 
@@ -348,7 +352,7 @@ func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
 	assert.Equal(t, "files/a", last.Assets[1].Path)
 	assert.Zero(t, last.Next.ID, "the last page carries no cursor")
 
-	narrowed, err := r.ListAssets(ctx, b, store.AssetListQuery{ConnectionID: 7}, nil, 0)
+	narrowed, err := r.ListAssets(ctx, b, store.AssetListQuery{ConnectionID: made.ID}, nil, 0)
 	require.NoError(t, err)
 	require.Len(t, narrowed.Assets, 2)
 	assert.Equal(t, "files/c", narrowed.Assets[0].Path)
