@@ -122,6 +122,7 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 			return nil
 		}
 		stored = true
+		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 		if _, err := tx.ExecContext(ctx, `UPDATE assets SET state = 'embedded', embedded_at = now(), unembedded = NULL,
 			updated_at = now() WHERE concept_id = $1 AND `+atVersion(2)+`
 			AND (state <> 'embedded' OR unembedded IS NOT NULL OR embedded_at IS NULL)`, conceptID, version); err != nil {
