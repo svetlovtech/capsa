@@ -16,16 +16,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// uploadPicture stores the fixture's picture in the bundle of the fixture's service, its file store a directory of
-// the test's own, and answers the concept's path.
-func uploadPicture(t *testing.T, svc *Service, slug string) string {
+// uploadPicture stores the fixture's picture in the fixture's bundle kb, its file store a directory of the test's
+// own, and answers the concept's path.
+func uploadPicture(t *testing.T, svc *Service) string {
 	t.Helper()
-	content, err := os.ReadFile(filepath.Join("..", "filetext", "testdata", "blue-4x2.jpg"))
-	require.NoError(t, err)
-	tok := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	a, err := svc.PutAsset(t.Context(), tok, slug, "blue-4x2.jpg", "", "image/jpeg", int64(len(content)), bytes.NewReader(content))
-	require.NoError(t, err)
-	return a.Path
+	return uploadBytes(t, svc, "blue-4x2.jpg", "image/jpeg", readFixture(t, "blue-4x2.jpg"))
 }
 
 func assetState(t *testing.T, svc *Service, path string) *store.Asset {
@@ -45,7 +40,7 @@ func TestAPictureIsEmbeddedByThePassOfAModelThatTakesPictures(t *testing.T) {
 	ctx := t.Context()
 	_, err := svc.CreateBundle(ctx, "test", "kb", "Knowledge", "")
 	require.NoError(t, err)
-	path := uploadPicture(t, svc, "kb")
+	path := uploadPicture(t, svc)
 
 	a := assetState(t, svc, path)
 	assert.Equal(t, store.AssetRead, a.State, "the upload leaves the picture to the pass")
@@ -86,7 +81,7 @@ func TestAPictureStandsWithoutAVectorUnderAModelThatTakesNone(t *testing.T) {
 	ctx := t.Context()
 	_, err := svc.CreateBundle(ctx, "test", "kb", "Knowledge", "")
 	require.NoError(t, err)
-	path := uploadPicture(t, svc, "kb")
+	path := uploadPicture(t, svc)
 
 	pass, err := svc.IndexPass(ctx, 8)
 	require.NoError(t, err)
@@ -138,7 +133,7 @@ func TestAPictureWhoseBytesTheStoreHoldsNotStandsWithAReason(t *testing.T) {
 	svc.SetFileDir(dir)
 	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
 	require.NoError(t, err)
-	path := uploadPicture(t, svc, "kb")
+	path := uploadPicture(t, svc)
 	// The blob is content-addressed under its hash: a store without it holds nothing under the hash.
 	svc.fileStore = nil
 	svc.SetFileDir(t.TempDir())
@@ -183,12 +178,12 @@ func TestAPageOfPicturesStopsAtTheBoundsOfARequest(t *testing.T) {
 	}
 }
 
-// uploadBytes stores content as a picture of the bundle, under a name and the media type the upload names, and
-// answers the concept's path.
-func uploadBytes(t *testing.T, svc *Service, slug, name, mediaType string, content []byte) string {
+// uploadBytes stores content as a picture of the fixture's bundle kb, under a name and the media type the upload
+// names, and answers the concept's path.
+func uploadBytes(t *testing.T, svc *Service, name, mediaType string, content []byte) string {
 	t.Helper()
 	tok := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	a, err := svc.PutAsset(t.Context(), tok, slug, name, "", mediaType, int64(len(content)), bytes.NewReader(content))
+	a, err := svc.PutAsset(t.Context(), tok, "kb", name, "", mediaType, int64(len(content)), bytes.NewReader(content))
 	require.NoError(t, err)
 	return a.Path
 }
@@ -211,7 +206,7 @@ func TestAPictureOfATypeTheModelTakesNotIsRefusedBeforeAByteIsRead(t *testing.T)
 	svc.SetFileDir(t.TempDir())
 	_, err = svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
 	require.NoError(t, err)
-	path := uploadBytes(t, svc, "kb", "dot.gif", "image/gif", gif)
+	path := uploadBytes(t, svc, "dot.gif", "image/gif", gif)
 	svc.SetFileDir(t.TempDir()) // a store that holds nothing under the hash
 
 	pass, err := svc.IndexPass(t.Context(), 8)
@@ -248,8 +243,8 @@ func TestABatchTheModelRefusesIsAskedOnePictureAtATime(t *testing.T) {
 	svc.SetFileDir(t.TempDir())
 	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
 	require.NoError(t, err)
-	jpg := uploadBytes(t, svc, "kb", "blue-4x2.jpg", "image/jpeg", readFixture(t, "blue-4x2.jpg"))
-	webp := uploadBytes(t, svc, "kb", "green-6x3.webp", "image/webp", readFixture(t, "green-6x3.webp"))
+	jpg := uploadBytes(t, svc, "blue-4x2.jpg", "image/jpeg", readFixture(t, "blue-4x2.jpg"))
+	webp := uploadBytes(t, svc, "green-6x3.webp", "image/webp", readFixture(t, "green-6x3.webp"))
 	r := &refusingBatch{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim)}
 	svc.embed = r
 
@@ -287,7 +282,7 @@ func TestAStepWhoseTimeEndsLeavesThePicturesPending(t *testing.T) {
 	svc.SetFileDir(t.TempDir())
 	_, err := svc.CreateBundle(t.Context(), "test", "kb", "Knowledge", "")
 	require.NoError(t, err)
-	path := uploadPicture(t, svc, "kb")
+	path := uploadPicture(t, svc)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c := &cancellingImage{ImageEmbedder: embedtest.NewFakeImage(store.VectorDim), cancel: cancel}
