@@ -331,7 +331,7 @@ func (f *Fake) download(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	// The provider's rule of the header — its page on the encoding of JSON arguments: ASCII alone, 0x7F and
 	// what is not ASCII as \uXXXX. Another is an argument refused.
-	for i := 0; i < len(header); i++ {
+	for i := range len(header) {
 		if header[i] > 0x7E {
 			write(w, http.StatusBadRequest, `{"error_summary":"bad_request/.","error":{".tag":"other"}}`)
 			return
