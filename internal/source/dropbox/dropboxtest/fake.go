@@ -174,12 +174,13 @@ func write(w http.ResponseWriter, status int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
-func refusal(w http.ResponseWriter, status int, summary string) {
+// refusal answers a file's error as the provider does: 409, the summary the tag — the source reads the tag.
+func refusal(w http.ResponseWriter, summary string) {
 	tag := summary
 	if inner, ok := strings.CutPrefix(summary, "path/"); ok {
 		tag = inner
 	}
-	write(w, status, `{"error_summary":"`+summary+`/.","error":{".tag":"`+tag+`"}}`)
+	write(w, http.StatusConflict, `{"error_summary":"`+summary+`/.","error":{".tag":"`+tag+`"}}`)
 }
 
 func jsonOf(v any) string {
@@ -228,11 +229,11 @@ func (f *Fake) api(w http.ResponseWriter, r *http.Request) bool {
 func (f *Fake) answer(w http.ResponseWriter, line string, p Page, found bool) {
 	f.log(line)
 	if !found {
-		refusal(w, http.StatusConflict, "path/not_found")
+		refusal(w, "path/not_found")
 		return
 	}
 	if p.Reset {
-		refusal(w, http.StatusConflict, "reset")
+		refusal(w, "reset")
 		return
 	}
 	if p.Status != 0 {
@@ -306,7 +307,7 @@ func (f *Fake) metadata(w http.ResponseWriter, r *http.Request) {
 	file, found := f.files[a.Path]
 	f.mu.Unlock()
 	if !found {
-		refusal(w, http.StatusConflict, "path/not_found")
+		refusal(w, "path/not_found")
 		return
 	}
 	write(w, http.StatusOK, jsonOf(file.Meta))
@@ -326,7 +327,7 @@ func (f *Fake) download(w http.ResponseWriter, r *http.Request) {
 	file, found := f.files[a.Path]
 	f.mu.Unlock()
 	if !found {
-		refusal(w, http.StatusConflict, "path/not_found")
+		refusal(w, "path/not_found")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

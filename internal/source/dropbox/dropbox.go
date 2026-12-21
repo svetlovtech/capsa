@@ -133,13 +133,17 @@ func account(s string) bool {
 	if s == "" || len(s) > maxAccountBytes {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == ':' || b == '_' || b == '-') {
+	for i := range len(s) {
+		if !idByte(s[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+// idByte says whether b is a letter, a digit, a colon, an underscore or a dash — all an id carries.
+func idByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == ':' || b == '_' || b == '-'
 }
 
 // Accounts reads a notification's body: the accounts it names, each once, in the order of the body — at most
@@ -411,7 +415,7 @@ func refusal(b []byte) (notFound, reset bool) {
 }
 
 // rpc reads one RPC answer as JSON: POST to the RPC host, the argument the body.
-func (s *src) rpc(ctx context.Context, p string, body any, out any) error {
+func (s *src) rpc(ctx context.Context, p string, body, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return source.ErrRefused
@@ -442,7 +446,7 @@ func (s *src) open(ctx context.Context, u string, body []byte, arg string) (*htt
 func (s *src) send(ctx context.Context, u string, body []byte, arg string) (*http.Response, error) {
 	at, err := s.token.Token(ctx)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // the grant's own error, worded under the endpoint's status, wrapping the source's sentinel
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
