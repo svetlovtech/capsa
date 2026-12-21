@@ -31,9 +31,9 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			if !is || call.Params == nil || tok == nil {
 				return next(ctx, method, req)
 			}
-			started, target, unjournaled := new(bool), new(string), new(bool)
+			started, targets, unjournaled := new(bool), new([]string), new(bool)
 			start := time.Now()
-			ctx = context.WithValue(context.WithValue(context.WithValue(ctx, startedKey{}, started), targetKey{}, target),
+			ctx = context.WithValue(context.WithValue(context.WithValue(ctx, startedKey{}, started), targetKey{}, targets),
 				unjournaledKey{}, unjournaled)
 			res, err := next(ctx, method, req)
 			s.svc.TokenUsed(ctx, tok)
@@ -47,7 +47,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			s.svc.Journal(ctx, store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
 				Bundle: bundleArg(call.Params.Arguments, call.Params.Name, bounds), Ms: int(time.Since(start).Milliseconds()),
-				Target: *target,
+				Target: firstKey(*targets), Targets: *targets,
 				Status: journalOutcome(call, res, err, skipped, bounds, *started),
 			})
 			return res, err
@@ -135,16 +135,52 @@ func markUnjournaled(ctx context.Context) {
 	}
 }
 
-// targetKey is where the recorder keeps the key of the concept a call's read found: the handler of a read
-// sets it through readFound — from the view the service answered, under the one rule of a key
-// (service.JournalTarget) — and the recorder reads it after the call. No argument a client sent is read for
-// it, and a call that read no concept keeps none.
+// targetKey is where the recorder keeps the keys of the concepts a call's read found: the handler of a read
+// appends one through readFound — from the view the service answered, under the one rule of a key
+// (service.JournalTarget) — and the recorder reads them after the call. A read of several documents appends
+// each, in the order the handler answered the documents. No argument a client sent is read for them, and a
+// call that read no concept keeps none.
 type targetKey struct{}
 
-// readFound notes the concept a read found: its key, for the call's row. A read that answered no concept
-// leaves the key as it was — empty.
+// readFound notes the concept a read found: its key, for the call's row, after the keys of the documents the
+// call answered before it — and once, however many times a read names the document. A read that found no
+// concept keeps the keys as they were.
 func readFound(ctx context.Context, v *service.ConceptView) {
-	if key, is := ctx.Value(targetKey{}).(*string); is {
-		*key = service.JournalTarget(v)
+	keys, is := ctx.Value(targetKey{}).(*[]string)
+	if !is {
+		return
 	}
+	key := service.JournalTarget(v)
+	if key == "" || slices.Contains(*keys, key) {
+		return
+	}
+	*keys = append(*keys, key)
+}
+
+// readMark is where the keys of a call stand: how many its reads have noted. A list reads its documents one
+// after another, and takes the mark before each; readSince takes back what a document added when the answer
+// keeps no document of it.
+func readMark(ctx context.Context) int {
+	if keys, is := ctx.Value(targetKey{}).(*[]string); is {
+		return len(*keys)
+	}
+	return 0
+}
+
+// readSince takes back the keys noted after mark: a document the byte budget dropped, and one that stands
+// with an error and no document, is not among the documents the answer holds, and the row names the documents
+// the answer holds alone.
+func readSince(ctx context.Context, mark int) {
+	if keys, is := ctx.Value(targetKey{}).(*[]string); is && mark < len(*keys) {
+		*keys = (*keys)[:mark]
+	}
+}
+
+// firstKey is the row's target: the first of the keys a call's reads noted — the key alone of a read of one
+// document, and of a read of several the first document's — and empty when there are none.
+func firstKey(keys []string) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
 }

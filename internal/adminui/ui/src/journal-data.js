@@ -68,6 +68,16 @@ export function targetOf(target) {
   return path ? { slug, path } : null
 }
 
+// targetsOf reads a row's keys — `targets`, every document a call read, in
+// the order answered, the first of them `target`; a row of the shape before the
+// list keeps the one key alone — as the page and the Replay link them: the
+// strings alone, in their order, and none for a row that read no concept.
+export function targetsOf(row) {
+  const own = Array.isArray(row?.targets) ? row.targets.filter((k) => typeof k === 'string' && k) : []
+  if (own.length) return own
+  return typeof row?.target === 'string' && row.target ? [row.target] : []
+}
+
 // outcomeOf is a row's outcome: the word a tool's row carries, or the class
 // of an API row's three digits — 2xx and 3xx answered, 4xx refused, 5xx an
 // error. Anything else reads as `other`.

@@ -95,10 +95,11 @@ func TestJournalHoldsIdentifiersAlone(t *testing.T) {
 	assert.Equal(t, rows[len(rows)-1].Seq, page.Next, "the page ends at its last row")
 	assert.False(t, page.HasMore)
 
-	// With the key of the get taken out, no column holds a query, a path, a content, a made-up name, a token's
-	// value or a header: a write's path and a search's query are nowhere.
+	// With the keys of the get taken out — the target and the targets, which hold the same key — no column
+	// holds a query, a path, a content, a made-up name, a token's value or a header: a write's path and a
+	// search's query are nowhere.
 	for i := range rows {
-		rows[i].Target = ""
+		rows[i].Target, rows[i].Targets = "", nil
 	}
 	raw, err := json.Marshal(page)
 	require.NoError(t, err)
@@ -141,17 +142,22 @@ func TestJournalKeepsTheKeyOfTheConceptAGetFound(t *testing.T) {
 	for i, p := range refusedWrites {
 		assert.Equal(t, store.JournalIsError, rows[2+i].Status, "%q: a write of it is the tool's own refusal", p)
 		assert.Empty(t, rows[2+i].Target)
+		assert.Empty(t, rows[2+i].Targets)
 	}
 	for i, key := range found {
 		assert.Equal(t, store.JournalAnswered, rows[writes+i].Status, "read %d", i)
 		assert.Equal(t, key, rows[writes+i].Target, "read %d: the key is the one the concept is stored under", i)
+		assert.Equal(t, []string{key}, rows[writes+i].Targets, "read %d: a read of one document keeps one key", i)
 	}
 	for i, p := range refused {
 		assert.Empty(t, rows[writes+len(found)+i].Target, "%q", p)
+		assert.Empty(t, rows[writes+len(found)+i].Targets, "%q", p)
 	}
 	assert.Empty(t, rows[writes+len(found)+len(refused)].Target, "a bundle that is not a slug names no concept")
+	assert.Empty(t, rows[writes+len(found)+len(refused)].Targets, "a bundle that is not a slug names no concept")
 	for i := range writes {
 		assert.Empty(t, rows[i].Target, "row %d: a write keeps none: the change feed's", i)
+		assert.Empty(t, rows[i].Targets, "row %d: a write keeps none: the change feed's", i)
 	}
 }
 
@@ -233,15 +239,34 @@ func TestJournalUnitReadsTheCall(t *testing.T) {
 		// A call of a tool whose schema defines no `bundle` names none, whatever it sent.
 		assert.Equal(t, "", bundleArg([]byte(raw), "no-such-tool", bounded), "%s", raw)
 	}
-	// The key of a read is the view's alone, set by the handler: no argument is read for it, and a read
-	// that answered no concept leaves it empty.
-	key := ""
-	ctx := context.WithValue(t.Context(), targetKey{}, &key)
+	// The keys of a read are the view's alone, set by the handler: no argument is read for them, and a read
+	// that answered no concept adds none. A read of several appends each in the order answered and a document
+	// once; the row's target is the first of them, and a list takes back the keys of a document its answer
+	// keeps none of.
+	keys := []string{}
+	ctx := context.WithValue(t.Context(), targetKey{}, &keys)
 	readFound(ctx, nil)
-	assert.Empty(t, key, "no concept answered: no key")
+	assert.Empty(t, keys, "no concept answered: no key")
 	readFound(ctx, &service.ConceptView{Bundle: "notes", Path: "dir/one.md"})
-	assert.Equal(t, "notes/dir/one.md", key)
+	assert.Equal(t, []string{"notes/dir/one.md"}, keys)
+	assert.Equal(t, "notes/dir/one.md", firstKey(keys))
+	readFound(ctx, &service.ConceptView{Bundle: "notes", Path: "dir/two.md"})
+	readFound(ctx, &service.ConceptView{Bundle: "notes", Path: "dir/two.md"})
+	readFound(ctx, &service.ConceptView{Bundle: "notes/concepts", Path: "dir/two.md"})
+	readFound(ctx, &service.ConceptView{Bundle: "notes", Path: ""})
+	assert.Equal(t, []string{"notes/dir/one.md", "notes/dir/two.md"}, keys, "each document once, in the order answered; a view that keeps no key adds none")
+	assert.Equal(t, "notes/dir/one.md", firstKey(keys), "the row's target is the first key")
+	mark := readMark(ctx)
+	readFound(ctx, &service.ConceptView{Bundle: "notes", Path: "dir/three.md"})
+	assert.Equal(t, 3, len(keys))
+	readSince(ctx, mark)
+	assert.Equal(t, []string{"notes/dir/one.md", "notes/dir/two.md"}, keys, "a document the answer keeps none of adds nothing")
+	readSince(ctx, mark)
+	assert.Equal(t, 2, len(keys), "a mark nothing stands after moves nothing")
+	assert.Equal(t, "", firstKey(nil), "no key: an empty target")
 	readFound(context.Background(), &service.ConceptView{Bundle: "notes", Path: "dir/one"}) // no recorder: nothing to write, no panic
+	assert.Equal(t, 0, readMark(context.Background()))
+	readSince(context.Background(), 0)
 	skipped := map[string]string{putTool.Name: store.ScopeWrite}
 	bounds := bounded
 	call := func(name, rawArgs string) *gomcp.CallToolRequest {
