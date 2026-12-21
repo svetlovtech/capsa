@@ -49,13 +49,112 @@ const (
 			webhook_given_up = webhook_given_up + CASE WHEN $5::timestamptz IS NULL AND webhook_cursor IS DISTINCT FROM $2 THEN 1 ELSE 0 END
 		WHERE id = $1 AND webhook_url IS NOT NULL
 		RETURNING webhook_url`
+
+	// The cursors: the same state on the log of a base in a database of its own, a row of the home's. Each stands on a
+	// token that still names a webhook — the set and the clear take the delivery over — and writes no other row.
+	//
+	//nolint:gosec // G101: a statement's text, not a credential
+	placeWebhookCursorSQL = `INSERT INTO token_webhook_cursors (token_id, database, cursor)
+		SELECT $1::text, $2::text, $3::bigint WHERE EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
+		ON CONFLICT (token_id, database) DO UPDATE SET cursor = EXCLUDED.cursor`
+	//nolint:gosec // G101: a statement's text, not a credential
+	deliverWebhookCursorSQL = `UPDATE token_webhook_cursors c
+		SET cursor = $4, attempts = 0, next_attempt_at = NULL, last_status = $5, failing_since = NULL
+		WHERE c.token_id = $1 AND c.database = $2
+			AND EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
+		RETURNING c.token_id`
+	//nolint:gosec // G101: a statement's text, not a credential
+	failWebhookCursorSQL = `UPDATE token_webhook_cursors c
+		SET attempts = $4, next_attempt_at = $6, last_status = $5,
+			failing_since = COALESCE(failing_since, clock_timestamp()),
+			cursor = CASE WHEN $6::timestamptz IS NULL THEN $3 ELSE cursor END,
+			given_up = given_up + CASE WHEN $6::timestamptz IS NULL AND cursor IS DISTINCT FROM $3 THEN 1 ELSE 0 END
+		WHERE c.token_id = $1 AND c.database = $2
+			AND EXISTS (SELECT 1 FROM tokens WHERE id = $1 AND webhook_url IS NOT NULL)
+		RETURNING c.token_id`
+	// resetWebhookCursorsSQL starts the delivery over on every base's log, as the set does on the home's: the count of
+	// the given up stays, as the token's column does.
+	//nolint:gosec // G101: a statement's text, not a credential
+	resetWebhookCursorsSQL = `UPDATE token_webhook_cursors
+		SET cursor = NULL, attempts = 0, next_attempt_at = NULL, last_status = NULL, failing_since = NULL
+		WHERE token_id = $1`
+	//nolint:gosec // G101: a statement's text, not a credential
+	clearWebhookCursorsSQL = `DELETE FROM token_webhook_cursors WHERE token_id = $1`
 )
 
 // webhookDueSQL lists the live tokens whose webhook is due: an address stands, and no next attempt is set or its
-// moment has passed. The oldest token first, so a webhook made before is served before a newer one.
+// moment has passed — on the home's log, or on the log of any base the cursors keep. The oldest token first, so a
+// webhook made before is served before a newer one.
 var webhookDueSQL = `SELECT ` + tokenColumns + ` FROM tokens
-	WHERE webhook_url IS NOT NULL AND revoked_at IS NULL AND (webhook_next_attempt_at IS NULL OR webhook_next_attempt_at <= $1)
+	WHERE webhook_url IS NOT NULL AND revoked_at IS NULL
+		AND (webhook_next_attempt_at IS NULL OR webhook_next_attempt_at <= $1
+			OR EXISTS (SELECT 1 FROM token_webhook_cursors c WHERE c.token_id = tokens.id
+				AND (c.next_attempt_at IS NULL OR c.next_attempt_at <= $1)))
 	ORDER BY created_at ASC, id ASC`
+
+// webhookCursorsSQL is the cursors of the tokens named, each row with the token it belongs to.
+//
+//nolint:gosec // G101: a statement's text, not a credential
+const webhookCursorsSQL = `SELECT token_id, database, cursor, attempts, next_attempt_at, last_status, failing_since, given_up
+	FROM token_webhook_cursors WHERE token_id = ANY($1) ORDER BY token_id, database`
+
+// webhookCursorsOf reads the cursors of the tokens named, the token's id on each row.
+func (s *Store) webhookCursorsOf(ctx context.Context, ids []string) ([]store.WebhookCursor, error) {
+	const op = "webhook cursors"
+	rows, err := s.db.QueryContext(ctx, webhookCursorsSQL, ids)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	var list []store.WebhookCursor
+	for rows.Next() {
+		var (
+			c     store.WebhookCursor
+			cur   sql.NullInt64
+			next  sql.NullTime
+			last  sql.NullInt64
+			since sql.NullTime
+		)
+		if err := rows.Scan(&c.TokenID, &c.Database, &cur, &c.Attempts, &next, &last, &since, &c.GivenUp); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		if cur.Valid {
+			n := cur.Int64
+			c.Cursor = &n
+		}
+		c.NextAttemptAt, c.LastStatus, c.FailingSince = nullableTime(next), nullableStatus(last), nullableTime(since)
+		list = append(list, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	return list, nil
+}
+
+// nullableStatus is a nullable status as the scan reads it: nil where none stands.
+func nullableStatus(v sql.NullInt64) *int {
+	if !v.Valid {
+		return nil
+	}
+	status := int(v.Int64)
+	return &status
+}
+
+// overLogs is a token's webhook over every log: the given up is summed and failing since is the earliest moment any
+// of its logs began to fail — the home's own columns beside the cursors' rows. The view is answered from the token's
+// columns first, as it always was; a token with no cursor row keeps exactly that. Only the cursors of that token are
+// given.
+func overLogs(wh *store.TokenWebhook, cursors []store.WebhookCursor) {
+	if wh == nil {
+		return
+	}
+	for i := range cursors {
+		wh.GivenUp += cursors[i].GivenUp
+		if since := cursors[i].FailingSince; since != nil && (wh.FailingSince == nil || since.Before(*wh.FailingSince)) {
+			wh.FailingSince = since
+		}
+	}
+}
 
 // webhookView is the webhook of a token as every answer shows it, or nil when the token names none. The host is
 // the address's alone; a secret stands when one is kept beside the address. The changes waiting are counted by the
@@ -79,16 +178,24 @@ func webhookView(t *store.Token) *store.TokenWebhook {
 
 // webhookPending counts on a token's view the changes its webhook still has to post: a webhook with a cursor
 // alone — one without waits for its first pass, and nothing is pending it until it is placed. One statement per
-// such token, so the reads of a listing and of one token make it, and never the gate's read of a request.
+// such token, so the reads of a listing and of one token make it, and never the gate's read of a request. The
+// same reads set the view over every log (overLogs): one statement more a token that names a webhook.
 func (s *Store) webhookPending(ctx context.Context, t *store.Token) error {
-	if !t.HasWebhook() || t.WebhookCursor == nil {
+	if !t.HasWebhook() {
 		return nil
 	}
-	n, err := s.ChangesPending(ctx, *t.WebhookCursor, t.BundleIDs)
+	if t.WebhookCursor != nil {
+		n, err := s.ChangesPending(ctx, *t.WebhookCursor, t.BundleIDs)
+		if err != nil {
+			return err
+		}
+		t.Webhook.Pending = n
+	}
+	cursors, err := s.webhookCursorsOf(ctx, []string{t.ID})
 	if err != nil {
 		return err
 	}
-	t.Webhook.Pending = n
+	overLogs(t.Webhook, cursors)
 	return nil
 }
 
@@ -129,6 +236,10 @@ func (s *Store) SetTokenWebhook(ctx context.Context, id, whURL, secret string, a
 				return fmt.Errorf("set token webhook: %w", err)
 			}
 		}
+		// The delivery starts over on every base's log too.
+		if _, err := tx.ExecContext(ctx, resetWebhookCursorsSQL, id); err != nil {
+			return fmt.Errorf("set token webhook: %w", mapErr(err))
+		}
 		made = tok
 		return nil
 	})
@@ -162,6 +273,10 @@ func (s *Store) ClearTokenWebhook(ctx context.Context, id string, audit *store.A
 		if _, err := tx.ExecContext(ctx, clearTokenWebhookSQL, id); err != nil {
 			return fmt.Errorf("clear token webhook: %w", mapErr(err))
 		}
+		// The state on every base's log goes with the address.
+		if _, err := tx.ExecContext(ctx, clearWebhookCursorsSQL, id); err != nil {
+			return fmt.Errorf("clear token webhook: %w", mapErr(err))
+		}
 		wrote = true
 		if audit != nil {
 			a := *audit
@@ -181,8 +296,9 @@ func (s *Store) ClearTokenWebhook(ctx context.Context, id string, audit *store.A
 	return nil
 }
 
-// WebhookDue lists the live tokens whose webhook is due at now, the oldest first. A revoked or an expired-by-its
-// row token is none of them: revoked_at stands on the row. The currency of a life that ran out is the service's.
+// WebhookDue lists the live tokens whose webhook is due at now, the oldest first — on the home's log or on any
+// base's. A revoked or an expired-by-its-row token is none of them: revoked_at stands on the row. The currency of a
+// life that ran out is the service's. Each token answered carries its cursors, the state on every base's log.
 func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, error) {
 	const op = "webhook due"
 	rows, err := s.db.QueryContext(ctx, webhookDueSQL, now)
@@ -201,7 +317,67 @@ func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, e
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(list) == 0 {
+		return list, nil
+	}
+	ids := make([]string, len(list))
+	at := make(map[string]int, len(list))
+	for i := range list {
+		ids[i] = list[i].ID
+		at[list[i].ID] = i
+	}
+	cursors, err := s.webhookCursorsOf(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	for _, c := range cursors {
+		if i, ok := at[c.TokenID]; ok {
+			list[i].WebhookCursors = append(list[i].WebhookCursors, c)
+		}
+	}
 	return list, nil
+}
+
+// WebhookCursorPlaced puts a webhook's cursor on the log of a base in a database of its own at the head of that
+// base's feed, making the row where none stands. A token with no webhook, or none by that id, writes no row: the
+// statement is no error.
+func (s *Store) WebhookCursorPlaced(ctx context.Context, id, database string, cursor int64) error {
+	if _, err := s.db.ExecContext(ctx, placeWebhookCursorSQL, id, database, cursor); err != nil {
+		return fmt.Errorf("place webhook cursor: %w", mapErr(err))
+	}
+	return nil
+}
+
+// WebhookCursorDelivered records, on the log of a base in a database of its own, a change delivered — as
+// WebhookDelivered does on the home's. The write stands on a token that still names a webhook and on a cursor placed
+// on that log: one cleared or gone under the post writes nothing and answers ErrNotFound.
+func (s *Store) WebhookCursorDelivered(ctx context.Context, id, database string, cursor int64, status int) error {
+	var written string
+	err := s.db.QueryRowContext(ctx, deliverWebhookCursorSQL, id, database, cursor, status).Scan(&written)
+	return cursorWritten(err, "deliver webhook cursor")
+}
+
+// WebhookCursorFailed records, on the log of a base in a database of its own, a post the receiver did not take — as
+// WebhookFailed does on the home's, the backoff and the given up that log's alone. It stands as WebhookCursorDelivered.
+func (s *Store) WebhookCursorFailed(ctx context.Context, id, database string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error {
+	var written string
+	err := s.db.QueryRowContext(ctx, failWebhookCursorSQL, id, database, cursor, attempts, status, nextAttemptAt).Scan(&written)
+	return cursorWritten(err, "fail webhook cursor")
+}
+
+// cursorWritten is the answer of a cursor's write: a row written is nil, no row — a token that names no webhook, or
+// no cursor placed on that log — is ErrNotFound, and the store's own error otherwise.
+func cursorWritten(err error, op string) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	return nil
 }
 
 // WebhookPlaced puts a webhook's cursor at the head of the feed. A token with no webhook, or none by that id,

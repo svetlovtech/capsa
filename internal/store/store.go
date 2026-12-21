@@ -348,7 +348,8 @@ type Store interface {
 	// on nothing is posted to it. An unknown id is ErrNotFound; a token with no webhook is left as it is.
 	ClearTokenWebhook(ctx context.Context, id string, audit *AuditRow) error
 	// WebhookDue lists the live tokens whose webhook is due: an address stands, and no next attempt is set or its
-	// moment has passed at now. The oldest first.
+	// moment has passed at now — on the home's log or on any base's. The oldest first. Each token answered carries its
+	// cursors, the state on every base's log (Token.WebhookCursors).
 	WebhookDue(ctx context.Context, now time.Time) ([]Token, error)
 	// WebhookPlaced puts a webhook's cursor at the head of the feed: a webhook with no cursor is placed there by its
 	// first pass, so it receives what changes from then on and never the log before it.
@@ -360,6 +361,16 @@ type Store interface {
 	// status and the moment the failure began — the first one's stands. nextAttemptAt is when the pass comes
 	// again; nil is the change given up, and then the cursor moves past it and the count of the given up grows.
 	WebhookFailed(ctx context.Context, id string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error
+	// WebhookCursorPlaced puts a webhook's cursor on the log of a base in a database of its own at the head of that
+	// base's feed: where no cursor stands on that log, the row is made there by its first pass, and nothing is posted
+	// from that log before. A token that names no webhook is left as it is — no row is made.
+	WebhookCursorPlaced(ctx context.Context, id, database string, cursor int64) error
+	// WebhookCursorDelivered records, on that log, a change delivered — as WebhookDelivered does on the home's.
+	// The write stands on a token that still names a webhook and a cursor placed on that log; else ErrNotFound.
+	WebhookCursorDelivered(ctx context.Context, id, database string, cursor int64, status int) error
+	// WebhookCursorFailed records, on that log, a post the receiver did not take — as WebhookFailed does on the
+	// home's, the backoff and the given up that log's alone. It stands as WebhookCursorDelivered does.
+	WebhookCursorFailed(ctx context.Context, id, database string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error
 	// ChangesPending counts the changes of the feed after the cursor, of the given bundles alone (none: every
 	// bundle) — what a webhook with that cursor still has to post.
 	ChangesPending(ctx context.Context, after int64, bundleIDs []string) (int64, error)

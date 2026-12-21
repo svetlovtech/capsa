@@ -124,21 +124,104 @@ func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 	return out, nil
 }
 
-// deliverWebhook is one token's turn in the pass: the cursor placed where none stands, then the changes after
-// it posted one by one, each delivered before the next is sent — in order.
+// deliverWebhook is one token's turn in the pass: the home's log first, as it always was, then — with a base in a
+// database of its own — every base the token may read, in the registry's order, each through the store of its
+// database as every read does. A cursor a log: the home's is the token's column, a base's its row of the cursors; a
+// backoff on one log holds no other. The pass's changes are counted in all — the home's log and every base's — and
+// the order is each feed's own: the delivery is at least once and ordered within a base, never across. A database
+// that cannot be opened is skipped with a line at debug, and its cursor left where it is: one base holds no other.
 func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *WebhookPassStats) {
-	if tok.WebhookCursor == nil {
-		head, err := s.repo.AuditHead(ctx)
+	budget := WebhookPassChanges
+	s.deliverWebhookLog(ctx, tok, &webhookLog{}, s.repo, out, &budget)
+	if s.baseStores == nil {
+		return // every base is the home's: its log alone
+	}
+	dbs, err := s.storesOfEveryBase(ctx, tok)
+	if err != nil {
+		s.webhookWarn(err, "the registry was not read", tok.Name)
+		return
+	}
+	for i := range dbs.rows {
+		row := &dbs.rows[i]
+		if row.Database == "" || budget <= 0 || ctx.Err() != nil {
+			continue // the home's log, asked above; or the pass's changes are posted
+		}
+		repo, done, err := s.holdStore(ctx, &row.Bundle)
+		if errors.Is(err, ErrBaseDatabase) {
+			s.logger.Debug("capsa: the database of a base cannot be opened, the webhook's pass goes on without it",
+				"token", tok.Name, "base", row.Bundle.Slug)
+			continue
+		}
+		if err != nil {
+			s.webhookWarn(err, "the database of a base was not opened", tok.Name)
+			continue
+		}
+		s.deliverWebhookLog(ctx, tok, webhookLogFor(tok, row.Database), repo, out, &budget)
+		done()
+	}
+}
+
+// webhookLog is one log of the delivery: the cursor and the per-change state the pass moves. base is the database
+// of a base's own log, and "" the home's — whose state is the token's own columns. A log the pass has not walked yet
+// has no cursor and no state: its first pass places it.
+type webhookLog struct {
+	base     string
+	cursor   *int64
+	attempts int
+	next     *time.Time
+}
+
+// webhookLogFor is a base's log as the token's cursors hold it: the row of that database where one stands, and a
+// log not yet placed where none does.
+func webhookLogFor(tok *store.Token, database string) *webhookLog {
+	for i := range tok.WebhookCursors {
+		if c := &tok.WebhookCursors[i]; c.Database == database {
+			return &webhookLog{base: database, cursor: c.Cursor, attempts: c.Attempts, next: c.NextAttemptAt}
+		}
+	}
+	return &webhookLog{base: database}
+}
+
+// webhookLogsOf is the order of a token's turn over the bases in a database of their own, as the registry lists
+// them: the home's log is not among them — it is asked before, on the token's columns — and a base the registry
+// does not give is not walked. A log without a cursor is one the first pass places.
+func webhookLogsOf(tok *store.Token, rows []store.BundleDatabase) []*webhookLog {
+	var logs []*webhookLog
+	for i := range rows {
+		if rows[i].Database != "" {
+			logs = append(logs, webhookLogFor(tok, rows[i].Database))
+		}
+	}
+	return logs
+}
+
+// deliverWebhookLog is one log's turn: the cursor placed where none stands — at the head of that log, and nothing
+// posted from it in this pass —, then the changes after it posted one by one, each delivered before the next is
+// sent, at most the changes the pass has left (budget). A post the receiver does not take ends the log's turn: the
+// next attempt is the backoff's on that log alone, and the fifth failure gives the change up. A log whose backoff
+// stands is not asked. The state is written in the home — the token's columns, or the cursors' row of that log.
+func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.Store, out *WebhookPassStats, budget *int) {
+	if log.next != nil && log.next.After(s.now()) {
+		return
+	}
+	if log.cursor == nil {
+		head, err := repo.AuditHead(ctx)
 		if err != nil {
 			s.webhookWarn(err, "the feed's head was not read", tok.Name)
 			return
 		}
-		if err := s.repo.WebhookPlaced(ctx, tok.ID, head); err != nil {
-			s.webhookWarn(err, "the webhook's cursor was not placed", tok.Name)
+		var werr error
+		if log.base == "" {
+			werr = s.repo.WebhookPlaced(ctx, tok.ID, head)
+		} else {
+			werr = s.repo.WebhookCursorPlaced(ctx, tok.ID, log.base, head)
+		}
+		if werr != nil {
+			s.webhookWarn(werr, "the webhook's cursor was not placed", tok.Name)
 		}
 		return
 	}
-	rows, _, err := s.repo.Changes(ctx, *tok.WebhookCursor, WebhookPassChanges, tok.BundleIDs)
+	rows, _, err := repo.Changes(ctx, *log.cursor, *budget, tok.BundleIDs)
 	if err != nil {
 		s.webhookWarn(err, "the feed was not read", tok.Name)
 		return
@@ -147,9 +230,9 @@ func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *Web
 		ch := &rows[i]
 		status, err := s.postWebhook(ctx, tok, ch)
 		if err != nil {
-			attempts := tok.WebhookAttempts + 1
+			attempts := log.attempts + 1
 			next := nextWebhookAttempt(attempts, s.now())
-			werr := s.repo.WebhookFailed(ctx, tok.ID, ch.Cursor, status, attempts, next)
+			werr := s.failWebhook(ctx, tok.ID, log.base, ch.Cursor, status, attempts, next)
 			if werr != nil && !errors.Is(werr, store.ErrNotFound) {
 				s.webhookWarn(werr, "the webhook's failure was not recorded", tok.Name)
 			}
@@ -165,14 +248,29 @@ func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *Web
 			}
 			return
 		}
-		if err := s.repo.WebhookDelivered(ctx, tok.ID, ch.Cursor, status); err != nil {
+		if log.base == "" {
+			err = s.repo.WebhookDelivered(ctx, tok.ID, ch.Cursor, status)
+		} else {
+			err = s.repo.WebhookCursorDelivered(ctx, tok.ID, log.base, ch.Cursor, status)
+		}
+		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
 				s.webhookWarn(err, "the webhook's delivery was not recorded", tok.Name)
 			}
 			return
 		}
 		out.Posted++
+		*budget--
 	}
+}
+
+// failWebhook records a post the receiver did not take on the log's own state: the home's columns, or the cursors'
+// row of a base's log.
+func (s *Service) failWebhook(ctx context.Context, id, base string, cursor int64, status, attempts int, next *time.Time) error {
+	if base == "" {
+		return s.repo.WebhookFailed(ctx, id, cursor, status, attempts, next)
+	}
+	return s.repo.WebhookCursorFailed(ctx, id, base, cursor, status, attempts, next)
 }
 
 // postWebhook sends one change: the feed's row as the body — WebhookEvent, identifiers alone — signed over

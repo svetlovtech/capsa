@@ -601,6 +601,25 @@ type Token struct {
 	WebhookLastStatus    *int       `json:"-"`
 	WebhookFailingSince  *time.Time `json:"-"`
 	WebhookGivenUp       int64      `json:"-"`
+	// WebhookCursors is the token's webhook on every log beside the home's — the cursor and the per-change state of
+	// each base that lives in a database of its own. Read by WebhookDue alone, for the worker's pass: the home's feed is
+	// never among them, its state is the columns above. Never serialized.
+	WebhookCursors []WebhookCursor `json:"-"`
+}
+
+// WebhookCursor is a token's webhook on one log beside the home's: the delivery's cursor and its per-change state on
+// the log of a base that lives in a database of its own (CAPSA_DATABASE_PER_BASE=on), in a row of the home's. Database
+// is the log's name, as the registry gives it. The columns mean what the token's own do, for that log alone: a
+// backoff on one log holds no other.
+type WebhookCursor struct {
+	TokenID       string     `json:"-"`
+	Database      string     `json:"-"`
+	Cursor        *int64     `json:"-"`
+	Attempts      int        `json:"-"`
+	NextAttemptAt *time.Time `json:"-"`
+	LastStatus    *int       `json:"-"`
+	FailingSince  *time.Time `json:"-"`
+	GivenUp       int64      `json:"-"`
 }
 
 // TokenWebhook is a token's webhook as every answer shows it: the host of its address alone, whether a signing
