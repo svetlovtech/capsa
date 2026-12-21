@@ -147,3 +147,35 @@ func TestAPictureWhoseBytesTheStoreHoldsNotStandsWithAReason(t *testing.T) {
 	assert.Equal(t, store.AssetEmbedded, a.State)
 	assert.Equal(t, store.AssetUnembeddedNoBytes, a.Unembedded)
 }
+
+// A page of pictures stops before a byte is read at the bounds of one request — the model's count (96) and its
+// base64 (20 MB) — so the pass holds one request's pictures at a time, never the page's; never before one picture,
+// which is then refused by name. A picture of 5 000 000 bytes is 6 666 693 bytes of data URI: the third takes a
+// request to 20 000 079.
+func TestAPageOfPicturesStopsAtTheBoundsOfARequest(t *testing.T) {
+	const small = int64(1000)
+	page := func(n int, size int64) []store.PendingImage {
+		out := make([]store.PendingImage, n)
+		for i := range out {
+			out[i] = store.PendingImage{Size: size}
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		page []store.PendingImage
+		want int
+	}{
+		{"no picture", nil, 0},
+		{"under the count", page(95, small), 95},
+		{"the count stops a long page of small pictures", page(200, small), 96},
+		{"the base64 stops a page under the count", page(200, 5_000_000), 2},
+		{"one over the bound is taken alone", page(3, 15_000_000), 1},
+		{"a small picture fits beside two large, a third large does not", append(page(2, 5_000_000), store.PendingImage{Size: small}, store.PendingImage{Size: 5_000_000}), 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, imagePageEnd(c.page))
+		})
+	}
+}

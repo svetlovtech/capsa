@@ -34,7 +34,8 @@ func imageUnembeddedReason(err error) (string, bool) {
 // indexImages is the pictures' step of the indexing pass on one database: the chunks of an empty text pending for
 // the configured identity, page by page — by the rule of the chunks, so a model that takes pictures lists what a
 // model without the capability left —, each read from the file store under its hash, within CAPSA_FILE_MAX_MB,
-// and embedded. A model without the capability embeds nothing: every picture pending for it is put at embedded with
+// and embedded — one request's pictures at a time: a page stops at imagePageEnd, and the rest is listed again from
+// the cursor. A model without the capability embeds nothing: every picture pending for it is put at embedded with
 // the reason no_capability in one statement, which changes nothing on the ticks that follow. A picture the model or
 // the store refuses by name stands at embedded with its reason and no vector; a failure that names none ends the
 // step there and the pictures wait for the next pass. What it did is summed into total. The bytes never reach a
@@ -58,14 +59,40 @@ func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, 
 		if err != nil {
 			return fmt.Errorf("index images: %w", err)
 		}
-		if err := s.indexImagePage(ctx, repo, ie, page, total); err != nil {
-			return fmt.Errorf("index images: %w", err)
+		take := imagePageEnd(page)
+		if take > 0 {
+			if err := s.indexImagePage(ctx, repo, ie, page[:take], total); err != nil {
+				return fmt.Errorf("index images: %w", err)
+			}
+		}
+		if take < len(page) {
+			// The page stopped at its bound: the rest is listed again from the last picture taken.
+			after = store.ChunkKey{ConceptID: page[take-1].ConceptID, Ord: page[take-1].Ord}
+			continue
 		}
 		if len(page) < batch {
 			return nil
 		}
 		after = store.ChunkKey{ConceptID: page[len(page)-1].ConceptID, Ord: page[len(page)-1].Ord}
 	}
+}
+
+// imagePageEnd is where a page of pictures stops before a byte is read: at embed.ImageBatch pictures, or where the
+// next one's data URI would take a request past embed.ImageBatchBase64 — never before one, which is then refused by
+// name. A page is the pass's batch and a picture is read whole and held until its batch returns: unbounded, the two
+// would hold every picture of the page at once.
+func imagePageEnd(page []store.PendingImage) int {
+	var size int64
+	end := 0
+	for end < len(page) && end < embed.ImageBatch {
+		n := embed.ImageRequestBytes(page[end].Size)
+		if end > 0 && size+n > embed.ImageBatchBase64 {
+			break
+		}
+		size += n
+		end++
+	}
+	return end
 }
 
 // indexImagePage embeds one page of pictures. Each is read first: one the store or the bound refuses by name is put
