@@ -137,6 +137,33 @@ func TestChangesFirstPassListsTheFolderThenKeepsTheStartToken(t *testing.T) {
 	assert.Zero(t, f.BadAuth())
 }
 
+// A bare listing cursor — a first pass in progress before the envelope was — is answered bare, as it was followed
+// before; the envelope is answered to a cursor that came in one, or to none. A bare cursor taken for the
+// envelope's would mark the pages applied before it as absent.
+func TestChangesAnswersABareListingCursorBare(t *testing.T) {
+	f := gdrivetest.New("start-1")
+	defer f.Close()
+	f.SetList(map[string]gdrivetest.ListPage{
+		"list-2": {Files: []gdrivetest.File{inRoot("f6", "second.txt", "text/plain", "4", "dd")}},
+	})
+	s := newSource(t, f, source.Options{MimeTypes: []string{"text/*"}})
+	bare := encode(cursor{K: kList, S: "start-1", P: "list-2"})
+	last := encode(cursor{K: kChg, P: "start-1"})
+
+	_, cur, err := s.Changes(context.Background(), bare, 100)
+	require.NoError(t, err)
+	_, _, enveloped := source.UnwrapListing(cur)
+	assert.False(t, enveloped, "a bare cursor is answered bare: %q", cur)
+	assert.Equal(t, last, cur, "the last page's cursor is the change log's")
+
+	_, cur, err = s.Changes(context.Background(), source.WrapListing(bare, false), 100)
+	require.NoError(t, err)
+	inner, isLast, enveloped := source.UnwrapListing(cur)
+	assert.True(t, enveloped, "the envelope is answered to a cursor that came in one: %q", cur)
+	assert.True(t, isLast)
+	assert.Equal(t, last, inner)
+}
+
 func TestChangesWalksTheChangeLog(t *testing.T) {
 	f := gdrivetest.New("start-1")
 	defer f.Close()
