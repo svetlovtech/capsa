@@ -437,7 +437,21 @@ live change that names the file under the number between the two marks the
 row in its own write, and the gone-write finds the mark (`ErrAssetNamed`):
 nothing lands, the file is not absent, and the turn goes on. The mark is read
 once more under the concept's row, so one that lands after the first read is
-found too. A number is never taken twice on a connection, and a row keeps the
+found too. A live write that changes nothing takes the concept's row first —
+at the version it read, as a write that changes does — and marks the file
+after: a gone-write holding that row since the read makes the write read the
+concept again and take the changed lane, which brings the file back, and the
+trash of the gone-write conflicts. **The order of the locks is one, and no
+request takes it otherwise:** the bundle's row, then the connection's, then
+the concept's, then the asset's, and the audit's advisory lock last. A
+listing's page takes the connection's row and then the assets' — no concept
+between; nothing that holds an asset's row waits for a connection's or for a
+concept's, so no two requests stand in a cycle. Two replicas on one deletion or
+on one selection: the second's gone-write finds the concept in the trash with
+the gone body already, and answers as a write that changes nothing — the
+concept is never brought back only to be put away again; a trash that finds
+the concept gone already is the other replica's. The pass goes on past it,
+uncounted, and the turn is not its end. A number is never taken twice on a connection, and a row keeps the
 greater mark: a pass that read the connection under an old listing and writes
 after a newer one marked the file leaves the newer mark — the file stays named
 by the listing that stands. A mark is a number of one connection: a write

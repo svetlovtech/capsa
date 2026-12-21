@@ -14,6 +14,14 @@ import (
 // The asset's row, written by the concept's own write (concepts_write.go): in the create lane an insert, in the
 // changed lane an upsert by the concept — one row for one concept — and never in a write that changes nothing,
 // where the row stands as it was. Last of the lanes and before the audit row: a refused write leaves no row.
+//
+// The order of the locks is one, and no request takes it otherwise: the bundle's row (holdBase, FOR SHARE), then
+// the connection's (holdListing, FOR SHARE; the UPDATEs of ConnectionSynced, ConnectionReconciled and
+// UpdateConnection), then the concept's (the UPDATEs of changeConcept, liveAgain, putAway and holdUnchanged), then
+// the asset's (namedSince, FOR SHARE; the UPDATEs of the upsert, of markAsset and of ConnectionSynced's marks), and
+// the audit's advisory lock last. No request takes an asset's row before its concept's; ConnectionSynced takes the
+// connection's and then the assets' with no concept between; nothing holding an asset's row waits for a connection's
+// or a concept's — so no two stand in a cycle.
 
 // assetOf refuses, before anything is sent, an asset the write carries on a concept of another type and one
 // whose facts are not well-formed.
