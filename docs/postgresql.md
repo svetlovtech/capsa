@@ -1628,7 +1628,12 @@ method that calls the provider and in no answer.
   replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
   pass's fact, not a person's write), the latter under the version the pass read; a vector another model
   made stays — never ranked, pending until it is made again. A changed write of the concept clears the
-  reason. `CountImagesUnembeddedBy` is the count `capsa stats` names: the pictures pending for the
+  reason. The stamp and the judgement take the concept's row `FOR SHARE` before they read its version and
+  hold it to the commit: a write of the concept takes the row first and the asset's row last, so under the
+  hold the pass's statement finds the row as the version's. A guard by a subquery on the version alone
+  does not — under read committed an `UPDATE` that waits for a write holding the asset's row re-checks the
+  version from the snapshot of its start, the one the write replaced, and stamps the replacement.
+  `CountImagesUnembeddedBy` is the count `capsa stats` names: the pictures pending for the
   configured model, by the rule of the chunks beside the adoption's flag, as their page lists them — a
   status read that writes nothing.
 - **The read.** `GetAsset` is one statement — the row joined to its concept

@@ -293,7 +293,9 @@ type Store interface {
 	// cleared — only where the chunk took the vector: never a count under what was committed, never a stamp on a
 	// replacement; false when the chunk took nothing (a concept rewritten meanwhile, a chunk no longer pending).
 	// SetAssetUnembedded puts it at embedded with the reason and no stamp, only while the concept stands at
-	// version — a judgement of a revision the concept left is not written; a vector another model made stays,
+	// version — its row held FOR SHARE from the read of the version to the commit, as the stamp's is, so a write of
+	// the concept in flight stands first and the pass's write finds the asset's row as the version's; a judgement of
+	// a revision the concept left is not written; a vector another model made stays,
 	// never ranked, pending until it is made again. MarkImagesUnembedded does the same for every picture of the
 	// database pending for model, and answers how many rows it changed. None writes an audit row.
 	CountImagesUnembeddedBy(ctx context.Context, model string) (map[string]int64, error)

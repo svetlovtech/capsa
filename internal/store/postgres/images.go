@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -78,11 +79,29 @@ func (s *Store) ListPendingImagesAfter(ctx context.Context, limit int, model str
 	return out, mapErr(rows.Err())
 }
 
-// assetStamped runs one statement of the asset's state after the pass and answers whether a row changed. The
-// state is written under the concept's version: a late result of the pass — for a revision the concept left —
-// writes nothing, and the replacement's state is its own write's.
-func (s *Store) assetStamped(ctx context.Context, what, q string, args ...any) (bool, error) {
-	res, err := s.db.ExecContext(ctx, q, args...)
+// conceptHeldAt takes the concept's row FOR SHARE — held to the transaction's end — and says whether the concept
+// stands at version. It is the guard of every statement of the asset's state the pass writes, and it is taken
+// first: a write of the concept takes the concept's row and then, last, the asset's row (changeConcept), so under
+// the hold a write stands wholly before this read or wholly after the commit, and the statement finds the asset's
+// row as the version's. A guard by a subquery on the version alone does not do: under read committed an UPDATE
+// that waits for a write holding the asset's row re-checks its condition on the row the write left, with the
+// snapshot of its own start — the version the write replaced — and stamps the replacement.
+func conceptHeldAt(ctx context.Context, tx *sql.Tx, what string, conceptID int64, version int) (bool, error) {
+	var standing int
+	err := tx.QueryRowContext(ctx, `SELECT version FROM concepts WHERE id = $1 FOR SHARE`, conceptID).Scan(&standing)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", what, mapErr(err))
+	}
+	return standing == version, nil
+}
+
+// assetStamped runs, in a transaction that holds the concept's row (conceptHeldAt), one statement of the asset's
+// state after the pass and answers whether a row changed.
+func assetStamped(ctx context.Context, tx *sql.Tx, what, q string, args ...any) (bool, error) {
+	res, err := tx.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", what, mapErr(err))
 	}
@@ -93,17 +112,12 @@ func (s *Store) assetStamped(ctx context.Context, what, q string, args ...any) (
 	return n > 0, nil
 }
 
-// atVersion is the guard of every statement of the asset's state the pass writes: the concept stands at the
-// version the pass read. n is the number of the parameter that carries the version.
-func atVersion(n int) string {
-	return fmt.Sprintf(`$%d = (SELECT c.version FROM concepts c WHERE c.id = assets.concept_id)`, n)
-}
-
 // SetImageVector is Store.SetImageVector: the pictures' pass's one write, as SetChunkEmbeddings is the texts' — the
 // chunk takes its vector under the concept's version, only while pending for the model, under the adoption's lock —
 // and, in the same transaction, where the chunk took it, the asset is stamped embedded. The count of a page is never
-// under what was committed, and a stamp never names a replacement: a concept rewritten meanwhile takes nothing, and
-// its asset is not written either.
+// under what was committed, and a stamp never names a replacement: the concept's row is held from the read of its
+// version to the commit, in the order of a write's and of an adoption's — the adoption's lock, then the concept's
+// row, then the chunk's — so a concept rewritten meanwhile takes nothing, and its asset is not written either.
 func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int, model string, ord int, vec []float32) (bool, error) {
 	ords, vecs := []int{ord}, [][]float32{vec}
 	if err := s.usableAll(opEmbeddings, "", ords, vecs); err != nil {
@@ -114,6 +128,10 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 		if err := lockAdoption(ctx, tx, opEmbeddings); err != nil {
 			return err
 		}
+		at, err := conceptHeldAt(ctx, tx, opEmbeddings, conceptID, version)
+		if err != nil || !at {
+			return err
+		}
 		n, err := setVectors(ctx, tx, conceptID, version, model, ords, vecs)
 		if err != nil {
 			return fmt.Errorf("%s: %w", opEmbeddings, err)
@@ -122,10 +140,9 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 			return nil
 		}
 		stored = true
-		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 		if _, err := tx.ExecContext(ctx, `UPDATE assets SET state = 'embedded', embedded_at = now(), unembedded = NULL,
-			updated_at = now() WHERE concept_id = $1 AND `+atVersion(2)+`
-			AND (state <> 'embedded' OR unembedded IS NOT NULL OR embedded_at IS NULL)`, conceptID, version); err != nil {
+			updated_at = now() WHERE concept_id = $1
+			AND (state <> 'embedded' OR unembedded IS NOT NULL OR embedded_at IS NULL)`, conceptID); err != nil {
 			return fmt.Errorf("set asset embedded: %w", mapErr(err))
 		}
 		return nil
@@ -134,14 +151,24 @@ func (s *Store) SetImageVector(ctx context.Context, conceptID int64, version int
 }
 
 // SetAssetUnembedded is Store.SetAssetUnembedded: the asset at embedded with the reason, no stamp — only while the
-// concept stands at version. A vector another model made is left where it is: never ranked, pending until it is made
-// again, as a text's is.
+// concept stands at version, its row held from the read to the commit (conceptHeldAt). A vector another model made
+// is left where it is: never ranked, pending until it is made again, as a text's is.
 func (s *Store) SetAssetUnembedded(ctx context.Context, conceptID int64, reason string, version int) (bool, error) {
 	if !slices.Contains(store.AssetUnembeddedReasons[:], reason) {
 		return false, fmt.Errorf("%w: an asset's reason to stand without a vector", store.ErrInvalidAsset)
 	}
-	return s.assetStamped(ctx, "set asset unembedded", `UPDATE assets SET state = 'embedded', unembedded = $2, embedded_at = NULL, updated_at = now()
-		WHERE concept_id = $1 AND `+atVersion(3)+` AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2)`, conceptID, reason, version)
+	const what = "set asset unembedded"
+	stamped := false
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		at, err := conceptHeldAt(ctx, tx, what, conceptID, version)
+		if err != nil || !at {
+			return err
+		}
+		stamped, err = assetStamped(ctx, tx, what, `UPDATE assets SET state = 'embedded', unembedded = $2, embedded_at = NULL, updated_at = now()
+			WHERE concept_id = $1 AND (state <> 'embedded' OR unembedded IS DISTINCT FROM $2)`, conceptID, reason)
+		return err
+	})
+	return stamped, err
 }
 
 // MarkImagesUnembedded is Store.MarkImagesUnembedded: one statement over every picture of the database pending for
