@@ -65,6 +65,7 @@ func Connections(t *testing.T, newStore Factory) {
 	t.Run("a listing's page marks its files, the absent are a page of the connection's alone, and a finished reconciliation clears the number", func(t *testing.T) {
 		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
+		aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t, newStore)
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
 		aStalePassKeepsTheNewerMark(t, newStore)
@@ -568,16 +569,58 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	assert.Equal(t, 0, rival.Number)
 }
 
+// aGoneWriteOverATrashedGoneConceptAnswersUnchanged: two replicas on one deletion. The first's gone-write lands and
+// its trash follows; the second's — which read the file pending before — meets the concept in the trash holding the
+// gone body already. It answers as a write that changes nothing: the version the deletion gave, no liveAgain and no
+// row, so the concept is never brought back only to be put away again — it stays in the trash, the row gone.
+func aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAsset(t, r, b, made.ID, "ext-1")
+	first, err := goneWrite(r, b, made.ID, "ext-1", 0)
+	require.NoError(t, err)
+	require.True(t, first.Changed)
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-1", store.WriteOptions{ExpectedVersion: first.Version}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	before, _, err := r.Changes(ctx, 0, 100, nil)
+	require.NoError(t, err)
+
+	// The rival's gone-write, read pending before the deletion: the concept is in the trash with the gone body.
+	again, err := goneWrite(r, b, made.ID, "ext-1", 0)
+	require.NoError(t, err)
+	assert.False(t, again.Changed, "nothing was written")
+	assert.Equal(t, first.Version, again.Version, "the version the deletion gave stands")
+	after, _, err := r.Changes(ctx, 0, 100, nil)
+	require.NoError(t, err)
+	assert.Len(t, after, len(before), "no row: neither a put nor a delete again")
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.ErrorIs(t, err, store.ErrNotFound, "the concept stays in the trash")
+	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetGone, a.State)
+	assert.Equal(t, first.Version, version)
+}
+
 // goneUnderListing is a pass's gone-write of an asset under the number the pass saw: the row gone, its concept
-// written, refused by the store where the connection stands at another number.
+// written, refused by the store where the connection stands at another number. It is goneWrite's error alone.
 func goneUnderListing(r store.Store, b *store.Bundle, connID int64, ext string, listing int) error {
-	_, err := r.UpsertConceptIn(context.Background(), assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+	_, err := goneWrite(r, b, connID, ext, listing)
+	return err
+}
+
+// goneWrite is the gone-write itself: the store's answer — changed, the version — where it lands.
+func goneWrite(r store.Store, b *store.Bundle, connID int64, ext string, listing int) (store.UpsertConceptResult, error) {
+	res, err := r.UpsertConceptIn(context.Background(), assetConcept(b.ID, "files/"+ext, "gone"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 		ConnectionID: connID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
 		MediaType: "application/pdf", Size: 12, State: store.AssetGone, UnderListing: listing}})
 	if err != nil {
-		return fmt.Errorf("gone %s under %d: %w", ext, listing, err)
+		return res, fmt.Errorf("gone %s under %d: %w", ext, listing, err)
 	}
-	return nil
+	return res, nil
 }
 
 // connectionAsset seeds an asset a pass took: pending, the connection's, under files/<ext>.

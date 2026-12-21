@@ -786,3 +786,91 @@ func TestConnectionPassLeavesAFileAPageMarkedBetweenTheRereadAndTheTrash(t *test
 	require.NoError(t, err)
 	assert.Empty(t, absent, "the row is marked under the standing listing: the file is not absent")
 }
+
+// takenBefore is the store of a pass whose read of a pending asset — by its external id — is answered after a rival's
+// deletion of it landed whole: the gone-write and the trash.
+type takenBefore struct {
+	store.Store
+	ext   string
+	rival func(a *store.Asset, p string, v int)
+	done  bool
+}
+
+func (s *takenBefore) AssetByExternal(ctx context.Context, connID int64, ext string) (a *store.Asset, p string, v int, err error) {
+	a, p, v, err = s.Store.AssetByExternal(ctx, connID, ext)
+	if err == nil && ext == s.ext && a.State == store.AssetPending && !s.done {
+		s.done = true
+		s.rival(a, p, v)
+	}
+	return a, p, v, err
+}
+
+// Two replicas on one deletion: the pass reads the file pending, and a rival's deletion — the gone-write and the
+// trash — lands before the answer reaches it. The pass's gone-write meets the concept in the trash with the gone body
+// already, and answers as a write that changes nothing — never brought back to be put away again; the trash after it
+// finds it gone. The turn ends as one that changed nothing: no error, no status, the version the rival's deletion
+// gave, and no put row after the delete's.
+func TestConnectionPassGoesPastADeletionAnotherReplicaLandedWhole(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{{ExternalID: "id:b", Deleted: true}}, "c9", nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	_, pb, before := f.asset(t, c.ID, "id:b")
+	bundle, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+	kinds := func() map[string]int {
+		page, _, err := f.repo.Changes(t.Context(), 0, 200, nil)
+		require.NoError(t, err)
+		counted := map[string]int{}
+		for _, ch := range page {
+			if ch.Path == pb {
+				counted[ch.Kind]++
+			}
+		}
+		return counted
+	}
+	var was map[string]int
+	taken := false
+	beforeStore := &takenBefore{Store: f.repo, ext: "id:b", rival: func(a *store.Asset, p string, v int) {
+		taken = true
+		require.Equal(t, before, v, "the pass's read is the pending one, at the version before the deletion")
+		standing, err := f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		require.NoError(t, f.svc.assetGone(t.Context(), f.repo, bundle, standing, a, p, 0))
+		_, _, version, err := f.repo.AssetByExternal(t.Context(), c.ID, "id:b")
+		require.NoError(t, err)
+		require.Equal(t, before+1, version, "the rival's deletion landed whole")
+		was = kinds() // the feed as the rival's two rows left it
+	}}
+
+	// The provider's page says the file is gone; the pass reads it pending, and the rival deletes it first.
+	counts, status, err := f.svc.passConnection(t.Context(), beforeStore, row)
+	require.NoError(t, err)
+	require.True(t, taken, "the pass read the file pending before the rival's deletion")
+	assert.Equal(t, "", status)
+	assert.Zero(t, counts.Gone, "the deletion is the rival's: uncounted")
+	a, _, v := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetGone, a.State)
+	assert.Equal(t, before+1, v, "the version the rival's deletion gave: the pass wrote nothing")
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, pb)
+	require.ErrorIs(t, err, store.ErrNotFound, "the concept stays in the trash")
+	now := kinds()
+	assert.Equal(t, was[store.ActionConceptDelete], now[store.ActionConceptDelete], "one delete: no put away again")
+	assert.Equal(t, was[store.ActionAssetUpsert], now[store.ActionAssetUpsert], "no put row after the delete's")
+}

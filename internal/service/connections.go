@@ -564,6 +564,9 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 			return false, nil
 		}
 		if err := s.assetGone(ctx, repo, b, c, a, p, 0); err != nil {
+			if errors.Is(err, errTakenAlready) {
+				return false, nil // another replica's deletion landed whole: not counted, and not the pass's end
+			}
 			return refusedByRule(err), err
 		}
 		counts.Gone++
@@ -625,10 +628,20 @@ func (s *Service) assetGone(ctx context.Context, repo store.Store, b *store.Bund
 	concept := okf.WrapAsset(conceptPath, path.Dir(conceptPath), a.Name, connectionGoneBody(a), a.SHA256, a.MediaType, okf.AssetConnection)
 	res, err := s.writeAssetAs(ctx, connectionToken, b, conceptPath, concept, false, in, "", FileText{Reader: connectionGoneReader}, store.ActionAssetUpsert)
 	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// The write answered unchanged over a concept in the trash with the gone body already — another replica's
+			// deletion, whole — and the row is read under a live concept alone: nothing is left to finish.
+			return errTakenAlready
+		}
 		return err
 	}
 	return trashGone(ctx, repo, b, conceptPath, res.Version, listing, c.ID)
 }
+
+// errTakenAlready says of a deletion that another replica's landed whole: the gone-write found the concept in the
+// trash with the gone body already, or the trash after it found it gone. The pass goes on past it, uncounted — never
+// the turn's end, as a store's failure is: the deletion is another's, and it is finished.
+var errTakenAlready = errors.New("the deletion landed already")
 
 // trashGone is the second half of a deletion: the concept of an asset whose row is gone to the trash, under the
 // version its write answered — or the one a reread answered, where the first half landed and this did not — and,
@@ -641,6 +654,10 @@ func trashGone(ctx context.Context, repo store.Store, b *store.Bundle, conceptPa
 		o.Asset = &store.AssetInput{ConnectionID: conn, UnderListing: listing}
 	}
 	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, o, store.AuditRow{Actor: ConnectionActor, Action: store.ActionConceptDelete}); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			// In the trash already — another replica's deletion landed between this pass's read and its trash.
+			return errTakenAlready
+		}
 		return fmt.Errorf("trash the asset: %w", err)
 	}
 	return nil

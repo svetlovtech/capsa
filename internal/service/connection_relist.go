@@ -66,7 +66,8 @@ const reconcileAsks = 16
 // one that reaches the end hands 0, and the next pass asks from the head: the refused come round again then, and
 // never keep the ones behind them from their turn. One read again gone whose concept stands live — the row's write
 // landed and the trash after it did not — is trashed under the version read now and counted gone; one whose
-// concept is in the trash already is another replica's, and skipped. full says the assets TAKEN were as many as the store's page —
+// concept is in the trash already is another replica's, and skipped — the gone-write that met the concept in
+// the trash with the gone body already too (errTakenAlready). full says the assets TAKEN were as many as the store's page —
 // ConnectionPageLimit at most: more may be absent, and the next pass takes them before the provider's page.
 func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *store.Connection, counts *ConnectionCounts, relisted bool) (full, moved bool, err error) {
 	b, err := repo.BundleByID(ctx, c.BundleID)
@@ -100,8 +101,8 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 				// The row is gone and the concept was live as the page named it: the deletion is finished here.
 				// ErrNotFound: the concept went to the trash between the two reads — another replica's.
 				if err := trashGone(ctx, repo, b, p, version, c.Listing, c.ID); err != nil {
-					if errors.Is(err, store.ErrNotFound) {
-						continue
+					if errors.Is(err, store.ErrNotFound) || errors.Is(err, errTakenAlready) {
+						continue // another replica's deletion landed whole: uncounted, and not the turn's end
 					}
 					if errors.Is(err, store.ErrAssetNamed) {
 						// A page named the file under the listing since — a mark no write carries, so the version did not
@@ -125,6 +126,9 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 				continue
 			}
 			if err := s.assetGone(ctx, repo, b, c, a, p, c.Listing); err != nil {
+				if errors.Is(err, errTakenAlready) {
+					continue // the rival's deletion landed whole between the selection and the gone-write: uncounted
+				}
 				if errors.Is(err, store.ErrListingMoved) {
 					return false, true, nil // the listing was begun again under the gone-write: nothing landed
 				}

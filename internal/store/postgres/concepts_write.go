@@ -278,6 +278,12 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			return res, read, false, nil
 		case o.ExpectedVersion > 0 && read != o.ExpectedVersion:
 			return res, read, false, &store.VersionConflictError{Path: c.Path, Stored: read, Expected: o.ExpectedVersion}
+		case stored.Trashed && stored.ContentHash == c.ContentHash && o.Asset != nil && o.Asset.State == store.AssetGone:
+			// A gone-write over a concept in the trash that holds the gone body already: another replica's deletion
+			// landed whole. Answered as a write that changes nothing — no liveAgain, no row — so it is never brought
+			// back only to be put away again; the pass's trash after it finds the concept gone and goes on.
+			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
+			return res, read, false, nil
 		case stored.Trashed && stored.ContentHash == c.ContentHash:
 			// A write of what a concept in the trash holds makes it live again: the version grows, the chunks,
 			// the links and the near edges stand as they were, and the row is written as of a changed write.
