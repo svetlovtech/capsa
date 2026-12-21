@@ -396,9 +396,10 @@ changed or not; the one that ends it does so too where the relist is one
 page. An absent asset whose gone-write a write's rule refuses
 — a Task another token claims, a version met — is left as it stands and asked
 again once a turn reaches the end of the absent: counted in one line a turn,
-never named. The same
-refusal on a change of the log ends the turn instead — the cursor stands and
-the page is read again, for the cursor passes a change once. A turn whose head
+never named. On a change of the log the two part ways. A rule's refusal skips
+the change: the pass goes on and keeps the cursor with the page. A lease
+another token holds ends the turn: the cursor stands and the page is read
+again, for the cursor passes a change once. A turn whose head
 took absent away writes their count on the head's row alone; the page's row
 carries the page's counts. A changed
 root is a first pass again — the listing left behind stands for nothing — and
