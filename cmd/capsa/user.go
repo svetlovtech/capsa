@@ -294,13 +294,17 @@ func grantsArg(_ *cobra.Command, args []string) error {
 // the groups are the third field of a grant, apart by commas. A base written bare after a grant naming its
 // groups is read as one more group, so it is refused here by its slug — the way out is in the message.
 func refusedGroup(list string) (string, bool) {
+	names := service.TokenGroups() // the registry's: a registered plugin's group is grantable as the built-ins'
 	for _, item := range grantList(list) {
-		parts := strings.Split(item, ":")
 		if !namesGroups(item) {
 			continue
 		}
-		for name := range strings.SplitSeq(parts[groupsNamed], ",") {
-			if name = strings.TrimSpace(name); name != "" && !slices.Contains(service.TokenGroups, name) {
+		// The groups are the whole third field, as the service reads them (parseGrants): a name with a
+		// colon in it is no group's — the registry refuses one — and is refused here by its whole name.
+		_, rest, _ := strings.Cut(item, ":")
+		_, named, _ := strings.Cut(rest, ":")
+		for name := range strings.SplitSeq(named, ",") {
+			if name = strings.TrimSpace(name); name != "" && !slices.Contains(names, name) {
 				return name, true
 			}
 		}

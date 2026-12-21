@@ -2,18 +2,43 @@ package mcp
 
 import gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
-// toolLine is one row of the table a catalog is registered from, in the order tools/list
+// ToolLine is one row of the table a catalog is registered from, in the order tools/list
 // answers it: the tool, the group it belongs to, whether the core group lists it, the scope it
 // needs — the bit alone; its string is derived (scopes.name) — and its registration, the one
 // thing a row cannot hold as plain data (gated makes it). memory_whoami is not in the table: it
-// is not gated, and its line stands after the walk (registerTools).
-type toolLine struct {
+// is not gated, and its line stands after the walk (registerTools). A plugin builds its rows
+// with Gated; the built-ins' rows are the same type under their own name (toolLine).
+type ToolLine struct {
 	tool     *gomcp.Tool
 	group    string
 	core     bool
 	scope    scopes
 	register func(order *[]string, bounds argumentBounds, sdk *gomcp.Server)
 }
+
+// toolLine is the built-ins' name of the seam's row.
+type toolLine = ToolLine
+
+// Scope is the scope a row's tool needs, as the table carries it: the bit alone.
+type Scope = scopes
+
+// The two scopes a tool needs.
+const (
+	ScopeRead  = scRead
+	ScopeWrite = scWrite
+)
+
+// Gated is a plugin's row: its tool, the group it stands under — the plugin's own — the scope it
+// needs and its handler. Never a core tool: the core group lists the core's.
+func Gated[In, Out any](tool *gomcp.Tool, group string, scope Scope, h gomcp.ToolHandlerFor[In, Out]) ToolLine {
+	return gated(ToolLine{tool: tool, group: group, scope: scope}, h)
+}
+
+// ToolGroup is what a plugin gives of tools: the rows of its group, which registerTools walks
+// after the built-ins'. A group the token's catalog does not hold — a plugin off, or a group
+// CAPSA_TOOLS leaves out — keeps its rows out, and a tool not registered is an unknown one.
+// A plugin without tools does not implement it.
+type ToolGroup interface{ Tools() []ToolLine }
 
 // gated is a tool's row of the table: the table's data and the handler. This is the one place
 // the handler's two type parameters are named — once a tool: addTool takes them, so the row's

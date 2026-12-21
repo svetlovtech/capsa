@@ -11,6 +11,8 @@
 !internal/**
 !okf/
 !okf/**
+!sdk/
+!sdk/**
 !LICENSE
 !README.md
 # The root package embeds the three Compose files (compose.go): `capsa init`

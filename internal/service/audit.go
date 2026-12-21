@@ -14,13 +14,13 @@ import (
 // whether it completed — so the row is there whenever the write is, and a
 // row that cannot be written takes the write back.
 //
-// audit is for the one row that is not the record of a change but a note
+// auditNote is for the one row that is not the record of a change but a note
 // about a run whose every change already has its own row: the summary of a
 // lint fix (bundle.lint_fix). Such a row is best-effort: the run stands, and
 // a failed row is logged. The row holds identifiers only, and so does the
 // log line. It runs without the caller's cancellation. The store is given: the base's own, when the run's rows
 // stand in the database of the base.
-func (s *Service) audit(ctx context.Context, repo store.Store, tokenID, actor, action, bundleID, conceptPath string, detail any) {
+func (s *Service) auditNote(ctx context.Context, repo store.Store, tokenID, actor, action, bundleID, conceptPath string, detail any) {
 	var raw json.RawMessage
 	if detail != nil {
 		raw, _ = json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values

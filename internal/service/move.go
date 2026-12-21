@@ -144,7 +144,7 @@ func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from,
 	}
 	if changed {
 		// The move's own row: what was done, and whether all of it was. Identifiers and counts alone.
-		s.audit(ctx, repo, tok.ID, tok.Name, store.ActionConceptMove, b.ID, next, map[string]any{
+		s.auditNote(ctx, repo, tok.ID, tok.Name, store.ActionConceptMove, b.ID, next, map[string]any{
 			"from": old, "to": next, "relinked": res.Relinked, "complete": failure == nil})
 	}
 	if failure != nil {
