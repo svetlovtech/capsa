@@ -454,7 +454,7 @@ func rivalFile(id string) source.Change {
 // absent, and its concept is a Task another token holds the lease of, so its gone-write is refused and b is left
 // as it stands — the second listing's number stands on the connection. The page of one each makes every absent a
 // whole page. The claim is the store's own: the service's claim wants a token the store knows.
-func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRival) (c *store.Connection, row *store.Connection, seen int) {
+func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRival) (c, row *store.Connection) {
 	t.Helper()
 	f.svc.cfg.ConnectionPage = 1
 	reg := &source.Registry{}
@@ -497,7 +497,7 @@ func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRiva
 	row, err = f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	require.Equal(t, 2, row.Listing, "the second listing's number stands while one is absent")
-	return c, row, rival.seen
+	return c, row
 }
 
 // An absent asset whose gone-write a rule refuses — a Task another token holds the lease of — is left as it
@@ -506,7 +506,7 @@ func relistLeavingBBehind(t *testing.T, f *connectionFixture, rival *listingRiva
 func TestConnectionPassGoesOnPastAnAbsentARefusalKeeps(t *testing.T) {
 	f := newConnectionFixture(t)
 	rival := &listingRival{}
-	c, row, _ := relistLeavingBBehind(t, f, rival)
+	c, row := relistLeavingBBehind(t, f, rival)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) { return nil, "log-1", nil },
 	}
@@ -530,7 +530,7 @@ func TestConnectionPassGoesOnPastAnAbsentARefusalKeeps(t *testing.T) {
 func TestConnectionPassMarksAChangePagesFilesWhileTheNumberStands(t *testing.T) {
 	f := newConnectionFixture(t)
 	rival := &listingRival{}
-	c, row, _ := relistLeavingBBehind(t, f, rival)
+	c, row := relistLeavingBBehind(t, f, rival)
 	rival.pages = []func() ([]source.Change, string, error){
 		func() ([]source.Change, string, error) { return []source.Change{rivalFile("c")}, "log-2", nil },
 		func() ([]source.Change, string, error) { return nil, "log-3", nil },
