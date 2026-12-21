@@ -54,6 +54,23 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	return out, nil
 }
 
+// ListBundlesFor is ListBundles under the token's restriction: a bundle the token may not touch is left out,
+// as every read of it answers that it is not there (visible). The listing route's one draw of the restriction.
+func (s *Service) ListBundlesFor(ctx context.Context, tok *store.Token) ([]BundleInfo, error) {
+	out, err := s.ListBundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept := out[:0]
+	for i := range out {
+		b := store.Bundle{ID: out[i].ID, Slug: out[i].Slug}
+		if visible(tok, &b) == nil {
+			kept = append(kept, out[i])
+		}
+	}
+	return kept, nil
+}
+
 // countsOfOwnBases reads the counts of the bases that live in a database of their own in that database: one
 // request a database, in the registry's order. With the setting off none does, and nothing is asked. A database
 // that cannot be opened leaves its bases' counts as the home's row of them — zeros — and the log names the base;

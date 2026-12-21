@@ -320,7 +320,10 @@ bearer, inside `bearer.LoopbackOnly`, under the origin check
 (`fromConsoleOrigin`). The bundle restriction in three places: a read goes
 through the service (`visible`: 404 for a foreign bundle, like an unknown one);
 a write starts with `existingBundle(r, slug)` (404 for an unknown bundle — the
-admin API never creates one — and the same 404 for a foreign one); a route about
+admin API never creates one — and the same 404 for a foreign one) — the
+helper's one call is the service's `BundleForRow`, the store's one row by the
+slug under the token's restriction, never the listing, and the sdk's
+`BundleFor` is the same read; a route about
 the whole installation starts with `wholeInstallation(w, r)` (403 to a
 restricted token). A view type next to
 its handler (`statusView`) is rendered by `respond`, which maps `ErrNoBundle`

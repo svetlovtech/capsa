@@ -294,6 +294,9 @@ func writeError(err error) error {
 // once, each handed to the archive as it is read. The first entry names the cursor of the next export.
 func (h *Handler) exportBundle(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
+	// The door's read stays: ExportBundleTo takes no token — the CLI's export shares it — so on this route the
+	// restriction is asked here, and before the cursor is read: an unknown base answers 404 whatever the
+	// cursor says.
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
 		return

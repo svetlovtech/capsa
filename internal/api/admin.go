@@ -243,46 +243,14 @@ func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// allowed checks the token's bundle restriction against a bundle named by its slug for a write: a bundle
-// outside a restricted token's list answers ErrNoBundle, like an unknown one, so the token learns no slug
-// it was not given.
-func (h *Handler) allowed(r *http.Request, slug string) error {
-	tok := adminToken(r)
-	if tok == nil || len(tok.BundleIDs) == 0 {
-		return nil
-	}
-	bundles, err := h.svc.ListBundles(r.Context())
-	if err != nil {
-		return fmt.Errorf("check the bundle restriction: %w", err)
-	}
-	for i := range bundles {
-		if bundles[i].Slug == slug && tok.AllowsBundle(bundles[i].ID) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
-}
-
-// existingBundle checks the token's bundle restriction against a bundle named by its slug for a write
-// through the admin API, which does not create a bundle on first use: ErrNoBundle when there is no
-// such bundle, and the same for one outside a restricted token's list.
+// existingBundle is the door's one read of a bundle a route names by its slug, before a write and at the
+// door of an owner's line: the service's BundleForRow — the store's row under the token's restriction, never
+// the listing. ErrNoBundle when there is no such bundle — the admin API creates none on first use — and the
+// same for one outside a restricted token's list: 404 alike, so the token learns no slug it was not given.
+// A read whose service method takes the token (GetFile) asks the restriction itself and has no call here.
 func (h *Handler) existingBundle(r *http.Request, slug string) error {
-	if err := h.allowed(r, slug); err != nil {
-		return err
-	}
-	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
-		return nil // allowed found the bundle
-	}
-	bundles, err := h.svc.ListBundles(r.Context())
-	if err != nil {
-		return fmt.Errorf("check the bundle restriction: %w", err)
-	}
-	for i := range bundles {
-		if bundles[i].Slug == slug {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
+	_, err := h.svc.BundleForRow(r.Context(), adminToken(r), slug)
+	return err
 }
 
 // adminToken is the token the request was authenticated with: it carries the

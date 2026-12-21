@@ -3,6 +3,7 @@ package service
 // The token's scopes and its bundle restriction, checked in the service itself, so that no transport bypasses them
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -16,6 +17,22 @@ func visible(tok *store.Token, b *store.Bundle) error {
 		return fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
 	}
 	return nil
+}
+
+// BundleForRow is the bundle a slug names, for a token: the store's row — the id a write names — read once by
+// the slug, never through the listing. An unknown slug and a bundle outside the token's restriction answer
+// ErrNoBundle alike (visible). It is a door's one read of a bundle a route names: before a write, at the door of
+// an owner's line, and under the sdk's BundleFor, which is this read's face to a plugin. A read whose method
+// takes the token asks visible itself, and the door reads nothing before it.
+func (s *Service) BundleForRow(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // mayWrite is the service's own check of the write scope: refused before
