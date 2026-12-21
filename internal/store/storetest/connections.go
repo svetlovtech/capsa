@@ -66,6 +66,7 @@ func Connections(t *testing.T, newStore Factory) {
 		aListingsPageMarksItsFilesAndTheAbsentAreAPage(t, newStore)
 		aGoneWriteUnderAnotherListingIsRefused(t, newStore)
 		aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t, newStore)
+		aCreateAndARevivalAreHeldToTheListing(t, newStore)
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
 		aStalePassKeepsTheNewerMark(t, newStore)
@@ -567,6 +568,59 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	require.False(t, landed)
 	assert.Equal(t, 0, rival.Number)
+}
+
+// aCreateAndARevivalAreHeldToTheListing: the guard stands before the lane is chosen, so the create lane's write and
+// the revival lane's answer it as the changed and the unchanged lanes do. Under a number the connection left: a
+// write of a file never taken makes no concept, and one that would bring a concept back from the trash leaves it
+// there — ErrListingMoved, nothing written; under the number that stands both land.
+func aCreateAndARevivalAreHeldToTheListing(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAsset(t, r, b, made.ID, "ext-1")
+	page := &store.ListingPage{Start: true, IDs: []string{"ext-9"}}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", time.Now().Add(time.Hour), nil, page)
+	require.NoError(t, err)
+	require.True(t, landed)
+	require.NoError(t, goneUnderListing(r, b, made.ID, "ext-1", page.Number))
+	_, _, gone, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-1", store.WriteOptions{ExpectedVersion: gone}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+
+	// The listing moved: a write under its old number is refused in the create lane and in the revival lane alike.
+	next := &store.ListingPage{Start: true, IDs: []string{"ext-9"}}
+	landed, err = r.ConnectionSynced(ctx, made.ID, "list-1", "list-2", time.Now().Add(time.Hour), nil, next)
+	require.NoError(t, err)
+	require.True(t, landed)
+	pending := func(ext, body string, listing int) error {
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, body), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+			MediaType: "application/pdf", Size: 12, State: store.AssetPending, UnderListing: listing}})
+		return err
+	}
+	require.ErrorIs(t, pending("ext-2", "ext-2", page.Number), store.ErrListingMoved, "the create lane")
+	_, _, _, err = r.AssetByExternal(ctx, made.ID, "ext-2")
+	require.ErrorIs(t, err, store.ErrNotFound, "no concept was made")
+	require.ErrorIs(t, pending("ext-1", "gone", page.Number), store.ErrListingMoved, "the revival lane")
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.ErrorIs(t, err, store.ErrNotFound, "the concept stays in the trash")
+	_, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, gone, version, "nothing was written")
+
+	// Under the number that stands both land: the file is made, and the concept is brought back under its mark.
+	require.NoError(t, pending("ext-2", "ext-2", next.Number))
+	require.NoError(t, pending("ext-1", "gone", next.Number))
+	_, _, version, err = r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Greater(t, version, gone, "the revival is a write")
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.NoError(t, err, "live again")
 }
 
 // aGoneWriteOverATrashedGoneConceptAnswersUnchanged: two replicas on one deletion. The first's gone-write lands and
