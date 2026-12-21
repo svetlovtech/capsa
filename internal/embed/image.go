@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -265,18 +266,31 @@ func (p *OpenAI) judgePacked(x *exchange, out packedResponse, parseErr error, wa
 }
 
 // decodeShape is one vector of an answer as the floats of dim dimensions, by the shape it came in: an array of
-// numbers, as a text's vector comes; or a text of base64 — base64_int8, one signed byte a dimension, cast as the
+// numbers, as a text's vector comes — every element one, for a null decoded into floats is a zero stored as the
+// vector's own —; or a text of base64 — base64_int8, one signed byte a dimension, cast as the
 // documented model says (a scale common to the whole vector changes no cosine). Anything else, or another width than
 // the configuration's, is refused by a message that carries neither: the answer's bytes are the provider's and may
 // echo what was sent.
 func decodeShape(raw json.RawMessage, dim int) ([]float32, error) {
 	if len(raw) > 0 && raw[0] == '[' {
-		var v []float32
-		if err := json.Unmarshal(raw, &v); err != nil {
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
 			return nil, errors.New("embeddings API answer does not parse")
 		}
-		if len(v) != dim {
-			return nil, fmt.Errorf("embeddings API returned %d dimensions, want %d (is `dimensions` supported by the model?)", len(v), dim)
+		if len(items) != dim {
+			return nil, fmt.Errorf("embeddings API returned %d dimensions, want %d (is `dimensions` supported by the model?)", len(items), dim)
+		}
+		v := make([]float32, len(items))
+		for i, item := range items {
+			// Every element a number, read as one: decoded into floats whole, a null is a zero of the vector's own.
+			if len(item) == 0 || (item[0] != '-' && (item[0] < '0' || item[0] > '9')) {
+				return nil, errors.New("embeddings API answer does not parse")
+			}
+			f, err := strconv.ParseFloat(string(item), 32)
+			if err != nil {
+				return nil, errors.New("embeddings API answer does not parse")
+			}
+			v[i] = float32(f)
 		}
 		return v, nil
 	}

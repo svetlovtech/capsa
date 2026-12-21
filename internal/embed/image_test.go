@@ -292,6 +292,9 @@ func TestOpenAIEmbedImageReadsTheAnswerByItsShape(t *testing.T) {
 		{"a number", `7`},
 		{"a text that is not base64", `"secret-bytes-of-the-answer"`},
 		{"another width", `[1, 2, 3]`},
+		{"an array with a null", `[0.5,null,-1,0]`},
+		{"a text where a number belongs", `["0.5",1,-1,0]`},
+		{"an array where a number belongs", `[[1],1,-1,0]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
