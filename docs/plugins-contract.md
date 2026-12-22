@@ -148,7 +148,7 @@ A door that mounts a contribution declares the interface it asserts:
 // exists.
 type ToolGroup interface{ Tools(door Door) []ToolLine }
 // internal/api — lines of the routes' table, at the plugin's place in it and
-// under the plugin's group: `Route`, `Both`, `ConsoleOnly`, `Doc` and `Query`
+// under the plugin's group: `Route`, `OnBoth`, `OnConsole`, `Doc` and `Query`
 // are the door's exported (a plugin builds its rows with them).
 type Routes interface{ Routes(door *Handler) []Route }
 // the root (server.go) — the worker's list (the second seam of §4).
