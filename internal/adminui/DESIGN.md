@@ -37,7 +37,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses`, `/recent`, every bundle's hygiene |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash; `/files`, `/files/<slug>` — Files, an administrator's alone; `/reads`, `/reads/<slug>` — Reads, an administrator's alone | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back; a base's files and the connections that bring them; who read what, by token or by document | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash; a base's assets by the listing, its connections; a base's reads by token or by document |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash; `/files`, `/files/<slug>` — Files, an administrator's alone; `/reads`, `/reads/<slug>` — Reads, an administrator's alone; `/eval`, `/eval/<slug>` — Eval, an administrator's alone | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back; a base's files and the connections that bring them; who read what, by token or by document; the quality of the search by a base's regression cases | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash; a base's assets by the listing, its connections; a base's reads by token or by document; a base's eval — its figures and a page of its cases |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed, the query log and the journal; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
@@ -73,7 +73,7 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
 offers Find on every screen, and the bell beside it. A switcher below the introduction connects
-sibling routes and marks the route's own: **Catalogue · Graph · Tree · Hygiene · Bases · Review · Trash · Files · Reads**,
+sibling routes and marks the route's own: **Catalogue · Graph · Tree · Hygiene · Bases · Review · Trash · Files · Reads · Eval**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
@@ -464,6 +464,31 @@ that names the document, within the retention**; a document's shows in answers
 to searches name no caller — they are its `shown`. A page is a hundred and
 more by the cursor, which stays in the page's memory. A base with no document,
 and a journal with no caller that read the base, each say so.
+
+**Memory — Eval** (`/eval`, `/eval/<slug>`). The quality of the search in a
+base, as the last run over its reviewed set left it — an administrator's
+alone, as the Reads': every route the page asks is the admin API's
+(`GET …/eval`), a session that is not one is told so and nothing is asked,
+and `/eval` is the list of the bases. **A figure is the mark the last
+`capsa eval run --cases <base>` left on each regression case of the base:**
+solved when its file is among the first five under its section. The base's
+figures stand as five links, a count over the words of its result — a case
+that regressed (solved at the run before, not at the last; among the ones not
+solved), not solved, a target gone from the base, not run yet (kept since the
+last run, or never answered), solved —, **the address is the filter**
+(`?result=…`, absent: every case) and a link to a view survives a reload.
+Under them the rows, identifiers alone: a case's path — a link to Browse —
+over its id, its section, its tool, the mode it was kept in and is asked in,
+who kept it and when, and the words of its result over its stamp. **The
+order:** a case that regressed first, then the ones not solved, a target gone,
+the ones no run answered, the solved; each by its id. A page is a hundred and
+more by the cursor, which stays in the page's memory. **No run before the last
+is kept** — one line says so where a history would stand and names the command
+— and **the page computes nothing and starts no run**: no button, no write, no
+model. **A question's text is neither on the page nor in the route's answer:**
+the page's one way to a question is the Search page, by the base's slug, whose
+Misses block draws it. A base with no case says so with that way; cases and no
+run say so under the figures.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
 is. `/hygiene` is one row a bundle the token may read — the slug, its concepts,
@@ -939,7 +964,7 @@ Every screen has each of the five.
 |---|---|---|
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them»; under the open work: «Nothing was first written in the last 7 days.», «No lease has run out.», «No concept is stale in the bases you reach.» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one»; the cards under the open work: five documents, three leases, every bundle with a stale concept |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
-| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.»; on `/reads`: «No document in this base yet», and «No call has read a document of this base in the journal's retention» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
+| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.»; on `/reads`: «No document in this base yet», and «No call has read a document of this base in the journal's retention»; on `/eval`: «No regression case of this base yet», and under the figures «No run over the reviewed set yet»; a filter without a row: «No case of this base stands so at the last run» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; the table, a lane chip or a find without a match: «No row matches», with «Clear» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked; on `/plugins`: «This build has no plugin: one comes with a release» | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them; a plugin's row wraps under its text and its switch stands — no narrow rule of its own |
@@ -1870,6 +1895,7 @@ What no drive has run:
 - The map: a stub of the routes; the keyboard alone.
 - The pulse: the AA gate; a listing cut at its page against a live server.
 - Reads: no drive has run.
+- Eval: no drive has run.
 - Plugins: no drive has run; the look at 1440 and 390, in both themes, is not
   measured.
 - The sky and the constellations: the look at 1440 and 390, in both schemes,
