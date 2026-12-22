@@ -44,30 +44,33 @@ type duplicatesListView struct {
 	NextCursor string           `json:"next_cursor,omitempty"`
 }
 
-// duplicatesCursor is the route's opaque cursor: the base64url of the bundle and of the last row's place — its score as
-// the server printed it and its two paths —, so one sent with another bundle is refused rather than followed. It is
-// not signed: the service holds the token to its bundles on every call.
+// duplicatesCursor is the route's opaque cursor: the base64url of a name of this route's own, the bundle and of the
+// last row's place — its score as the server printed it and its two paths —, so one sent with another bundle, or made
+// by another route, is refused rather than followed. It is not signed: the service holds the token to its bundles on
+// every call.
 type duplicatesCursor struct {
+	Route  string `json:"r"`
 	Bundle string `json:"b"`
 	Score  string `json:"s"`
 	A      string `json:"a"`
 	B      string `json:"p"`
 }
 
+// duplicatesCursorRoute is the name a cursor of this route carries: another route's cursor of the same bundle — a
+// review's, whose bundle is under the same name — carries none, and is refused whatever its fields would read as here.
+const duplicatesCursorRoute = "hygiene/duplicates"
+
 // bundleDuplicates answers one page of a base's duplicates, the heaviest pair first. The limit is 0 to a hundred — 0 and
-// anything above a hundred answer a hundred — and a cursor of another bundle is 400 before anything is read.
+// anything above a hundred answer a hundred — and a cursor of another bundle, another route's, or one naming no place
+// is 400 before anything is read.
 func (h *Handler) bundleDuplicates(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
-	ask := service.DuplicatesQuery{Limit: httpx.QueryInt(r, paramLimit, 0)}
-	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		b, err := base64.RawURLEncoding.DecodeString(raw)
-		var c duplicatesCursor
-		if err != nil || json.Unmarshal(b, &c) != nil || c.Bundle != slug {
-			respond(w, nil, fmt.Errorf("%w: the cursor is not one this route made, or belongs to another bundle; start again without it", service.ErrInvalidSort))
-			return
-		}
-		ask.After = &store.NearPairsCursor{Score: c.Score, A: c.A, B: c.B}
+	after, err := duplicatesAfter(r.URL.Query().Get("cursor"), slug)
+	if err != nil {
+		respond(w, nil, err)
+		return
 	}
+	ask := service.DuplicatesQuery{Limit: httpx.QueryInt(r, paramLimit, 0), After: after}
 	page, err := h.svc.DuplicatesOf(r.Context(), adminToken(r), slug, &ask)
 	if err != nil {
 		respond(w, nil, err)
@@ -75,8 +78,29 @@ func (h *Handler) bundleDuplicates(w http.ResponseWriter, r *http.Request) {
 	}
 	view := duplicatesListView{Bundle: slug, Identity: page.Identity, Pairs: page.Pairs, Total: page.Total, Mutual: page.Mutual}
 	if page.Next != nil {
-		raw, _ := json.Marshal(duplicatesCursor{Bundle: slug, Score: page.Next.Score, A: page.Next.A, B: page.Next.B})
+		raw, _ := json.Marshal(duplicatesCursor{Route: duplicatesCursorRoute, Bundle: slug, Score: page.Next.Score, A: page.Next.A, B: page.Next.B}) //nolint:errchkjson // four texts
 		view.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 	}
 	respond(w, view, nil)
+}
+
+// duplicatesAfter is where a page of the duplicates starts: nil without a cursor; with one, the row it names when it is
+// this route's own and this base's. Another base's, another route's, or one naming no place — no score, or a path
+// wanting — is refused: following it would skip rows, or ask the store for a place that is not one.
+func duplicatesAfter(cursor, slug string) (*store.NearPairsCursor, error) {
+	if cursor == "" {
+		return nil, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	var c duplicatesCursor
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.Route != duplicatesCursorRoute {
+		return nil, fmt.Errorf("%w: the cursor is not one this route made; start again without it", service.ErrInvalidSort)
+	}
+	if c.Bundle != slug {
+		return nil, fmt.Errorf("%w: the cursor belongs to another bundle; start again without it", service.ErrInvalidSort)
+	}
+	if c.Score == "" || c.A == "" || c.B == "" {
+		return nil, fmt.Errorf("%w: the cursor names no place in the page; start again without it", service.ErrInvalidSort)
+	}
+	return &store.NearPairsCursor{Score: c.Score, A: c.A, B: c.B}, nil
 }

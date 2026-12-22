@@ -2322,14 +2322,14 @@ paths:
         - name: limit
           in: query
           required: false
-          description: 1 to 100; absent is 100
+          description: 0 to 100; absent, 0 and anything above 100 answer 100
           schema:
             type: integer
         - name: cursor
           in: query
           required: false
           description: >-
-            where the last page stopped, next_cursor's value; one of another bundle is refused
+            where the last page stopped, next_cursor's value; one of another bundle, or one another route made, is refused
           schema:
             type: string
       responses:
@@ -2376,7 +2376,7 @@ paths:
                     type: string
         default:
           description: >-
-            An error with {"detail": …}: 400 an invalid argument or body, a limit outside 1 to 100, a cursor of another bundle, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+            An error with {"detail": …}: 400 an invalid argument or body, a cursor of another bundle, one another route made, or one naming no place in the page, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:

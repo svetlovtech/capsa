@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"net/http"
@@ -140,6 +141,18 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	bad := call(t, h, methodGET, "/api/admin/bundles/else/hygiene/duplicates?cursor="+cursor, admin, "")
 	assert.Equal(t, http.StatusBadRequest, bad.status, bad.raw)
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates?cursor=bm90LWE", reader, "").status, "not one this route made")
+	// Another route's cursor of the same bundle — a review's: the bundle under the same name, no score and no path —
+	// was followed as this route's and asked the store for a place that is not one. It is refused before anything is
+	// read — a restricted token learns nothing of a base by sending it —, and so is this route's own naming no place.
+	encode := func(c string) string { return base64.RawURLEncoding.EncodeToString([]byte(c)) }
+	reviews := encode(`{"b":"ops","r":"all","l":"","after":"notes/a","pl":0}`)
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?cursor="+reviews, admin, "").status, "a review's cursor of the same bundle")
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates?cursor="+reviews, restricted, "").status, "refused before the base is looked for")
+	for _, bare := range []string{`{"r":"hygiene/duplicates","b":"ops"}`, `{"r":"hygiene/duplicates","b":"ops","s":"0.9","a":"notes/a"}`, `{"r":"hygiene/duplicates","b":"ops","s":"0.9","p":"notes/b"}`} {
+		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?cursor="+encode(bare), admin, "").status, "%s: no place in the page", bare)
+	}
+	// A cursor of this route's, of this bundle, naming a place is followed.
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?limit=1&cursor="+encode(`{"r":"hygiene/duplicates","b":"ops","s":"0.5","a":"notes/a","p":"notes/b"}`), admin, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/hygiene/duplicates", admin, "").status)
 	// The cursor is refused before the base is looked for, as the review's is: a restricted token sending its own
 	// cursor with another name learns nothing of that base.
