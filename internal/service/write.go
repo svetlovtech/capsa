@@ -199,7 +199,7 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo stor
 
 // metConcept is what a write meets — the concept it overwrites, nil for a new path — read now, or
 // the caller's read when known.
-func (s *Service) metConcept(ctx context.Context, repo store.Store, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
+func (s *Service) metConcept(ctx context.Context, repo store.Concepts, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
 	switch {
 	case knownNow:
 		return known, nil
@@ -322,7 +322,7 @@ func oneLine(s string) string {
 
 // leaseHeldOn words a put refused because another token holds the lease of the task it writes: the
 // holder and until when. When the lease moved on between the refusal and this read, the bare answer is the true one.
-func (s *Service) leaseHeldOn(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+func (s *Service) leaseHeldOn(ctx context.Context, repo store.Tasks, c *store.Concept, tok *store.Token) error {
 	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil || !has || lease.TokenID == tok.ID {
 		return store.ErrLeaseHeld

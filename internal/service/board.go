@@ -204,7 +204,7 @@ func (s *Service) boardOf(ctx context.Context, repo store.Store, b *store.Bundle
 
 // activeDependencies reads the dependencies of the open and the in-progress tasks, a page of ids
 // a request: the lane of a closed task depends on nothing.
-func (s *Service) activeDependencies(ctx context.Context, repo store.Store, rows []store.TypedConcept) ([]store.DependencyEdge, error) {
+func (s *Service) activeDependencies(ctx context.Context, repo store.Links, rows []store.TypedConcept) ([]store.DependencyEdge, error) {
 	var active []store.TypedConcept
 	for i := range rows {
 		if status := okf.TaskStatusOf(rows[i].Status); status == okf.TaskOpen || status == okf.TaskInProgress {

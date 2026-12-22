@@ -580,7 +580,7 @@ func (e *deltaExport) remove(conceptPath string) error {
 // written as it is stored now. It answers the paths written — the ones the feed names are skipped
 // after it — and nothing to skip when the feed showed no such change. The concepts are the window's
 // where they were read before the walk, and the walk's own read else.
-func (s *Service) exportWhole(ctx context.Context, repo store.Store, b *store.Bundle, k *exportWalk, w *exportWindow) (map[string]bool, error) {
+func (s *Service) exportWhole(ctx context.Context, repo store.Listings, b *store.Bundle, k *exportWalk, w *exportWindow) (map[string]bool, error) {
 	stored := map[string]bool{}
 	if !w.whole {
 		return stored, nil
@@ -619,7 +619,7 @@ func (s *Service) exportChanged(ctx context.Context, repo store.Store, b *store.
 // exportOne brings one concept the feed named in step with the store. Gone from it: its file is removed
 // when a delete of it is among the feed's rows, and left alone otherwise — the concept is gone by a row the
 // feed shows too, or the path was never a concept the feed wrote. Stored: it is written as it is now.
-func (s *Service) exportOne(ctx context.Context, repo store.Store, b *store.Bundle, e deltaSink, k *exportWalk, conceptPath string, deleted bool) error {
+func (s *Service) exportOne(ctx context.Context, repo store.Concepts, b *store.Bundle, e deltaSink, k *exportWalk, conceptPath string, deleted bool) error {
 	c, err := repo.GetConceptOf(ctx, b, conceptPath)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -637,7 +637,7 @@ func (s *Service) exportOne(ctx context.Context, repo store.Store, b *store.Bund
 // exportIndex makes the bundle's index.md again from the bundle as it is now, and leaves it alone
 // when its bytes are the same. The index lists the whole bundle — a new concept is a line in it, and
 // so is a changed title: its rows are the listing without the files.
-func (s *Service) exportIndex(ctx context.Context, repo store.Store, b *store.Bundle, e exportSink) error {
+func (s *Service) exportIndex(ctx context.Context, repo store.Listings, b *store.Bundle, e exportSink) error {
 	list, err := repo.ListConcepts(ctx, b.Slug, "", true)
 	if err != nil {
 		return fmt.Errorf("export bundle: %w", err)
@@ -656,7 +656,7 @@ func (s *Service) exportIndex(ctx context.Context, repo store.Store, b *store.Bu
 // goneConcepts names the concepts among the feed's that a delete took away and the store holds no more —
 // the files an export removes, in path order. They are read before any file is written: a sink that streams
 // names them in the entry that comes first. A path the feed named without a delete is not looked at here.
-func (s *Service) goneConcepts(ctx context.Context, repo store.Store, b *store.Bundle, paths map[string]bool) (map[string]bool, error) {
+func (s *Service) goneConcepts(ctx context.Context, repo store.Concepts, b *store.Bundle, paths map[string]bool) (map[string]bool, error) {
 	gone := map[string]bool{}
 	for _, p := range slices.Sorted(maps.Keys(paths)) {
 		if !paths[p] {

@@ -99,7 +99,7 @@ func conceptIDs(rows []store.TypedConcept) []int64 {
 
 // taskNotes is the journals of the rows: how many notes each carries, and
 // when heads is set the newest note of each; nil otherwise.
-func (s *Service) taskNotes(ctx context.Context, repo store.Store, ids []int64, heads bool) (counts map[int64]int, last map[int64]store.TaskNote, err error) {
+func (s *Service) taskNotes(ctx context.Context, repo store.Tasks, ids []int64, heads bool) (counts map[int64]int, last map[int64]store.TaskNote, err error) {
 	if heads {
 		if counts, last, err = repo.TaskNoteHeads(ctx, ids); err != nil {
 			return nil, nil, wrap("task note heads", err)

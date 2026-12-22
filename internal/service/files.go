@@ -331,7 +331,7 @@ func (s *Service) writeFile(ctx context.Context, tok *store.Token, b *store.Bund
 
 // sendFile sends the one request of a file — the blob and the concept under the options of its write — and
 // answers what came of it: the concept's path and version, the file's row and the text's figures.
-func (s *Service) sendFile(ctx context.Context, repo store.Store, tok *store.Token, b *store.Bundle, src *spooled, row *store.Concept, so *store.WriteOptions, text FileText) (*File, error) {
+func (s *Service) sendFile(ctx context.Context, repo store.Files, tok *store.Token, b *store.Bundle, src *spooled, row *store.Concept, so *store.WriteOptions, text FileText) (*File, error) {
 	if err := src.rewind(); err != nil {
 		return nil, err
 	}

@@ -109,7 +109,7 @@ func refuseCollision(walk func(*drySink) error, paths []string) error {
 // delete did not take away, or — a change of the whole bundle — every concept the store holds. A whole
 // window's concepts are read here once, as its walk would read them, and kept in the window for its walks:
 // the listing is the export's own, and the check adds none. A window that is not whole asks nothing.
-func carriedPaths(ctx context.Context, repo store.Store, b *store.Bundle, w *exportWindow) ([]string, error) {
+func carriedPaths(ctx context.Context, repo store.Listings, b *store.Bundle, w *exportWindow) ([]string, error) {
 	if !w.whole {
 		var paths []string
 		for _, p := range slices.Sorted(maps.Keys(w.paths)) {
@@ -135,7 +135,7 @@ func carriedPaths(ctx context.Context, repo store.Store, b *store.Bundle, w *exp
 // its source under files/<sha256> when the store holds it — once a hash in the export. A source the store
 // does not hold is not carried, and nothing says so: the concept's file names it, as before the export.
 type exportWalk struct {
-	repo store.Store
+	repo store.Files
 	b    *store.Bundle
 	e    exportSink
 	seen map[string]bool
