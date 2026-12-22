@@ -77,7 +77,7 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	assert.Equal(t, "ses_abc", task.Session)
 	assert.Equal(t, "opencode@2.4.1", task.Harness)
 	assert.Equal(t, "host-a", task.Machine)
-	assert.NotEmpty(t, task.ClaimedAt)
+	assert.False(t, task.ClaimedAt.IsZero())
 	assert.Equal(t, tokenWriter, task.Holder)
 
 	// No header of the harness and none of a session: the client's own name
