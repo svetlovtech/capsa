@@ -142,7 +142,7 @@ func (r *feedReader) recheck(ctx context.Context, open []*stream) (groups map[fe
 	s := r.s
 	groups = map[feedFilter][]*stream{}
 	for _, st := range open {
-		tok, err := s.svc.Authenticate(ctx, st.secret)
+		tok, err := s.svc.Tokens().Authenticate(ctx, st.secret)
 		switch {
 		case err == nil && tok.HasScope(store.ScopeRead):
 			key := filterOf(tok, st.bundle)

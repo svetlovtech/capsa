@@ -45,7 +45,7 @@ func TestSearchAnswerNamesTheClassOfAProvidersFailure(t *testing.T) {
 	var logs bytes.Buffer
 	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20, RerankWords: true})
 	f := &fixture{srv: New(svc, &Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
-	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	f.plain[tokenWriter] = plain
 	f.put(t, "kb", "a", "---\ntype: Note\n---\ncanary one\n")
@@ -68,7 +68,7 @@ func TestStoreAnswerNamesTheClassOfAProvidersFailureInNear(t *testing.T) {
 	var logs bytes.Buffer
 	svc := service.New(teststore.Store(t), emb, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
 	f := &fixture{srv: New(svc, &Options{Version: testVersion}), svc: svc, plain: map[string]string{}}
-	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeWrite}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	f.plain[tokenWriter] = plain
 	f.put(t, "kb", "b", "---\ntype: Note\ntitle: canary two\n---\ncanary two\n")

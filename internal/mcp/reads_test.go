@@ -171,7 +171,7 @@ func TestListByReadsHoldsTheBundleRestriction(t *testing.T) {
 		f.put(t, opsBundle, "notes/"+p, "---\ntype: Note\ntitle: ops "+p+"\n---\nNote quuxbow "+p+".\n")
 		f.put(t, "beta", "notes/"+p, "---\ntype: Note\ntitle: beta "+p+"\n---\nNote quuxbow "+p+".\n")
 	}
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	e := f.endpoint(t, restricted)
 	e.must(toolMemorySearch, `{"query":"quuxbow","mode":"word"}`)
@@ -254,9 +254,9 @@ func (noNear) NearOf(context.Context, int64, string, int) ([]store.NearEdge, boo
 // nothing. The call that follows sees none of them.
 func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
 	svc := service.New(noNear{teststore.Store(t)}, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), plain)
+	tok, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n")
 	require.NoError(t, err)
@@ -328,7 +328,7 @@ func TestGetInspectedCountsNoOpeningAndLeavesNoRow(t *testing.T) {
 	require.Len(t, rows(), had+3, "memory_list's call is a row")
 
 	// The scope it needs, an inspected call alike.
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), `this token (write-only) has no "read" scope`)
 	all := rows()
