@@ -37,6 +37,7 @@ func TestAnExtensionsPassJoinsTheListAndRunsOnlyWhileItsPluginIsOn(t *testing.T)
 	srv := &Server{}
 	all := srv.allPasses(true)
 	assert.Contains(t, passNames(all), "fake-pass", "the extension's row is in the list of every pass")
+	assert.Contains(t, passNames(all), "release-expired-tasks", "and the tasks' own row stands in it while its extension is attached")
 	assert.Equal(t, "fake", passNamed(t, all, "fake-pass").Plugin, "and carries its plugin")
 
 	on := withoutOff(all, func(id string) bool { return id == "fake" })
