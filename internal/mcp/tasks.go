@@ -314,7 +314,7 @@ func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in t
 	}
 	// The lease names who is calling: the transport first, the call's own
 	// parameters for what it left empty.
-	ctx, err := s.caller(ctx, req, &in)
+	ctx, err := s.caller(ctx, req, in.Session, in.Harness, in.Machine)
 	if err != nil {
 		return invalid("task_claim", "%s", err), out, nil
 	}

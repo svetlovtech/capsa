@@ -183,7 +183,10 @@ default. With one server `all` is that one, and the call is carried as every cal
 - **Never a silent server**: one not reached, refusing the call or answering an `isError` is an entry with its error —
   the server's words, or the hub's («not carried», or the outcome unknown: the same two a one-server call answers,
   [§3](#3-the-routing)). One server failing does not fail the call; the call is an `isError` only when every server
-  failed, its text naming each.
+  failed, its text naming each. What the failed servers said is in a search's answer whatever the hits, and no
+  budget of a server bounds several together: when together they would take the answer over the hub's byte budget,
+  each is cut to the same number of bytes — the most the budget holds, `…` for an end — and the hits take what is
+  left; the text of the call names the cut words.
 - `memory_whoami` and `memory_health` with `all` answer `{servers: [{server, …the server's answer as it came…}]}`
   in the file's order — or `{server, error}` for one that failed; an entry the byte budget took is named under
   `dropped`. Asked of one server by name, both are carried as every call is.

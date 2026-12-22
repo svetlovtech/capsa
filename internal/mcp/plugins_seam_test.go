@@ -33,7 +33,7 @@ type fakeTools struct{}
 
 func (fakeTools) Rules() []sdk.TypeRule { return nil }
 
-func (fakeTools) Tools() []ToolLine {
+func (fakeTools) Tools(Door) []ToolLine {
 	return []ToolLine{Gated(&gomcp.Tool{Name: "fake_ping", Description: "Answers ok."}, fakeGroup, ScopeRead,
 		func(context.Context, *gomcp.CallToolRequest, struct{}) (*gomcp.CallToolResult, fakePingOut, error) {
 			return nil, fakePingOut{OK: true}, nil
@@ -42,7 +42,7 @@ func (fakeTools) Tools() []ToolLine {
 
 func TestAnExtensionsRowsJoinTheTableThroughTheSeam(t *testing.T) {
 	s := &Server{}
-	ext := fakeTools{}.Tools()
+	ext := fakeTools{}.Tools(nil)
 	on := groups{GroupMemory, GroupTasks, GroupLint, fakeGroup}
 	off := groups{GroupMemory, GroupTasks, GroupLint}
 
