@@ -287,7 +287,7 @@ type evalPageRow struct {
 // under the bound, in their order. A filter that is not one of the five words is refused before anything is read;
 // a limit under one or over EvalCasesLimit is EvalCasesLimit. One row more than the limit says where the next page
 // starts: the rank and the id of the last row kept. The answer's rows are never nil.
-func (s *Store) EvalCasesPage(ctx context.Context, q store.EvalCasesQuery) (*store.EvalCasesPage, error) { //nolint:gocritic // the interface takes a query by value, as the listings take theirs
+func (s *Store) EvalCasesPage(ctx context.Context, q store.EvalCasesQuery) (*store.EvalCasesPage, error) {
 	rank, ok := store.EvalRankOf(q.Result)
 	if !ok {
 		return nil, fmt.Errorf("%s: a filter the page does not know: %q", opEvalCases, q.Result)

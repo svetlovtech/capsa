@@ -282,8 +282,8 @@ func EvalCases(t *testing.T, newStore Factory) {
 		_, _ = keepCase(t, r, other, "when is the alarm tested", "memory_search", "hybrid", "office/alarm", "", 15, "admin:ada", at)
 		ids := func(rows []store.EvalCaseRow) []int64 {
 			out := make([]int64, 0, len(rows))
-			for _, c := range rows {
-				out = append(out, c.ID)
+			for i := range rows {
+				out = append(out, rows[i].ID)
 			}
 			return out
 		}
@@ -311,6 +311,7 @@ func EvalCases(t *testing.T, newStore Factory) {
 			{ID: regressed.ID, Result: store.EvalCaseNotSolved}, {ID: weak.ID, Result: store.EvalCaseNotSolved}, {ID: lost.ID, Result: store.EvalCaseSolved},
 			{ID: gone.ID, Result: store.EvalCaseTargetMissing}, {ID: solved.ID, Result: store.EvalCaseSolved},
 		}, second)
+		require.NoError(t, err)
 		require.Equal(t, []int64{regressed.ID}, back)
 
 		// The figures are the base's, whatever the page's filter: the four results sum to the cases, and regressed
@@ -354,7 +355,7 @@ func EvalCases(t *testing.T, newStore Factory) {
 		// inside its rank alone.
 		var walked []int64
 		after := store.EvalCasesCursor{}
-		for pages := 0; pages < 5; pages++ {
+		for range 5 {
 			part, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, After: after, Limit: 2})
 			require.NoError(t, err)
 			assert.Equal(t, page.Figures, part.Figures)
