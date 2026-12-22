@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
@@ -268,4 +269,116 @@ func (s *Service) countReads(ctx context.Context, repo store.ReadCounts, deltas 
 func rounded(v float64) float64 {
 	scale := math.Pow(10, readDecimals)
 	return math.Round(v*scale) / scale
+}
+
+// ErrInvalidReadsBy marks a page of a base's reads asked by a side that is neither the callers nor the documents,
+// or narrowed to a caller and to a document at once.
+var ErrInvalidReadsBy = errors.New("capsa: a page of reads is by token or by document, narrowed to one of them at most")
+
+// ReadsQuery is one page of a base's reads as a door was asked for it. By is the side grouped — store.ReadsByToken
+// (the callers; empty is the same) or store.ReadsByDocument — and empty means the callers. TokenID narrows the
+// callers' page to the documents one caller read, Path the documents' page to the readers of one document: one of
+// them at most. Under the documents' side with no Path the page is the listing by reads — Listing, its cursor After
+// — each row with the count of its readers from the journal; every other page is the journal's, paged by Reads.
+// Limit caps the page at store.JournalReadsLimit; zero is that page.
+type ReadsQuery struct {
+	By      string
+	TokenID string
+	Path    string
+	Listing store.ReadQuery
+	After   store.ReadCursor
+	Reads   store.JournalReadsCursor
+	Limit   int
+}
+
+// ReadDocument is one document of the page by documents: the listing's row — the concept as a listing answers it,
+// with its own reads — and the count of its readers: the callers that read it, from the journal.
+type ReadDocument struct {
+	ReadRow
+	Readers int64 `json:"readers"`
+}
+
+// ReadsPage is one page of a base's reads: the side it is by, and its rows — the callers, or the documents; the
+// one the side leaves out is empty. NextReads is where the journal's next page starts (the zero value on the last
+// page), Next the listing's. Identifiers and numbers alone; a content is never here.
+type ReadsPage struct {
+	By        string                   `json:"by"`
+	Readers   []store.JournalReadsRow  `json:"readers,omitempty"`
+	Documents []ReadDocument           `json:"documents,omitempty"`
+	Next      store.ReadCursor         `json:"next"`
+	NextReads store.JournalReadsCursor `json:"-"`
+}
+
+// ReadsOf is one page of a base's reads as a screen shows it — who read what, by caller or by document. A read is
+// one document an answered call of the journal named: a call the journal screen classes refused or failed read
+// nothing, a search's shows name no caller and a write is the change feed's. The callers' page is the
+// installation's tokens beside the journal, a token that read nothing of the base last; a document's own figures —
+// opened, shown — are the listing's, and its readers the journal's: two reads, in two databases where a base's
+// concepts sit in one of their own. The side, the path and the page's bound are refused before anything is read,
+// and the token's restriction holds as on every read: a bundle it was not given answers as an unknown one.
+func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q *ReadsQuery) (*ReadsPage, error) {
+	switch q.By {
+	case "", store.ReadsByToken:
+		q.By = store.ReadsByToken
+	case store.ReadsByDocument:
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrInvalidReadsBy, q.By)
+	}
+	if q.TokenID != "" && q.Path != "" {
+		return nil, fmt.Errorf("%w: a page is narrowed to one caller or to one document", ErrInvalidReadsBy)
+	}
+	if q.Path != "" {
+		if err := ValidatePath(q.Path); err != nil {
+			return nil, err
+		}
+		q.Path = NormalizePath(q.Path)
+	}
+	if q.Limit <= 0 || q.Limit > store.JournalReadsLimit {
+		q.Limit = store.JournalReadsLimit
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	out := &ReadsPage{By: q.By}
+	// The documents' page: the listing pages the documents — its own order and cursor — and the journal answers the
+	// readers of the page's keys.
+	if q.By == store.ReadsByDocument && q.Path == "" {
+		listing, err := s.ListConceptsByReads(ctx, tok, slug, q.Listing, q.After, q.Limit)
+		if err != nil {
+			return nil, err
+		}
+		keys := make([]string, 0, len(listing.Concepts))
+		for i := range listing.Concepts {
+			keys = append(keys, b.Slug+"/"+listing.Concepts[i].Path)
+		}
+		readers, err := s.repo.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByDocument, Slug: b.Slug, Keys: keys})
+		if err != nil {
+			return nil, fmt.Errorf("the readers of %s: %w", slug, err)
+		}
+		byPath := make(map[string]int64, len(readers.Rows))
+		for _, r := range readers.Rows {
+			byPath[r.Path] = r.Readers
+		}
+		out.Documents = make([]ReadDocument, 0, len(listing.Concepts))
+		for i := range listing.Concepts {
+			out.Documents = append(out.Documents, ReadDocument{ReadRow: listing.Concepts[i], Readers: byPath[keys[i]]})
+		}
+		out.Next = listing.Next
+		return out, nil
+	}
+	key := "" // the key of the one document asked, under the documents' side; empty narrows nothing
+	if q.Path != "" {
+		key = b.Slug + "/" + q.Path
+	}
+	page, err := s.repo.JournalReads(ctx, store.JournalReadsQuery{By: q.By, Slug: b.Slug, TokenID: q.TokenID,
+		Path: key, After: q.Reads, Limit: q.Limit})
+	if err != nil {
+		return nil, fmt.Errorf("the reads of %s: %w", slug, err)
+	}
+	out.Readers, out.NextReads = page.Rows, page.Next
+	return out, nil
 }

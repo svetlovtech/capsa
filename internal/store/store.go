@@ -300,7 +300,7 @@ type Statistics interface {
 	Freshness(ctx context.Context, now time.Time, bundleIDs []string) ([]FreshnessCounts, error)
 }
 
-// Journal is the journal of the calls: one row written, a page read, the oldest pruned. Its types: journal.go (JournalEntry, JournalFilter).
+// Journal is the journal of the calls: one row written, a page read, the oldest pruned — and one page of a base's reads, grouped by the callers that read its documents or by the documents and their readers. Its types: journal.go (JournalEntry, JournalFilter, JournalReadsQuery, JournalReadsPage).
 type Journal interface {
 	// Journal writes one call of the journal: identifiers alone, no counter and no audit row. JournalPage reads
 	// the rows after a cursor, oldest first, of the kind, the token and the bundle named, and the head;
@@ -311,6 +311,11 @@ type Journal interface {
 	// named, a session's own rows and the rows of the bases it owns — in the one statement.
 	JournalPageIn(ctx context.Context, since int64, limit int, f *JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
 	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
+	// JournalReads is one page of a base's reads from the journal: the callers that read its documents — or, by
+	// ReadsByDocument, the documents and their readers — a row a group, the most reads first, then the latest,
+	// then the id; one with no read is last. Only a call that named the base, carries a concept's key and was
+	// answered counts — as the journal screen classes an answer. One statement; no content is read.
+	JournalReads(ctx context.Context, q JournalReadsQuery) (*JournalReadsPage, error)
 }
 
 // Versions is a concept's versions listed, read and pruned, and the bases of the concepts an import reads. Its types: versions.go (VersionSummary, ImportBase, StoredConcept), types.go (Version).
