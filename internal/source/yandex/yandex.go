@@ -42,6 +42,13 @@
 //     leaves out is never a row. Descending cannot be cut at n without losing changes, because folders
 //     precede files in every sort. The cost is one request a page on every pass: the listing has no
 //     continuation, and a folder of T entries costs ⌈T/n⌉ requests a pass.
+//   - A page answered to an empty cursor — a first pass's — is a listing's first page, and one answered to a
+//     cursor that came in the envelope of a listing continues it (source.WrapListing, source.UnwrapListing):
+//     the cursor is answered in the envelope, last where the walk ended at the folder's end and never at the
+//     cut, so a first pass over more than n files is a listing of pages, one a turn, and the pass marks
+//     every file a page names. The envelope is unwrapped to its inner time before the time is read. The
+//     inner is never empty — an envelope with none is no envelope: where the pass walked past no file, it
+//     is the zero time, which a change page takes as everything. A page answered to a bare cursor is bare.
 //   - The resolution is a second, and a second the pass walked through is asked again until it is over by
 //     settled: behind a cursor, a file modified not before it is a change. So no file is missed — one
 //     modified in the cursor's second after the listing was taken, or listed behind a cut — and what the
@@ -212,15 +219,24 @@ func (s *src) inRoot(p string) bool {
 	return ok && strings.HasPrefix(rel, "/") && strings.Count(rel, "/") == 1
 }
 
-// Changes is source.Source.Changes. An empty cursor is the first pass: every file of the folder is a change,
-// the oldest first. Behind a cursor, a file modified not before it is. At most n are answered — and never a
-// part of a second: at the cut the pass walks on through the n-th change's second and answers the rest of
-// it — and the cursor answered is the modified time to hand back, as it came or a second past it (handBack).
+// Changes is source.Source.Changes. An empty cursor is a first pass — a listing's first page: every file of
+// the folder is a change, the oldest first. A cursor that came in the envelope of a listing continues it: the
+// envelope is unwrapped to its inner time before the time is read, and the page is never a first one. Behind
+// a bare cursor, a file modified not before it is a change. At most n are answered — and never a part of a
+// second: at the cut the pass walks on through the n-th change's second and answers the rest of it — and the
+// cursor answered is the modified time to hand back, as it came or a second past it (handBack). A listing's
+// page answers it in the envelope, last where the walk ended at the folder's end and nowhere else; a page
+// behind a bare cursor answers bare.
 func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Change, string, error) {
 	if n <= 0 {
 		n = defaultLimit
 	}
 	n = min(n, maxLimit)
+	// first says the page begins a listing — the cursor read was empty; inListing says it is a listing's page.
+	first, inListing := cursor == "", cursor == ""
+	if inner, _, _, ok := source.UnwrapListing(cursor); ok {
+		cursor, first, inListing = inner, false, true
+	}
 	var after time.Time
 	if cursor != "" {
 		t, err := time.Parse(time.RFC3339, cursor)
@@ -237,6 +253,21 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 	// cutAt is the second the pass was cut at, once it is: the files of that second are answered still, and
 	// the first file after it ends the pass.
 	var cutAt time.Time
+	// answer is the cursor of the page as the caller keeps it: a listing's page answers its inner in the
+	// envelope, first where the page begins the listing and last where the walk ended at the folder's end —
+	// never at the cut, where files the listing has not named yet stand. The inner is never empty: an envelope
+	// without one is read as no envelope, so where no file was walked past it is the zero time, which after
+	// takes as everything. A page behind a bare cursor answers bare.
+	answer := func(last bool) string {
+		inner := handBack(newest, newestAt, saw, now)
+		if !inListing {
+			return inner
+		}
+		if inner == "" {
+			inner = time.Time{}.Format(time.RFC3339)
+		}
+		return source.WrapListing(inner, first, last)
+	}
 	for page := 0; ; page++ {
 		if page == maxPages {
 			return nil, "", fmt.Errorf("%w: the folder is over what one pass walks", source.ErrRefused)
@@ -255,7 +286,7 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 				continue
 			}
 			if !cutAt.IsZero() && !modifiedAt.Equal(cutAt) {
-				return changes, handBack(newest, newestAt, saw, now), nil
+				return changes, answer(false), nil
 			}
 			if modifiedAt.After(newestAt) {
 				newest, newestAt, saw = r.Modified, modifiedAt, true
@@ -273,7 +304,7 @@ func (s *src) Changes(ctx context.Context, cursor string, n int) ([]source.Chang
 		}
 		offset := page*n + len(list.Items)
 		if len(list.Items) == 0 || list.Total > 0 && offset >= list.Total {
-			return changes, handBack(newest, newestAt, saw, now), nil
+			return changes, answer(true), nil
 		}
 	}
 }

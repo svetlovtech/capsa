@@ -83,8 +83,8 @@ func TestChangesListsTheFolderAcrossPagesBehindTheCursor(t *testing.T) {
 	f.SetRoot("disk:/notes", listing()...)
 	src := build(t, f, fixed, "/notes")
 
-	// The first pass: n is the page's size and the cap — two of the three files, the oldest first, and the
-	// cursor is the second's modified time as it came.
+	// The first pass: n is the page's size and the cap — two of the three files, the oldest first — a listing's
+	// first page: the cursor in the envelope, and inside it the second's modified time as it came.
 	changes, cursor, err := src.Changes(t.Context(), "", 2)
 	require.NoError(t, err)
 	require.Len(t, changes, 2)
@@ -95,16 +95,25 @@ func TestChangesListsTheFolderAcrossPagesBehindTheCursor(t *testing.T) {
 	assert.Equal(t, "application/octet-stream", changes[0].MediaType, "a type the provider names not")
 	assert.False(t, changes[0].Deleted, "a listing sees no deletion")
 	assert.Equal(t, "application/pdf", changes[1].MediaType)
-	assert.Equal(t, "2026-12-20T11:00:01+03:00", cursor, "a second that is over: the cursor is the one after it")
+	inner, first, last, ok := source.UnwrapListing(cursor)
+	require.True(t, ok, "a first pass's page answers the envelope")
+	assert.True(t, first)
+	assert.False(t, last, "cut at n: the listing goes on")
+	assert.Equal(t, "2026-12-20T11:00:01+03:00", inner, "a second that is over: the cursor is the one after it")
 	assert.Contains(t, f.Calls()[0], "limit=2&offset=0&path=disk%3A%2Fnotes&sort=modified")
 
-	// Behind the cursor: the third alone — the cursor handed back the second after b's, which is over — and
-	// the cursor moves past it.
+	// Behind the cursor — the page's own envelope, handed back: the third alone, the listing's last page, and
+	// the inner moves past it; the pass keeps the inner alone there.
 	changes, cursor, err = src.Changes(t.Context(), cursor, 2)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "disk:/notes/c.txt", changes[0].ExternalID)
-	assert.Equal(t, "2026-12-20T12:00:01+03:00", cursor)
+	inner, first, last, ok = source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.False(t, first, "a page behind an envelope continues the listing")
+	assert.True(t, last, "the folder's end")
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", inner)
+	cursor = inner
 
 	// Nothing newer: no change, and the cursor as it came.
 	changes, next, err := src.Changes(t.Context(), cursor, 2)
@@ -132,11 +141,17 @@ func TestChangesWalksPastWhatTheConnectionTakesNot(t *testing.T) {
 	f.SetRoot("disk:/notes", listing()...)
 	src := build(t, f, fixed, "/notes", "application/octet-stream")
 
-	// The pdf is filtered out and the cursor still walks past it: the next pass finds what is newer.
+	// The pdf is filtered out and the cursor still walks past it: the next pass finds what is newer. One page
+	// of ten is the listing's first and last, and the pass keeps the inner alone.
 	changes, cursor, err := src.Changes(t.Context(), "", 10)
 	require.NoError(t, err)
 	require.Len(t, changes, 2, "the octet-stream files alone")
-	assert.Equal(t, "2026-12-20T12:00:01+03:00", cursor, "the newest file walked past, taken or not, its second over")
+	inner, first, last, ok := source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.True(t, first)
+	assert.True(t, last)
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", inner, "the newest file walked past, taken or not, its second over")
+	cursor = inner
 
 	f.SetRoot("disk:/notes", append(listing(), yandextest.Modified(yandextest.File("disk:/notes/other/x.txt", 1, ""), "2026-12-22T12:00:00+03:00"))...)
 	changes, _, err = src.Changes(t.Context(), cursor, 10)
@@ -223,14 +238,22 @@ func TestChangesAnswersASecondWholeAtTheCut(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changes, 3)
 	assert.Equal(t, "disk:/notes/z.txt", changes[2].ExternalID)
-	assert.Equal(t, "2026-12-20T12:00:01+03:00", cursor, "the second after the cut's, which is over")
+	inner, first, last, ok := source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.True(t, first)
+	assert.False(t, last, "a cut page is never the listing's last")
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", inner, "the second after the cut's, which is over")
 
-	// The next pass: what is later alone — the second of three does not hold the cursor for good.
+	// The next pass, the cut page's envelope handed back: what is later alone — the second of three does not
+	// hold the cursor for good — and the listing ends there.
 	changes, cursor, err = src.Changes(t.Context(), cursor, 2)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "disk:/notes/later.txt", changes[0].ExternalID)
-	assert.Equal(t, "2026-12-20T12:00:02+03:00", cursor)
+	inner, _, last, ok = source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.True(t, last)
+	assert.Equal(t, "2026-12-20T12:00:02+03:00", inner)
 
 	// A second not over yet is asked again: the file lands now, and is answered twice, harmless by the hash.
 	now := time.Now().UTC().Truncate(time.Second).Add(time.Hour).Format(time.RFC3339)
@@ -238,7 +261,11 @@ func TestChangesAnswersASecondWholeAtTheCut(t *testing.T) {
 	changes, cursor, err = src.Changes(t.Context(), "", 10)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
-	assert.Equal(t, now, cursor, "as it came")
+	inner, first, last, ok = source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.True(t, first && last, "one page: the listing begins and ends with it")
+	assert.Equal(t, now, inner, "as it came")
+	cursor = inner
 	changes, again, err := src.Changes(t.Context(), cursor, 10)
 	require.NoError(t, err)
 	require.Len(t, changes, 1, "asked again")
@@ -250,6 +277,102 @@ func TestChangesAnswersASecondWholeAtTheCut(t *testing.T) {
 	changes, _, err = src.Changes(t.Context(), "", 10)
 	require.NoError(t, err)
 	assert.Len(t, changes, 3)
+}
+
+// A first pass — an empty cursor — is a listing's first page: cut at n, the cursor in the envelope with the
+// time handBack answers to-day inside, first and never last. Handed back, the envelope is unwrapped to its
+// time before the parse, the walk starts at offset 0 again, and the page continues the listing to the folder's
+// end, never a first page again. The requests a cut listing costs are read from the fake's log.
+func TestChangesAnswersAFirstPassInTheEnvelopeAndContinuesByIt(t *testing.T) {
+	f := yandextest.New()
+	defer f.Close()
+	f.SetToken("at-1")
+	f.SetRoot("disk:/notes", listing()...)
+	src := build(t, f, fixed, "/notes")
+
+	changes, cursor, err := src.Changes(t.Context(), "", 2)
+	require.NoError(t, err)
+	require.Len(t, changes, 2)
+	assert.Equal(t, "disk:/notes/a.txt", changes[0].ExternalID)
+	assert.Equal(t, "disk:/notes/b.pdf", changes[1].ExternalID)
+	inner, first, last, ok := source.UnwrapListing(cursor)
+	require.True(t, ok, "a first pass's page carries the envelope")
+	assert.True(t, first)
+	assert.False(t, last, "cut at n: never the listing's last")
+	assert.Equal(t, "2026-12-20T11:00:01+03:00", inner, "handBack's answer of to-day")
+	calls := f.Calls()
+	require.Len(t, calls, 2, "a cut page costs the walk to the cut: two requests")
+	assert.Contains(t, calls[0], "offset=0")
+	assert.Contains(t, calls[1], "offset=2")
+
+	changes, cursor, err = src.Changes(t.Context(), cursor, 2)
+	require.NoError(t, err, "an envelope handed back is read, never refused")
+	require.Len(t, changes, 1)
+	assert.Equal(t, "disk:/notes/c.txt", changes[0].ExternalID)
+	inner, first, last, ok = source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.False(t, first, "the page behind an envelope continues the listing")
+	assert.True(t, last, "the folder's end")
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", inner)
+	assert.Equal(t, source.WrapListing("2026-12-20T12:00:01+03:00", false, true), cursor)
+	calls = f.Calls()
+	require.Len(t, calls, 4, "the continuation walks from the first page again: two requests more")
+	assert.Contains(t, calls[2], "offset=0", "the continuation's first request: the walk starts at offset 0 again")
+	assert.Contains(t, calls[3], "offset=2")
+
+	// A bare cursor is a change page as it always was: the answer bare.
+	changes, cursor, err = src.Changes(t.Context(), inner, 2)
+	require.NoError(t, err)
+	assert.Empty(t, changes)
+	_, _, _, ok = source.UnwrapListing(cursor)
+	assert.False(t, ok, "a page behind a bare cursor answers bare")
+	assert.Equal(t, inner, cursor)
+}
+
+// A listing of one page — n at the folder's size — is the listing's first and last; and where the pass walked
+// past no file the envelope's inner is the zero time, which the parse takes and a change page takes as
+// everything: handed back bare it is a change page, never a refusal.
+func TestChangesAnswersOnePageAndAnEmptyFolderInTheEnvelope(t *testing.T) {
+	f := yandextest.New()
+	defer f.Close()
+	f.SetRoot("disk:/notes", listing()...)
+	src := build(t, f, fixed, "/notes")
+
+	changes, cursor, err := src.Changes(t.Context(), "", 3)
+	require.NoError(t, err)
+	require.Len(t, changes, 3)
+	inner, first, last, ok := source.UnwrapListing(cursor)
+	require.True(t, ok)
+	assert.True(t, first && last, "one page: the listing begins and ends with it")
+	assert.Equal(t, "2026-12-20T12:00:01+03:00", inner)
+	calls := f.Calls()
+	require.Len(t, calls, 2, "the page is one; its walk reads the listing to the folder's end")
+	assert.Contains(t, calls[1], "offset=3")
+
+	for name, items := range map[string][]yandextest.Resource{
+		"empty":       nil,
+		"a folder":    {yandextest.Folder("disk:/notes/sub")},
+		"no modified": {yandextest.Modified(yandextest.File("disk:/notes/a.txt", 11, ""), "yesterday")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.SetRoot("disk:/notes", items...)
+			changes, cursor, err := src.Changes(t.Context(), "", 2)
+			require.NoError(t, err)
+			assert.Empty(t, changes)
+			inner, first, last, ok := source.UnwrapListing(cursor)
+			require.True(t, ok, "the envelope is answered")
+			assert.True(t, first && last)
+			assert.Equal(t, time.Time{}.Format(time.RFC3339), inner, "the zero time: the inner is never empty")
+			_, err = time.Parse(time.RFC3339, inner)
+			require.NoError(t, err)
+
+			_, next, err := src.Changes(t.Context(), inner, 2)
+			require.NoError(t, err, "handed back bare, it is a change page")
+			_, _, _, ok = source.UnwrapListing(next)
+			assert.False(t, ok)
+			assert.Equal(t, inner, next)
+		})
+	}
 }
 
 // The pages of one call are bounded and each says the offset it was asked at: a page off by one is a refusal,
