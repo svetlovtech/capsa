@@ -151,8 +151,10 @@ type ToolGroup interface{ Tools(door Door) []ToolLine }
 // under the plugin's group: `Route`, `OnBoth`, `OnConsole`, `Doc` and `Query`
 // are the door's exported (a plugin builds its rows with them).
 type Routes interface{ Routes(door *Handler) []Route }
-// the root (server.go) — the worker's list (the second seam of §4).
-type Passes interface{ Passes() []Pass }
+// internal/worker — the worker's list (the second seam of §4): the row, its place and the door
+// a plugin's row runs with (`Pass`, `Place` and `Door` are the door's exported, as `Route` and
+// `OnBoth` are).
+type Passes interface{ Passes(door Door) []Pass }
 // the registry — a plugin's CAPSA_* settings (§4).
 type Settings interface{ Settings() []Setting }
 ```
@@ -348,9 +350,15 @@ first.** The rows are cut before PGN3, in this order:
    **The seam stands:** the list is `allPasses` in `worker.go` — one row a
    pass: its name, its plugin, its stamp, its bound and its run — and
    `workerPasses` leaves out, once a tick where the list is built, the rows
-   whose plugin is off; an extension's rows join the same list — `Pass` is the row (an alias), a
-    plugin builds its rows with `NewPass`, the worker asserts `Passes`, and a fake of the tests runs
-   on and not off. `Settings` (the registry) stands declared alone: nothing
+   whose plugin is off; an extension's rows join the same list at the place their
+   constructor said — the janitors' block before every core row, the start's
+   block between the relink and the notice, or after the core's rows:
+   `Pass`, `Place` and `Door` are the leaf's (`internal/worker`; the root's
+   `workerPass` and `Pass` are its aliases), a plugin builds its rows for the
+   door given with `NewJanitor`, `NewStartPass` or `NewPass`, the root sets
+   each row's plugin from the registry's entry and asserts `Passes`, and a
+   fake of the tests runs on and not off. The tasks' janitor and its ranks'
+   fill are the plugin's (`internal/ext/tasks/passes.go`). `Settings` (the registry) stands declared alone: nothing
    reads it yet. `Routes` (`internal/api`) stands cut — row 5 below.
 3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
    the search; the two literals and the bound parameter become the table's
@@ -424,7 +432,7 @@ the service — and never a sibling plugin.
 | 3 | **The domain** — `internal/service/task_*.go`, 10 files — leaves for `internal/ext/tasks`, taking `sdk.Host` and the store's task family; `service.TaskCreate` and its siblings become aliases that call the plugin's, and the doors are edited none. | ARC5, ARC6, ARC9, ARC10 |
 | 4 | **The storage** — `internal/store/task_*.go` (3), `internal/store/postgres/task_*.go` (6) and the suite's 8 files — move behind the task family's interface; the suite's files move as they are and call their function beside the store. `0005_task_leases.sql` stays (§4, the ledger). | ARC9 |
 | 5 | **The doors** — `internal/api/tasks.go` (17 routes) — becomes the plugin's `Routes()`; the five MCP tools are the plugin's rows already (`internal/ext/tasks/tools.go`, `context.go`: `Tools(door)` over `Door`), mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
-| 6 | **The janitor and the passes** — `server.go:687`, `:704` and `task_janitor.go` — become the plugin's `Passes()`; the hook's brief (`cmd/capsa/hook.go:154`) asks the registry, as to-day. | ARC6, step 3 |
+| 6 | **The janitor and the passes** — the passes are the plugin's rows behind `Passes(door)` (`internal/ext/tasks/passes.go`, through the worker's door `internal/worker`: the lease janitor in the janitors' block, the ranks' fill at the start; **the seam stands**, the list of every tick the same); `task_janitor.go`, the domain, stays in the service until step 3; the hook's brief (`cmd/capsa/hook.go`) asks the registry, as to-day. | ARC6, step 3 |
 | 7 | **The console's files** — the Board, its data module and its four lines — become `ui/src/plugins/tasks/index.jsx`; `npm run build` and a commit of `internal/adminui/static/`. | §4's sixth seam, step 3 |
 | 8 | **The documents** — [tasks.md](tasks.md), [plugins.md](plugins.md)'s catalogue, the README's rows, the CHANGELOG. | 1–7 |
 

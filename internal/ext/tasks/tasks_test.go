@@ -64,8 +64,8 @@ func TestTheTasksRuleIsAFreshSliceAtEveryCall(t *testing.T) {
 }
 
 // The package imports alone what its contract allows a plugin: the sdk, okf, the doors that mount its
-// tools and its routes, the store's types, the SDK a handler's signature is written in and — while the
-// domain stands there — the service; never a sibling plugin — read from the files
+// tools, its routes and its passes, the store's types, the SDK a handler's signature is written in and — while
+// the domain stands there — the service; never a sibling plugin — read from the files
 // imports as they stand in the tree: the day the sdk becomes a module of its own, a plugin built on
 // it takes nothing of the core's along.
 func TestTheTasksPluginImportsAloneWhatItsContractAllows(t *testing.T) {
@@ -73,7 +73,8 @@ func TestTheTasksPluginImportsAloneWhatItsContractAllows(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 	allowed := []string{"github.com/svetlovtech/capsa/sdk", "github.com/svetlovtech/capsa/okf", "github.com/svetlovtech/capsa/internal/mcp",
-		"github.com/svetlovtech/capsa/internal/api", "github.com/svetlovtech/capsa/internal/service", "github.com/svetlovtech/capsa/internal/store",
+		"github.com/svetlovtech/capsa/internal/api", "github.com/svetlovtech/capsa/internal/worker", "github.com/svetlovtech/capsa/internal/service",
+		"github.com/svetlovtech/capsa/internal/store",
 		"github.com/modelcontextprotocol/go-sdk/mcp"} // the SDK: a handler's signature and its tool are the SDK's
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
