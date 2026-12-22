@@ -159,14 +159,14 @@ func TestContextRefusals(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryContext, `{"query":"rollback","created_after":"yesterday"}`), "created_after")
 
 	// A token without the read scope is refused with the scope it needs.
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryContext, `{"query":"rollback"}`), `this token (write-only) has no "read" scope`)
 
 	// The bundle restriction holds in every mode of the search: a base outside the token's list is never
 	// in the pack, and asked by its name it is as unknown.
 	f.put(t, "beta", "notes/rollback", "---\ntype: Note\ntitle: Rollback\n---\n# Rollback\n\nA rollback of another base, a rollback again.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	lean := f.endpoint(t, restricted)
 	for _, mode := range []string{"hybrid", "vector", "word"} {

@@ -619,7 +619,7 @@ func TestTaskBundleRestriction(t *testing.T) {
 		_, err := svc.TaskCreate(t.Context(), writer, slug, TaskInput{Title: "one"})
 		require.NoError(t, err)
 	}
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
 	require.NoError(t, err)
 
 	for name, tc := range map[string]struct {

@@ -51,9 +51,9 @@ func newFileFix(t *testing.T, cfg *service.Config) fileFix {
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "files-admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "files-admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	write, _, err := svc.CreateToken(t.Context(), nameTest, "files-writer", []string{store.ScopeWrite, store.ScopeRead}, nil)
+	write, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "files-writer", []string{store.ScopeWrite, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, mux, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"ops"}`).status)
 	return fileFix{svc: svc, h: mux, admin: admin, write: write}
@@ -98,7 +98,7 @@ func serve(h http.Handler, r *http.Request) (status int, head http.Header, body 
 func TestPutFileRefusedBeforeAByte(t *testing.T) {
 	f := newFileFix(t, &service.Config{})
 	require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
-	restricted, _, err := f.svc.CreateToken(t.Context(), nameTest, "files-beta", []string{store.ScopeWrite}, []string{"beta"})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), nameTest, "files-beta", []string{store.ScopeWrite}, []string{"beta"})
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -150,7 +150,7 @@ func noReaderOf(t *testing.T) string {
 // read mints a token of the read scope alone.
 func (f fileFix) read(t *testing.T) string {
 	t.Helper()
-	plaintext, _, err := f.svc.CreateToken(t.Context(), nameTest, "files-reader", []string{store.ScopeRead}, nil)
+	plaintext, _, err := f.svc.Tokens().CreateToken(t.Context(), nameTest, "files-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	return plaintext
 }
@@ -230,7 +230,7 @@ func TestPutFileStores(t *testing.T) {
 func TestTheDoorOfAFileAnswersASession(t *testing.T) {
 	f := newFileFix(t, &service.Config{})
 	require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
-	_, err := f.svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
+	_, err := f.svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
 	require.NoError(t, err)
 	cookie := signIn(t, f.h, "worker", "127.0.0.2:4000")
 	as := func(method, path string, body io.Reader, declared int64) (int, http.Header, string) {
@@ -292,7 +292,7 @@ func attach(sum string) string {
 // header. Both doors, the console's session among them.
 func TestGetFileDisposition(t *testing.T) {
 	f := newFileFix(t, &service.Config{})
-	_, err := f.svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
+	_, err := f.svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
 	require.NoError(t, err)
 	cookie := signIn(t, f.h, "worker", "127.0.0.2:4000")
 	asSession := func(r *http.Request) *http.Request {

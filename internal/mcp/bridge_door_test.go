@@ -141,9 +141,9 @@ func TestBridgeClaimNamesWhoIsWorking(t *testing.T) {
 func TestBridgeReadsNoSessionCookie(t *testing.T) {
 	f := newFixture(t)
 	const password = "a password long enough"
-	_, err := f.svc.AddUser(t.Context(), "admin", "alice", password)
+	_, err := f.svc.Console().AddUser(t.Context(), "admin", "alice", password)
 	require.NoError(t, err)
-	session, _, err := f.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	session, _, err := f.svc.Console().Login(t.Context(), "alice", password, "127.0.0.1")
 	require.NoError(t, err)
 	_, address := f.door(t, "")
 

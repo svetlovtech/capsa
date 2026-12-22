@@ -1401,7 +1401,7 @@ func TestNewServiceCarriesTheToolGroups(t *testing.T) {
 		require.NoError(t, err)
 		svc, err := (&Config{Tools: groups}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
-		assert.Equal(t, c.want, svc.ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
+		assert.Equal(t, c.want, svc.Tokens().ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
 	}
 }
 

@@ -78,7 +78,7 @@ func newFixtureWith(t *testing.T, repo store.Store, svc *service.Service) *fixtu
 	repo.SetWake(f.wake)
 	f.srv = New(svc, &Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{tokenReader: {store.ScopeRead}, tokenWriter: {store.ScopeRead, store.ScopeWrite}} {
-		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
+		plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)
 		f.plain[name] = plain
 	}
@@ -181,7 +181,7 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 	g := newFixture(t)
 	seedClaimContext(t, g)
 	g.put(t, "other", "notes/elsewhere", "---\ntype: Note\ntitle: "+storeNearTitle+"\n---\nElsewhere.")
-	plain, _, err := g.svc.CreateToken(t.Context(), testCompany, "restricted", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	plain, _, err := g.svc.Tokens().CreateToken(t.Context(), testCompany, "restricted", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
 	require.NoError(t, err)
 	r := g.endpoint(t, plain).must(toolMemoryStore, `{"bundle":"other","path":"`+storeNearPath+`","content":`+js(storeNearFile)+`}`)
 	assert.Equal(t, []string{"notes/elsewhere"}, rowPaths(contextRows(t, nearOf(t, r), "related")), "the token's bundles alone")

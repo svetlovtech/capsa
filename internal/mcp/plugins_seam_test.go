@@ -94,7 +94,7 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	assert.Equal(t, true, ticketer.must("fake_ping", `{}`)["ok"], "the tool answers")
 
 	// A token that does not carry the group: its catalog is met without it, and the tool is unknown.
-	plain2, _, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "core-only", []string{store.ScopeRead}, nil, []string{GroupCore})
+	plain2, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "core-only", []string{store.ScopeRead}, nil, []string{GroupCore})
 	require.NoError(t, err)
 	coreOnly := &endpoint{t: t, url: ticketer.url, token: plain2}
 	assert.NotContains(t, mustNames(t, coreOnly), "fake_ping", "a token without the group is shown none of it")

@@ -72,7 +72,7 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 	pat := open("pat", "127.0.0.14:4000")
 	mint := func(name string, scopes []string, slugs ...string) (string, string) {
 		t.Helper()
-		value, tok, err := svc.CreateToken(ctx, nameTest, name, scopes, slugs)
+		value, tok, err := svc.Tokens().CreateToken(ctx, nameTest, name, scopes, slugs)
 		require.NoError(t, err)
 		return value, tok.ID
 	}
@@ -202,7 +202,7 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 	d2, _ := mint("d-of-two-bases", []string{store.ScopeRead}, "two", "own")
 	e2, _ := mint("e-of-the-installation", []string{store.ScopeRead})
 	f2, _ := mint("f-of-another-base", []string{store.ScopeRead}, "own")
-	require.NoError(t, svc.RevokeToken(ctx, nameTest, gone))
+	require.NoError(t, svc.Tokens().RevokeToken(ctx, nameTest, gone))
 	secrets = append(secrets, a2, b2, d2, e2, f2)
 	r = as(kim, http.MethodGet, two+"/tokens", "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)

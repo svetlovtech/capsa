@@ -33,14 +33,14 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 	h := http.NewServeMux()
 	handler.Register(h)
 
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 
 	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"ops"}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	tok, err := svc.Authenticate(t.Context(), writer)
+	tok, err := svc.Tokens().Authenticate(t.Context(), writer)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nDeploy\n\nShip the service, then roll it back.\n\n## Steps\n\nOne step.\n")
 	require.NoError(t, err)
@@ -119,9 +119,9 @@ func TestAdminStatusNamesTheProviderFailureByClassAlone(t *testing.T) {
 	h := http.NewServeMux()
 	handler.Register(h)
 
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 
 	status := func() map[string]any {
@@ -173,9 +173,9 @@ func TestAdminStatusCarriesNoWordOfTheProviderSError(t *testing.T) {
 	h := http.NewServeMux()
 	handler.Register(h)
 
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nDeploy\n\nShip the service.\n\n## Steps\n\nOne step.\n")
 	require.NoError(t, err, "the concept is stored; its chunks wait")

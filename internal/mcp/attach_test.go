@@ -217,7 +217,7 @@ func TestAttachBytesAreAnAsset(t *testing.T) {
 	assert.Contains(t, text, "Error: "+toolAttach+": "+filestore.ErrNoStore.Error())
 
 	f.put(t, opsBundle, "ops/one", "---\ntype: Note\n---\nOne")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	foreign := &endpoint{t: t, url: served(t, srv), token: restricted}
 	text = foreign.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"odd.txt","content_base64":"`+encoded+`"}`)
@@ -324,7 +324,7 @@ func TestAttachBundleRestriction(t *testing.T) {
 	f.put(t, opsBundle, "ops/one", "---\ntype: Note\n---\nOne")
 	src := fileServer(t, "harbour.txt", attachBytes)
 	srv, _ := f.attachServer(t, hostOf(src))
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	e := &endpoint{t: t, url: served(t, srv), token: restricted}
 	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"`+src.URL+`/harbour.txt"}`)

@@ -136,7 +136,7 @@ func TestMemoryGetAnswersAnOutline(t *testing.T) {
 	assert.NotContains(t, e.must(toolMemoryGet, path+"}"), "outline")
 
 	// A token of the write scope alone is refused: memory_get is of read.
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryGet, path+`,"outline":true}`), `has no "read" scope`)
 }

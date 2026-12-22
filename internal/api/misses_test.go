@@ -174,7 +174,7 @@ func TestQueryMissesReach(t *testing.T) {
 	}{{"in-alpha", alpha.ID}, {"in-beta", beta.ID}, {"every", ""}} {
 		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", row.query, row.base, "fts", time.Millisecond, 0, nil, nil, new(false)))
 	}
-	reader, _, err := svc.CreateToken(t.Context(), "cli:test", "alpha-reader", []string{store.ScopeRead}, []string{"alpha"})
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), "cli:test", "alpha-reader", []string{store.ScopeRead}, []string{"alpha"})
 	require.NoError(t, err)
 
 	out := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
@@ -199,11 +199,11 @@ func TestQueryMissesRefusals(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/queries/misses?days=1&limit=500", admin, "").status, "a bound outside its limits is the nearest one")
 	// The object stands behind the scope the route needed before it: read alone lets a token read it.
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	empty := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
 	assert.Equal(t, attempts{WeakBy: "low_confidence"}, empty.Attempts, "no search in the window: every count and every share zero")
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/v1/queries/misses", writer, "").status)
 }

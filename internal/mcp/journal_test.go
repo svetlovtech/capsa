@@ -203,7 +203,7 @@ func (c *touchCounter) TouchToken(ctx context.Context, id string) error {
 func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 	counting := &touchCounter{Store: teststore.Store(t)}
 	svc := service.New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	srv := New(svc, &Options{Version: testVersion})
 	f := &fixture{srv: srv, svc: svc}

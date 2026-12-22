@@ -137,7 +137,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := statusView{Embeddings: h.svc.HasEmbeddings(), ProviderError: h.svc.ProviderFailure(), StaleEmbeddings: stale,
-		Reranker: h.svc.RerankerName(), Tools: h.svc.ToolGroups(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+		Reranker: h.svc.RerankerName(), Tools: h.svc.Tokens().ToolGroups(), ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
 	if h.database != nil {
 		db := &databaseView{Version: h.database.Version, Extensions: h.database.Extensions}
 		if db.Extensions == nil {

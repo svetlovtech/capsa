@@ -22,7 +22,7 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 	f.put(t, opsBundle, "tasks/third", "---\ntype: Task\ntitle: Third\n---\nThree.\n")
 	reader := f.endpoint(t, f.plain[tokenReader])
 	writer := f.endpoint(t, f.plain[tokenWriter])
-	one, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	one, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 
 	const paths = "memory_search or memory_list shows the paths of ops"
@@ -92,7 +92,7 @@ func TestForeignBundleIsUnknownOnWrites(t *testing.T) {
 	asks := func(c struct{ name, tool, args string }, slug string) string {
 		return strings.ReplaceAll(c.args, bearer, `"`+slug+`"`)
 	}
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-writer", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-writer", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	e := f.endpoint(t, restricted)
 	reader := f.endpoint(t, f.plain[tokenReader])

@@ -4,7 +4,8 @@ A plugin is a feature the process can run without. Tasks is the first.
 
 ## 1. What a plugin is
 
-A plugin is compiled in: no code moves between packages, and the registry
+A plugin is compiled in: nothing is loaded at run time; its package is
+`internal/ext/<id>`, compiled with the binary, and the registry
 (`internal/plugin`) is the index. An entry names a plugin by a stable,
 lower-case `id` — the setting, the console and the store use it — and says
 what the plugin owns: a **tool group**, whose tools and routes are the

@@ -39,7 +39,7 @@ func TestServerOnTheStoreAnswersReadyAndNamesTheDatabase(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get("/healthz", "").Code)
 	assert.Equal(t, http.StatusOK, get("/readyz", "").Code, "the store's database answers the probe")
 
-	admin, _, err := srv.svc.CreateToken(context.Background(), "test", "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := srv.svc.Tokens().CreateToken(context.Background(), "test", "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	rec := get("/api/admin/status", admin)
 	require.Equal(t, http.StatusOK, rec.Code)

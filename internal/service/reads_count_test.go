@@ -143,7 +143,7 @@ func TestReadsSumAndCountNothingOfWhatWasNotAsked(t *testing.T) {
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err = svc.PutConcept(t.Context(), writer, "another", "note", "---\ntype: Note\n---\nelsewhere\n")
 	require.NoError(t, err)
-	_, stranger, err := svc.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
+	_, stranger, err := svc.tokens.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
 	require.NoError(t, err)
 	_, err = svc.Search(t.Context(), stranger, &Query{Text: "backup", Bundle: "kb", Mode: ModeWord})
 	require.Error(t, err, "a foreign bundle answers as an unknown one")

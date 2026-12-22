@@ -129,7 +129,7 @@ func (f *deliveryFixture) withWebhook(bundles ...string) *deliveryFixture {
 	f.t.Helper()
 	tok := f.writer
 	if len(bundles) > 0 {
-		_, made, err := f.svc.CreateToken(f.t.Context(), "agent", "hooked-"+tok.Name, []string{store.ScopeRead}, bundles)
+		_, made, err := f.svc.tokens.CreateToken(f.t.Context(), "agent", "hooked-"+tok.Name, []string{store.ScopeRead}, bundles)
 		require.NoError(f.t, err)
 		tok = made
 	}
