@@ -30,7 +30,8 @@ _test | wc -l`, and the files naming it by `grep -l -i task`):
 | `internal/store` | 3 | 9 | 39 |
 | `internal/store/postgres` | 6, and `0005_task_leases.sql` | 19 | 71 |
 | `internal/store/storetest` | 8 | 26 | 75 |
-| `internal/mcp` | 2 (`tasks.go`, `tasks_context.go`) | 8 | 27 |
+| `internal/mcp` | 0 | 7 | 28 |
+| `internal/ext/tasks` | 4 (`tasks.go`, `tools.go`, `context.go`, `schemas.go`) | 4 | 4 |
 | `internal/api` | 1 (`tasks.go`) | 9 | 37 |
 | `okf` | 1 (`tasks.go`), and 31 lines of the linter | 5 | 15 |
 | `cmd/capsa` | 0 | 9 | 40 |
@@ -328,8 +329,9 @@ first.** The rows are cut before PGN3, in this order:
    **The seam stands:** the table is `toolLines` in `internal/mcp/tools_table.go`
    — one row a tool, its scope's bit alone — and `registerTools` walks it, the
    extensions' rows after the built-ins' through its last argument — `ToolLine` is the row by its
-    exported name (`toolLine` an alias), a plugin builds its rows with `Gated`, and the door asserts
-    `ToolGroup`; a fake of the tests goes through it, listed where the catalog holds its group and
+    exported name (`toolLine` an alias), a plugin builds its rows with `Gated` for the door's
+    `Door` at the mount (`Tools(door)`, `internal/mcp/door.go`), and the door asserts `ToolGroup`; a fake
+    of the tests goes through it, listed where the catalog holds its group and
     not registered where it does not.
 2. **ARC6 — the worker's list.** `RunWorker` (`server.go:467`) names fifteen
    calls in one loop, the tasks' janitor first (`:477`), and two passes are
@@ -396,8 +398,9 @@ template is a person's read.
 Structure never behaviour; a type alias for every moved name; the tests of
 the blast radius green before the first edit; one pull request of 100–500
 lines a step. The package is `internal/ext/tasks`: a plugin's package lives
-under `internal/ext/<id>`, importing the sdk, `okf`, the store's task family
-and the door that mounts it — and never a sibling plugin.
+under `internal/ext/<id>`, importing the sdk, `okf`, the store's task family,
+the door that mounts it — and, while the domain stands in the service (step 3),
+the service — and never a sibling plugin.
 
 | # | The step | Needs |
 | --- | --- | --- |
@@ -405,7 +408,7 @@ and the door that mounts it — and never a sibling plugin.
 | 2 | **The linter's lines** (`okf/lint.go`, `lint_file.go`: 31 lines name a Task) stay in `okf`, reading the rule from the sdk's table in place of the literal. `okf` imports nothing internal; the sdk is not internal. | ARC10 |
 | 3 | **The domain** — `internal/service/task_*.go`, 10 files — leaves for `internal/ext/tasks`, taking `sdk.Host` and the store's task family; `service.TaskCreate` and its siblings become aliases that call the plugin's, and the doors are edited none. | ARC5, ARC6, ARC9, ARC10 |
 | 4 | **The storage** — `internal/store/task_*.go` (3), `internal/store/postgres/task_*.go` (6) and the suite's 8 files — move behind the task family's interface; the suite's files move as they are and call their function beside the store. `0005_task_leases.sql` stays (§4, the ledger). | ARC9 |
-| 5 | **The doors** — `internal/mcp/tasks.go`, `tasks_context.go` (5 tools) and `internal/api/tasks.go` (17 routes) — become the plugin's `Tools()` and `Routes()`, mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
+| 5 | **The doors** — `internal/api/tasks.go` (17 routes) — becomes the plugin's `Routes()`; the five MCP tools are the plugin's rows already (`internal/ext/tasks/tools.go`, `context.go`: `Tools(door)` over `Door`), mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
 | 6 | **The janitor and the passes** — `server.go:687`, `:704` and `task_janitor.go` — become the plugin's `Passes()`; the hook's brief (`cmd/capsa/hook.go:154`) asks the registry, as to-day. | ARC6, step 3 |
 | 7 | **The console's files** — the Board, its data module and its four lines — become `ui/src/plugins/tasks/index.jsx`; `npm run build` and a commit of `internal/adminui/static/`. | §4's sixth seam, step 3 |
 | 8 | **The documents** — [tasks.md](tasks.md), [plugins.md](plugins.md)'s catalogue, the README's rows, the CHANGELOG. | 1–7 |
@@ -418,7 +421,10 @@ is the registration: the registry's entry carries the tasks' extension
 (`plugin.Attach`, from the composition root), its `Rules()` is the core's
 rule for the Task spelled again — the table keeps the core's, a type named
 twice keeping its first rule — and the domain stands in the service until
-step 3.
+step 3. The second cut is the tools': their five rows are the plugin's, built
+with `Gated` for the door's `Door` at the mount, the handlers in the plugin's
+package over the service; the tests of the door stay in its package and read
+the tools through the registry.
 
 ## 6. What is not in v1
 

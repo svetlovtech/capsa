@@ -52,7 +52,8 @@ func gated[In, Out any](row toolLine, h gomcp.ToolHandlerFor[In, Out]) toolLine 
 }
 
 // toolLines is the built-in groups' rows: the first rows of the table, before a plugin's group
-// appends its own (registerTools takes them as its last argument).
+// appends its own (registerTools takes them as its last argument) — the tasks' five among them, the
+// Tasks plugin's rows (internal/ext/tasks).
 func (s *Server) toolLines() []toolLine {
 	return []toolLine{
 		gated(toolLine{tool: searchTool, group: GroupMemory, core: true, scope: scRead}, s.search),
@@ -72,10 +73,5 @@ func (s *Server) toolLines() []toolLine {
 		gated(toolLine{tool: grepTool, group: GroupLiteral, scope: scRead}, s.grep),
 		gated(toolLine{tool: lintTool, group: GroupLint, scope: scRead}, s.lint),
 		gated(toolLine{tool: healthTool, group: GroupLint, scope: scRead}, s.health),
-		gated(toolLine{tool: taskListTool, group: GroupTasks, scope: scRead}, s.taskList),
-		gated(toolLine{tool: taskClaimTool, group: GroupTasks, scope: scWrite}, s.taskClaim),
-		gated(toolLine{tool: taskCreateTool, group: GroupTasks, scope: scWrite}, s.taskCreate),
-		gated(toolLine{tool: taskUpdateTool, group: GroupTasks, scope: scWrite}, s.taskUpdate),
-		gated(toolLine{tool: taskNoteTool, group: GroupTasks, scope: scWrite}, s.taskNote),
 	}
 }
