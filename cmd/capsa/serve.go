@@ -59,7 +59,7 @@ func serve(parent context.Context, c *cli) error {
 	defer stop()
 
 	srv := capsa.NewServer(&c.cfg, nil)
-	st, facts, readLedger, err := waitStore(ctx, &c.cfg)
+	st, facts, readLedger, err := waitStore(ctx, c)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -107,10 +107,10 @@ func serve(parent context.Context, c *cli) error {
 // waitStore opens the store, the compose way's wait: a database on a volume
 // takes a moment to open, so the door is asked again until the server answers.
 // Its words are the door's own; none carries the address.
-func waitStore(ctx context.Context, cfg *capsa.Config) (store.Store, postgres.Facts, capsa.ReadLedger, error) {
+func waitStore(ctx context.Context, c *cli) (store.Store, postgres.Facts, capsa.ReadLedger, error) {
 	deadline := time.Now().Add(serverWaitTimeout)
 	for {
-		st, facts, read, err := cfg.NewStore(ctx)
+		st, facts, read, err := c.openStore(ctx, &c.cfg)
 		if err == nil {
 			return st, facts, read, nil
 		}

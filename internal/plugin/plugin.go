@@ -113,6 +113,20 @@ func Extension(id string) (sdk.Extension, bool) {
 	return nil, false
 }
 
+// Attach sets the extension of a plugin the registry already holds: the composition root's call for a
+// plugin whose code is compiled in beside its entry. The root runs once a process and the tests build
+// many, so a second call for the same id replaces and never appends. A nil ext clears the entry — the
+// state of a plugin whose code carries none, and a test's way back. An id no plugin has is refused.
+func Attach(id string, ext sdk.Extension) error {
+	for i, p := range All {
+		if p.ID == id {
+			All[i].Ext = ext
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown plugin %q (%s)", id, strings.Join(ids(), ", "))
+}
+
 // Rules are the type rules of every registered extension, in the registry's order — the table the search
 // and the listings read, whichever way a plugin is set.
 func Rules() []sdk.TypeRule {
