@@ -56,6 +56,8 @@ var neverJSON = map[string]string{
 	"store.EvalCasesQuery":    "a page of a base's eval asked of the repository: a base, a filter, a cursor and a limit; the service builds it from the route's parameters",
 	"store.EvalCasesCursor":   "where a page of a base's eval stopped: the rank and the id of its last row; the service makes the route's opaque cursor from it",
 	"service.EvalQuery":       "a page of a base's eval as a door was asked for it: built by the service from the route's parameters",
+	"store.NearPairsQuery":    "a page of a base's duplicates asked of the repository: a base, an identity, a cursor and a limit; the service builds it from the route's parameters",
+	"service.DuplicatesQuery": "a page of a base's duplicates as a door was asked for it: built by the service from the route's parameters",
 	"store.WriteOptions":      "the conditions of a concept write, built by the service",
 	"store.AuditRow":          "what a write records with itself, built by the service",
 	"store.TaskRank":          "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
