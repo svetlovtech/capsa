@@ -383,7 +383,16 @@ is kept in the database (`connections.cursor`), a pass reads at most N changes
 (`CAPSA_CONNECTION_PAGE`, 100), each change upserts its row of `assets` — a new
 hash is `pending`, the same hash again changes nothing, a deletion is `gone`
 and its concept goes to the trash — and the cursor is written with the last
-change of the page, the audit row last. A provider that refuses (a 429, a 5xx,
+change of the page, the audit row last. A new hash makes the row new where it
+is the alone thing that moved: a change whose name, size and time are the
+stored concept's writes the concept nothing, and that write sets the row anew
+by its facts — `pending`, the new hash, fetched again — while the same hash
+again moves neither the row nor the audit log; a row ready with the write's
+hash is the write's, by its state alone nothing is set anew. A write that
+brings a concept back from the trash writes its file's row the same way: a row
+`gone` comes back `pending`. A write of the connection's kind that changes the
+concept nothing writes its audit row only where the file's row moved — a new
+hash, a mark above the row's, a row claimed. A provider that refuses (a 429, a 5xx,
 a timeout) ends the pass with nothing written past the last change that stood:
 the connection's `backoff` grows and its `next_pass_at` moves by the doubled
 delay, a minute to an hour; a token that ran out marks the connection `refused`
@@ -488,14 +497,37 @@ concept live: such an asset is absent still, and the next listing that does
 not name it finishes the deletion under the version the pass reads then — and
 under the listing's number, as its gone-write was: a page that named the file
 under the number since marks the row without a write, so the version did not
-move, and the trash finds the mark (`ErrAssetNamed`) and trashes nothing; a
+move, and the trash finds the mark (`ErrAssetNamed`) and trashes nothing —
+the pass writes the file back in the turn, as a page's change does: the live
+body, the row `pending` with the row's hash, the mark kept, and the trash is
+not asked again for it, at the reread and after its own gone-write alike; a
 gone asset whose concept is in the trash is taken already, and is not asked.
+A trash that won stands: a mark that lands after the trash committed is on
+the row of a concept in the trash, and the file stays there until the change
+log or the next listing names it again. A write-back that does not land — a
+rule refuses it — leaves the file as the refused trash did: the row `gone`,
+the concept live, the mark the listing's. Such an asset is absent still
+whatever its mark: the listing's number stands on the connection, and the
+pass asks again until the file is written back or trashed. The write-back
+lands only where the row is still gone with the hash the pass read
+(`AssetInput.BringBack`): a write that set the row since — a change of the
+file, another replica's write-back — answers `ErrAssetMoved`, nothing lands,
+and the file is that write's. The guard stands in every lane the write can
+take: over a body a rival's write brought back already the write changes
+nothing but the row, and the row is not written over that write's hash; over
+a concept in the trash that holds the live body the concept is not revived
+over it.
 Google Drive answers the envelope to a cursor that came in one or to none: a
 bare listing cursor of a first pass in progress is followed as it was.
 
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
-their hash, and the asset's `sha256` is written: the next ask opens the store.
+their hash, and the asset's `sha256` is written under the row as the ask read it
+— no hash, pending, the same source hash, size and modified time: a file that
+moved on under the ask is refused, and the next ask reads the row — to another
+hash, or, where the source gives none, to another size or modified time; a row
+a relist set gone under the ask, its hash unmoved, is refused alike. Another
+ask that fetched the file first is not a move: the ask opens the stored bytes.
 Never on a write's path, never in the pass.
 
 ### 4. A connection

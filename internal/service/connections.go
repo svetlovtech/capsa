@@ -576,6 +576,18 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 		ch.Hash == "" && a.ModifiedAt != nil && a.ModifiedAt.Equal(ch.ModifiedAt)) {
 		return false, nil
 	}
+	return s.writeChanged(ctx, b, c, ch, known, p, c.Listing, false, counts)
+}
+
+// writeChanged is a change's write of a file that is not the row's — a new one, a changed one, and one a refused
+// trash brings back (connection_relist.go): the live body with the row pending and the change's hash, through the
+// concept's write. known says the row stood, at the concept's path p; the file is counted created where it did
+// not and updated where it did. listed is the number the change was read under: a page's change carries the
+// connection's listing and marks its file with it, so a reconciliation that selected the file before this write
+// finds the mark and goes past it; a bring-back carries none, and the mark that refused its trash stands. back says
+// it is a bring-back: the change was built from the row, and the store lands the write only where the row is still
+// gone with the change's hash (AssetInput.BringBack).
+func (s *Service) writeChanged(ctx context.Context, b *store.Bundle, c *store.Connection, ch *source.Change, known bool, p string, listed int, back bool, counts *ConnectionCounts) (skipped bool, err error) {
 	name, filePath := ch.Name, ch.Path
 	if name == "" {
 		name = ch.ExternalID
@@ -587,10 +599,8 @@ func (s *Service) applyChange(ctx context.Context, repo store.Store, b *store.Bu
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
-	// The change was read under the connection's listing, where one stands: the write marks the file with its
-	// number, so a reconciliation that selected the file before this write finds the mark and goes past it.
 	in := &store.AssetInput{Kind: store.AssetConnection, ConnectionID: c.ID, ExternalID: ch.ExternalID, Name: name, Path: filePath,
-		MediaType: mediaType, Size: ch.Size, SourceHash: ch.Hash, Link: ch.Link, State: store.AssetPending, Listed: c.Listing}
+		MediaType: mediaType, Size: ch.Size, SourceHash: ch.Hash, Link: ch.Link, State: store.AssetPending, Listed: listed, BringBack: back}
 	if !ch.ModifiedAt.IsZero() {
 		m := ch.ModifiedAt
 		in.ModifiedAt = &m

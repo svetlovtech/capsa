@@ -387,6 +387,111 @@ func TestConnectionAssetIsFetchedOnDemand(t *testing.T) {
 	assert.Empty(t, lost.SHA256, "nothing was written for it")
 }
 
+// mediaRival is the source's client with another writer's step between an ask's read of the row and its
+// completion: under answers once, as the media the ask fetched has come back.
+type mediaRival struct {
+	rt    http.RoundTripper
+	under func()
+	armed bool
+	err   error
+}
+
+func (r *mediaRival) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.rt.RoundTrip(req)
+	if r.armed && strings.Contains(req.URL.RawQuery, "alt=media") {
+		r.armed = false
+		r.under()
+	}
+	return resp, err
+}
+
+// A fetch on demand under a write: the file moved on to another source hash between the ask's read of the row and
+// its completion — a change's write or the unchanged lane's renewal sets the row anew, pending and with no hash
+// still. The bytes the ask fetched are not the row's: nothing is written, the ask is refused, and the row stands
+// for the next ask. A with-the-server test: the pass, the ask and the rival's write.
+func TestConnectionAssetFetchIsRefusedWhereTheHashMovedUnderTheAsk(t *testing.T) {
+	f := newConnectionFixture(t)
+	f.svc.SetFileDir(t.TempDir())
+	b, err := f.svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	f.fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{f.driveFile("f1", "notes.txt", "12", "aa")}}})
+	f.fake.SetFiles(map[string]gdrivetest.File{
+		"f1": {ID: "f1", Name: "notes.txt", MimeType: "text/plain", Size: "12", MD5: "aa", Parents: []string{"root-folder"}},
+	}, map[string][]byte{"f1": []byte("hello, drive")})
+	c := f.connect(t)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	_, p, _ := f.asset(t, c.ID, "f1")
+
+	// The rival's write lands as the media comes back: the row anew under another source hash, pending, with no hash.
+	rival := &mediaRival{rt: gdrivetest.Client(f.fake).Transport, armed: true}
+	rival.under = func() {
+		_, rival.err = f.db.ExecContext(t.Context(), `UPDATE assets SET source_hash = 'bb', sha256 = NULL, state = $1
+			WHERE connection_id = $2 AND external_id = 'f1'`, store.AssetPending, c.ID)
+	}
+	f.svc.SetSourceClient(&http.Client{Transport: rival})
+
+	_, _, err = f.svc.OpenAsset(t.Context(), f.tok, f.slug, p)
+	require.NoError(t, rival.err, "the rival's write")
+	assert.ErrorIs(t, err, ErrVersionConflict, "the file changed under the ask: %v", err)
+	kept, err := f.repo.GetAsset(t.Context(), b, p)
+	require.NoError(t, err)
+	assert.Empty(t, kept.SHA256, "the bytes the ask fetched are not the row's: nothing was written")
+	assert.Equal(t, store.AssetPending, kept.State)
+	assert.Equal(t, "bb", kept.SourceHash)
+}
+
+// A fetch on demand under a relist, and of a file whose source gives no hash: the row moved under the ask in the
+// two ways its source hash does not tell — a listing's reconciliation set it gone with the hash as it was, and a
+// write set a hashless row anew at another size. The bytes the ask fetched are no row's: the ask is refused, nothing
+// is written, and the row stands for the next ask or the pass. A with-the-server test.
+func TestConnectionAssetFetchIsRefusedWhereTheRowMovedUnderTheAsk(t *testing.T) {
+	cases := []struct {
+		name  string
+		md5   string
+		set   string
+		state string
+		size  int64
+	}{
+		{name: "gone under the ask, its hash unmoved", md5: "aa", set: `state = $1, sha256 = NULL`, state: store.AssetGone, size: 12},
+		{name: "no hash, another size under the ask", md5: "", set: `size = 13, sha256 = NULL, state = $1`, state: store.AssetPending, size: 13},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConnectionFixture(t)
+			f.svc.SetFileDir(t.TempDir())
+			b, err := f.svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			f.fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{f.driveFile("f1", "notes.txt", "12", tc.md5)}}})
+			f.fake.SetFiles(map[string]gdrivetest.File{
+				"f1": {ID: "f1", Name: "notes.txt", MimeType: "text/plain", Size: "12", MD5: tc.md5, Parents: []string{"root-folder"}},
+			}, map[string][]byte{"f1": []byte("hello, drive")})
+			c := f.connect(t)
+			_, err = f.svc.ConnectionPass(t.Context())
+			require.NoError(t, err)
+			_, p, _ := f.asset(t, c.ID, "f1")
+
+			// The rival's write lands as the media comes back.
+			rival := &mediaRival{rt: gdrivetest.Client(f.fake).Transport, armed: true}
+			rival.under = func() {
+				_, rival.err = f.db.ExecContext(t.Context(), `UPDATE assets SET `+tc.set+`
+					WHERE connection_id = $2 AND external_id = 'f1'`, tc.state, c.ID)
+			}
+			f.svc.SetSourceClient(&http.Client{Transport: rival})
+
+			_, _, err = f.svc.OpenAsset(t.Context(), f.tok, f.slug, p)
+			require.NoError(t, rival.err, "the rival's write")
+			assert.ErrorIs(t, err, ErrVersionConflict, "the row moved under the ask: %v", err)
+			kept, err := f.repo.GetAsset(t.Context(), b, p)
+			require.NoError(t, err)
+			assert.Empty(t, kept.SHA256, "the bytes the ask fetched are no row's: nothing was written")
+			assert.Equal(t, tc.state, kept.State, "the row stands as the rival's write left it")
+			assert.EqualValues(t, tc.size, kept.Size)
+			assert.Equal(t, tc.md5, kept.SourceHash)
+		})
+	}
+}
+
 // listingRival is a provider whose pages of a listing a test names, each a function: one keeps the page before
 // the pass does, as another replica's write of the same page would.
 type listingRival struct {
@@ -504,6 +609,213 @@ func TestConnectionPassEndsWhereAnotherReplicaKeptTheListingsLastPageWithItsMark
 // rivalFile is a file a rival's page names.
 func rivalFile(id string) source.Change {
 	return source.Change{ExternalID: "id:" + id, Name: id + ".txt", MediaType: "text/plain", Size: 3, Hash: "h-" + id}
+}
+
+// aHashAloneRival is a connection of the rival's provider with one file its log named once, and the pass's
+// change of that file under the hash named: the name, the type, the size and the time are the concept's body,
+// the hash is the row's — so a change of the hash alone builds the stored concept byte for byte.
+func aHashAloneRival(t *testing.T) (f *connectionFixture, c *store.Connection, bundle *store.Bundle, change func(hash string) ConnectionCounts) {
+	t.Helper()
+	f = newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	bundle, err = f.repo.BundleByID(t.Context(), c.BundleID)
+	require.NoError(t, err)
+	change = func(hash string) ConnectionCounts {
+		t.Helper()
+		ch := rivalFile("b")
+		ch.Hash = hash
+		counts := ConnectionCounts{}
+		skipped, err := f.svc.applyChange(t.Context(), f.repo, bundle, c, &ch, &counts)
+		require.NoError(t, err)
+		require.False(t, skipped)
+		return counts
+	}
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, change("h-b"), "the log named the file once")
+	return f, c, bundle, change
+}
+
+// A change whose hash alone differs writes the concept nothing, and the store sets the file's row anew by its
+// facts: pending, the new hash, to be fetched again. The pass counts it updated; the concept's version stands.
+// Before, the row kept its old hash and the new bytes were never fetched.
+func TestConnectionPassSetsTheRowAnewWhereTheHashAloneMoved(t *testing.T) {
+	f, c, _, change := aHashAloneRival(t)
+	_, p, v := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, ConnectionCounts{Changes: 1, Updated: 1}, change("h-b-again"), "counted updated")
+	a, again, version := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, p, again, "the same concept")
+	assert.Equal(t, v, version, "the concept's version stands: the write changed nothing")
+	assert.Equal(t, "h-b-again", a.SourceHash, "the row carries the new hash")
+	assert.Equal(t, store.AssetPending, a.State)
+}
+
+// The same change over a concept a hand put in the trash between the pages: the write of the content the concept
+// holds brings it back, and the row is written with it — pending, the new hash, one version on. Before, the
+// revival marked the row alone and the file stayed as the trash found it.
+func TestConnectionPassBringsATrashedFileBackWithTheHashAloneMoved(t *testing.T) {
+	f, c, bundle, change := aHashAloneRival(t)
+	_, p, v := f.asset(t, c.ID, "id:b")
+	_, err := f.repo.TrashConcept(t.Context(), bundle.ID, p, store.WriteOptions{ExpectedVersion: v}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err, "a hand put the concept in the trash between the pages")
+	assert.Equal(t, ConnectionCounts{Changes: 1, Updated: 1}, change("h-b-once-more"), "counted updated")
+	a, _, version := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, v+1, version, "live again, one version on")
+	assert.Equal(t, "h-b-once-more", a.SourceHash, "the row carries the new hash")
+	assert.Equal(t, store.AssetPending, a.State)
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, p)
+	require.NoError(t, err, "the concept is live, not in the trash")
+}
+
+// markedBeforeTrash is the store of a pass whose own gone-write landed and whose trash after it comes behind a
+// page's mark: the mark lands through the inner store before the trash is asked.
+type markedBeforeTrash struct {
+	store.Store
+	mark func()
+	done bool
+}
+
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func (s *markedBeforeTrash) TrashConcept(ctx context.Context, bundleID, p string, o store.WriteOptions, audit store.AuditRow) (*store.Concept, error) {
+	if !s.done && o.Asset != nil && o.Asset.UnderListing > 0 {
+		s.done = true
+		s.mark()
+	}
+	return s.Store.TrashConcept(ctx, bundleID, p, o, audit)
+}
+
+// A page's mark between the pass's own gone-write and its trash: the gone-write landed — the row gone, the concept
+// live with the gone body — and the trash finds the mark and trashes nothing. The listing names the file, and the
+// pass writes it back in the turn, as it does after a reread: the row pending, the concept live with the live body,
+// counted updated, never gone — where before the row stood gone and marked, named by no listing again.
+func TestConnectionPassBringsAFileBackWhoseTrashAPagesMarkRefused(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	bundle, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+	_, pb, _ := f.asset(t, c.ID, "id:b")
+	marked := false
+	between := &markedBeforeTrash{Store: f.repo, mark: func() {
+		marked = true
+		standing, err := f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, standing.Cursor, "c-page", standing.NextPassAt, nil,
+			&store.ListingPage{IDs: []string{"id:b"}})
+		require.NoError(t, err)
+		require.True(t, landed, "the page landed its mark")
+	}}
+	// The relist names a alone: b is absent, its gone-write lands, and a page marks it before the pass's trash.
+	counts, status, err := f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	require.True(t, marked, "the mark landed between the gone-write and its trash")
+	assert.Zero(t, counts.Gone, "the trash held to the listing was refused: the page named the file")
+	assert.Equal(t, 1, counts.Updated, "and the file was written back in the turn")
+	a, _, v := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetPending, a.State, "the row is pending again")
+	concept, err := f.repo.GetConcept(t.Context(), bundle.ID, pb)
+	require.NoError(t, err, "the concept is live, not in the trash")
+	assert.Equal(t, v, concept.Version)
+	assert.Contains(t, concept.Content, "The file b.txt", "the live body, not the gone one")
+	standing, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	absent, err := f.repo.ConnectionAbsent(t.Context(), c.ID, standing.Listing, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, absent, "the file is not absent: the number clears")
+	assert.Zero(t, standing.Listing, "nothing is absent: the number is cleared")
+}
+
+// A write-back that does not land — a rule refuses it, here a row the rules refuse as a version met or a lease
+// would — leaves the file gone over a live concept, marked with the listing's number: the asset is absent still
+// whatever its mark, so the listing stands, and the next pass asks again and writes the file back — the listing is
+// whole then. Before, such a row was asked by no listing until one named the file again.
+func TestConnectionPassAsksAgainAWriteBackThatDidNotLand(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	bundle, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+	_, pb, _ := f.asset(t, c.ID, "id:b")
+	// Between the gone-write and its trash a page marks the file, and the row becomes one the rules refuse: the
+	// trash is refused as named, and the write-back that follows is skipped.
+	mediaType := func(v string) {
+		_, err := f.db.ExecContext(t.Context(), `UPDATE assets SET media_type = $1 WHERE connection_id = $2 AND external_id = 'id:b'`, v, c.ID)
+		require.NoError(t, err)
+	}
+	between := &markedBeforeTrash{Store: f.repo, mark: func() {
+		standing, err := f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, standing.Cursor, "c-page", standing.NextPassAt, nil,
+			&store.ListingPage{IDs: []string{"id:b"}})
+		require.NoError(t, err)
+		require.True(t, landed, "the page landed its mark")
+		mediaType("not a type")
+	}}
+	counts, status, err := f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	assert.Zero(t, counts.Gone, "the trash held to the listing was refused")
+	assert.Zero(t, counts.Updated, "nothing was written back")
+	a, _, _ := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetGone, a.State, "the row stays gone")
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, pb)
+	require.NoError(t, err, "the concept is live, not in the trash")
+	standing, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, standing.Listing, "the listing stands while the file is not brought back")
+	absent, err := f.repo.ConnectionAbsent(t.Context(), c.ID, standing.Listing, 0, 10)
+	require.NoError(t, err)
+	assert.Len(t, absent, 1, "gone over a live concept, the file is absent still")
+
+	// The rule refuses it no more: the next pass asks again, the file is written back and the listing is whole.
+	mediaType("text/plain")
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, standing)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	assert.Equal(t, 1, counts.Updated, "the file was written back")
+	a, _, _ = f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetPending, a.State, "the row is pending again")
+	standing, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Zero(t, standing.Listing, "nothing is absent: the number is cleared")
 }
 
 // relistLeavingBBehind lists a and b in two pages, then relists the folder with one page that names a alone: b is
