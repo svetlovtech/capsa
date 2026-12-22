@@ -52,17 +52,28 @@ func auditRow(ctx context.Context, tx *sql.Tx, a store.AuditRow, b *store.Bundle
 		changed = c
 	}
 	// The number follows the commits: it is read under the lock, so no row stands above the one this takes.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, auditLock); err != nil {
-		return mapErr(err)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (seq, at, action, bundle_id, path, changed, data)
-		VALUES ((SELECT COALESCE(max(seq), 0) + 1 FROM audit_log), clock_timestamp(), $1, $2, $3, $4, $5::jsonb)`,
-		a.Action, bundleID, path, changed, data)
+	seq, err := nextAuditNumber(ctx, tx)
 	if err != nil {
-		return mapErr(err)
+		return err
+	}
+	if err := insertAuditRow(ctx, tx, seq, a.Action, bundleID, path, changed, data); err != nil {
+		return err
 	}
 	// The row is in; a transaction that rolls back after it has counted one that never stood.
 	auditWritten.With().Inc()
+	return nil
+}
+
+// insertAuditRow is the one statement that writes a row of the audit log, in the caller's transaction and under the
+// number given: the number is the caller's to take — auditRow reads it under the audit's lock (nextAuditNumber),
+// and a move's row and a base's making's (migrateRow) take the number the home's transaction read there. bundleID
+// is nil for a row of no bundle; path is a concept's path or a bundle's slug; data is the row's, marshalled. It takes
+// no lock and counts nothing: auditRow counts the row it writes.
+func insertAuditRow(ctx context.Context, q execer, seq int64, action string, bundleID *string, path string, changed bool, data []byte) error {
+	if _, err := q.ExecContext(ctx, `INSERT INTO audit_log (seq, at, action, bundle_id, path, changed, data)
+		VALUES ($1, clock_timestamp(), $2, $3, $4, $5, $6::jsonb)`, seq, action, bundleID, path, changed, data); err != nil {
+		return mapErr(err)
+	}
 	return nil
 }
 
@@ -108,9 +119,9 @@ func unwrapStore(s store.Store) (*Store, bool) {
 // database, from one commit, stand the base's own row — the registry's, naming no database — and the audit row a
 // under the base's slug as the path, with detail; in the home, in the commit that ends the making, the same row.
 // Both stand under ONE number, the home's next: the move's way (moveBase) — the home takes the audit's lock and
-// reads the number under it, the row is written by hand in the base's database (migrateRow), and auditRow writes
-// it in the home under the same. So no cursor of the home's stands above a row of the base's, and the base's next
-// number is one past this one.
+// reads the number under it, the row is written in the base's database under the number given (migrateRow), and
+// auditRow writes it in the home under the same — both by the one statement, insertAuditRow. So no cursor of the
+// home's stands above a row of the base's, and the base's next number is one past this one.
 //
 // The base's row and the making's row appear together: a write that reaches the database while the base is made
 // finds both or none, and one that finds them takes a number above the making's. A failure after the base's
