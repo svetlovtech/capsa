@@ -123,6 +123,12 @@ func TestAttachIsTheDoor(t *testing.T) {
 	require.NoError(t, err)
 	var text map[string]any
 	require.NoError(t, json.Unmarshal(raw, &text))
+	// The figures of a text carry its reading's milliseconds — a clock's, never the same twice: the door and the
+	// tool are compared by every other figure.
+	delete(text, "ms")
+	if figures, ok := file["text"].(map[string]any); ok {
+		delete(figures, "ms")
+	}
 	assert.Equal(t, text, file["text"])
 
 	// The concept: a Document with the two keys of its source.
