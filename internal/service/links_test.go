@@ -119,6 +119,6 @@ func TestAMappedValueThatIsNoConceptIsDangling(t *testing.T) {
 	_, h, err := svc.LintHygieneAs(t.Context(), "kb")
 	require.NoError(t, err)
 	assert.Equal(t, 1, h.DanglingLinks)
-	assert.Equal(t, []okf.MissingTarget{{Target: "notes/gone.md", References: 1}}, h.MostWanted)
+	assert.Equal(t, []okf.MissingTarget{{Target: "notes/gone.md", References: 1, From: []okf.LinkPlace{{Path: "notes/c", Line: 6}}}}, h.MostWanted, "the target, and the concept and the line of the field that names it")
 	assert.Zero(t, h.UnknownKeys, "a mapped field is a key capsa reads")
 }

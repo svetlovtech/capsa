@@ -208,7 +208,10 @@ three times, interleaved).
 
 `LintReport.MissingTargets` counts each link target that is not in the bundle,
 with how many links point at it, the most wanted first. An absent list means
-every link resolved; the text format names the first five.
+every link resolved; the text format names the first five. Each target names
+where its links stand: `from` carries the concept's id and the line of the
+first `okf.MostLinkPlaces` of them, in path and line order, and `references`
+counts them all — a broken link is found without walking the graph.
 
 ### Directory or stored bundle
 
@@ -232,7 +235,7 @@ in one block printed after the verdict:
 ```
 Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.
 unknown keys most used: owner (2 concepts), priority (1 concept)
-1 link target nobody wrote; the most wanted: run/gone.md (1 reference)
+1 link target nobody wrote; the most wanted: run/gone.md (1 reference, from run/deploy.md:8)
 by folder (concepts, islands, unknown_keys, giants, one_word_titles, no_description):
   run                 2    2    1    0    1    2
   services            2    0    2    0    1    0

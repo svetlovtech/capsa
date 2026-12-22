@@ -55,6 +55,9 @@ func (snap *lintSnapshot) lintReport() *LintReport {
 	rep := *snap.report
 	rep.Findings = slices.Clone(rep.Findings)
 	rep.MissingTargets = slices.Clone(rep.MissingTargets)
+	for i := range rep.MissingTargets {
+		rep.MissingTargets[i].From = slices.Clone(rep.MissingTargets[i].From)
+	}
 	return &rep
 }
 
@@ -62,6 +65,9 @@ func (snap *lintSnapshot) lintReport() *LintReport {
 func (snap *lintSnapshot) lintHygiene() *Hygiene {
 	h := *snap.hygiene
 	h.MostWanted, h.Keys = slices.Clone(h.MostWanted), slices.Clone(h.Keys)
+	for i := range h.MostWanted {
+		h.MostWanted[i].From = slices.Clone(h.MostWanted[i].From)
+	}
 	h.ByFolder, h.ByType, h.ByWriter = slices.Clone(h.ByFolder), slices.Clone(h.ByType), slices.Clone(h.ByWriter)
 	return &h
 }

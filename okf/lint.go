@@ -230,8 +230,8 @@ type LintReport struct {
 	Infos    int       `json:"infos"`
 	// Files is how many files were linted.
 	Files int `json:"files"`
-	// MissingTargets are the link targets not in the bundle (OKF-I007), the most referenced first, a tie in target
-	// order; absent when every link resolves.
+	// MissingTargets are the link targets not in the bundle (OKF-I007, and a mapped field's that resolves inside
+	// it: CAPSA-W009), the most referenced first, a tie in target order; absent when every link resolves.
 	MissingTargets []MissingTarget `json:"missing_targets,omitempty"`
 }
 
@@ -241,7 +241,20 @@ type MissingTarget struct {
 	Target string `json:"target"`
 	// References is how many links point at it.
 	References int `json:"references"`
+	// From is where the links stand, the first MostLinkPlaces in path and line order: the target is found by
+	// the concept and the line that name it. References counts them all.
+	From []LinkPlace `json:"from"`
 }
+
+// LinkPlace is where a link to a target stands: the concept it is written in, by its id, and the line of the
+// concept's file.
+type LinkPlace struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+}
+
+// MostLinkPlaces is how many links a MissingTarget names.
+const MostLinkPlaces = 5
 
 // GiantBodyBytes is the size over which a body is a giant (CAPSA-W006): the
 // default byte budget of one answer (CAPSA_MCP_MAX_RESULT_BYTES, 32 KiB).
@@ -508,9 +521,9 @@ type linter struct {
 	// versionSeen is set once a root index.md was linted: the version is then the bundle's declared one.
 	versionSeen bool
 	// linked holds, per concept, the concepts its body links and its mapped fields resolve to and those that resolve to it;
-	// missing counts the targets that are not in the bundle.
+	// missing holds, per target that is not in the bundle, where each link to it stands.
 	linked  map[string]map[string]bool
-	missing map[string]int
+	missing map[string][]LinkPlace
 	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
 	mapped map[string]string
 	// required is the manifest's mapping of a type's name to the frontmatter fields its concepts carry; nil lints no
@@ -534,7 +547,7 @@ func newLinter(opts LintOptions, version string) *linter {
 	}
 	return &linter{now: now, version: version, counted: map[string]bool{},
 		files: map[string]bool{}, dirs: map[string]bool{}, concepts: map[string]*conceptSummary{},
-		linked: map[string]map[string]bool{}, missing: map[string]int{}, urlClient: opts.URLClient}
+		linked: map[string]map[string]bool{}, missing: map[string][]LinkPlace{}, urlClient: opts.URLClient}
 }
 
 func (l *linter) emit(id, p string, line int, msg, fix string) {
@@ -553,8 +566,15 @@ func (l *linter) emitf(id, p string, line int, format string, args ...any) {
 func (l *linter) report() *LintReport {
 	rep := &LintReport{Findings: l.sortFindings(), Errors: l.count(SeverityError),
 		Warnings: l.count(SeverityWarning), Infos: l.count(SeverityInfo), Files: l.linted}
-	for target, n := range l.missing {
-		rep.MissingTargets = append(rep.MissingTargets, MissingTarget{Target: target, References: n})
+	for target, places := range l.missing {
+		slices.SortFunc(places, func(a, b LinkPlace) int {
+			if a.Path != b.Path {
+				return strings.Compare(a.Path, b.Path)
+			}
+			return a.Line - b.Line
+		})
+		rep.MissingTargets = append(rep.MissingTargets, MissingTarget{Target: target, References: len(places),
+			From: slices.Clone(places[:min(len(places), MostLinkPlaces)])})
 	}
 	slices.SortStableFunc(rep.MissingTargets, func(a, b MissingTarget) int {
 		if a.References != b.References {
@@ -985,7 +1005,7 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 			l.emitf("OKF-W008", file, t.line, "%s names a file that is not in the bundle (§6.2)", t.key)
 		}
 	case !l.exists(resolved) && !l.dirs[resolved]:
-		l.missing[resolved]++
+		l.missing[resolved] = append(l.missing[resolved], LinkPlace{Path: c.id, Line: t.line})
 		l.emitf("OKF-I007", file, t.line, "the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
 	case t.key == "" && l.isConcept(resolved):
 		to := strings.TrimSuffix(resolved, ".md")
@@ -1013,7 +1033,7 @@ func (l *linter) mappedTarget(c *conceptSummary, t pendingTarget, state targetSt
 			l.toDeprecated(c, to, t.line, "the mapped field `"+t.key+"` points at")
 			return
 		}
-		l.missing[resolved]++
+		l.missing[resolved] = append(l.missing[resolved], LinkPlace{Path: c.id, Line: t.line})
 	}
 	l.emitf(ruleMappedMissing, c.id+".md", t.line, "the field %s names %q, which is not a concept of the bundle: no edge is made", t.key, t.target)
 }

@@ -76,7 +76,7 @@ func TestHygieneOfAStoredBundle(t *testing.T) {
 	assert.Equal(t, 1, h.Stale)
 	assert.Equal(t, 1, h.DanglingLinks)
 	assert.Equal(t, 1, h.MissingTargets)
-	assert.Equal(t, []okf.MissingTarget{{Target: "run/gone.md", References: 1}}, h.MostWanted)
+	assert.Equal(t, []okf.MissingTarget{{Target: "run/gone.md", References: 1, From: []okf.LinkPlace{{Path: "run/deploy", Line: 8}}}}, h.MostWanted, "the target, and where its link stands")
 
 	// The share is the row's to read: a row carries its concepts.
 	assert.Equal(t, []HygieneGroup{

@@ -569,8 +569,10 @@ func TestLintStoredBundle(t *testing.T) {
 	rep, err := LintBundle(&Bundle{Version: "0.3", Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow})
 	require.NoError(t, err)
 	assert.Equal(t, []string{findAI007, findAI007}, keysOf(rep, aName), "the asset is not stored, so its link reads as broken")
-	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}, {Target: "pic.png", References: 1}}, rep.MissingTargets,
-		"a tie in target order: the asset is a target nobody wrote too")
+	assert.Equal(t, []MissingTarget{
+		{Target: "gone.md", References: 1, From: []LinkPlace{{Path: "a", Line: 11}}},
+		{Target: "pic.png", References: 1, From: []LinkPlace{{Path: "a", Line: 11}}},
+	}, rep.MissingTargets, "a tie in target order: the asset is a target nobody wrote too; each names the concept and the line its link stands on")
 	assert.Equal(t, 2, rep.Files)
 
 	rep, err = LintBundle(&Bundle{Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow, OKFVersion: "0.2"})
@@ -622,17 +624,32 @@ func TestLintMissingTargets(t *testing.T) {
 		dName:     concept(titled("A lonely concept"), "# T\n\nItself, [again](d.md): no edge. See [wants](/wants.md) and [pic](/pic.png).\n"),
 	}
 	rep := lintFiles(t, files, LintOptions{Now: lintNow})
-	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 2}, {Target: "pic.png", References: 1}, {Target: "wants.md", References: 1}},
-		rep.MissingTargets)
+	assert.Equal(t, []MissingTarget{
+		{Target: "gone.md", References: 2, From: []LinkPlace{{Path: "c", Line: 11}, {Path: "c", Line: 11}}},
+		{Target: "pic.png", References: 1, From: []LinkPlace{{Path: "d", Line: 11}}},
+		{Target: "wants.md", References: 1, From: []LinkPlace{{Path: "d", Line: 11}}},
+	}, rep.MissingTargets, "a link a place: two links on one line are two references at one place")
 	assert.Equal(t, 4, countRule(rep, "OKF-I007"), "one finding a link, as before")
 	assert.Equal(t, []string{"d.md:0:CAPSA-I015", "d.md:11:OKF-I007", "d.md:11:OKF-I007"}, keysOf(rep, dName),
 		"a link out to a target nobody wrote leaves the concept an island")
 
 	rep = lintFiles(t, baseBundle(), LintOptions{Now: lintNow})
 	assert.Empty(t, rep.MissingTargets, "every link resolves")
+
 	raw, err := json.Marshal(rep)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "missing_targets", "absent, never null, when there is none")
+
+	// Each target names where its links stand: a target more links than MostLinkPlaces point at names
+	// the first of them, in path and line order, and References counts them all.
+	files = map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n"}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		files[id+".md"] = concept(titled(strings.ToUpper(id)), "# "+strings.ToUpper(id)+"\n\nSee [gone](/gone.md).\n")
+	}
+	rep = lintFiles(t, files, LintOptions{Now: lintNow})
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 7, From: []LinkPlace{
+		{Path: "a", Line: 11}, {Path: "b", Line: 11}, {Path: "c", Line: 11}, {Path: "d", Line: 11}, {Path: "e", Line: 11},
+	}}}, rep.MissingTargets)
 }
 
 // Hygiene is never an error: a bundle may be a mess and still conformant.
@@ -644,7 +661,7 @@ func TestLintHygieneIsNeverAnError(t *testing.T) {
 	assert.Equal(t, 2, rep.Warnings, "a key nobody knows and a giant body")
 	assert.Equal(t, []string{findI013, "c.md:0:CAPSA-I015", "c.md:1:OKF-I003", "c.md:2:OKF-I002", "c.md:3:CAPSA-W005", "c.md:4:CAPSA-I016", "c.md:6:CAPSA-W006", "c.md:9:OKF-I007"},
 		keysOf(rep), "an island too: a link to a target nobody wrote is no edge")
-	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}}, rep.MissingTargets)
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1, From: []LinkPlace{{Path: "c", Line: 9}}}}, rep.MissingTargets)
 }
 
 func countRule(rep *LintReport, id string) int {
