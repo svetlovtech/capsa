@@ -110,11 +110,11 @@ func Reads(t *testing.T, newStore Factory) {
 		assert.Zero(t, head, "the row grows no counter: the change feed never shows it")
 	})
 
-	// A type whose concepts are never current knowledge is left out of a listing by reads at every status, the
-	// not-current asked too — memory_list's door: a Task stored at stable is not current knowledge, and the
-	// listing's statuses alone let it through. The twin of the Tasks is listed; asked for the not-current, a
-	// deprecated concept is back and a Task is not.
-	t.Run("a Task is left out of a listing by reads at every status", func(t *testing.T) {
+	// A type whose concepts are never current knowledge is left out of the default of a listing by reads, whatever
+	// status one stands at — memory_list's door: a Task stored at stable is not current knowledge, and the
+	// listing's statuses alone let it through. The twin of the Tasks is listed; asked for the not-current, the
+	// page names every type as the listing by path does — a deprecated concept and the two Tasks are back.
+	t.Run("a Task is left out of the default of a listing by reads, whatever its status", func(t *testing.T) {
 		r := newStore(t)
 		b := seedBundle(t, r, "tasks")
 		specs := []conceptSpec{
@@ -127,7 +127,7 @@ func Reads(t *testing.T, newStore Factory) {
 			seedFull(t, r, b, &specs[i])
 		}
 		assert.Equal(t, []string{"notes/twin"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{}, 2)), "the default")
-		assert.Equal(t, []string{"notes/old", "notes/twin"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{IncludeNotCurrent: true}, 2)), "the not-current asked")
+		assert.Equal(t, []string{"notes/old", "notes/twin", "tasks/open", "tasks/stable"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{IncludeNotCurrent: true}, 2)), "the not-current asked")
 	})
 
 	t.Run("two writers growing one concept leave the sum", func(t *testing.T) {

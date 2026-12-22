@@ -348,7 +348,8 @@ first.** The rows are cut before PGN3, in this order:
    lists, built once at `Open`. **The seam stands:** the table is
    `store.TypeRules` in `internal/store/type_rules.go`, read at the store's
    open into two lists; the store's searches, listings and counts take them as
-   parameters. The default listings leave a Task out at every status with them.
+   parameters. The default listings — by path and by reads — leave a Task out
+   at every status with them; asked for the not-current, a listing names every type.
 4. **ARC9 — the composed store.** `store.Store` is one interface of 175
    methods (ARC1 B 1, on `9b2252c3`); the service's and the store's tests
    stand on PostgreSQL alone (`internal/teststore`). The families become
