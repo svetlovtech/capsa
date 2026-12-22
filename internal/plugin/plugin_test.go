@@ -258,3 +258,41 @@ func TestARegisteredPluginSGroupIsAGroup(t *testing.T) {
 	require.Equal(t, []string{GroupMemory, GroupTasks, GroupLint, "notes"}, def, "on by default when the plugin is")
 	require.Equal(t, append(slices.Clone(builtIn), "core", "literal", "notes"), GroupNames())
 }
+
+// Attach sets the extension of a plugin the registry already holds, and never appends: a second call
+// replaces the first. A nil clears the entry, and an id no plugin has is refused with the registry as
+// it was.
+func TestAttachSetsTheExtensionOfARegisteredPlugin(t *testing.T) {
+	info := Info{ID: "attachable", Title: "Attachable", Summary: "a plugin of the tests", Section: "/attachable"}
+	require.NoError(t, Register(info, nil))
+	t.Cleanup(func() { require.True(t, Unregister(info.ID)) })
+	before := len(All)
+	_, ok := Extension(info.ID)
+	require.False(t, ok, "registered without an extension, it carries none")
+
+	first := fakeExt{rules: []sdk.TypeRule{{Type: "First"}}}
+	require.NoError(t, Attach(info.ID, first))
+	got, ok := Extension(info.ID)
+	require.True(t, ok)
+	require.Equal(t, []sdk.TypeRule{{Type: "First"}}, got.Rules())
+	require.Contains(t, Rules(), sdk.TypeRule{Type: "First"})
+
+	second := fakeExt{rules: []sdk.TypeRule{{Type: "Second"}}}
+	require.NoError(t, Attach(info.ID, second))
+	got, ok = Extension(info.ID)
+	require.True(t, ok)
+	require.Equal(t, []sdk.TypeRule{{Type: "Second"}}, got.Rules(), "a second attach replaces")
+	require.Len(t, All, before, "and never appends: the registry keeps its length")
+	require.NotContains(t, Rules(), sdk.TypeRule{Type: "First"})
+
+	require.NoError(t, Attach(info.ID, nil))
+	_, ok = Extension(info.ID)
+	require.False(t, ok, "a nil clears the entry")
+	require.NotContains(t, Rules(), sdk.TypeRule{Type: "Second"})
+
+	err := Attach("ghost", first)
+	require.ErrorContains(t, err, `unknown plugin "ghost" (tasks`, "an id no plugin has is refused as Parse refuses it")
+	require.Len(t, All, before, "a refused attach adds no entry")
+	_, ok = Extension(info.ID)
+	require.False(t, ok, "and leaves the entries as they were")
+}

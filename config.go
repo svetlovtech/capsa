@@ -23,6 +23,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/ext/tasks"
 	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/plugin"
@@ -1682,6 +1683,11 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	}
 	svc.SetFileStore(fs)
 	svc.SetSources(sourceRegistry())
+	// The Tasks plugin is compiled in beside its entry: its extension is attached before the entries are
+	// read below, and its rule answers the core's own in the table of the types' rules.
+	if err := plugin.Attach(plugin.Tasks.ID, tasks.New()); err != nil {
+		return nil, fmt.Errorf("the tasks plugin: %w", err)
+	}
 	// Every registered extension that takes its Host after its construction is handed the service, once,
 	// before the first request (sdk.Hosted); a plugin built with the Host needs nothing here.
 	for _, e := range plugin.All {
