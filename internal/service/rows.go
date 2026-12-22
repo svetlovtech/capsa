@@ -99,7 +99,7 @@ func linksOfStored(src store.RelinkSource, m okf.Manifest) ([]store.LinkInput, e
 // its own (RelinkAll) sends every request unawaited but the last; an import
 // hands Unawaited. The store is given: the base's own for its import, the
 // home's for the pass over every base.
-func (s *Service) relinkBundleWith(ctx context.Context, repo store.Store, slug string, m okf.Manifest, opts ...store.SendOption) (int, error) {
+func (s *Service) relinkBundleWith(ctx context.Context, repo store.Links, slug string, m okf.Manifest, opts ...store.SendOption) (int, error) {
 	edges, err := repo.RelinkBundle(ctx, slug, "", func(src store.RelinkSource) ([]store.LinkInput, error) {
 		return linksOfStored(src, m)
 	}, opts...)

@@ -161,7 +161,7 @@ func shownWeight(rank int) int64 {
 // answered — row: the registry's row of the database the hit was read from, never the store, which a later batch may
 // have closed —, and the counts grow with that database's store held again (countShown).
 type readBatch struct {
-	repo   store.Store
+	repo   store.ReadCounts
 	row    *store.BundleDatabase
 	deltas []store.ReadDelta
 }
@@ -254,7 +254,7 @@ func (s *Service) countHeld(ctx context.Context, batches []readBatch) {
 // dropped. A failure is one log line of how many deltas were lost — a count, never a text — and never an
 // error to the caller: an answer is not lost for a count. The counts are the concept's own: they grow in the
 // store the concept was read from (repo).
-func (s *Service) countReads(ctx context.Context, repo store.Store, deltas []store.ReadDelta) {
+func (s *Service) countReads(ctx context.Context, repo store.ReadCounts, deltas []store.ReadDelta) {
 	if len(deltas) == 0 {
 		return
 	}

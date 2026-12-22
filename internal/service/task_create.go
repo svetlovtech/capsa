@@ -88,7 +88,7 @@ func (s *Service) bundleForNewTask(ctx context.Context, tok *store.Token, slug s
 
 // pathIsFree refuses the path of a concept that exists already (ErrExists);
 // any other failure of the read is the read's.
-func (s *Service) pathIsFree(ctx context.Context, repo store.Store, b *store.Bundle, p string) error {
+func (s *Service) pathIsFree(ctx context.Context, repo store.Concepts, b *store.Bundle, p string) error {
 	_, err := repo.GetConceptOf(ctx, b, p)
 	switch {
 	case err == nil:
@@ -119,7 +119,7 @@ func normalizeDependencies(self string, deps []string) ([]string, error) {
 }
 
 // dependenciesExist refuses a dependency that is not an existing task of the bundle.
-func (s *Service) dependenciesExist(ctx context.Context, repo store.Store, bundleID string, deps []string) error {
+func (s *Service) dependenciesExist(ctx context.Context, repo store.Concepts, bundleID string, deps []string) error {
 	for _, id := range deps {
 		c, err := repo.GetConcept(ctx, bundleID, id)
 		switch {

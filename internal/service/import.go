@@ -520,7 +520,7 @@ func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]im
 func fileDiffers(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
 
 // waysUnder is ways over the bundle's stored concepts as StoredHashes answers them.
-func waysUnder(ctx context.Context, repo store.Store, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
+func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
 	for i, row := range rows {

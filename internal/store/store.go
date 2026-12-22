@@ -10,9 +10,39 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// Store is what the service and the other packages need of a store: every method of the store on PostgreSQL
-// that a package outside it calls. A method that only the store itself calls stays out of it.
+// Store is the whole of the store on PostgreSQL: the families' interfaces together, every method of the store that a
+// package outside it calls. A method that only the store itself calls stays out of it. A consumer that opens a
+// database and hands the store on takes Store; one that calls the methods of one family takes that family alone.
 type Store interface {
+	AuditLog
+	Bundles
+	Databases
+	Chunks
+	Concepts
+	Listings
+	Links
+	Search
+	Near
+	Pulse
+	QueryLog
+	Statistics
+	Journal
+	Versions
+	Life
+	Tasks
+	Files
+	Connections
+	Tokens
+	Usage
+	ReadCounts
+	Users
+	Plugins
+	Review
+	EvalCases
+}
+
+// AuditLog is the audit log and the change feed read from it: a write's row, the head, the pages. Its types: types.go (AuditEntry, Change).
+type AuditLog interface {
 	Audit(ctx context.Context, tokenID, actor, action, bundleID, path string, detail json.RawMessage) error
 	RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	AuditAfter(ctx context.Context, since int64, limit int) ([]AuditEntry, error)
@@ -25,6 +55,13 @@ type Store interface {
 	Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error)
 	ChangesOf(ctx context.Context, since int64, limit int, bundleIDs []string, path string) ([]Change, int64, error)
 	RecentChanges(ctx context.Context, limit int, bundleIDs []string) ([]Change, int64, error)
+	// ChangesPending counts the changes of the feed after the cursor, of the given bundles alone (none: every
+	// bundle) — what a webhook with that cursor still has to post.
+	ChangesPending(ctx context.Context, after int64, bundleIDs []string) (int64, error)
+}
+
+// Bundles is the registry of the bases: a bundle's row made, read, changed and deleted, by slug, by id and by database. Its types: types.go (Bundle, BundleWithCount, BundleDatabase).
+type Bundles interface {
 	UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, opts ...SendOption) (*Bundle, error)
 	CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *AuditRow) (*Bundle, error)
 	// StoreBundle stores a bundle as it is given, its id included — the registry's row of a base in the home,
@@ -51,6 +88,13 @@ type Store interface {
 	// UpdateBundle changes the title and the description of a stored bundle, the rest of its record as it stands,
 	// and its audit row in the same transaction. The slug never changes; an unknown slug is ErrNotFound.
 	UpdateBundle(ctx context.Context, slug, title, description string, audit *AuditRow) (*Bundle, error)
+	// BundleByID is a bundle's row by its id — the pass of the connections reads it to write into the bundle a
+	// connection is bound to. An unknown id is ErrNotFound.
+	BundleByID(ctx context.Context, id string) (*Bundle, error)
+}
+
+// Databases is the databases of the installation from the home's own pool, and a base moved to a database of its own. Its types: migrate.go (OpenDatabase, BaseMigration).
+type Databases interface {
 	// A database of the instance, from the home's own pool: whether the role may make one (and its name, for
 	// the grant), whether one stands, and a database made from a template or dropped.
 	CreateDatabaseRight(ctx context.Context) (role string, may bool, err error)
@@ -79,6 +123,10 @@ type Store interface {
 	// number, the home's next: no cursor of the home's stands above a row of the base's, and the base's next
 	// number is one past it. own is the store on PostgreSQL, or a wrapper over it (Unwrapper).
 	StartOwnBase(ctx context.Context, own Store, b *Bundle, a AuditRow, detail map[string]any) error
+}
+
+// Chunks is a concept's chunks: counted, listed, their vectors made and kept, their words normalised. Its types: types.go (ChunkInput, PendingChunk, ChunkKey), chunk_sidecar.go, chunks.go.
+type Chunks interface {
 	CountPendingChunks(ctx context.Context, bundleID, model string) (int, error)
 	CountChunks(ctx context.Context) (int64, error)
 	CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error)
@@ -90,6 +138,12 @@ type Store interface {
 	ListPendingChunksAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingChunk, error)
 	ListPendingChunksOf(ctx context.Context, conceptID int64, model string) ([]PendingChunk, error)
 	ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) ([]ChunkSummary, error)
+	FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error)
+	CountChunksWithoutNorm(ctx context.Context) (int, error)
+}
+
+// Concepts is a concept's row: read, written under its options, taken to the trash and brought back, and the hashes an import compares. Its types: types.go (Concept, ConceptWrite, WriteOptions, UpsertConceptResult), trash.go.
+type Concepts interface {
 	GetConcept(ctx context.Context, bundleID, path string) (*Concept, error)
 	GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error)
 	// StoredConceptOf is the concept as it stands under its path, live or in the trash — the pre-read of a write
@@ -130,19 +184,13 @@ type Store interface {
 	// UpsertConceptsIn is UpsertConceptIn for a list: every concept in ONE transaction, each under the options of
 	// its own write. refused is the place in the list of the write whose answer the error is (−1 when none).
 	UpsertConceptsIn(ctx context.Context, ws []ConceptWrite, b *Bundle, actor string) (res []UpsertConceptResult, refused int, err error)
-	FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error)
-	CountChunksWithoutNorm(ctx context.Context) (int, error)
-	BundleGraph(ctx context.Context, bundleID string, opts GraphOptions) (nodes []GraphNode, links []GraphLink, near []GraphNearEdge, err error)
-	SearchGrep(ctx context.Context, needle string, f *Filter, limit int) ([]Hit, error)
-	EnsureSubstring(ctx context.Context) error
-	ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error)
-	// ListLinks is one page of a concept's links after a position, with how many the direction names
-	// before the page.
-	ListLinks(ctx context.Context, conceptID int64, dir LinkDirection, after *LinkPos, limit int) (rows []Neighbor, total int, err error)
-	// LinkersTo lists the live concepts whose edges reach the concept — each once by the kind of its edge, in path order
-	// then by kind — with their files: who names it, for a rename that carries every link to it.
-	LinkersTo(ctx context.Context, conceptID int64) ([]Inbound, error)
-	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
+	ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]ImportBase, error)
+	StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error)
+	UpsertConceptInSeq(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error)
+}
+
+// Listings is the listings of a base: its concepts by slug, by prefix, by type and by a filter, its tree. Its types: listings.go (ConceptSummary), tree.go.
+type Listings interface {
 	ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]ConceptSummary, error)
 	ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]ConceptSummary, error)
 	// ListConceptPaths names the live concepts a filter keeps, in path order, and how many it keeps in all: rows are the
@@ -162,12 +210,65 @@ type Store interface {
 	BundleTree(ctx context.Context, slug string, q TreeQuery) (*Tree, error)
 	ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error)
 	ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error)
+}
+
+// Links is the links between concepts: the graph, a concept's neighbours, the relink of a bundle, the counts and the meta of a listing's row. Its types: graph.go, linkers.go, listing_meta.go, relink.go, types.go (LinkInput, Neighbor, LinkDirection, LinkPos, DependencyEdge).
+type Links interface {
+	BundleGraph(ctx context.Context, bundleID string, opts GraphOptions) (nodes []GraphNode, links []GraphLink, near []GraphNearEdge, err error)
+	ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error)
+	// ListLinks is one page of a concept's links after a position, with how many the direction names
+	// before the page.
+	ListLinks(ctx context.Context, conceptID int64, dir LinkDirection, after *LinkPos, limit int) (rows []Neighbor, total int, err error)
+	// LinkersTo lists the live concepts whose edges reach the concept — each once by the kind of its edge, in path order
+	// then by kind — with their files: who names it, for a rename that carries every link to it.
+	LinkersTo(ctx context.Context, conceptID int64) ([]Inbound, error)
+	ListDependsOn(ctx context.Context, conceptIDs []int64) ([]DependencyEdge, error)
+	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
+	CountLinks(ctx context.Context, bundleID string) (int, error)
+	// ConceptMeta reads the tags and the time of the last change of the concepts named by their keys (`slug/path`):
+	// one row for each that stands and is not in the trash. One request for a whole page, whatever its size.
+	// No keys is no statement: an empty answer.
+	ConceptMeta(ctx context.Context, keys []string) ([]ConceptMeta, error)
+	// LinkCounts reads how many links each concept named by its keys has, both ways — an edge that leaves it and one
+	// that reaches it, to a concept that is not in the trash —; a concept without links is a row of zero, and a key
+	// that is not there answers no row. One request. No keys is no statement: an empty answer.
+	LinkCounts(ctx context.Context, keys []string) ([]LinkCount, error)
+}
+
+// Search is the searches over one filter (the vectors', the words', the similar, the literal, the grep) and the switch of the words' normalisation. Its types: types.go (Filter, StaleFilter, Hit), literal.go.
+type Search interface {
+	SearchGrep(ctx context.Context, needle string, f *Filter, limit int) ([]Hit, error)
+	EnsureSubstring(ctx context.Context) error
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
+	SetNormalisedWords(on bool)
+	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
+	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
+	// SearchSimilar answers when the word search answers no row: the chunks nearest to the text by trigram
+	// similarity, over the normalised words and the same filter. Nil when the normalisation (CAPSA_FTS_NORM) is
+	// off, when the text names no term, or for a bundle outside the token's restriction. No row is nil, not an
+	// error: the caller answers that nothing was found.
+	SearchSimilar(ctx context.Context, text string, f *Filter) ([]Hit, error)
+	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
+	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
+	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
+	RefreshSearchStatistics(ctx context.Context) error
+}
+
+// Near is the near edges made from the stored vectors: the pass, a concept's edges, how many wait. Its types: near.go (NearEdge).
+type Near interface {
 	NearPass(ctx context.Context, model, after string, limit int) (made int, next string, err error)
 	NearOf(ctx context.Context, conceptID int64, model string, limit int) (edges []NearEdge, pending bool, err error)
 	CountNearWaiting(ctx context.Context) (int64, error)
+}
+
+// Pulse is the ticks of the change feed and of the query log over a window. Its types: pulse.go (ChangeTick, QueryTick).
+type Pulse interface {
 	ChangeTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []ChangeTick, cut bool, err error)
 	QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error)
+}
+
+// QueryLog is the query log: a search written, read, folded and pruned. Its types: types.go (QueryLogEntry, QueryStats), querylog_misses.go, querylog_pages.go.
+type QueryLog interface {
 	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, opts ...SendOption) error
 	// QueryMisses is the list of what the agents asked and did not find over the window [from, until), in the
 	// given bundles — none given, every bundle — after a cursor (the zero one: from the first row), at most
@@ -175,6 +276,15 @@ type Store interface {
 	// the counts and the page alike: the window is the first page's read's on every page.
 	QueryMisses(ctx context.Context, from, until time.Time, bundleIDs []string, after *QueryMissCursor, limit int) (*QueryMisses, error)
 	RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error)
+	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
+	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)
+	QueryStats(ctx context.Context) ([]QueryStats, error)
+	FoldQueryLog(ctx context.Context, limit int, now time.Time) (int, error)
+	PruneQueryLog(ctx context.Context, before time.Time, limit int) (int, error)
+}
+
+// Statistics is the counts of the days the console reads: the recent documents, the trends, the freshness. Its types: recent.go, trends.go, freshness.go.
+type Statistics interface {
 	// RecentConcepts is the documents first written since the time, over the live concepts of the given bundles —
 	// none given, every bundle: the count by bundle, and the newest limit of them, the newest first. A Task is
 	// not a document, and a concept in the trash is not counted.
@@ -188,11 +298,10 @@ type Store interface {
 	// at now: every one, those past their stale_after and those whose stale_after is malformed, apart. One
 	// statement answers every count.
 	Freshness(ctx context.Context, now time.Time, bundleIDs []string) ([]FreshnessCounts, error)
-	QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error)
-	QueryByID(ctx context.Context, id int64) (QueryLogEntry, error)
-	QueryStats(ctx context.Context) ([]QueryStats, error)
-	FoldQueryLog(ctx context.Context, limit int, now time.Time) (int, error)
-	PruneQueryLog(ctx context.Context, before time.Time, limit int) (int, error)
+}
+
+// Journal is the journal of the calls: one row written, a page read, the oldest pruned — and one page of a base's reads, grouped by the callers that read its documents or by the documents and their readers. Its types: journal.go (JournalEntry, JournalFilter, JournalReadsQuery, JournalReadsPage).
+type Journal interface {
 	// Journal writes one call of the journal: identifiers alone, no counter and no audit row. JournalPage reads
 	// the rows after a cursor, oldest first, of the kind, the token and the bundle named, and the head;
 	// PruneJournal deletes the oldest rows before a time.
@@ -207,37 +316,30 @@ type Store interface {
 	// then the id; one with no read is last. Only a call that named the base, carries a concept's key and was
 	// answered counts — as the journal screen classes an answer. One statement; no content is read.
 	JournalReads(ctx context.Context, q JournalReadsQuery) (*JournalReadsPage, error)
+}
+
+// Versions is a concept's versions listed, read and pruned, and the bases of the concepts an import reads. Its types: versions.go (VersionSummary, ImportBase, StoredConcept), types.go (Version).
+type Versions interface {
 	// PruneVersions deletes at most limit versions that stand under keep — every concept's newest keep versions
 	// stay — and answers how many it took. keep under 1 deletes nothing.
 	PruneVersions(ctx context.Context, keep, limit int) (int, error)
-	RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error)
-	CountLinks(ctx context.Context, bundleID string) (int, error)
-	// ConceptMeta reads the tags and the time of the last change of the concepts named by their keys (`slug/path`):
-	// one row for each that stands and is not in the trash. One request for a whole page, whatever its size.
-	// No keys is no statement: an empty answer.
-	ConceptMeta(ctx context.Context, keys []string) ([]ConceptMeta, error)
-	// LinkCounts reads how many links each concept named by its keys has, both ways — an edge that leaves it and one
-	// that reaches it, to a concept that is not in the trash —; a concept without links is a row of zero, and a key
-	// that is not there answers no row. One request. No keys is no statement: an empty answer.
-	LinkCounts(ctx context.Context, keys []string) ([]LinkCount, error)
-	SetNormalisedWords(on bool)
+	ListVersions(ctx context.Context, conceptID int64) ([]Version, error)
+	ListVersionsPage(ctx context.Context, conceptID int64, before, limit int) ([]VersionSummary, error)
+	GetVersion(ctx context.Context, conceptID int64, n int) (*Version, error)
+}
+
+// Life is the store's life in a process: the wake it answers a write with, its connections closed, its database asked, the sends it kept. Its types: send.go (ResendStats).
+type Life interface {
 	SetWake(s *feedsignal.Signal)
 	// Close releases the store's connections to the database: a process's end.
 	Close() error
 	// Ping asks the store's database for one answer: the door's own probe, /readyz and a start's wait answer it.
 	Ping(ctx context.Context) error
 	Resends() ResendStats
-	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)
-	SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
-	// SearchSimilar answers when the word search answers no row: the chunks nearest to the text by trigram
-	// similarity, over the normalised words and the same filter. Nil when the normalisation (CAPSA_FTS_NORM) is
-	// off, when the text names no term, or for a bundle outside the token's restriction. No row is nil, not an
-	// error: the caller answers that nothing was found.
-	SearchSimilar(ctx context.Context, text string, f *Filter) ([]Hit, error)
-	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
-	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
-	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
-	RefreshSearchStatistics(ctx context.Context) error
+}
+
+// Tasks is a task's lease, its notes and its rank. Its types: types.go (TaskLease, ClaimedTaskRow, StaleTask, AnnouncedLease), task_notes.go, task_rank.go, tasks.go.
+type Tasks interface {
 	ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, error)
 	// AnnounceTaskLeases is the janitor's announcement: up to limit live leases — in_progress, not ran out — with a
 	// third of the lease's length or less left and not announced get their stamp, and the audit row audit names — its
@@ -263,6 +365,10 @@ type Store interface {
 	// base's database.
 	RenewTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error)
 	ReleaseTaskLease(ctx context.Context, baseID string, conceptID int64, tokenID string) (bool, error)
+}
+
+// Files is a base's files, the blobs and the assets: stored, read, counted, fetched on demand, stamped by a picture's pass, and the bound of a blob's write. Its types: blobs.go, assets.go, types.go (ConceptContent).
+type Files interface {
 	// PutBlob stores a file of a base as it is given: the next size bytes of r, under their SHA-256 — 64
 	// lower-case hex characters — and the media type the client gives them with. One write, one transaction,
 	// with its audit row (nil: none). Nothing of the blob is held whole, whatever its size. The bound
@@ -321,6 +427,31 @@ type Store interface {
 	SetImageVector(ctx context.Context, conceptID int64, version int, model string, ord int, vec []float32) (bool, error)
 	SetAssetUnembedded(ctx context.Context, conceptID int64, reason, model string, version int) (bool, error)
 	MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error)
+	// AssetFetched is a fetch on demand's write: the sha256 of the asset under a concept's path and its state at
+	// read, under the hash the asker read ("" a row that had none) and the state pending — one guarded statement,
+	// as a cursor is: false when the row is no longer as it was read, another ask having fetched it first, and
+	// the audit row it is given is written only where it landed. An unknown path is ErrNotFound.
+	AssetFetched(ctx context.Context, b *Bundle, path, expect, sha256 string, audit AuditRow) (bool, error)
+	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
+	// ListAssets answers one page of a base's assets whose concept is live, the newest row first by its id, after
+	// the cursor — the listing of the console's page of a base's files (docs/files.md §6): a row beside its
+	// concept's path, one row more than the limit saying whether a page stands after it. The query's state and
+	// connection narrow the page; neither names none.
+	ListAssets(ctx context.Context, b *Bundle, q AssetListQuery, after *AssetListCursor, limit int) (*AssetListPage, error)
+	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
+	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
+	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,
+	// ends in an error and never in a quiet end. An unknown blob of the base is ErrNotFound.
+	GetBlob(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, io.ReadCloser, error)
+	// CountBlobs answers how many blobs the database holds and their bytes: two counts, for the statistics.
+	CountBlobs(ctx context.Context) (BlobSizes, error)
+	// SetFileMax is the bound of a blob's write, in bytes: CAPSA_FILE_MAX_MB as the configuration reads it.
+	// Zero or below is the store's default (DefaultFileMax). Called before the first write.
+	SetFileMax(bytes int64)
+}
+
+// Connections is the connections, a folder of a provider a bundle's files are followed by, and the assets a pass reads by the provider's id. Its types: connections.go (Connection, ListingPage, AbsentAsset).
+type Connections interface {
 	// The connections — a folder of a provider one bundle's files are followed by (docs/files.md §4). The doors'
 	// writes — CreateConnection, UpdateConnection, DeleteConnection — take their audit row and write it last, in
 	// the write's own transaction; a view answers the row without the secret (Connection) and the secret is read by
@@ -363,30 +494,10 @@ type Store interface {
 	ConnectionDue(ctx context.Context, id int64) error
 	WakeConnections(ctx context.Context, ids []int64) (int, error)
 	ConnectionsOfProvider(ctx context.Context, provider string) ([]Connection, error)
-	// AssetFetched is a fetch on demand's write: the sha256 of the asset under a concept's path and its state at
-	// read, under the hash the asker read ("" a row that had none) and the state pending — one guarded statement,
-	// as a cursor is: false when the row is no longer as it was read, another ask having fetched it first, and
-	// the audit row it is given is written only where it landed. An unknown path is ErrNotFound.
-	AssetFetched(ctx context.Context, b *Bundle, path, expect, sha256 string, audit AuditRow) (bool, error)
-	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
-	// ListAssets answers one page of a base's assets whose concept is live, the newest row first by its id, after
-	// the cursor — the listing of the console's page of a base's files (docs/files.md §6): a row beside its
-	// concept's path, one row more than the limit saying whether a page stands after it. The query's state and
-	// connection narrow the page; neither names none.
-	ListAssets(ctx context.Context, b *Bundle, q AssetListQuery, after *AssetListCursor, limit int) (*AssetListPage, error)
-	// BundleByID is a bundle's row by its id — the pass of the connections reads it to write into the bundle a
-	// connection is bound to. An unknown id is ErrNotFound.
-	BundleByID(ctx context.Context, id string) (*Bundle, error)
-	// GetBlob answers a blob's bytes as they were written — a stream over the driver's binary COPY of the row,
-	// never the bytes held whole — beside its row. The caller closes the stream, and the connection it reads on
-	// goes back then: a stream left open holds one. A blob cut short of its size, or a stream not of the row,
-	// ends in an error and never in a quiet end. An unknown blob of the base is ErrNotFound.
-	GetBlob(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, io.ReadCloser, error)
-	// CountBlobs answers how many blobs the database holds and their bytes: two counts, for the statistics.
-	CountBlobs(ctx context.Context) (BlobSizes, error)
-	// SetFileMax is the bound of a blob's write, in bytes: CAPSA_FILE_MAX_MB as the configuration reads it.
-	// Zero or below is the store's default (DefaultFileMax). Called before the first write.
-	SetFileMax(bytes int64)
+}
+
+// Tokens is the tokens, with the cursors of their webhooks. Its types: types.go (Token, WebhookCursor, TokenWebhook, TokenAccount).
+type Tokens interface {
 	CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error)
 	CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error)
 	// CreateTokenWithExpiry is CreateTokenWithGroups with the token's life: expiresAt nil is no expiry.
@@ -437,14 +548,19 @@ type Store interface {
 	// WebhookCursorFailed records, on that log, a post the receiver did not take — as WebhookFailed does on the
 	// home's, the backoff and the given up that log's alone. It stands as WebhookCursorDelivered does.
 	WebhookCursorFailed(ctx context.Context, id, database string, cursor int64, status, attempts int, nextAttemptAt *time.Time) error
-	// ChangesPending counts the changes of the feed after the cursor, of the given bundles alone (none: every
-	// bundle) — what a webhook with that cursor still has to post.
-	ChangesPending(ctx context.Context, after int64, bundleIDs []string) (int64, error)
+}
+
+// Usage is the use of the providers: the rows the meter grows and the day's page. Its types: usage.go (UsageRow).
+type Usage interface {
 	GrowUsage(ctx context.Context, deltas []usage.Delta, opts ...SendOption) error
 	// Grow is the usage meter's sink (usage.Sink): the deltas grow their rows. A process binds its meter to the
 	// store as this interface, never to one store's concrete type.
 	Grow(ctx context.Context, deltas []usage.Delta) error
 	UsageRows(ctx context.Context, since time.Time, limit int) ([]UsageRow, error)
+}
+
+// ReadCounts is a concept's counts of use: grown by a read, read by id and by path, listed by, the weeks pruned. Its types: reads.go, reads_weekly.go.
+type ReadCounts interface {
 	// GrowReads adds each delta to the row of its concept and — in the same transaction, under the same guard — to
 	// the concept's row of the record of the weeks for the week the caller names, a Monday by WeekStart: the read
 	// writes its own week. A delta of nothing makes no row. No audit row, no feed.
@@ -463,6 +579,10 @@ type Store interface {
 	// at most limit, the order taken before the cut. A Task and a concept in the trash are in no row. bundleIDs is
 	// the statement's filter. Beside them: whether a row of the record stands, and its first week.
 	ReadsGrowth(ctx context.Context, last, before time.Time, minReads, limit int, bundleIDs []string) ([]WeekReads, WeeksStanding, error)
+}
+
+// Users is the console's accounts, with their grants and their sessions. Its types: users.go (User, Grant, Member, Hand, Session).
+type Users interface {
 	CreateUser(ctx context.Context, login, passwordHash string, audit *AuditRow) (*User, error)
 	CreateUserAs(ctx context.Context, login, passwordHash, role string, grants []Grant, audit *AuditRow) (*User, error)
 	SetUserRole(ctx context.Context, id, role string, audit *AuditRow) error
@@ -483,6 +603,19 @@ type Store interface {
 	GetUser(ctx context.Context, id string) (*User, error)
 	GetUserByLogin(ctx context.Context, login string) (*User, error)
 	ListUsers(ctx context.Context) ([]User, error)
+	// SetUserPassword replaces a user's password and ends the user's sessions — in one transaction, under
+	// one audit row — unless keepSessions is set. It answers how many sessions ended.
+	SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *AuditRow) (int, error)
+	SetUserDisabled(ctx context.Context, id string, disabled bool, audit *AuditRow) error
+	CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *AuditRow) (*Session, error)
+	GetSession(ctx context.Context, hash string) (*Session, error)
+	DeleteSession(ctx context.Context, hash string, audit *AuditRow) error
+	DeleteUserSessions(ctx context.Context, userID string, audit *AuditRow) (int, error)
+	ExpireSessions(ctx context.Context, limit int) (int, error)
+}
+
+// Plugins is the plugins' rows. Its types: plugins.go (PluginState).
+type Plugins interface {
 	// PluginStates answers every plugin's row, by id: the plugins the console has set. A plugin never set stands
 	// in no row.
 	PluginStates(ctx context.Context) ([]PluginState, error)
@@ -490,6 +623,10 @@ type Store interface {
 	// last, and a row that cannot be written takes the state back with it. The store knows no registry: an id is
 	// the service's to check.
 	SetPluginState(ctx context.Context, state PluginState, audit AuditRow) error
+}
+
+// Review is the marks of the review: the candidates read, a mark written, the marks cleared. Its types: review.go (ReviewCounts, ReviewSource, ReviewMark, ReviewSourceChange).
+type Review interface {
 	// ReviewSourceChanged answers the candidates of the reason source_changed of one base by path behind after ("" from
 	// the first), at most limit, and both counts of the base: Open — how many candidates it still asks about — and
 	// Standing — how many marks still stand. A candidate marked for the revisions it stands in is none of the page's.
@@ -505,6 +642,10 @@ type Store interface {
 	// ClearReviewMark deletes the mark of the note's path in the base and writes its audit row in the same transaction.
 	// A mark that stands in no row is ErrNotFound and writes no row.
 	ClearReviewMark(ctx context.Context, bundleID, path string, audit AuditRow) error
+}
+
+// EvalCases is the cases of the measure: read, kept, dropped, their results written. Its types: eval_cases.go (EvalCase, EvalCaseResult, EvalCaseResultWrite).
+type EvalCases interface {
 	// EvalCases answers the cases of the given bases — none given, every base's — oldest first. The answer is
 	// never a nil list.
 	EvalCases(ctx context.Context, bundleIDs []string) ([]EvalCase, error)
@@ -522,21 +663,6 @@ type Store interface {
 	// answers the cases that regressed there: solved at the run before, not solved at this one. A case that
 	// stands in no row, or in another base, is left out. The result is a count of use: no audit row.
 	SetEvalCaseResults(ctx context.Context, bundleID string, results []EvalCaseResultWrite, at time.Time) (regressed []int64, err error)
-	// SetUserPassword replaces a user's password and ends the user's sessions — in one transaction, under
-	// one audit row — unless keepSessions is set. It answers how many sessions ended.
-	SetUserPassword(ctx context.Context, id, passwordHash string, keepSessions bool, audit *AuditRow) (int, error)
-	SetUserDisabled(ctx context.Context, id string, disabled bool, audit *AuditRow) error
-	CreateSession(ctx context.Context, userID, hash string, ttl time.Duration, audit *AuditRow) (*Session, error)
-	GetSession(ctx context.Context, hash string) (*Session, error)
-	DeleteSession(ctx context.Context, hash string, audit *AuditRow) error
-	DeleteUserSessions(ctx context.Context, userID string, audit *AuditRow) (int, error)
-	ExpireSessions(ctx context.Context, limit int) (int, error)
-	ListVersions(ctx context.Context, conceptID int64) ([]Version, error)
-	ListVersionsPage(ctx context.Context, conceptID int64, before, limit int) ([]VersionSummary, error)
-	GetVersion(ctx context.Context, conceptID int64, n int) (*Version, error)
-	ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]ImportBase, error)
-	StoredHashes(ctx context.Context, bundleID string) (map[string]StoredConcept, error)
-	UpsertConceptInSeq(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error)
 }
 
 // Unwrapper is a store that stands over another and answers the one it wraps. An opener may put a wrapper over the

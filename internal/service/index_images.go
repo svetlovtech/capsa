@@ -222,7 +222,7 @@ func (s *Service) imageOf(ctx context.Context, p *store.PendingImage) (embed.Ima
 // many were stored: never under what was committed, for the stamp cannot fail apart from the vector. A concept
 // written again meanwhile took nothing — its old chunk's vector is the new write's to embed, and its asset's state
 // is that write's.
-func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []store.PendingChunk, vecs [][]float32) (int, error) {
+func (s *Service) storeImages(ctx context.Context, repo store.Files, chunks []store.PendingChunk, vecs [][]float32) (int, error) {
 	if len(vecs) != len(chunks) {
 		return 0, fmt.Errorf("store embeddings: %d vectors for %d pictures", len(vecs), len(chunks))
 	}
@@ -244,7 +244,7 @@ func (s *Service) storeImages(ctx context.Context, repo store.Store, chunks []st
 // the version the pass read: a concept written again since is not judged, and nothing is counted. A state the store
 // writes not ends the step with its error: the judgement is the step's work, and a pass that could not record it does
 // not answer that it did. What was judged before it stands counted.
-func (s *Service) imageUnembedded(ctx context.Context, repo store.Store, c *store.PendingChunk, reason string, total *IndexResult) error {
+func (s *Service) imageUnembedded(ctx context.Context, repo store.Files, c *store.PendingChunk, reason string, total *IndexResult) error {
 	changed, err := repo.SetAssetUnembedded(ctx, c.ConceptID, reason, s.chunkIdentity(), c.Version)
 	if err != nil {
 		return fmt.Errorf("set the state of %s: %w", c.Path, err)

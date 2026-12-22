@@ -1384,7 +1384,7 @@ var errTemplateRefused = errors.New("the role may not make a database")
 // is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a template
 // another session holds. Nothing here fails a start: what could not be done is one line with no address, and a template
 // made half-way is dropped.
-func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *slog.Logger) {
+func (c *Config) EnsureTemplate(ctx context.Context, home store.Databases, logger *slog.Logger) {
 	if !c.DatabasePerBase {
 		return
 	}
@@ -1399,7 +1399,7 @@ func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *s
 // address. admin is the address of a superuser, given by capsa init alone and empty elsewhere: a template made here takes
 // its two extensions there, for a role that may make a database is refused them where neither is trusted; with nothing
 // given they are the role's, as they are in every database of an installation.
-func (c *Config) StandTemplate(ctx context.Context, home store.Store, admin string) error {
+func (c *Config) StandTemplate(ctx context.Context, home store.Databases, admin string) error {
 	stands, err := home.HasDatabase(ctx, store.TemplateDatabase)
 	if err != nil {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
@@ -1437,7 +1437,7 @@ const (
 // once more, which opens it and brings it to the head; one its maker has not finished is waited for, briefly. A
 // template that does not stand after an error is the refusal as it is: the role may not make it. The error says what
 // stood in the way and never an address.
-func (c *Config) templateDoor(home store.Store) func(context.Context) error {
+func (c *Config) templateDoor(home store.Databases) func(context.Context) error {
 	if !c.DatabasePerBase {
 		return nil
 	}
@@ -1464,7 +1464,7 @@ func (c *Config) templateDoor(home store.Store) func(context.Context) error {
 // makeTemplate makes the template from template0, as the role, which owns it then and copies it when a base is made, and
 // with both extensions: at admin's address when a superuser's is given, else the role's. What was made when the extensions
 // failed is dropped, best-effort, and both are named.
-func (c *Config) makeTemplate(ctx context.Context, home store.Store, admin string) error {
+func (c *Config) makeTemplate(ctx context.Context, home store.Databases, admin string) error {
 	role, may, err := home.CreateDatabaseRight(ctx)
 	if err != nil {
 		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
