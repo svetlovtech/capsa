@@ -1012,7 +1012,7 @@ func closedStore(t *testing.T) store.Store {
 func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	var logs bytes.Buffer
 	svc, _, db := faultService(t)
-	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	svc.console.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
 	// The audit row of a refused login cannot be written: the failure is logged.
