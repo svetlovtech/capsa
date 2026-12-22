@@ -336,10 +336,11 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidWebhook), // an address under the rule of a webhook (service.validWebhook)
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
 		errors.Is(err, service.ErrInvalidMerge), errors.Is(err, service.ErrNotVerifiable),
-		errors.Is(err, service.ErrInvalidDepth),   // a bundle's tree asked for a depth that is not a number from 1 to 8
-		errors.Is(err, service.ErrInvalidLimit),   // a page of a bundle's tree asked over 500 rows
-		errors.Is(err, service.ErrInvalidReadsBy), // a page of a base's reads asked by a side that is not one of the two, or narrowed twice
-		errors.Is(err, service.ErrFeedRefusal),    // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
+		errors.Is(err, service.ErrInvalidDepth),      // a bundle's tree asked for a depth that is not a number from 1 to 8
+		errors.Is(err, service.ErrInvalidLimit),      // a page of a bundle's tree asked over 500 rows
+		errors.Is(err, service.ErrInvalidReadsBy),    // a page of a base's reads asked by a side that is not one of the two, or narrowed twice
+		errors.Is(err, service.ErrInvalidEvalResult), // a page of a base's eval asked for a result that is not one of the five, or with a cursor of another page
+		errors.Is(err, service.ErrFeedRefusal),       // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),
 		errors.Is(err, service.ErrUnknownPlugin),                                                                                      // a plugin named by an id no plugin has
