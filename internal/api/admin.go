@@ -192,7 +192,7 @@ func (h *Handler) holding(group string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r) // an administrator's session: every group, on every route
 			return
 		}
-		if !h.svc.HoldsGroup(tok, group) {
+		if !h.svc.Console().HoldsGroup(tok, group) {
 			httpx.WriteError(w, http.StatusForbidden, fmt.Sprintf("this caller (%s) has no %q tool group", tok.Name, group))
 			return
 		}

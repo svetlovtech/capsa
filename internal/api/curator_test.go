@@ -28,7 +28,7 @@ const (
 // seedCurator stores the files of the curator's routes and answers the admin's token.
 func seedCurator(t *testing.T, svc *service.Service, jwt string) *store.Token {
 	t.Helper()
-	admin, err := svc.Authenticate(t.Context(), jwt)
+	admin, err := svc.Tokens().Authenticate(t.Context(), jwt)
 	require.NoError(t, err)
 	for p, file := range map[string]string{curatorPath: curatorFile, curatorOldPath: curatorStale, curatorKeepPth: curatorKeep, curatorDropPth: curatorDrop} {
 		_, _, err := svc.PutConcept(t.Context(), admin, slugOps, p, file)
@@ -109,24 +109,24 @@ func TestCuratorVerifyRefused(t *testing.T) {
 	seedCurator(t, svc, jwt)
 	path := curatorBase + "/verify/" + curatorPath
 	for _, scopes := range [][]string{{store.ScopeRead}, {store.ScopeWrite, store.ScopeRead}} {
-		plain, _, err := svc.CreateToken(t.Context(), nameTest, "weak-"+scopes[0], scopes, nil)
+		plain, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "weak-"+scopes[0], scopes, nil)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, path, plain, "{}").status, scopes)
 	}
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, methodPOST, path, "", "{}").status)
-	_, err := svc.AddUserAs(t.Context(), "cli", "bob", alicePassword, service.RoleUser, []string{slugOps})
+	_, err := svc.Console().AddUserAs(t.Context(), "cli", "bob", alicePassword, service.RoleUser, []string{slugOps})
 	require.NoError(t, err)
 	rec := write(h, from(t, http.MethodPost, "/api/admin/login", `{"login":"bob","password":"a password long enough"}`))
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	r := get(t, h, carrying(from(t, http.MethodPost, path, "{}"), sessionCookie(t, rec).Value))
 	assert.Equal(t, http.StatusForbidden, r.status, "a member's session")
 
-	plain, _, err := svc.CreateToken(t.Context(), nameTest, "curator", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, []string{slugOps})
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "curator", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, path, plain, "{}").status, "its own bundle")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/ghost/verify/"+curatorPath, plain, "{}").status, "a foreign bundle is as unknown")
 
-	admin, err := svc.Authenticate(t.Context(), jwt)
+	admin, err := svc.Tokens().Authenticate(t.Context(), jwt)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), admin, slugOps, "tasks/t", "---\ntype: Task\ntitle: A task\nstatus: open\n---\nDo it.\n")
 	require.NoError(t, err)
@@ -174,10 +174,10 @@ func TestCuratorMergeRoute(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, path, jwt, `{"keep":"`+curatorDropPth+`"}`).status, "a path named twice")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, curatorBase+"/merge/howto/ghost", jwt, `{"keep":"`+curatorKeepPth+`"}`).status)
-	plain, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite, store.ScopeRead}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, path, plain, `{"keep":"`+curatorKeepPth+`"}`).status, "the door is the admin's in this step")
-	curator, _, err := svc.CreateToken(t.Context(), nameTest, "curator", []string{store.ScopeAdmin}, []string{slugOps})
+	curator, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "curator", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), mustToken(t, svc, jwt), slugOps, "notes/again", "---\ntype: Note\n---\nAgain.\n\n# More\n\nmore\n")
 	require.NoError(t, err)
@@ -188,7 +188,7 @@ func TestCuratorMergeRoute(t *testing.T) {
 // mustToken is the token a plaintext authenticates.
 func mustToken(t *testing.T, svc *service.Service, plaintext string) *store.Token {
 	t.Helper()
-	tok, err := svc.Authenticate(t.Context(), plaintext)
+	tok, err := svc.Tokens().Authenticate(t.Context(), plaintext)
 	require.NoError(t, err)
 	return tok
 }

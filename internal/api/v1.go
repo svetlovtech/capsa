@@ -472,7 +472,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 		if tok != nil && rt.scope != "" && !tok.HasScope(rt.scope) {
 			continue
 		}
-		if !h.svc.HoldsGroup(tok, rt.group) { // the door answers a route of a group the token lacks 403
+		if !h.svc.Console().HoldsGroup(tok, rt.group) { // the door answers a route of a group the token lacks 403
 			continue
 		}
 		if _, off := h.pluginOff(rt.group); off { //nolint:contextcheck // held in memory // the door answers a route of a plugin that is off 404

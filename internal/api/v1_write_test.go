@@ -24,7 +24,7 @@ const (
 func newV1WriteFix(t *testing.T) v1Fix {
 	t.Helper()
 	f := newV1Fix(t)
-	w, err := f.svc.Authenticate(t.Context(), f.writer)
+	w, err := f.svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	_, _, err = f.svc.PutConcept(t.Context(), w, slugOps, "howto/deploy", v1ContentDeploy)
 	require.NoError(t, err)

@@ -60,7 +60,7 @@ func TestAdminPulseFreshnessIsTheConsolesAndAnswersARestrictedToken(t *testing.T
 		_, _, err := svc.PutConcept(t.Context(), writer, c.slug, c.path, docStale(c.path, c.staleAfter))
 		require.NoError(t, err, c.path)
 	}
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r := call(t, h, http.MethodGet, "/api/admin/pulse/freshness", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -75,7 +75,7 @@ func TestAdminPulseFreshnessIsTheConsolesAndAnswersARestrictedToken(t *testing.T
 
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/pulse/freshness", admin, "").status, "the console alone")
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/api/admin/pulse/freshness", "", "").status)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/pulse/freshness", reader, "").status, "the scope read is enough")
 }

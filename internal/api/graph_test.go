@@ -72,7 +72,7 @@ func TestAdminBundleGraph(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/graph", admin, "").status)
 
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/graph", restricted, "").status)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
@@ -90,7 +90,7 @@ func nearAPI(t *testing.T) (mux *http.ServeMux, admin string, paths []string) {
 	mux = http.NewServeMux()
 	h.Register(mux)
 	var err error
-	admin, _, err = svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err = svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	paths = []string{"notes/a", "notes/b", "notes/c"}
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
@@ -159,7 +159,7 @@ func TestAdminBundleGraphNearWithoutAProvider(t *testing.T) {
 	assert.InDelta(t, float64(2), r.obj()["near_pending"], 0, "both stars wait for the pass")
 	assert.NotContains(t, r.obj(), "near", "no edge is made")
 
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/graph?near=1", restricted, "").status, "a foreign bundle reads as not found")

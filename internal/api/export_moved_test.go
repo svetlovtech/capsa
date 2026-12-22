@@ -46,7 +46,7 @@ func TestAnExportOverHTTPBelowABaseMoveWritesWhatChangedBeforeTheMove(t *testing
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)
-	reader, _, err := svc.CreateToken(ctx, "agent", "export-reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(ctx, "agent", "export-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 
 	after, err := svc.FeedHead(ctx, "older")

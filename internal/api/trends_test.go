@@ -95,7 +95,7 @@ func TestAdminTrendsWindowIsBounded(t *testing.T) {
 func TestAdminTrendsIsTheWholeInstallation(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"`+slugOps+`","title":"Ops"}`).status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/trends", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/trends", admin, "").status, "the admin API alone")
