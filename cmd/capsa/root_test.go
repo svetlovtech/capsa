@@ -15,6 +15,7 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
 func TestCLILoad(t *testing.T) {
@@ -92,6 +93,42 @@ func TestCLIService(t *testing.T) {
 		_, err := c.service()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "embeddings configuration: embeddings provider:")
+	})
+}
+
+// The CLI's one door to a database is the configuration's: beside the store it answers what the start read and
+// how the ledger is read, and its error is the door's own — under the setting's name, with neither the CLI's
+// wording nor an address in it.
+func TestCLIOpenStore(t *testing.T) {
+	loaded := loadedCLI(t)
+	c := &cli{logger: slog.New(slog.DiscardHandler)}
+	st, facts, read, err := c.openStore(t.Context(), &loaded.cfg)
+	require.NoError(t, err)
+	require.NotNil(t, st)
+	t.Cleanup(func() { _ = st.Close() })
+	require.NoError(t, st.Ping(t.Context()), "the store answers")
+	assert.NotEmpty(t, facts.Version, "what the start read of the database stands beside the store")
+	require.NotNil(t, read, "and how its ledger is read")
+	applied, _, err := read(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, applied, "the ledger of a database at the schema")
+
+	t.Run("the server does not answer", func(t *testing.T) {
+		closed := &cli{cfg: capsa.Config{DatabaseURL: "postgres://nobody@127.0.0.1:1/capsa"}, logger: slog.New(slog.DiscardHandler)}
+		st, _, _, err := closed.openStore(t.Context(), &closed.cfg)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL", "the door names the setting")
+		assert.Contains(t, err.Error(), "does not answer", "the door's own words, the server's message none")
+		assert.NotContains(t, err.Error(), "open the database", "the CLI's wording is the caller's, never the door's")
+		assert.NotContains(t, err.Error(), "127.0.0.1", "no address is in it")
+		assert.Nil(t, st)
+	})
+	t.Run("no database is named", func(t *testing.T) {
+		none := &cli{logger: slog.New(slog.DiscardHandler)}
+		st, _, _, err := none.openStore(t.Context(), &none.cfg)
+		require.ErrorIs(t, err, postgres.ErrNotURL, "the door's refusal, before anything is sent")
+		assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL")
+		assert.Nil(t, st)
 	})
 }
 
