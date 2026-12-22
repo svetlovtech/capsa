@@ -845,7 +845,7 @@ func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outli
 	after := okf.SplitSections(out)
 	if bc, dup := newDuplicate(o, after); dup {
 		existing, found := firstOf(bc, o)
-		if found && ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
+		if found && subtreeText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
 			return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
 		}
 		heading, where := placeOf(bc)
@@ -974,9 +974,11 @@ func firstOf(bc string, o *okf.Outline) (int, bool) {
 	return 0, false
 }
 
-func ownText(body string, o *okf.Outline, i int) string {
+// subtreeText is the text of section i under its heading, its subsections among it, trimmed and with
+// line feeds alone: what an append wrote, or what stands there against it.
+func subtreeText(body string, o *okf.Outline, i int) string {
 	sec := o.At(i)
-	return strings.ReplaceAll(strings.TrimSpace(body[sec.Start+sec.HeadingLen:o.End(i)]), "\r\n", "\n")
+	return strings.ReplaceAll(strings.TrimSpace(body[sec.Start+sec.HeadingLen:o.SubtreeEnd(i)]), "\r\n", "\n")
 }
 
 // placeOf says where a breadcrumb's heading sits: its text, and under the breadcrumb above it or at

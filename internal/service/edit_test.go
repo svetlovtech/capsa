@@ -349,6 +349,20 @@ func TestEditConceptAppendAndTheTextsHeadingLines(t *testing.T) {
 	op, heading := editInfoOfPath(t, repo, "own/retry")
 	assert.Equal(t, "append", op)
 	assert.EqualValues(t, 4, heading, "the row of the retry names the heading the text is under")
+
+	// A text with subsections: its retry is the no-op too, the whole block compared — a text that differs
+	// under the same heading is refused.
+	put("own/blocks")
+	withDays := &Edit{Section: "History", Append: true, Content: "first\n\n### Day\n\none\n"}
+	_, _, err = appending("own/blocks", withDays)
+	require.NoError(t, err)
+	v, changed, err = appending("own/blocks", &Edit{Section: "History", Append: true, Content: "## History\n\nfirst\n\n### Day\n\none\n"})
+	require.NoError(t, err)
+	assert.False(t, changed, "the same block, with its heading line: a retried append")
+	assert.Equal(t, 2, v.Version, "no second version")
+	_, _, err = appending("own/blocks", &Edit{Section: "History", Append: true, Content: "first\n\n### Day\n\nanother\n"})
+	require.ErrorIs(t, err, ErrInvalidSection, "the same heading, another text under a subsection")
+	assert.Contains(t, err.Error(), `the heading "History" exists under "Guide"`)
 }
 
 // withoutOwnHeading reads the first line of a text the way an append does.
