@@ -114,3 +114,103 @@ func Journal(t *testing.T, newStore Factory) {
 		assert.Len(t, rows, 2, "the refused row is not there")
 	})
 }
+
+// JournalReads is the suite of a base's reads, through the store: what counts as a read — a call that named the
+// base, carries a concept's key and was answered, as the journal screen classes an answer —, the page of the
+// callers beside the installation's tokens, its order and its cursor, the two narrowed pages, and the figures the
+// listing's keys ask for.
+func JournalReads(t *testing.T, newStore Factory) {
+	t.Helper()
+	ctx := t.Context()
+	r := newStore(t)
+	at := time.Date(2026, 12, 21, 19, 0, 0, 0, time.UTC)
+	row := func(minute int, tokenID, actor, bundle, target string, targets []string, kind, name, status string) store.JournalEntry {
+		return store.JournalEntry{At: at.Add(time.Duration(minute) * time.Minute), TokenID: tokenID, Actor: actor, Kind: kind, Name: name, Bundle: bundle,
+			Target: target, Targets: targets, Status: status, Ms: 2}
+	}
+	agent, err := r.CreateToken(ctx, "agent", "hash-a", "mem_", []string{store.ScopeRead}, nil, nil)
+	require.NoError(t, err)
+	ops, err := r.CreateToken(ctx, "ops", "hash-o", "mem_", []string{store.ScopeRead}, nil, nil)
+	require.NoError(t, err)
+	idle, err := r.CreateToken(ctx, "idle", "hash-i", "mem_", []string{store.ScopeRead}, nil, nil)
+	require.NoError(t, err)
+	const session = "ses-1"
+	rows := []store.JournalEntry{
+		row(0, agent.ID, "agent", "ops", "ops/a", nil, store.JournalTool, "memory_get", store.JournalAnswered),
+		row(1, agent.ID, "agent", "ops", "ops/b", nil, store.JournalTool, "memory_get", store.JournalAnswered),
+		row(2, agent.ID, "agent", "ops", "ops/a", nil, store.JournalAPI, "GET /api/v1/bundles/{slug}/concepts/{path...}", "200"),
+		row(3, ops.ID, "admin:ops", "ops", "ops/a", nil, store.JournalAPI, "GET /api/admin/bundles/{slug}/concepts/{path...}", "200"),
+		// The three that count nowhere: a refused call, a failed one, and a call that read no concept.
+		row(3, ops.ID, "admin:ops", "ops", "ops/c", nil, store.JournalAPI, "GET /api/admin/bundles/{slug}/concepts/{path...}", "404"),
+		row(3, ops.ID, "admin:ops", "ops", "ops/a", nil, store.JournalTool, "memory_get", store.JournalIsError),
+		row(4, ops.ID, "admin:ops", "ops", "", nil, store.JournalTool, "memory_search", store.JournalAnswered),
+		// A session is no row of the tokens; a read of several keeps its list; another base's rows are another base's.
+		row(5, session, "user:ada", "ops", "ops/b", []string{"ops/b", "ops/c"}, store.JournalTool, "memory_get", store.JournalAnswered),
+		row(6, agent.ID, "agent", "notes", "notes/x", nil, store.JournalTool, "memory_get", store.JournalAnswered),
+	}
+	for _, e := range rows {
+		require.NoError(t, r.Journal(ctx, e))
+	}
+	last := func(minute int) *time.Time {
+		t := at.Add(time.Duration(minute) * time.Minute)
+		return &t
+	}
+
+	t.Run("the page of the callers is the installation's tokens beside the journal, the most reads first", func(t *testing.T) {
+		page, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByToken, Slug: "ops"})
+		require.NoError(t, err)
+		want := []store.JournalReadsRow{
+			{TokenID: agent.ID, Actor: "agent", Documents: 2, Reads: 3, LastReadAt: last(2)},
+			{TokenID: session, Actor: "user:ada", Documents: 2, Reads: 2, LastReadAt: last(5)},
+			{TokenID: ops.ID, Actor: "admin:ops", Documents: 1, Reads: 1, LastReadAt: last(3)},
+			{TokenID: idle.ID, Actor: "idle"},
+		}
+		assert.Equal(t, want, page.Rows, "a token that read nothing is last, under the name the tokens answer it; a session stands by the journal alone; a read of several documents is one a document")
+		assert.Equal(t, store.JournalReadsCursor{}, page.Next, "the last page has no next")
+	})
+
+	t.Run("a page stops at its limit and the next begins after its last row", func(t *testing.T) {
+		first, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByToken, Slug: "ops", Limit: 3})
+		require.NoError(t, err)
+		require.Len(t, first.Rows, 3)
+		assert.Equal(t, store.JournalReadsCursor{Reads: 1, At: *last(3), ID: ops.ID}, first.Next)
+		rest, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByToken, Slug: "ops", Limit: 3, After: first.Next})
+		require.NoError(t, err)
+		assert.Equal(t, []store.JournalReadsRow{{TokenID: idle.ID, Actor: "idle"}}, rest.Rows, "a cursor over the page's end answers what stands after it, once")
+		assert.Equal(t, store.JournalReadsCursor{}, rest.Next)
+		none, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByToken, Slug: "ops", After: store.JournalReadsCursor{ID: idle.ID}, Limit: 1})
+		require.NoError(t, err)
+		assert.Empty(t, none.Rows, "nothing stands after the token that read nothing: its row's cursor carries no stamp")
+		assert.Equal(t, store.JournalReadsCursor{}, none.Next)
+	})
+
+	t.Run("one caller's documents, the most reads first", func(t *testing.T) {
+		page, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByToken, Slug: "ops", TokenID: agent.ID})
+		require.NoError(t, err)
+		assert.Equal(t, []store.JournalReadsRow{{Path: "ops/a", Reads: 2, LastReadAt: last(2)}, {Path: "ops/b", Reads: 1, LastReadAt: last(1)}}, page.Rows)
+		other, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByToken, Slug: "ops", TokenID: idle.ID})
+		require.NoError(t, err)
+		assert.Empty(t, other.Rows, "a token that read nothing of the base has no document")
+		assert.NotNil(t, other.Rows)
+	})
+
+	t.Run("one document's readers, the latest first", func(t *testing.T) {
+		page, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByDocument, Slug: "ops", Path: "ops/b"})
+		require.NoError(t, err)
+		assert.Equal(t, []store.JournalReadsRow{
+			{TokenID: session, Actor: "user:ada", Reads: 1, LastReadAt: last(5)},
+			{TokenID: agent.ID, Actor: "agent", Reads: 1, LastReadAt: last(1)},
+		}, page.Rows)
+	})
+
+	t.Run("the listing's keys answer their readers, zero where no row stands", func(t *testing.T) {
+		page, err := r.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByDocument, Slug: "ops", Keys: []string{"ops/a", "ops/c", "ops/ghost"}})
+		require.NoError(t, err)
+		assert.Equal(t, []store.JournalReadsRow{
+			{Path: "ops/a", Readers: 2, Reads: 3, LastReadAt: last(3)},
+			{Path: "ops/c", Readers: 1, Reads: 1, LastReadAt: last(5)},
+			{Path: "ops/ghost"},
+		}, page.Rows, "the refused call read nothing; a key of the list is read as the key alone")
+		assert.Equal(t, store.JournalReadsCursor{}, page.Next)
+	})
+}

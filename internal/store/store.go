@@ -202,6 +202,11 @@ type Store interface {
 	// named, a session's own rows and the rows of the bases it owns — in the one statement.
 	JournalPageIn(ctx context.Context, since int64, limit int, f *JournalFilter) (rows []JournalEntry, head int64, hasMore bool, err error)
 	PruneJournal(ctx context.Context, before time.Time, limit int) (int, error)
+	// JournalReads is one page of a base's reads from the journal: the callers that read its documents — or, by
+	// ReadsByDocument, the documents and their readers — a row a group, the most reads first, then the latest,
+	// then the id; one with no read is last. Only a call that named the base, carries a concept's key and was
+	// answered counts — as the journal screen classes an answer. One statement; no content is read.
+	JournalReads(ctx context.Context, q JournalReadsQuery) (*JournalReadsPage, error)
 	// PruneVersions deletes at most limit versions that stand under keep — every concept's newest keep versions
 	// stay — and answers how many it took. keep under 1 deletes nothing.
 	PruneVersions(ctx context.Context, keep, limit int) (int, error)

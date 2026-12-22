@@ -166,3 +166,176 @@ func (s *Store) PruneJournal(ctx context.Context, before time.Time, limit int) (
 	}
 	return int(gone), nil
 }
+
+// journalReadsHead is the head of the one statement of a base's reads: every answered call of the journal that
+// named the bundle — the first parameter — and carries a concept's key, one row a key; a read of several
+// documents keeps its list, a row with one key and no list answers that key, and a call that read no concept
+// counts nowhere. A call counts when the journal screen classes its outcome an answer: a tool's `answered`, and
+// a route's status under 400 — a refused or a failed call read nothing. The second and the third parameters
+// narrow the rows to one caller and to one key; empty, they narrow nothing. The pairs are what a page groups: a
+// caller and the document it read, the calls between them and the latest. The head is closed by the page's own
+// tail, and the parameters after the head's three are the tail's.
+const journalReadsHead = `WITH reads AS (
+	SELECT j.token_id, j.actor, k.key, j.at
+	FROM journal j
+	CROSS JOIN LATERAL unnest(CASE WHEN cardinality(j.targets) > 0 THEN j.targets ELSE ARRAY[j.target] END) AS k(key)
+	WHERE j.bundle = $1 AND k.key IS NOT NULL AND (j.status = 'answered' OR j.status ~ '^[1-3][0-9]{2}$')
+		AND ($2::text = '' OR j.token_id = $2) AND ($3::text = '' OR k.key = $3)
+), pairs AS (
+	SELECT token_id, key, COUNT(*)::bigint AS reads, MAX(at) AS last,
+		(array_agg(actor ORDER BY at DESC))[1] AS actor
+	FROM reads GROUP BY token_id, key
+), page AS (`
+
+// The tails of the statement, one a page. Each answers a group's id, its name where it is a caller's, the other
+// side's count, its reads and its latest — never NULL: a group with no read stands at the end of its figure. The
+// page of the callers is the installation's tokens beside the journal: every token stands, with zero where no
+// row of the journal names it, under the name the listing of the tokens answers it; a session is no row of the
+// tokens and stands by the journal alone. A narrowed page groups the one side left — one caller's documents, or
+// one document's readers — the head's filter having kept the one asked. The documents' page is the listing's
+// keys — the fourth parameter: a row a key asked, its readers zero where no row of the journal stands for it.
+const (
+	journalReadsOfCallers = `
+	SELECT COALESCE(g.id, t.id) AS id, COALESCE(g.actor, t.name) AS actor, COALESCE(g.other, 0)::bigint AS other,
+		COALESCE(g.reads, 0)::bigint AS reads, COALESCE(g.last, '-infinity'::timestamptz) AS last
+	FROM (SELECT token_id AS id, (array_agg(p.actor ORDER BY p.last DESC))[1] AS actor, COUNT(*)::bigint AS other,
+		SUM(p.reads)::bigint AS reads, MAX(p.last) AS last FROM pairs p GROUP BY token_id) g
+	FULL OUTER JOIN tokens t ON t.id = g.id`
+	journalReadsOfDocuments = `
+	SELECT key AS id, ''::text AS actor, 0::bigint AS other, SUM(reads)::bigint AS reads,
+		COALESCE(MAX(last), '-infinity'::timestamptz) AS last
+	FROM pairs GROUP BY key`
+	journalReadsOfReaders = `
+	SELECT token_id AS id, (array_agg(actor ORDER BY last DESC))[1] AS actor, 0::bigint AS other, SUM(reads)::bigint AS reads,
+		COALESCE(MAX(last), '-infinity'::timestamptz) AS last
+	FROM pairs GROUP BY token_id`
+	journalReadsOfKeys = `
+	SELECT k.key AS id, ''::text AS actor, COUNT(p.token_id)::bigint AS other, COALESCE(SUM(p.reads), 0)::bigint AS reads,
+		COALESCE(MAX(p.last), '-infinity'::timestamptz) AS last
+	FROM unnest($4::text[]) AS k(key) LEFT JOIN pairs p ON p.key = k.key GROUP BY k.key`
+)
+
+// journalReadsPage closes the statement of a paged side: the rows after the cursor — the fourth, the fifth and
+// the sixth parameters: the reads and the latest of its last row (NULL where that row was never read) and its id —
+// in the page's order, cut by the seventh; the eighth says it is the first page, where no cursor stands. A row
+// stands after the cursor when it has fewer reads, or as many and an older latest, or as many, the same latest
+// and a greater id.
+const journalReadsPage = `)
+SELECT x.id, x.actor, x.other, x.reads, NULLIF(x.last, '-infinity'::timestamptz)
+FROM page x
+WHERE $8::boolean OR (x.reads, x.last) < ($4, COALESCE($5::timestamptz, '-infinity'::timestamptz))
+	OR (x.reads = $4 AND x.last = COALESCE($5::timestamptz, '-infinity'::timestamptz) AND x.id > $6::text)
+ORDER BY x.reads DESC, x.last DESC, x.id
+LIMIT $7`
+
+// journalReadsOfKeysPage closes the statement of the listing's keys: a row a key asked.
+const journalReadsOfKeysPage = `)
+SELECT x.id, x.actor, x.other, x.reads, NULLIF(x.last, '-infinity'::timestamptz) FROM page x`
+
+// A group of a page as the statement answers it, before the page's side says which field is whose.
+type journalReadGroup struct {
+	id    string
+	actor string
+	other int64
+	reads int64
+	at    *time.Time
+}
+
+// journalGroups runs one statement of a base's reads — the head, a tail and its close — and answers its
+// groups. The first three values are the head's: the bundle, the caller and the key. The fourth is the keys of the
+// listing's page, the only tail that reads it; the rest are a paged side's: the cursor's reads, its latest and its
+// id, the limit and whether the page is the first.
+func (s *Store) journalGroups(ctx context.Context, statement, slug, tokenID, path string, keys []string, reads int64, at any, id string, limit int, first bool) ([]journalReadGroup, error) {
+	args := []any{slug, tokenID, path}
+	if keys != nil {
+		args = append(args, keys)
+	} else {
+		args = append(args, reads, at, id, limit, first)
+	}
+	rs, err := s.db.QueryContext(ctx, statement, args...) // the statement is made of this file's constants; every value is a parameter
+	if err != nil {
+		return nil, fmt.Errorf("journal reads: %w", mapErr(err))
+	}
+	defer func() { _ = rs.Close() }()
+	out := []journalReadGroup{}
+	for rs.Next() {
+		var (
+			g  journalReadGroup
+			ts sql.NullTime
+		)
+		if err := rs.Scan(&g.id, &g.actor, &g.other, &g.reads, &ts); err != nil {
+			return nil, fmt.Errorf("journal reads: %w", mapErr(err))
+		}
+		if ts.Valid {
+			t := utc(ts.Time)
+			g.at = &t
+		}
+		out = append(out, g)
+	}
+	if err := rs.Err(); err != nil {
+		return nil, fmt.Errorf("journal reads: %w", mapErr(err))
+	}
+	return out, nil
+}
+
+// JournalReads is one page of a base's reads, by the query's side. The page of the callers is the installation's
+// tokens beside the journal's figures, zero where no row stands: a token that read nothing of the base is last,
+// after every reader. A narrowed page — one caller's documents, or one document's readers — is that side alone,
+// in the same order. Under ReadsByDocument with no Path the page is the keys': a row a key, with its readers and
+// no next. One statement; no content is read — the journal keeps identifiers alone.
+func (s *Store) JournalReads(ctx context.Context, q store.JournalReadsQuery) (*store.JournalReadsPage, error) {
+	byDocument := q.By == store.ReadsByDocument
+	narrowed := q.TokenID != "" || q.Path != ""
+	if byDocument && !narrowed {
+		keys := q.Keys
+		if keys == nil {
+			keys = []string{}
+		}
+		groups, err := s.journalGroups(ctx, journalReadsHead+journalReadsOfKeys+journalReadsOfKeysPage, q.Slug, "", "", keys, 0, nil, "", 0, true)
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]store.JournalReadsRow, 0, len(groups))
+		for _, g := range groups {
+			rows = append(rows, store.JournalReadsRow{Path: g.id, Readers: g.other, Reads: g.reads, LastReadAt: g.at})
+		}
+		return &store.JournalReadsPage{Rows: rows}, nil
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > store.JournalReadsLimit {
+		limit = store.JournalReadsLimit
+	}
+	tail := journalReadsOfCallers
+	if byDocument {
+		tail = journalReadsOfReaders
+	} else if narrowed {
+		tail = journalReadsOfDocuments
+	}
+	var at any // NULL: the cursor's row was never read
+	if !q.After.At.IsZero() {
+		at = q.After.At.UTC()
+	}
+	groups, err := s.journalGroups(ctx, journalReadsHead+tail+journalReadsPage, q.Slug, q.TokenID, q.Path, nil, q.After.Reads, at, q.After.ID, limit+1, q.After.ID == "")
+	if err != nil {
+		return nil, err
+	}
+	out := &store.JournalReadsPage{Rows: make([]store.JournalReadsRow, 0, min(len(groups), limit))}
+	for _, g := range groups[:min(len(groups), limit)] {
+		r := store.JournalReadsRow{Reads: g.reads, LastReadAt: g.at}
+		if byDocument || !narrowed {
+			r.TokenID, r.Actor, r.Documents = g.id, g.actor, g.other
+		} else {
+			r.Path = g.id
+		}
+		out.Rows = append(out.Rows, r)
+	}
+	if len(groups) > limit {
+		// One row more than the limit stood: the next page begins after the last row kept.
+		last := out.Rows[len(out.Rows)-1]
+		out.Next = store.JournalReadsCursor{Reads: last.Reads, ID: last.TokenID + last.Path} // the one of them the page's side answers
+		if last.LastReadAt != nil {
+			out.Next.At = *last.LastReadAt
+		}
+	}
+	return out, nil
+}
