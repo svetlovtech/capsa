@@ -351,6 +351,9 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 		// what is being deprecated.
 		return nil, res, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
+	// The path is normalized once — by the read, and by the write over what the read was asked: each takes one
+	// suffix off. Normalized here first, the key `dir/two.md`, asked as its file's name `dir/two.md.md`, was read and
+	// written as `dir/two`. p names the key in the one error below.
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
@@ -358,7 +361,7 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 			supersededBy += ".md"
 		}
 	}
-	c, err := s.GetConcept(ctx, tok, slug, p)
+	c, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, res, err
 	}
@@ -366,6 +369,6 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 	if err != nil {
 		return nil, res, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, res, err := s.putConceptResult(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
+	v, _, res, err := s.putConceptResult(ctx, tok, slug, conceptPath, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
 	return v, res, err
 }
