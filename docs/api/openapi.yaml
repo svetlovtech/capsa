@@ -2301,6 +2301,89 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/hygiene/duplicates:
+    get:
+      operationId: get-bundles-slug-hygiene-duplicates
+      summary: >-
+        A page of a stored bundle's duplicates: the pairs of near documents, the heaviest first — identifiers and figures only
+      tags:
+        - lint
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 1 to 100; absent, anything at or under 0 and anything above 100 answer 100
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            where the last page stopped, next_cursor's value; one of another bundle, or one another route made, is refused
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A page of a stored bundle's duplicates: the pairs of near documents, the heaviest first — identifiers and figures only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  identity:
+                    type: boolean
+                  pairs:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        a:
+                          type: string
+                        b:
+                          type: string
+                        score:
+                          type: number
+                        both:
+                          type: boolean
+                        a_version:
+                          type: integer
+                        a_status:
+                          type: string
+                        b_version:
+                          type: integer
+                        b_status:
+                          type: string
+                  total:
+                    type: integer
+                  mutual:
+                    type: integer
+                  next_cursor:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a cursor of another bundle, one another route made, or one naming no place in the page, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/review:
     get:
       operationId: get-bundles-slug-review

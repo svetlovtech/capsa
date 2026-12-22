@@ -270,13 +270,30 @@ var catalogCeilings = map[string]catalogCeiling{
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
-// holds for the ones that will register too.
+// holds for the ones that will register too — the built-ins', then the
+// plugins' through the registry.
 func everyTool() []*gomcp.Tool {
-	return []*gomcp.Tool{searchTool, contextTool, getTool, fileTool, linksTool, listTool, putTool, attachTool, deprecateTool, moveTool, mergeTool, restoreTool, whoamiTool, editTool, changesTool,
-		lintTool, healthTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
+	return append([]*gomcp.Tool{searchTool, contextTool, getTool, fileTool, linksTool, listTool, putTool, attachTool, deprecateTool, moveTool, mergeTool, restoreTool, whoamiTool, editTool, changesTool,
+		lintTool, healthTool}, pluginTools()...)
+}
+
+// taskTools are the Tasks plugin's five in the order of its table — task_list, task_claim, task_create,
+// task_update, task_note — read through the registry as a server mounts them: the catalog's pins hold
+// a plugin's tool as they hold a built-in's. The rows are asked with no door: nothing is called.
+func taskTools() []*gomcp.Tool {
+	ext, _ := plugin.Extension(plugin.Tasks.ID)
+	group, ok := ext.(ToolGroup)
+	require.True(&testing.T{}, ok, "the Tasks entry gives a tool group")
+	tools := make([]*gomcp.Tool, 0, 5)
+	for _, line := range group.Tools(nil) {
+		tools = append(tools, line.tool)
+	}
+	return tools
 }
 
 func TestCatalogRatchet(t *testing.T) {
+	ts := taskTools()
+	taskList, taskClaim, taskCreate, taskUpdate, taskNote := ts[0], ts[1], ts[2], ts[3], ts[4]
 	for _, tool := range everyTool() {
 		words := len(strings.Fields(tool.Description))
 		assert.LessOrEqual(t, words, maxDescriptionWords, "%s's description is within %d words", tool.Name, maxDescriptionWords)
@@ -285,16 +302,16 @@ func TestCatalogRatchet(t *testing.T) {
 	// The sentences a model needs to pick a tool right, each one a wrong call it prevents: a diet must not
 	// bring a wrong call back.
 	for tool, needs := range map[*gomcp.Tool][]string{
-		searchTool:     {"any language", "low_confidence"},
-		getTool:        {"trimmed", "offset=next_offset"},
-		putTool:        {"frontmatter", "new version", "answers its nearest concepts"},
-		changesTool:    {"since a cursor", "never content", "reads its log, wherever it lives"},
-		lintTool:       {"Changes nothing unless fix is apply"},
-		healthTool:     {"okf_lint", "changes nothing"},
-		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
-		editTool:       {"the rest stays", "one frontmatter key"},
-		taskCreateTool: {toolTaskClaim},
-		taskNoteTool:   {"renews the lease"},
+		searchTool:  {"any language", "low_confidence"},
+		getTool:     {"trimmed", "offset=next_offset"},
+		putTool:     {"frontmatter", "new version", "answers its nearest concepts"},
+		changesTool: {"since a cursor", "never content", "reads its log, wherever it lives"},
+		lintTool:    {"Changes nothing unless fix is apply"},
+		healthTool:  {"okf_lint", "changes nothing"},
+		taskClaim:   {"renewed", "task:null", "lease_expires_at"},
+		editTool:    {"the rest stays", "one frontmatter key"},
+		taskCreate:  {toolTaskClaim},
+		taskNote:    {"renews the lease"},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
@@ -303,25 +320,25 @@ func TestCatalogRatchet(t *testing.T) {
 	// Every description opens with its when — the agreement (server.go) says why a tool is
 	// reached for, the catalog says when — and a diet must not take it away.
 	for tool, when := range map[*gomcp.Tool]string{
-		searchTool:     "at the start of any task",
-		contextTool:    "When a search's hits must be read at once",
-		getTool:        "when a search names its path",
-		listTool:       "To see what a folder holds",
-		changesTool:    "To refetch what moved",
-		putTool:        "Before a context is lost",
-		deprecateTool:  "When a concept is wrong or replaced",
-		moveTool:       "When a document is renamed",
-		restoreTool:    "When a concept was deleted by mistake",
-		whoamiTool:     "To learn the bundles this token reaches",
-		editTool:       "When one section changes",
-		lintTool:       "Before you store a draft",
-		healthTool:     "Before a cleanup",
-		taskCreateTool: "When the user speaks of a task",
-		taskListTool:   "To see what is open",
-		taskClaimTool:  "before you work it",
-		taskUpdateTool: "When the work is done, fails or changes hands",
-		taskNoteTool:   "As you work, under your claim",
-		grepTool:       "when the words are known",
+		searchTool:    "at the start of any task",
+		contextTool:   "When a search's hits must be read at once",
+		getTool:       "when a search names its path",
+		listTool:      "To see what a folder holds",
+		changesTool:   "To refetch what moved",
+		putTool:       "Before a context is lost",
+		deprecateTool: "When a concept is wrong or replaced",
+		moveTool:      "When a document is renamed",
+		restoreTool:   "When a concept was deleted by mistake",
+		whoamiTool:    "To learn the bundles this token reaches",
+		editTool:      "When one section changes",
+		lintTool:      "Before you store a draft",
+		healthTool:    "Before a cleanup",
+		taskCreate:    "When the user speaks of a task",
+		taskList:      "To see what is open",
+		taskClaim:     "before you work it",
+		taskUpdate:    "When the work is done, fails or changes hands",
+		taskNote:      "As you work, under your claim",
+		grepTool:      "when the words are known",
 	} {
 		assert.Contains(t, tool.Description, when, "%s's description says when: %q", tool.Name, when)
 	}
@@ -388,7 +405,7 @@ func TestParameterRatchet(t *testing.T) {
 	corrected := map[string]map[string]string{
 		searchTool.Name:     {keyType: "case-sensitive"},
 		lintTool.Name:       {keyBundle: "never together with content"},
-		taskCreateTool.Name: {keyDescription: "goes in body"},
+		taskTools()[2].Name: {keyDescription: "goes in body"},
 	}
 	table := map[string][2]string{
 		toolMemorySearch:    {"include_deprecated", "query"},

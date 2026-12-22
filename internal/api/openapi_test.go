@@ -205,10 +205,11 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	// 39 is the tree's count: every line of /api/v1, among them the trash's listing on both doors, the
-	// upload of a file as an asset, the asset's read door and Dropbox's webhook — the two open lines.
-	require.Equal(t, 39, v1, "the lines of /api/v1")
-	require.Len(t, ids, 39, "an operation id a line")
+	// 40 is the tree's count: every line of /api/v1, among them the trash's listing on both doors, the
+	// upload of a file as an asset, the asset's read door, the page of duplicates and Dropbox's webhook —
+	// the two open lines.
+	require.Equal(t, 40, v1, "the lines of /api/v1")
+	require.Len(t, ids, 40, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

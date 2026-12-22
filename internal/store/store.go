@@ -254,11 +254,13 @@ type Search interface {
 	RefreshSearchStatistics(ctx context.Context) error
 }
 
-// Near is the near edges made from the stored vectors: the pass, a concept's edges, how many wait. Its types: near.go (NearEdge).
+// Near is the near edges made from the stored vectors: the pass, a concept's edges, how many wait, and the pairs of near
+// documents of a base by pages. Its types: near.go (NearEdge, NearPair).
 type Near interface {
 	NearPass(ctx context.Context, model, after string, limit int) (made int, next string, err error)
 	NearOf(ctx context.Context, conceptID int64, model string, limit int) (edges []NearEdge, pending bool, err error)
 	CountNearWaiting(ctx context.Context) (int64, error)
+	NearPairs(ctx context.Context, q NearPairsQuery) (*NearPairsPage, error)
 }
 
 // Pulse is the ticks of the change feed and of the query log over a window. Its types: pulse.go (ChangeTick, QueryTick).

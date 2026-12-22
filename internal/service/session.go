@@ -37,9 +37,14 @@ func newSessionToken() (string, error) {
 // naming no base, it is the union of the member's grants; SessionOn is the read a route's own base narrows.
 // A test's seam: no route reads it — the product's read is SessionOn — and a test of another package does, so
 // it stays exported.
-func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
-	tok, _, err := s.SessionOn(ctx, token, "")
+func (c *console) SessionToken(ctx context.Context, token string) (*store.Token, error) {
+	tok, _, err := c.SessionOn(ctx, token, "")
 	return tok, err
+}
+
+// SessionToken is the console's method, reached through the service.
+func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
+	return s.console.SessionToken(ctx, token)
 }
 
 // SessionOn resolves what a cookie carries for a request: ONE read, on the server's clock — the token the
@@ -51,13 +56,13 @@ func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token,
 // caller's tool groups — the grant's on a route naming a base, what the grants share on one naming none, every
 // group for an admin — and HoldsGroup is the door that holds them to a route's. An admin's session is the admin scope over every base, whatever
 // the route names. Read at every request, so a level or the groups changed are seen at the next one.
-func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
+func (c *console) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, nil, store.ErrNotFound
 	}
-	sess, err := s.repo.GetSession(ctx, hashToken(token))
+	sess, err := c.svc.repo.GetSession(ctx, hashToken(token))
 	if err != nil {
 		return nil, nil, wrap(op, err)
 	}
@@ -72,6 +77,11 @@ func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Tok
 		}
 	}
 	return tok, sess, nil
+}
+
+// SessionOn is the console's method, reached through the service.
+func (s *Service) SessionOn(ctx context.Context, token, slug string) (*store.Token, *store.Session, error) {
+	return s.console.SessionOn(ctx, token, slug)
 }
 
 // tokenOn narrows a session's token to the base a route names: the member's level and the grant's tool groups
@@ -177,17 +187,22 @@ func sessionToken(sess *store.Session) *store.Token {
 // groups of a session's grant — both name it: a grant may name a group CAPSA_TOOLS leaves out, and at the door
 // it is as a token's, which is shown no tool of a group the installation has off. A caller's own list that is
 // empty is every group of the installation. A route of no group — the console's own — refuses nobody.
-func (s *Service) HoldsGroup(tok *store.Token, group string) bool {
+func (c *console) HoldsGroup(tok *store.Token, group string) bool {
 	if group == "" || group == groupMemory {
 		return true
 	}
-	if !holdsGroup(s.ToolGroups(), group) {
+	if !holdsGroup(c.svc.ToolGroups(), group) {
 		return false
 	}
 	if tok == nil || tok.ToolGroups == nil {
 		return true
 	}
 	return holdsGroup(tok.ToolGroups, group)
+}
+
+// HoldsGroup is the console's method, reached through the service.
+func (s *Service) HoldsGroup(tok *store.Token, group string) bool {
+	return s.console.HoldsGroup(tok, group)
 }
 
 // holdsGroup says whether a list of groups names group: a list that holds memory holds core, and memory is in
@@ -204,30 +219,40 @@ func holdsGroup(list []string, group string) bool {
 }
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
-func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User, error) {
-	sess, err := s.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
+func (c *console) UserOfSession(ctx context.Context, token string) (*store.User, error) {
+	sess, err := c.svc.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
 	if err != nil {
 		return nil, wrap("session", err)
 	}
-	return s.publicUser(ctx, sess.UserID)
+	return c.publicUser(ctx, sess.UserID)
+}
+
+// UserOfSession is the console's method, reached through the service.
+func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User, error) {
+	return s.console.UserOfSession(ctx, token)
 }
 
 // Logout ends the session a token carries, with its audit row `session.logout` in the request that
 // deletes it. A token that is unknown is ErrNotFound; one whose session ran out is removed, with no row.
-func (s *Service) Logout(ctx context.Context, token string) error {
+func (c *console) Logout(ctx context.Context, token string) error {
 	const op = "logout"
 	hash := hashToken(strings.TrimSpace(token))
-	sess, err := s.repo.GetSession(ctx, hash)
+	sess, err := c.svc.repo.GetSession(ctx, hash)
 	switch {
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
-		return wrap(op, s.repo.DeleteSession(ctx, hash, nil))
+		return wrap(op, c.svc.repo.DeleteSession(ctx, hash, nil))
 	case err != nil:
 		return wrap(op, err)
 	}
 	// The row names the user as the login's row does — by its login.
-	u, err := s.repo.GetUser(ctx, sess.UserID)
+	u, err := c.svc.repo.GetUser(ctx, sess.UserID)
 	if err != nil {
 		return wrap(op, err)
 	}
-	return wrap(op, s.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
+	return wrap(op, c.svc.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
+}
+
+// Logout is the console's method, reached through the service.
+func (s *Service) Logout(ctx context.Context, token string) error {
+	return s.console.Logout(ctx, token)
 }

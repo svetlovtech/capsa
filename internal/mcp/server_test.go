@@ -304,13 +304,25 @@ func TestUnlistedToolIsRefused(t *testing.T) {
 	assert.Equal(t, "Error: no token in context", res.Content[0].(*gomcp.TextContent).Text)
 }
 
+// schemaOf is the input schema of one of the Tasks plugin's tools, as text: the plugin's package holds
+// the schemas, and the door reads them from the tool.
+func schemaOf(name string) string {
+	for _, tool := range taskTools() {
+		if tool.Name == name {
+			raw, _ := tool.InputSchema.(json.RawMessage)
+			return string(raw)
+		}
+	}
+	return ""
+}
+
 // Every input schema is a closed object with its properties described, and
 // the wired and the pending ones parse.
 func TestSchemas(t *testing.T) {
 	for name, schema := range map[string]string{
 		"search": searchSchema, "get": getSchema, "list": listSchema, keyPut: putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
-		toolTaskCreate: taskCreateSchema, toolTaskList: taskListSchema, toolTaskClaim: taskClaimSchema, toolTaskUpdate: taskUpdateSchema, toolTaskNote: taskNoteSchema,
+		toolTaskCreate: schemaOf(toolTaskCreate), toolTaskList: schemaOf(toolTaskList), toolTaskClaim: schemaOf(toolTaskClaim), toolTaskUpdate: schemaOf(toolTaskUpdate), toolTaskNote: schemaOf(toolTaskNote),
 		"changes": changesSchema, "move": moveSchema, "merge": mergeSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -362,7 +374,7 @@ func TestSchemas(t *testing.T) {
 	}{
 		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
 		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", "move", keyPath, "rename", "replace_with", "section", "set", "under"}},
-		toolTaskCreate: {taskCreateSchema, []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
+		toolTaskCreate: {schemaOf(toolTaskCreate), []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
 	} {
 		var schema struct {
 			Properties map[string]any `json:"properties"`
@@ -2617,31 +2629,6 @@ func rules(findings []any) []string {
 		out = append(out, f.(map[string]any)["rule"].(string))
 	}
 	return out
-}
-
-// noted keeps the journal's head inside claimNotesBytes: the newest whole notes that fit, the next
-// cut to what fits — never splitting a character — and nothing older after it.
-func TestNotedFitsTheByteBudgetOfNotes(t *testing.T) {
-	assert.Nil(t, noted(nil), "no notes, no field")
-	head := make([]store.TaskNote, 0, 40)
-	for i := range 40 {
-		head = append(head, store.TaskNote{ID: int64(i + 1), At: time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC), Actor: "worker", Text: strings.Repeat("мир", 80)})
-	}
-	got := noted(head)
-	require.Greater(t, len(got), 1)
-	assert.Less(t, len(got), len(head), "not every note fits")
-	assert.LessOrEqual(t, jsonBytes(got), claimNotesBytes)
-	for i := range got[:len(got)-1] {
-		assert.Equal(t, head[i].Text, got[i].Text, "the newest come whole, in order")
-		assert.False(t, got[i].Truncated)
-	}
-	last := got[len(got)-1]
-	assert.True(t, last.Truncated)
-	assert.True(t, utf8.ValidString(last.Text), "a cut never splits a character")
-	assert.Less(t, len(last.Text), len(head[len(got)-1].Text))
-	assert.Greater(t, jsonBytes(append(got[:len(got)-1:len(got)-1], taskNoteView{ID: last.ID, At: last.At, Actor: last.Actor, Text: head[len(got)-1].Text})), claimNotesBytes, "the last one whole would not fit")
-	short := noted([]store.TaskNote{{ID: 1, Text: "fine"}})
-	assert.Equal(t, []taskNoteView{{ID: 1, Text: "fine"}}, short)
 }
 
 // fiveSections is a file of five sections; the fourth holds long, and is cut by a small budget.

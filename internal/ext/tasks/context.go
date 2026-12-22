@@ -1,4 +1,4 @@
-package mcp
+package tasks
 
 // The context of a claim: what the memory holds on the task — the concepts nearest to its title and its
 // dependencies — as task_claim answers it with context:true.
@@ -8,6 +8,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // claimContextBytes is how much of the byte budget a claim's answer spends on the context (a bound of
@@ -59,10 +60,10 @@ type contextTask struct {
 // claimContext is the context of a fresh claim, read after the claim and
 // fitted to its bound. A context that could not be read is answered as one
 // that says so: nothing of the title reaches the log — identifiers alone.
-func (s *Server) claimContext(ctx context.Context, tok *store.Token, task *service.ClaimedTask) *taskContextView {
-	c, err := s.svc.TaskContext(ctx, tok, task.Bundle, task.Path)
+func (t *tools) claimContext(ctx context.Context, tok *store.Token, task *service.ClaimedTask) *taskContextView {
+	c, err := t.door.Service().TaskContext(ctx, tok, task.Bundle, task.Path)
 	if err != nil {
-		s.opts.Logger.Warn("capsa: the context of a claim was not read", "bundle", task.Bundle, "path", task.Path, "error", err)
+		t.door.Log().Warn("capsa: the context of a claim was not read", "bundle", task.Bundle, "path", task.Path, "error", err)
 		return &taskContextView{Fallback: contextUnreadReason, Related: []contextHit{}, DependsOn: []contextTask{}, BlockedBy: []contextTask{}}
 	}
 	return fitContext(contextView(c))
@@ -92,15 +93,15 @@ func contextView(c *service.TaskContext) *taskContextView {
 // cut anything: `related` is kept whole, and the lists are then cut to what remains, each to its
 // longest prefix that fits, blocked_by before depends_on.
 func fitContext(c *taskContextView) *taskContextView {
-	if jsonBytes(c) <= claimContextBytes {
+	if sdk.JSONBytes(c) <= claimContextBytes {
 		return c
 	}
 	c.Truncated = true
-	for len(c.Related) > 0 && jsonBytes(c.head()) > claimContextBytes {
+	for len(c.Related) > 0 && sdk.JSONBytes(c.head()) > claimContextBytes {
 		c.Related = c.Related[:len(c.Related)-1]
 	}
 	for _, list := range []*[]contextTask{&c.BlockedBy, &c.DependsOn} {
-		if jsonBytes(c) <= claimContextBytes {
+		if sdk.JSONBytes(c) <= claimContextBytes {
 			break
 		}
 		rows := *list
@@ -109,7 +110,7 @@ func fitContext(c *taskContextView) *taskContextView {
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
 			*list = rows[:mid]
-			if jsonBytes(c) <= claimContextBytes {
+			if sdk.JSONBytes(c) <= claimContextBytes {
 				lo = mid
 			} else {
 				hi = mid - 1
