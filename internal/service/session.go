@@ -62,7 +62,7 @@ func (c *console) SessionOn(ctx context.Context, token, slug string) (*store.Tok
 	if token == "" {
 		return nil, nil, store.ErrNotFound
 	}
-	sess, err := c.repo.GetSession(ctx, hashToken(token))
+	sess, err := c.svc.repo.GetSession(ctx, hashToken(token))
 	if err != nil {
 		return nil, nil, wrap(op, err)
 	}
@@ -220,7 +220,7 @@ func holdsGroup(list []string, group string) bool {
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
 func (c *console) UserOfSession(ctx context.Context, token string) (*store.User, error) {
-	sess, err := c.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
+	sess, err := c.svc.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
 	if err != nil {
 		return nil, wrap("session", err)
 	}
@@ -237,19 +237,19 @@ func (s *Service) UserOfSession(ctx context.Context, token string) (*store.User,
 func (c *console) Logout(ctx context.Context, token string) error {
 	const op = "logout"
 	hash := hashToken(strings.TrimSpace(token))
-	sess, err := c.repo.GetSession(ctx, hash)
+	sess, err := c.svc.repo.GetSession(ctx, hash)
 	switch {
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
-		return wrap(op, c.repo.DeleteSession(ctx, hash, nil))
+		return wrap(op, c.svc.repo.DeleteSession(ctx, hash, nil))
 	case err != nil:
 		return wrap(op, err)
 	}
 	// The row names the user as the login's row does — by its login.
-	u, err := c.repo.GetUser(ctx, sess.UserID)
+	u, err := c.svc.repo.GetUser(ctx, sess.UserID)
 	if err != nil {
 		return wrap(op, err)
 	}
-	return wrap(op, c.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
+	return wrap(op, c.svc.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
 }
 
 // Logout is the console's method, reached through the service.
