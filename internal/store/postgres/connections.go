@@ -29,11 +29,13 @@ const connectionColumns = `c.id, c.bundle_id, c.provider, c.title, c.root, array
 	c.cursor_at, c.next_pass_at, c.backoff, c.state, c.created_at, c.updated_at, c.listing, c.reconcile_after`
 
 // absentPredicate says of an asset's row that a whole listing did not name it: the connection's, taken by a pass,
-// marked with a number that is not the listing's — a connection reading no listing (0) has none — and not gone, or
-// gone with its concept still live: the write that set the row gone landed and the trash after it did not, and the
-// deletion is asked again until it is whole. A gone asset whose concept is in the trash is taken already. The
-// statement joins the concept (c).
-const absentPredicate = `a.connection_id = n.id AND a.kind = $2 AND a.listed <> n.listing AND n.listing <> 0 AND (a.state <> $3 OR c.deleted_at IS NULL)`
+// not gone and marked with a number that is not the listing's — a connection reading no listing (0) has none —,
+// or gone with its concept still live, its mark whatever it is: the write that set the row gone landed and the
+// trash after it did not — refused by a page's mark, and the write-back that follows refused in its turn — and
+// the deletion is asked again until it is whole, brought back or trashed. A gone asset whose concept is in the
+// trash is taken already. The statement joins the concept (c).
+const absentPredicate = `a.connection_id = n.id AND a.kind = $2 AND n.listing <> 0 AND (a.listed <> n.listing OR a.state = $3)
+	AND (a.state <> $3 OR c.deleted_at IS NULL)`
 
 // scanConnection reads one row of the connections: the cursor's instant as the asset's nullable columns are.
 func scanConnection(sc scanner) (*store.Connection, error) {
@@ -530,11 +532,17 @@ func (s *Store) WakeConnections(ctx context.Context, ids []int64) (int, error) {
 	return int(n), nil
 }
 
-// AssetFetched is Store.AssetFetched: a fetch on demand's write, under the hash the asker read and the state
-// pending — one guarded statement. A row another ask fetched first changes nothing and answers false: the bytes
-// are the store's by their hash, so the asker opens them all the same. The audit row is written in the same
-// transaction, last, and only where the write landed; the feed's reader is woken once it has committed.
-func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, expect, sha256 string, audit store.AuditRow) (bool, error) {
+// AssetFetched is Store.AssetFetched: a fetch on demand's write, under the source hash the asker read, the
+// hash the asker read, the size and the modified time the asker read and the state pending — one guarded
+// statement. A row another ask fetched first changes nothing and answers false: the bytes are the store's by
+// their hash, so the asker opens them all the same. A row set anew under the ask — a change's write or the
+// unchanged lane's renewal — carries another source hash with no hash and pending still, and answers false
+// too: the bytes the ask fetched are not its. A file whose source gives no hash is bound by its size and its
+// modified time: none is none, and the source hash alone would tell nothing of a change. The audit row is
+// written in the same transaction, last, and only where the write landed; the feed's reader is woken once it
+// has committed.
+func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, source, expect, sha256 string, size int64,
+	modified *time.Time, audit store.AuditRow) (bool, error) {
 	landed, written := false, false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		var id int64
@@ -542,7 +550,9 @@ func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, expect,
 			FROM concepts c
 			WHERE c.id = a.concept_id AND c.deleted_at IS NULL AND c.bundle_id = $3 AND c.path = $4
 				AND a.sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND a.state = $6
-			RETURNING a.id`, sha256, store.AssetRead, b.ID, path, expect, store.AssetPending).Scan(&id)
+				AND a.source_hash IS NOT DISTINCT FROM NULLIF($7, '')
+				AND a.size = $8 AND a.modified_at IS NOT DISTINCT FROM $9
+			RETURNING a.id`, sha256, store.AssetRead, b.ID, path, expect, store.AssetPending, source, size, modified).Scan(&id)
 		switch {
 		case err == nil:
 			landed = true

@@ -428,10 +428,14 @@ type Files interface {
 	SetAssetUnembedded(ctx context.Context, conceptID int64, reason, model string, version int) (bool, error)
 	MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error)
 	// AssetFetched is a fetch on demand's write: the sha256 of the asset under a concept's path and its state at
-	// read, under the hash the asker read ("" a row that had none) and the state pending — one guarded statement,
-	// as a cursor is: false when the row is no longer as it was read, another ask having fetched it first, and
-	// the audit row it is given is written only where it landed. An unknown path is ErrNotFound.
-	AssetFetched(ctx context.Context, b *Bundle, path, expect, sha256 string, audit AuditRow) (bool, error)
+	// read, under the source hash the asker read (source; "" a row that had none), the hash the asker read
+	// (expect; "" a row that had none), the size and the modified time the asker read and the state pending —
+	// one guarded statement, as a cursor is: false when the row is no longer as it was read — another ask
+	// having fetched it first, or a write having set the row anew under the ask: another source hash, or, where
+	// the source gives none, another size or modified time; the ask's bytes are not that row's —, and the audit
+	// row it is given is written only where it landed. An unknown path is ErrNotFound.
+	AssetFetched(ctx context.Context, b *Bundle, path, source, expect, sha256 string, size int64, modified *time.Time,
+		audit AuditRow) (bool, error)
 	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
 	// ListAssets answers one page of a base's assets whose concept is live, the newest row first by its id, after
 	// the cursor — the listing of the console's page of a base's files (docs/files.md §6): a row beside its
@@ -462,7 +466,8 @@ type Connections interface {
 	// it landed; a page of a listing (ListingPage) grows the listing's number where it is the listing's first and
 	// marks the files it names with it, in the same statement's transaction, only where it landed;
 	// ConnectionAbsent answers a page of the assets a whole listing did not name — the connection's, not gone
-	// or gone with its concept still live (the deletion not whole, asked again), their mark not the number — the
+	// and their mark not the number, or gone with its concept still live whatever its mark (the deletion not
+	// whole, asked again) — the
 	// number the pass saw, listing: where the connection's number is another, the
 	// listing was begun again under the pass and no row is its — by their id past after, at most limit rows;
 	// ConnectionReconciled ends a pass that took a page of the absent away, under the number the pass saw: ErrNotFound
