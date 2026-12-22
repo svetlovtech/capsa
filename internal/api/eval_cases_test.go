@@ -185,8 +185,8 @@ type evalPage struct {
 // ids are the page's rows by their id, in the page's order.
 func (p *evalPage) ids() []int64 {
 	out := make([]int64, 0, len(p.Cases))
-	for _, c := range p.Cases {
-		out = append(out, c.ID)
+	for i := range p.Cases {
+		out = append(out, p.Cases[i].ID)
 	}
 	return out
 }
@@ -217,7 +217,7 @@ func TestAdminBundleEval(t *testing.T) {
 		kept = append(kept, int64(r.obj()["id"].(float64)))
 	}
 	run := func(results map[int]store.EvalCaseResult, at time.Time) {
-		var writes []store.EvalCaseResultWrite
+		writes := make([]store.EvalCaseResultWrite, 0, len(results))
 		for i, kind := range results {
 			writes = append(writes, store.EvalCaseResultWrite{ID: kept[i], Result: kind})
 		}
