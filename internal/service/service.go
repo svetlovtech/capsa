@@ -142,6 +142,8 @@ type Service struct {
 	cfg    Config
 	// console is the console's login: users, sessions and the throttle — users.go.
 	console *console
+	// tokens is the agent tokens — tokens.go.
+	tokens *tokens
 	// now is the clock a token's life is read against: time.Now, and a test's own.
 	now func() time.Time
 	// webhookLookup resolves a webhook's host for the rule of its address: nil is the system's resolver, and a
@@ -215,6 +217,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
 		webhookClient: newWebhookClient()}
 	svc.console = newConsole(svc)
+	svc.tokens = newTokens(svc, repo)
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase

@@ -40,18 +40,23 @@ type MintRequest struct {
 // group the account does not hold is ErrForbidden before anything is written; a base that is no bundle is
 // ErrNoBundle, and to an owner one they are not given is the same. The value is returned once. The audit
 // row carries the account's id and, for a token made for another, who made it — never a value.
-func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor string, asked *MintRequest) (string, *store.Token, error) {
+func (t *tokens) MintToken(ctx context.Context, minter *store.Session, actor string, asked *MintRequest) (string, *store.Token, error) {
 	if asked.For == "" && (minter == nil || minter.Role == store.RoleAdmin) {
-		return s.mintInstalled(ctx, actor, asked)
+		return t.mintInstalled(ctx, actor, asked)
 	}
-	m, err := s.readMint(ctx, minter, asked)
+	m, err := t.readMint(ctx, minter, asked)
 	if err != nil {
 		return "", nil, err
 	}
 	if err := m.withinRights(minter); err != nil {
 		return "", nil, err
 	}
-	return s.mintForAccount(ctx, minter, actor, m)
+	return t.mintForAccount(ctx, minter, actor, m)
+}
+
+// MintToken is the tokens's method, reached through the service.
+func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor string, asked *MintRequest) (string, *store.Token, error) {
+	return s.tokens.MintToken(ctx, minter, actor, asked)
 }
 
 // mint is a token made for an account: the account, the request read as stored, whether the account is the
@@ -65,16 +70,16 @@ type mint struct {
 
 // readMint reads a mint as asked for: the account it is made for — oneself, for a session that names none —
 // before the request, as an unknown account is answered before a request at fault.
-func (s *Service) readMint(ctx context.Context, minter *store.Session, asked *MintRequest) (*mint, error) {
+func (t *tokens) readMint(ctx context.Context, minter *store.Session, asked *MintRequest) (*mint, error) {
 	login := asked.For
 	if login == "" {
 		login = minter.UserLogin
 	}
-	acc, err := s.console.userByLogin(ctx, login)
+	acc, err := t.svc.console.userByLogin(ctx, login)
 	if err != nil {
 		return nil, wrap("mint token", err)
 	}
-	req, err := s.readTokenRequest(ctx, asked)
+	req, err := t.readTokenRequest(ctx, asked)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +124,7 @@ func (m *mint) withinRights(minter *store.Session) error {
 
 // mintForAccount makes the token under the account and the row in the same request. The row's detail carries
 // the account's id and, for a token made for another, who made it — never a value.
-func (s *Service) mintForAccount(ctx context.Context, minter *store.Session, actor string, m *mint) (string, *store.Token, error) {
+func (t *tokens) mintForAccount(ctx context.Context, minter *store.Session, actor string, m *mint) (string, *store.Token, error) {
 	plaintext, err := mintToken()
 	if err != nil {
 		return "", nil, err
@@ -130,15 +135,15 @@ func (s *Service) mintForAccount(ctx context.Context, minter *store.Session, act
 	if minter != nil && !m.self {
 		extra["by"] = minter.UserID // who made it: an identifier, as the account's; the actor names the command line's
 	}
-	tok, err := s.mintUnderName(ctx, m.req.name, func() (*store.Token, error) {
-		return s.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
+	tok, err := t.mintUnderName(ctx, m.req.name, func() (*store.Token, error) {
+		return t.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
 		return "", nil, mintRefused(m.req.name, err)
 	}
 	tok.UserLogin = m.acc.Login
-	tok, err = s.attachWebhook(ctx, actor, tok, m.req.webhook)
+	tok, err = t.attachWebhook(ctx, actor, tok, m.req.webhook)
 	if err != nil {
 		return "", nil, err
 	}
