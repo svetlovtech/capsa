@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
@@ -142,6 +143,9 @@ type fanCall struct {
 	// still to answer.
 	waits []chan fanAnswer
 	left  int
+	// said is what each server's entry carries as its error once the failed servers' words were
+	// cut to the budget (fitErrors); nil while they are the rows' own.
+	said []string
 }
 
 // fanAnswer is what one server answered a fanned call: its response as it came, or the hub's
@@ -436,18 +440,74 @@ func (fc *fanCall) refuseNarrow() {
 	fc.h.answer(fc.id, toolError(text), fc.outbound)
 }
 
-// named words a call every server of which failed.
+// named words a call every server of which failed: each server and what it said, as the answer's
+// entries carry it.
 func (fc *fanCall) named() string {
 	var text strings.Builder
 	text.WriteString("every server failed to answer the call")
 	for i, a := range fc.rows {
-		_, said, _ := a.read()
+		var said string
+		if fc.said != nil {
+			said = fc.said[i]
+		} else {
+			_, said, _ = a.read()
+		}
 		if said == "" {
 			said = "without a word"
 		}
 		text.WriteString("; " + fc.names[i] + ": " + said)
 	}
 	return text.String()
+}
+
+// fitErrors cuts the failed servers' words — an entry's error — to what the hub's budget holds: each
+// to the same number of bytes, the most for which least answers true of the entries so cut; «…» in each
+// when even that is over; nothing when the entries with «…» are. The cut words are what the call's
+// rows say from now on (said), so the text of a call every server of which failed names them too. An
+// entry of a server that answered is not touched.
+func (fc *fanCall) fitErrors(entries []fanServer, least func(servers []fanServer) bool) []fanServer {
+	with := func(n int) []fanServer {
+		servers := slices.Clone(entries)
+		for i := range servers {
+			servers[i].Error = cutError(entries[i].Error, n)
+		}
+		return servers
+	}
+	cut, lo, hi := with(-1), 0, 0
+	for _, e := range entries {
+		hi = max(hi, len(e.Error))
+	}
+	if least(with(0)) {
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if least(with(mid)) {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		cut = with(lo)
+	}
+	fc.said = make([]string, len(cut))
+	for i := range cut {
+		fc.said[i] = cut[i].Error
+	}
+	return cut
+}
+
+// cutError is a server's words in at most n bytes, never cut through a character: whole when they
+// already are, «…» for an end when anything went, nothing for n below zero.
+func cutError(text string, n int) string {
+	if n < 0 {
+		return ""
+	}
+	if len(text) <= n {
+		return text
+	}
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n] + "…"
 }
 
 // read is a server's answer: its output as the JSON the hub reads when it answered one; else its
@@ -643,7 +703,21 @@ func (fc *fanCall) search() (*fanSearch, bool) {
 			HitsDropped:   len(merged) - len(hits),
 		}
 	}
+	// A failed server's words are in the answer whatever the hits, each as long as its own server's
+	// budget let it be — several servers' are not the hub's. They are cut to the most the budget holds
+	// beside the entries with no hit, and the hits take what is left.
+	entries = fc.fitErrors(entries, func(servers []fanServer) bool {
+		before := entries
+		entries = servers
+		fits := jsonBytes(build(nil)) <= fc.h.maxBytes()
+		entries = before
+		return fits
+	})
 	out := build(FitRowsTo(fc.h.maxBytes(), merged, build)).(*fanSearch)
+	// Nothing over the budget is answered: the least answer is within it by the pre-check.
+	if jsonBytes(out) > fc.h.maxBytes() {
+		out = fc.empty().(*fanSearch)
+	}
 	return out, answering == 0
 }
 
@@ -684,5 +758,11 @@ func (fc *fanCall) entries() (*fanEntries, bool) {
 		}
 		return out
 	}
-	return build(FitRowsTo(fc.h.maxBytes(), rows, build)).(*fanEntries), live == 0
+	out := build(FitRowsTo(fc.h.maxBytes(), rows, build)).(*fanEntries)
+	// The rows are fitted, so the answer is within the budget; an empty page's — its dropped names —
+	// is checked as a search's is, and nothing over the budget is answered.
+	if jsonBytes(out) > fc.h.maxBytes() {
+		out = fc.empty().(*fanEntries)
+	}
+	return out, live == 0
 }

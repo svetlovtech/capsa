@@ -277,6 +277,62 @@ func TestHubFanFitsTheHubsBudget(t *testing.T) {
 	require.NoError(t, s.end())
 }
 
+// The budget against the servers' words: a failed server's are in the answer whatever the hits, each
+// as long as its own budget let it be. Two errors of 10,000 bytes under a hub's 8 KiB are each cut to
+// what the budget holds — «…» for an end — and the answer is within the budget; the text of a call
+// every server failed names the cut words. A server that answered keeps its hits after the cut.
+func TestHubFanFitsTheServersWordsToTheBudget(t *testing.T) {
+	words := strings.Repeat("w", 10_000)
+	refuses := func(w http.ResponseWriter, id string) {
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}],"isError":true}}`, id, words)
+	}
+	within := func(t *testing.T, line string) {
+		t.Helper()
+		var resp struct {
+			Result struct {
+				StructuredContent json.RawMessage `json:"structuredContent"`
+			} `json:"result"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &resp))
+		assert.LessOrEqual(t, len(resp.Result.StructuredContent), 8<<10)
+	}
+	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
+	work.answerCall, home.answerCall = refuses, refuses
+	s := startHubBudgeted(t, 8<<10, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	line := s.out.await(t, 1)[0]
+	out, text, isError := fanned(t, line)
+	assert.True(t, isError)
+	within(t, line)
+	byName := fanEntriesOf(t, out)
+	for _, name := range []string{"work", "home"} {
+		said := byName[name]["error"].(string)
+		assert.Less(t, len(said), 10_000, "%s: cut", name)
+		assert.Greater(t, len(said), 3_000, "%s: the most the budget holds", name)
+		assert.True(t, strings.HasPrefix(said, "wwww") && strings.HasSuffix(said, "…"), "%s: its words, and an end that says they were cut", name)
+		assert.Contains(t, text, name+": "+said, "the text names the cut words")
+	}
+	require.NoError(t, s.end())
+
+	home = newSpoke(t, homeCatalog)
+	home.answerCall = searchOf([]string{fanHit("h1")}, "")
+	s = startHubBudgeted(t, 8<<10, work.server("work"), home.server("home"))
+	s.say(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"q"}}}`)
+	line = s.out.await(t, 1)[0]
+	out, _, isError = fanned(t, line)
+	assert.False(t, isError, "one server answering is not a failed call")
+	within(t, line)
+	assert.Empty(t, fanWalk(out), "the words take the most the budget holds; a hit that does not fit beside them is dropped, named")
+	assert.Equal(t, true, out["truncated"])
+	assert.Equal(t, float64(1), out["hits_dropped"])
+	byName = fanEntriesOf(t, out)
+	said := byName["work"]["error"].(string)
+	assert.True(t, strings.HasSuffix(said, "…"), "work's words were cut")
+	assert.NotContains(t, byName["home"], "error")
+	assert.Equal(t, float64(1), byName["home"]["hits_dropped"])
+	require.NoError(t, s.end())
+}
+
 // Eight at a time: nine servers — the ninth is asked after a place is free.
 func TestHubFanEightAtATime(t *testing.T) {
 	var live, top atomic.Int32
