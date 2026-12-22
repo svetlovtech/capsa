@@ -79,6 +79,7 @@ func Connections(t *testing.T, newStore Factory) {
 		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
 		aGoneRowOverALiveConceptIsAbsentWhateverItsMark(t, newStore)
 		aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t, newStore)
+		aBringBackWithTheSameBodyIsRefusedWhereTheRowMoved(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
 		anotherRootIsAFirstPassAgain(t, newStore)
@@ -1557,4 +1558,74 @@ func aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t *testing.T, newS
 	require.NoError(t, err)
 	assert.Equal(t, store.AssetPending, after.State, "the file is brought back")
 	assert.Empty(t, after.SourceHash, "with the hash the write carried, the row's")
+}
+
+// aBringBackWithTheSameBodyIsRefusedWhereTheRowMoved: the bring-back's guard in the lanes the changed one does not
+// take. A rival's write brought the file back under another hash, and the concept's body is the bring-back's own, so
+// the write would change nothing but the row — and the row would take the hash read before the rival's write.
+// Unchanged, and over a concept in the trash that holds the body (the revival lane), the write is refused with
+// ErrAssetMoved and nothing lands: the concept is not revived over the rival's row. A row still gone with the hash
+// the write carries lands in the revival lane as before.
+func aBringBackWithTheSameBodyIsRefusedWhereTheRowMoved(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	live := func(ext, hash string, back bool) error {
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, ext), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+			MediaType: "application/pdf", Size: 12, SourceHash: hash, State: store.AssetPending, BringBack: back}})
+		if err != nil {
+			return fmt.Errorf("the live write of %s under %s: %w", ext, hash, err)
+		}
+		return nil
+	}
+
+	// Unchanged: the row was read gone with h1 over the live body; the rival's write set it pending under h2.
+	connectionAssetHashed(t, r, b, made.ID, "ext-1", "h1", store.AssetGone)
+	require.NoError(t, live("ext-1", "h2", false))
+	before, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	require.Equal(t, "h2", before.SourceHash, "the rival's write set the row")
+	changes, _, err := r.Changes(ctx, 0, 100, nil)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, live("ext-1", "h1", true), store.ErrAssetMoved, "unchanged: the row is no longer gone with the hash the write read")
+	after, _, _, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, "h2", after.SourceHash, "the hash read before the rival's write is not written over it")
+	assert.Equal(t, store.AssetPending, after.State)
+	current, err := r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, version, current.Version, "the concept stands as the rival's write left it")
+	fed, _, err := r.Changes(ctx, 0, 100, nil)
+	require.NoError(t, err)
+	assert.Len(t, fed, len(changes), "no row: nothing landed")
+
+	// The revival lane: the concept in the trash holds the bring-back's body, and the row is the rival's.
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-1", store.WriteOptions{ExpectedVersion: version}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	require.ErrorIs(t, live("ext-1", "h1", true), store.ErrAssetMoved, "the revival lane: the row is the rival's")
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing landed: the concept stands in the trash")
+	after, _, afterVersion, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, "h2", after.SourceHash)
+	assert.Equal(t, version, afterVersion)
+
+	// A row still gone with the hash the write carries: the revival lane brings the concept back with its file.
+	connectionAssetHashed(t, r, b, made.ID, "ext-2", "h1", store.AssetGone)
+	_, _, version, err = r.AssetByExternal(ctx, made.ID, "ext-2")
+	require.NoError(t, err)
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-2", store.WriteOptions{ExpectedVersion: version}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	require.NoError(t, live("ext-2", "h1", true))
+	_, err = r.GetConcept(ctx, b.ID, "files/ext-2")
+	require.NoError(t, err, "the concept is live again")
+	after, _, _, err = r.AssetByExternal(ctx, made.ID, "ext-2")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetPending, after.State, "the file is brought back")
+	assert.Equal(t, "h1", after.SourceHash)
 }

@@ -268,6 +268,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				if err := holdUnchanged(ctx, tx, stored.ID, read); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
 				}
+				// A bring-back lands here too — a rival's write brought the file back under another hash, and the body is
+				// this write's —: its guard is read before the row is, as in the changed lane.
+				if err := goneStill(ctx, tx, o.Asset, stored.ID); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
 				var err error
 				if moved, err = renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
@@ -301,6 +306,10 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				return res, read, false, err
 			}
 			if o.Asset != nil {
+				// The bring-back's guard stands here alike: a row another write set since the read is not revived over.
+				if err := goneStill(ctx, tx, o.Asset, stored.ID); err != nil {
+					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
 				// Brought back under a listing's number, the file is named by it: without the mark the row would be
 				// asked as absent again, and trashed a moment after it was made live.
 				if _, err := renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {

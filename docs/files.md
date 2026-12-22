@@ -512,7 +512,11 @@ pass asks again until the file is written back or trashed. The write-back
 lands only where the row is still gone with the hash the pass read
 (`AssetInput.BringBack`): a write that set the row since — a change of the
 file, another replica's write-back — answers `ErrAssetMoved`, nothing lands,
-and the file is that write's.
+and the file is that write's. The guard stands in every lane the write can
+take: over a body a rival's write brought back already the write changes
+nothing but the row, and the row is not written over that write's hash; over
+a concept in the trash that holds the live body the concept is not revived
+over it.
 Google Drive answers the envelope to a cursor that came in one or to none: a
 bare listing cursor of a first pass in progress is followed as it was.
 

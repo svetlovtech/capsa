@@ -143,8 +143,8 @@ func namedSince(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept in
 	return nil
 }
 
-// goneStill is the bring-back's guard (AssetInput.BringBack), read where namedSince is — under the concept's
-// row, which the changed lane took, and before the upsert: the change was built from a row read gone with the
+// goneStill is the bring-back's guard (AssetInput.BringBack), read under the concept's row — which every lane
+// holds before it: the changed lane, the unchanged one and the revival — and before the asset's is read or written: the change was built from a row read gone with the
 // write's source hash, and it lands only where the row still stands so under the concept and the connection.
 // Another state or another hash is a write that set the row since the read — a change of the file, another
 // replica's bring-back — and the write answers store.ErrAssetMoved, nothing landing: the hash read before that

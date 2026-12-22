@@ -1708,11 +1708,12 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   answers `ErrAssetNamed` and lands nothing either — the listing stands where it did. The reconciliation's
   gone-writes carry the number; a page's own deletions carry none.
 - **The write-back's guard.** `AssetInput.BringBack` is set by the reconciliation's write-back alone: the change
-  was built from a row read gone with the write's source hash, and in the changed lane — under the concept's
-  row, after the mark is read again, before the upsert — the asset's row is read for share and the write lands
+  was built from a row read gone with the write's source hash, and in every lane — under the concept's row,
+  before the asset's is read: in the changed lane after the mark is read again, before the upsert; in the
+  unchanged lane and the revival, before the renewal — the asset's row is read for share and the write lands
   only where it is still `gone` with that hash; another state, another hash or no row of the connection under
   the concept answers `ErrAssetMoved` and nothing lands, so the hash read before another write is never written
-  over it.
+  over it, and a concept in the trash is not revived over such a row.
 - **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
   change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
   create and the changed lane; in the unchanged one the mark alone, or the row too where its facts ask for it
