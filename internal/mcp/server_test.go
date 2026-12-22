@@ -1236,9 +1236,9 @@ func TestHealthReview(t *testing.T) {
 	assert.Len(t, reason["figures"], 1, "one finding: a count is said from two on, and no period and no threshold stand beside the age")
 	delete(reason["figures"].(map[string]any), "age_days")
 	assert.Equal(t, map[string]any{"path": "services/joy", "type": "Service", "status": "stable", "version": float64(1),
-		"reasons": []any{map[string]any{"rule": "OKF-I005", "figures": map[string]any{}}}}, joy, "identifiers and figures alone")
+		"reasons": []any{map[string]any{"rule": "OKF-I005", "name": "stale", "figures": map[string]any{}}}}, joy, "identifiers, the rule's name and figures alone")
 	deploy := rev["candidates"].([]any)[8].(map[string]any)
-	assert.Equal(t, []any{map[string]any{"rule": "OKF-I007", "figures": map[string]any{"age_days": deploy["reasons"].([]any)[0].(map[string]any)["figures"].(map[string]any)["age_days"], "findings": float64(2)}}},
+	assert.Equal(t, []any{map[string]any{"rule": "OKF-I007", "name": "broken-link", "figures": map[string]any{"age_days": deploy["reasons"].([]any)[0].(map[string]any)["figures"].(map[string]any)["age_days"], "findings": float64(2)}}},
 		deploy["reasons"], "a count on the concept, said from two on")
 	assert.Equal(t, "deprecated", rev["candidates"].([]any)[4].(map[string]any)["status"], "a loop's candidates are its deprecated concepts")
 

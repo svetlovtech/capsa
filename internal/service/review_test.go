@@ -116,15 +116,26 @@ func TestReviewRanksTheCandidatesByReason(t *testing.T) {
 
 	joy := rev.Candidates[0]
 	assert.Equal(t, ReviewCandidate{Path: "services/joy", Type: "Service", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I005", Figures: ReviewFigure{AgeDays: 10}}}}, joy, "one finding: no count")
+		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: ReviewFigure{AgeDays: 10}}}}, joy, "one finding: no count")
 	notes := rev.Candidates[2]
 	assert.Equal(t, []string{"CAPSA-I017", "CAPSA-I015"}, []string{notes.Reasons[0].Rule, notes.Reasons[1].Rule},
 		"a candidate's reasons follow the order of the reasons")
+	// The name beside the id tells two rules of one number apart, for a reader that has no table of the rules.
+	assert.Equal(t, []string{"title-repeated", "concept-island"}, []string{notes.Reasons[0].Name, notes.Reasons[1].Name})
+	var toDeprecated string
+	for _, c := range rev.Candidates {
+		for _, r := range c.Reasons {
+			if r.Rule == "OKF-I015" {
+				toDeprecated = r.Name
+			}
+		}
+	}
+	assert.Equal(t, "link-to-deprecated", toDeprecated, "OKF-I015, and not the island's CAPSA-I015")
 	assert.Equal(t, "deprecated", rev.Candidates[4].Status, "a loop's candidates are its deprecated concepts")
 	assert.Equal(t, "OKF-W024", rev.Candidates[4].Reasons[0].Rule)
 	assert.Equal(t, "Task", rev.Candidates[1].Type, "a Task is a candidate by its rule")
 	deploy := rev.Candidates[8]
-	assert.Equal(t, ReviewFinding{Rule: "OKF-I007", Figures: ReviewFigure{AgeDays: 10, Findings: 2}}, deploy.Reasons[0], "a count on the concept, said from two on")
+	assert.Equal(t, ReviewFinding{Rule: "OKF-I007", Name: "broken-link", Figures: ReviewFigure{AgeDays: 10, Findings: 2}}, deploy.Reasons[0], "a count on the concept, said from two on")
 
 	// Nothing of a title, a description or a body is in the object.
 	raw, err := json.Marshal(rev)

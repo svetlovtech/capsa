@@ -96,15 +96,15 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 30 760 | 30 760 |
-| `all` | `write` | 22 | 53 637 | 53 637 |
-| `all` | `all` | 22 | 53 637 | 53 637 |
+| `all` | `read` | 11 | 30 785 | 30 785 |
+| `all` | `write` | 22 | 53 662 | 53 662 |
+| `all` | `all` | 22 | 53 662 | 53 662 |
 | `memory` | `read` | 8 | 23 420 | 23 420 |
 | `memory` | `write` | 15 | 40 007 | 40 007 |
 | `memory` | `all` | 15 | 40 007 | 40 007 |
-| `memory+lint` | `read` | 10 | 29 143 | 29 143 |
-| `memory+lint` | `write` | 17 | 45 730 | 45 730 |
-| `memory+lint` | `all` | 17 | 45 730 | 45 730 |
+| `memory+lint` | `read` | 10 | 29 168 | 29 168 |
+| `memory+lint` | `write` | 17 | 45 755 | 45 755 |
+| `memory+lint` | `all` | 17 | 45 755 | 45 755 |
 | `memory+tasks` | `read` | 9 | 25 037 | 25 037 |
 | `memory+tasks` | `write` | 20 | 47 914 | 47 914 |
 | `memory+tasks` | `all` | 20 | 47 914 | 47 914 |
@@ -292,7 +292,7 @@ and nothing changes.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
-| `memory_health` | read | `bundle`, `review`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review. Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. Counts and identifiers only. |
+| `memory_health` | read | `bundle`, `review`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, name, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review; `name` is the rule's name in the linter's registry (`broken-link`, `concept-island`: the word beside the id, which two rules share — `OKF-I015` and `CAPSA-I015` — absent for `source_changed`, which no rule makes). Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. Counts and identifiers only. |
 
 **A review.** The hygiene counts; a review ranks. With `review` — one reason
 below, or `all` — `memory_health` answers a page of the bundle's candidates:
