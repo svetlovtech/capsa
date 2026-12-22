@@ -128,6 +128,7 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	}
 	// A limit above a hundred answers a hundred, not an error.
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?limit=500", admin, "").status)
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?limit=-1", admin, "").status, "a negative limit answers the same page as one above a hundred")
 
 	// The token's restriction: another bundle's is not found; its own answers.
 	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-reader", []string{store.ScopeRead}, []string{slugOps})
@@ -150,6 +151,12 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates?cursor="+reviews, restricted, "").status, "refused before the base is looked for")
 	for _, bare := range []string{`{"r":"hygiene/duplicates","b":"ops"}`, `{"r":"hygiene/duplicates","b":"ops","s":"0.9","a":"notes/a"}`, `{"r":"hygiene/duplicates","b":"ops","s":"0.9","p":"notes/b"}`} {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?cursor="+encode(bare), admin, "").status, "%s: no place in the page", bare)
+	}
+	// A score the store could not cast — a word, a number without end — reached its statement and answered 500; it is
+	// a cursor naming no place, refused before the service as the bare ones are.
+	for _, score := range []string{"invalid", "0.9.1", "NaN", "Infinity", "1e99"} {
+		c := encode(`{"r":"hygiene/duplicates","b":"ops","s":"` + score + `","a":"notes/a","p":"notes/b"}`)
+		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?cursor="+c, admin, "").status, "score %q: not a place", score)
 	}
 	// A cursor of this route's, of this bundle, naming a place is followed.
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?limit=1&cursor="+encode(`{"r":"hygiene/duplicates","b":"ops","s":"0.5","a":"notes/a","p":"notes/b"}`), admin, "").status)

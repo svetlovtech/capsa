@@ -2322,7 +2322,7 @@ paths:
         - name: limit
           in: query
           required: false
-          description: 0 to 100; absent, 0 and anything above 100 answer 100
+          description: 1 to 100; absent, anything at or under 0 and anything above 100 answer 100
           schema:
             type: integer
         - name: cursor

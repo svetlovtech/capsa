@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -60,9 +62,9 @@ type duplicatesCursor struct {
 // review's, whose bundle is under the same name — carries none, and is refused whatever its fields would read as here.
 const duplicatesCursorRoute = "hygiene/duplicates"
 
-// bundleDuplicates answers one page of a base's duplicates, the heaviest pair first. The limit is 0 to a hundred — 0 and
-// anything above a hundred answer a hundred — and a cursor of another bundle, another route's, or one naming no place
-// is 400 before anything is read.
+// bundleDuplicates answers one page of a base's duplicates, the heaviest pair first. The limit is 1 to a hundred —
+// anything at or under zero and above a hundred answers a hundred — and a cursor of another bundle, another route's,
+// or one naming no place is 400 before anything is read.
 func (h *Handler) bundleDuplicates(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	after, err := duplicatesAfter(r.URL.Query().Get("cursor"), slug)
@@ -100,6 +102,11 @@ func duplicatesAfter(cursor, slug string) (*store.NearPairsCursor, error) {
 		return nil, fmt.Errorf("%w: the cursor belongs to another bundle; start again without it", service.ErrInvalidSort)
 	}
 	if c.Score == "" || c.A == "" || c.B == "" {
+		return nil, fmt.Errorf("%w: the cursor names no place in the page; start again without it", service.ErrInvalidSort)
+	}
+	// The score is cast by the store to a real: one it could not take — a word, a figure beyond a real — reached its
+	// statement and was a 500. A cursor this route made carries a finite one, and keeps its text as the server printed it.
+	if n, err := strconv.ParseFloat(c.Score, 32); err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return nil, fmt.Errorf("%w: the cursor names no place in the page; start again without it", service.ErrInvalidSort)
 	}
 	return &store.NearPairsCursor{Score: c.Score, A: c.A, B: c.B}, nil

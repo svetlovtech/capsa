@@ -313,7 +313,7 @@ func (h *Handler) routes() []route {
 			answer: reflect.TypeFor[hygieneView]()}).of(plugin.GroupLint),
 		both("GET", "/bundles/{slug}/hygiene/duplicates", store.ScopeRead, h.bundleDuplicates, &opDoc{summary: "A page of a stored bundle's duplicates: the pairs of near documents, the heaviest first — identifiers and figures only", kind: "lint",
 			answer: reflect.TypeFor[duplicatesListView](),
-			query: []queryDoc{{paramLimit, typeInteger, "0 to 100; absent, 0 and anything above 100 answer 100"},
+			query: []queryDoc{{paramLimit, typeInteger, "1 to 100; absent, anything at or under 0 and anything above 100 answer 100"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another bundle, or one another route made, is refused"}},
 			refuses: "a cursor of another bundle, one another route made, or one naming no place in the page"}).of(plugin.GroupLint),
 		both("GET", "/bundles/{slug}/review", store.ScopeRead, h.bundleReview, &opDoc{summary: "A page of a stored bundle's review: the concepts to look at first, ranked by reason — identifiers and figures only", kind: "lint",
