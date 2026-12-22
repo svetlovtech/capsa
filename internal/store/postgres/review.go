@@ -19,20 +19,23 @@ import (
 const opReview = "review"
 
 // reviewEdgeKinds are the links a note gives its sources: the three edges the reason reads. A dependency is a
-// task's, and a supersession a chain of its own: neither says a note cites a rule.
+// task's, and a supersession a chain of its own: neither says a note cites a rule. A type whose concepts are never
+// current knowledge is left out by the store's own list, never by a literal.
 var reviewEdgeKinds = []string{okf.EdgeLink, okf.EdgeSource, okf.EdgeResource}
 
 // reviewJoinSQL is one row a (note, changed source): a base's current notes joined to the sources of the same
 // base that were written after the note's last write. Newer is by the stamp of a write — now(), the start of
 // its transaction — and not by the order two commits stand in: a source whose transaction began after the
 // note's and ended before it is the newer here, and the note stands a candidate until it is written again.
-// The targets are one set before the aggregation: a note
+// The parameters: the edge kinds, the types whose concepts are never current knowledge, the base, the statuses that
+// are — each a list, crossed as a parameter. The targets are one set before the aggregation: a note
 // that links a concept as a link and names it as a resource has that source once. A self-link is none; a link to
 // a concept that is gone stands in no row of concepts. The join is one step deep, so a cycle ends by construction.
 const reviewJoinSQL = `FROM concepts n
 	CROSS JOIN LATERAL (SELECT DISTINCT l.dst_id FROM links l WHERE l.src_id = n.id AND l.kind = ANY($1::text[])) t
-	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> $2 AND s.deleted_at IS NULL
-	WHERE n.bundle_id = $3 AND n.deleted_at IS NULL AND n.status = ANY($4::text[]) AND n.type <> $2 AND n.id <> s.id`
+	JOIN concepts s ON s.id = t.dst_id AND s.bundle_id = n.bundle_id AND s.updated_at > n.updated_at AND s.type <> ALL($2::text[])
+		AND s.deleted_at IS NULL
+	WHERE n.bundle_id = $3 AND n.deleted_at IS NULL AND n.status = ANY($4::text[]) AND n.type <> ALL($2::text[]) AND n.id <> s.id`
 
 // reviewCandidatesSQL names, once, the candidates of a base: the join aggregated, one row a note with the
 // sources that changed as a mark keeps them.
@@ -113,7 +116,8 @@ var reviewOtherList = map[string]string{"open": "standing", "standing": "open"}
 
 // queryReview reads a page of one list of the reason with the base's counts on each of its rows.
 func (s *Store) queryReview(ctx context.Context, list, bundleID, after string, limit int) ([]store.ReviewSourceChange, store.ReviewCounts, error) {
-	rows, err := s.db.QueryContext(ctx, reviewSourceChangedSQL(list), reviewEdgeKinds, okf.TaskType, bundleID, currentStatuses, after, limit)
+	current, neverCurrent := s.currentLists()
+	rows, err := s.db.QueryContext(ctx, reviewSourceChangedSQL(list), reviewEdgeKinds, neverCurrent, bundleID, current, after, limit)
 	if err != nil {
 		return nil, store.ReviewCounts{}, fmt.Errorf("%s: the candidates of source_changed: %w", opReview, mapErr(err))
 	}
@@ -194,7 +198,8 @@ func reviewMarkDetail(extra map[string]any, version int, mark string, sources in
 // then the audit row by auditRow, last; a row that stands is written over. The store knows no reason: the mark's
 // word is the service's to check.
 func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit store.AuditRow) error {
-	return s.transact(ctx, func(tx *sql.Tx) error { return reviewMarkTx(ctx, tx, m, audit) })
+	current, neverCurrent := s.currentLists()
+	return s.transact(ctx, func(tx *sql.Tx) error { return reviewMarkTx(ctx, tx, m, audit, current, neverCurrent) })
 }
 
 // reviewMarkTx is the transaction of a mark, from its first statement to its last. The base's registry row is
@@ -207,7 +212,7 @@ func (s *Store) SetReviewMark(ctx context.Context, m *store.ReviewMark, audit st
 // this transaction, and a mark that comes after either reads what stands — the source gone, or at another
 // version — and writes nothing. So no mark outlives a prune of its source, and no stale mark replaces a newer.
 // The mark is written with the sources the store read, whole: never a truncated set.
-func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit store.AuditRow) error {
+func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit store.AuditRow, current, neverCurrent []string) error {
 	if err := holdBase(ctx, tx, m.BundleID); err != nil {
 		return fmt.Errorf("%s: %w", opReview, err)
 	}
@@ -226,7 +231,7 @@ func reviewMarkTx(ctx context.Context, tx *sql.Tx, m *store.ReviewMark, audit st
 	if standing != m.Version {
 		return store.ErrVersionConflict
 	}
-	rows, err := tx.QueryContext(ctx, reviewNoteSourcesSQL, reviewEdgeKinds, okf.TaskType, m.BundleID, currentStatuses, m.Path)
+	rows, err := tx.QueryContext(ctx, reviewNoteSourcesSQL, reviewEdgeKinds, neverCurrent, m.BundleID, current, m.Path)
 	if err != nil {
 		return fmt.Errorf("%s: the sources of a mark: %w", opReview, mapErr(err))
 	}

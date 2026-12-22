@@ -171,7 +171,7 @@ func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string, widt
 		q.add(` OR k.embedding_model IS NULL`)
 	}
 	q.add(`)`)
-	q.filter(f, allowed)
+	s.filter(q, f, allowed)
 }
 
 // vectorCountStatement is the count that decides whether a short answer is completed: how many chunks the filter
@@ -258,7 +258,7 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 	query := q.param(s.normWords(text))
 	similarity := `word_similarity(` + query + `, k.text_norm)`
 	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm`
-	q.filter(f, allowed)
+	s.filter(q, f, allowed)
 	q.add(` ORDER BY ` + similarity + ` DESC, ` + theRowKey + ` LIMIT ` + strconv.Itoa(similarLimit))
 	hits, err := s.similarStatement(ctx, q)
 	if err != nil {
@@ -294,12 +294,12 @@ func (s *Store) similarStatement(ctx context.Context, q *stmt) ([]store.Hit, err
 
 // wordsStatement is the statement of the word search over one column, text or text_norm, through the index over it.
 // The score is the negative BM25, so the best rows come first; a row without the column scores NULL, not zero.
-func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
+func (s *Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
 	query, index := q.param(asked), q.param(indexName)
 	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
 	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + rankedFrom + ` WHERE true`
-	q.filter(f, allowed)
+	s.filter(q, f, allowed)
 	q.add(` ORDER BY ` + rank + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
 	return q
 }

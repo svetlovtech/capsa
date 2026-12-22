@@ -217,7 +217,7 @@ func sortExpr(sort store.ReadSort) (expr string, stamp bool) {
 // process. The key is the second column of every order, so the cursor is a place that repeats no row and skips none
 // that stood still. By the stamp, a concept never read is the oldest: the first in the ascending order and the last
 // in the descending, and the cursor of one is told from the cursor of a stamped row by its zero time.
-func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limit int) (query string, args []any) {
+func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limit int, current []string) (query string, args []any) {
 	var conds []string
 	bind := func(v any) string {
 		args = append(args, v)
@@ -252,12 +252,8 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 		keyCond = fmt.Sprintf(`c.key >= %s AND c.key < %s`, bind(base), bind(hi))
 	}
 	conds = append(conds, keyCond)
-	var statuses []string
 	if !q.IncludeNotCurrent {
-		statuses = currentStatuses
-	}
-	if len(statuses) > 0 {
-		conds = append(conds, fmt.Sprintf(`c.status = ANY(%s::text[])`, bind(statuses)))
+		conds = append(conds, fmt.Sprintf(`c.status = ANY(%s::text[])`, bind(current)))
 	}
 	for _, k := range slices.Sorted(maps.Keys(q.Where)) {
 		conds = append(conds, strings.TrimPrefix(frontmatterIs(bind, k, q.Where[k]), ` AND `))
@@ -291,7 +287,8 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 
 // readsListing runs one page of a listing with reads.
 func (s *Store) readsListing(ctx context.Context, slug string, q store.ReadQuery, after store.ReadCursor, limit int) ([]store.ConceptWithReads, error) {
-	query, args := readsStatement(slug, q, after, limit)
+	current, _ := s.currentLists()
+	query, args := readsStatement(slug, q, after, limit, current)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapErr(err)

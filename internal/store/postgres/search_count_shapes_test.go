@@ -32,7 +32,7 @@ const standLimit = 100
 // docs/postgresql.md). It stands beside countWithWidth so both figures can be read again.
 func (s *Store) exactFromConcepts(query []float32, f *store.Filter) *stmt {
 	kept := &stmt{sql: `SELECT c.id FROM concepts c JOIN bundles b ON b.id = c.bundle_id WHERE c.deleted_at IS NULL`}
-	kept.filter(f, nil)
+	s.filter(kept, f, nil)
 	q := &stmt{args: slices.Clone(kept.args)}
 	vector := q.param(pgvector.NewVector(query).String())
 	distance := `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)

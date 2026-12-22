@@ -14,15 +14,16 @@ import (
 // stands under the count. The bundle restriction is the statement's filter.
 
 const (
-	// freshnessSQL counts, by base, the live documents: every one, those past their stale_after at the clock, and
-	// those whose stale_after is malformed — apart, and in no other count.
+	// freshnessSQL counts, by base, the live documents: every one, those past their stale_after at the clock ($1),
+	// and those whose stale_after is malformed — apart, and in no other count.
 	freshnessSQL = `SELECT c.bundle_id, COUNT(*),
 	COUNT(*) FILTER (WHERE NOT COALESCE((c.data->>'stale_malformed')::boolean, false)
 		AND (c.data->>'stale_after')::bigint <= $1),
 	COUNT(*) FILTER (WHERE COALESCE((c.data->>'stale_malformed')::boolean, false))
-	FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> 'Task'`
-	// freshnessOfBundles is the bundles' restriction on the count, as the second parameter when any is given.
-	freshnessOfBundles = ` AND c.bundle_id = ANY($2)`
+	FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> ALL($2::text[])`
+	// freshnessOfBundles is the bundles' restriction on the count, as the third parameter when any is given — the
+	// second is the types whose concepts are never current knowledge, the store's list.
+	freshnessOfBundles = ` AND c.bundle_id = ANY($3)`
 	// freshnessGroup is the count's shape: a row a base, by its id.
 	freshnessGroup = ` GROUP BY c.bundle_id ORDER BY c.bundle_id`
 )
@@ -40,7 +41,8 @@ func freshnessStatement(bundleIDs []string) string {
 // at or before now, and malformed when it could not be read as an instant: the malformed ones are counted apart.
 func (s *Store) Freshness(ctx context.Context, now time.Time, bundleIDs []string) ([]store.FreshnessCounts, error) {
 	out := []store.FreshnessCounts{}
-	args := []any{now.UnixMilli()}
+	_, neverCurrent := s.currentLists()
+	args := []any{now.UnixMilli(), neverCurrent}
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)
 	}

@@ -14,11 +14,12 @@ import (
 // after its order.
 
 const (
-	// recentFrom is the FROM and the WHERE both statements stand on: the window's start is the first parameter.
+	// recentFrom is the FROM and the WHERE both statements stand on: the window's start is the first parameter, and
+	// the second is the types whose concepts are never current knowledge — the store's list.
 	recentFrom = ` FROM concepts c JOIN bundles b ON b.id = c.bundle_id
-WHERE c.deleted_at IS NULL AND c.type <> 'Task' AND c.created_at >= $1`
+WHERE c.deleted_at IS NULL AND c.type <> ALL($2::text[]) AND c.created_at >= $1`
 	// recentOfBundles narrows both to the bundles given: the restriction is the statement's filter, one more
-	// parameter after the window's start.
+	// parameter after the two.
 	recentOfBundles = ` AND c.bundle_id = ANY($%d)`
 	recentCount     = `SELECT b.slug, COUNT(*)`
 	recentCountEnd  = ` GROUP BY b.slug ORDER BY b.slug`
@@ -29,9 +30,10 @@ WHERE c.deleted_at IS NULL AND c.type <> 'Task' AND c.created_at >= $1`
 // RecentConcepts answers the documents first written at or after since — the live concepts of the given bundles,
 // none given every bundle: the count by bundle, and the newest limit of them, the newest first.
 func (s *Store) RecentConcepts(ctx context.Context, since time.Time, bundleIDs []string, limit int) (*store.RecentConcepts, error) {
-	// The filter of the bundles stands before each statement's end: its parameter follows the window's start, and
-	// the limit's follows them both.
-	args := []any{since}
+	// The filter of the bundles stands before each statement's end: its parameter follows the window's start and
+	// the store's list, and the limit's follows them all.
+	_, neverCurrent := s.currentLists()
+	args := []any{since, neverCurrent}
 	filter := ""
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)

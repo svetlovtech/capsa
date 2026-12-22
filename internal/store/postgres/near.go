@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/okf"
 )
 
 // The near edges: for each concept, the three concepts of its bundle nearest to it by the meaning of their chunks.
@@ -209,7 +208,8 @@ func nearTargetsOf(rows *sql.Rows, src int64) (targets []nearTarget, read int, e
 // squared norms in float4: the norm of a key with a large component overflows there, and every neighbour got the
 // score 0 (measured 2026-12-16 on pgvector 0.8.7, where l2_normalize makes [1, 1e30, 0] into [1e-30, 1, 0]).
 func (s *Store) nearStatement(c nearWaiting, model string, key sql.Null[string], own int) *stmt {
-	q := &stmt{args: []any{c.id, c.version, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}}
+	current, neverCurrent := s.currentLists()
+	q := &stmt{args: []any{c.id, c.version, model, current, neverCurrent}}
 	k := q.param(keyOrNull(key))
 	// dist is taken from the unit key of the CTE `unit` — m.key — never from the key as it was read.
 	dist, wide, keyed, vector := `k.embedding <=> m.key`, ``, ``, k+`::vector`
@@ -239,7 +239,7 @@ hits AS (
 	FROM unit m CROSS JOIN src s
 	JOIN concepts t ON t.bundle_id = s.bundle_id
 	JOIN chunks k ON k.concept_id = t.id
-	WHERE t.status = ANY($4::text[]) AND t.type <> $5 AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
+	WHERE t.status = ANY($4::text[]) AND t.type <> ALL($5::text[]) AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
 	ORDER BY ` + dist + `
 	LIMIT ` + strconv.Itoa(own+nearAsk) + `
 ),
@@ -336,10 +336,11 @@ func (s *Store) NearOf(ctx context.Context, conceptID int64, model string, limit
 	q := `SELECT c.near_queued IS NOT NULL OR c.near_model IS DISTINCT FROM $2, t.path, t.data->>'title', e.score
 		FROM concepts c
 		LEFT JOIN near_edges e ON e.src_id = c.id AND e.embedding_model = $2
-		LEFT JOIN concepts t ON t.id = e.dst_id AND t.status = ANY($3::text[]) AND t.type <> $4 AND t.deleted_at IS NULL
+		LEFT JOIN concepts t ON t.id = e.dst_id AND t.status = ANY($3::text[]) AND t.type <> ALL($4::text[]) AND t.deleted_at IS NULL
 		WHERE c.id = $1 AND c.deleted_at IS NULL
 		ORDER BY e.score DESC, t.path`
-	args := []any{conceptID, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}
+	current, neverCurrent := s.currentLists()
+	args := []any{conceptID, model, current, neverCurrent}
 	if limit > 0 {
 		q += ` LIMIT $5`
 		args = append(args, limit)

@@ -16,9 +16,6 @@ import (
 // The listings of a bundle's concepts. A bundle is named by its slug — the prefix of its concepts' keys — and a
 // bundle's keys are contiguous in byte order, so a listing is a range: one indexed query from its cursor.
 
-// currentStatuses are what a listing shows unless it is asked for the rest: current knowledge is draft and stable.
-var currentStatuses = []string{"draft", "stable"}
-
 // listingPage is how many rows one round of a listing reads when the listing has no limit of its own.
 const listingPage = 500
 
@@ -144,7 +141,7 @@ func (s *Store) ListConcepts(ctx context.Context, slug, prefix string, includeNo
 func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]store.ConceptSummary, error) {
 	var statuses []string
 	if !includeNotCurrent {
-		statuses = currentStatuses
+		statuses, _ = s.currentLists()
 	}
 	var out []store.ConceptSummary
 	err := s.listBundle(ctx, slug, prefix, after, "", statuses, where, limit,
@@ -174,16 +171,16 @@ const staleAtSQL = `COALESCE((c.data->>'stale_malformed')::boolean, false) OR CO
 // ListConceptPaths names the live concepts the filter keeps, in path order — the first limit, every one under a
 // limit of one or less — and how many it keeps in all: each with its version, its status and its type. The filter is
 // the searches' own statement on the concept's row; the stale filter, which a search applies to the candidates it
-// ranked, is asked of the row here, and Statuses keeps the concepts a status stands at. A Task is not a document to
-// retire and never stands among the rows. The count is the statement's own, read with the page.
+// ranked, is asked of the row here, and Statuses keeps the concepts a status stands at. A type whose concepts are
+// never current knowledge is not a document to retire and never stands among the rows. The count is the statement's own, read with the page.
 func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) (rows []store.PathRow, count int, err error) {
 	allowed, ok := allowedBundles(f)
 	if !ok {
 		return nil, 0, nil
 	}
 	q := &stmt{}
-	q.sql = `SELECT c.path, c.version, c.status, c.type, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> 'Task'`
-	q.filter(f, allowed)
+	q.sql = `SELECT c.path, c.version, c.status, c.type, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL`
+	s.filter(q, f, allowed)
 	if !f.Stale.None() {
 		stale := staleAtSQL + q.param(time.Now().UnixMilli()) + `, false)`
 		if f.Stale == store.StaleOnly {

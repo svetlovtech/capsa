@@ -99,7 +99,8 @@ func heldMark(t *testing.T, db *sql.DB, b *store.Bundle, source store.ReviewSour
 		Digest: store.ReviewDigest([]store.ReviewSource{source}), MarkedBy: reviewActor, MarkedAt: reviewMarkedAt}
 	a, err := db.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	require.NoError(t, reviewMarkTx(t.Context(), a, m, store.AuditRow{Actor: reviewActor, Action: store.ActionReviewSeen}))
+	current, neverCurrent := listsOf(store.TypeRules()) // the lists an open builds
+	require.NoError(t, reviewMarkTx(t.Context(), a, m, store.AuditRow{Actor: reviewActor, Action: store.ActionReviewSeen}, current, neverCurrent))
 	return a
 }
 

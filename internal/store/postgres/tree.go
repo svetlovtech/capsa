@@ -18,7 +18,8 @@ import (
 // name beside its folders' ("-" sorts before "/", and `-inbox/` is still under the root), then the others in path
 // order — and cuts them by the limit. The parameters, in order: the two ends of the key range, the statuses, the
 // path prefix asked (a slash at its end, or empty), its length in the key (the slug and its slash included), the
-// depth, the cursor, the limit and whether the cursor is the row of the prefix asked. The cursor stands on the
+// depth, the cursor, the limit, whether the cursor is the row of the prefix asked, and the types whose concepts
+// are never current knowledge — the store's list, a parameter. The cursor stands on the
 // page before: empty, every row stands after it; the row of the prefix asked, every other row does. The order and
 // the cursor stand under the "C" collation: the byte order of the listings, whatever the database's.
 const treeSQL = `SELECT t.prefix, t.depth, t.documents, t.bytes FROM (
@@ -30,7 +31,7 @@ const treeSQL = `SELECT t.prefix, t.depth, t.documents, t.bytes FROM (
 			COALESCE(a.size, octet_length(COALESCE(c.data->>'content', ''))::bigint) AS nbytes
 		FROM concepts c
 		LEFT JOIN assets a ON a.concept_id = c.id
-		WHERE c.deleted_at IS NULL AND c.status = ANY($3::text[]) AND c.type <> 'Task'
+		WHERE c.deleted_at IS NULL AND c.status = ANY($3::text[]) AND c.type <> ALL($10::text[])
 			AND c.key >= $1 AND c.key < $2
 	) d
 	CROSS JOIN LATERAL generate_series(0, least($6, cardinality(d.parts) - 1)) AS g(k)
@@ -44,7 +45,8 @@ LIMIT $8`
 // every path prefix a document stands under, with the count of those documents and the sum of their bytes; the rows
 // in path order, the row of the prefix asked first — the first page of them. A document is what the default listing
 // shows: a live concept of a current
-// status, and never a Task — a concept in the trash and a deprecated one are counted nowhere. A document's bytes
+// status, and never of a type whose concepts are not current knowledge — a concept in the trash and a deprecated
+// one are counted nowhere. A document's bytes
 // are its content's, as the database holds it; an asset's are its row's size, the file's own, in place of its
 // text's. One statement, over the range of the bundle's keys alone: no row of another bundle is read, and a bundle
 // that is not there answers no row. A depth under one is one and one over TreeMaxDepth is TreeMaxDepth; a limit
@@ -71,7 +73,8 @@ func (s *Store) BundleTree(ctx context.Context, slug string, q store.TreeQuery) 
 	if root == "" {
 		root = "/"
 	}
-	rs, err := s.db.QueryContext(ctx, treeSQL, lo, keyAfterPrefix(lo), currentStatuses, prefix, utf8.RuneCountInString(lo), depth, after, limit+1, after == root)
+	current, neverCurrent := s.currentLists()
+	rs, err := s.db.QueryContext(ctx, treeSQL, lo, keyAfterPrefix(lo), current, prefix, utf8.RuneCountInString(lo), depth, after, limit+1, after == root, neverCurrent)
 	if err != nil {
 		return nil, fmt.Errorf("bundle tree: %w", mapErr(err))
 	}
