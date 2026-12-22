@@ -67,7 +67,7 @@ func TestATokenIsMintedWithItsWebhook(t *testing.T) {
 	require.NoError(t, err)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 
-	plain, tok, err := svc.MintToken(ctx, nil, "cli", &MintRequest{Name: "hooked", Bundles: []string{"ops"}, Webhook: " " + webhookAddress + " "})
+	plain, tok, err := svc.tokens.MintToken(ctx, nil, "cli", &MintRequest{Name: "hooked", Bundles: []string{"ops"}, Webhook: " " + webhookAddress + " "})
 	require.NoError(t, err)
 	assert.True(t, plain != "")
 	require.NotNil(t, tok.Webhook, "the token answered names its webhook")
@@ -84,7 +84,7 @@ func TestATokenIsMintedWithItsWebhook(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(shown), tok.WebhookSecret)
 	assert.Contains(t, string(shown), `"webhook":{"host":"hooks.example.com","secret":true,"pending":0,"given_up":0}`)
-	listed, err := svc.ListTokens(ctx)
+	listed, err := svc.tokens.ListTokens(ctx)
 	require.NoError(t, err)
 	shown, err = json.Marshal(listed)
 	require.NoError(t, err)
@@ -150,14 +150,14 @@ func TestAMintWithARefusedWebhookWritesNothing(t *testing.T) {
 		{"no host", "https:///incoming"},
 	} {
 		name, address := c.name, c.address
-		_, _, err := svc.MintToken(ctx, nil, "cli", &MintRequest{Name: "refused-" + name, Webhook: address})
+		_, _, err := svc.tokens.MintToken(ctx, nil, "cli", &MintRequest{Name: "refused-" + name, Webhook: address})
 		require.ErrorIs(t, err, ErrInvalidWebhook, name)
 		assert.NotContains(t, err.Error(), "10.0.0.5")
 		assert.NotContains(t, err.Error(), "who:what", "the refusal names the rule, never the value")
 		_, err = repo.GetTokenByName(ctx, "refused-"+name)
 		assert.ErrorIs(t, err, store.ErrNotFound, "%s: no token was made", name)
 	}
-	_, _, err = svc.MintToken(ctx, adaSession, "ada", &MintRequest{Name: "for-ada", Webhook: "https://local.example.com/incoming"})
+	_, _, err = svc.tokens.MintToken(ctx, adaSession, "ada", &MintRequest{Name: "for-ada", Webhook: "https://local.example.com/incoming"})
 	require.ErrorIs(t, err, ErrInvalidWebhook, "an account's mint reads the rule the same")
 	assert.Len(t, details(t, svc, store.ActionTokenCreate), before, "no row was written")
 	assert.Empty(t, details(t, svc, store.ActionTokenWebhook))
@@ -172,20 +172,20 @@ func TestWhoSetsAndClearsAWebhook(t *testing.T) {
 	ada, err := repo.CreateUserAs(ctx, "ada", "held", store.RoleUser, []store.Grant{{ID: ops.ID, Level: store.LevelWrite}}, nil)
 	require.NoError(t, err)
 	adaSession := &store.Session{UserID: ada.ID, UserLogin: ada.Login, Role: ada.Role}
-	_, plain, err := svc.CreateToken(ctx, "cli", "plain", []string{store.ScopeRead}, nil)
+	_, plain, err := svc.tokens.CreateToken(ctx, "cli", "plain", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	require.Nil(t, plain.Webhook, "a token made without one names none")
 
 	// A member names none — at the set and at the clear.
-	_, err = svc.SetTokenWebhookAs(ctx, adaSession, "ada", plain.ID, webhookAddress)
+	_, err = svc.tokens.SetTokenWebhookAs(ctx, adaSession, "ada", plain.ID, webhookAddress)
 	assert.ErrorIs(t, err, ErrForbidden)
-	assert.ErrorIs(t, svc.ClearTokenWebhookAs(ctx, adaSession, "ada", plain.ID), ErrForbidden)
+	assert.ErrorIs(t, svc.tokens.ClearTokenWebhookAs(ctx, adaSession, "ada", plain.ID), ErrForbidden)
 	row, err := repo.GetToken(ctx, plain.ID)
 	require.NoError(t, err)
 	assert.False(t, row.HasWebhook())
 
 	// An administrator sets it: a new secret, answered here alone, and the row with the host.
-	set, err := svc.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, webhookAddress)
+	set, err := svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, webhookAddress)
 	require.NoError(t, err)
 	assert.Equal(t, &store.TokenWebhook{Host: "hooks.example.com", Secret: true}, set.Webhook)
 	require.True(t, secretForm.MatchString(set.WebhookSecret))
@@ -195,16 +195,16 @@ func TestWhoSetsAndClearsAWebhook(t *testing.T) {
 	assert.Equal(t, []map[string]any{{"host": "hooks.example.com"}}, details(t, svc, store.ActionTokenWebhook))
 
 	// Changed: a secret of its own — the one shown before signs nothing from now on.
-	changed, err := svc.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, webhookAddress)
+	changed, err := svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, webhookAddress)
 	require.NoError(t, err)
 	assert.NotEqual(t, set.WebhookSecret, changed.WebhookSecret)
 
 	// An unknown token, and an address the rule refuses: nothing changes.
-	_, err = svc.SetTokenWebhookAs(ctx, nil, "cli", "no-such-id", webhookAddress)
+	_, err = svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", "no-such-id", webhookAddress)
 	assert.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, "https://inside.example.com/incoming")
+	_, err = svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, "https://inside.example.com/incoming")
 	assert.ErrorIs(t, err, ErrInvalidWebhook)
-	_, err = svc.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, "")
+	_, err = svc.tokens.SetTokenWebhookAs(ctx, nil, "cli", plain.ID, "")
 	assert.ErrorIs(t, err, ErrInvalidWebhook, "an empty address is no set; the clear is its own door")
 	row, err = repo.GetToken(ctx, plain.ID)
 	require.NoError(t, err)
@@ -212,13 +212,13 @@ func TestWhoSetsAndClearsAWebhook(t *testing.T) {
 	assert.Len(t, details(t, svc, store.ActionTokenWebhook), 2)
 
 	// Cleared: the view is gone and the row names the host it had; a second clear writes no row.
-	require.NoError(t, svc.ClearTokenWebhookAs(ctx, nil, "cli", plain.ID))
+	require.NoError(t, svc.tokens.ClearTokenWebhookAs(ctx, nil, "cli", plain.ID))
 	row, err = repo.GetToken(ctx, plain.ID)
 	require.NoError(t, err)
 	assert.False(t, row.HasWebhook())
 	assert.Empty(t, row.WebhookSecret)
 	assert.Equal(t, map[string]any{"cleared": true, "host": "hooks.example.com"}, details(t, svc, store.ActionTokenWebhook)[0], "the newest row")
-	require.NoError(t, svc.ClearTokenWebhookAs(ctx, nil, "cli", plain.ID))
+	require.NoError(t, svc.tokens.ClearTokenWebhookAs(ctx, nil, "cli", plain.ID))
 	assert.Len(t, details(t, svc, store.ActionTokenWebhook), 3)
-	assert.ErrorIs(t, svc.ClearTokenWebhookAs(ctx, nil, "cli", "no-such-id"), store.ErrNotFound)
+	assert.ErrorIs(t, svc.tokens.ClearTokenWebhookAs(ctx, nil, "cli", "no-such-id"), store.ErrNotFound)
 }

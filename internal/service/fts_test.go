@@ -130,7 +130,7 @@ func seedRows(t *testing.T, db *sql.DB, slug, title string, first, n int, text s
 func restrictedToken(t *testing.T, svc *Service, name string, slugs []string) *store.Token {
 	t.Helper()
 	tokenSeq++
-	_, tok, err := svc.CreateToken(t.Context(), "test", name+"-"+strconv.Itoa(tokenSeq), []string{store.ScopeRead}, slugs)
+	_, tok, err := svc.tokens.CreateToken(t.Context(), "test", name+"-"+strconv.Itoa(tokenSeq), []string{store.ScopeRead}, slugs)
 	require.NoError(t, err)
 	return tok
 }

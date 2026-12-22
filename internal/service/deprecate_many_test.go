@@ -112,7 +112,7 @@ func TestDeprecateManyConfirm(t *testing.T) {
 func TestDeprecateManyRefusals(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	seedDeprecate(t, svc, writer, f.slug, 0)
-	_, restricted, err := svc.CreateToken(t.Context(), "agent", "deprecate-restricted", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "agent", "deprecate-restricted", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	b, err := svc.bundle(t.Context(), f.slug)
 	require.NoError(t, err)

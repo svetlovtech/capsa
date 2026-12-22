@@ -113,7 +113,7 @@ func newFixtureGated(t *testing.T, refused func(database string) bool, wrap func
 		tokenWriter: {store.ScopeRead, store.ScopeWrite},
 		tokenAdmin:  {store.ScopeRead, store.ScopeWrite, store.ScopeAdmin},
 	} {
-		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
+		plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)
 		f.plain[name] = plain
 	}

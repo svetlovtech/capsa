@@ -43,7 +43,7 @@ func TestServiceNamesTheGroupsTheServerHasOn(t *testing.T) {
 	rank := func(name string) int { return slices.Index(service.TokenGroups(), name) }
 	for _, list := range [][]string{{GroupTasks}, {GroupLiteral}, {GroupCore}, {GroupCore, GroupTasks}, nil} {
 		svc := service.New(nil, nil, nil, service.Config{Tools: list})
-		named := svc.ToolGroups()
+		named := svc.Tokens().ToolGroups()
 		assert.ElementsMatch(t, normalizeGroups(list), named, "%v", list)
 		assert.True(t, slices.IsSortedFunc(named, func(a, b string) int { return rank(a) - rank(b) }),
 			"%v: in the order of TokenGroups", list)
@@ -95,7 +95,7 @@ func TestGroupsMet(t *testing.T) {
 // the hash of memory_whoami is the token's catalog's.
 func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	f := newFixture(t)
-	plain, lean, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, GroupTasks})
+	plain, lean, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, GroupTasks})
 	require.NoError(t, err)
 	assert.Equal(t, []string{GroupCore, GroupTasks}, lean.ToolGroups)
 	core := []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore}
@@ -113,7 +113,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 
 	// The scopes still take their tools away: a read token given core is
 	// shown three tools, and a write is refused by its scope — not by a group.
-	readPlain, _, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "reader-lean", []string{store.ScopeRead}, nil, []string{GroupCore})
+	readPlain, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "reader-lean", []string{store.ScopeRead}, nil, []string{GroupCore})
 	require.NoError(t, err)
 	reader := f.endpoint(t, readPlain)
 	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryWhoami}, mustNames(t, reader))
@@ -126,7 +126,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	// installation leaves out is on no token's listing.
 	srv := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory, GroupTasks}})
 	assert.Equal(t, slices.Concat(core, tasks, []string{toolMemoryWhoami}), mustNames(t, f.served(t, srv, plain)))
-	literalPlain, _, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "literal-lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, "literal"})
+	literalPlain, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "literal-lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, "literal"})
 	require.NoError(t, err)
 	assert.Equal(t, slices.Concat(core, []string{toolMemoryWhoami}), mustNames(t, f.served(t, srv, literalPlain)), "the installation holds no literal search: core alone is left")
 

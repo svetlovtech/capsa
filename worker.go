@@ -315,7 +315,7 @@ func (s *Server) Silenced(ctx context.Context, err error) bool { return silenced
 
 // expireSessions is one pass of the session janitor; it needs no provider.
 func (s *Server) expireSessions(ctx context.Context) error {
-	n, err := s.svc.ExpireSessions(ctx)
+	n, err := s.svc.Console().ExpireSessions(ctx)
 	if err != nil {
 		s.failure(ctx, "capsa: expiring sessions", err)
 		return stopped(ctx)
@@ -409,7 +409,7 @@ func (s *Server) relinkOnce(ctx context.Context) error {
 // noteNoUser says at start, once, when nobody can sign in to the console. A
 // store that fails here says nothing: the doctor names it.
 func (s *Server) noteNoUser(ctx context.Context) error {
-	users, err := s.svc.ListUsers(ctx)
+	users, err := s.svc.Console().ListUsers(ctx)
 	if err != nil {
 		return stopped(ctx)
 	}

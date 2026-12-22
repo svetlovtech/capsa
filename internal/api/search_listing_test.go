@@ -18,7 +18,7 @@ import (
 // one shaping.
 func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 	f := newV1Fix(t)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	_, _, err = f.svc.PutConcept(t.Context(), tok, slugOps, "howto/harbor",
 		"---\ntype: How-to\ndescription: The harbor's deploy\ntags:\n  - run\n  - ops\n---\nДеплой порта\nПервый шаг.\n")

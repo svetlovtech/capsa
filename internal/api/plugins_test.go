@@ -49,9 +49,9 @@ func pluginsAudited(t *testing.T, h http.Handler, admin string) map[string]int {
 func TestPluginsRoutes(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	task := `{"path":"tasks/a","title":"t","body":"b"}`
 
@@ -120,9 +120,9 @@ func TestPluginsRoutesRefuse(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	_, err := svc.CreateBundle(t.Context(), "cli:test", slugOps, "", "")
 	require.NoError(t, err)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	turn := func(jwt, id, body string) resp {
 		return call(t, h, methodPut, "/api/admin/plugins/"+id, jwt, body)
@@ -163,7 +163,7 @@ func TestPluginsFixedByConfiguration(t *testing.T) {
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 
 	r := call(t, mux, methodPut, "/api/admin/plugins/tasks", admin, `{"enabled": true}`)

@@ -32,8 +32,8 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 	// each refusal is the server's to log.
 	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, h.wrapped(fromConsoleOrigin(h.login)), h.onRefusal)
 	// The console's own two routes are behind no scope for a session: any live one, whatever the user's role.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.logout))), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.logout))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
 }
 
 // Trusting names the proxies whose X-Forwarded-For names the client to the login's throttle
@@ -69,7 +69,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	token, _, err := h.svc.Login(r.Context(), req.Login, req.Password, bearer.ClientAddr(r, h.trusted))
+	token, _, err := h.svc.Console().Login(r.Context(), req.Login, req.Password, bearer.ClientAddr(r, h.trusted))
 	switch {
 	case err == nil:
 		bearer.SetSessionCookie(w, r, token, service.DefaultSessionTTL)
@@ -95,7 +95,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(bearer.SessionCookie)
 	if err == nil && cookie.Value != "" {
-		if err := h.svc.Logout(r.Context(), cookie.Value); err != nil {
+		if err := h.svc.Console().Logout(r.Context(), cookie.Value); err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
 				slog.Warn("capsa: ending a session", "error", err)
 				httpx.WriteError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
@@ -127,7 +127,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusUnauthorized, "no session: a bearer token is not a login")
 		return
 	}
-	u, err := h.svc.UserOfSession(r.Context(), cookie.Value)
+	u, err := h.svc.Console().UserOfSession(r.Context(), cookie.Value)
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):

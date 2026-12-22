@@ -26,7 +26,7 @@ var changesReads = []struct{ name, path string }{
 // same JSON as the build before the feed took a cursor gave — compared whole, the rows' times and the token's id aside.
 func TestAdminChangesIsTheKeptAnswer(t *testing.T) {
 	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)

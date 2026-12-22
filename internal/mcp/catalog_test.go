@@ -596,7 +596,7 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 	own := map[string]string{} // a scope profile → a token given core
 	for _, p := range scopeProfiles {
 		var err error
-		own[p.name], _, err = f.svc.CreateTokenWithGroups(t.Context(), testCompany, "core-"+p.fixture, p.scopes, nil, []string{GroupCore})
+		own[p.name], _, err = f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "core-"+p.fixture, p.scopes, nil, []string{GroupCore})
 		require.NoError(t, err)
 	}
 	every := New(f.svc, &Options{Version: testVersion})

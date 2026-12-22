@@ -39,9 +39,9 @@ func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)
-	full, _, err := svc.CreateToken(ctx, "agent", "full", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	full, _, err := svc.Tokens().CreateToken(ctx, "agent", "full", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(ctx, full)
+	tok, err := svc.Tokens().Authenticate(ctx, full)
 	require.NoError(t, err)
 
 	head, err := svc.FeedHead(ctx, "own")

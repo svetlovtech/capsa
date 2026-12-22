@@ -30,7 +30,7 @@ func clockOf(svc *service.Service, at time.Time) {
 func TestAdminPulseGrowth(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	// A token of both scopes reads and writes: the fixture's admin holds the admin scope alone, and write is not read.
-	both, _, err := svc.CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	both, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
 	path := "notes/growing"
@@ -97,7 +97,7 @@ func TestAdminPulseGrowth(t *testing.T) {
 // the reason, whatever was read in that week.
 func TestAdminPulseGrowthIsNotReadyWhereTheRecordBeganInTheLastClosedWeek(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	both, _, err := svc.CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	both, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
 	path := "notes/late"
@@ -123,10 +123,10 @@ func TestAdminPulseGrowthIsNotReadyWhereTheRecordBeganInTheLastClosedWeek(t *tes
 func TestAdminPulseGrowthIsTheConsolesAndAnswersARestrictedToken(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	// A token of both scopes reads and writes: the fixture's admin holds the admin scope alone, and write is not read.
-	both, _, err := svc.CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	both, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "growth-both", []string{store.ScopeAdmin, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
-	writeOnly, _, err := svc.CreateToken(t.Context(), nameTest, "growth-writer", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "growth-writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	notes := []struct{ slug, path string }{{slugOps, "notes/ops-growing"}, {slugBeta, "notes/beta-growing"}}
 	for _, c := range notes {
@@ -149,7 +149,7 @@ func TestAdminPulseGrowthIsTheConsolesAndAnswersARestrictedToken(t *testing.T) {
 	}
 	clockOf(svc, tuesday)
 
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r := call(t, h, http.MethodGet, "/api/admin/pulse/growth", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -163,7 +163,7 @@ func TestAdminPulseGrowthIsTheConsolesAndAnswersARestrictedToken(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/pulse/growth", admin, "").status, "the console alone")
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/api/admin/pulse/growth", "", "").status)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/pulse/growth", writeOnly, "").status, "write is not read")
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/pulse/growth", reader, "").status, "the scope read is enough")
 }

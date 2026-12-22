@@ -29,12 +29,12 @@ func TestWrapRefusesATokenThatRanOutAsARevokedOne(t *testing.T) {
 		[]string{store.ScopeRead}, nil, nil, &ranOut, nil)
 	require.NoError(t, err)
 	revoked := mint(t, svc, "revoked", store.ScopeRead)
-	require.NoError(t, svc.RevokeToken(t.Context(), "admin", revoked.token.ID))
+	require.NoError(t, svc.Tokens().RevokeToken(t.Context(), "admin", revoked.token.ID))
 
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("the wrapped handler must not run")
 	})
-	gate := Wrap(svc, store.ScopeRead, next)
+	gate := Wrap(svc.Tokens(), store.ScopeRead, next)
 	expired, gone := call(t, gate, "Bearer "+plaintext), call(t, gate, "Bearer "+revoked.plaintext)
 	require.Equal(t, http.StatusForbidden, expired.Code)
 	assert.Equal(t, gone.Code, expired.Code, "the same status as a revoked token")

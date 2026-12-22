@@ -72,7 +72,7 @@ func (h *Handler) listTokens(w http.ResponseWriter, r *http.Request) {
 	if !sessionOrInstallation(w, r) {
 		return
 	}
-	tokens, err := h.svc.ListTokensAs(r.Context(), bearer.SessionOf(r.Context()))
+	tokens, err := h.svc.Tokens().ListTokensAs(r.Context(), bearer.SessionOf(r.Context()))
 	respond(w, map[string]any{"tokens": tokenViews(tokens)}, err)
 }
 
@@ -103,7 +103,7 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	plaintext, tok, err := h.svc.MintToken(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), &service.MintRequest{
+	plaintext, tok, err := h.svc.Tokens().MintToken(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), &service.MintRequest{
 		For: req.For, Name: req.Name, Scopes: req.Scopes, Bundles: req.Bundles, Tools: req.Tools, ExpiresAt: expiresAt,
 		Webhook: req.Webhook,
 	})
@@ -151,10 +151,10 @@ func (h *Handler) setTokenWebhook(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if strings.TrimSpace(req.URL) == "" {
 		respond(w, map[string]bool{"cleared": true},
-			h.svc.ClearTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id))
+			h.svc.Tokens().ClearTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id))
 		return
 	}
-	tok, err := h.svc.SetTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id, req.URL)
+	tok, err := h.svc.Tokens().SetTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id, req.URL)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -168,7 +168,7 @@ func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, map[string]string{"revoked": r.PathValue("id")},
-		h.svc.RevokeTokenAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), r.PathValue("id")))
+		h.svc.Tokens().RevokeTokenAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), r.PathValue("id")))
 }
 
 // parseExpiry reads a token's expires_at: absent or blank is no expiry, and any other form than RFC 3339 is

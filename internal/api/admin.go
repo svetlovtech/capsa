@@ -91,7 +91,7 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
 	index := journaled(h.svc, "GET "+V1Prefix, false, false, http.HandlerFunc(h.v1Index))
-	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc, "", throughV1(index))))
+	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc.Tokens(), "", throughV1(index))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
@@ -172,10 +172,10 @@ func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 		if rt.console {
 			gate = bearer.WrapAdminEither // the line's own scope for a token, or the admin scope
 		}
-		onAdmin = gate(h.svc, rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
+		onAdmin = gate(h.svc.Tokens(), h.svc.Console(), rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
+		onAPI = bearer.Wrap(h.svc.Tokens(), rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
 	}
 	return onAdmin, onAPI
 }
@@ -192,7 +192,7 @@ func (h *Handler) holding(group string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r) // an administrator's session: every group, on every route
 			return
 		}
-		if !h.svc.HoldsGroup(tok, group) {
+		if !h.svc.Console().HoldsGroup(tok, group) {
 			httpx.WriteError(w, http.StatusForbidden, fmt.Sprintf("this caller (%s) has no %q tool group", tok.Name, group))
 			return
 		}
