@@ -634,6 +634,80 @@ func TestTheEvalScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.Contains(t, all["ui/src/shell.jsx"], "'/eval': EvalScreen")
 }
 
+// TestTheDuplicatesPageAsksItsRoutesAlone: Hygiene's page of duplicates asks one line alone — a base's pairs of near
+// documents, under the slug — and nothing else: no other door, no other origin, no screen's write. The one write is
+// the standing DELETE route of a concept, made by the curator's one spelling (requestOf of curator-data.js,
+// imported and not copied): `superseded_by` is always on it and `expected_version` beside — the trash is never taken
+// from the page, and no merge, no verify and no fix is asked. The page reads the `lint` group at read before its
+// request — another is told so and nothing is asked —, asks every read inspected while the switch is on
+// (DESIGN.md, «Memory — Hygiene»), and its two sources name no title, no body and no content: identifiers and
+// figures alone are on the page. Hygiene draws the page where the rest's second segment names it, and the
+// switcher's count stands as it was. The addresses are the pure module's, so the page writes none itself.
+func TestTheDuplicatesPageAsksItsRoutesAlone(t *testing.T) {
+	all := sources(t, ".jsx")
+	text := all["ui/src/hygiene-duplicates.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/duplicates-data.js"]
+	require.NotEmpty(t, data)
+	curator := sources(t, ".js")["ui/src/curator-data.js"]
+	require.NotEmpty(t, curator)
+	// The comments are prose and may name a route; the code alone is read.
+	stripped := regexp.MustCompile(`(?m)//.*$`)
+	for name, source := range map[string]string{"ui/src/hygiene-duplicates.jsx": text, "ui/src/duplicates-data.js": data} {
+		for _, part := range strings.Split(stripped.ReplaceAllString(source, ""), "/api/admin")[1:] {
+			call := part
+			if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+				call = call[:i]
+			}
+			switch call {
+			case "/bundles", "/bundles/":
+			default:
+				t.Errorf("%s asks %q", name, "/api/admin"+call)
+			}
+		}
+		// No other door, no other origin, and no other screen's write: a merge, a verify and the safe fixes are not
+		// the page's.
+		for _, forbidden := range []string{"/merge/", "/verify/", "/lint/fix", "/api/v1", "/mcp", "http://", "https://", "fetch("} {
+			assert.NotContains(t, source, forbidden)
+		}
+		// One write, the standing route's — a DELETE of a concept (api.del); no other method is sent from the page.
+		for _, write := range []string{"api.post(", "api.put(", "api.patch(", "api.delete("} {
+			assert.NotContains(t, source, write)
+		}
+		// Identifiers and figures alone are on the page: the sources name no field of a text, comments included.
+		for _, field := range []string{".title", ".body", ".content"} {
+			assert.NotContains(t, source, field)
+		}
+	}
+	// The write is the curator's spelling, imported and not copied: requestOf of curator-data.js, whose deprecation
+	// carries `superseded_by` — always present — and `expected_version`, and never a body.
+	assert.Contains(t, data, "import { DUPLICATE, requestOf } from './curator-data.js'")
+	assert.Contains(t, data, "requestOf(DUPLICATE, slug, doc.path, { keyOf, version: doc.version, keep: doc.other })")
+	assert.Contains(t, curator, "q.set('superseded_by', String(replacement || '').trim())")
+	assert.Contains(t, curator, "q.set('expected_version', String(version))")
+	assert.Contains(t, text, "api.del(req.url)")
+	for _, needle := range []string{
+		"useInspect()",
+		"api.get(url)",
+		"api.get(duplicatesURL(slug, { cursor: next, inspect }))",
+		"mayUse(me, slug, 'write', 'memory')",
+		"refused(me, slug, 'read', 'lint', 'the page of duplicates')",
+		"browseTo(slug, doc.path)",
+		"<Dialog",
+		"autoFocus",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "withInspect(")
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}/hygiene/duplicates?")
+	// Hygiene draws the page where the rest's second segment names it, with one way in from the base's summary; the
+	// page is no screen of its own.
+	hygiene := all["ui/src/hygiene.jsx"]
+	assert.Contains(t, hygiene, "if (rest.split('/')[1] === 'duplicates') return <HygieneDuplicates slug={name} me={me} />")
+	assert.Contains(t, hygiene, "<Link to={`/hygiene/${enc(slug)}/duplicates`}>Duplicates</Link>")
+	assert.NotContains(t, all["ui/src/switcher.jsx"], "duplicates")
+}
+
 // TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
 // writer's hand alone — the session's level and the grant's tool group are read
 // before a request is made (access.js: mayUse at write), a card the session may

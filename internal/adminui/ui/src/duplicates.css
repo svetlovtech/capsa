@@ -1,0 +1,93 @@
+/* Hygiene's page of duplicates: the rows of the pairs — the weight as a figure, right-aligned and tabular; the two
+   documents of a pair each on its line, a path over its version and status, with the one button under a document
+   that may be deprecated; the edge's two ways. Nothing is sized through a style attribute: the CSP has no inline
+   style. */
+
+.dup-back {
+  margin: 0 0 var(--space-1);
+  font-size: var(--type-control);
+}
+
+/* The weight: the figure as the route answered it, rounded once — the digit is the meaning, never a colour. */
+.dup-weight {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A pair's two documents: one under the other, never side by side — a wide path does not widen the page. A path is
+   an identifier: it breaks anywhere, and its cell is never narrower than sixteen of its characters. */
+.dup-docs {
+  display: grid;
+  gap: var(--space-3);
+  min-width: calc(16ch + 2 * var(--cell-pad));
+}
+
+.dup-doc {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.dup-path {
+  overflow-wrap: anywhere;
+}
+
+.dup-sub {
+  color: var(--color-muted);
+  font-size: var(--type-data);
+}
+
+/* The one button stands under its document, at the control's size. */
+.dup-retire {
+  margin-top: var(--space-1);
+}
+
+/* On a phone the table is a card, as Hygiene's tables are: the head is read by no eye, a row is a grid of its cells,
+   and a cell carries its column's name over its value. */
+@media (max-width: 760px) {
+  .dup-table,
+  .dup-table tbody {
+    display: block;
+  }
+
+  .dup-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .dup-table tbody tr {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .dup-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  /* A cell's least width — a table's floor — is none in a card: the card's width is the cell's. */
+  .dup-table tbody td {
+    position: static;
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+  }
+
+  .dup-table td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: var(--space-1);
+    color: var(--color-muted);
+    font-family: var(--font-body);
+    font-size: var(--type-label);
+    font-weight: 600;
+  }
+}
