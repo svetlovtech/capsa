@@ -36,7 +36,7 @@ func (c *fakeClock) now() time.Time { return c.at }
 func throttled(t *testing.T, svc *Service) *fakeClock {
 	t.Helper()
 	c := &fakeClock{at: time.Unix(1_800_000_000, 0)}
-	svc.throttle.now = c.now
+	svc.console.throttle.now = c.now
 	return c
 }
 

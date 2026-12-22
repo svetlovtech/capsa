@@ -503,7 +503,7 @@ func (fc *fanCall) composePage() (v any, text string, everyFailed bool) {
 	if jsonBytes(build(nil)) > fc.h.maxBytes() {
 		return build(nil), fmt.Sprintf("the byte budget (%d bytes) cannot hold this page's cursor; raise %s", fc.h.maxBytes(), maxResultBytesEnv), true
 	}
-	out := build(fitRowsTo(fc.h.maxBytes(), merged, build))
+	out := build(FitRowsTo(fc.h.maxBytes(), merged, build))
 	if live == 0 {
 		return out, fc.named(), true // every server failed: the page is an isError naming each
 	}

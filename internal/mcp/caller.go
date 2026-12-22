@@ -61,7 +61,7 @@ func namedHarness(req *gomcp.CallToolRequest) string {
 // then the client's own name), and what the call names of what the transport
 // left empty. Only a parameter's own value is refused: one outside the grammar is invalid,
 // for the caller chose it.
-func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, in *taskClaimInput) (context.Context, error) {
+func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error) {
 	c := service.CallerOf(ctx)
 	if c.Harness == "" {
 		c.Harness = namedHarness(req)
@@ -70,9 +70,9 @@ func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, in *tas
 		name, value string
 		dst         *string
 	}{
-		{"session", in.Session, &c.Session},
-		{"harness", in.Harness, &c.Harness},
-		{"machine", in.Machine, &c.Machine},
+		{"session", session, &c.Session},
+		{"harness", harness, &c.Harness},
+		{"machine", machine, &c.Machine},
 	} {
 		if id.value == "" {
 			continue

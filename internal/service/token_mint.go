@@ -70,7 +70,7 @@ func (s *Service) readMint(ctx context.Context, minter *store.Session, asked *Mi
 	if login == "" {
 		login = minter.UserLogin
 	}
-	acc, err := s.userByLogin(ctx, login)
+	acc, err := s.console.userByLogin(ctx, login)
 	if err != nil {
 		return nil, wrap("mint token", err)
 	}

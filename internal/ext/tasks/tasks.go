@@ -1,16 +1,18 @@
 // Package tasks is the Tasks plugin of capsa, compiled in: tasks with a lease, claimed and closed by
 // agents, and the Board that lists them. The package is the contract's place for a plugin
-// (docs/plugins-contract.md §5): it imports the sdk and okf alone, and never a sibling plugin. Its
-// rule on the Task type is what it brings; its tools, its routes and its passes are mounted by the
-// doors that own them.
+// (docs/plugins-contract.md §5): it imports the sdk, okf, the door that mounts its tools (internal/mcp)
+// and — while the domain stands in the service — the service and the store's types it answers with, and
+// never a sibling plugin. Its rule on the Task type and its five tools are what it brings; the tools'
+// rows are built for the door at the mount, and its routes and its passes are mounted by the doors that
+// own them.
 package tasks
 
 import (
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/okf"
 	"github.com/svetlovtech/capsa/sdk"
 )
 
-// Plugin is the Tasks plugin's extension.
 type Plugin struct{}
 
 // New answers the Tasks plugin's extension.
@@ -29,3 +31,20 @@ func (*Plugin) Rules() []sdk.TypeRule {
 }
 
 var _ sdk.Extension = (*Plugin)(nil)
+
+// Tools answers the plugin's rows for the door that mounts them — task_list, task_claim, task_create,
+// task_update and task_note, in the order tools/list answered them as the built-ins' last rows — under
+// the tasks group, never a core tool. One set of handlers a mount, each with the door's own service,
+// budget and logger; the tools themselves are the package's one value, as a built-in's is.
+func (*Plugin) Tools(door mcp.Door) []mcp.ToolLine {
+	t := &tools{door: door}
+	return []mcp.ToolLine{
+		mcp.Gated(taskListTool, mcp.GroupTasks, mcp.ScopeRead, t.taskList),
+		mcp.Gated(taskClaimTool, mcp.GroupTasks, mcp.ScopeWrite, t.taskClaim),
+		mcp.Gated(taskCreateTool, mcp.GroupTasks, mcp.ScopeWrite, t.taskCreate),
+		mcp.Gated(taskUpdateTool, mcp.GroupTasks, mcp.ScopeWrite, t.taskUpdate),
+		mcp.Gated(taskNoteTool, mcp.GroupTasks, mcp.ScopeWrite, t.taskNote),
+	}
+}
+
+var _ mcp.ToolGroup = (*Plugin)(nil)

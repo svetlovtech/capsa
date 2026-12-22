@@ -140,8 +140,8 @@ type Service struct {
 	embed  embed.Provider // nil: full-text search only
 	logger *slog.Logger
 	cfg    Config
-	// throttle counts the failed logins (users.go).
-	throttle *loginThrottle
+	// console is the console's login: users, sessions and the throttle — users.go.
+	console *console
 	// now is the clock a token's life is read against: time.Now, and a test's own.
 	now func() time.Time
 	// webhookLookup resolves a webhook's host for the rule of its address: nil is the system's resolver, and a
@@ -212,8 +212,9 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle(), now: time.Now,
+	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
 		webhookClient: newWebhookClient()}
+	svc.console = newConsole(svc)
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase
