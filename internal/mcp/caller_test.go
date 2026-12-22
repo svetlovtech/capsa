@@ -3,12 +3,22 @@ package mcp
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
 )
+
+// claimedLease is a claimed task's lease as task_claim's answer carries it: the fields the tests read.
+type claimedLease struct {
+	Holder    string    `json:"holder"`
+	Session   string    `json:"session"`
+	Harness   string    `json:"harness"`
+	Machine   string    `json:"machine"`
+	ClaimedAt time.Time `json:"claimed_at"`
+}
 
 // callWith is a tools/call carrying extra headers: what a remote client
 // configures once. The _meta is the revision's: the client introduces itself
@@ -38,11 +48,13 @@ func callWith(t *testing.T, e *endpoint, args string, extra map[string]string) (
 }
 
 // claimWith claims a task over HTTP and returns the answer's task.
-func claimWith(t *testing.T, e *endpoint, path string, extra map[string]string) *claimedTask {
+func claimWith(t *testing.T, e *endpoint, path string, extra map[string]string) *claimedLease {
 	t.Helper()
 	text, refused := callWith(t, e, `{"bundle":"ops","path":"`+path+`"}`, extra)
 	require.False(t, refused, text)
-	var out taskClaimOutput
+	var out struct {
+		Task *claimedLease `json:"task"`
+	}
 	require.NoError(t, json.Unmarshal([]byte(text), &out), text)
 	require.NotNil(t, out.Task, text)
 	return out.Task
@@ -80,7 +92,9 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 	text, refused := callWith(t, e, `{"bundle":"ops","path":"tasks/three","session":"ses_123",`+
 		`"harness":"the-models-own-name","machine":"node-7"}`, nil)
 	require.False(t, refused, text)
-	var out taskClaimOutput
+	var out struct {
+		Task *claimedLease `json:"task"`
+	}
 	require.NoError(t, json.Unmarshal([]byte(text), &out))
 	assert.Equal(t, "ses_123", out.Task.Session)
 	assert.Equal(t, "harness-x@9.1", out.Task.Harness, "the client's own name wins over the parameter")

@@ -1,4 +1,4 @@
-package mcp
+package tasks
 
 import (
 	"context"
@@ -10,20 +10,24 @@ import (
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // Task tools over service/tasks.go. A task is a concept of type Task whose
 // status is its lifecycle; the claim is a lease, and the answer of a claim
-// carries when it runs out — the one thing a worker must know.
+// carries when it runs out — the one thing a worker must know. The handlers
+// are methods of tools, built for the door that mounts the rows: they take
+// the door's needs by mcp.Door, and the domain stays the service's.
 
 var (
 	taskCreateTool = &gomcp.Tool{
 		Name: "task_create",
 		Description: "When the user speaks of a task, leave work in capsa for later or for another agent; depends_on are tasks to finish first. " +
 			"Does not claim it: task_claim does.",
-		Annotations: &additive,
+		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
@@ -31,7 +35,7 @@ var (
 		Description: "To see what is open, a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
 			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
 			"memory_search never shows them. Follow next_cursor.",
-		Annotations: &readOnly,
+		Annotations: &mcp.ReadOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
@@ -39,21 +43,21 @@ var (
 		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
 			"path that task; renewed:true when this token already holds it; under a lease. Call again before lease_expires_at; close with task_update. " +
 			"context:true adds what the memory holds on it.",
-		Annotations: &additive,
+		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
 		Description: "When the work is done, fails or changes hands, close the task: complete, fail, cancel, or release it to open with a handoff; " +
 			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
-		Annotations: &additive,
+		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
 	taskNoteTool = &gomcp.Tool{
 		Name: "task_note",
 		Description: "As you work, under your claim, leave a note on a task — where you stopped; task_claim's answer carries the newest notes. " +
 			"Refused while another token holds the task. Changes no status, writes no version.",
-		Annotations: &additive,
+		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskNoteSchema),
 	}
 )
@@ -78,6 +82,10 @@ type taskNoteOutput struct {
 	Path   string  `json:"path"`
 	Note   noteRef `json:"note"`
 }
+
+// tools is the plugin's five handlers with the door they were built for: one per mount, its rows
+// answered by the Plugin's Tools.
+type tools struct{ door mcp.Door }
 
 type taskCreateInput struct {
 	Bundle      string   `json:"bundle"`
@@ -177,7 +185,7 @@ func noted(notes []store.TaskNote) []taskNoteView {
 	for i := range notes {
 		v := taskNoteView{ID: notes[i].ID, At: notes[i].At, Actor: notes[i].Actor, Text: notes[i].Text}
 		next := append(append([]taskNoteView{}, out...), v)
-		if jsonBytes(next) <= claimNotesBytes {
+		if sdk.JSONBytes(next) <= claimNotesBytes {
 			out = next
 			continue
 		}
@@ -191,7 +199,7 @@ func noted(notes []store.TaskNote) []taskNoteView {
 			t := v
 			t.Text = v.Text[:mid]
 			next[len(next)-1] = t
-			if jsonBytes(next) <= claimNotesBytes {
+			if sdk.JSONBytes(next) <= claimNotesBytes {
 				lo = mid
 			} else {
 				hi = mid - 1
@@ -237,42 +245,42 @@ type taskUpdateOutput struct {
 	Note *noteRef `json:"note,omitempty"`
 }
 
-func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out taskCreateOutput
-	tok, res := s.require(ctx, store.ScopeWrite)
+	tok, res := t.door.RequireScope(ctx, mcp.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
-	v, err := s.svc.TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
+	v, err := t.door.Service().TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
 		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
 	})
 	if err != nil {
-		return fail("task_create", err), out, nil
+		return t.door.Fail("task_create", err), out, nil
 	}
 	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version}
 	return nil, out, nil
 }
 
-func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskListInput) (*gomcp.CallToolResult, taskListOutput, error) {
+func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskListInput) (*gomcp.CallToolResult, taskListOutput, error) {
 	var out taskListOutput
-	tok, res := s.require(ctx, store.ScopeRead)
+	tok, res := t.door.RequireScope(ctx, mcp.ScopeRead)
 	if res != nil {
 		return res, out, nil
 	}
-	after, res := taskListAfter(&in)
+	after, res := t.taskListAfter(&in)
 	if res != nil {
 		return res, out, nil
 	}
-	rows, next, err := s.svc.ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
+	rows, next, err := t.door.Service().ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
 		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after,
 	})
 	if err != nil {
-		return fail("task_list", err), out, nil
+		return t.door.Fail("task_list", err), out, nil
 	}
 	// The service pages by the limit; the byte budget may cut the page
 	// shorter, and the cursor follows the last row kept.
-	kept := fitRows(s, rows, func(rows []service.TaskView) any { return taskListPage(&in, rows) })
-	out = *taskListPage(&in, kept)
+	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []service.TaskView) any { return t.taskListPage(&in, rows) })
+	out = *t.taskListPage(&in, kept)
 	if out.Tasks == nil {
 		out.Tasks = []service.TaskView{}
 	}
@@ -285,38 +293,38 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 // taskListAfter is where the page starts: after the row its cursor names. A
 // cursor of another listing — another bundle, status or prefix — is refused,
 // not continued.
-func taskListAfter(in *taskListInput) (string, *gomcp.CallToolResult) {
+func (t *tools) taskListAfter(in *taskListInput) (string, *gomcp.CallToolResult) {
 	if in.Cursor == "" {
 		return "", nil
 	}
-	c, err := decodeCursor(in.Cursor)
-	if err != nil || c.Bundle != in.Bundle || c.Prefix != in.Prefix || c.Status != in.Status {
-		return "", invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it")
+	after, ok := t.door.TaskPage(in.Cursor, in.Bundle, in.Prefix, in.Status)
+	if !ok {
+		return "", t.door.Invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it")
 	}
-	return c.After, nil
+	return after, nil
 }
 
 // taskListPage is a page as answered: its rows, and the cursor of the last
 // one kept.
-func taskListPage(in *taskListInput, rows []service.TaskView) *taskListOutput {
+func (t *tools) taskListPage(in *taskListInput, rows []service.TaskView) *taskListOutput {
 	o := taskListOutput{Tasks: rows}
 	if len(rows) > 0 {
-		o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
+		o.NextCursor = t.door.PageCursor(in.Bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
 	}
 	return &o
 }
 
-func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out taskClaimOutput
-	tok, res := s.require(ctx, store.ScopeWrite)
+	tok, res := t.door.RequireScope(ctx, mcp.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
 	// The lease names who is calling: the transport first, the call's own
 	// parameters for what it left empty.
-	ctx, err := s.caller(ctx, req, in.Session, in.Harness, in.Machine)
+	ctx, err := t.door.CallerOf(ctx, req, in.Session, in.Harness, in.Machine)
 	if err != nil {
-		return invalid("task_claim", "%s", err), out, nil
+		return t.door.Invalid("task_claim", "%s", err), out, nil
 	}
 	var (
 		task    *service.ClaimedTask
@@ -324,90 +332,90 @@ func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in t
 	)
 	switch {
 	case in.Path != "":
-		task, err = s.svc.ClaimTask(ctx, tok, in.Bundle, in.Path, in.Holder)
+		task, err = t.door.Service().ClaimTask(ctx, tok, in.Bundle, in.Path, in.Holder)
 		if errors.Is(err, service.ErrTaskClaimed) {
 			// A live lease stands on the task. This token's own is renewed
 			// (no version is written); another token's leaves the claim's
 			// error standing, which names the holder and when the lease ends.
-			if again, rerr := s.svc.RenewTask(ctx, tok, in.Bundle, in.Path); rerr == nil {
+			if again, rerr := t.door.Service().RenewTask(ctx, tok, in.Bundle, in.Path); rerr == nil {
 				task, err, renewed = again, nil, true
 			}
 		}
 	case in.Next:
-		task, err = s.svc.ClaimNextTask(ctx, tok, in.Bundle, in.Prefix, in.Holder)
+		task, err = t.door.Service().ClaimNextTask(ctx, tok, in.Bundle, in.Prefix, in.Holder)
 	default:
-		return invalid("task_claim", "give path (this task) or next:true (the next ready task)"), out, nil
+		return t.door.Invalid("task_claim", "give path (this task) or next:true (the next ready task)"), out, nil
 	}
 	if err != nil {
-		return s.notFoundFailure(ctx, "task_claim", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
+		return t.door.NotFoundAnswer(ctx, "task_claim", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
 	}
 	if task == nil {
 		return nil, out, nil // nothing ready: task:null
 	}
 	out.Renewed = renewed
-	out.Task = s.claimed(task, nil)
+	out.Task = t.claimed(task, nil)
 	if in.Context && !renewed {
 		// A read of its own, after the claim: a renewal answers none, as it
 		// answers no notes.
-		block := s.claimContext(ctx, tok, task)
-		out.Task, out.Context = s.claimed(task, block), block
+		block := t.claimContext(ctx, tok, task)
+		out.Task, out.Context = t.claimed(task, block), block
 	}
 	return nil, out, nil
 }
 
 // claimed is the answer's view of a claimed task, its content in a window
 // that leaves room for the context beside it (nil: none).
-func (s *Server) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
+func (t *tools) claimed(task *service.ClaimedTask, block *taskContextView) *claimedTask {
 	// The journal's head came back in the claim's own request; its bytes are
 	// part of the answer, so the content's window leaves room for them.
 	notes := noted(task.Notes)
 	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
 		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
 		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
-	overhead := jsonBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+	overhead := sdk.JSONBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
 		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
 		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
 	// The context beside the task is part of the answer too: its bytes are
 	// the window's to leave.
 	if block != nil {
-		overhead += jsonBytes(block)
+		overhead += sdk.JSONBytes(block)
 	}
-	w := s.cut(task.Content, 0, 0, s.opts.MaxResultBytes-overhead)
-	out.Content, out.Truncated = w.part, w.more
-	if w.more {
-		out.NextOffset, out.ContentBytes = w.next, w.size
+	part, more, next, size := t.door.CutText(task.Content, 0, 0, t.door.MaxResultBytes()-overhead)
+	out.Content, out.Truncated = part, more
+	if more {
+		out.NextOffset, out.ContentBytes = next, size
 	}
 	return out
 }
 
-func (s *Server) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in taskNoteInput) (*gomcp.CallToolResult, taskNoteOutput, error) {
+func (t *tools) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in taskNoteInput) (*gomcp.CallToolResult, taskNoteOutput, error) {
 	var out taskNoteOutput
-	tok, res := s.require(ctx, store.ScopeWrite)
+	tok, res := t.door.RequireScope(ctx, mcp.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
-	note, err := s.svc.NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
+	note, err := t.door.Service().NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
 	if err != nil {
-		return s.notFoundFailure(ctx, "task_note", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
+		return t.door.NotFoundAnswer(ctx, "task_note", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
 	}
 	out = taskNoteOutput{Bundle: in.Bundle, Path: in.Path, Note: noteRef{ID: note.ID, At: note.At}}
 	return nil, out, nil
 }
 
-func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
+func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
 	var out taskUpdateOutput
 	if in == nil { // a call with no arguments gives a pointer input as nil: it reads as the zero value
 		in = new(taskUpdateInput)
 	}
-	tok, res := s.require(ctx, store.ScopeWrite)
+	tok, res := t.door.RequireScope(ctx, mcp.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
 	if in.Handoff != "" && in.Action != "release" {
 		// The schema cannot refuse the mix of two optional properties.
-		return invalid("task_update", "handoff goes with action release alone: a %s writes no handoff", in.Action), out, nil
+		return t.door.Invalid("task_update", "handoff goes with action release alone: a %s writes no handoff", in.Action), out, nil
 	}
-	v, note, res := s.taskTransition(ctx, tok, in)
+	v, note, res := t.taskTransition(ctx, tok, in)
 	if res != nil {
 		return res, out, nil
 	}
@@ -418,7 +426,7 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *t
 // taskTransition makes the task's transition and answers with the task as it
 // stands — and the note, when a release carried a handoff; a refusal or a
 // failure is the answer instead.
-func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
 	var (
 		v    *service.ConceptView
 		note *noteRef
@@ -426,37 +434,37 @@ func (s *Server) taskTransition(ctx context.Context, tok *store.Token, in *taskU
 	)
 	switch in.Action {
 	case "complete":
-		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path)
+		v, err = t.door.Service().CompleteTask(ctx, tok, in.Bundle, in.Path)
 	case "fail":
-		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
+		v, err = t.door.Service().FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
 	case "cancel":
-		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path)
+		v, err = t.door.Service().CancelTask(ctx, tok, in.Bundle, in.Path)
 	case "release":
-		return s.released(ctx, tok, in)
+		return t.released(ctx, tok, in)
 	case "reopen":
-		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path)
+		v, err = t.door.Service().ReopenTask(ctx, tok, in.Bundle, in.Path)
 	default:
-		return nil, nil, invalid("task_update", "unknown action %q", in.Action)
+		return nil, nil, t.door.Invalid("task_update", "unknown action %q", in.Action)
 	}
 	if err != nil {
-		return nil, nil, s.taskUpdateFailure(ctx, in, err)
+		return nil, nil, t.taskUpdateFailure(ctx, in, err)
 	}
 	return v, note, nil
 }
 
 // released is a release: with a handoff, through the release that writes the note with its version —
 // and the note for the answer; without one, the plain release. A refusal or a failure is the answer.
-func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+func (t *tools) released(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
 	if in.Handoff == "" {
-		v, err := s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path)
+		v, err := t.door.Service().ReleaseTask(ctx, tok, in.Bundle, in.Path)
 		if err != nil {
-			return nil, nil, s.taskUpdateFailure(ctx, in, err)
+			return nil, nil, t.taskUpdateFailure(ctx, in, err)
 		}
 		return v, nil, nil
 	}
-	out, err := s.svc.ReleaseTaskWithHandoff(ctx, tok, in.Bundle, in.Path, in.Handoff)
+	out, err := t.door.Service().ReleaseTaskWithHandoff(ctx, tok, in.Bundle, in.Path, in.Handoff)
 	if err != nil {
-		return nil, nil, s.taskUpdateFailure(ctx, in, err)
+		return nil, nil, t.taskUpdateFailure(ctx, in, err)
 	}
 	if out.Note == nil {
 		return out.ConceptView, nil, nil
@@ -467,14 +475,14 @@ func (s *Server) released(ctx context.Context, tok *store.Token, in *taskUpdateI
 // taskUpdateFailure is a transition's failure as the tool answers it: a task
 // no lease of this token holds names the way in, a missing task is not found
 // — and the service's own error is the answer for the rest.
-func (s *Server) taskUpdateFailure(ctx context.Context, in *taskUpdateInput, err error) *gomcp.CallToolResult {
+func (t *tools) taskUpdateFailure(ctx context.Context, in *taskUpdateInput, err error) *gomcp.CallToolResult {
 	switch {
 	case errors.Is(err, service.ErrTaskNotClaimed):
 		// No lease of this token is on the task — never claimed, or
 		// released: the way in is the claim.
-		return fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
+		return t.door.Fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
 	case errors.Is(err, store.ErrNotFound):
-		return s.notFound(ctx, "task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
+		return t.door.NotFoundResult(ctx, "task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
 	}
-	return fail("task_update", err)
+	return t.door.Fail("task_update", err)
 }
