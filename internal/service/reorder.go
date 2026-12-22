@@ -123,7 +123,7 @@ func rankBetween(prev, next *int64) (target int64, ok bool) {
 }
 
 // renumberColumn spreads a column by rankStep in its own order and returns how many ranks it changed.
-func (s *Service) renumberColumn(ctx context.Context, repo store.Store, col []store.TypedConcept) (int, error) {
+func (s *Service) renumberColumn(ctx context.Context, repo store.Tasks, col []store.TypedConcept) (int, error) {
 	moves := make([]store.TaskRank, len(col))
 	for j := range col {
 		moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
@@ -134,7 +134,7 @@ func (s *Service) renumberColumn(ctx context.Context, repo store.Store, col []st
 
 // setTaskRank writes a task's rank with the reorder's audit row: another
 // token's lease refuses the write and the refusal names the holder.
-func (s *Service) setTaskRank(ctx context.Context, repo store.Store, tok *store.Token, b *store.Bundle, c *store.Concept, target int64, extra map[string]any) error {
+func (s *Service) setTaskRank(ctx context.Context, repo store.Tasks, tok *store.Token, b *store.Bundle, c *store.Concept, target int64, extra map[string]any) error {
 	err := repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
 	if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
 		return fmt.Errorf("%w: %s is held by %s until %s; the holder reorders freely, and the task is free once the lease runs out",

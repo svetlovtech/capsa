@@ -265,7 +265,7 @@ func (s *Service) connectionBundle(ctx context.Context, tok *store.Token, slug s
 }
 
 // connectionOf answers the connection id names in the bundle — another bundle's as an unknown one.
-func (s *Service) connectionOf(ctx context.Context, repo store.Store, b *store.Bundle, id int64) (*store.Connection, error) {
+func (s *Service) connectionOf(ctx context.Context, repo store.Connections, b *store.Bundle, id int64) (*store.Connection, error) {
 	c, err := repo.GetConnection(ctx, id)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && c.BundleID != b.ID) {
 		return nil, fmt.Errorf("%w: the connection %d", store.ErrNotFound, id)
@@ -507,7 +507,7 @@ func (s *Service) passConnection(ctx context.Context, repo store.Store, c *store
 
 // sourceOf is the one method that reads a connection's secret: built into the provider's Source with the
 // connection's settings, and handed to nothing else.
-func (s *Service) sourceOf(ctx context.Context, repo store.Store, c *store.Connection) (source.Source, error) {
+func (s *Service) sourceOf(ctx context.Context, repo store.Connections, c *store.Connection) (source.Source, error) {
 	if s.sources == nil || !s.sources.Has(c.Provider) {
 		return nil, source.ErrUnknownProvider
 	}
@@ -524,7 +524,7 @@ func (s *Service) sourceOf(ctx context.Context, repo store.Store, c *store.Conne
 
 // connectionFailed records a page the provider did not answer: the failures grow and the next pass moves by the
 // doubled delay. The error's text is the status alone — a source's error carries never more.
-func (s *Service) connectionFailed(ctx context.Context, repo store.Store, c *store.Connection, err error) {
+func (s *Service) connectionFailed(ctx context.Context, repo store.Connections, c *store.Connection, err error) {
 	delay := connectionDelay(c.Backoff + 1)
 	if ferr := repo.ConnectionFailed(ctx, c.ID, delay); ferr != nil {
 		s.logger.Error("capsa: a connection's failure was not recorded", "connection", c.ID, "error", oneLine(shortErr(ferr)))
@@ -648,7 +648,7 @@ var errTakenAlready = errors.New("the deletion landed already")
 // where the deletion was decided under a listing's number (listing above zero), held to it as the gone-write was:
 // a page that named the file under the number since marks the row without a write, so the version did not move;
 // the store reads the mark and answers store.ErrAssetNamed, and nothing is trashed.
-func trashGone(ctx context.Context, repo store.Store, b *store.Bundle, conceptPath string, version, listing int, conn int64) error {
+func trashGone(ctx context.Context, repo store.Concepts, b *store.Bundle, conceptPath string, version, listing int, conn int64) error {
 	o := store.WriteOptions{ExpectedVersion: version}
 	if listing > 0 {
 		o.Asset = &store.AssetInput{ConnectionID: conn, UnderListing: listing}

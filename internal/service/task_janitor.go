@@ -57,7 +57,7 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 // write is conditional on no lease at all and on the version just read. The
 // task is read through repo — the store of the base its lease was released
 // on, never the home's for a base in a database of its own.
-func (s *Service) releaseStale(ctx context.Context, repo store.Store, st store.StaleTask) (bool, error) {
+func (s *Service) releaseStale(ctx context.Context, repo store.Concepts, st store.StaleTask) (bool, error) {
 	c, err := repo.GetConcept(ctx, st.BundleID, st.Path)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil // deleted meanwhile

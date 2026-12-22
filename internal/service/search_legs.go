@@ -100,7 +100,7 @@ func (s *Service) withSimilar(ctx context.Context, repo store.Store, text string
 // the normalised words and the same filter, in the store the search read. It is asked when a search answered no
 // row and failed not — a search that found something is ranked by its words, and nothing forgives a letter then.
 // Its own failure leaves the empty answer and is never the search's error.
-func (s *Service) similarLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter) []store.Hit {
+func (s *Service) similarLeg(ctx context.Context, repo store.Search, text string, filter *store.Filter) []store.Hit {
 	hits, err := repo.SearchSimilar(ctx, text, filter)
 	if err != nil {
 		s.logger.Warn("capsa: the fallback of the nearest words failed, answering nothing", "error", err)
@@ -168,7 +168,7 @@ func (q *queryVector) of(ctx context.Context, s *Service, text string) ([]float3
 }
 
 // vectorHits reads the vector leg with the query's vector — the search's one (queryVector.of).
-func (s *Service) vectorHits(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) ([]store.Hit, error) {
+func (s *Service) vectorHits(ctx context.Context, repo store.Search, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) ([]store.Hit, error) {
 	vec, err := qv.of(ctx, s, text)
 	if err != nil {
 		return nil, err

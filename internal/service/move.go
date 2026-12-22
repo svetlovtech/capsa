@@ -162,7 +162,7 @@ func moveDetail(from, to string) map[string]any {
 // that named the old path rewritten to name the new one. A document is planned once, whatever kinds reach the concept; one
 // that names it by a kind the rewrite does not cover refuses the call, before anything is written — in the words of the
 // call, a move's or a merge's: verb names it and invalid is its refusal.
-func (s *Service) relinksOf(ctx context.Context, repo store.Store, cur *store.Concept, old, next, verb string, invalid error) ([]relink, error) {
+func (s *Service) relinksOf(ctx context.Context, repo store.Links, cur *store.Concept, old, next, verb string, invalid error) ([]relink, error) {
 	inbound, err := repo.LinkersTo(ctx, cur.ID)
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", verb, old, err)
