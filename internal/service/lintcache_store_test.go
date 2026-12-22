@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -17,7 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// A bundle's lint between two of its writes, over the store on the server.
+// A bundle's lint between two of its writes, over the store on the server; its last test asks the cache alone.
 
 // countingStore is a store as the cache asks of it: the listings of a bundle's files and the readings of a
 // bundle's number, each counted. Every other method is the store's own.
@@ -223,4 +224,58 @@ func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	assert.Equal(t, 2, base.listings, "a write of the base is a miss: its lint is made again in its own database")
 	assert.Equal(t, 3, base.heads)
 	assert.Zero(t, inHome.heads)
+}
+
+// A caller that comes for a lint after the one it missed ended takes the entry that lint kept, and reads the
+// bundle no second time: it asked the cache before that lint ended and found no entry, and finds no flight
+// after — the entry is read again under the lock —, and its run is not called. The entry answers under its own
+// number alone, and makes the bundle the latest use, as a get does. A flight that stands is waited on still: the
+// answer is the wait's own, and the caller's run is not called either. No server is asked: the cache alone.
+func TestALateCallerOfALintIsAnsweredFromTheEntry(t *testing.T) {
+	var c lintCache
+	never := func(context.Context) (*lintSnapshot, error) {
+		t.Error("the lint was made again")
+		return nil, errors.New("the lint was made again")
+	}
+	key := lintKey{bundle: "kb", head: 3}
+	entry := &lintSnapshot{bundle: key.bundle, head: key.head}
+	c.keep(entry)
+	c.keep(&lintSnapshot{bundle: "other", head: 0})
+	require.Equal(t, []string{"kb", "other"}, c.held)
+
+	snap, err := c.lint(t.Context(), key, never)
+	require.NoError(t, err)
+	assert.Same(t, entry, snap, "a late caller takes the cache's answer")
+	assert.Equal(t, []string{"other", "kb"}, c.held, "and the bundle is the latest use, as a get makes it")
+	assert.Nil(t, c.flights[key], "no flight was made")
+
+	// Under another number no entry stands: the lint is made.
+	next := lintKey{bundle: "kb", head: 4}
+	made := &lintSnapshot{bundle: "kb", head: 4}
+	snap, err = c.lint(t.Context(), next, func(context.Context) (*lintSnapshot, error) { return made, nil })
+	require.NoError(t, err)
+	assert.Same(t, made, snap, "the entry of another number answers nothing")
+
+	// A flight that stands is waited on: the caller answers the wait's own error, a context that ended. No entry
+	// stands under this key, so the lint is a flight; it is held until the caller has answered, so it stood for
+	// the whole of the wait — no timing stands for that.
+	ctx := t.Context()
+	inFlight := lintKey{bundle: "kb", head: 5}
+	entered, release := make(chan struct{}), make(chan struct{})
+	flight := make(chan error, 1)
+	go func() {
+		_, err := c.lint(ctx, inFlight, func(context.Context) (*lintSnapshot, error) {
+			close(entered)
+			<-release
+			return made, nil
+		})
+		flight <- err
+	}()
+	<-entered
+	late, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = c.lint(late, inFlight, never)
+	assert.ErrorIs(t, err, context.Canceled, "a caller of a flight that stands waits on it")
+	close(release)
+	require.NoError(t, <-flight)
 }
