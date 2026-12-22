@@ -78,7 +78,7 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 
 // checkUsers is the `users` check: nobody who can sign in is a warning that
 // names the command; ready stays true.
-func (r *Report) checkUsers(ctx context.Context, st store.Store) {
+func (r *Report) checkUsers(ctx context.Context, st store.Users) {
 	users, err := st.ListUsers(ctx)
 	switch {
 	case err != nil:
@@ -263,7 +263,7 @@ func (r *Report) checkTransportDSN(dsn string) {
 
 // vectorsOf is the `vectors` check on a store: a warning, never a failure; the old vectors are not ranked
 // meanwhile. nil asks nothing.
-func (r *Report) vectorsOf(ctx context.Context, st store.Store, identity string) {
+func (r *Report) vectorsOf(ctx context.Context, st store.Chunks, identity string) {
 	if st == nil || identity == "" {
 		return
 	}
