@@ -533,13 +533,16 @@ func (s *Store) WakeConnections(ctx context.Context, ids []int64) (int, error) {
 }
 
 // AssetFetched is Store.AssetFetched: a fetch on demand's write, under the source hash the asker read, the
-// hash the asker read and the state pending — one guarded statement. A row another ask fetched first changes
-// nothing and answers false: the bytes are the store's by their hash, so the asker opens them all the same. A
-// row set anew under the ask — a change's write or the unchanged lane's renewal — carries another source hash
-// with no hash and pending still, and answers false too: the bytes the ask fetched are not its. The audit row
-// is written in the same transaction, last, and only where the write landed; the feed's reader is woken once it
+// hash the asker read, the size and the modified time the asker read and the state pending — one guarded
+// statement. A row another ask fetched first changes nothing and answers false: the bytes are the store's by
+// their hash, so the asker opens them all the same. A row set anew under the ask — a change's write or the
+// unchanged lane's renewal — carries another source hash with no hash and pending still, and answers false
+// too: the bytes the ask fetched are not its. A file whose source gives no hash is bound by its size and its
+// modified time: none is none, and the source hash alone would tell nothing of a change. The audit row is
+// written in the same transaction, last, and only where the write landed; the feed's reader is woken once it
 // has committed.
-func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, source, expect, sha256 string, audit store.AuditRow) (bool, error) {
+func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, source, expect, sha256 string, size int64,
+	modified *time.Time, audit store.AuditRow) (bool, error) {
 	landed, written := false, false
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		var id int64
@@ -548,7 +551,8 @@ func (s *Store) AssetFetched(ctx context.Context, b *store.Bundle, path, source,
 			WHERE c.id = a.concept_id AND c.deleted_at IS NULL AND c.bundle_id = $3 AND c.path = $4
 				AND a.sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND a.state = $6
 				AND a.source_hash IS NOT DISTINCT FROM NULLIF($7, '')
-			RETURNING a.id`, sha256, store.AssetRead, b.ID, path, expect, store.AssetPending, source).Scan(&id)
+				AND a.size = $8 AND a.modified_at IS NOT DISTINCT FROM $9
+			RETURNING a.id`, sha256, store.AssetRead, b.ID, path, expect, store.AssetPending, source, size, modified).Scan(&id)
 		switch {
 		case err == nil:
 			landed = true

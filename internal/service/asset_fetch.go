@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/source"
@@ -59,8 +60,9 @@ func (s *Service) fetchAsset(ctx context.Context, tok *store.Token, b *store.Bun
 	// landed first answers false, and the bytes are the store's by their hash all the same. A row set anew under
 	// the ask — the file changed at the source and a write carried its new hash — answers false with its hash
 	// moved: the bytes the ask fetched are not the row's, and nothing of them is served.
-	landed, err := repo.AssetFetched(ctx, b, conceptPath, a.SourceHash, "", file.sum, store.AuditRow{TokenID: tok.ID, Actor: tok.Name,
-		Action: store.ActionFileFetch, Extra: map[string]any{"sha256": file.sum}})
+	landed, err := repo.AssetFetched(ctx, b, conceptPath, a.SourceHash, "", file.sum, a.Size, a.ModifiedAt,
+		store.AuditRow{TokenID: tok.ID, Actor: tok.Name,
+			Action: store.ActionFileFetch, Extra: map[string]any{"sha256": file.sum}})
 	if err != nil {
 		return nil, nil, fmt.Errorf("asset fetched: %w", err)
 	}
@@ -69,8 +71,15 @@ func (s *Service) fetchAsset(ctx context.Context, tok *store.Token, b *store.Bun
 		if err != nil {
 			return nil, nil, fmt.Errorf("fetch asset: %w", err)
 		}
-		if now.SourceHash != a.SourceHash {
+		if now.SourceHash != a.SourceHash || now.Size != a.Size || !sameInstant(now.ModifiedAt, a.ModifiedAt) {
 			return nil, nil, fmt.Errorf("%w: the file changed under the ask; the next ask fetches it", ErrVersionConflict)
+		}
+		// A relist sets the row gone under the ask with the source hash as it was: the bytes the ask fetched are no
+		// row's, and nothing of them is served. The row stands for the ask where it is pending, or read under the
+		// hash this ask fetched — another ask that landed first.
+		fetchedFirst := now.State == store.AssetRead && now.SHA256 == file.sum
+		if now.State != store.AssetPending && !fetchedFirst {
+			return nil, nil, fmt.Errorf("%w: the file went away under the ask; the next ask reads the row", ErrVersionConflict)
 		}
 	}
 	out := *a
@@ -80,6 +89,14 @@ func (s *Service) fetchAsset(ctx context.Context, tok *store.Token, b *store.Bun
 		return nil, nil, fmt.Errorf("open asset: %w", err)
 	}
 	return &out, stream, nil
+}
+
+// sameInstant says whether two nullable times name one instant: two nil alike, a nil and a time not.
+func sameInstant(x, y *time.Time) bool {
+	if x == nil || y == nil {
+		return x == y
+	}
+	return x.Equal(*y)
 }
 
 // openStored is the file store's stream under a hash: a blob the store holds not is ErrAssetBytes, named by

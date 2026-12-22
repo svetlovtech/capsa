@@ -424,11 +424,13 @@ type Files interface {
 	MarkImagesUnembedded(ctx context.Context, model, reason string) (int64, error)
 	// AssetFetched is a fetch on demand's write: the sha256 of the asset under a concept's path and its state at
 	// read, under the source hash the asker read (source; "" a row that had none), the hash the asker read
-	// (expect; "" a row that had none) and the state pending — one guarded statement, as a cursor is: false
-	// when the row is no longer as it was read — another ask having fetched it first, or the file having moved
-	// on to another source hash under the ask, whose bytes are not the row's —, and the audit row it is given
-	// is written only where it landed. An unknown path is ErrNotFound.
-	AssetFetched(ctx context.Context, b *Bundle, path, source, expect, sha256 string, audit AuditRow) (bool, error)
+	// (expect; "" a row that had none), the size and the modified time the asker read and the state pending —
+	// one guarded statement, as a cursor is: false when the row is no longer as it was read — another ask
+	// having fetched it first, or a write having set the row anew under the ask: another source hash, or, where
+	// the source gives none, another size or modified time; the ask's bytes are not that row's —, and the audit
+	// row it is given is written only where it landed. An unknown path is ErrNotFound.
+	AssetFetched(ctx context.Context, b *Bundle, path, source, expect, sha256 string, size int64, modified *time.Time,
+		audit AuditRow) (bool, error)
 	AssetByExternal(ctx context.Context, connectionID int64, externalID string) (*Asset, string, int, error)
 	// ListAssets answers one page of a base's assets whose concept is live, the newest row first by its id, after
 	// the cursor — the listing of the console's page of a base's files (docs/files.md §6): a row beside its

@@ -523,9 +523,12 @@ bare listing cursor of a first pass in progress is followed as it was.
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
 their hash, and the asset's `sha256` is written under the row as the ask read it
-— no hash, pending, the same source hash: a file that moved on to another hash
-under the ask is refused, and the next ask fetches it. Never on a write's path,
-never in the pass.
+— no hash, pending, the same source hash, size and modified time: a file that
+moved on under the ask is refused, and the next ask reads the row — to another
+hash, or, where the source gives none, to another size or modified time; a row
+a relist set gone under the ask, its hash unmoved, is refused alike. Another
+ask that fetched the file first is not a move: the ask opens the stored bytes.
+Never on a write's path, never in the pass.
 
 ### 4. A connection
 
