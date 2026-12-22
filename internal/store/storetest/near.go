@@ -29,6 +29,43 @@ func Near(t *testing.T, factory Factory) {
 	t.Run("a mean of vectors that cancel is no key", func(t *testing.T) { nearCancelledMeanIsNoKey(t, factory(t)) })
 	t.Run("a key of a component float4 cannot square is a key", func(t *testing.T) { nearTinyComponentIsAKey(t, factory(t)) })
 	t.Run("the pairs of a base are folded, the heaviest first, by a cursor", func(t *testing.T) { nearPairsOfABase(t, factory(t)) })
+	t.Run("a pair's paths are answered with their own version and status", func(t *testing.T) { nearPairsMetadataFollowsThePath(t, factory(t)) })
+}
+
+// nearPairsMetadataFollowsThePath: a pair answers its two paths in path order, and each with the version and the
+// status of the document at that path — never those of the end the edge's ids put first. A pair whose paths order
+// otherwise than its ids (the later path was written first) and whose two documents differ in version and in status
+// pins it: before the fix the first path wore the other document's.
+func nearPairsMetadataFollowsThePath(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "near")
+	chunk := []store.ChunkInput{{Ord: 0, Heading: "line", Text: "line"}}
+	// The path that orders last is written first: its id is the pair's lower one.
+	later := seedConcept(t, r, b, &concept{path: "z-old", typ: typeNote, status: okf.StatusDraft, content: "z", chunks: chunk})
+	earlier := seedConcept(t, r, b, &concept{path: "a-new", typ: typeNote, status: okf.StatusDraft, content: "a", chunks: chunk})
+	require.Less(t, later.ID, earlier.ID)
+	// The later path is written again: version 2, and stable — a deprecated document is no current one, and is at no
+	// end of a pair.
+	again := seedConcept(t, r, b, &concept{path: "z-old", typ: typeNote, status: okf.StatusStable, content: "z, written again", chunks: chunk})
+	assert.Equal(t, 2, again.Version)
+	seedVectorsOf(t, r, later.ID, again.Version, modelNear, axisVector(0))
+	seedVectorsOf(t, r, earlier.ID, 1, modelNear, axisVector(0))
+	made, _, err := r.NearPass(ctx, modelNear, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, made)
+
+	page, err := r.NearPairs(ctx, store.NearPairsQuery{BundleID: b.ID, Model: modelNear})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, page.Total)
+	require.Len(t, page.Pairs, 1)
+	pair := page.Pairs[0]
+	assert.Equal(t, "a-new", pair.A, "the paths in path order")
+	assert.Equal(t, "z-old", pair.B)
+	assert.Equal(t, 1, pair.VersionA, "the first path carries its own version — the higher id's, not the lower's")
+	assert.Equal(t, okf.StatusDraft, pair.StatusA)
+	assert.Equal(t, 2, pair.VersionB)
+	assert.Equal(t, okf.StatusStable, pair.StatusB)
 }
 
 // nearPairsOfABase: the page of a base's duplicates folds the two directions of an edge into one row — the two paths in

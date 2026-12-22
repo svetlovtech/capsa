@@ -394,9 +394,11 @@ func (s *Store) CountNearWaiting(ctx context.Context) (int64, error) {
 // cursor, one more than the limit to learn whether a page follows. The order is the weight descending, then the two
 // paths. It selects no data: no title and no line of a body is read. The score is answered twice — as the real the
 // row holds and as the server prints it, for the cursor. The page joins the figures' one row on true: they stand on
-// every row the statement answers, and on one row alone where the page is empty. The parameters: the base, the
-// identity, the two lists, whether a cursor stands (without one the page starts at the head), and then its score, its
-// two paths, and the limit.
+// every row the statement answers, and on one row alone where the page is empty. Each path is answered with its own
+// version and status — the two are chosen by the path's order, never by the edge's ids, which order otherwise: a
+// pair's ids are the lower first, and the path that orders first may be the higher id's. The parameters: the base,
+// the identity, the two lists, whether a cursor stands (without one the page starts at the head), and then its
+// score, its two paths, and the limit.
 const nearPairsSQL = `WITH edges AS (
 	SELECT LEAST(e.src_id, e.dst_id) AS lo, GREATEST(e.src_id, e.dst_id) AS hi, e.score
 	FROM near_edges e
@@ -409,7 +411,10 @@ const nearPairsSQL = `WITH edges AS (
 	SELECT lo, hi, MAX(score) AS score, COUNT(*) = 2 AS mutual FROM edges GROUP BY lo, hi
 ), ranked AS (
 	SELECT p.score, p.mutual, LEAST(a.path, b.path) AS a, GREATEST(a.path, b.path) AS b,
-		a.version AS a_version, a.status AS a_status, b.version AS b_version, b.status AS b_status
+		CASE WHEN a.path <= b.path THEN a.version ELSE b.version END AS a_version,
+		CASE WHEN a.path <= b.path THEN a.status ELSE b.status END AS a_status,
+		CASE WHEN a.path <= b.path THEN b.version ELSE a.version END AS b_version,
+		CASE WHEN a.path <= b.path THEN b.status ELSE a.status END AS b_status
 	FROM pairs p JOIN concepts a ON a.id = p.lo JOIN concepts b ON b.id = p.hi
 ), page AS (
 	SELECT * FROM ranked
