@@ -56,7 +56,8 @@ const reconcileAsks = 16
 // stands at the number the pass saw, and where it moved under the write the store answers ErrListingMoved and
 // nothing of it landed. One the store answers ErrAssetNamed — a live change wrote the file under the listing
 // since the selection — is passed the same way and counted nothing: the file is not absent, and no row says it
-// was refused. The pass's row is written at the end,
+// was refused; where its gone-write landed and only its trash was refused, the file is written back in the turn
+// (bringBack). The pass's row is written at the end,
 // last, where something changed or the pass ends a relist. An absent asset is read again by its external id, as a
 // page's change is: one another replica took already stands gone and is skipped. One whose gone-write a write's
 // rule refuses — a Task claimed, a version met — is left as it stands and counted, one line a turn, never named:
@@ -106,7 +107,18 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 					}
 					if errors.Is(err, store.ErrAssetNamed) {
 						// A page named the file under the listing since — a mark no write carries, so the version did not
-						// move: not absent, and nothing is trashed.
+						// move: not absent, nothing is trashed, and the file the gone-write took is written back.
+						back, err := s.bringBack(ctx, b, c, a, p, counts)
+						if err != nil {
+							if refusedForNow(err) {
+								refused++
+								continue
+							}
+							return false, false, err
+						}
+						if back {
+							taken++
+						}
 						continue
 					}
 					if errors.Is(err, store.ErrListingMoved) {
@@ -133,8 +145,31 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 					return false, true, nil // the listing was begun again under the gone-write: nothing landed
 				}
 				if errors.Is(err, store.ErrAssetNamed) {
-					// Named by a live change under the listing since the selection: not absent, and nothing landed.
-					// Not a refusal — the file is not asked again — and not the turn's end: the listing did not move.
+					// Named by a live change under the listing since the selection: not absent, and not the turn's end —
+					// the listing did not move. Where the gone-write landed before the mark did and the trash after it
+					// found the mark, the row is gone and its concept live: the file is written back. Where the write did
+					// not land, the row stands as it was and nothing is done.
+					again, _, _, rerr := repo.AssetByExternal(ctx, c.ID, absent[i].ExternalID)
+					if errors.Is(rerr, store.ErrNotFound) {
+						continue // the concept went to the trash between the two reads — another replica's
+					}
+					if rerr != nil {
+						return false, false, wrap("asset by external", rerr)
+					}
+					if again.State != store.AssetGone {
+						continue
+					}
+					back, err := s.bringBack(ctx, b, c, again, p, counts)
+					if err != nil {
+						if refusedForNow(err) {
+							refused++
+							continue
+						}
+						return false, false, err
+					}
+					if back {
+						taken++
+					}
 					continue
 				}
 				if refusedForNow(err) {
@@ -174,4 +209,20 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 		return false, false, wrap("connection reconciled", err)
 	}
 	return taken == limit, false, nil
+}
+
+// bringBack writes a file back whose trash a page's mark refused: the gone-write landed — the row gone, the
+// concept live with the gone body — and the listing named the file since, so the deletion is undone in the turn,
+// as a page's change writes a file (writeChanged): the live body, the row pending with the row's hash, the mark
+// that refused the trash kept. The change is built from the row. The trash is not asked again for the file. The
+// answer says the file was written; a write a rule refuses answers its error, and a row the rules refuse is
+// skipped, nothing written.
+func (s *Service) bringBack(ctx context.Context, b *store.Bundle, c *store.Connection, a *store.Asset, p string, counts *ConnectionCounts) (bool, error) {
+	ch := source.Change{ExternalID: a.ExternalID, Name: a.Name, Path: a.Path, MediaType: a.MediaType, Size: a.Size,
+		Hash: a.SourceHash, Link: a.Link}
+	if a.ModifiedAt != nil {
+		ch.ModifiedAt = *a.ModifiedAt
+	}
+	skipped, err := s.writeChanged(ctx, b, c, &ch, true, p, 0, counts)
+	return !skipped, err
 }

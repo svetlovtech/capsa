@@ -497,8 +497,14 @@ concept live: such an asset is absent still, and the next listing that does
 not name it finishes the deletion under the version the pass reads then — and
 under the listing's number, as its gone-write was: a page that named the file
 under the number since marks the row without a write, so the version did not
-move, and the trash finds the mark (`ErrAssetNamed`) and trashes nothing; a
+move, and the trash finds the mark (`ErrAssetNamed`) and trashes nothing —
+the pass writes the file back in the turn, as a page's change does: the live
+body, the row `pending` with the row's hash, the mark kept, and the trash is
+not asked again for it, at the reread and after its own gone-write alike; a
 gone asset whose concept is in the trash is taken already, and is not asked.
+A trash that won stands: a mark that lands after the trash committed is on
+the row of a concept in the trash, and the file stays there until the change
+log or the next listing names it again.
 Google Drive answers the envelope to a cursor that came in one or to none: a
 bare listing cursor of a first pass in progress is followed as it was.
 
