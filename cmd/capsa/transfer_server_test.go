@@ -75,7 +75,7 @@ func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	plain, _, err := svc.CreateToken(t.Context(), "test", "cli", []string{"read", "write"}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "cli", []string{"read", "write"}, nil)
 	require.NoError(t, err)
 	for _, slug := range []string{"local", "remote"} {
 		_, err := svc.CreateBundle(t.Context(), "test", slug, "", "")
