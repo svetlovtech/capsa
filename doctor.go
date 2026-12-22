@@ -51,6 +51,14 @@ type doctorConfig struct {
 	identity string
 	// width is the width the index of the vector search is built at; 0: no provider, no index and no check.
 	width uint
+	// plugins is the list CAPSA_PLUGINS names, as its parse read it; nil: the variable is unset, the console's rows decide.
+	plugins []string
+}
+
+// WithPlugins adds the `plugins` check: the plugins on, as a server of this configuration answers them.
+// nil is an unset CAPSA_PLUGINS: the console's rows decide.
+func WithPlugins(configured []string) DoctorOption {
+	return func(c *doctorConfig) { c.plugins = configured }
 }
 
 // WithVectorIdentity adds the `vectors` check: the chunks whose stored vector

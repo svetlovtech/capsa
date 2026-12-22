@@ -67,6 +67,84 @@ func TestDoctorDatabaseBringsTheLedgerAsAtEveryStart(t *testing.T) {
 	assert.Equal(t, len(versions(t)), appliedMigrations(t, db))
 }
 
+// The `plugins` check names the plugins on, in the registry's order, as a server of the configuration answers:
+// a plugin nobody set stands in its default, the console's row is its word, and CAPSA_PLUGINS is the whole truth
+// and is named. A plugin off is `ok`: the rows before are the tree's, and ready does not move.
+func TestDoctorDatabaseNamesThePluginsOn(t *testing.T) {
+	p := doorDatabase(t)
+	db := p.DB(t)
+
+	// Unset: the registry's default.
+	report := mustDoctorDatabase(t, p.URL)
+	require.True(t, report.Ready, "%+v", report.Checks)
+	row := doctorCheck(report, "plugins")
+	require.NotNil(t, row)
+	assert.Equal(t, StatusOK, row.Status)
+	assert.Equal(t, "on: tasks", row.Detail)
+	require.NotEmpty(t, report.Checks)
+	assert.Equal(t, "plugins", report.Checks[len(report.Checks)-1].Name, "the last row, after the users'")
+	var before []string
+	for _, c := range report.Checks {
+		if c.Name != "plugins" {
+			before = append(before, c.Name)
+		}
+	}
+	assert.Equal(t, []string{"transport", "server", "extensions", "library", "ledger", "role", "storage", "users"}, before,
+		"the eight rows the tree wrote stand as they were")
+	assert.Len(t, report.Checks, 9)
+
+	// The console's word: off, and no failure.
+	_, err := db.ExecContext(t.Context(), `INSERT INTO plugins (id, enabled, changed_at, changed_by) VALUES ('tasks', false, now(), 'test')`)
+	require.NoError(t, err)
+	report = mustDoctorDatabase(t, p.URL)
+	assert.True(t, report.Ready, "%+v", report.Checks)
+	row = doctorCheck(report, "plugins")
+	require.NotNil(t, row)
+	assert.Equal(t, StatusOK, row.Status, "a plugin off is not a failure")
+	assert.Equal(t, "none on", row.Detail)
+
+	// The configuration is the whole truth: the console's row is not read, and the variable is named.
+	for name, tc := range map[string]struct {
+		configured []string
+		detail     string
+	}{
+		"none":  {[]string{}, "none on — named by CAPSA_PLUGINS"},
+		"tasks": {[]string{"tasks"}, "on: tasks — named by CAPSA_PLUGINS"},
+	} {
+		fixed := mustDoctorDatabase(t, p.URL, WithPlugins(tc.configured))
+		assert.True(t, fixed.Ready, name)
+		row := doctorCheck(fixed, "plugins")
+		require.NotNil(t, row, name)
+		assert.Equal(t, StatusOK, row.Status, name)
+		assert.Equal(t, tc.detail, row.Detail, name)
+	}
+}
+
+// The console's rows of the plugins that cannot be read: a warning names the defaults a server then stands in,
+// and ready does not move. Under CAPSA_PLUGINS nothing is read and nothing warns.
+func TestDoctorDatabaseNamesThePluginsRowsNotRead(t *testing.T) {
+	p := doorDatabase(t)
+	require.True(t, mustDoctorDatabase(t, p.URL).Ready)
+	_, err := p.DB(t).ExecContext(t.Context(), `ALTER TABLE plugins RENAME TO plugins_away`)
+	require.NoError(t, err)
+
+	report := mustDoctorDatabase(t, p.URL)
+	assert.True(t, report.Ready, "%+v", report.Checks)
+	row := doctorCheck(report, "plugins")
+	require.NotNil(t, row)
+	assert.Equal(t, StatusWarn, row.Status)
+	assert.Contains(t, row.Detail, "could not be read: SQLSTATE 42P01")
+	assert.Contains(t, row.Detail, "on: tasks", "the defaults are named")
+	assert.Contains(t, doctorCheck(report, "users").Detail, "no user can sign in", "the rows that can be read are read")
+
+	fixed := mustDoctorDatabase(t, p.URL, WithPlugins([]string{}))
+	assert.True(t, fixed.Ready, "%+v", fixed.Checks)
+	row = doctorCheck(fixed, "plugins")
+	require.NotNil(t, row)
+	assert.Equal(t, StatusOK, row.Status, "under the list no row of the console is read")
+	assert.Equal(t, "none on — named by CAPSA_PLUGINS", row.Detail)
+}
+
 // The `index` check of a database with an embeddings provider: the index of the vector search is built at the
 // width given as at every start, and the check says so; at another width the one that stood is replaced. Without
 // a width no index is asked of.

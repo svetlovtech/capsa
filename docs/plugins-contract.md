@@ -473,7 +473,7 @@ plugin's state (`internal/api/admin.go:166`). The setting itself is read in
 the root (`config.go:555`), parsed by the registry
 (`internal/plugin/plugin.go:300`), validated again (`config.go:1278`) and
 shown and exported by the config command (`cmd/capsa/config.go:152`,
-`:157`).
+`:157`), and the doctor names the ones on (`doctor_database.go`).
 
 ## 6. What is not in v1
 
