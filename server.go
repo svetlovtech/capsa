@@ -165,7 +165,7 @@ func (s *Server) assertEnvAdmin(ctx context.Context) error {
 	if s.cfg.AdminPassword == "" {
 		return nil
 	}
-	if err := s.svc.AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
+	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
 		return fmt.Errorf("capsa: assert the administrator of the environment: %w", err)
 	}
 	return nil

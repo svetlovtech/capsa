@@ -27,7 +27,7 @@ func TestATrustedProxyMovesTheThrottleAlone(t *testing.T) {
 	require.NoError(t, srv.Start(t.Context(), st, quietLogger()))
 	const password = "a password long enough"
 	for _, login := range []string{"alice", "bob", "carol", "dave"} {
-		_, err := srv.svc.AddUser(t.Context(), "cli", login, password)
+		_, err := srv.svc.Console().AddUser(t.Context(), "cli", login, password)
 		require.NoError(t, err)
 	}
 
@@ -64,7 +64,7 @@ func TestATrustedProxyMovesTheThrottleAlone(t *testing.T) {
 		"four failures of a peer outside the list are one caller's")
 
 	// /mcp reads no header of the kind: the same answer with the header and without, to a token and to nobody.
-	reader, _, err := srv.svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	ask := func(path, token, forwarded string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()

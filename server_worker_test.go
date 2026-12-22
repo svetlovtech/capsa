@@ -72,7 +72,7 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
-	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	_, tok, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	// A claim stores `lease_until`; the fixture moves it into the past with the server's own clock.
 	expire := func(conceptPath string) {
@@ -118,9 +118,9 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	const password = "a password long enough"
-	u, err := srv.svc.AddUser(t.Context(), "cli:user", "alice", password)
+	u, err := srv.svc.Console().AddUser(t.Context(), "cli:user", "alice", password)
 	require.NoError(t, err)
-	live, _, err := srv.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	live, _, err := srv.svc.Console().Login(t.Context(), "alice", password, "127.0.0.1")
 	require.NoError(t, err)
 	// A session that ended before it was made, behind the service: the server's clock has it ran out.
 	sum := sha256.Sum256([]byte("ran-out"))
@@ -133,7 +133,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
 	const line = "sessions removed whose end passed"
 	logs.waitLog(t, line)
-	n, err := srv.svc.ExpireSessions(t.Context())
+	n, err := srv.svc.Console().ExpireSessions(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, n, "the worker's pass took it at start")
 
@@ -141,14 +141,14 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	_, err = st.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
 	require.NoError(t, err)
 	logs.waitLog(t, line)
-	n, err = srv.svc.ExpireSessions(t.Context())
+	n, err = srv.svc.Console().ExpireSessions(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, n, "the next pass took it")
 
 	cancel()
 	<-done
 	// The live one stands.
-	tok, err := srv.svc.SessionToken(t.Context(), live)
+	tok, err := srv.svc.Console().SessionToken(t.Context(), live)
 	require.NoError(t, err)
 	assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
 }
@@ -402,7 +402,7 @@ func TestWorkerMakesTheNormalisedWordsOfTheChunksThatWait(t *testing.T) {
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	off := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
 	require.NoError(t, off.Start(context.Background(), st, discard))
-	_, tok, err := off.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	_, tok, err := off.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	const content = "---\ntype: Note\n---\nРезервная копия настраивается файлом.\n"
 	for _, path := range []string{"off/one", "off/two", "off/three"} {
