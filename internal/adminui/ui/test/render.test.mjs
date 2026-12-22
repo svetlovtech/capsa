@@ -64,7 +64,8 @@ import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import AskCard from '../../src/replay-ask.jsx'
 import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
-import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { AgentSelect, Caption, Controls, Hover, ReplayFallback, SceneSelect, figuresOf } from '../../src/replay.jsx'
+export { FLAT_SCENE, choseScene, stageOf } from '../../src/replay-flat.js'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 import { CuratorBar, MassBar, MassDialog } from '../../src/browse.jsx'
 import { nextOf } from '../../src/curator-data.js'
@@ -233,6 +234,9 @@ export const searchLandedAt = searchLanded
 export const agentOf = agentModel
 export function agentSelect(props) {
   return renderToString(createElement(AgentSelect, props)).replaceAll('<!-- -->', '')
+}
+export function sceneSelect(props) {
+  return renderToString(createElement(SceneSelect, props)).replaceAll('<!-- -->', '')
 }
 export function hover(props) {
   return renderToString(createElement(Hover, props)).replaceAll('<!-- -->', '')
@@ -794,6 +798,44 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const row = replay.slice(replay.indexOf('className="state-actions replay-filters"'))
   assert.ok(row.indexOf('Window') < row.indexOf('<AgentSelect ') && row.indexOf('<AgentSelect ') < row.indexOf('</div>'), 'beside the Window select')
   assert.match(row, /<AgentSelect choices=\{choices\} value=\{choice\} onChange=\{chooseAgent\} \/>/)
+  // The Replay's first render at /replay/notes — the logs of the bundle not
+  // read yet — carries no filters row for any session: the row, and its
+  // «Scene» select with it, come with the model.
+  for (const [who, me] of SESSIONS) assert.doesNotMatch(bundle.rendered(me, '/replay/notes'), /replay-filters|replay-scene/, `${who}: the row comes with the model`)
+  // The «Scene» select stands after the Agent select in the same row: 3D,
+  // the engine — the default — or 2D, the still's field. It shows the scene
+  // that stands: «2D» while the engine's answer forces the still's field.
+  assert.ok(row.indexOf('<AgentSelect ') < row.indexOf('<SceneSelect ') && row.indexOf('<SceneSelect ') < row.indexOf('</div>'), 'after the Agent select')
+  assert.match(row, /<SceneSelect value=\{shownScene\(scene, fallback\)\} onChange=\{chooseScene\} \/>/)
+  const sceneHtml = (value) => bundle.sceneSelect({ value, onChange() {} })
+  assert.equal(sceneHtml('3d'), '<label class="replay-window replay-scene">Scene <select><option value="3d" selected="">3D</option><option value="2d">2D</option></select></label>')
+  assert.equal(sceneHtml('2d'), '<label class="replay-window replay-scene">Scene <select><option value="3d">3D</option><option value="2d" selected="">2D</option></select></label>')
+  assert.equal((sceneHtml('3d').match(/<option /g) || []).length, 2, 'the two scenes alone')
+  assert.match(replay, /export const SceneSelect = memo\(function SceneSelect\(/, 'the control is a memo with stable props, as the Agent’s')
+  // The stage is derived by replay-flat.js from the choice and the engine's
+  // answer — the one place the engine is gated. In 2D three is false: the
+  // engine's effect returns before its import, and its canvas and its
+  // written layer leave the tree. The chunk is imported at one line alone.
+  assert.match(replay, /const three = drawn && stageOf\(scene, fallback\) === ENGINE/)
+  assert.ok(replay.indexOf('if (!three || !stageRef.current || !layer.current) return undefined') < replay.indexOf("import('./graph3d/engine.js')"), 'the engine is imported behind the gate alone')
+  assert.equal((replay.match(/import\('\.\/graph3d\/engine\.js'\)/g) || []).length, 1, 'the Replay imports the engine’s chunk at one line alone')
+  assert.match(replay, /\{three && \(\s*<canvas\s*ref=\{stageRef\}/)
+  assert.match(replay, /\{three && <div ref=\{layer\}/)
+  // The choice is the page's memory — a state, as the Window's and the
+  // Agent's are: no storage, no address. A choice forgets the engine's
+  // answer, so the line under the controls stands by an answer alone; the
+  // flat scene by choice is said by the Help, in one sentence.
+  assert.match(replay, /const \[scene, setScene\] = useState\(SCENE_3D\)/)
+  assert.match(replay, /const chooseScene = \(value\) => \{\s*const next = choseScene\(value\)\s*setScene\(next\.scene\)\s*setFallback\(next\.fallback\)\s*\}/)
+  assert.doesNotMatch(replay, /localStorage|sessionStorage|history\.(push|replace)State/)
+  assert.match(replay, /\{fallback && <ReplayFallback reason=\{fallback\} \/>/)
+  assert.match(replay, /const flat = scene === SCENE_2D/)
+  assert.match(replay, /const ReplayHelp = memo\(function ReplayHelp\(\{ reduced, engineOn, flat, tasks \}\)/)
+  assert.match(replay, /\{flat \? ` \$\{FLAT_SCENE\}` : ''\}/)
+  assert.match(replay, /<ReplayHelp reduced=\{reduced\} engineOn=\{engineOn\} flat=\{flat\} tasks=\{model\.tasks\} \/>/)
+  assert.match(bundle.FLAT_SCENE, /Scene 2D draws the still’s field with the same events over it and asks no WebGL; the 3D scene adds/)
+  assert.deepEqual([bundle.stageOf('3d', null), bundle.stageOf('3d', 'webgl'), bundle.stageOf('2d', null)], ['engine', 'flat', 'flat'])
+  assert.deepEqual(bundle.choseScene('3d'), { scene: '3d', fallback: null })
   // A token may be called «all agents»: it is one actor, and the option of no agent is empty.
   const named = bundle.agentSelect({ choices: [{ name: 'all agents', events: 9, hue: 10 }], value: NO_AGENT, onChange() {} })
   assert.match(named, /^<label class="replay-window replay-agent">Agent <select><option value="" selected="">all agents<\/option><option value="all agents">all agents<\/option><\/select>/)
@@ -807,6 +849,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const replayCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
   assert.match(replayCss, /\.state-actions\.replay-filters \{\n  flex-wrap: wrap;/)
   assert.match(replayCss, /\.replay-window\.replay-agent select \{[^}]*max-width: 100%;/)
+  assert.match(replayCss, /\.replay-window\.replay-scene \{\n  white-space: nowrap;\n\}/)
   assert.match(replay, /const model = useMemo\(\(\) => agentModel\(q\.data, agent\), \[q\.data, agent\]\)/, 'the filter is the model’s, made for the choice alone')
   assert.match(replay, /const choices = useMemo\(\(\) => agentChoices\(q\.data\), \[q\.data\]\)/, 'the choices are made for the window’s model alone')
   assert.match(replay, /export const AgentSelect = memo\(function AgentSelect\(/, 'the control is a memo with stable props')

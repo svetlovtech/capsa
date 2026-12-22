@@ -1496,7 +1496,11 @@ view, with a hollow for a concept the window wrote and has lost since. The route
 loads the engine's chunk as the Graph does, and the stage is the engine's from the
 moment its layout is at rest; until then — and wherever WebGL 2 is refused, the
 context is lost or the chunk fails — the still's field is drawn, the events as on
-it, and one line says why, in the Graph's words. An event is the engine's own: a
+it, and one line says why, in the Graph's words. The «Scene» select chooses the
+stage: 3D, the engine, or 2D — the still's field with the same events over it,
+for a machine without WebGL, where the engine's chunk is not loaded and no
+context is asked, and Follow, Fit, the hubs' labels and the free camera are
+not. An event is the engine's own: a
 comet leaves its actor's mark on the ring over the stage, arcs a tenth of the way
 toward the camera and lands on its star as a tail of a dozen segments fading in
 the actor's colour; the star swells to 1.6 radii, turns white-warm, and a ring
@@ -1923,6 +1927,9 @@ What no drive has run:
   measured.
 - The sky and the constellations: the look at 1440 and 390, in both schemes,
   and whether the names can be read, is not measured.
+- The Replay's 2D scene: no drive has run; the look at 390 and in the dark
+  scheme, a frame's time of either scene and a real refusal of WebGL 2 are not
+  measured.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on

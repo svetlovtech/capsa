@@ -5,7 +5,10 @@
 // since, and the events as the engine's own: comets, flares, rings, a pulse.
 // Until the engine's chunk stands and its layout is at rest, and wherever
 // WebGL 2 is refused or lost, the still's field is drawn and the line says
-// why. Routes: /replay (the bases as a gallery) and /replay/<slug>.
+// why — and while «Scene» is 2D, the person's choice for a machine without
+// WebGL: the same still's field under the same clock, the engine's chunk
+// never imported (replay-flat.js). Routes: /replay (the bases as a gallery)
+// and /replay/<slug>.
 //
 // A frame is «the memory after event k». A memory's time is bursts and quiet
 // weeks, so the clock walks the events: the scrubber is their order and the
@@ -27,6 +30,7 @@ import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { StarReader } from './map.jsx'
 import ReplayAsk from './replay-ask.jsx'
+import { ENGINE, FLAT_SCENE, SCENE_2D, SCENE_3D, SCENE_NAMES, choseScene, shownScene, stageOf } from './replay-flat.js'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
@@ -586,13 +590,16 @@ const WalksTable = memo(function WalksTable({ walks, events, model }) {
 })
 
 // ReplayHelp is the paragraph under the stage. It speaks of the setting,
-// the engine and the bundle's tasks — none of which an event changes.
-const ReplayHelp = memo(function ReplayHelp({ reduced, engineOn, tasks }) {
+// the engine and the bundle's tasks — none of which an event changes — and,
+// where the flat scene stands by choice, of it: what it is and what the 3D
+// scene adds.
+const ReplayHelp = memo(function ReplayHelp({ reduced, engineOn, flat, tasks }) {
   return (
     <p className="help">
       Space plays and pauses when the canvas has the focus; the arrow keys step by one event. A mark on the ring above is an actor: a comet carries its event to a star, or to the centre for a search — there the concepts its row kept light up in their order, the first brightest and the longest, and a hollow ring is an empty answer. A straight thin stroke is an agent asking for a document: the star asked for glows in the agent’s colour until its next move, and when it reads on along a link, the link lights for a few events; a smaller, brighter pulse is a search the same agent refined. A star glows warm where the memory was written lately. The field turns slowly until it is touched;{' '}
       {reduced ? 'under reduced motion it never turns' : 'Turn starts it again'}
-      {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again; Follow frames the star of each event with its neighbourhood while the window plays, and goes back to the whole when the play ends or a pause lasts' : ''}.
+      {engineOn ? '. Drag orbits the galaxy, Shift-drag or the right button pans it, the wheel zooms, and Fit shows the whole of it again; Follow frames the star of each event with its neighbourhood while the window plays, and goes back to the whole when the play ends or a pause lasts' : ''}
+      {flat ? ` ${FLAT_SCENE}` : ''}.
       {tasks > 0 ? ` The ${tasks} tasks of the bundle are on the Board, and their rows are in the list alone.` : ''}
     </p>
   )
@@ -1284,9 +1291,26 @@ export const AgentSelect = memo(function AgentSelect({ choices, value, onChange 
   )
 })
 
+// SceneSelect is the choice of the stage, after the Agent select: «3D», the
+// engine — the default — or «2D», the still's field with the same events, for
+// a machine without WebGL. The choice is the page's memory, as the Window's
+// and the Agent's are; it shows the scene that stands, so «2D» while the
+// engine's answer forces the still's field, whatever was chosen.
+export const SceneSelect = memo(function SceneSelect({ value, onChange }) {
+  return (
+    <label className="replay-window replay-scene">
+      Scene{' '}
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value={SCENE_3D}>{SCENE_NAMES[SCENE_3D]}</option>
+        <option value={SCENE_2D}>{SCENE_NAMES[SCENE_2D]}</option>
+      </select>
+    </label>
+  )
+})
+
 // Replay is /replay/<slug>: the stage — the engine's once its layout is at
-// rest, the still's field until then and wherever WebGL 2 is refused or lost
-// —, its clock and controls, the list.
+// rest, the still's field until then, wherever WebGL 2 is refused or lost,
+// and while 2D is chosen —, its clock and controls, the list.
 function Replay({ slug, admin }) {
   const [days, setDays] = useState(30)
   // The agent chosen is the page's memory, as the Window is; a window that
@@ -1302,6 +1326,18 @@ function Replay({ slug, admin }) {
   // prop for the control while the clock renders at an event.
   const choices = useMemo(() => agentChoices(q.data), [q.data])
   const choice = choices.some((a) => a.name === agent) ? agent : NO_AGENT
+  // The scene chosen is the page's memory too: 3D, the engine — the default —
+  // or 2D, the still's field for a machine without WebGL. The stage that
+  // stands is derived from it and the engine's answer below, by replay-flat.js.
+  const [scene, setScene] = useState(SCENE_3D)
+  // A choice at the select forgets the engine's answer: «3D» asks the engine
+  // again — a second refusal is told by its line again — and «2D» stands the
+  // still's field, where no line stands.
+  const chooseScene = (value) => {
+    const next = choseScene(value)
+    setScene(next.scene)
+    setFallback(next.fallback)
+  }
   const [layout, setLayout] = useState(null) // { positions }: the still's stars at rest, or { failed }
   const [layTick, setLayTick] = useState(0)
   const [box, setBox] = useState({ w: 0, h: 0 })
@@ -1318,7 +1354,7 @@ function Replay({ slug, admin }) {
   const stageRef = useRef(null) // the engine's canvas, over the still's
   const ringRef = useRef(null) // the actors' ring, a canvas over the stage
   const layer = useRef(null) // the engine's written layer
-  const scene = useRef(null) // the engine, once its chunk stands
+  const engineRef = useRef(null) // the engine, once its chunk stands
   const progressRef = useRef(null)
   const ringPaint = useRef(null) // the actors' colours, read once for the ring's canvas
   const line = useRef(null) // the worker's line of layouts
@@ -1341,11 +1377,16 @@ function Replay({ slug, admin }) {
   const star = selectedIndex >= 0 ? nodes[selectedIndex] : null
   const drawn = nodes.length > 0
   const laid = Boolean(layout && layout.positions && layout.positions.length === nodes.length * 3)
-  // The route opens on the engine unless the scene sent the page back to the
-  // still. The engine stands on the stage once its layout is at rest, and
-  // leaves it for a lost context: the still's field is drawn then.
-  const three = drawn && !fallback
-  const engineOn = Boolean(scene.current && phase === 'rest' && !fallback)
+  // The route opens on the engine unless the person chose 2D or the engine
+  // sent the page back to the still. The engine stands on the stage once its
+  // layout is at rest, and leaves it for a lost context or a 2D chosen: the
+  // still's field is drawn then. In 2D the engine's effect returns before its
+  // import: no chunk, no renderer, no context.
+  const three = drawn && stageOf(scene, fallback) === ENGINE
+  const engineOn = Boolean(engineRef.current && phase === 'rest' && !fallback)
+  // The flat scene stands by the person's choice — the Help says it; by the
+  // engine's answer, the line under the controls does.
+  const flat = scene === SCENE_2D
   const engineNow = useRef(false)
   engineNow.current = engineOn
 
@@ -1357,9 +1398,9 @@ function Replay({ slug, admin }) {
     clock0.state(now, S)
     // The engine's stage: the frame's state and the clock's record are handed
     // to it between two frames, and a frame is asked for there.
-    if (engineNow.current && scene.current) {
-      scene.current.state(S)
-      scene.current.replay(clock0.E)
+    if (engineNow.current && engineRef.current) {
+      engineRef.current.state(S)
+      engineRef.current.replay(clock0.E)
       return
     }
     const canvas = canvasRef.current
@@ -1424,7 +1465,7 @@ function Replay({ slug, admin }) {
   // The linked stars: what a camera following the action frames for a search.
   const core = useMemo(() => coreOf(ends, nodes.length), [ends, nodes.length])
   places.current = {
-    engine: engineNow.current ? scene.current : null,
+    engine: engineNow.current ? engineRef.current : null,
     ends,
     core,
     star: (i) => {
@@ -1567,7 +1608,7 @@ function Replay({ slug, admin }) {
           onTurn: (pressed, can) => setTurn((t) => (t.pressed === pressed && t.can === can ? t : { pressed, can })),
           facts: (i) => `${nodes[i].type} · version ${clock0.frame.version[i]}`,
         })
-        scene.current = engine
+        engineRef.current = engine
         engine.nodes(nodes, ends, slug)
         syncMotion()
         preference.addEventListener('change', syncMotion)
@@ -1579,7 +1620,7 @@ function Replay({ slug, admin }) {
       live = false
       engine?.untie?.()
       engine?.dispose()
-      scene.current = null
+      engineRef.current = null
       clock0.C.follow = false // the camera that followed was the engine's
       // A pause's return would read the engine that comes next: forgotten.
       clearTimeout(clock0.C.restTimer)
@@ -1592,7 +1633,7 @@ function Replay({ slug, admin }) {
   // The star opened: its accent ring and its lines, as the Graph's. Asked on
   // a change alone: a render while the clock runs is no change of it.
   useEffect(() => {
-    scene.current?.select(selectedIndex)
+    engineRef.current?.select(selectedIndex)
   }, [selectedIndex, engineOn])
 
   // Paint after every render.
@@ -1667,7 +1708,7 @@ function Replay({ slug, admin }) {
       clock.next()
     } else clock.still()
   }
-  const fit = () => scene.current?.fit()
+  const fit = () => engineRef.current?.fit()
 
   const frame = clock ? clock.frame : null
   const at = clock && clock.applied >= 0 ? events[clock.applied].at : null
@@ -1727,6 +1768,7 @@ function Replay({ slug, admin }) {
               </select>
             </label>
             <AgentSelect choices={choices} value={choice} onChange={chooseAgent} />
+            <SceneSelect value={shownScene(scene, fallback)} onChange={chooseScene} />
           </div>
           {model.noSearches && (
             <p className="state">
@@ -1820,7 +1862,7 @@ function Replay({ slug, admin }) {
               </div>
               <Hover model={model} frame={frame} under={under} />
               {ask && <ReplayAsk key={ask.search} slug={slug} model={model} ask={ask} fetched={fetched} />}
-              <ReplayHelp reduced={reduced} engineOn={engineOn} tasks={model.tasks} />
+              <ReplayHelp reduced={reduced} engineOn={engineOn} flat={flat} tasks={model.tasks} />
               <div className="table-wrap">
                 <table className="table">
                   <caption>The last {listed.length} events of the frame, oldest first — the whole window holds {events.length}</caption>
