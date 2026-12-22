@@ -79,6 +79,7 @@ func TestTheLoginAndTheTokensStandOnTypesOfTheirOwn(t *testing.T) {
 // assertAccessors reads service.go: Console and Tokens are each declared once on *Service and are ONE statement — the
 // family's field of the receiver. A door takes the value by them and names neither type.
 func assertAccessors(t *testing.T) {
+	t.Helper()
 	f, err := parser.ParseFile(gotoken.NewFileSet(), "service.go", nil, 0)
 	require.NoError(t, err)
 	seen := map[string]bool{}
