@@ -540,7 +540,7 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
 		return nil, nil, nil
 	}
-	st, _, _, err := c.cfg.NewStore(cmd.Context())
+	st, _, _, err := c.openStore(cmd.Context(), &c.cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the database: %w", err)
 	}
@@ -748,7 +748,7 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 		cfg.RerankModel = rerank
 	}
 	ctx := context.Background()
-	st, _, _, err := cfg.NewStore(ctx)
+	st, _, _, err := c.openStore(ctx, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
