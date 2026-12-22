@@ -640,7 +640,7 @@ func TestTheEvalScreenAsksItsRoutesAlone(t *testing.T) {
 // imported and not copied): `superseded_by` is always on it and `expected_version` beside — the trash is never taken
 // from the page, and no merge, no verify and no fix is asked. The page reads the `lint` group at read before its
 // request — another is told so and nothing is asked —, asks every read inspected while the switch is on
-// (DESIGN.md, «Memory — Hygiene»), and its two sources name no title, no body and no content: identifiers and
+// (DESIGN.md, «Memory — Hygiene, the duplicates»), and its two sources name no title, no body and no content: identifiers and
 // figures alone are on the page. Hygiene draws the page where the rest's second segment names it, and the
 // switcher's count stands as it was. The addresses are the pure module's, so the page writes none itself.
 func TestTheDuplicatesPageAsksItsRoutesAlone(t *testing.T) {
