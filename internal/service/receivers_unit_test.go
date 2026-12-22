@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
+	"os"
 	"strings"
 	"testing"
 
@@ -14,11 +15,20 @@ import (
 // The console's login and the agent tokens stand on two types of their own: each of the 44 bodies is a method of
 // *console or of *tokens, none of their names is declared on *Service, and the service answers each type by one
 // accessor — a door calls a method on the value and never names the type. A body grown back into the service and a
-// forwarder grown again are both refused here. This is a unit test: it reads the source and starts no server. The
-// files are named, so a guard on an empty set would not pass: the test asserts each was parsed.
+// forwarder grown again are both refused here. This is a unit test: it reads the source and starts no server. Every
+// file of the package is read, the tests' aside, so a guard on an empty set would not pass: each is asserted parsed.
 func TestTheLoginAndTheTokensStandOnTypesOfTheirOwn(t *testing.T) {
 	const console, tokens = "console", "tokens"
-	files := []string{"users.go", "session.go", "tokens.go", "token_mint.go", "token_webhook.go"}
+	entries, readErr := os.ReadDir(".")
+	require.NoError(t, readErr)
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			files = append(files, name)
+		}
+	}
+	require.NotEmpty(t, files, "the files of the package")
 	family := map[string]string{
 		// The console's login.
 		"Login": console, "AddUser": console, "AddUserAs": console, "SetUserRole": console,
