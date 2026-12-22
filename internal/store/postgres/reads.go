@@ -216,8 +216,11 @@ func sortExpr(sort store.ReadSort) (expr string, stamp bool) {
 // in the database, in one statement over the bundle's concepts and their rows: the figure is not sorted in the
 // process. The key is the second column of every order, so the cursor is a place that repeats no row and skips none
 // that stood still. By the stamp, a concept never read is the oldest: the first in the ascending order and the last
-// in the descending, and the cursor of one is told from the cursor of a stamped row by its zero time.
-func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limit int) (query string, args []any) {
+// in the descending, and the cursor of one is told from the cursor of a stamped row by its zero time. The
+// listing's default — no type asked, the current statuses alone — leaves out a type whose concepts are never
+// current knowledge (neverCurrent), whatever status one stands at: the rule of the listing by path
+// (listingQuery), and memory_list's door. Asked for the not-current, the page names every type, a Task too.
+func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limit int, current, neverCurrent []string) (query string, args []any) {
 	var conds []string
 	bind := func(v any) string {
 		args = append(args, v)
@@ -252,12 +255,11 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 		keyCond = fmt.Sprintf(`c.key >= %s AND c.key < %s`, bind(base), bind(hi))
 	}
 	conds = append(conds, keyCond)
-	var statuses []string
 	if !q.IncludeNotCurrent {
-		statuses = currentStatuses
-	}
-	if len(statuses) > 0 {
-		conds = append(conds, fmt.Sprintf(`c.status = ANY(%s::text[])`, bind(statuses)))
+		conds = append(conds, fmt.Sprintf(`c.status = ANY(%s::text[])`, bind(current)))
+		if len(neverCurrent) > 0 {
+			conds = append(conds, fmt.Sprintf(`c.type <> ALL(%s::text[])`, bind(neverCurrent)))
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(q.Where)) {
 		conds = append(conds, strings.TrimPrefix(frontmatterIs(bind, k, q.Where[k]), ` AND `))
@@ -291,7 +293,8 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 
 // readsListing runs one page of a listing with reads.
 func (s *Store) readsListing(ctx context.Context, slug string, q store.ReadQuery, after store.ReadCursor, limit int) ([]store.ConceptWithReads, error) {
-	query, args := readsStatement(slug, q, after, limit)
+	current, never := s.currentLists()
+	query, args := readsStatement(slug, q, after, limit, current, never)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapErr(err)
@@ -357,7 +360,9 @@ func cursorCond(q store.ReadQuery, after store.ReadCursor, expr string, stamp bo
 
 // ListConceptsByReads lists up to limit concepts of the bundle under the path prefix, each with its reads, after the
 // cursor — ordered and filtered as the query asks, in one statement a page. A limit of zero or less is every one of
-// them, read a page at a time. Not-current concepts are listed only on request.
+// them, read a page at a time. Not-current concepts are listed only on request, and a type whose concepts are
+// never current knowledge — a Task — alike: left out of the default whatever status one stands at, and listed
+// with the not-current asked.
 func (s *Store) ListConceptsByReads(ctx context.Context, slug string, q store.ReadQuery, after store.ReadCursor, limit int) ([]store.ConceptWithReads, error) {
 	var out []store.ConceptWithReads
 	for {

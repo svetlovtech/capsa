@@ -161,13 +161,25 @@ type Settings interface{ Settings() []Setting }
 ### 1.4 The type's rule is the registry's data
 
 A Task stored at `status: stable` must not surface by `memory_search` or by
-the default `memory_list`, whichever way the plugin is set. To-day the listing
-excludes it by its type (`internal/store/postgres/listings.go:185`) and the
-search by the status alone (`filter.go:61`, `currentStatuses`): a Task at
-`stable` passes. The fix of the search is ARC2's; the reason it can come back
-is that the rule lives in two literals of SQL. In the contract the rule is a
-value the registry holds from the start — read once at the composition root,
-before the first request, and never asked of the plugin on a request's path:
+the default `memory_list`, whichever way the plugin is set. The rule is a
+value the registry holds from the start — `store.TypeRules()`
+(`internal/store/type_rules.go`): the core's rule for the Task, then every
+registered plugin's, a type named twice keeping its first. The store reads it
+once at its open (`NewDimWith`, through `listsOf`) and never on a request's
+path: two lists — the statuses that are current knowledge and the types whose
+concepts never are — built once, held as two fields, and answered by a store
+built by hand as the table's own. Every read that must ask them takes the two
+lists as parameters of its statement, `status = ANY($n::text[])` and
+`type <> ALL($n::text[])`, never a literal of a type or of a status: the two
+searches and the grep (`filter.go`), the listings (`listings.go`), the listing
+by reads (`reads.go`), the weekly reads (`reads_weekly.go`), the freshness
+(`freshness.go`), the recent audit (`recent.go`), the trends (`trends.go`),
+the tree (`tree.go`), the review's sources (`review.go`) and the near edges
+(`near.go`). A test of the tree holds the ten files to it
+(`type_rules_sql_unit_test.go`). Not yet the table's: the write's flag
+(`concepts_write.go`, `isTask` — the table has no column for it), the tasks'
+own SQL (they ask for their type positively), the service's refusals of a
+leased type and the linter's lines — PGN3's and a second step's.
 
 ```go
 // TypeRule is a type's rule in the domain, as data.
@@ -179,16 +191,8 @@ type TypeRule struct {
 }
 ```
 
-Every read that must ask the table (ARC1 §4b (a), the lines re-read on
-`2d73bca8`): the two searches (`filter.go:61`), the listing (`listings.go:147`,
-`:185`), the listing by reads (`reads.go:257`), the weekly reads
-(`reads_weekly.go:66`), the freshness (`freshness.go:23`), the recent audit
-(`recent.go:19`), the trends (`trends.go:32`), the review's sources
-(`review.go:116`, `:229`), the near edges (`near.go:212`, `:342`), the write
-(`concepts_write.go:187` `isTask`), the body's refusal (`ErrTaskBody`,
-`internal/service/edit.go:92`, `:168`), the merge and the move
-(`internal/service/merge.go:96`, `:106`; `move.go:93`). The store reads the
-table at `Open` and builds its lists once.
+The store asks `Statuses` and `Current` alone; `Leased` is the second step's
+(the service's refusals read it in place of the type's name).
 
 ## 2. The SDK and its versions
 
@@ -341,7 +345,11 @@ first.** The rows are cut before PGN3, in this order:
     no mount and no reading yet.
 3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
    the search; the two literals and the bound parameter become the table's
-   lists, built once at `Open`.
+   lists, built once at `Open`. **The seam stands:** the table is
+   `store.TypeRules` in `internal/store/type_rules.go`, read at the store's
+   open into two lists; the store's searches, listings and counts take them as
+   parameters. The default listings — by path and by reads — leave a Task out
+   at every status with them; asked for the not-current, a listing names every type.
 4. **ARC9 — the composed store.** `store.Store` is one interface of 175
    methods (ARC1 B 1, on `9b2252c3`); the service's and the store's tests
    stand on PostgreSQL alone (`internal/teststore`). The families become

@@ -18,18 +18,19 @@ import (
 
 const (
 	// trendOf is the bundles' restriction on a count — the concepts', the query log's and the bundles' own — as the
-	// fifth parameter when any is given.
-	trendOfConcept = ` AND c.bundle_id = ANY($5)`
-	trendOfQuery   = ` AND COALESCE(data->>'bundle', '') = ANY($5)`
-	trendOfBundle  = ` AND b.id = ANY($5)`
+	// sixth parameter when any is given; the fifth is the types whose concepts are never current knowledge.
+	trendOfConcept = ` AND c.bundle_id = ANY($6)`
+	trendOfQuery   = ` AND COALESCE(data->>'bundle', '') = ANY($6)`
+	trendOfBundle  = ` AND b.id = ANY($6)`
 	// trendEvents counts the rows of one record inside [from, until).
 	trendEvents = `(SELECT COUNT(*) FROM %s WHERE at >= $%d AND at < $%d%s%s)`
 	// trendLiveConcept counts the concepts live at an instant — a Task among them, as the figure of Concepts on
 	// Home counts them: the pair stands under that figure — first written by then and in no trash then: a concept
 	// deleted since was live a week ago.
 	trendLiveConcept = `(SELECT COUNT(*) FROM concepts c WHERE c.created_at <= $%d AND (c.deleted_at IS NULL OR c.deleted_at > $%d)%s)`
-	// trendWritten counts the documents first written inside a window: the record the recent documents read.
-	trendWritten = `(SELECT COUNT(*) FROM concepts c WHERE c.type <> 'Task'
+	// trendWritten counts the documents first written inside a window: the record the recent documents read. A type
+	// whose concepts are never current knowledge is out by the store's list, the fifth parameter.
+	trendWritten = `(SELECT COUNT(*) FROM concepts c WHERE c.type <> ALL($5::text[])
 	AND c.created_at >= $%d AND c.created_at < $%d AND c.deleted_at IS NULL%s)`
 	// trendLiveBundle counts the bundles standing at an instant.
 	trendLiveBundle = `(SELECT COUNT(*) FROM bundles b WHERE b.created_at <= $%d%s)`
@@ -53,7 +54,8 @@ var trendsStatement = `SELECT
 // Trends counts, over the two windows, the events of each and reads the states at each window's end — the
 // documents and the bundles of the given bundles, none given every bundle. One statement answers every count.
 func (s *Store) Trends(ctx context.Context, w store.TrendWindow, bundleIDs []string) (*store.TrendsCounts, error) {
-	args := []any{w.LastFrom, w.ThisFrom, w.ThisFrom, w.ThisUntil}
+	_, neverCurrent := s.currentLists()
+	args := []any{w.LastFrom, w.ThisFrom, w.ThisFrom, w.ThisUntil, neverCurrent}
 	ofConcept, ofQuery, ofBundle := "", "", ""
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)

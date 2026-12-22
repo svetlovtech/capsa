@@ -209,7 +209,7 @@ func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.R
 	}
 	// This read follows every stored concept, in a write's path: the index on the expression answers it, and the
 	// files of the bundle's other concepts are not detoasted.
-	query, args := listingQuery(columns, namingCond, []any{slug + "/", bundleEnd(slug), path}, "", nil, nil)
+	query, args := listingQuery(columns, namingCond, []any{slug + "/", bundleEnd(slug), path}, "", nil, nil, nil)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("relink sources: %w", mapErr(err))

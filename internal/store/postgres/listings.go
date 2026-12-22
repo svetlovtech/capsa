@@ -16,9 +16,6 @@ import (
 // The listings of a bundle's concepts. A bundle is named by its slug — the prefix of its concepts' keys — and a
 // bundle's keys are contiguous in byte order, so a listing is a range: one indexed query from its cursor.
 
-// currentStatuses are what a listing shows unless it is asked for the rest: current knowledge is draft and stable.
-var currentStatuses = []string{"draft", "stable"}
-
 // listingPage is how many rows one round of a listing reads when the listing has no limit of its own.
 const listingPage = 500
 
@@ -46,8 +43,11 @@ func keyAfterPrefix(prefix string) string {
 }
 
 // listingQuery is a listing's statement: the columns it reads, the condition that names the bundle's rows (its
-// parameters first), then the type, the statuses and the where keys, in the order of the keys.
-func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string, where map[string]string) (query string, args []any) {
+// parameters first), then the type, the statuses, the where keys, in the order of the keys. The listing asks for
+// no type and for the current statuses alone — its default —: a type whose concepts are never current knowledge
+// (neverCurrent) is left out there, whatever status one stands at. A type named is asked positively, and a listing
+// of every status lists every type: the export walks it, and the links are read from every concept.
+func listingQuery(columns, keyCond string, keys []any, typ string, statuses []string, where map[string]string, neverCurrent []string) (query string, args []any) {
 	query = `SELECT ` + columns + `, c.key FROM concepts c WHERE (` + keyCond + `) AND c.deleted_at IS NULL`
 	args = keys
 	wheres := make([]string, 0, len(where))
@@ -58,6 +58,10 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 	if len(statuses) > 0 {
 		args = append(args, statuses)
 		query += fmt.Sprintf(` AND c.status = ANY($%d::text[])`, len(args))
+		if typ == "" && len(neverCurrent) > 0 {
+			args = append(args, neverCurrent)
+			query += fmt.Sprintf(` AND c.type <> ALL($%d::text[])`, len(args))
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(where)) {
 		wheres = append(wheres, frontmatterIs(func(v any) string {
@@ -75,6 +79,7 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 // first, by its key. The range ends where the prefix does: a listing under a narrow prefix of a large bundle reads
 // no row of another path.
 func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, where map[string]string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
+	_, never := s.currentLists()
 	read := func(q string, args ...any) (n int, last string, err error) {
 		rows, err := s.db.QueryContext(ctx, q, args...)
 		if err != nil {
@@ -92,7 +97,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		return n, last, mapErr(rows.Err())
 	}
 	if prefix != "" && prefix > after {
-		q, args := listingQuery(columns, `c.key = $1`, []any{slug + "/" + prefix}, typ, statuses, where)
+		q, args := listingQuery(columns, `c.key = $1`, []any{slug + "/" + prefix}, typ, statuses, where, never)
 		if _, _, err := read(q+` LIMIT 1`, args...); err != nil {
 			return err
 		}
@@ -114,7 +119,7 @@ func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string,
 		if cursor != "" {
 			lo = cursor
 		}
-		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, hi}, typ, statuses, where)
+		q, args := listingQuery(columns, `c.key > $1 AND c.key < $2`, []any{lo, hi}, typ, statuses, where, never)
 		n, last, err := read(q+fmt.Sprintf(` LIMIT %d`, ask), args...)
 		switch {
 		case err != nil:
@@ -140,11 +145,12 @@ func (s *Store) ListConcepts(ctx context.Context, slug, prefix string, includeNo
 
 // ListConceptsPage lists up to limit concepts of the bundle slug whose path is under prefix and comes after the
 // cursor after, in path order; a limit of zero or less is every one of them. Not-current concepts are listed only
-// on request.
+// on request, and a type whose concepts are never current knowledge — a Task — is left out of the default,
+// whatever status one stands at.
 func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string, where map[string]string, limit int, includeNotCurrent bool) ([]store.ConceptSummary, error) {
 	var statuses []string
 	if !includeNotCurrent {
-		statuses = currentStatuses
+		statuses, _ = s.currentLists()
 	}
 	var out []store.ConceptSummary
 	err := s.listBundle(ctx, slug, prefix, after, "", statuses, where, limit,
@@ -174,16 +180,16 @@ const staleAtSQL = `COALESCE((c.data->>'stale_malformed')::boolean, false) OR CO
 // ListConceptPaths names the live concepts the filter keeps, in path order — the first limit, every one under a
 // limit of one or less — and how many it keeps in all: each with its version, its status and its type. The filter is
 // the searches' own statement on the concept's row; the stale filter, which a search applies to the candidates it
-// ranked, is asked of the row here, and Statuses keeps the concepts a status stands at. A Task is not a document to
-// retire and never stands among the rows. The count is the statement's own, read with the page.
+// ranked, is asked of the row here, and Statuses keeps the concepts a status stands at. A type whose concepts are
+// never current knowledge is not a document to retire and never stands among the rows. The count is the statement's own, read with the page.
 func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int) (rows []store.PathRow, count int, err error) {
 	allowed, ok := allowedBundles(f)
 	if !ok {
 		return nil, 0, nil
 	}
 	q := &stmt{}
-	q.sql = `SELECT c.path, c.version, c.status, c.type, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL AND c.type <> 'Task'`
-	q.filter(f, allowed)
+	q.sql = `SELECT c.path, c.version, c.status, c.type, COUNT(*) OVER () FROM concepts c WHERE c.deleted_at IS NULL`
+	s.filter(q, f, allowed)
 	if !f.Stale.None() {
 		stale := staleAtSQL + q.param(time.Now().UnixMilli()) + `, false)`
 		if f.Stale == store.StaleOnly {

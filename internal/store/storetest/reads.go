@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // weekOfReads is the week the tests of the counters name for their reads: a Monday. They read the counters alone;
@@ -107,6 +108,26 @@ func Reads(t *testing.T, newStore Factory) {
 		head, err = r.AuditHead(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, head, "the row grows no counter: the change feed never shows it")
+	})
+
+	// A type whose concepts are never current knowledge is left out of the default of a listing by reads, whatever
+	// status one stands at — memory_list's door: a Task stored at stable is not current knowledge, and the
+	// listing's statuses alone let it through. The twin of the Tasks is listed; asked for the not-current, the
+	// page names every type as the listing by path does — a deprecated concept and the two Tasks are back.
+	t.Run("a Task is left out of the default of a listing by reads, whatever its status", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "tasks")
+		specs := []conceptSpec{
+			{path: "tasks/open", typ: okf.TaskType, status: okf.TaskOpen},
+			{path: "tasks/stable", typ: okf.TaskType, status: okf.StatusStable},
+			{path: "notes/twin", typ: typeNote, status: okf.StatusStable},
+			{path: "notes/old", typ: typeNote, status: okf.StatusDeprecated},
+		}
+		for i := range specs {
+			seedFull(t, r, b, &specs[i])
+		}
+		assert.Equal(t, []string{"notes/twin"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{}, 2)), "the default")
+		assert.Equal(t, []string{"notes/old", "notes/twin", "tasks/open", "tasks/stable"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{IncludeNotCurrent: true}, 2)), "the not-current asked")
 	})
 
 	t.Run("two writers growing one concept leave the sum", func(t *testing.T) {

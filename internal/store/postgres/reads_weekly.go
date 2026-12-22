@@ -63,14 +63,15 @@ const readsGrowthHead = `WITH record AS (SELECT min(week) AS first FROM concept_
 SELECT c.bundle_id, c.path, COALESCE(c.data->>'title', ''), l.use, b.use
 FROM l
 	CROSS JOIN record
-	JOIN concepts c ON c.id = l.concept_id AND c.deleted_at IS NULL AND c.type <> 'Task'
+	JOIN concepts c ON c.id = l.concept_id AND c.deleted_at IS NULL AND c.type <> ALL($5::text[])
 	JOIN bundles bu ON bu.id = c.bundle_id
 	LEFT JOIN b ON b.concept_id = l.concept_id
 WHERE l.use >= $3
 	AND (b.use IS NULL OR l.use > b.use)`
 
-// readsGrowthOfBundles is the token's restriction on the growth, the statement's filter.
-const readsGrowthOfBundles = ` AND c.bundle_id = ANY($5)`
+// readsGrowthOfBundles is the token's restriction on the growth, the statement's filter — the sixth parameter: the
+// fifth is the types whose concepts are never current knowledge, the store's list.
+const readsGrowthOfBundles = ` AND c.bundle_id = ANY($6)`
 
 // readsGrowthTail is the growth's order — the list's own, taken before the cut, so a document the order puts first
 // is never removed by the bound: the new first, by their reads; then those with a ratio, the greatest first and by
@@ -105,7 +106,8 @@ func (s *Store) ReadsGrowth(ctx context.Context, last, before time.Time, minRead
 	if len(bundleIDs) > 0 {
 		query += readsGrowthOfBundles
 	}
-	args := []any{last, before, minReads, limit} // $1..$4; the bundles, where they stand, are $5
+	_, neverCurrent := s.currentLists()
+	args := []any{last, before, minReads, limit, neverCurrent} // $1..$4; the types never current $5; the bundles, where they stand, $6
 	if len(bundleIDs) > 0 {
 		args = append(args, bundleIDs)
 	}
