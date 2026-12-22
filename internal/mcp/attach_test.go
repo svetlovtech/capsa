@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -89,6 +90,17 @@ func fileOf(t *testing.T, got map[string]any) map[string]any {
 	return file
 }
 
+// takeMs takes the reading's milliseconds out of the figures of a text, after asking that they are there: a
+// whole count, not negative. Two readings are never the same, so two are compared by every other figure.
+func takeMs(t *testing.T, figures map[string]any) {
+	t.Helper()
+	ms, ok := figures["ms"].(float64)
+	require.True(t, ok, "the figures of a text carry ms: %v", figures)
+	require.GreaterOrEqual(t, ms, float64(0), "the figures of a text carry ms: %v", figures)
+	require.False(t, ms != math.Trunc(ms), "ms is a whole count: %v", ms)
+	delete(figures, "ms")
+}
+
 // seed makes the fixture's bundle stand: a file goes into a bundle that stands.
 func (f *fixture) seed(t *testing.T) {
 	t.Helper()
@@ -123,12 +135,12 @@ func TestAttachIsTheDoor(t *testing.T) {
 	require.NoError(t, err)
 	var text map[string]any
 	require.NoError(t, json.Unmarshal(raw, &text))
-	// The figures of a text carry its reading's milliseconds — a clock's, never the same twice: the door and the
-	// tool are compared by every other figure.
-	delete(text, "ms")
-	if figures, ok := file["text"].(map[string]any); ok {
-		delete(figures, "ms")
-	}
+	// The figures of a text carry its reading's milliseconds — a clock's, never the same twice: each side is asked
+	// for its own, and the door and the tool are compared by every other figure.
+	takeMs(t, text)
+	figures, ok := file["text"].(map[string]any)
+	require.True(t, ok, "the answer carries file.text: %v", file)
+	takeMs(t, figures)
 	assert.Equal(t, text, file["text"])
 
 	// The concept: a Document with the two keys of its source.
