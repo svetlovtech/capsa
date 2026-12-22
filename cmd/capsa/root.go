@@ -13,6 +13,7 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
@@ -88,7 +89,7 @@ func (c *cli) service() (*service.Service, error) {
 	if c.cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("this command opens the database: it runs where the database is (CAPSA_DATABASE_URL); with %s set, capsa mcp, capsa import and capsa export are the server's clients", serverEnv)
 	}
-	st, _, _, err := c.cfg.NewStore(context.Background())
+	st, _, _, err := c.openStore(context.Background(), &c.cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
@@ -99,6 +100,17 @@ func (c *cli) service() (*service.Service, error) {
 	}
 	c.st, c.svc = st, svc
 	return svc, nil
+}
+
+// openStore is the CLI's one door to a database: the configuration's own. Reach, the ledger and the index of the
+// vector search are the door's, never a command's; a command that needs a store asks here, whatever configuration
+// it stands on — the process's, a copy of it, one built by hand. The error is the door's own too, worded under the
+// setting's name with no address in it: each caller words it as it does. Not through here, by writing: the backup
+// and the restore hand addresses to the archive's door, which reads each database's ledger as it stands — a store
+// would bring it to the schema, which a backup never does; the init opens pools for DDL on databases that are not
+// the process's, and makes the schema where a store would ask for it.
+func (c *cli) openStore(ctx context.Context, cfg *capsa.Config) (store.Store, postgres.Facts, capsa.ReadLedger, error) {
+	return cfg.NewStore(ctx) //nolint:wrapcheck // the door's own error: NewStore has worded it under the setting's name, and no address is in it
 }
 
 // wire binds the meter to the store and builds the service. The provider is the
