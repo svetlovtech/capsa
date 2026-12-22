@@ -1,0 +1,139 @@
+/* The Reads screen: the bases' list, the switch of the sides and the rows — a caller with its id under
+   its name, or a document's path, and figures right-aligned and tabular. Nothing is sized through a
+   style attribute: the CSP has no inline style. */
+
+.reads-bases {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reads-bases li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.reads-bases li span {
+  color: var(--color-muted);
+  font-size: var(--type-body);
+}
+
+/* The sides: links in a row, the chosen one in the accent and underlined; the way back to the whole
+   side stands apart, after a gap. */
+.reads-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 var(--space-4);
+  font-size: var(--type-control);
+  color: var(--color-muted);
+}
+
+.reads-side a {
+  min-height: var(--target-min);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-fg);
+  text-decoration: none;
+}
+
+.reads-side a:hover {
+  border-color: var(--color-border-strong);
+}
+
+.reads-side a[aria-current='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.reads-side .reads-whole {
+  margin-left: var(--space-3);
+  border-color: transparent;
+  color: var(--color-muted);
+  text-decoration: underline;
+}
+
+.reads-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-body);
+}
+
+.reads-table th {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-strong);
+  color: var(--color-muted);
+  font-size: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.reads-table th.num,
+.reads-table td.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.reads-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+/* A cell's two lines: the name or the path, and under it the id — the mono of an identifier. */
+.reads-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reads-name {
+  color: var(--color-fg);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.reads-name:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.reads-sub {
+  color: var(--color-muted);
+  font-size: var(--type-control);
+  overflow-wrap: anywhere;
+}
+
+.reads-quiet {
+  color: var(--color-muted);
+}
+
+/* A path breaks between its segments alone, as every path does (DESIGN.md): a segment is a box of its
+   own (.reads-seg) and is never cut inside. */
+.reads-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+@media print {
+  .reads-side {
+    display: none;
+  }
+}
