@@ -413,7 +413,6 @@ const taskClaimSchema = `{
     "context": {"type": "boolean", "description": "Also answer what the memory holds on the task: the concepts nearest to its title and its dependencies (one search)"}
   },
   "required": ["bundle"],
-  "oneOf": [{"required": ["path"]}, {"required": ["next"]}],
   "additionalProperties": false
 }`
 
