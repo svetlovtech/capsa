@@ -138,8 +138,14 @@ type moves.
 A door that mounts a contribution declares the interface it asserts:
 
 ```go
-// internal/mcp — the rows of the tools' table (the first seam of §4).
-type ToolGroup interface{ Tools() []ToolLine }
+// internal/mcp — the rows of the tools' table (the first seam of §4). The
+// rows are built for the door that mounts them: a handler takes the door's
+// needs — the token, the refusals, the byte budget, the service — through
+// `Door`, the one implementation of which is the server, and captures the
+// `door` the call gave at the mount. The needs are the door's state, per
+// server: a plugin cannot take them at its construction, before any server
+// exists.
+type ToolGroup interface{ Tools(door Door) []ToolLine }
 // internal/api — lines of the routes' table, mounted under the plugin's group
 // (the row is exported when its seam is cut). The names are proposed.
 type Routes interface{ Routes(*Handler) []route }
@@ -405,7 +411,7 @@ and the door that mounts it — and never a sibling plugin.
 | 2 | **The linter's lines** (`okf/lint.go`, `lint_file.go`: 31 lines name a Task) stay in `okf`, reading the rule from the sdk's table in place of the literal. `okf` imports nothing internal; the sdk is not internal. | ARC10 |
 | 3 | **The domain** — `internal/service/task_*.go`, 10 files — leaves for `internal/ext/tasks`, taking `sdk.Host` and the store's task family; `service.TaskCreate` and its siblings become aliases that call the plugin's, and the doors are edited none. | ARC5, ARC6, ARC9, ARC10 |
 | 4 | **The storage** — `internal/store/task_*.go` (3), `internal/store/postgres/task_*.go` (6) and the suite's 8 files — move behind the task family's interface; the suite's files move as they are and call their function beside the store. `0005_task_leases.sql` stays (§4, the ledger). | ARC9 |
-| 5 | **The doors** — `internal/mcp/tasks.go`, `tasks_context.go` (5 tools) and `internal/api/tasks.go` (17 routes) — become the plugin's `Tools()` and `Routes()`, mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
+| 5 | **The doors** — `internal/mcp/tasks.go`, `tasks_context.go` (5 tools) and `internal/api/tasks.go` (17 routes) — become the plugin's `Tools(door)` and `Routes()`, mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
 | 6 | **The janitor and the passes** — `server.go:687`, `:704` and `task_janitor.go` — become the plugin's `Passes()`; the hook's brief (`cmd/capsa/hook.go:154`) asks the registry, as to-day. | ARC6, step 3 |
 | 7 | **The console's files** — the Board, its data module and its four lines — become `ui/src/plugins/tasks/index.jsx`; `npm run build` and a commit of `internal/adminui/static/`. | §4's sixth seam, step 3 |
 | 8 | **The documents** — [tasks.md](tasks.md), [plugins.md](plugins.md)'s catalogue, the README's rows, the CHANGELOG. | 1–7 |
