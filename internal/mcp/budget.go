@@ -88,7 +88,8 @@ func fitRows[T any](s *Server, rows []T, build func([]T) any) []T {
 
 // FitRowsTo is fitRows under a byte budget given — the hub's is not a Server's, and a plugin's handler has the
 // budget through the Door and no server. Nothing else is read of the budget: a caller with one and no server
-// fits its rows here.
+// fits its rows here. The rows are fitted, never the envelope: an answer whose empty build is over maxBytes
+// is returned empty, and the caller refuses that case before it fits — naming the budget.
 func FitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
 	fits := func(v any) bool { return sdk.FitsBudget(v, maxBytes) }
 	if fits(build(rows)) {
