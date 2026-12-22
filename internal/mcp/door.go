@@ -1,0 +1,101 @@
+package mcp
+
+import (
+	"context"
+	"log/slog"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Door is what a plugin's rows are built with: the needs of a handler at the door that mounts it — the
+// token and its scope, the refusals in the door's own words, the caller of a claim, the byte budget, the
+// cursor of a page and the service. The needs are the door's state, per server: a plugin cannot take them
+// at its construction — the root attaches before any server exists — only at the mount, when Tools is
+// asked with the door. *Server is the one implementation; the built-ins' handlers call what these wrap and
+// do not move. Nothing here is a transport or a store: the service stands between.
+type Door interface {
+	// Require returns the token when it carries the scope, else the error result the handler answers as is.
+	Require(ctx context.Context, scope Scope) (*store.Token, *gomcp.CallToolResult)
+	// Fail is the isError answer for a service error; Invalid, for arguments the schema could not refuse.
+	Fail(tool string, err error) *gomcp.CallToolResult
+	Invalid(tool, format string, args ...any) *gomcp.CallToolResult
+	// NotFound words a not-found of a path — nil for any other error, which orFail answers as it is;
+	// NotFoundFailure is that answer, or the error's own.
+	NotFound(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult
+	NotFoundFailure(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult
+	// Caller is the context of a claim carrying who is calling: what the transport knows, and the call's
+	// session, harness and machine for what it left empty. Only a parameter's own value is refused.
+	Caller(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error)
+	// Cut returns the part of text from offset that an answer may hold: at most limit bytes and at most
+	// avail encoded bytes, never splitting a character. more says the text continues, next is the offset to
+	// ask for, size the whole text's length.
+	Cut(text string, offset, limit, avail int) (part string, more bool, next, size int)
+	// MaxResultBytes is the byte budget of an answer; Log is the server's logger.
+	MaxResultBytes() int
+	Log() *slog.Logger
+	// PageCursor is the cursor of a page that stopped after a row — the task listing's fields; TaskPage
+	// reads one back: the row it names, or false for a cursor of another listing or none at all. The
+	// cursor's shape stays the door's.
+	PageCursor(bundle, prefix, status, after string) string
+	TaskPage(c, bundle, prefix, status string) (after string, ok bool)
+	// Service is the domain: the one way a handler reaches it.
+	Service() *service.Service
+}
+
+// The door is its own needs: a plugin's rows are built with the server that mounts them.
+var _ Door = (*Server)(nil)
+
+func (s *Server) Require(ctx context.Context, scope Scope) (*store.Token, *gomcp.CallToolResult) {
+	return s.require(ctx, scope.name())
+}
+
+func (s *Server) Fail(tool string, err error) *gomcp.CallToolResult { return fail(tool, err) }
+
+func (s *Server) Invalid(tool, format string, args ...any) *gomcp.CallToolResult {
+	return invalid(tool, format, args...)
+}
+
+func (s *Server) NotFound(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+	return s.notFound(ctx, tool, slug, rawPath, hint, err)
+}
+
+func (s *Server) NotFoundFailure(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+	return s.notFoundFailure(ctx, tool, slug, rawPath, hint, err)
+}
+
+func (s *Server) Caller(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error) {
+	return s.caller(ctx, req, session, harness, machine)
+}
+
+func (s *Server) Cut(text string, offset, limit, avail int) (part string, more bool, next, size int) {
+	c := s.cut(text, offset, limit, avail)
+	return c.part, c.more, c.next, c.size
+}
+
+func (s *Server) MaxResultBytes() int { return s.opts.MaxResultBytes }
+
+func (s *Server) Log() *slog.Logger { return s.opts.Logger }
+
+func (s *Server) PageCursor(bundle, prefix, status, after string) string {
+	return encodeCursor(&cursor{Bundle: bundle, Prefix: prefix, Status: status, After: after})
+}
+
+func (s *Server) TaskPage(c, bundle, prefix, status string) (after string, ok bool) {
+	page, err := decodeCursor(c)
+	if err != nil || page.Bundle != bundle || page.Prefix != prefix || page.Status != status {
+		return "", false
+	}
+	return page.After, true
+}
+
+func (s *Server) Service() *service.Service { return s.svc }
+
+// ReadOnly and Additive are the two annotations a plugin's tool carries, as a built-in's does (tools.go):
+// a host may auto-approve a read; a write that loses nothing.
+var (
+	ReadOnly = readOnly
+	Additive = additive
+)

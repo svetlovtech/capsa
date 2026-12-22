@@ -83,12 +83,13 @@ func fitInto[T any](s *Server, build func() any, rows *[]T) bool {
 // not fit loses rows from its end, and the caller's cursor sends the client
 // after the last row kept.
 func fitRows[T any](s *Server, rows []T, build func([]T) any) []T {
-	return fitRowsTo(s.opts.MaxResultBytes, rows, build)
+	return FitRowsTo(s.opts.MaxResultBytes, rows, build)
 }
 
-// fitRowsTo is fitRows under a byte budget given — the hub's is not a Server's. Nothing else is
-// read of the budget: a caller with one and no server fits its rows here.
-func fitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
+// FitRowsTo is fitRows under a byte budget given — the hub's is not a Server's, and a plugin's handler has the
+// budget through the Door and no server. Nothing else is read of the budget: a caller with one and no server
+// fits its rows here.
+func FitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
 	fits := func(v any) bool { return sdk.FitsBudget(v, maxBytes) }
 	if fits(build(rows)) {
 		return rows

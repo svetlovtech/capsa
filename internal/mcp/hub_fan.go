@@ -643,7 +643,7 @@ func (fc *fanCall) search() (*fanSearch, bool) {
 			HitsDropped:   len(merged) - len(hits),
 		}
 	}
-	out := build(fitRowsTo(fc.h.maxBytes(), merged, build)).(*fanSearch)
+	out := build(FitRowsTo(fc.h.maxBytes(), merged, build)).(*fanSearch)
 	return out, answering == 0
 }
 
@@ -684,5 +684,5 @@ func (fc *fanCall) entries() (*fanEntries, bool) {
 		}
 		return out
 	}
-	return build(fitRowsTo(fc.h.maxBytes(), rows, build)).(*fanEntries), live == 0
+	return build(FitRowsTo(fc.h.maxBytes(), rows, build)).(*fanEntries), live == 0
 }
