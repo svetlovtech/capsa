@@ -122,7 +122,7 @@ func TestLeaseSoonIsPostedToAWebhook(t *testing.T) {
 	// A bundle the task's is not: the token restricted to it may not read the task, and is posted nothing of it.
 	_, _, err = f.svc.PutConcept(t.Context(), worker, "elsewhere", "notes/there", "---\ntype: Note\n---\n# There\n\nA note elsewhere.\n")
 	require.NoError(t, err)
-	_, stranger, err := f.svc.CreateToken(t.Context(), "agent", "hooked-stranger", []string{store.ScopeRead}, []string{"elsewhere"})
+	_, stranger, err := f.svc.tokens.CreateToken(t.Context(), "agent", "hooked-stranger", []string{store.ScopeRead}, []string{"elsewhere"})
 	require.NoError(t, err)
 	_, err = f.repo.SetTokenWebhook(t.Context(), stranger.ID, other.srv.URL, fixtureWebhookSecret(), nil)
 	require.NoError(t, err)

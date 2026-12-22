@@ -84,11 +84,6 @@ func (t *tokens) SetTokenWebhookAs(ctx context.Context, minter *store.Session, a
 	return tok, nil
 }
 
-// SetTokenWebhookAs is the tokens's method, reached through the service.
-func (s *Service) SetTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id, raw string) (*store.Token, error) {
-	return s.tokens.SetTokenWebhookAs(ctx, minter, actor, id, raw)
-}
-
 // ClearTokenWebhookAs takes a token's webhook away — an administrator's alone. A token with none is left as
 // it is and writes no row; an unknown id is ErrNotFound. The row is token.webhook with the host it had.
 func (t *tokens) ClearTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id string) error {
@@ -108,11 +103,6 @@ func (t *tokens) ClearTokenWebhookAs(ctx context.Context, minter *store.Session,
 	}
 	return wrap("clear token webhook", t.svc.repo.ClearTokenWebhook(ctx, id,
 		&store.AuditRow{Actor: actor, Action: store.ActionTokenWebhook, Extra: extra}))
-}
-
-// ClearTokenWebhookAs is the tokens's method, reached through the service.
-func (s *Service) ClearTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id string) error {
-	return s.tokens.ClearTokenWebhookAs(ctx, minter, actor, id)
 }
 
 // adminNamesWebhook says whether the session the request came with may name a token's webhook.

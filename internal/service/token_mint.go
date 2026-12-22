@@ -54,11 +54,6 @@ func (t *tokens) MintToken(ctx context.Context, minter *store.Session, actor str
 	return t.mintForAccount(ctx, minter, actor, m)
 }
 
-// MintToken is the tokens's method, reached through the service.
-func (s *Service) MintToken(ctx context.Context, minter *store.Session, actor string, asked *MintRequest) (string, *store.Token, error) {
-	return s.tokens.MintToken(ctx, minter, actor, asked)
-}
-
 // mint is a token made for an account: the account, the request read as stored, whether the account is the
 // minter's own, and the tool groups the token carries once who may make it is asked.
 type mint struct {
