@@ -1688,9 +1688,10 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   replacement listing another root begins under a pass of it takes another number — and
   the files the page names are marked with the number — in
   the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
-  connection's assets, taken by a pass, not gone or gone with their concept still live (the write that set the
-  row gone landed and the trash after it did not: the deletion is asked again until it is whole), their mark not
-  the number's, where the number is not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
+  connection's assets, taken by a pass, not gone and their mark not the number's, or gone with their concept
+  still live whatever their mark (the write that set the row gone landed and the trash after it did not, or the
+  write-back that follows did not land: the deletion is asked again until it is whole), where the number is
+  not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
   asks the same predicate, the concept joined. `ConnectionReconciled` ends the turn: where an asset is absent
   still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
   `connection.sync` row is written there, last. `connections.reconcile_after` (`0035`) is where the next pass
@@ -1706,6 +1707,12 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   one marked with the number was named by a live change under the listing since the selection, and the write
   answers `ErrAssetNamed` and lands nothing either — the listing stands where it did. The reconciliation's
   gone-writes carry the number; a page's own deletions carry none.
+- **The write-back's guard.** `AssetInput.BringBack` is set by the reconciliation's write-back alone: the change
+  was built from a row read gone with the write's source hash, and in the changed lane — under the concept's
+  row, after the mark is read again, before the upsert — the asset's row is read for share and the write lands
+  only where it is still `gone` with that hash; another state, another hash or no row of the connection under
+  the concept answers `ErrAssetMoved` and nothing lands, so the hash read before another write is never written
+  over it.
 - **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
   change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
   create and the changed lane; in the unchanged one the mark alone, or the row too where its facts ask for it

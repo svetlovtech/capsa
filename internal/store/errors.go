@@ -30,6 +30,12 @@ var ErrListingMoved = errors.New("capsa: the connection's listing moved under th
 // selection, so it is not absent. The listing stands where it did; nothing of the write landed.
 var ErrAssetNamed = errors.New("capsa: a change named the asset under the listing since the selection")
 
+// ErrAssetMoved marks a bring-back refused (AssetInput.BringBack) because the asset's row is no longer gone with
+// the source hash the write read: another write set it since — a change of the file, another replica's
+// bring-back — and the hash read before it is never written over what that write wrote. Nothing of the write
+// landed.
+var ErrAssetMoved = errors.New("capsa: the asset's row was set again since the write read it")
+
 // ErrConflict marks a write that was sent again, the bounded number of times,
 // and kept answering a transaction conflict. Nothing of it committed.
 var ErrConflict = errors.New("capsa: the write kept conflicting")

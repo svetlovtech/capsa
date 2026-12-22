@@ -29,11 +29,13 @@ const connectionColumns = `c.id, c.bundle_id, c.provider, c.title, c.root, array
 	c.cursor_at, c.next_pass_at, c.backoff, c.state, c.created_at, c.updated_at, c.listing, c.reconcile_after`
 
 // absentPredicate says of an asset's row that a whole listing did not name it: the connection's, taken by a pass,
-// marked with a number that is not the listing's — a connection reading no listing (0) has none — and not gone, or
-// gone with its concept still live: the write that set the row gone landed and the trash after it did not, and the
-// deletion is asked again until it is whole. A gone asset whose concept is in the trash is taken already. The
-// statement joins the concept (c).
-const absentPredicate = `a.connection_id = n.id AND a.kind = $2 AND a.listed <> n.listing AND n.listing <> 0 AND (a.state <> $3 OR c.deleted_at IS NULL)`
+// not gone and marked with a number that is not the listing's — a connection reading no listing (0) has none —,
+// or gone with its concept still live, its mark whatever it is: the write that set the row gone landed and the
+// trash after it did not — refused by a page's mark, and the write-back that follows refused in its turn — and
+// the deletion is asked again until it is whole, brought back or trashed. A gone asset whose concept is in the
+// trash is taken already. The statement joins the concept (c).
+const absentPredicate = `a.connection_id = n.id AND a.kind = $2 AND n.listing <> 0 AND (a.listed <> n.listing OR a.state = $3)
+	AND (a.state <> $3 OR c.deleted_at IS NULL)`
 
 // scanConnection reads one row of the connections: the cursor's instant as the asset's nullable columns are.
 func scanConnection(sc scanner) (*store.Connection, error) {

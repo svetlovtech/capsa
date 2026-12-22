@@ -143,6 +143,29 @@ func namedSince(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept in
 	return nil
 }
 
+// goneStill is the bring-back's guard (AssetInput.BringBack), read where namedSince is — under the concept's
+// row, which the changed lane took, and before the upsert: the change was built from a row read gone with the
+// write's source hash, and it lands only where the row still stands so under the concept and the connection.
+// Another state or another hash is a write that set the row since the read — a change of the file, another
+// replica's bring-back — and the write answers store.ErrAssetMoved, nothing landing: the hash read before that
+// write is never written over it. No row of the connection under the concept is answered alike. The order is
+// the lane's own, the concept's row then the asset's, so no two stand in a cycle.
+func goneStill(ctx context.Context, tx *sql.Tx, a *store.AssetInput, concept int64) error {
+	if !a.BringBack {
+		return nil
+	}
+	var still bool
+	err := tx.QueryRowContext(ctx, `SELECT state = $3 AND source_hash IS NOT DISTINCT FROM nullif($4, '') FROM assets
+		WHERE concept_id = $1 AND connection_id = $2 FOR SHARE`, concept, a.ConnectionID, store.AssetGone, a.SourceHash).Scan(&still)
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && !still:
+		return store.ErrAssetMoved
+	case err != nil:
+		return mapErr(err)
+	}
+	return nil
+}
+
 // holdUnchanged is the unchanged lane's guard before its file's mark: the concept's row at the version the write
 // read, taken as the changed lane takes it. The gone-write of a reconciliation holds that row from its own write
 // to its commit; a live write that read the concept before it and finds nothing changed would mark the file under

@@ -216,13 +216,18 @@ func (s *Service) reconcileListing(ctx context.Context, repo store.Store, c *sto
 // as a page's change writes a file (writeChanged): the live body, the row pending with the row's hash, the mark
 // that refused the trash kept. The change is built from the row. The trash is not asked again for the file. The
 // answer says the file was written; a write a rule refuses answers its error, and a row the rules refuse is
-// skipped, nothing written.
+// skipped, nothing written. The write lands only where the row is still gone with the hash read here (the store's
+// guard, AssetInput.BringBack): a write that set the row since — a change of the file, another replica's bring-back
+// — answers ErrAssetMoved: the file is that write's now, and nothing is written and nothing counted.
 func (s *Service) bringBack(ctx context.Context, b *store.Bundle, c *store.Connection, a *store.Asset, p string, counts *ConnectionCounts) (bool, error) {
 	ch := source.Change{ExternalID: a.ExternalID, Name: a.Name, Path: a.Path, MediaType: a.MediaType, Size: a.Size,
 		Hash: a.SourceHash, Link: a.Link}
 	if a.ModifiedAt != nil {
 		ch.ModifiedAt = *a.ModifiedAt
 	}
-	skipped, err := s.writeChanged(ctx, b, c, &ch, true, p, 0, counts)
+	skipped, err := s.writeChanged(ctx, b, c, &ch, true, p, 0, true, counts)
+	if errors.Is(err, store.ErrAssetMoved) {
+		return false, nil // another write set the row since the read: the file is that write's, uncounted
+	}
 	return !skipped, err
 }

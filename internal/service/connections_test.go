@@ -695,6 +695,78 @@ func TestConnectionPassBringsAFileBackWhoseTrashAPagesMarkRefused(t *testing.T) 
 	assert.Zero(t, standing.Listing, "nothing is absent: the number is cleared")
 }
 
+// A write-back that does not land — a rule refuses it, here a row the rules refuse as a version met or a lease
+// would — leaves the file gone over a live concept, marked with the listing's number: the asset is absent still
+// whatever its mark, so the listing stands, and the next pass asks again and writes the file back — the listing is
+// whole then. Before, such a row was asked by no listing until one named the file again.
+func TestConnectionPassAsksAgainAWriteBackThatDidNotLand(t *testing.T) {
+	f := newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	f.svc.cfg.ConnectionPage = 1
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	rival.pages = []func() ([]source.Change, string, error){
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c1", true, false), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("b")}, source.WrapListing("c2", false, true), nil
+		},
+		func() ([]source.Change, string, error) {
+			return []source.Change{rivalFile("a")}, source.WrapListing("c9", true, true), nil
+		},
+	}
+	row := rivalTurns(t, f, c, 2)
+	bundle, err := f.repo.BundleByID(t.Context(), row.BundleID)
+	require.NoError(t, err)
+	_, pb, _ := f.asset(t, c.ID, "id:b")
+	// Between the gone-write and its trash a page marks the file, and the row becomes one the rules refuse: the
+	// trash is refused as named, and the write-back that follows is skipped.
+	mediaType := func(v string) {
+		_, err := f.db.ExecContext(t.Context(), `UPDATE assets SET media_type = $1 WHERE connection_id = $2 AND external_id = 'id:b'`, v, c.ID)
+		require.NoError(t, err)
+	}
+	between := &markedBeforeTrash{Store: f.repo, mark: func() {
+		standing, err := f.repo.GetConnection(t.Context(), c.ID)
+		require.NoError(t, err)
+		landed, err := f.repo.ConnectionSynced(t.Context(), c.ID, standing.Cursor, "c-page", standing.NextPassAt, nil,
+			&store.ListingPage{IDs: []string{"id:b"}})
+		require.NoError(t, err)
+		require.True(t, landed, "the page landed its mark")
+		mediaType("not a type")
+	}}
+	counts, status, err := f.svc.passConnection(t.Context(), between, row)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	assert.Zero(t, counts.Gone, "the trash held to the listing was refused")
+	assert.Zero(t, counts.Updated, "nothing was written back")
+	a, _, _ := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetGone, a.State, "the row stays gone")
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, pb)
+	require.NoError(t, err, "the concept is live, not in the trash")
+	standing, err := f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 2, standing.Listing, "the listing stands while the file is not brought back")
+	absent, err := f.repo.ConnectionAbsent(t.Context(), c.ID, standing.Listing, 0, 10)
+	require.NoError(t, err)
+	assert.Len(t, absent, 1, "gone over a live concept, the file is absent still")
+
+	// The rule refuses it no more: the next pass asks again, the file is written back and the listing is whole.
+	mediaType("text/plain")
+	counts, status, err = f.svc.passConnection(t.Context(), f.repo, standing)
+	require.NoError(t, err)
+	require.Equal(t, "", status)
+	assert.Equal(t, 1, counts.Updated, "the file was written back")
+	a, _, _ = f.asset(t, c.ID, "id:b")
+	assert.Equal(t, store.AssetPending, a.State, "the row is pending again")
+	standing, err = f.repo.GetConnection(t.Context(), c.ID)
+	require.NoError(t, err)
+	assert.Zero(t, standing.Listing, "nothing is absent: the number is cleared")
+}
+
 // relistLeavingBBehind lists a and b in two pages, then relists the folder with one page that names a alone: b is
 // absent, and its concept is a Task another token holds the lease of, so its gone-write is refused and b is left
 // as it stands — the second listing's number stands on the connection. The page of one each makes every absent a

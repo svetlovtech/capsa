@@ -459,7 +459,8 @@ type Connections interface {
 	// it landed; a page of a listing (ListingPage) grows the listing's number where it is the listing's first and
 	// marks the files it names with it, in the same statement's transaction, only where it landed;
 	// ConnectionAbsent answers a page of the assets a whole listing did not name — the connection's, not gone
-	// or gone with its concept still live (the deletion not whole, asked again), their mark not the number — the
+	// and their mark not the number, or gone with its concept still live whatever its mark (the deletion not
+	// whole, asked again) — the
 	// number the pass saw, listing: where the connection's number is another, the
 	// listing was begun again under the pass and no row is its — by their id past after, at most limit rows;
 	// ConnectionReconciled ends a pass that took a page of the absent away, under the number the pass saw: ErrNotFound

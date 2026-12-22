@@ -504,7 +504,15 @@ not asked again for it, at the reread and after its own gone-write alike; a
 gone asset whose concept is in the trash is taken already, and is not asked.
 A trash that won stands: a mark that lands after the trash committed is on
 the row of a concept in the trash, and the file stays there until the change
-log or the next listing names it again.
+log or the next listing names it again. A write-back that does not land — a
+rule refuses it — leaves the file as the refused trash did: the row `gone`,
+the concept live, the mark the listing's. Such an asset is absent still
+whatever its mark: the listing's number stands on the connection, and the
+pass asks again until the file is written back or trashed. The write-back
+lands only where the row is still gone with the hash the pass read
+(`AssetInput.BringBack`): a write that set the row since — a change of the
+file, another replica's write-back — answers `ErrAssetMoved`, nothing lands,
+and the file is that write's.
 Google Drive answers the envelope to a cursor that came in one or to none: a
 bare listing cursor of a first pass in progress is followed as it was.
 

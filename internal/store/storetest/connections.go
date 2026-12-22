@@ -77,6 +77,8 @@ func Connections(t *testing.T, newStore Factory) {
 		aMarkIsANumberOfOneConnection(t, newStore)
 		aTrashIsHeldToTheListing(t, newStore)
 		aNumberAnEmptyListingTookIsNeverTakenAgain(t, newStore)
+		aGoneRowOverALiveConceptIsAbsentWhateverItsMark(t, newStore)
+		aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t, newStore)
 	})
 	t.Run("another root stands the cursor empty and the next pass due now; the same root keeps them", func(t *testing.T) {
 		anotherRootIsAFirstPassAgain(t, newStore)
@@ -1460,4 +1462,99 @@ func anotherRootIsAFirstPassAgain(t *testing.T, newStore Factory) {
 	assert.Nil(t, got.CursorAt)
 	assert.False(t, got.NextPassAt.After(time.Now().Add(time.Second)), "due at once")
 	assert.False(t, got.NextPassAt.Before(before))
+}
+
+// aGoneRowOverALiveConceptIsAbsentWhateverItsMark: a row gone over a concept still live is absent under the listing
+// that named it too — the write-back a page's mark asked for was refused, and the deletion is asked again until it
+// is whole — so the number stands on the connection. A trash under the number is refused as named, as ever: the
+// mark is the listing's, and the pass writes the file back.
+func aGoneRowOverALiveConceptIsAbsentWhateverItsMark(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAssetHashed(t, r, b, made.ID, "ext-1", "h1", store.AssetPending)
+	next := time.Now().UTC().Truncate(time.Millisecond).Add(time.Hour)
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", next, nil, &store.ListingPage{Start: true, IDs: []string{"ext-1"}})
+	require.NoError(t, err)
+	require.True(t, landed, "the listing's first page landed")
+	_, err = goneWrite(r, b, made.ID, "ext-1", 0)
+	require.NoError(t, err, "the row is gone and its concept live, the mark the listing's")
+
+	absent, err := r.ConnectionAbsent(ctx, made.ID, 1, 0, 16)
+	require.NoError(t, err)
+	require.Len(t, absent, 1, "gone over a live concept, the file is absent whatever its mark")
+	assert.Equal(t, "ext-1", absent[0].ExternalID)
+
+	require.NoError(t, r.ConnectionReconciled(ctx, made.ID, 1, 0, nil))
+	got, err := r.GetConnection(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Listing, "one is absent still: the number stands")
+
+	// The trash-refusal guard stands: under the number the mark refuses the trash, and the pass brings the file back.
+	a, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	require.Equal(t, store.AssetGone, a.State)
+	_, err = r.TrashConcept(ctx, b.ID, "files/ext-1", store.WriteOptions{ExpectedVersion: version,
+		Asset: &store.AssetInput{ConnectionID: made.ID, UnderListing: 1}}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.ErrorIs(t, err, store.ErrAssetNamed)
+}
+
+// aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead: a write that brings a file back (AssetInput.BringBack)
+// was decided on a row read gone with the write's source hash. It lands where the row still stands so, and is
+// refused with ErrAssetMoved — nothing landing, no row of the feed — where a write set the row since: a change
+// under another hash. The hash read before that write is never written over it.
+func aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAssetHashed(t, r, b, made.ID, "ext-1", "h1", store.AssetPending)
+	_, err = goneWrite(r, b, made.ID, "ext-1", 0)
+	require.NoError(t, err)
+	back := func(hash string) error {
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "ext-1"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+			ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+			MediaType: "application/pdf", Size: 12, SourceHash: hash, State: store.AssetPending, BringBack: true}})
+		if err != nil {
+			return fmt.Errorf("bring back under %s: %w", hash, err)
+		}
+		return nil
+	}
+	// The rival's change lands after the read: the file under another hash.
+	_, err = r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "ext-1: changed"), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
+		ConnectionID: made.ID, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+		MediaType: "application/pdf", Size: 12, SourceHash: "h2", State: store.AssetPending}})
+	require.NoError(t, err)
+	before, _, _, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	changes, _, err := r.Changes(ctx, 0, 100, nil)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, back("h1"), store.ErrAssetMoved, "the row is no longer gone with the hash the write read")
+	after, _, version, err := r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, "h2", after.SourceHash, "the hash read before the change is not written over it")
+	assert.Equal(t, store.AssetPending, after.State)
+	assert.Equal(t, store.AssetPending, before.State)
+	fed, _, err := r.Changes(ctx, 0, 100, nil)
+	require.NoError(t, err)
+	assert.Len(t, fed, len(changes), "no row: nothing landed")
+	current, err := r.GetConcept(ctx, b.ID, "files/ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, version, current.Version, "the concept stands as the change wrote it")
+
+	// Gone again — the gone-write carries no hash, and a row that gives none is brought back alike — the row is as a
+	// bring-back reads it: the write lands.
+	_, err = goneWrite(r, b, made.ID, "ext-1", 0)
+	require.NoError(t, err)
+	require.NoError(t, back(""))
+	after, _, _, err = r.AssetByExternal(ctx, made.ID, "ext-1")
+	require.NoError(t, err)
+	assert.Equal(t, store.AssetPending, after.State, "the file is brought back")
+	assert.Empty(t, after.SourceHash, "with the hash the write carried, the row's")
 }
