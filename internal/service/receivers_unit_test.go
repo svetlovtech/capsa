@@ -51,7 +51,7 @@ func TestTheLoginAndTheTokensStandOnTypesOfTheirOwn(t *testing.T) {
 				}
 			}
 			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 {
+			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 || family[fd.Name.Name] == "" {
 				continue
 			}
 			recv, ok := fd.Recv.List[0].Type.(*ast.StarExpr)

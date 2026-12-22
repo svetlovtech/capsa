@@ -19,16 +19,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// tokens is the agent tokens on the service's store. What it does not hold it reads through the service at the
-// call.
+// tokens is the agent tokens. It holds the service alone: the store is read through it at each call, as a test
+// sets it after New.
 type tokens struct {
-	svc  *Service
-	repo store.Store
+	svc *Service
 }
 
 // newTokens makes the agent tokens.
-func newTokens(svc *Service, repo store.Store) *tokens {
-	return &tokens{svc: svc, repo: repo}
+func newTokens(svc *Service) *tokens {
+	return &tokens{svc: svc}
 }
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
@@ -146,7 +145,7 @@ func (t *tokens) mintInstalled(ctx context.Context, actor string, asked *MintReq
 	}
 	prefix := plaintext[:mintPrefixLen]
 	tok, err := t.mintUnderName(ctx, req.name, func() (*store.Token, error) {
-		return t.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
+		return t.svc.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: req.auditDetail(prefix)})
 	})
 	if err != nil {
@@ -248,7 +247,7 @@ func (t *tokens) mintUnderName(ctx context.Context, name string, mint func() (*s
 	if !errors.Is(refused, store.ErrTokenNameTaken) {
 		return tok, refused
 	}
-	holder, err := t.repo.GetTokenByName(ctx, name)
+	holder, err := t.svc.repo.GetTokenByName(ctx, name)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, wrap("create token", err)
 	}
@@ -256,7 +255,7 @@ func (t *tokens) mintUnderName(ctx context.Context, name string, mint func() (*s
 		return nil, refused // a live token: the refusal stands
 	}
 	if holder != nil {
-		freed, err := t.repo.ReleaseTokenName(ctx, holder.ID)
+		freed, err := t.svc.repo.ReleaseTokenName(ctx, holder.ID)
 		if err != nil {
 			return nil, wrap("create token", err)
 		}
@@ -362,7 +361,7 @@ func (t *tokens) Authenticate(ctx context.Context, plaintext string) (*store.Tok
 	if plaintext == "" {
 		return nil, store.ErrNotFound
 	}
-	tok, err := t.repo.GetTokenByHash(ctx, hashToken(plaintext))
+	tok, err := t.svc.repo.GetTokenByHash(ctx, hashToken(plaintext))
 	if err != nil {
 		return nil, wrap("authenticate", err)
 	}
@@ -391,7 +390,7 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.To
 // ListTokens returns every token. A revoked one is under the name it was
 // called: Token.DisplayName.
 func (t *tokens) ListTokens(ctx context.Context) ([]store.Token, error) {
-	tokens, err := t.repo.ListTokens(ctx)
+	tokens, err := t.svc.repo.ListTokens(ctx)
 	return tokens, wrap("list tokens", err)
 }
 
@@ -431,7 +430,7 @@ func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
 // nobody revokes another's but an administrator — minter nil is one. The installation's tokens are an
 // administrator's alone to revoke. The audit row carries the account's id, never a value.
 func (t *tokens) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
-	tok, err := t.repo.GetToken(ctx, id)
+	tok, err := t.svc.repo.GetToken(ctx, id)
 	if err != nil {
 		return wrap("revoke token", err)
 	}
@@ -442,7 +441,7 @@ func (t *tokens) RevokeTokenAs(ctx context.Context, minter *store.Session, actor
 	if tok.UserID != "" {
 		extra = map[string]any{"user_id": tok.UserID}
 	}
-	return wrap("revoke token", t.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
+	return wrap("revoke token", t.svc.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
 }
 
 // RevokeTokenAs is the tokens's method, reached through the service.
@@ -453,7 +452,7 @@ func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, acto
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a
 // success that writes nothing, so a script that runs twice stays right; an unknown name is ErrNotFound.
 func (t *tokens) RevokeTokenByName(ctx context.Context, actor, name string) error {
-	tok, err := t.repo.GetTokenByName(ctx, name)
+	tok, err := t.svc.repo.GetTokenByName(ctx, name)
 	switch {
 	case err == nil:
 		if !tok.Active() {
@@ -481,7 +480,7 @@ func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) err
 // revokedUnderName says whether a token was revoked under that name: the
 // revoke keeps it in `called`, which has no index — the listing is the read.
 func (t *tokens) revokedUnderName(ctx context.Context, name string) (bool, error) {
-	tokens, err := t.repo.ListTokens(ctx)
+	tokens, err := t.svc.repo.ListTokens(ctx)
 	if err != nil {
 		return false, wrap("list tokens", err)
 	}
