@@ -85,3 +85,18 @@ func TestTypeRulesAnswerACopy(t *testing.T) {
 	assert.Equal(t, okf.TaskType, TypeRules()[0].Type)
 	assert.Equal(t, okf.TaskOpen, TypeRules()[0].Statuses[0])
 }
+
+// A plugin's rule too: its statuses are the extension's own slice, and the answer carries a copy — a caller that
+// changes them reaches neither the registered rule nor the next caller's answer. The rule asked for is its own
+// literal, apart from the one registered, so the two share no array.
+func TestTypeRulesAnswerACopyOfAPluginsStatuses(t *testing.T) {
+	registerRules(t, "recipes", sdk.TypeRule{Type: "Recipe", Statuses: []string{okf.StatusDraft, "cooking"}, Current: true})
+	want := sdk.TypeRule{Type: "Recipe", Statuses: []string{okf.StatusDraft, "cooking"}, Current: true}
+
+	first := TypeRules()
+	require.Len(t, first, 2)
+	assert.Equal(t, want, first[1])
+	first[1].Statuses[0] = "changed"
+	assert.Equal(t, want, plugin.Rules()[0], "the registered rule is as its extension gave it")
+	assert.Equal(t, want, TypeRules()[1], "and the next answer")
+}

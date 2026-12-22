@@ -29,6 +29,8 @@ func TypeRules() []sdk.TypeRule {
 		if slices.ContainsFunc(rules, func(kept sdk.TypeRule) bool { return kept.Type == r.Type }) {
 			continue
 		}
+		// The statuses are the extension's own slice: the answer carries a copy, so a caller reaches no registered rule.
+		r.Statuses = slices.Clone(r.Statuses)
 		rules = append(rules, r)
 	}
 	return rules
