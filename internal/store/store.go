@@ -649,7 +649,7 @@ type Review interface {
 	ClearReviewMark(ctx context.Context, bundleID, path string, audit AuditRow) error
 }
 
-// EvalCases is the cases of the measure: read, kept, dropped, their results written. Its types: eval_cases.go (EvalCase, EvalCaseResult, EvalCaseResultWrite).
+// EvalCases is the cases of the measure: read, kept, dropped, their results written, and a base's eval paged. Its types: eval_cases.go (EvalCase, EvalCaseResult, EvalCaseResultWrite, EvalCasesQuery, EvalCasesPage).
 type EvalCases interface {
 	// EvalCases answers the cases of the given bases — none given, every base's — oldest first. The answer is
 	// never a nil list.
@@ -668,6 +668,11 @@ type EvalCases interface {
 	// answers the cases that regressed there: solved at the run before, not solved at this one. A case that
 	// stands in no row, or in another base, is left out. The result is a count of use: no audit row.
 	SetEvalCaseResults(ctx context.Context, bundleID string, results []EvalCaseResultWrite, at time.Time) (regressed []int64, err error)
+	// EvalCasesPage is one page of a base's eval in one read: the base's figures in one aggregate and the page's
+	// rows under the bound, in their order — a case that regressed first, then the ones the last run did not
+	// solve, then a target gone, then the ones no run answered, then the solved, each by its id —, one rank
+	// where a filter names one. The rows carry identifiers alone: the question's text never leaves the store.
+	EvalCasesPage(ctx context.Context, q EvalCasesQuery) (*EvalCasesPage, error)
 }
 
 // Unwrapper is a store that stands over another and answers the one it wraps. An opener may put a wrapper over the

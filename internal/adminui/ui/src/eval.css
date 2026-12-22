@@ -1,0 +1,147 @@
+/* The Eval screen: the bases' list; the figures as a row of links — a count over its words, the chosen one in
+   the accent, for the address is the filter — and the rows of the cases: a path over its id, a login over its
+   stamp, the words of a result over its stamp, with figures right-aligned and tabular. Nothing is sized through
+   a style attribute: the CSP has no inline style. */
+
+.eval-bases {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eval-bases li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.eval-bases li span {
+  color: var(--color-muted);
+  font-size: var(--type-body);
+}
+
+/* The figures: five links in a row, a count over the words of its result; the filter's own in the accent. */
+.eval-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-4);
+}
+
+.eval-figures a {
+  min-height: var(--target-min);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-fg);
+  text-decoration: none;
+}
+
+.eval-figures a:hover {
+  border-color: var(--color-border-strong);
+}
+
+.eval-figures a[aria-current='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.eval-figure-value {
+  font-size: var(--type-figure);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.eval-figure-term {
+  font-size: var(--type-label);
+  color: var(--color-muted);
+}
+
+.eval-figures a[aria-current='true'] .eval-figure-term {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+/* The line of the last run: when a run last wrote, and what is not kept. */
+.eval-run {
+  margin: 0 0 var(--space-4);
+  font-size: var(--type-control);
+  color: var(--color-muted);
+}
+
+.eval-run .when {
+  color: var(--color-fg);
+}
+
+.eval-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-body);
+}
+
+.eval-table th {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-strong);
+  color: var(--color-muted);
+  font-size: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.eval-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+/* A cell's two lines: the path, the login or the words of a result, and under it the id or the stamp. */
+.eval-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.eval-name {
+  color: var(--color-fg);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.eval-name:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.eval-sub {
+  color: var(--color-muted);
+  font-size: var(--type-control);
+  overflow-wrap: anywhere;
+}
+
+/* A case that regressed says so before anything else: in the console's ink — no colour of good or bad (a state is
+   never read by colour alone). */
+.eval-regressed {
+  font-weight: 600;
+}
+
+/* A path breaks between its segments alone, as every path does (DESIGN.md): a segment is a box of its own
+   (.eval-seg) and is never cut inside. */
+.eval-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

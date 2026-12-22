@@ -205,3 +205,54 @@ func (s *Service) RecordEvalCases(ctx context.Context, tok *store.Token, bundle 
 	}
 	return regressed, nil
 }
+
+// ErrInvalidEvalResult marks a page of a base's eval asked for a result that is not one of the five its address
+// names — regressed, not_solved, target_missing, unrun or solved — or with a cursor that names another page.
+var ErrInvalidEvalResult = errors.New("capsa: a page of a base's eval is by regressed, not_solved, target_missing, unrun or solved")
+
+// EvalQuery is one page of a base's eval as a door was asked for it. Result filters the page — one of the five
+// words the store's EvalRankOf knows, empty for every case; After is where the page before stopped; Limit caps the
+// page at store.EvalCasesLimit, and zero is that page.
+type EvalQuery struct {
+	Result string
+	After  store.EvalCasesCursor
+	Limit  int
+}
+
+// EvalPage is one page of a base's eval as a screen shows it: the base's figures — whatever the page's filter —,
+// its rows in the page's order, and Next where the next page starts, the zero value on the last page. Identifiers
+// and figures alone: the question's text is in no field of it.
+type EvalPage struct {
+	Figures store.EvalFigures     `json:"figures"`
+	Cases   []store.EvalCaseRow   `json:"cases"`
+	Next    store.EvalCasesCursor `json:"-"`
+}
+
+// EvalOf is one page of a base's eval — the quality of the search as the last run over the reviewed set left it.
+// A figure is the mark `capsa eval run --cases <base>` left on each case of the base: solved when its file is among
+// the first five under its section. No run before the last is kept, and nothing is computed here: the store answers
+// the counts and the page's rows in one read, and the question's text never leaves it. A result that is not one of
+// the five and a cursor that names another page are refused before anything is read, and the token's restriction
+// holds as on every read: a bundle it was not given answers as an unknown one.
+func (s *Service) EvalOf(ctx context.Context, tok *store.Token, bundle string, q *EvalQuery) (*EvalPage, error) {
+	if _, ok := store.EvalRankOf(q.Result); !ok {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidEvalResult, q.Result)
+	}
+	// A cursor names where its last row stood: one of the five ranks and the row's id. A page of the not solved
+	// holds two ranks — the regressed first —, so a cursor's rank is not the filter's alone.
+	if q.After != (store.EvalCasesCursor{}) && (q.After.Rank < store.EvalRankRegressed || q.After.Rank > store.EvalRankSolved || q.After.ID < 1) {
+		return nil, fmt.Errorf("%w: the cursor is not one this route made; start again without it", ErrInvalidEvalResult)
+	}
+	if q.Limit <= 0 || q.Limit > store.EvalCasesLimit {
+		q.Limit = store.EvalCasesLimit
+	}
+	b, err := s.readableBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, err
+	}
+	page, err := s.repo.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: q.Result, After: q.After, Limit: q.Limit})
+	if err != nil {
+		return nil, fmt.Errorf("eval cases: %w", err)
+	}
+	return &EvalPage{Figures: page.Figures, Cases: page.Cases, Next: page.Next}, nil
+}

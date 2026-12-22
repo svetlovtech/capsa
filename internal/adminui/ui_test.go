@@ -577,6 +577,63 @@ func TestTheReadsScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.Contains(t, all["ui/src/shell.jsx"], "'/reads': ReadsScreen")
 }
 
+// TestTheEvalScreenAsksItsRoutesAlone: the Eval screen asks an administrator's line alone — the listing of the
+// bases and a base's eval, under the slug and the filter — and nothing else: the reviewed set's own route, which
+// answers a question's text, is never asked by name, no absolute address is in its sources and no door but the
+// admin API's. The page reads the administrator's rule before its request — a member is told so and nothing is
+// asked —, asks every read inspected while the switch is on (DESIGN.md, «Memory — Eval»), sends no write and
+// starts no run, and its code names no field of a question. The addresses are the pure module's, so the page
+// writes none itself.
+func TestTheEvalScreenAsksItsRoutesAlone(t *testing.T) {
+	all := sources(t, ".jsx")
+	text := all["ui/src/eval.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/eval-data.js"]
+	require.NotEmpty(t, data)
+	// The comments are prose and may name a route; the code alone is read.
+	stripped := regexp.MustCompile(`(?m)//.*$`)
+	for name, source := range map[string]string{"ui/src/eval.jsx": text, "ui/src/eval-data.js": data} {
+		for _, part := range strings.Split(stripped.ReplaceAllString(source, ""), "/api/admin")[1:] {
+			call := part
+			if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+				call = call[:i]
+			}
+			switch call {
+			case "/bundles", "/bundles/":
+			default:
+				t.Errorf("%s asks %q", name, "/api/admin"+call)
+			}
+		}
+		// No other door, no other screen's route and no other origin: the reviewed set's own listing carries a
+		// question's text, and no run's figures come from anywhere but the base's eval.
+		for _, forbidden := range []string{"/eval/cases", "/queries", "/journal", "/api/v1", "/mcp", "http://", "https://", "fetch("} {
+			assert.NotContains(t, source, forbidden)
+		}
+		// The screen reads what stands: no write is sent and no run is started from the console.
+		for _, write := range []string{"api.post(", "api.put(", "api.patch(", "api.delete("} {
+			assert.NotContains(t, source, write)
+		}
+		// A question's text is neither on the page nor in its answer: the sources name no such field, comments
+		// included.
+		assert.NotContains(t, source, ".query")
+	}
+	for _, needle := range []string{
+		"const admin = isAdmin(me)",
+		"if (!admin) return",
+		"useInspect()",
+		"api.get(url)",
+		"api.get(evalURL(slug, filter, { cursor: next, inspect }))",
+		"levelOn(me, slug) === null",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "withInspect(")
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}/eval?")
+	// The screen is Memory's, and the shell knows it by the switcher's line alone.
+	assert.Contains(t, all["ui/src/switcher.jsx"], "{ path: '/eval', label: 'Eval' }")
+	assert.Contains(t, all["ui/src/shell.jsx"], "'/eval': EvalScreen")
+}
+
 // TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
 // writer's hand alone — the session's level and the grant's tool group are read
 // before a request is made (access.js: mayUse at write), a card the session may

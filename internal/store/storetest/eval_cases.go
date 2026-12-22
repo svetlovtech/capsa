@@ -3,6 +3,7 @@ package storetest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -265,5 +266,122 @@ func EvalCases(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.Len(t, cases, 1)
 		assert.Equal(t, other.ID, cases[0].BundleID)
+	})
+
+	t.Run("a page of a base's eval: its figures, the order, the filter and the cursor, in one read", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		b, other := seedBundle(t, r, "kb"), seedBundle(t, r, "other")
+		regressed, _ := keepCase(t, r, b, "where is the kettle descaled", "memory_search", "hybrid", "kettle/care", "Descaling", 7, "admin:ada", at)
+		lost, _ := keepCase(t, r, b, "who signs the offboarding form", "memory_search", "hybrid", "hr/forms", "", 11, "admin:ada", at)
+		gone, _ := keepCase(t, r, b, "when is the alarm tested", "memory_search", "vector", "office/alarm", "", 15, "user:bob", at)
+		solved, _ := keepCase(t, r, b, "which printer takes the thick paper", "memory_search", "hybrid", "office/printers", "", 19, "admin:ada", at)
+		// A case the first run does not answer: it stands unrun after it, and is no regression when the second
+		// run does not solve it.
+		weak, _ := keepCase(t, r, b, "who books the meeting room", "memory_search", "hybrid", "office/rooms", "", 21, "admin:ada", at)
+		_, _ = keepCase(t, r, other, "when is the alarm tested", "memory_search", "hybrid", "office/alarm", "", 15, "admin:ada", at)
+		ids := func(rows []store.EvalCaseRow) []int64 {
+			out := make([]int64, 0, len(rows))
+			for i := range rows {
+				out = append(out, rows[i].ID)
+			}
+			return out
+		}
+
+		// No run: every case unrun, no stamp, the rows by their id; another base's case is never here.
+		page, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID})
+		require.NoError(t, err)
+		assert.Equal(t, store.EvalFigures{Cases: 5, Unrun: 5}, page.Figures)
+		assert.Equal(t, []int64{regressed.ID, lost.ID, gone.ID, solved.ID, weak.ID}, ids(page.Cases))
+		assert.Equal(t, store.EvalCasesCursor{}, page.Next)
+		plain, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: "no-such-base"})
+		require.NoError(t, err)
+		assert.Equal(t, store.EvalFigures{}, plain.Figures, "a base with no case: zeros and no stamp")
+		assert.Empty(t, plain.Cases, "and an empty list, never a nil one")
+
+		// The first run solves every case: nothing regressed.
+		_, err = r.SetEvalCaseResults(ctx, b.ID, []store.EvalCaseResultWrite{
+			{ID: regressed.ID, Result: store.EvalCaseSolved}, {ID: lost.ID, Result: store.EvalCaseSolved}, {ID: gone.ID, Result: store.EvalCaseSolved}, {ID: solved.ID, Result: store.EvalCaseSolved},
+		}, at.Add(time.Hour))
+		require.NoError(t, err)
+		// A case kept since the run stands unrun after it.
+		kept, _ := keepCase(t, r, b, "who owns the spare keys", "memory_search", "hybrid", "office/keys", "", 23, "admin:ada", at)
+		second := at.Add(2 * time.Hour)
+		back, err := r.SetEvalCaseResults(ctx, b.ID, []store.EvalCaseResultWrite{
+			{ID: regressed.ID, Result: store.EvalCaseNotSolved}, {ID: weak.ID, Result: store.EvalCaseNotSolved}, {ID: lost.ID, Result: store.EvalCaseSolved},
+			{ID: gone.ID, Result: store.EvalCaseTargetMissing}, {ID: solved.ID, Result: store.EvalCaseSolved},
+		}, second)
+		require.NoError(t, err)
+		require.Equal(t, []int64{regressed.ID}, back)
+
+		// The figures are the base's, whatever the page's filter: the four results sum to the cases, and regressed
+		// stands among the ones not solved.
+		page, err = r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID})
+		require.NoError(t, err)
+		assert.Equal(t, store.EvalFigures{Cases: 6, Solved: 2, NotSolved: 2, TargetMissing: 1, Unrun: 1, Regressed: 1, LastRunAt: &second}, page.Figures)
+		// The order: a case that regressed, the ones not solved, a target gone, one no run answered, then the
+		// solved — each by its id.
+		assert.Equal(t, []int64{regressed.ID, weak.ID, gone.ID, kept.ID, lost.ID, solved.ID}, ids(page.Cases), "a case that regressed first, the solved last, each by its id")
+		// A row is identifiers, stamps and the last run's mark alone: never the question, never the logged search.
+		assert.Equal(t, store.EvalCaseRow{ID: regressed.ID, Tool: "memory_search", Mode: "hybrid", Path: "kettle/care", Section: "Descaling", KeptBy: "admin:ada", KeptAt: at,
+			Result: store.EvalCaseNotSolved, ResultAt: &second, Regressed: true}, page.Cases[0])
+		keptRow := page.Cases[3]
+		assert.Equal(t, kept.ID, keptRow.ID)
+		assert.Equal(t, store.EvalCaseUnrun, keptRow.Result)
+		assert.Nil(t, keptRow.ResultAt)
+		encoded, err := json.Marshal(page.Cases)
+		require.NoError(t, err)
+		for _, question := range []string{"where is the kettle descaled", "who owns the spare keys", `"from_entry"`} {
+			assert.NotContains(t, string(encoded), question)
+		}
+
+		// The filter is by the result: the regressed alone, and among the not solved too — first; the solved by
+		// their id; the figures do not move.
+		for _, c := range []struct {
+			filter string
+			want   []int64
+		}{{store.EvalFilterRegressed, []int64{regressed.ID}}, {string(store.EvalCaseNotSolved), []int64{regressed.ID, weak.ID}}, {string(store.EvalCaseTargetMissing), []int64{gone.ID}},
+			{store.EvalFilterUnrun, []int64{kept.ID}}, {string(store.EvalCaseSolved), []int64{lost.ID, solved.ID}}} {
+			filtered, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: c.filter})
+			require.NoError(t, err, c.filter)
+			assert.Equal(t, c.want, ids(filtered.Cases), c.filter)
+			assert.Equal(t, page.Figures, filtered.Figures, c.filter)
+			assert.Equal(t, store.EvalCasesCursor{}, filtered.Next)
+		}
+		_, err = r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: "fine"})
+		require.Error(t, err, "a filter that is not one of the five is refused")
+
+		// The cursor: a page of two ends where the next begins, no row twice and none left out; a filter pages
+		// inside its rank alone.
+		var walked []int64
+		after := store.EvalCasesCursor{}
+		for range 5 {
+			part, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, After: after, Limit: 2})
+			require.NoError(t, err)
+			assert.Equal(t, page.Figures, part.Figures)
+			walked = append(walked, ids(part.Cases)...)
+			if part.Next.ID == 0 {
+				break
+			}
+			after = part.Next
+		}
+		assert.Equal(t, []int64{regressed.ID, weak.ID, gone.ID, kept.ID, lost.ID, solved.ID}, walked)
+		two, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: string(store.EvalCaseSolved), Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{lost.ID}, ids(two.Cases))
+		assert.Equal(t, store.EvalCasesCursor{Rank: store.EvalRankSolved, ID: lost.ID}, two.Next)
+		one, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: string(store.EvalCaseSolved), After: two.Next, Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{solved.ID}, ids(one.Cases))
+		assert.Equal(t, store.EvalCasesCursor{}, one.Next, "the last page names no next")
+		// The not solved page holds the regressed too, first: a cursor cut at a rank-1 row goes on to the rank-2 ones.
+		misses, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: string(store.EvalCaseNotSolved), Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{regressed.ID}, ids(misses.Cases))
+		assert.Equal(t, store.EvalCasesCursor{Rank: store.EvalRankRegressed, ID: regressed.ID}, misses.Next)
+		plainMiss, err := r.EvalCasesPage(ctx, store.EvalCasesQuery{BundleID: b.ID, Result: string(store.EvalCaseNotSolved), After: misses.Next, Limit: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{weak.ID}, ids(plainMiss.Cases))
+		assert.Equal(t, store.EvalCasesCursor{}, plainMiss.Next)
 	})
 }
