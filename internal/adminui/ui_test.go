@@ -525,6 +525,58 @@ func TestTheBaseScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.NotContains(t, text, "?confirm=")
 }
 
+// TestTheReadsScreenAsksItsRoutesAlone: the Reads screen asks an administrator's line alone — the listing of the
+// bases and a base's reads, under the slug and the filter — and nothing else: the journal's and the queries'
+// routes are never asked by name, no absolute address is in its sources and no door but the admin API's. The page
+// reads the administrator's rule before its request — a member is told so and nothing is asked — and asks every
+// read inspected while the switch is on (DESIGN.md, «Memory — Reads»). The addresses are the pure module's, so
+// the page writes none itself.
+func TestTheReadsScreenAsksItsRoutesAlone(t *testing.T) {
+	all := sources(t, ".jsx")
+	text := all["ui/src/reads.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/reads-data.js"]
+	require.NotEmpty(t, data)
+	// The comments are prose and may name a route; the code alone is read.
+	stripped := regexp.MustCompile(`(?m)//.*$`)
+	for name, source := range map[string]string{"ui/src/reads.jsx": text, "ui/src/reads-data.js": data} {
+		for _, part := range strings.Split(stripped.ReplaceAllString(source, ""), "/api/admin")[1:] {
+			call := part
+			if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+				call = call[:i]
+			}
+			switch call {
+			case "/bundles", "/bundles/":
+			default:
+				t.Errorf("%s asks %q", name, "/api/admin"+call)
+			}
+		}
+		// No other door, no other screen's route and no other origin: a figure of a document's use is never read
+		// from the query log, and no caller's name from the journal's own listing.
+		for _, forbidden := range []string{"/journal", "/queries", "/api/v1", "/mcp", "http://", "https://", "fetch("} {
+			assert.NotContains(t, source, forbidden)
+		}
+	}
+	// A token's prefix and hash never reach the page: the route answers neither, and the page's code names neither.
+	code := stripped.ReplaceAllString(data, "")
+	assert.NotRegexp(t, regexp.MustCompile(`prefix|hash`), code)
+	for _, needle := range []string{
+		"const admin = isAdmin(me)",
+		"if (!admin) return",
+		"useInspect()",
+		"api.get(url)",
+		"api.get(readsURL(slug, filter, { cursor: next, inspect }))",
+		"levelOn(me, slug) === null",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "withInspect(")
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}/reads?")
+	// The screen is Memory's, and the shell knows it by the switcher's line alone.
+	assert.Contains(t, all["ui/src/switcher.jsx"], "{ path: '/reads', label: 'Reads' }")
+	assert.Contains(t, all["ui/src/shell.jsx"], "'/reads': ReadsScreen")
+}
+
 // TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
 // writer's hand alone — the session's level and the grant's tool group are read
 // before a request is made (access.js: mayUse at write), a card the session may
