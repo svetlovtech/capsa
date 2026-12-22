@@ -1655,6 +1655,34 @@ func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	return &endpoint{t: t, url: served(t, srv), token: token}
 }
 
+// The text of an append may open with its own section's heading line: the tool answers the append and
+// the body holds the heading once. A heading the text doubles is refused naming the text, never as a
+// heading the body has when it has none.
+func TestMemoryEditAppendWithItsOwnHeadingLine(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	const file = "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	edit := func(args string) map[string]any {
+		return e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
+	}
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	r := edit(`"section":"## Rollback","append":true,"content":"### Rollback\n\nRun the rollback script."`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "append"}, r)
+	assert.True(t, strings.HasSuffix(content(), "## Rollback\n\nRun the rollback script.\n"), "the heading once, at the level section names: %q", content())
+
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"### Step\n\none\n\n### Step\n\ntwo"}`),
+		`the text you append carries the heading "Step" twice under "Restore > Verify"`)
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"## Backup\n\nfrom the text"}`),
+		`the text you append carries the heading "Backup", which exists under "Restore"`)
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"## Verify"}`),
+		"an append needs the text under the heading")
+	assert.EqualValues(t, 2, e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)[keyVersion], "a refusal writes no version")
+}
+
 // memory_edit replaces, appends, deletes or renames one section by its heading, as a new version,
 // with the frontmatter untouched; an edit that changes nothing says so; a stale expected_version
 // is refused with both versions; the combinations the schema cannot refuse are answered before

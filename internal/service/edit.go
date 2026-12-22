@@ -27,7 +27,8 @@ type Edit struct {
 	Section string `json:"section"`
 	// Content is the new text of the section, without the heading line.
 	Content string `json:"content"`
-	// Append adds the section at the end of the body instead of replacing an existing one.
+	// Append adds the section at the end of the body instead of replacing an existing one. The text may
+	// open with the section's own heading line: the heading is written once.
 	Append bool `json:"append"`
 	// Delete removes the section with everything under it (its subsections). Content is ignored.
 	Delete bool `json:"delete"`
@@ -829,21 +830,53 @@ func fileBreak(text, nl string) string {
 
 // appendEdit is an edit that appends a section to the end of the body. The heading must be new, so that
 // a heading is never doubled — unless it has the very text: the append landed and its answer was lost, a no-op.
+// The text may open with the heading line of the section it is the text of: the line is the section's own, and
+// the heading is written once.
 func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
-	text := sectionText(e.Content, nl)
-	out, err := appendSection(body, o, e.Section, text, nl)
+	level, title, err := appendedHeading(e.Section, o)
 	if err != nil {
 		return "", editInfo{}, err
 	}
-	if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
-		existing := firstOf(bc, o)
-		if ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
+	text, own := withoutOwnHeading(sectionText(e.Content, nl), title, nl)
+	if own && text == "" {
+		return "", editInfo{}, fmt.Errorf("%w: an append needs the text under the heading", ErrInvalidSection)
+	}
+	out := appendedBody(body, level, title, text, nl)
+	after := okf.SplitSections(out)
+	if bc, dup := newDuplicate(o, after); dup {
+		existing, found := firstOf(bc, o)
+		if found && ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
 			return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
 		}
 		heading, where := placeOf(bc)
-		return "", editInfo{}, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
+		if !found {
+			// Nothing under that name stood in the body: the appended text carries the heading twice.
+			if !strings.Contains(bc, " > ") {
+				where = "at the top level"
+			}
+			return "", editInfo{}, fmt.Errorf("%w: the text you append carries the heading %q twice %s; a heading is never doubled, as a section is found by its heading: give one another text", ErrInvalidSection, heading, where)
+		}
+		if strings.EqualFold(strings.Join(after.At(o.Len()).Breadcrumb, " > "), bc) {
+			return "", editInfo{}, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
+		}
+		return "", editInfo{}, fmt.Errorf("%w: the text you append carries the heading %q, which exists %s; a heading is never doubled, as a section is found by its heading: give it another text, or a level under the new heading", ErrInvalidSection, heading, where)
 	}
 	return front.String() + out, editInfo{op: "append"}, nil
+}
+
+// withoutOwnHeading drops the heading line a text opens with when it names title — the heading of the section
+// the text is the text of, at whatever level: the append writes the heading once. The blank lines after the
+// line go with it. own says whether a line went.
+func withoutOwnHeading(text, title, nl string) (string, bool) {
+	lines := strings.Split(text, nl)
+	if _, line, ok := okf.ATXHeading(lines[0]); !ok || !strings.EqualFold(line, title) {
+		return text, false
+	}
+	lines = lines[1:]
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	return strings.Join(lines, nl), true
 }
 
 // editSection is an edit that addresses a section by its heading: a replace of its text up to its first
@@ -931,13 +964,14 @@ func newDuplicate(before, after *okf.Outline) (string, bool) {
 	return "", false
 }
 
-func firstOf(bc string, o *okf.Outline) int {
+// firstOf is the section of the body whose breadcrumb is bc, and false when none is: 0 is then no place.
+func firstOf(bc string, o *okf.Outline) (int, bool) {
 	for i := range o.Len() {
 		if strings.EqualFold(strings.Join(o.At(i).Breadcrumb, " > "), bc) {
-			return i
+			return i, true
 		}
 	}
-	return 0
+	return 0, false
 }
 
 func ownText(body string, o *okf.Outline, i int) string {

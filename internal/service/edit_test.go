@@ -263,6 +263,114 @@ text
 steps note
 `
 
+// The text of an append may open with the heading line of its own section: the heading is written
+// once, at the level section names. A heading the text doubles — inside the text, or against the
+// body — is refused naming the text as the one that carries it; a heading the body never had is
+// never said to exist.
+func TestEditConceptAppendAndTheTextsHeadingLines(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	const note = "---\ntype: Note\ntitle: Guide note\n---\n# Guide\r\n\r\n## Steps\r\n\r\nstep one\r\n\r\n## Notes\r\n\r\nnote a\r\n"
+	put := func(path string) {
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, note)
+		require.NoError(t, err)
+	}
+	appending := func(path string, e *Edit) (*ConceptView, bool, error) {
+		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, e)
+		if v != nil {
+			assert.NotContains(t, v.Content, "## History\r\n\r\n## History", "the heading is written once")
+			assert.NotContains(t, v.Content, "## history\r\n\r\n## history", "the heading is written once")
+		}
+		return v, changed, err
+	}
+
+	// The heading line in the text — at the section's level, at another, spelled in another case,
+	// or with the section written with its hashes — is the section's own: the body ends with the
+	// section once, its text under it, in the body's own line break and in the section's spelling.
+	for name, c := range map[string]struct {
+		edit *Edit
+		want string
+	}{
+		"its level":     {&Edit{Section: "History", Append: true, Content: "## History\n\nfirst\n"}, "## History\r\n\r\nfirst\r\n"},
+		"another level": {&Edit{Section: "History", Append: true, Content: "### History\n\nfirst\n"}, "## History\r\n\r\nfirst\r\n"},
+		"with hashes":   {&Edit{Section: "## History", Append: true, Content: "## History\n\nfirst\n"}, "## History\r\n\r\nfirst\r\n"},
+		"case blind":    {&Edit{Section: "history", Append: true, Content: "## HISTORY  \n\nfirst\n"}, "## history\r\n\r\nfirst\r\n"},
+	} {
+		path := "own/" + strings.ReplaceAll(name, " ", "-")
+		put(path)
+		v, changed, err := appending(path, c.edit)
+		require.NoError(t, err, name)
+		assert.True(t, changed, name)
+		assert.True(t, strings.HasSuffix(v.Content, c.want), "%s: %q", name, v.Content)
+		assert.Equal(t, 1, strings.Count(strings.ToLower(v.Content), "history"), "%s: once", name)
+	}
+
+	// The heading line alone is no text.
+	put("own/line")
+	_, _, err := appending("own/line", &Edit{Section: "History", Append: true, Content: "## History"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), "an append needs the text under the heading")
+
+	// A heading the text carries twice, and the body nowhere: the text is named as the carrier.
+	for name, c := range map[string]struct {
+		text, want string
+	}{
+		"under the section": {"### Day\n\none\n\n### Day\n\ntwo", `the text you append carries the heading "Day" twice under "Guide > History"`},
+		"under the title":   {"## Day\n\none\n\n## Day\n\ntwo", `the text you append carries the heading "Day" twice under "Guide"`},
+		"at the top level":  {"# Day\n\none\n\n# Day\n\ntwo", `the text you append carries the heading "Day" twice at the top level`},
+	} {
+		path := "own/" + strings.ReplaceAll(name, " ", "-")
+		put(path)
+		_, _, err := appending(path, &Edit{Section: "History", Append: true, Content: c.text})
+		require.ErrorIs(t, err, ErrInvalidSection, name)
+		assert.Contains(t, err.Error(), c.want, name)
+		assert.NotContains(t, err.Error(), "exists", name)
+	}
+
+	// A heading the text carries that the body has: the text is named as the carrier, and the place.
+	put("own/exists")
+	_, _, err = appending("own/exists", &Edit{Section: "History", Append: true, Content: "## Notes\n\nfrom the text"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `the text you append carries the heading "Notes", which exists under "Guide"`)
+	// The heading of the section itself, when the body has it: as before.
+	_, _, err = appending("own/exists", &Edit{Section: "Notes", Append: true, Content: "another"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `the heading "Notes" exists under "Guide"; replace it, or name another`)
+	assert.Equal(t, 1, len(f.versions(t, "own/exists")), "nothing of the refusals was written")
+
+	// A retried append whose text opens with the heading line is the no-op a retried append is.
+	put("own/retry")
+	_, _, err = appending("own/retry", &Edit{Section: "History", Append: true, Content: "first"})
+	require.NoError(t, err)
+	v, changed, err := appending("own/retry", &Edit{Section: "History", Append: true, Content: "## History\n\nfirst"})
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 2, v.Version, "no second version")
+	assert.Len(t, f.versions(t, "own/retry"), 2)
+	op, heading := editInfoOfPath(t, repo, "own/retry")
+	assert.Equal(t, "append", op)
+	assert.EqualValues(t, 4, heading, "the row of the retry names the heading the text is under")
+}
+
+// withoutOwnHeading reads the first line of a text the way an append does.
+func TestWithoutOwnHeading(t *testing.T) {
+	for _, c := range []struct {
+		text, title, want string
+		own               bool
+	}{
+		{"## Notes\n\nunder\n", "Notes", "under\n", true},
+		{"### notes\n\nunder", "Notes", "under", true},
+		{"Notes\n\nunder\n", "Notes", "Notes\n\nunder\n", false},       // not a heading line
+		{"## Other\n\nunder\n", "Notes", "## Other\n\nunder\n", false}, // another section's
+		{"under\n\n## Notes\n", "Notes", "under\n\n## Notes\n", false}, // not the first line
+		{"## Notes", "Notes", "", true},                                // the line alone
+		{"", "Notes", "", false},
+	} {
+		got, own := withoutOwnHeading(c.text, c.title, "\n")
+		assert.Equal(t, c.want, got, "%q", c.text)
+		assert.Equal(t, c.own, own, "%q", c.text)
+	}
+}
+
 // An edit never doubles a heading and never guesses: an append or a rename whose
 // breadcrumb is taken is refused with the heading and its parent; a name that
 // addresses several sections is refused with the count; a retried append is a no-op.

@@ -158,6 +158,12 @@ func appendSection(body string, o *okf.Outline, heading, text, nl string) (strin
 	if err != nil {
 		return "", err
 	}
+	return appendedBody(body, level, title, text, nl), nil
+}
+
+// appendedBody is the body with a section at its end: its heading line, then its text after a blank
+// line — after a blank line too, or one line break when the body is empty.
+func appendedBody(body string, level int, title, text, nl string) string {
 	out := strings.TrimRight(body, "\r\n")
 	if out == "" {
 		out = nl // an empty body: one line break after the frontmatter
@@ -168,7 +174,7 @@ func appendSection(body string, o *okf.Outline, heading, text, nl string) (strin
 	if text != "" {
 		out += nl + text + nl
 	}
-	return out, nil
+	return out
 }
 
 func dependsOnLines(content string, deps []string) (string, error) {
