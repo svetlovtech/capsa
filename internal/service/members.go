@@ -134,7 +134,7 @@ func (s *Service) RemoveMember(ctx context.Context, actor, slug, login string, b
 // memberAndBase reads what a grant's write stands on: the user by its login, then the base by its slug — and
 // refuses an administrator's account, which has every base and whose grants are the administrator's to set.
 func (s *Service) memberAndBase(ctx context.Context, slug, login string) (*store.User, *store.Bundle, error) {
-	u, err := s.userByLogin(ctx, login)
+	u, err := s.console.userByLogin(ctx, login)
 	if err != nil {
 		return nil, nil, err
 	}
