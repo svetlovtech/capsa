@@ -78,9 +78,9 @@ const JournalReadsLimit = 100
 // that row's id — a reader's, or a document's when the page is one reader's documents. The rows come the most
 // reads first, then the latest, then the id; At is the zero time where the row was never read.
 type JournalReadsCursor struct {
-	Reads int64
-	At    time.Time
-	ID    string
+	Reads int64     `json:"reads"`
+	At    time.Time `json:"at"`
+	ID    string    `json:"id"`
 }
 
 // JournalReadsQuery is one page of a base's reads asked of the journal. Slug is the base: a row counts when the

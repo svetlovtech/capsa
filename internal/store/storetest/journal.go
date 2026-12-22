@@ -148,8 +148,8 @@ func JournalReads(t *testing.T, newStore Factory) {
 		row(5, session, "user:ada", "ops", "ops/b", []string{"ops/b", "ops/c"}, store.JournalTool, "memory_get", store.JournalAnswered),
 		row(6, agent.ID, "agent", "notes", "notes/x", nil, store.JournalTool, "memory_get", store.JournalAnswered),
 	}
-	for _, e := range rows {
-		require.NoError(t, r.Journal(ctx, e))
+	for i := range rows {
+		require.NoError(t, r.Journal(ctx, rows[i]))
 	}
 	last := func(minute int) *time.Time {
 		t := at.Add(time.Duration(minute) * time.Minute)

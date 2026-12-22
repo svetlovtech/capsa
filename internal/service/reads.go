@@ -316,7 +316,7 @@ type ReadsPage struct {
 // opened, shown — are the listing's, and its readers the journal's: two reads, in two databases where a base's
 // concepts sit in one of their own. The side, the path and the page's bound are refused before anything is read,
 // and the token's restriction holds as on every read: a bundle it was not given answers as an unknown one.
-func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q ReadsQuery) (*ReadsPage, error) {
+func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q *ReadsQuery) (*ReadsPage, error) {
 	switch q.By {
 	case "", store.ReadsByToken:
 		q.By = store.ReadsByToken
@@ -352,8 +352,8 @@ func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q 
 			return nil, err
 		}
 		keys := make([]string, 0, len(listing.Concepts))
-		for _, c := range listing.Concepts {
-			keys = append(keys, b.Slug+"/"+c.Path)
+		for i := range listing.Concepts {
+			keys = append(keys, b.Slug+"/"+listing.Concepts[i].Path)
 		}
 		readers, err := s.repo.JournalReads(ctx, store.JournalReadsQuery{By: store.ReadsByDocument, Slug: b.Slug, Keys: keys})
 		if err != nil {
@@ -364,8 +364,8 @@ func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q 
 			byPath[r.Path] = r.Readers
 		}
 		out.Documents = make([]ReadDocument, 0, len(listing.Concepts))
-		for _, c := range listing.Concepts {
-			out.Documents = append(out.Documents, ReadDocument{ReadRow: c, Readers: byPath[b.Slug+"/"+c.Path]})
+		for i := range listing.Concepts {
+			out.Documents = append(out.Documents, ReadDocument{ReadRow: listing.Concepts[i], Readers: byPath[keys[i]]})
 		}
 		out.Next = listing.Next
 		return out, nil

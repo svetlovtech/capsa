@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
@@ -135,16 +136,16 @@ type readsRows struct {
 // shape is the rows as "who:what:reads", one a row — a caller's name with its documents, a document's path with
 // its readers or nothing.
 func (r *readsRows) shape() []string {
-	out := []string{}
+	out := make([]string, 0, len(r.Readers)+len(r.Documents))
 	for _, c := range r.Readers {
 		what := c.Path
 		if what == "" {
-			what = fmt.Sprint(c.Documents)
+			what = strconv.FormatInt(c.Documents, 10)
 		}
-		out = append(out, c.Actor+":"+what+":"+fmt.Sprint(c.Reads))
+		out = append(out, c.Actor+":"+what+":"+strconv.FormatInt(c.Reads, 10))
 	}
 	for _, d := range r.Documents {
-		out = append(out, d.Path+":"+fmt.Sprint(d.Readers))
+		out = append(out, d.Path+":"+strconv.FormatInt(d.Readers, 10))
 	}
 	return out
 }

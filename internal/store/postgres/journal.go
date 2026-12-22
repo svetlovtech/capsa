@@ -283,7 +283,7 @@ func (s *Store) journalGroups(ctx context.Context, statement, slug, tokenID, pat
 // after every reader. A narrowed page — one caller's documents, or one document's readers — is that side alone,
 // in the same order. Under ReadsByDocument with no Path the page is the keys': a row a key, with its readers and
 // no next. One statement; no content is read — the journal keeps identifiers alone.
-func (s *Store) JournalReads(ctx context.Context, q store.JournalReadsQuery) (*store.JournalReadsPage, error) {
+func (s *Store) JournalReads(ctx context.Context, q store.JournalReadsQuery) (*store.JournalReadsPage, error) { //nolint:gocritic // the interface takes a query by value, as the listings take theirs
 	byDocument := q.By == store.ReadsByDocument
 	narrowed := q.TokenID != "" || q.Path != ""
 	if byDocument && !narrowed {

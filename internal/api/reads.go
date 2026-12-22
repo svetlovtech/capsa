@@ -92,7 +92,7 @@ func (h *Handler) bundleReads(w http.ResponseWriter, r *http.Request) {
 		}
 		ask.Reads = *after.Journal
 	}
-	page, err := h.svc.ReadsOf(r.Context(), adminToken(r), slug, ask)
+	page, err := h.svc.ReadsOf(r.Context(), adminToken(r), slug, &ask)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -103,9 +103,9 @@ func (h *Handler) bundleReads(w http.ResponseWriter, r *http.Request) {
 	}
 	if page.By == store.ReadsByDocument && ask.Path == "" {
 		rows := make([]readDocumentRow, 0, len(page.Documents))
-		for _, d := range page.Documents {
-			reads := d.Reads
-			rows = append(rows, readDocumentRow{conceptRow: conceptRow{ConceptSummary: d.ConceptSummary, Reads: &reads}, Readers: d.Readers})
+		for i := range page.Documents {
+			reads := page.Documents[i].Reads
+			rows = append(rows, readDocumentRow{Readers: page.Documents[i].Readers, conceptRow: conceptRow{ConceptSummary: page.Documents[i].ConceptSummary, Reads: &reads}}) //nolint:modernize // an embedded value cannot stand beside a keyed field: its type stays
 		}
 		view.Documents = rows
 		if page.Next.Path != "" {
