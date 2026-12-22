@@ -74,7 +74,6 @@ func nearPairsOfABase(t *testing.T, r store.Store) {
 		}
 		if len(p.Pairs) < 4 {
 			assert.Nil(t, p.Next, "the last page carries no cursor")
-			after = nil
 			break
 		}
 		require.NotNil(t, p.Next)
