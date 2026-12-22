@@ -435,7 +435,7 @@ func (s *Server) extensionLines(eff groups) []toolLine {
 		if !ok || !eff.has(entry.Group) {
 			continue
 		}
-		lines = append(lines, ext.Tools()...)
+		lines = append(lines, ext.Tools(s)...)
 	}
 	return lines
 }

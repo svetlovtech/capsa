@@ -34,11 +34,12 @@ func Gated[In, Out any](tool *gomcp.Tool, group string, scope Scope, h gomcp.Too
 	return gated(ToolLine{tool: tool, group: group, scope: scope}, h)
 }
 
-// ToolGroup is what a plugin gives of tools: the rows of its group, which registerTools walks
-// after the built-ins'. A group the token's catalog does not hold — a plugin off, or a group
-// CAPSA_TOOLS leaves out — keeps its rows out, and a tool not registered is an unknown one.
-// A plugin without tools does not implement it.
-type ToolGroup interface{ Tools() []ToolLine }
+// ToolGroup is what a plugin gives of tools: the rows of its group, built for the door that mounts
+// them — the handlers take the door's needs by Door — which registerTools walks after the built-ins'.
+// A group the token's catalog does not hold — a plugin off, or a group CAPSA_TOOLS leaves out — keeps
+// its rows out, and a tool not registered is an unknown one. A plugin without tools does not
+// implement it.
+type ToolGroup interface{ Tools(door Door) []ToolLine }
 
 // gated is a tool's row of the table: the table's data and the handler. This is the one place
 // the handler's two type parameters are named — once a tool: addTool takes them, so the row's
