@@ -516,7 +516,11 @@ threshold stands behind it and the page rules none; the heaviest pair
 stands first. Two actions, and no third: each path opens its document in
 Browse, and one document of a pair may be deprecated, superseded by the
 other, behind the console's confirm — one request, one document, the
-trash never taken. Not built here, by choice: a merge (the curator's mode
+trash never taken: the request names the shown document — its key encoded
+segment by segment — with the version the page read, and the other by its
+file's address. A page asked for by «More» under a read that a write has
+reloaded is shown by nobody: the pairs it would bring back include the
+document just deprecated. Not built here, by choice: a merge (the curator's mode
 of Browse, or `memory_merge`), an automatic deprecation, a verdict, a
 bulk, a snippet or a title, a filter by weight.
 

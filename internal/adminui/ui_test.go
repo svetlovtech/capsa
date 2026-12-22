@@ -638,7 +638,11 @@ func TestTheEvalScreenAsksItsRoutesAlone(t *testing.T) {
 // documents, under the slug — and nothing else: no other door, no other origin, no screen's write. The one write is
 // the standing DELETE route of a concept, made by the curator's one spelling (requestOf of curator-data.js,
 // imported and not copied): `superseded_by` is always on it and `expected_version` beside — the trash is never taken
-// from the page, and no merge, no verify and no fix is asked. The page reads the `lint` group at read before its
+// from the page, and no merge, no verify and no fix is asked. The addressed path is the shown document's, each
+// segment encoded on its own — unencoded, a `#` in a key asked for another document with no parameter on it, which is
+// the trash's request — and the deprecation carries the shown document's version. A page asked for by «More» under a
+// read that a reload has left is taken by nobody: the page keeps the generation of its read, and a late answer would
+// put back the pairs of the document just deprecated. The page reads the `lint` group at read before its
 // request — another is told so and nothing is asked —, asks every read inspected while the switch is on
 // (DESIGN.md, «Memory — Hygiene, the duplicates»), and its two sources name no title, no body and no content: identifiers and
 // figures alone are on the page. Hygiene draws the page where the rest's second segment names it, and the
@@ -682,14 +686,19 @@ func TestTheDuplicatesPageAsksItsRoutesAlone(t *testing.T) {
 	// The write is the curator's spelling, imported and not copied: requestOf of curator-data.js, whose deprecation
 	// carries `superseded_by` — always present — and `expected_version`, and never a body.
 	assert.Contains(t, data, "import { DUPLICATE, requestOf } from './curator-data.js'")
-	assert.Contains(t, data, "requestOf(DUPLICATE, slug, doc.path, { keyOf, version: doc.version, keep: doc.other })")
+	assert.Contains(t, data, "requestOf(DUPLICATE, slug, doc.path, { keyOf, version: doc.version, keep: fileOf(doc.other) })")
+	// The key is encoded as requestOf's own default encodes it — each segment on its own, over the file's address.
+	assert.Contains(t, data, "const keyOf = (key) => encPath(fileOf(key))")
+	assert.Contains(t, data, "const encPath = (p) => String(p).split('/').map(enc).join('/')")
 	assert.Contains(t, curator, "q.set('superseded_by', String(replacement || '').trim())")
 	assert.Contains(t, curator, "q.set('expected_version', String(version))")
 	assert.Contains(t, text, "api.del(req.url)")
 	for _, needle := range []string{
 		"useInspect()",
 		"api.get(url)",
-		"api.get(duplicatesURL(slug, { cursor: next, inspect }))",
+		"readMore(api.get, duplicatesURL(slug, { cursor: next, inspect }), {",
+		"current: () => read.current === mine",
+		"read.current += 1",
 		"mayUse(me, slug, 'write', 'memory')",
 		"refused(me, slug, 'read', 'lint', 'the page of duplicates')",
 		"browseTo(slug, doc.path)",

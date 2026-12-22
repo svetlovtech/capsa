@@ -5,7 +5,7 @@
 // may be deprecated, superseded by the other, behind the console's confirm — the curator's one spelling of the
 // deprecation, the standing DELETE route of a concept: never the trash, never a merge. The page computes nothing: no
 // verdict, no threshold, no bulk. Identifiers and figures alone are on it; every string of the API is a text node.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { mayUse, refused } from './access.js'
 import {
@@ -26,6 +26,7 @@ import {
   mergePage,
   nextOf,
   outcomeOf,
+  readMore,
   rowsOf,
   weightOf,
 } from './duplicates-data.js'
@@ -128,7 +129,12 @@ function Pairs({ slug, me }) {
   // The document whose deprecation is asked; the line the last one left.
   const [asking, setAsking] = useState(null)
   const [notice, setNotice] = useState(null)
+  // The generation of the page's read: every read of the first page — a mount, the switch of Inspect, a write that
+  // ended the dialog — is another. A page asked for under the one before is taken by nobody (readMore): its pairs
+  // would come back over the page the write reloaded.
+  const read = useRef(0)
   useEffect(() => {
+    read.current += 1
     let live = true
     setRows([])
     setNext(null)
@@ -148,15 +154,21 @@ function Pairs({ slug, me }) {
   }, [url, st.tick])
   const reload = () => setSt((s) => ({ ...s, tick: s.tick + 1 }))
   const loadMore = async () => {
+    const mine = read.current
     setMore({ loading: true, error: null })
-    try {
-      const page = await api.get(duplicatesURL(slug, { cursor: next, inspect }))
-      setRows((shown) => mergePage(shown, rowsOf(page)))
-      setNext(nextOf(page))
-      setMore({ loading: false, error: null })
-    } catch (e) {
-      setMore({ loading: false, error: e })
-    }
+    await readMore(api.get, duplicatesURL(slug, { cursor: next, inspect }), {
+      shown: rows,
+      current: () => read.current === mine,
+      take: (taken) => {
+        if (taken.error) {
+          setMore({ loading: false, error: taken.error })
+          return
+        }
+        setRows(taken.rows)
+        setNext(taken.next)
+        setMore({ loading: false, error: null })
+      },
+    })
   }
   // A write that ended the dialog leaves its line and reads the page again.
   const ended = (line) => {
