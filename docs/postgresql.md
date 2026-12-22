@@ -678,8 +678,12 @@ judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
 3. The audit row, last.
 
 A refused write writes no row, and a row that cannot be written takes the write
-back with it. A write of unchanged content writes no version and changes no row;
-its audit row alone is written, when there is one. A write whose statement found
+back with it. A write of unchanged content writes no version and changes no row of
+the concept; its audit row alone is written, when there is one — with one
+exception, a file of a connection: where the write carries one, the file's row is
+set anew where its facts ask for it (the source hash alone moved, or the row was
+gone and the file is back), and the audit row is written only where that row moved
+or its mark did. A write whose statement found
 the concept moved on since its read is read again and sent again, four times at
 most, and answers the conflict then. A write that was the victim of a cycle of
 locks — with an adoption, with a bundle's deletion — is sent again the same way:
@@ -1704,7 +1708,8 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   gone-writes carry the number; a page's own deletions carry none.
 - **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
   change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
-  create and the changed lane, alone in the unchanged one, where nothing else is written — so a file a live
+  create and the changed lane; in the unchanged one the mark alone, or the row too where its facts ask for it
+  (the source hash alone moved, or the row was gone and the file is back) — so a file a live
   change names under a listing is never absent from it, from the write on and not from the page's landing. A
   write that carries none leaves the mark as it stands.
 - **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
