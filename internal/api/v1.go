@@ -286,6 +286,7 @@ func (h *Handler) routes() []route {
 		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),
 		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph),
 		adminOnly("GET", "/bundles/{slug}/tree", h.bundleTree),
+		adminOnly("GET", "/bundles/{slug}/reads", h.bundleReads),
 		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
 		consoleOnly("GET", "/pulse/freshness", store.ScopeRead, h.freshness),
 		consoleOnly("GET", "/pulse/growth", store.ScopeRead, h.growth),

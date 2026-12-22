@@ -15,6 +15,7 @@ import HygieneScreen from './hygiene.jsx'
 import ReviewScreen from './review.jsx'
 import TrashScreen from './trash.jsx'
 import FilesScreen from './files.jsx'
+import ReadsScreen from './reads.jsx'
 import PulseScreen from './pulse.jsx'
 import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
@@ -99,7 +100,7 @@ function railGroups(sections) {
 }
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/tree': TreeScreen, '/hygiene': HygieneScreen, '/review': ReviewScreen, '/trash': TrashScreen, '/files': FilesScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/plugins': PluginsScreen, '/api': ApiScreen }
+const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/tree': TreeScreen, '/hygiene': HygieneScreen, '/review': ReviewScreen, '/trash': TrashScreen, '/files': FilesScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/plugins': PluginsScreen, '/api': ApiScreen, '/reads': ReadsScreen }
 
 function NotFound({ route }) {
   return (

@@ -63,3 +63,61 @@ type JournalFilter struct {
 	Account string
 	Bundles []string
 }
+
+// The sides a page of a base's reads is grouped by: the callers that read — a token, a session — or the
+// documents read.
+const (
+	ReadsByToken    = "token"
+	ReadsByDocument = "document"
+)
+
+// JournalReadsLimit is how many rows one page of a base's reads answers at most.
+const JournalReadsLimit = 100
+
+// JournalReadsCursor is where a page of a base's readers stopped: the reads and the last read of its last row and
+// that row's id — a reader's, or a document's when the page is one reader's documents. The rows come the most
+// reads first, then the latest, then the id; At is the zero time where the row was never read.
+type JournalReadsCursor struct {
+	Reads int64     `json:"reads"`
+	At    time.Time `json:"at"`
+	ID    string    `json:"id"`
+}
+
+// JournalReadsQuery is one page of a base's reads asked of the journal. Slug is the base: a row counts when the
+// call named it. By is the side grouped — ReadsByToken: a row a caller that read a document of the base, with the
+// count of the documents it read; ReadsByDocument: a row a document, with the count of its readers. TokenID
+// narrows a page by callers to the documents one caller read, and Path narrows a page by documents to the
+// readers of one document — the page flips, and the rows keep the one order. Under ReadsByDocument with no Path
+// the page is Keys': a row a key asked, zero where no row of the journal stands for it — the listing paged the
+// documents, and this reads their figure alone. After and Limit page every other page; a limit under one is
+// JournalReadsLimit.
+type JournalReadsQuery struct {
+	By      string
+	Slug    string
+	TokenID string
+	Path    string
+	Keys    []string
+	After   JournalReadsCursor
+	Limit   int
+}
+
+// JournalReadsRow is one row of a page of a base's reads: identifiers and numbers alone. A caller's row carries
+// its TokenID and Actor — as the journal spells the name — and, under ReadsByToken, the Documents it read; a
+// document's row carries its Path and, under ReadsByDocument with no Path, its Readers. Reads is the calls that
+// read, and LastReadAt the latest of them, absent where none did.
+type JournalReadsRow struct {
+	TokenID    string     `json:"token_id,omitempty"`
+	Actor      string     `json:"actor,omitempty"`
+	Path       string     `json:"path,omitempty"`
+	Documents  int64      `json:"documents"`
+	Readers    int64      `json:"readers"`
+	Reads      int64      `json:"reads"`
+	LastReadAt *time.Time `json:"last_read_at,omitempty"`
+}
+
+// JournalReadsPage is one page of a base's reads: its rows in the page's order, and Next where the next page
+// starts — the zero value on the last page. A page of Keys has no next: it is the keys', a row each.
+type JournalReadsPage struct {
+	Rows []JournalReadsRow  `json:"rows"`
+	Next JournalReadsCursor `json:"next"`
+}

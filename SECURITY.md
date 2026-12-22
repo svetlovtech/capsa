@@ -441,7 +441,10 @@ the name. Every sentence of this section is held by a test, in
   `target` alone. It is read at `GET /api/admin/journal` by a
   bearer through the `admin` scope alone, and by a session the rows it may
   read — its own calls, and every row of a base it owns, the key among them —
-  and kept `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
+  and at `GET /api/admin/bundles/{slug}/reads`, the administrator's alone on
+  the admin API, which groups a base's keys by caller and by document and
+  answers a path with counts and stamps — and kept
+  `CAPSA_JOURNAL_RETENTION_DAYS` (90 by default; `0` keeps every row).
 - **The audit log records a sign-in by identifiers.** `session.login` names the
   user as `user:<login>` when it opens, and a write made from the console is
   audited as `admin:user:<login>`: the session carries the login of its user.
