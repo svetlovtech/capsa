@@ -91,7 +91,7 @@ each edit is kept only when the result parses and holds the intended value.
 | `OKF-I004` | info | §5.3 | No verification is current: every verified event is older than generated.at. |  |
 | `OKF-I005` | info | §5.5 | now is past stale_after: check the content again; stale does not mean false. |  |
 | `OKF-I006` | info | §5.4 | A deprecated concept names no superseded_by, so a consumer cannot offer a replacement. |  |
-| `OKF-I007` | info | §6.1 | A link target is not in the bundle: knowledge that nobody has written yet. |  |
+| `OKF-I007` | info | §6.1 | A link target is not in the bundle: knowledge that nobody has written yet. The finding of a concept in a folder says where the link resolves from and to — the path `missing_targets` names; one whose link, read from the bundle's root, names a file of the bundle, says so and gives the link from the root to write: a link is read from the concept's own folder, and one that starts with `/` from the root. |  |
 | `OKF-I008` | info | §8 | A concept is not listed in the index.md of its directory. |  |
 | `OKF-I009` | info | §8 | An index entry has no description. |  |
 | `OKF-I010` | info | §4 | The file starts with a byte order mark or uses CRLF line endings. |  |

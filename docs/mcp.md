@@ -41,7 +41,7 @@ task tools and the store:
 >
 > 3. **A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file.
 >
-> 4. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass.
+> 4. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure; a link in its body is read from the concept's own folder, and one that starts with `/` from the bundle's root — from `coffee/a.md`, `x.md` is `coffee/x.md`, and `/tea/x.md` is `tea/x.md` from anywhere. Nothing waits for a later pass.
 >
 > 5. **One fact to one document.** A fact lives in one document, the one it belongs to: a search before a write finds it; never a second copy of it.
 >
@@ -111,8 +111,8 @@ this table to the file:
 | `core` | `read` | 4 | 11 578 | 11 578 |
 | `core` | `write` | 6 | 18 367 | 18 367 |
 | `core` | `all` | 6 | 18 367 | 18 367 |
-| — | `instructions` | — | 1 821 | 
-| — | `instructions, seven rules` | — | 1 565 | 
+| — | `instructions` | — | 2 025 | 
+| — | `instructions, seven rules` | — | 1 769 | 
 | — | `instructions, six rules` | — | 1 276 | 
 
 
