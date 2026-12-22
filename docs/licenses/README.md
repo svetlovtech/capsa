@@ -71,7 +71,7 @@ under a module. It exits non-zero on a licence it does not recognise and on a
 `NOTICE` file be reproduced with a derivative work when there is one; the
 script is how the repository knows when there is.
 
-What it finds today, on this tree (2026-12-20, 36 modules):
+What it finds today, on this tree (2026-12-22, 36 modules):
 
 | Bundled | Module | Version | Licence | NOTICE |
 | --- | --- | --- | --- | --- |
@@ -79,15 +79,15 @@ What it finds today, on this tree (2026-12-20, 36 modules):
 | direct | `github.com/aws/aws-sdk-go-v2/service/s3` (the file store of a bucket) | v1.119.2 | Apache-2.0 | none |
 | direct | `github.com/aws/smithy-go` | v1.31.2 | Apache-2.0 | one (reproduced) |
 | direct | `github.com/fsnotify/fsnotify` | v1.10.1 | BSD-3-Clause | none |
-| direct | `github.com/google/jsonschema-go` | v0.4.3 | MIT | none |
+| direct | `github.com/google/jsonschema-go` | v0.4.4 | MIT | none |
 | direct | `github.com/jackc/pgx/v5` (the PostgreSQL driver) | v5.13.0 | MIT | none |
 | direct | `github.com/joho/godotenv` | v1.5.1 | MIT | none |
-| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.0 | Apache-2.0 and MIT | none |
+| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.1 | Apache-2.0 and MIT | none |
 | direct | `github.com/pgvector/pgvector-go` (the vector type) | v0.4.1 | MIT | none |
 | direct | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 | none |
 | direct, tests only | `github.com/stretchr/testify` | v1.12.1 | MIT | — |
 | direct | `go.yaml.in/yaml/v3` | v3.0.6 | Apache-2.0 and MIT, by file | one (reproduced) |
-| direct | `golang.org/x/image` | v0.48.0 | BSD-3-Clause | none |
+| direct | `golang.org/x/image` | v0.49.0 | BSD-3-Clause | none |
 | direct | `golang.org/x/net` | v0.65.0 | BSD-3-Clause | none |
 | direct | `golang.org/x/term` | v0.49.0 | BSD-3-Clause | none |
 | indirect | `github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream` | v1.8.1 | Apache-2.0 | none |
