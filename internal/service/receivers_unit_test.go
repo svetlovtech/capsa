@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -95,4 +96,38 @@ func TestTheLoginAndTheTokensStandOnTypesOfTheirOwn(t *testing.T) {
 		}
 	}
 	assert.Len(t, forwarded, 29, "the forwarders on *Service")
+	assertAccessors(t)
+}
+
+// assertAccessors reads service.go: Console and Tokens are each declared once on *Service and are ONE statement — the
+// family's field of the receiver. A door takes the value by them and names neither type.
+func assertAccessors(t *testing.T) {
+	f, err := parser.ParseFile(gotoken.NewFileSet(), "service.go", nil, 0)
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, decl := range f.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || (fd.Name.Name != "Console" && fd.Name.Name != "Tokens") {
+			continue
+		}
+		require.NotNil(t, fd.Recv, "service.go: %s is a method", fd.Name.Name)
+		require.Len(t, fd.Recv.List, 1, "service.go: %s has one receiver", fd.Name.Name)
+		recv, ok := fd.Recv.List[0].Type.(*ast.StarExpr)
+		require.True(t, ok, "service.go: %s is declared on a pointer", fd.Name.Name)
+		id, ok := recv.X.(*ast.Ident)
+		require.True(t, ok, "service.go: %s is declared on a named type", fd.Name.Name)
+		assert.Equal(t, "Service", id.Name, "service.go: %s is declared on *Service", fd.Name.Name)
+		require.Len(t, fd.Body.List, 1, "service.go: %s is one statement", fd.Name.Name)
+		ret, ok := fd.Body.List[0].(*ast.ReturnStmt)
+		require.True(t, ok, "service.go: %s returns", fd.Name.Name)
+		require.Len(t, ret.Results, 1, "service.go: %s returns one value", fd.Name.Name)
+		sel, ok := ret.Results[0].(*ast.SelectorExpr)
+		require.True(t, ok, "service.go: %s returns a field", fd.Name.Name)
+		svc, ok := sel.X.(*ast.Ident)
+		require.True(t, ok, "service.go: %s returns a field of the receiver", fd.Name.Name)
+		assert.Equal(t, "s", svc.Name)
+		assert.Equal(t, strings.ToLower(fd.Name.Name), sel.Sel.Name, "service.go: %s returns its family's field", fd.Name.Name)
+		seen[fd.Name.Name] = true
+	}
+	assert.Equal(t, map[string]bool{"Console": true, "Tokens": true}, seen, "the two accessors on *Service")
 }
