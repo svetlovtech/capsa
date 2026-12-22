@@ -111,7 +111,7 @@ func TestAListingByReadsOnAThousandConcepts(t *testing.T) {
 			took = append(took, time.Since(start))
 		}
 		slices.Sort(took)
-		statement, args := readsStatement("thousand", q, after, 100, []string{okf.StatusDraft, okf.StatusStable})
+		statement, args := readsStatement("thousand", q, after, 100, []string{okf.StatusDraft, okf.StatusStable}, []string{okf.TaskType})
 		assert.NotContains(t, explain(statement, args), "Seq Scan on concept_reads", "the join reads the table by the concept's id")
 		t.Logf("sort %q desc=%v unopened=%v on 1,000 concepts: a page of 100 after a cursor took %v at the median of %d",
 			q.Sort, q.Desc, q.Unopened, took[rounds/2], rounds)

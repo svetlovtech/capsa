@@ -393,6 +393,8 @@ func TestExportSinceIndexMatchesAWholeExport(t *testing.T) {
 		"deep/b.md":            "---\ntype: Note\ntitle: 'The [zero] case'\n---\nb\n",
 		"deep/c.md":            "---\ntype: Note\ntitle: \"Quoted, with a comma\"\n---\nc\n",
 		"deep/d/deprecated.md": "---\ntype: Note\ntitle: Old\nstatus: deprecated\n---\nd\n",
+		"tasks/open.md":        "---\ntype: Task\ntitle: An open task\nstatus: open\n---\nt\n",
+		"tasks/stable.md":      "---\ntype: Task\ntitle: A task at stable\nstatus: stable\n---\ns\n",
 	})
 	_, err := svc.ImportBundle(t.Context(), "import", src, "titles", false, false)
 	require.NoError(t, err)
@@ -405,6 +407,11 @@ func TestExportSinceIndexMatchesAWholeExport(t *testing.T) {
 	require.NoError(t, err)
 	d, err := svc.ExportBundleSince(t.Context(), "titles", delta, 0, false)
 	require.NoError(t, err)
-	assert.Equal(t, 6, d.Written, "five concepts and index.md")
-	assert.Equal(t, treeOf(t, whole), treeOf(t, delta))
+	assert.Equal(t, 8, d.Written, "seven concepts and index.md")
+	assert.Equal(t, treeOf(t, whole), treeOf(t, delta), "a Task is exported at every status, and named in the index of either export")
+	// A Task is exported at every status: its file carries the rank the import gave it, alike in either export.
+	task, err := os.ReadFile(filepath.Join(delta, "tasks", "stable.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(task), "type: Task\n", "a Task stored at stable is a file of the export")
+	assert.Contains(t, string(task), "title: A task at stable\nstatus: stable\n")
 }

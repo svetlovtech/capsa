@@ -338,6 +338,20 @@ func TestGetInspectedCountsNoOpeningAndLeavesNoRow(t *testing.T) {
 	assert.Equal(t, float64(3), reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`))["opened"], "no call since moved a count")
 }
 
+// memory_list leaves a Task out at every status: a Task stored at stable — which an absent status reads as — is
+// not current knowledge, and the listing's statuses alone let it through. The default and the not-current asked
+// alike: the tool's contract says Tasks are left out.
+func TestListLeavesATaskOut(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\nNote a.\n")
+	f.put(t, opsBundle, "tasks/stable", "---\ntype: Task\ntitle: A task\n---\nA task.\n")
+	for _, extra := range []string{``, `,"include_deprecated":true`} {
+		page := e.must(toolMemoryList, `{"bundle":"ops"`+extra+`}`)
+		assert.Equal(t, []string{"notes/a"}, paths(t, page), "a Task is left out: %s", extra)
+	}
+}
+
 // A cursor made before the sort was carried names no sort: it is the path listing's, the listing's
 // default then and now, and it continues that listing — with no sort given and with the path named.
 // On any other listing it is refused, as a cursor of another listing is.
