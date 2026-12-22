@@ -147,9 +147,10 @@ A door that mounts a contribution declares the interface it asserts:
 // server: a plugin cannot take them at its construction, before any server
 // exists.
 type ToolGroup interface{ Tools(door Door) []ToolLine }
-// internal/api — lines of the routes' table, mounted under the plugin's group
-// (the row is exported when its seam is cut). The names are proposed.
-type Routes interface{ Routes(*Handler) []route }
+// internal/api — lines of the routes' table, at the plugin's place in it and
+// under the plugin's group: `Route`, `OnBoth`, `OnConsole`, `Doc` and `Query`
+// are the door's exported (a plugin builds its rows with them).
+type Routes interface{ Routes(door *Handler) []Route }
 // the root (server.go) — the worker's list (the second seam of §4).
 type Passes interface{ Passes() []Pass }
 // the registry — a plugin's CAPSA_* settings (§4).
@@ -349,8 +350,8 @@ first.** The rows are cut before PGN3, in this order:
    `workerPasses` leaves out, once a tick where the list is built, the rows
    whose plugin is off; an extension's rows join the same list — `Pass` is the row (an alias), a
     plugin builds its rows with `NewPass`, the worker asserts `Passes`, and a fake of the tests runs
-    on and not off. `Routes` (`internal/api`) and `Settings` (the registry) stand declared alone:
-    no mount and no reading yet.
+   on and not off. `Settings` (the registry) stands declared alone: nothing
+   reads it yet. `Routes` (`internal/api`) stands cut — row 5 below.
 3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
    the search; the two literals and the bound parameter become the table's
    lists, built once at `Open`. **The seam stands:** the table is
@@ -370,6 +371,14 @@ first.** The rows are cut before PGN3, in this order:
    (`:301`–`:324`) and their handlers (`internal/api/tasks.go`) move behind
    `Routes`, appended by `Register` under the plugin's state. Cut with PGN3's
    door step, not before: nothing else needs it.
+   **The seam stands:** `Routes(door *Handler) []Route` is cut in
+   `internal/api` (`routes_seam.go`). The tasks' seventeen rows are the
+   plugin's (`internal/ext/tasks/routes.go`), built for the door by one
+   spread at their place in the table (`extensionRoutes`) — the table's
+   order, the index's and the document's do not move — and mounted by
+   `Register` under the plugin's state, as `gates` mounts every line of a
+   plugin's group. The handlers stay the door's methods (`internal/api`),
+   exported by name, until the handlers' move.
 6. **The console's four places as one module.** A page registers in four
    literals of `internal/adminui/ui/src`: the rail's `SECTIONS`
    (`shell.jsx:52`; the tasks' row at `:63` names its plugin), the palette's
