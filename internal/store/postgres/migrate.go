@@ -754,9 +754,10 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 	return nil
 }
 
-// migrateRow is an audit row written by hand under a number given — the one the home's log takes too: a move's
-// row, and a base's making's (StartOwnBase), in the base's database. It is the row auditRow writes in the home;
-// here the number is given and auditRow reads it.
+// migrateRow is an audit row under a number given — the one the home's log takes too: a move's row, and a base's
+// making's (StartOwnBase), in the base's database, on the base's own transaction. It is the row auditRow writes in
+// the home, by the one statement (insertAuditRow); the number is the home's transaction's, read on the home's log
+// under the audit's lock (nextAuditNumber) and never on this log's — auditRow reads its own there.
 func migrateRow(ctx context.Context, tx *sql.Tx, seq int64, a store.AuditRow, b *store.Bundle, detail map[string]any) error {
 	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers and counts
 	if err != nil {
@@ -766,11 +767,7 @@ func migrateRow(ctx context.Context, tx *sql.Tx, seq int64, a store.AuditRow, b 
 	if err != nil {
 		return fmt.Errorf("the audit detail: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_log (seq, at, action, bundle_id, path, changed, data)
-		VALUES ($1, clock_timestamp(), $2, $3, $4, true, $5::jsonb)`, seq, a.Action, b.ID, b.Slug, data); err != nil {
-		return mapErr(err)
-	}
-	return nil
+	return insertAuditRow(ctx, tx, seq, a.Action, &b.ID, b.Slug, true, data)
 }
 
 // baseTableNames is the tables that hold a base's rows, in baseTables' order.
