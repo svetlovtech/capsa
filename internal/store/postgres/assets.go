@@ -12,16 +12,18 @@ import (
 )
 
 // The asset's row, written by the concept's own write (concepts_write.go): in the create lane an insert, in the
-// changed lane an upsert by the concept — one row for one concept — and never in a write that changes nothing,
-// where the row stands as it was. Last of the lanes and before the audit row: a refused write leaves no row.
+// changed lane an upsert by the concept — one row for one concept — and in a write that changes the concept
+// nothing, by the row's facts alone (renewAsset): where the write's source hash is not the row's, or where the
+// row is gone and the write's state is not, the row is set anew; elsewhere the row stands as it was, marked.
+// Last of the lanes and before the audit row: a refused write leaves no row.
 //
 // The order of the locks is one, and no request takes it otherwise: the bundle's row (holdBase, FOR SHARE), then
 // the connection's (holdListing, FOR SHARE; the UPDATEs of ConnectionSynced, ConnectionReconciled and
 // UpdateConnection), then the concept's (the UPDATEs of changeConcept, liveAgain, putAway and holdUnchanged), then
-// the asset's (namedSince, FOR SHARE; the UPDATEs of the upsert, of markAsset and of ConnectionSynced's marks), and
-// the audit's advisory lock last. No request takes an asset's row before its concept's; ConnectionSynced takes the
-// connection's and then the assets' with no concept between; nothing holding an asset's row waits for a connection's
-// or a concept's — so no two stand in a cycle.
+// the asset's (namedSince and renewAsset, FOR SHARE; the UPDATEs of the upsert, of markAsset and of
+// ConnectionSynced's marks), and the audit's advisory lock last. No request takes an asset's row before its
+// concept's; ConnectionSynced takes the connection's and then the assets' with no concept between; nothing
+// holding an asset's row waits for a connection's or a concept's — so no two stand in a cycle.
 
 // assetOf refuses, before anything is sent, an asset the write carries on a concept of another type and one
 // whose facts are not well-formed.
@@ -77,7 +79,7 @@ func insertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput)
 	return mapErr(tx.QueryRowContext(ctx, putAsset(false)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
 }
 
-// upsertAsset is the changed lane's row: the facts set anew under the concept.
+// upsertAsset is a changed lane's row, and the row renewAsset sets anew: the facts set anew under the concept.
 func upsertAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
 	return mapErr(tx.QueryRowContext(ctx, putAsset(true)+` RETURNING id`, assetArgs(id, a)...).Scan(new(int64)))
 }
@@ -163,10 +165,12 @@ func holdUnchanged(ctx context.Context, tx *sql.Tx, id int64, version int) error
 	return nil
 }
 
-// markAsset is the unchanged lane's write to the row: a write that changes nothing sends no row, and two things of
-// the file are its own — the mark it carries (AssetInput.Listed), and its connection where the row has none. The
-// mark is what a live change's page names the file with under the listing, whatever the write's lane; the greater
-// of the row's and the write's is kept, as putAsset keeps it. The other lanes take the mark with the row.
+// markAsset is a write that leaves the concept's content as it stands writing to the row: the row itself is not
+// sent, and two things of the file are its own — the mark it carries (AssetInput.Listed), and its connection
+// where the row has none. The mark is what a live change's page names the file with under the listing, whatever
+// the write's lane; the greater of the row's and the write's is kept, as putAsset keeps it. The other lanes take
+// the mark with the row. The answer is the rows the statement moved — one where a mark stood above the row's or a
+// row was claimed, zero where the row stands as it was.
 //
 // The claim: a connection dropped leaves its rows with no connection, and a connection made again under the same
 // title lists the same files — the concept's body is the same, so the write changes nothing, and the row would
@@ -174,19 +178,53 @@ func holdUnchanged(ctx context.Context, tx *sql.Tx, id int64, version int) error
 // connection kind with no connection is taken by the write's connection, with the write's external id and its mark
 // alone — the dropped connection's number says nothing of the new one's listing, and kept it would stand against
 // it. An upload's row is never claimed: it is of another kind.
-func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) error {
+func markAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) (int64, error) {
 	if a.Listed <= 0 && a.ConnectionID == 0 {
-		return nil
+		return 0, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE assets SET
+	moved, err := tx.ExecContext(ctx, `UPDATE assets SET
 		connection_id = COALESCE(connection_id, $3),
 		external_id = CASE WHEN connection_id IS NULL THEN $4 ELSE external_id END,
 		listed = CASE WHEN connection_id IS NULL THEN $1 ELSE GREATEST(listed, $1) END
-		WHERE concept_id = $2 AND (connection_id = $3 OR (connection_id IS NULL AND kind = $5 AND $3 <> 0))`,
-		a.Listed, id, a.ConnectionID, a.ExternalID, store.AssetConnection); err != nil {
-		return mapErr(err)
+		WHERE concept_id = $2 AND (connection_id = $3 OR (connection_id IS NULL AND kind = $5 AND $3 <> 0))
+			AND (connection_id IS NULL OR listed < $1)`,
+		a.Listed, id, a.ConnectionID, a.ExternalID, store.AssetConnection)
+	if err != nil {
+		return 0, mapErr(err)
 	}
-	return nil
+	n, err := moved.RowsAffected()
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return n, nil
+}
+
+// renewAsset is the row of a write that leaves the concept's content as it stands — the unchanged lane and the
+// revival lane — decided by the row's facts, under the concept's row the lane holds already. Where one of the
+// write's kind stands under the concept it is read for share, and set anew — by upsertAsset: pending, fetched
+// again — only where the write's source hash is not empty and the row's is distinct from it, or where the row is
+// gone and the write's state is not. Never by the state alone: a connection's change always carries pending, and
+// a row ready with the write's hash is the write's — set anew, it would be fetched again at every pass; one
+// pending or failed with the write's hash stands as it is, the worker's own attempts. Elsewhere, and where no row
+// of the kind stands, the row is marked as before (markAsset), which writes nothing where none stands. An
+// upload's row is never read for this, never claimed and never set anew. The answer says whether anything of the
+// row moved: it was set anew, a mark moved or a row was claimed.
+func renewAsset(ctx context.Context, tx *sql.Tx, id int64, a *store.AssetInput) (bool, error) {
+	if a.Kind == store.AssetConnection {
+		var hash sql.NullString
+		var state string
+		err := tx.QueryRowContext(ctx, `SELECT source_hash, state FROM assets WHERE concept_id = $1 AND kind = $2 FOR SHARE`, id, a.Kind).
+			Scan(&hash, &state)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, mapErr(err)
+		}
+		if err == nil && ((a.SourceHash != "" && (!hash.Valid || hash.String != a.SourceHash)) ||
+			(state == store.AssetGone && a.State != store.AssetGone)) {
+			return true, upsertAsset(ctx, tx, id, a)
+		}
+	}
+	n, err := markAsset(ctx, tx, id, a)
+	return n > 0, err
 }
 
 // assetColumns is a row of the assets as GetAsset and AssetsWaiting read it.

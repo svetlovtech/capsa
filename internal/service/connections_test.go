@@ -506,6 +506,65 @@ func rivalFile(id string) source.Change {
 	return source.Change{ExternalID: "id:" + id, Name: id + ".txt", MediaType: "text/plain", Size: 3, Hash: "h-" + id}
 }
 
+// aHashAloneRival is a connection of the rival's provider with one file its log named once, and the pass's
+// change of that file under the hash named: the name, the type, the size and the time are the concept's body,
+// the hash is the row's — so a change of the hash alone builds the stored concept byte for byte.
+func aHashAloneRival(t *testing.T) (f *connectionFixture, c *store.Connection, bundle *store.Bundle, change func(hash string) ConnectionCounts) {
+	t.Helper()
+	f = newConnectionFixture(t)
+	rival := &listingRival{}
+	reg := &source.Registry{}
+	reg.Register("rival", func(source.Options, json.RawMessage) (source.Source, error) { return rival, nil })
+	f.svc.SetSources(reg)
+	c, err := f.svc.CreateConnection(t.Context(), f.tok, f.slug, &ConnectionInput{Provider: "rival", Title: "r", Root: "x", MaxMB: 1, Secret: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	bundle, err = f.repo.BundleByID(t.Context(), c.BundleID)
+	require.NoError(t, err)
+	change = func(hash string) ConnectionCounts {
+		t.Helper()
+		ch := rivalFile("b")
+		ch.Hash = hash
+		counts := ConnectionCounts{}
+		skipped, err := f.svc.applyChange(t.Context(), f.repo, bundle, c, &ch, &counts)
+		require.NoError(t, err)
+		require.False(t, skipped)
+		return counts
+	}
+	assert.Equal(t, ConnectionCounts{Changes: 1, Created: 1}, change("h-b"), "the log named the file once")
+	return f, c, bundle, change
+}
+
+// A change whose hash alone differs writes the concept nothing, and the store sets the file's row anew by its
+// facts: pending, the new hash, to be fetched again. The pass counts it updated; the concept's version stands.
+// Before, the row kept its old hash and the new bytes were never fetched.
+func TestConnectionPassSetsTheRowAnewWhereTheHashAloneMoved(t *testing.T) {
+	f, c, _, change := aHashAloneRival(t)
+	_, p, v := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, ConnectionCounts{Changes: 1, Updated: 1}, change("h-b-again"), "counted updated")
+	a, again, version := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, p, again, "the same concept")
+	assert.Equal(t, v, version, "the concept's version stands: the write changed nothing")
+	assert.Equal(t, "h-b-again", a.SourceHash, "the row carries the new hash")
+	assert.Equal(t, store.AssetPending, a.State)
+}
+
+// The same change over a concept a hand put in the trash between the pages: the write of the content the concept
+// holds brings it back, and the row is written with it — pending, the new hash, one version on. Before, the
+// revival marked the row alone and the file stayed as the trash found it.
+func TestConnectionPassBringsATrashedFileBackWithTheHashAloneMoved(t *testing.T) {
+	f, c, bundle, change := aHashAloneRival(t)
+	_, p, v := f.asset(t, c.ID, "id:b")
+	_, err := f.repo.TrashConcept(t.Context(), bundle.ID, p, store.WriteOptions{ExpectedVersion: v}, store.AuditRow{Action: store.ActionConceptDelete})
+	require.NoError(t, err, "a hand put the concept in the trash between the pages")
+	assert.Equal(t, ConnectionCounts{Changes: 1, Updated: 1}, change("h-b-once-more"), "counted updated")
+	a, _, version := f.asset(t, c.ID, "id:b")
+	assert.Equal(t, v+1, version, "live again, one version on")
+	assert.Equal(t, "h-b-once-more", a.SourceHash, "the row carries the new hash")
+	assert.Equal(t, store.AssetPending, a.State)
+	_, err = f.repo.GetConcept(t.Context(), bundle.ID, p)
+	require.NoError(t, err, "the concept is live, not in the trash")
+}
+
 // relistLeavingBBehind lists a and b in two pages, then relists the folder with one page that names a alone: b is
 // absent, and its concept is a Task another token holds the lease of, so its gone-write is refused and b is left
 // as it stands — the second listing's number stands on the connection. The page of one each makes every absent a

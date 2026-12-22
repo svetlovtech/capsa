@@ -70,6 +70,9 @@ func Connections(t *testing.T, newStore Factory) {
 		aFileOfADroppedConnectionIsClaimedByItsNextOne(t, newStore)
 		aLiveWriteNamesItsFileUnderTheListing(t, newStore)
 		aRevivedWriteNamesItsFileUnderTheListing(t, newStore)
+		aHashAloneMakesTheRowNew(t, newStore)
+		aRevivalWritesTheRowByItsFacts(t, newStore)
+		anUnchangedWriteWritesItsRowWhereTheRowMoved(t, newStore)
 		aStalePassKeepsTheNewerMark(t, newStore)
 		aMarkIsANumberOfOneConnection(t, newStore)
 		aTrashIsHeldToTheListing(t, newStore)
@@ -739,12 +742,19 @@ func goneWrite(r store.Store, b *store.Bundle, connID int64, ext string, listing
 	return res, nil
 }
 
-// connectionAsset seeds an asset a pass took: pending, the connection's, under files/<ext>.
+// connectionAsset seeds an asset a pass took: pending, the connection's, under files/<ext>, the hash a source
+// that gives none leaves empty.
 func connectionAsset(t *testing.T, r store.Store, b *store.Bundle, connID int64, ext string) {
+	t.Helper()
+	connectionAssetHashed(t, r, b, connID, ext, "", store.AssetPending)
+}
+
+// connectionAssetHashed is connectionAsset with the source's hash and the state named.
+func connectionAssetHashed(t *testing.T, r store.Store, b *store.Bundle, connID int64, ext, hash, state string) {
 	t.Helper()
 	_, err := r.UpsertConceptIn(t.Context(), assetConcept(b.ID, "files/"+ext, ext), b, "tok", store.WriteOptions{Asset: &store.AssetInput{
 		ConnectionID: connID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
-		MediaType: "application/pdf", Size: 12, State: store.AssetPending}})
+		MediaType: "application/pdf", Size: 12, SourceHash: hash, State: state}})
 	require.NoError(t, err)
 }
 
@@ -1008,6 +1018,185 @@ func aRevivedWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	assert.Greater(t, version, gone, "the revival is a write")
 	require.ErrorIs(t, goneUnderListing(r, b, made.ID, "ext-1", page.Number), store.ErrAssetNamed, "the row carries the number")
+}
+
+// aHashAloneMakesTheRowNew: a change whose hash alone differs builds the stored concept byte for byte — the name,
+// the type, the size and the time are the body's; the hash is the row's — so the write takes the unchanged lane,
+// and the file's row is decided by its facts under the concept's row. The write's hash the row's: nothing moves and
+// the write writes no row to the feed; a row read with that hash stays read — the write's state alone sets nothing
+// anew. Another hash: the row is set anew, pending with it, to be fetched again; the concept stands, no version.
+func aHashAloneMakesTheRowNew(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAssetHashed(t, r, b, made.ID, "ext-1", "h1", store.AssetPending)
+	connectionAssetHashed(t, r, b, made.ID, "ext-2", "h1", store.AssetRead)
+	again := func(ext, hash string) (store.UpsertConceptResult, *store.Asset) {
+		t.Helper()
+		res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+ext, ext), b, "tok", store.WriteOptions{
+			Audit: &store.AuditRow{Actor: "tok", Action: store.ActionAssetUpsert},
+			Asset: &store.AssetInput{ConnectionID: made.ID, ExternalID: ext, Kind: store.AssetConnection, Name: ext, Path: "folder-1/" + ext,
+				MediaType: "application/pdf", Size: 12, SourceHash: hash, State: store.AssetPending}})
+		require.NoError(t, err)
+		a, _, version, err := r.AssetByExternal(ctx, made.ID, ext)
+		require.NoError(t, err)
+		assert.Equal(t, res.Version, version, "the version the write answered is the row's")
+		return res, a
+	}
+	// rows is the audit log's rows of one path — the feed hides a row that changed nothing, and these are the rows
+	// that lane writes.
+	rows := func(path string) int {
+		t.Helper()
+		entries, err := r.AuditAfter(ctx, 0, 500)
+		require.NoError(t, err)
+		n := 0
+		for i := range entries {
+			if entries[i].Path == path {
+				n++
+			}
+		}
+		return n
+	}
+
+	// The write's hash is the row's: nothing of the row moves — a file read stays read — and no row is written.
+	before := rows("files/ext-1")
+	res, a := again("ext-1", "h1")
+	assert.False(t, res.Changed)
+	assert.Equal(t, "h1", a.SourceHash)
+	assert.Equal(t, before, rows("files/ext-1"), "nothing moved: the write writes no row")
+	res, a = again("ext-2", "h1")
+	assert.False(t, res.Changed)
+	assert.Equal(t, store.AssetRead, a.State, "a row the write's hash made is the write's: its state alone sets nothing anew")
+	assert.Equal(t, before, rows("files/ext-1"), "nothing moved here either")
+	assert.Zero(t, rows("files/ext-2"), "the seed carries no row, and the write wrote none")
+
+	// The hash alone differs: the row is set anew and the write's row stands in the feed; the concept's stands.
+	res, a = again("ext-1", "h2")
+	assert.False(t, res.Changed, "the concept is written not")
+	assert.Equal(t, 1, res.Version, "no version")
+	assert.Equal(t, "h2", a.SourceHash, "the row carries the write's hash")
+	assert.Equal(t, store.AssetPending, a.State)
+	assert.Equal(t, before+1, rows("files/ext-1"), "the row was set anew: one row, the write's")
+}
+
+// aRevivalWritesTheRowByItsFacts: a gone-write took the files — the rows gone, their hashes cleared with them —
+// and the concepts went to the trash after it; a pending write of the content a trashed concept holds brings it
+// back, and the row is written by its facts as of a changed write: gone, it comes back pending — with the write's
+// hash where the write carries one, with none where it carries none. The lane marked alone before: the concept
+// was live over a row gone, and the file was never fetched.
+func aRevivalWritesTheRowByItsFacts(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, time.Now().Add(time.Hour)), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		connectionAssetHashed(t, r, b, made.ID, ext, "h1", store.AssetPending)
+	}
+	gone := map[string]int{}
+	for _, ext := range []string{"ext-1", "ext-2"} {
+		// The gone-write lands and the concept goes to the trash after it.
+		res, err := goneWrite(r, b, made.ID, ext, 0)
+		require.NoError(t, err)
+		gone[ext] = res.Version
+		_, err = r.TrashConcept(ctx, b.ID, "files/"+ext, store.WriteOptions{ExpectedVersion: res.Version}, store.AuditRow{Action: store.ActionConceptDelete})
+		require.NoError(t, err)
+	}
+	for _, tc := range []struct{ ext, hash string }{{"ext-1", "h2"}, {"ext-2", ""}} {
+		res, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/"+tc.ext, "gone"), b, "tok", store.WriteOptions{
+			Audit: &store.AuditRow{Actor: "tok", Action: store.ActionAssetUpsert},
+			Asset: &store.AssetInput{ConnectionID: made.ID, ExternalID: tc.ext, Kind: store.AssetConnection, Name: tc.ext, Path: "folder-1/" + tc.ext,
+				MediaType: "application/pdf", Size: 12, SourceHash: tc.hash, State: store.AssetPending}})
+		require.NoError(t, err)
+		assert.True(t, res.Changed, "%s is live again", tc.ext)
+		assert.Equal(t, gone[tc.ext]+1, res.Version, "%s: one version on", tc.ext)
+		a, _, version, err := r.AssetByExternal(ctx, made.ID, tc.ext)
+		require.NoError(t, err, "the row of %s is read again: its concept is live", tc.ext)
+		assert.Equal(t, gone[tc.ext]+1, version)
+		assert.Equal(t, store.AssetPending, a.State, "%s: a row gone comes back pending", tc.ext)
+		assert.Equal(t, tc.hash, a.SourceHash, "%s: the row carries the write's hash", tc.ext)
+		_, err = r.GetConcept(ctx, b.ID, "files/"+tc.ext)
+		require.NoError(t, err, "the concept is live, not in the trash")
+	}
+}
+
+// anUnchangedWriteWritesItsRowWhereTheRowMoved: a write of the connection kind that changes the concept nothing
+// writes its audit row only where something of the file's row moved — a mark above the row's, a row claimed. A
+// mark the row carries already moves nothing, and no row stands in the feed: a pass that read the connection under
+// one listing and writes its files under it again leaves the feed to the changes. Every other unchanged write — an
+// upload's, one that carries no asset — writes its row as it always did.
+func anUnchangedWriteWritesItsRowWhereTheRowMoved(t *testing.T, newStore Factory) {
+	t.Helper()
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	due := time.Now().Add(time.Hour)
+	made, err := r.CreateConnection(ctx, aConnection(b.ID, due), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	connectionAsset(t, r, b, made.ID, "ext-1")
+	page := &store.ListingPage{Start: true, IDs: []string{"ext-9"}}
+	landed, err := r.ConnectionSynced(ctx, made.ID, "", "list-1", due, nil, page)
+	require.NoError(t, err)
+	require.True(t, landed)
+	live := func(conn int64, listed int) {
+		t.Helper()
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "files/ext-1", "ext-1"), b, "tok", store.WriteOptions{
+			Audit: &store.AuditRow{Actor: "tok", Action: store.ActionAssetUpsert},
+			Asset: &store.AssetInput{ConnectionID: conn, ExternalID: "ext-1", Kind: store.AssetConnection, Name: "ext-1", Path: "folder-1/ext-1",
+				MediaType: "application/pdf", Size: 12, State: store.AssetPending, Listed: listed}})
+		require.NoError(t, err)
+	}
+	// rows is the audit log's rows of one path, as the feed does not show a row that changed nothing.
+	rows := func(path string) int {
+		t.Helper()
+		entries, err := r.AuditAfter(ctx, 0, 500)
+		require.NoError(t, err)
+		n := 0
+		for i := range entries {
+			if entries[i].Path == path {
+				n++
+			}
+		}
+		return n
+	}
+
+	// The mark equal — none, as the row stands — writes no row; a greater one writes one; the one the row carries
+	// already writes none again.
+	before := rows("files/ext-1")
+	live(made.ID, 0)
+	assert.Equal(t, before, rows("files/ext-1"), "the mark equal: no row")
+	live(made.ID, page.Number)
+	assert.Equal(t, before+1, rows("files/ext-1"), "a greater mark: one row")
+	live(made.ID, page.Number)
+	assert.Equal(t, before+1, rows("files/ext-1"), "the mark the row carries already: no row")
+
+	// A row claimed — the connection dropped and made again under its title — is a move too: one row, with the
+	// write's mark; and the same write under the row's new connection writes none.
+	require.NoError(t, r.DeleteConnection(ctx, made.ID, connectionAudit(store.ActionConnectionDelete, "admin:ada", nil)))
+	again, err := r.CreateConnection(ctx, aConnection(b.ID, due), connectionSecret, store.AuditRow{Action: store.ActionConnectionCreate})
+	require.NoError(t, err)
+	live(again.ID, page.Number+1)
+	assert.Equal(t, before+2, rows("files/ext-1"), "the row was claimed: one row")
+	live(again.ID, page.Number+1)
+	assert.Equal(t, before+2, rows("files/ext-1"), "nothing moved after the claim: no row")
+
+	// An upload's unchanged write and one that carries no asset write their rows as they always did.
+	put := func(o store.WriteOptions) {
+		t.Helper()
+		_, err := r.UpsertConceptIn(ctx, assetConcept(b.ID, "notes/one", "one"), b, "tok", o)
+		require.NoError(t, err)
+	}
+	audit := &store.AuditRow{Actor: "tok", Action: store.ActionFilePut}
+	put(store.WriteOptions{Audit: audit, Asset: upload("notes/one", assetSum(1), 1, store.AssetRead)})
+	before = rows("notes/one")
+	put(store.WriteOptions{Audit: audit, Asset: upload("notes/one", assetSum(1), 1, store.AssetRead)})
+	assert.Equal(t, before+1, rows("notes/one"), "an upload's unchanged write writes its row")
+	put(store.WriteOptions{Audit: audit})
+	assert.Equal(t, before+2, rows("notes/one"), "a write that carries no asset writes its row")
 }
 
 // aNumberAnEmptyListingTookIsNeverTakenAgain: a listing that named no file leaves no mark, and a replacement

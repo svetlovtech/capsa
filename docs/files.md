@@ -383,7 +383,16 @@ is kept in the database (`connections.cursor`), a pass reads at most N changes
 (`CAPSA_CONNECTION_PAGE`, 100), each change upserts its row of `assets` — a new
 hash is `pending`, the same hash again changes nothing, a deletion is `gone`
 and its concept goes to the trash — and the cursor is written with the last
-change of the page, the audit row last. A provider that refuses (a 429, a 5xx,
+change of the page, the audit row last. A new hash makes the row new where it
+is the alone thing that moved: a change whose name, size and time are the
+stored concept's writes the concept nothing, and that write sets the row anew
+by its facts — `pending`, the new hash, fetched again — while the same hash
+again moves neither the row nor the audit log; a row ready with the write's
+hash is the write's, by its state alone nothing is set anew. A write that
+brings a concept back from the trash writes its file's row the same way: a row
+`gone` comes back `pending`. A write of the connection's kind that changes the
+concept nothing writes its audit row only where the file's row moved — a new
+hash, a mark above the row's, a row claimed. A provider that refuses (a 429, a 5xx,
 a timeout) ends the pass with nothing written past the last change that stood:
 the connection's `backoff` grows and its `next_pass_at` moves by the doubled
 delay, a minute to an hour; a token that ran out marks the connection `refused`
