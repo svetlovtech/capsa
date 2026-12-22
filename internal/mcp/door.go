@@ -79,13 +79,18 @@ func (s *Server) MaxResultBytes() int { return s.opts.MaxResultBytes }
 
 func (s *Server) Log() *slog.Logger { return s.opts.Logger }
 
+// listingTasks marks a task page's cursor made by the door: a concept listing's cursor — the same bundle
+// and prefix, no status — is told from it by this alone. The built-in task_list's cursor carries none;
+// its shape predates the marker.
+const listingTasks = "tasks"
+
 func (s *Server) PageCursor(bundle, prefix, status, after string) string {
-	return encodeCursor(&cursor{Bundle: bundle, Prefix: prefix, Status: status, After: after})
+	return encodeCursor(&cursor{Listing: listingTasks, Bundle: bundle, Prefix: prefix, Status: status, After: after})
 }
 
 func (s *Server) TaskPage(c, bundle, prefix, status string) (after string, ok bool) {
 	page, err := decodeCursor(c)
-	if err != nil || page.Bundle != bundle || page.Prefix != prefix || page.Status != status {
+	if err != nil || page.Listing != listingTasks || page.Bundle != bundle || page.Prefix != prefix || page.Status != status {
 		return "", false
 	}
 	return page.After, true

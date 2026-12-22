@@ -42,7 +42,7 @@ func TestAPluginsHandlerRefusesAsTheDoorDoes(t *testing.T) {
 func TestATaskPageCursorIsTheDoors(t *testing.T) {
 	s := New(nil, &Options{})
 	c := s.PageCursor("ops", "tasks/", "open", "tasks/b")
-	assert.Equal(t, encodeCursor(&cursor{Bundle: "ops", Prefix: "tasks/", Status: "open", After: "tasks/b"}), c)
+	assert.Equal(t, encodeCursor(&cursor{Listing: listingTasks, Bundle: "ops", Prefix: "tasks/", Status: "open", After: "tasks/b"}), c)
 	after, ok := s.TaskPage(c, "ops", "tasks/", "open")
 	require.True(t, ok)
 	assert.Equal(t, "tasks/b", after)
@@ -52,4 +52,10 @@ func TestATaskPageCursorIsTheDoors(t *testing.T) {
 	}
 	_, ok = s.TaskPage("not-a-cursor", "ops", "tasks/", "open")
 	assert.False(t, ok)
+	// A cursor without the marker is another listing's, whatever else it carries: a concept listing's —
+	// the same bundle and prefix, and no status — and the built-in task_list's.
+	for _, other := range []*cursor{{Bundle: "ops", Prefix: "tasks/", After: "tasks/b"}, {Bundle: "ops", Prefix: "tasks/", Status: "open", After: "tasks/b"}} {
+		_, ok = s.TaskPage(encodeCursor(other), other.Bundle, other.Prefix, other.Status)
+		assert.False(t, ok, "%v", other)
+	}
 }

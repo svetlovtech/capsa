@@ -24,8 +24,9 @@ type cursor struct {
 	Status string `json:"s"`
 	All    bool   `json:"a"`
 	After  string `json:"after"`
-	// Listing names a listing that is neither a concept's nor a task's page
-	// (a literal search); empty for those two, whose shape predates it.
+	// Listing names the listing a cursor was made for: a task page's made by the door (listingTasks),
+	// and a listing that is neither a concept's nor a task's page (a literal search). Empty for a
+	// concept's page and for the built-in task_list's, whose shapes predate it.
 	Listing string `json:"l,omitempty"`
 	// A literal search's position (memory_grep; Listing is "grep"): the
 	// concept After names and the count of its matching lines shown. Of
