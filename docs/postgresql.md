@@ -1712,10 +1712,13 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   (the source hash alone moved, or the row was gone and the file is back) — so a file a live
   change names under a listing is never absent from it, from the write on and not from the page's landing. A
   write that carries none leaves the mark as it stands.
-- **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
-  asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
-  answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row
-  `file.fetch` (the asset's id and the hash) is written only where it landed; an unknown path is `ErrNotFound`.
+- **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the source
+  hash the asker read, the hash the asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM
+  NULLIF($5, '') AND state = $6 AND source_hash IS NOT DISTINCT FROM NULLIF($7, '')` — and answers false
+  where the row is no longer as it was read: another ask stored the bytes first, or a write set the row anew
+  under the ask with another source hash — still with no hash and pending — whose bytes the ask's are not. The
+  audit row `file.fetch` (the asset's id and the hash) is written only where it landed; an unknown path is
+  `ErrNotFound`.
 
 ### The announcement of a lease (`0029_lease_announced.sql`)
 

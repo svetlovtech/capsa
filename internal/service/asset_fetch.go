@@ -55,11 +55,23 @@ func (s *Service) fetchAsset(ctx context.Context, tok *store.Token, b *store.Bun
 	if err := fs.Put(ctx, file.sum, file.size, file.f); err != nil {
 		return nil, nil, fmt.Errorf("fetch asset: the store: %w", err)
 	}
-	// The guard is the row as the asker read it: no hash, pending. Another ask that landed first answers false,
-	// and the bytes are the store's by their hash all the same.
-	if _, err := repo.AssetFetched(ctx, b, conceptPath, "", file.sum, store.AuditRow{TokenID: tok.ID, Actor: tok.Name,
-		Action: store.ActionFileFetch, Extra: map[string]any{"sha256": file.sum}}); err != nil {
+	// The guard is the row as the asker read it: no hash, pending, the source hash it read. Another ask that
+	// landed first answers false, and the bytes are the store's by their hash all the same. A row set anew under
+	// the ask — the file changed at the source and a write carried its new hash — answers false with its hash
+	// moved: the bytes the ask fetched are not the row's, and nothing of them is served.
+	landed, err := repo.AssetFetched(ctx, b, conceptPath, a.SourceHash, "", file.sum, store.AuditRow{TokenID: tok.ID, Actor: tok.Name,
+		Action: store.ActionFileFetch, Extra: map[string]any{"sha256": file.sum}})
+	if err != nil {
 		return nil, nil, fmt.Errorf("asset fetched: %w", err)
+	}
+	if !landed {
+		now, err := repo.GetAsset(ctx, b, conceptPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("fetch asset: %w", err)
+		}
+		if now.SourceHash != a.SourceHash {
+			return nil, nil, fmt.Errorf("%w: the file changed under the ask; the next ask fetches it", ErrVersionConflict)
+		}
 	}
 	out := *a
 	out.SHA256, out.State = file.sum, store.AssetRead

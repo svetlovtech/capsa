@@ -387,6 +387,60 @@ func TestConnectionAssetIsFetchedOnDemand(t *testing.T) {
 	assert.Empty(t, lost.SHA256, "nothing was written for it")
 }
 
+// mediaRival is the source's client with another writer's step between an ask's read of the row and its
+// completion: under answers once, as the media the ask fetched has come back.
+type mediaRival struct {
+	rt    http.RoundTripper
+	under func()
+	armed bool
+	err   error
+}
+
+func (r *mediaRival) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.rt.RoundTrip(req)
+	if r.armed && strings.Contains(req.URL.RawQuery, "alt=media") {
+		r.armed = false
+		r.under()
+	}
+	return resp, err
+}
+
+// A fetch on demand under a write: the file moved on to another source hash between the ask's read of the row and
+// its completion — a change's write or the unchanged lane's renewal sets the row anew, pending and with no hash
+// still. The bytes the ask fetched are not the row's: nothing is written, the ask is refused, and the row stands
+// for the next ask. A with-the-server test: the pass, the ask and the rival's write.
+func TestConnectionAssetFetchIsRefusedWhereTheHashMovedUnderTheAsk(t *testing.T) {
+	f := newConnectionFixture(t)
+	f.svc.SetFileDir(t.TempDir())
+	b, err := f.svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	f.fake.SetList(map[string]gdrivetest.ListPage{"": {Files: []gdrivetest.File{f.driveFile("f1", "notes.txt", "12", "aa")}}})
+	f.fake.SetFiles(map[string]gdrivetest.File{
+		"f1": {ID: "f1", Name: "notes.txt", MimeType: "text/plain", Size: "12", MD5: "aa", Parents: []string{"root-folder"}},
+	}, map[string][]byte{"f1": []byte("hello, drive")})
+	c := f.connect(t)
+	_, err = f.svc.ConnectionPass(t.Context())
+	require.NoError(t, err)
+	_, p, _ := f.asset(t, c.ID, "f1")
+
+	// The rival's write lands as the media comes back: the row anew under another source hash, pending, with no hash.
+	rival := &mediaRival{rt: gdrivetest.Client(f.fake).Transport, armed: true}
+	rival.under = func() {
+		_, rival.err = f.db.ExecContext(t.Context(), `UPDATE assets SET source_hash = 'bb', sha256 = NULL, state = $1
+			WHERE connection_id = $2 AND external_id = 'f1'`, store.AssetPending, c.ID)
+	}
+	f.svc.SetSourceClient(&http.Client{Transport: rival})
+
+	_, _, err = f.svc.OpenAsset(t.Context(), f.tok, f.slug, p)
+	require.NoError(t, rival.err, "the rival's write")
+	assert.ErrorIs(t, err, ErrVersionConflict, "the file changed under the ask: %v", err)
+	kept, err := f.repo.GetAsset(t.Context(), b, p)
+	require.NoError(t, err)
+	assert.Empty(t, kept.SHA256, "the bytes the ask fetched are not the row's: nothing was written")
+	assert.Equal(t, store.AssetPending, kept.State)
+	assert.Equal(t, "bb", kept.SourceHash)
+}
+
 // listingRival is a provider whose pages of a listing a test names, each a function: one keeps the page before
 // the pass does, as another replica's write of the same page would.
 type listingRival struct {

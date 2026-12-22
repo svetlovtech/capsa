@@ -510,8 +510,10 @@ bare listing cursor of a first pass in progress is followed as it was.
 
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
-their hash, and the asset's `sha256` is written: the next ask opens the store.
-Never on a write's path, never in the pass.
+their hash, and the asset's `sha256` is written under the row as the ask read it
+— no hash, pending, the same source hash: a file that moved on to another hash
+under the ask is refused, and the next ask fetches it. Never on a write's path,
+never in the pass.
 
 ### 4. A connection
 
