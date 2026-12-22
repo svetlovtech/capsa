@@ -136,7 +136,7 @@ func (t *tokens) mintForAccount(ctx context.Context, minter *store.Session, acto
 		extra["by"] = minter.UserID // who made it: an identifier, as the account's; the actor names the command line's
 	}
 	tok, err := t.mintUnderName(ctx, m.req.name, func() (*store.Token, error) {
-		return t.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
+		return t.svc.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
