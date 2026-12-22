@@ -24,7 +24,7 @@ func TestWorkerRunsTheTasksPassesOnlyWhileThePluginIsOn(t *testing.T) {
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
-	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	_, tok, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	// A claim stores `lease_until`; the fixture moves it into the past with the server's own clock.
 	ranOut := func(title string) string {

@@ -184,7 +184,7 @@ func TestTaskContextWithoutProviderTitleOrBundle(t *testing.T) {
 	// A token restricted to another bundle.
 	_, _, err = f.svc.PutConcept(t.Context(), writer, "another", "notes/one", "---\ntype: Note\ntitle: Elsewhere\n---\nAnother bundle.")
 	require.NoError(t, err)
-	_, stranger, err := f.svc.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
+	_, stranger, err := f.svc.tokens.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
 	require.NoError(t, err)
 	_, err = f.svc.TaskContext(t.Context(), stranger, contextSlug, contextTask)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers as an unknown one")

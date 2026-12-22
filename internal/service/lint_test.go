@@ -47,7 +47,7 @@ func TestLintStoredBundle(t *testing.T) {
 
 	_, err = svc.CreateBundle(t.Context(), "admin", fixtureOther, "", "")
 	require.NoError(t, err)
-	_, other, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{fixtureOther})
+	_, other, err := svc.tokens.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{fixtureOther})
 	require.NoError(t, err)
 	_, err = svc.LintBundle(t.Context(), other, "kb", okf.LintOptions{})
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")

@@ -199,7 +199,7 @@ func TestMemoryGetListEntryThatCannotBeRead(t *testing.T) {
 	// The token's bundle restriction: a path of another bundle is an entry with the error of an unknown
 	// one, and the call's bundle outside the token's list refuses the call, as on any read.
 	f.put(t, "other", "notes/secret", "---\ntype: Note\n---\nHidden.\n")
-	plain, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	plain, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	f.plain["ops-only"] = plain
 	restricted := f.endpoint(t, f.plain["ops-only"])

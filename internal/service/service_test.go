@@ -84,7 +84,7 @@ func releaseOnce(t *testing.T, ch chan struct{}) func() {
 func token(t *testing.T, svc *Service, scopes ...string) *store.Token {
 	t.Helper()
 	tokenSeq++
-	_, tok, err := svc.CreateToken(t.Context(), "agent", "agent-"+strconv.Itoa(tokenSeq), scopes, nil)
+	_, tok, err := svc.tokens.CreateToken(t.Context(), "agent", "agent-"+strconv.Itoa(tokenSeq), scopes, nil)
 	require.NoError(t, err)
 	return tok
 }
@@ -542,31 +542,31 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	require.ErrorIs(t, err, ErrExists, "a slug is unique")
 
 	// Bundle restriction: the token may touch ops, not another bundle.
-	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureOps})
+	plaintext, tok, err := svc.tokens.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureOps})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(plaintext, "sk-capsa-"))
 	assert.Len(t, plaintext, 41)
 	assert.Equal(t, plaintext[:16], tok.Prefix)
 	assert.NotContains(t, tok.TokenHash, plaintext, "only the hash is stored")
 
-	got, err := svc.Authenticate(t.Context(), plaintext)
+	got, err := svc.tokens.Authenticate(t.Context(), plaintext)
 	require.NoError(t, err)
 	assert.Equal(t, tok.ID, got.ID)
-	_, err = svc.Authenticate(t.Context(), plaintext+"x")
+	_, err = svc.tokens.Authenticate(t.Context(), plaintext+"x")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"root"}, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "r", []string{"root"}, nil)
 	require.ErrorIs(t, err, ErrInvalidScope)
 	// The scope that left with Skills is refused by name, as removed.
-	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"write", "skills"}, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "r", []string{"write", "skills"}, nil)
 	require.ErrorIs(t, err, ErrInvalidScope)
 	require.ErrorContains(t, err, `unknown scope: "skills"`)
 	require.ErrorContains(t, err, "removed")
-	_, _, err = svc.CreateToken(t.Context(), "admin", "r", nil, []string{"ghost"})
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "r", nil, []string{"ghost"})
 	require.ErrorIs(t, err, ErrNoBundle)
-	_, _, err = svc.CreateToken(t.Context(), "admin", " ", nil, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", " ", nil, nil)
 	require.Error(t, err)
-	_, _, err = svc.CreateToken(t.Context(), "admin", "default", nil, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "default", nil, nil)
 	require.NoError(t, err, "no scopes means read, no bundles means all")
 
 	// Bundle restriction: the token may touch ops, not another bundle.
@@ -576,13 +576,13 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
 	require.ErrorIs(t, err, ErrNoBundle, "another bundle answers as an unknown one")
-	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
-	_, err = svc.Authenticate(t.Context(), plaintext)
+	require.NoError(t, svc.tokens.RevokeToken(t.Context(), "admin", tok.ID))
+	_, err = svc.tokens.Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, ErrForbidden)
-	list, err := svc.ListTokens(t.Context())
+	list, err := svc.tokens.ListTokens(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
-	require.ErrorIs(t, svc.RevokeToken(t.Context(), "admin", "00000000-0000-0000-0000-000000000000"), store.ErrNotFound)
+	require.ErrorIs(t, svc.tokens.RevokeToken(t.Context(), "admin", "00000000-0000-0000-0000-000000000000"), store.ErrNotFound)
 
 	st, err := svc.Stats(t.Context())
 	require.NoError(t, err)
@@ -594,7 +594,7 @@ func TestTokenScopesAndBundles(t *testing.T) {
 // carries never the value: the secret exists on the minting command's answer alone.
 func TestATokenMintNamesItsPrefixInTheAudit(t *testing.T) {
 	svc, _ := newService(t, nil)
-	plaintext, _, err := svc.CreateToken(t.Context(), "admin", "audit", []string{store.ScopeRead}, nil)
+	plaintext, _, err := svc.tokens.CreateToken(t.Context(), "admin", "audit", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	entries, err := svc.repo.RecentAudit(t.Context(), 10)
 	require.NoError(t, err)
@@ -790,7 +790,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 	// The same restriction on a write: the token reads and writes alpha only.
-	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
+	_, reader, err := svc.tokens.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
 	require.NoError(t, err)
 
 	only := func(res *Result) []string {

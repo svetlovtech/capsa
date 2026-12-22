@@ -48,11 +48,6 @@ func (t *tokens) CreateToken(ctx context.Context, actor, name string, scopes, bu
 	return t.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles})
 }
 
-// CreateToken is the tokens's method, reached through the service.
-func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
-	return s.tokens.CreateToken(ctx, actor, name, scopes, bundles)
-}
-
 // The two names the server's rule reads in a tool group list: core is within memory, and memory
 // cannot be turned off — only narrowed to core.
 const (
@@ -92,11 +87,6 @@ func (t *tokens) ToolGroups() []string {
 	return out
 }
 
-// ToolGroups is the tokens's method, reached through the service.
-func (s *Service) ToolGroups() []string {
-	return s.tokens.ToolGroups()
-}
-
 // toolGroupsOn reads a tool group list as the server does: a name is trimmed and an empty one is
 // dropped. The copy is the caller's own — Config.Tools is never written.
 func toolGroupsOn(list []string) []string {
@@ -117,19 +107,9 @@ func (t *tokens) CreateTokenWithGroups(ctx context.Context, actor, name string, 
 	return t.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools})
 }
 
-// CreateTokenWithGroups is the tokens's method, reached through the service.
-func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
-	return s.tokens.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, tools)
-}
-
 // CreateTokenWithExpiry is a seam the tests read: CreateToken with the token's own tool groups and its life.
 func (t *tokens) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
 	return t.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools, ExpiresAt: expiresAt})
-}
-
-// CreateTokenWithExpiry is the tokens's method, reached through the service.
-func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
-	return s.tokens.CreateTokenWithExpiry(ctx, actor, name, scopes, bundles, tools, expiresAt)
 }
 
 // mintInstalled reads a token as asked for and makes the installation's token. The row is written in the token's
@@ -382,21 +362,11 @@ func (t *tokens) Authenticate(ctx context.Context, plaintext string) (*store.Tok
 	return tok, nil
 }
 
-// Authenticate is the tokens's method, reached through the service.
-func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
-	return s.tokens.Authenticate(ctx, plaintext)
-}
-
 // ListTokens returns every token. A revoked one is under the name it was
 // called: Token.DisplayName.
 func (t *tokens) ListTokens(ctx context.Context) ([]store.Token, error) {
 	tokens, err := t.svc.repo.ListTokens(ctx)
 	return tokens, wrap("list tokens", err)
-}
-
-// ListTokens is the tokens's method, reached through the service.
-func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
-	return s.tokens.ListTokens(ctx)
 }
 
 // ListTokensAs is the listing as the session the request came with: an administrator's session — and no
@@ -411,19 +381,9 @@ func (t *tokens) ListTokensAs(ctx context.Context, sess *store.Session) ([]store
 	return slices.DeleteFunc(tokens, func(t store.Token) bool { return t.UserID != sess.UserID }), nil
 }
 
-// ListTokensAs is the tokens's method, reached through the service.
-func (s *Service) ListTokensAs(ctx context.Context, sess *store.Session) ([]store.Token, error) {
-	return s.tokens.ListTokensAs(ctx, sess)
-}
-
 // RevokeToken is a seam the tests read: RevokeTokenAs with no session, an administrator's.
 func (t *tokens) RevokeToken(ctx context.Context, actor, id string) error {
 	return t.RevokeTokenAs(ctx, nil, actor, id)
-}
-
-// RevokeToken is the tokens's method, reached through the service.
-func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	return s.tokens.RevokeToken(ctx, actor, id)
 }
 
 // RevokeTokenAs revokes a token as the session the request came with: an account revokes its own tokens, and
@@ -442,11 +402,6 @@ func (t *tokens) RevokeTokenAs(ctx context.Context, minter *store.Session, actor
 		extra = map[string]any{"user_id": tok.UserID}
 	}
 	return wrap("revoke token", t.svc.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
-}
-
-// RevokeTokenAs is the tokens's method, reached through the service.
-func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
-	return s.tokens.RevokeTokenAs(ctx, minter, actor, id)
 }
 
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a
@@ -470,11 +425,6 @@ func (t *tokens) RevokeTokenByName(ctx context.Context, actor, name string) erro
 		return wrap("revoke token", store.ErrNotFound)
 	}
 	return nil
-}
-
-// RevokeTokenByName is the tokens's method, reached through the service.
-func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) error {
-	return s.tokens.RevokeTokenByName(ctx, actor, name)
 }
 
 // revokedUnderName says whether a token was revoked under that name: the

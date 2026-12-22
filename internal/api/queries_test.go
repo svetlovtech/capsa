@@ -29,7 +29,7 @@ func logsAPI(t *testing.T) (store.Store, *service.Service, http.Handler, string,
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	plaintext, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	plaintext, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	return st, svc, mux, plaintext, logs
 }
@@ -105,11 +105,11 @@ func TestAdminQueriesFiltered(t *testing.T) {
 	assert.Equal(t, "third", r.obj()["query"])
 	assert.Equal(t, "vector+rerank", r.obj()["mode"])
 
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		path, bearer string

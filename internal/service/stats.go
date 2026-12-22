@@ -56,7 +56,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, wrap("query stats", err)
 	}
-	tokens, err := s.ListTokens(ctx)
+	tokens, err := s.tokens.ListTokens(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -169,7 +169,7 @@ func tokenWithoutWrite(t *testing.T, svc *Service, _ *store.Token) *store.Token 
 // tokenOfAnotherBase is a writer given one base that is not the fixture's.
 func tokenOfAnotherBase(t *testing.T, svc *Service, _ *store.Token) *store.Token {
 	t.Helper()
-	_, tok, err := svc.CreateToken(t.Context(), "agent", "move-other-base", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	_, tok, err := svc.tokens.CreateToken(t.Context(), "agent", "move-other-base", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	tok.BundleIDs = []string{"another-base"}
 	return tok

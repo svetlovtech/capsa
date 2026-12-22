@@ -210,7 +210,7 @@ func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	assert.Equal(t, 1, base.listings)
 	assert.Zero(t, inHome.heads, "and never of the home")
 
-	_, _, err = svc.CreateToken(t.Context(), "admin", "beside", []string{store.ScopeRead}, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "beside", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	_, err = svc.Hygiene(t.Context(), reader, "fresh-head")
 	require.NoError(t, err)

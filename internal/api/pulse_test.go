@@ -98,7 +98,7 @@ func TestAdminPulse(t *testing.T) {
 	assert.Len(t, pulsePart(t, r, "changes")["days"].([]any), service.MaxPulseDays, "and at most a year")
 
 	// A bundle outside the token's list is in no count.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r = call(t, h, methodGET, "/api/admin/pulse", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -114,11 +114,11 @@ func TestAdminPulse(t *testing.T) {
 	assert.Equal(t, []map[string]any{{"token": "", "empty": float64(1), "others": float64(0), "queries": float64(2)}}, rowsOf(t, queries["tokens"]),
 		"a search logged under no token is one row under no name")
 
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	// The pulse is the console's, behind read: a read token is answered; a write token is refused naming the scope.
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/pulse", reader, "").status)
-	writeOnly, _, err := svc.CreateToken(t.Context(), nameTest, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/pulse", writeOnly, "").status, "write is not read")
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, methodGET, "/api/admin/pulse", "", "").status)
@@ -161,9 +161,9 @@ func TestAdminPulseListsTheSearches(t *testing.T) {
 	require.NotEmpty(t, ops, "the bundle's identifier, as a row of the listing carries it")
 
 	// Seeker searches its bundle three times — once for what nothing holds — and other searches once, every bundle.
-	_, seeker, err := svc.CreateToken(t.Context(), nameTest, "seeker", []string{store.ScopeRead}, nil)
+	_, seeker, err := svc.Tokens().CreateToken(t.Context(), nameTest, "seeker", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	_, other, err := svc.CreateToken(t.Context(), nameTest, "other", []string{store.ScopeRead}, nil)
+	_, other, err := svc.Tokens().CreateToken(t.Context(), nameTest, "other", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	const secret = "zzzquux"
 	for _, q := range []struct {
@@ -220,7 +220,7 @@ func TestAdminPulseListsTheSearches(t *testing.T) {
 
 	// A restricted admin token: its own bundle's searches — the three of seeker — and never the search of
 	// every bundle, so other is in no row.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r = call(t, h, methodGET, "/api/admin/pulse?days=3", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)

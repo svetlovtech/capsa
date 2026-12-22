@@ -113,7 +113,7 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	// A token restricted to another bundle.
 	_, _, err = f.svc.PutConcept(t.Context(), token(t, f.svc, store.ScopeWrite), "another", "notes/one", "---\ntype: Note\ntitle: Elsewhere\n---\nAnother bundle.")
 	require.NoError(t, err)
-	_, stranger, err := f.svc.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
+	_, stranger, err := f.svc.tokens.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
 	require.NoError(t, err)
 	_, err = f.svc.NearOf(t.Context(), stranger, contextSlug, nearPath)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers as an unknown one")

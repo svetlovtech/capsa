@@ -23,18 +23,18 @@ func TestTheJournalAsASessionReadsIt(t *testing.T) {
 	}
 	signIn := func(login, grants string) *store.Session {
 		t.Helper()
-		_, err := svc.AddUserAs(ctx, "cli:user", login, testPassword, RoleUser, []string{grants})
+		_, err := svc.console.AddUserAs(ctx, "cli:user", login, testPassword, RoleUser, []string{grants})
 		require.NoError(t, err)
-		_, sess, err := svc.Login(ctx, login, testPassword, peer)
+		_, sess, err := svc.console.Login(ctx, login, testPassword, peer)
 		require.NoError(t, err)
 		return sess
 	}
 	owner := signIn("owner", "ops:owner")
 	reader := signIn("reader", "ops:read")
 	other := signIn("other", "docs:write")
-	_, err := svc.AddUser(ctx, "cli:user", "ada", testPassword)
+	_, err := svc.console.AddUser(ctx, "cli:user", "ada", testPassword)
 	require.NoError(t, err)
-	_, admin, err := svc.Login(ctx, "ada", testPassword, peer)
+	_, admin, err := svc.console.Login(ctx, "ada", testPassword, peer)
 	require.NoError(t, err)
 
 	at := time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)

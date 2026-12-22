@@ -142,7 +142,7 @@ func runHookSessionStart(cmd *cobra.Command, c *cli, in hookSessionInput) error 
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), hookTimeout)
 	defer cancel()
-	tok, err := svc.Authenticate(ctx, plain)
+	tok, err := svc.Tokens().Authenticate(ctx, plain)
 	if err != nil {
 		return hookStops(authReason(err))
 	}

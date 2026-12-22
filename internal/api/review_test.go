@@ -58,7 +58,7 @@ func newReviewFix(t *testing.T) v1Fix {
 	f := newV1Fix(t)
 	r := call(t, f.h, "POST", "/api/admin/bundles", f.admin, `{"slug":"revu"}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	tok, err := f.svc.Authenticate(t.Context(), f.writer)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	for i, file := range reviewFiles {
 		// A source is a change when its write stands in a millisecond after the note's — the store's stamp is of
@@ -98,7 +98,7 @@ func askedBy(t *testing.T, h http.Handler, path, cookie string) int {
 func TestReviewEmptyPageIsAnArray(t *testing.T) {
 	f := newV1Fix(t)
 	call(t, f.h, "POST", "/api/admin/bundles", f.admin, `{"slug":"quiet"}`)
-	tok, err := f.svc.Authenticate(t.Context(), f.writer)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	for at, body := range map[string]string{
 		"notes/one": "---\ntype: Note\ntitle: One\ndescription: First\n---\n# One\n\nSee [two](two.md).\n",
@@ -299,7 +299,7 @@ func TestReviewRefuses(t *testing.T) {
 
 	// A session: a member reads the review of a base they are given, at read as at any level; a base the
 	// session is not given is an unknown one.
-	_, err := f.svc.AddUserAs(t.Context(), "cli:test", "reviewer", alicePassword, service.RoleUser, []string{"ops:read"})
+	_, err := f.svc.Console().AddUserAs(t.Context(), "cli:test", "reviewer", alicePassword, service.RoleUser, []string{"ops:read"})
 	require.NoError(t, err)
 	const admin = "/api/admin/bundles/"
 	assert.Equal(t, http.StatusOK, askedBy(t, f.h, admin+"ops/review", signIn(t, f.h, "reviewer", "127.0.0.3:4000")), "a reader's session, on a base they are given")
@@ -374,7 +374,7 @@ func TestReviewSourceChangedRoute(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, methodPOST, seen, "", mark).status, "no credential")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodPOST, seen, f.full, mark).status, "a bearer without the admin scope")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodPOST, "/api/admin/bundles/ops/review/seen", f.other, mark).status, "a restricted bearer without the admin scope")
-	otherAdmin, _, err := f.svc.CreateToken(t.Context(), "test", "other-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	otherAdmin, _, err := f.svc.Tokens().CreateToken(t.Context(), "test", "other-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodPOST, "/api/admin/bundles/revu/review/seen", otherAdmin, mark).status, "a base the token is not given")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, "DELETE", seen+"?path=services/joy", otherAdmin, "").status, "a base the token is not given")

@@ -129,7 +129,7 @@ func TestDropboxWebhookNotificationWakesTheSignedAccounts(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "app-s")
 
 	// A token carried changes nothing: the route asks for none, and a read-only one is neither refused nor needed.
-	plaintext, _, err := f.svc.CreateToken(t.Context(), "cli:test", "reader-of-hooks", []string{store.ScopeRead}, nil)
+	plaintext, _, err := f.svc.Tokens().CreateToken(t.Context(), "cli:test", "reader-of-hooks", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	again := hook(t, f.h, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body, "Authorization", "Bearer "+plaintext)
 	assert.Equal(t, http.StatusOK, again.Code, again.Body.String())

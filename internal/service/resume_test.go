@@ -108,7 +108,7 @@ func TestResumeNamesABundleItCannotRead(t *testing.T) {
 	require.NoError(t, err)
 	other, err := f.svc.bundle(t.Context(), "other")
 	require.NoError(t, err)
-	_, foreign, err := f.svc.CreateToken(t.Context(), "cli:test", "foreign", []string{store.ScopeRead}, []string{"other"})
+	_, foreign, err := f.svc.tokens.CreateToken(t.Context(), "cli:test", "foreign", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
 
 	missing := f.svc.Resume(t.Context(), foreign, "kb", 10)

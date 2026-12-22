@@ -74,7 +74,7 @@ func carrying(req *http.Request, token string) *http.Request {
 // add makes a user through the service, as `capsa user add` does.
 func add(t *testing.T, svc *service.Service, login string) {
 	t.Helper()
-	_, err := svc.AddUser(t.Context(), "cli", login, alicePassword)
+	_, err := svc.Console().AddUser(t.Context(), "cli", login, alicePassword)
 	require.NoError(t, err)
 }
 
@@ -316,7 +316,7 @@ func TestLoginIsThrottled(t *testing.T) {
 // from `capsa user add` alone. Made, the console opens on it.
 func TestTheConsoleWithNoUser(t *testing.T) {
 	svc, h, _ := adminAPI(t)
-	users, err := svc.ListUsers(t.Context())
+	users, err := svc.Console().ListUsers(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, users)
 
@@ -337,7 +337,7 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 	for _, path := range []string{"/api/admin/me", "/api/admin/bundles", "/api/admin/status", "/api/admin/tokens"} {
 		assert.Equal(t, http.StatusUnauthorized, get(t, h, from(t, http.MethodGet, path, "")).status, path)
 	}
-	users, err = svc.ListUsers(t.Context())
+	users, err = svc.Console().ListUsers(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, users, "nothing was made")
 
@@ -501,9 +501,9 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	// read: a store of the test's own whose one question fails when armed.
 	watched := &secretStore{Store: teststore.Store(t)}
 	live := service.New(watched, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	_, err := live.AddUser(t.Context(), "cli", userAlice, alicePassword)
+	_, err := live.Console().AddUser(t.Context(), "cli", userAlice, alicePassword)
 	require.NoError(t, err)
-	issued, _, err := live.Login(t.Context(), userAlice, alicePassword, "127.0.0.1")
+	issued, _, err := live.Console().Login(t.Context(), userAlice, alicePassword, "127.0.0.1")
 	require.NoError(t, err)
 	secrets = append(secrets, issued)
 	sum = sha256.Sum256([]byte(issued))
@@ -567,7 +567,7 @@ const bodyOfAHowTo = `{"content":"---\ntype: How-to\n---\nmade from the console\
 func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 	svc, h, jwt := adminAPI(t)
 	add(t, svc, userAlice)
-	tok, err := svc.Authenticate(t.Context(), jwt)
+	tok, err := svc.Tokens().Authenticate(t.Context(), jwt)
 	require.NoError(t, err)
 	for _, slug := range []string{slugOps, slugBeta} {
 		r := get(t, h, from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"`+slug+`"}`, "Authorization", "Bearer "+jwt))
@@ -575,7 +575,7 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\n"+slug+"\n")
 		require.NoError(t, err)
 	}
-	_, err = svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
+	_, err = svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
 	require.NoError(t, err)
 
 	const worker, peerWorker = "worker", "127.0.0.2:4000"
@@ -626,10 +626,10 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, as(http.MethodPost, "/api/admin/tokens", `{"name":"minted"}`).status)
 
 	// A bundle given is seen by the same session at its next request; one taken is not.
-	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", worker, []string{slugOps, slugBeta}))
+	require.NoError(t, svc.Console().SetUserBundles(t.Context(), "cli", worker, []string{slugOps, slugBeta}))
 	assert.ElementsMatch(t, []string{slugOps, slugBeta}, slugs())
 	assert.Equal(t, http.StatusOK, as(http.MethodGet, "/api/admin/bundles/beta/concepts/howto/x", "").status)
-	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", worker, []string{slugBeta}))
+	require.NoError(t, svc.Console().SetUserBundles(t.Context(), "cli", worker, []string{slugBeta}))
 	assert.Equal(t, []string{slugBeta}, slugs())
 	assert.Equal(t, http.StatusNotFound, as(http.MethodGet, "/api/admin/bundles/ops/concepts", "").status, "the bundle taken reads as not found")
 
@@ -660,15 +660,15 @@ func TestAPasswordChangedEndsTheConsoleSession(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie)).status)
 
 	// Kept, and then refused: the session is admitted still.
-	n, err := svc.SetUserPassword(t.Context(), "cli:user", userAlice, "a password rotated once", true)
+	n, err := svc.Console().SetUserPassword(t.Context(), "cli:user", userAlice, "a password rotated once", true)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	_, err = svc.SetUserPassword(t.Context(), "cli:user", userAlice, "short", false)
+	_, err = svc.Console().SetUserPassword(t.Context(), "cli:user", userAlice, "short", false)
 	require.ErrorIs(t, err, service.ErrBadPassword)
 	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie)).status)
 
 	// The default: the same cookie is 401 with the cookie cleared, on the console's route and on the API's.
-	n, err = svc.SetUserPassword(t.Context(), "cli:user", userAlice, alicePassword, false)
+	n, err = svc.Console().SetUserPassword(t.Context(), "cli:user", userAlice, alicePassword, false)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	rec := write(h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), cookie))
@@ -690,7 +690,7 @@ func TestAUserWithNoBundleIsClosedOut(t *testing.T) {
 	add(t, svc, userAlice)
 	r := get(t, h, from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"ops"}`, "Authorization", "Bearer "+jwt))
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	_, err := svc.AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
+	_, err := svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
 	require.NoError(t, err)
 
 	const peer = "127.0.0.2:4000"

@@ -78,7 +78,7 @@ func TestAdminTokenRoutesLogNoSecret(t *testing.T) {
 	r = call(t, h, "DELETE", "/api/admin/tokens/"+id, admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, map[string]any{"revoked": id}, r.body)
-	_, err := svc.Authenticate(t.Context(), plaintext)
+	_, err := svc.Tokens().Authenticate(t.Context(), plaintext)
 	require.Error(t, err, "revoked: the bearer is refused")
 
 	// The mint's answer carried the plaintext; no line of the log does.
