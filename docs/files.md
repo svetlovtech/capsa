@@ -363,9 +363,25 @@ Per provider, from its own documentation:
   thirty seconds for the headers and with no `Client.Timeout` — that one
   covered the reading of the body too, and cut a file that needed over thirty
   seconds at the read door; a stream is bounded by its context and the
-  connection's byte bound. A listing sees no deletion — the pass's
-  reconciliation is the next step's, and a complete listing is this same walk
-  with `total` in the answer. The credential is `{"access_token"}` — a
+  connection's byte bound. **A first pass is a listing** (2026-12-22): a
+  page answered to an empty cursor is the listing's first — its cursor in the
+  envelope, `WrapListing(inner, true, last)` — and a page answered to a cursor
+  that came in the envelope continues it, the envelope unwrapped to its time
+  before the parse; `last` stands where the walk ended at the folder's end and
+  nowhere else, never at the cut, so a first pass over more than `n` files is
+  a listing of pages, one a turn, and every page costs the walk again. So a
+  first pass's pages mark their files, a number is taken, and a changed root's
+  listing sends the old root's assets `gone` after its last page; nothing is
+  taken for absent on a partial page. The inner is never empty: where the
+  pass walked past no file — an empty folder, folders alone — it is the zero
+  time, and the next pass behind it is a change page that lists the folder
+  whole. **What it does not buy:** the listing is begun on an empty cursor
+  alone — the provider takes a time as its cursor always, so no relist is ever
+  begun — and a file deleted after the first listing is not seen until the
+  root changes or the connection is made again: there is no change log, and a
+  relist by time is not built. A listing sees no deletion — the pass's
+  reconciliation takes the absent away by the listing's marks alone. The
+  credential is `{"access_token"}` — a
   long-lived OAuth token, `ErrCredential` when the provider refuses it — or
   `{"client_id","client_secret","refresh_token"}` through the shared
   `RefreshGrant` at `https://oauth.yandex.com/token` ([Update a
@@ -518,7 +534,11 @@ nothing but the row, and the row is not written over that write's hash; over
 a concept in the trash that holds the live body the concept is not revived
 over it.
 Google Drive answers the envelope to a cursor that came in one or to none: a
-bare listing cursor of a first pass in progress is followed as it was.
+bare listing cursor of a first pass in progress is followed as it was. Yandex
+Disk answers the envelope to a cursor that came in one or to none alike, and
+to a bare cursor a bare page (2026-12-22): its first pass is cut at `n` as
+every page is, so the listing's pages are turns, and a continuation unwraps
+the envelope to its time.
 
 **A fetch on demand.** When an agent asks (`memory_file`, answer 6), the bytes
 are fetched from the source by the asset's ref, counted as they flow, stored by
@@ -762,7 +782,7 @@ piece re-reads them the day it starts, and binds its code to them.
 | Google Drive as a source — done | `source.Source` over the `changes` feed, the five routes of a connection, the pass `sync-connections`, the fetch on demand at the read door | the worker's list: a pass registered with its cadence, not one more case in `RunWorker` (`server.go:457`) |
 | Dropbox as a source — done | `source.Source` over `list_folder` and `list_folder/continue`, the pass `sync-connections`, the fetch on demand, the webhook's two open routes and the wake | the worker's list; the open class of the table of routes |
 | An invalidated cursor relists, the absent are gone — done | the envelope of a listing's cursor in `internal/source`; the listing's number and the marks (`0034`); the reconciliation after the last page and at the head of a turn (`connection_relist.go`) | none — the pass's own |
-| Yandex Disk as a source — done | `source.Source` over the folder's listing by the modified time, the pass `sync-connections`, the fetch on demand | the worker's list |
+| Yandex Disk as a source — done | `source.Source` over the folder's listing by the modified time — a first pass's pages in the envelope of a listing, `last` at the folder's end alone — the pass `sync-connections`, the fetch on demand | the worker's list |
 | The console's page — done | the connections, their state, the assets of a bundle | none — Memory's eighth screen in the console's rail (`/files`, [DESIGN.md](../internal/adminui/DESIGN.md), «Files») |
 | An image by a multimodal model | `embed.ImageEmbedder` (`Modalities`, `EmbedImage`) beside `Provider`, asked for through `ImageEmbedderOf`; the wrappers carry it; the pictures' step of the indexing pass; `assets.unembedded` (the migration `0033`) | done — the provider is the leaf (`internal/embed`); no figure of the model is claimed |
 
