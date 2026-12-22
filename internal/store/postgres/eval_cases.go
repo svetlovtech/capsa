@@ -239,3 +239,105 @@ func (s *Store) SetEvalCaseResults(ctx context.Context, bundleID string, results
 	}
 	return regressed, nil
 }
+
+// evalCasesPageSQL is the one statement of a page of a base's eval: the base's rows ranked — a case that regressed
+// first, then the ones the last run did not solve, then a target gone from the base, then the ones no run
+// answered, then the solved —, its figures in one aggregate over every row whatever the page's filter, and the
+// page's rows under the bound after the cursor, one more than the limit to learn whether a page follows. The
+// filter is by the result a row stands at — the regressed are the ones flagged, among the not solved — and a page
+// of the not solved holds the regressed too, first. The
+// page joins the figures' one row on true: its figures stand on every row the statement answers, and on one row
+// alone where the page is empty. It selects no query: the question's text never leaves the store. The parameters:
+// the base, the filter's rank (0: every case), the cursor's rank and id (0: the first page) and the limit.
+const evalCasesPageSQL = `WITH ranked AS (
+	SELECT id, tool, mode, path, section, kept_by, kept_at, result, result_at, regressed,
+		CASE WHEN regressed THEN 1 WHEN result = 'not_solved' THEN 2 WHEN result = 'target_missing' THEN 3 WHEN result = '' THEN 4 ELSE 5 END AS rank
+	FROM eval_cases WHERE bundle_id = $1
+), figures AS (
+	SELECT COUNT(*)::bigint AS cases,
+		(COUNT(*) FILTER (WHERE result = 'solved'))::bigint AS solved,
+		(COUNT(*) FILTER (WHERE result = 'not_solved'))::bigint AS not_solved,
+		(COUNT(*) FILTER (WHERE result = 'target_missing'))::bigint AS target_missing,
+		(COUNT(*) FILTER (WHERE result = ''))::bigint AS unrun,
+		(COUNT(*) FILTER (WHERE regressed))::bigint AS regressed,
+		MAX(result_at) AS last_run_at
+	FROM ranked
+), page AS (
+	SELECT * FROM ranked
+	WHERE ($2::int = 0 OR ($2::int = 1 AND regressed)
+		OR ($2::int > 1 AND result = (CASE $2::int WHEN 2 THEN 'not_solved' WHEN 3 THEN 'target_missing' WHEN 4 THEN '' ELSE 'solved' END)))
+		AND ($3::bigint = 0 OR (rank, id) > ($3::bigint, $4::bigint))
+	ORDER BY rank, id LIMIT $5
+)
+SELECT f.cases, f.solved, f.not_solved, f.target_missing, f.unrun, f.regressed, f.last_run_at,
+	p.id, p.rank, p.tool, p.mode, p.path, p.section, p.kept_by, p.kept_at, p.result, p.result_at, p.regressed
+FROM figures f LEFT JOIN page p ON true
+ORDER BY p.rank, p.id`
+
+// evalPageRow is one row of the page as the statement answers it: the columns are NULL where the page is empty.
+type evalPageRow struct {
+	ID, Rank                       *int64
+	Tool, Mode, Path, Section, Kby *string
+	KeptAt, ResultAt               *time.Time
+	Result                         *string
+	Regressed                      *bool
+}
+
+// EvalCasesPage is one page of a base's eval in one read: the base's figures in one aggregate and the page's rows
+// under the bound, in their order. A filter that is not one of the five words is refused before anything is read;
+// a limit under one or over EvalCasesLimit is EvalCasesLimit. One row more than the limit says where the next page
+// starts: the rank and the id of the last row kept. The answer's rows are never nil.
+func (s *Store) EvalCasesPage(ctx context.Context, q store.EvalCasesQuery) (*store.EvalCasesPage, error) { //nolint:gocritic // the interface takes a query by value, as the listings take theirs
+	rank, ok := store.EvalRankOf(q.Result)
+	if !ok {
+		return nil, fmt.Errorf("%s: a filter the page does not know: %q", opEvalCases, q.Result)
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > store.EvalCasesLimit {
+		limit = store.EvalCasesLimit
+	}
+	rows, err := s.db.QueryContext(ctx, evalCasesPageSQL, q.BundleID, rank, q.After.Rank, q.After.ID, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := &store.EvalCasesPage{Cases: []store.EvalCaseRow{}}
+	var places []store.EvalCasesCursor // each row read: its rank and its id — the page's cursor is the last row kept's
+	for rows.Next() {
+		var (
+			lastRun sql.NullTime
+			p       evalPageRow
+		)
+		if err = rows.Scan(&out.Figures.Cases, &out.Figures.Solved, &out.Figures.NotSolved, &out.Figures.TargetMissing, &out.Figures.Unrun, &out.Figures.Regressed, &lastRun,
+			&p.ID, &p.Rank, &p.Tool, &p.Mode, &p.Path, &p.Section, &p.Kby, &p.KeptAt, &p.Result, &p.ResultAt, &p.Regressed); err != nil {
+			return nil, fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
+		}
+		if lastRun.Valid {
+			at := utc(lastRun.Time)
+			out.Figures.LastRunAt = &at
+		}
+		if p.ID == nil {
+			continue // the page is empty: the figures' row alone
+		}
+		places = append(places, store.EvalCasesCursor{Rank: *p.Rank, ID: *p.ID})
+		c := store.EvalCaseRow{ID: *p.ID, Tool: *p.Tool, Mode: *p.Mode, Path: *p.Path, KeptBy: *p.Kby, KeptAt: utc(*p.KeptAt),
+			Result: store.EvalCaseResult(*p.Result), Regressed: *p.Regressed}
+		if p.Section != nil {
+			c.Section = *p.Section
+		}
+		if p.ResultAt != nil {
+			at := utc(*p.ResultAt)
+			c.ResultAt = &at
+		}
+		out.Cases = append(out.Cases, c)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
+	}
+	if len(out.Cases) > limit {
+		// One row more than the limit stood: another page follows, from the last row kept.
+		out.Next = places[limit-1]
+		out.Cases = out.Cases[:limit]
+	}
+	return out, nil
+}
