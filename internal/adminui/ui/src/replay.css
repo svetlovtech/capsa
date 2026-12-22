@@ -34,9 +34,9 @@
   color: var(--color-muted);
 }
 
-/* The row of the two selects — the window and the agent — wraps: on a narrow
-   page each takes a line of its own, and a long agent’s name is cut by its
-   select, never widening the page. */
+/* The row of the three selects — the window, the agent and the scene —
+   wraps: on a narrow page each takes a line of its own, and a long agent’s
+   name is cut by its select, never widening the page. */
 .state-actions.replay-filters {
   flex-wrap: wrap;
 }
@@ -54,6 +54,12 @@
   min-width: 0;
   max-width: 100%;
   margin-left: 0;
+}
+
+/* The scene’s select holds two short names: its word and its list stay on
+   one line, at every width. */
+.replay-window.replay-scene {
+  white-space: nowrap;
 }
 
 .replay-window select {
