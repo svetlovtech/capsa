@@ -86,8 +86,8 @@ func TestTheLoginAndTheTokensStandOnTypesOfTheirOwn(t *testing.T) {
 	assertAccessors(t)
 }
 
-// assertAccessors reads service.go: Console and Tokens are each declared once on *Service and are ONE statement — the
-// family's field of the receiver. A door takes the value by them and names neither type.
+// assertAccessors reads service.go: Console and Tokens are each declared once on *Service and are one statement after
+// at most a nil guard — the family's field of the receiver. A door takes the value by them and names neither type.
 func assertAccessors(t *testing.T) {
 	t.Helper()
 	f, err := parser.ParseFile(gotoken.NewFileSet(), "service.go", nil, 0)
@@ -105,8 +105,26 @@ func assertAccessors(t *testing.T) {
 		id, ok := recv.X.(*ast.Ident)
 		require.True(t, ok, "service.go: %s is declared on a named type", fd.Name.Name)
 		assert.Equal(t, "Service", id.Name, "service.go: %s is declared on *Service", fd.Name.Name)
-		require.Len(t, fd.Body.List, 1, "service.go: %s is one statement", fd.Name.Name)
-		ret, ok := fd.Body.List[0].(*ast.ReturnStmt)
+		body := fd.Body.List
+		if len(body) == 2 {
+			// A nil guard may stand first: a nil service answers nil (TestRouteTable mounts a table with no service).
+			guard, ok := body[0].(*ast.IfStmt)
+			require.True(t, ok, "service.go: %s begins with a nil guard or returns", fd.Name.Name)
+			bin, ok := guard.Cond.(*ast.BinaryExpr)
+			require.True(t, ok && bin.Op == gotoken.EQL, "service.go: %s compares with ==", fd.Name.Name)
+			lhs, lok := bin.X.(*ast.Ident)
+			rhs, rok := bin.Y.(*ast.Ident)
+			require.True(t, lok && rok && lhs.Name == "s" && rhs.Name == "nil", "service.go: %s reads s == nil", fd.Name.Name)
+			require.Len(t, guard.Body.List, 1, "service.go: %s guards one statement", fd.Name.Name)
+			nilRet, ok := guard.Body.List[0].(*ast.ReturnStmt)
+			require.True(t, ok, "service.go: %s returns in its guard", fd.Name.Name)
+			require.Len(t, nilRet.Results, 1, "service.go: %s returns one value in its guard", fd.Name.Name)
+			nilID, ok := nilRet.Results[0].(*ast.Ident)
+			require.True(t, ok && nilID.Name == "nil", "service.go: %s returns nil in its guard", fd.Name.Name)
+			body = body[1:]
+		}
+		require.Len(t, body, 1, "service.go: %s is one statement after its nil guard", fd.Name.Name)
+		ret, ok := body[0].(*ast.ReturnStmt)
 		require.True(t, ok, "service.go: %s returns", fd.Name.Name)
 		require.Len(t, ret.Results, 1, "service.go: %s returns one value", fd.Name.Name)
 		sel, ok := ret.Results[0].(*ast.SelectorExpr)

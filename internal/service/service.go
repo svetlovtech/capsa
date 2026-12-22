@@ -225,11 +225,22 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	return svc
 }
 
-// Console is the console's login as a door reaches it (users.go).
-func (s *Service) Console() *console { return s.console }
+// Console is the console's login as a door reaches it (users.go). A nil service answers nil: a door
+// mounted for its table alone is given no service.
+func (s *Service) Console() *console {
+	if s == nil {
+		return nil
+	}
+	return s.console
+}
 
-// Tokens is the agent tokens as a door reaches them (tokens.go).
-func (s *Service) Tokens() *tokens { return s.tokens }
+// Tokens is the agent tokens as a door reaches them (tokens.go). A nil service answers nil, as Console does.
+func (s *Service) Tokens() *tokens {
+	if s == nil {
+		return nil
+	}
+	return s.tokens
+}
 
 // storeOf is the store a request about a base runs on: the home's when the setting is off or the base lives there — its
 // row in the registry names no database — and else the store of the base's database. The row is the home's: the row of a
