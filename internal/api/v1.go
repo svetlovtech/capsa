@@ -232,7 +232,7 @@ func (h *Handler) extensionRoutes(group string) []route {
 // admin API's. A plugin's rows stand at their place by one spread — extensionRoutes —, built per call as
 // the table is: the index, the document and Patterns() read them there.
 func (h *Handler) routes() []route {
-	table := []route{
+	table := []route{ //nolint:prealloc // the table's literal; a plugin's rows and the tokens' lines join it after
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		// The base under an owner's hand: its deletion, its record, its members and its tokens (owner.go).

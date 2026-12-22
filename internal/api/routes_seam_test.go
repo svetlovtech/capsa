@@ -75,7 +75,7 @@ func TestTheTasksRowsAreThePluginsAtTheirPlace(t *testing.T) {
 	require.True(t, ok, "the entry answers Routes")
 
 	rows := (&Handler{}).routes()
-	var have []string
+	have := make([]string, 0, len(rows))
 	for _, rt := range rows {
 		if rt.group == plugin.GroupTasks {
 			have = append(have, rt.method+" "+rt.pattern)
@@ -124,7 +124,7 @@ func TestTheTasksRowsLeaveTheTableWithTheEntry(t *testing.T) {
 	first, last := tasksSpan(t, rows)
 	assert.Equal(t, -1, first, "no line of the tasks' group")
 	assert.Equal(t, -1, last)
-	var have []string
+	have := make([]string, 0, len(rows))
 	for _, rt := range rows {
 		assert.False(t, strings.HasPrefix(rt.pattern, "/bundles/{slug}/tasks"), "%s %s: a tasks line", rt.method, rt.pattern)
 		have = append(have, rt.method+" "+rt.pattern)

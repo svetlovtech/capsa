@@ -19,6 +19,9 @@ type Route = route
 // (docs/plugins-contract.md §1.3).
 type Routes interface{ Routes(door *Handler) []Route }
 
+// The exported twins are named as the contract names them, beside the builders they twin.
+//revive:disable:confusing-naming
+
 // Both is a line a plugin mounts on both APIs: /api/admin behind the admin scope, /api/v1
 // behind scope, with the document's d (never nil).
 func Both(method, pattern, scope string, h http.HandlerFunc, d *Doc) Route {
@@ -30,6 +33,8 @@ func Both(method, pattern, scope string, h http.HandlerFunc, d *Doc) Route {
 func ConsoleOnly(method, pattern, scope string, h http.HandlerFunc) Route {
 	return consoleOnly(method, pattern, scope, h)
 }
+
+//revive:enable:confusing-naming
 
 // Doc is what the document says of a plugin's operation: the fields of opDoc a line of the
 // table carries — its summary, the resource it is of (the document's tag), the query
