@@ -32,8 +32,8 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 	// each refusal is the server's to log.
 	bearer.MountLoopbackOnly(mux, bearer.RouteLogin, h.wrapped(fromConsoleOrigin(h.login)), h.onRefusal)
 	// The console's own two routes are behind no scope for a session: any live one, whatever the user's role.
-	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.logout))), h.onRefusal)
-	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc, store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteLogout, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.logout))), h.onRefusal)
+	bearer.MountLoopbackOnly(mux, bearer.RouteMe, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), store.ScopeAdmin, "", http.HandlerFunc(h.me))), h.onRefusal)
 }
 
 // Trusting names the proxies whose X-Forwarded-For names the client to the login's throttle
