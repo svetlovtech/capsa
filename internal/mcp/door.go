@@ -17,22 +17,22 @@ import (
 // asked with the door. *Server is the one implementation; the built-ins' handlers call what these wrap and
 // do not move. Nothing here is a transport or a store: the service stands between.
 type Door interface {
-	// Require returns the token when it carries the scope, else the error result the handler answers as is.
-	Require(ctx context.Context, scope Scope) (*store.Token, *gomcp.CallToolResult)
+	// RequireScope returns the token when it carries the scope, else the error result the handler answers as is.
+	RequireScope(ctx context.Context, scope Scope) (*store.Token, *gomcp.CallToolResult)
 	// Fail is the isError answer for a service error; Invalid, for arguments the schema could not refuse.
 	Fail(tool string, err error) *gomcp.CallToolResult
 	Invalid(tool, format string, args ...any) *gomcp.CallToolResult
-	// NotFound words a not-found of a path — nil for any other error, which orFail answers as it is;
-	// NotFoundFailure is that answer, or the error's own.
-	NotFound(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult
-	NotFoundFailure(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult
-	// Caller is the context of a claim carrying who is calling: what the transport knows, and the call's
+	// NotFoundResult words a not-found of a path — nil for any other error, which orFail answers as it is;
+	// NotFoundAnswer is that answer, or the error's own.
+	NotFoundResult(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult
+	NotFoundAnswer(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult
+	// CallerOf is the context of a claim carrying who is calling: what the transport knows, and the call's
 	// session, harness and machine for what it left empty. Only a parameter's own value is refused.
-	Caller(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error)
-	// Cut returns the part of text from offset that an answer may hold: at most limit bytes and at most
+	CallerOf(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error)
+	// CutText returns the part of text from offset that an answer may hold: at most limit bytes and at most
 	// avail encoded bytes, never splitting a character. more says the text continues, next is the offset to
 	// ask for, size the whole text's length.
-	Cut(text string, offset, limit, avail int) (part string, more bool, next, size int)
+	CutText(text string, offset, limit, avail int) (part string, more bool, next, size int)
 	// MaxResultBytes is the byte budget of an answer; Log is the server's logger.
 	MaxResultBytes() int
 	Log() *slog.Logger
@@ -48,7 +48,7 @@ type Door interface {
 // The door is its own needs: a plugin's rows are built with the server that mounts them.
 var _ Door = (*Server)(nil)
 
-func (s *Server) Require(ctx context.Context, scope Scope) (*store.Token, *gomcp.CallToolResult) {
+func (s *Server) RequireScope(ctx context.Context, scope Scope) (*store.Token, *gomcp.CallToolResult) {
 	return s.require(ctx, scope.name())
 }
 
@@ -58,19 +58,19 @@ func (s *Server) Invalid(tool, format string, args ...any) *gomcp.CallToolResult
 	return invalid(tool, format, args...)
 }
 
-func (s *Server) NotFound(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+func (s *Server) NotFoundResult(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
 	return s.notFound(ctx, tool, slug, rawPath, hint, err)
 }
 
-func (s *Server) NotFoundFailure(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+func (s *Server) NotFoundAnswer(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
 	return s.notFoundFailure(ctx, tool, slug, rawPath, hint, err)
 }
 
-func (s *Server) Caller(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error) {
+func (s *Server) CallerOf(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error) {
 	return s.caller(ctx, req, session, harness, machine)
 }
 
-func (s *Server) Cut(text string, offset, limit, avail int) (part string, more bool, next, size int) {
+func (s *Server) CutText(text string, offset, limit, avail int) (part string, more bool, next, size int) {
 	c := s.cut(text, offset, limit, avail)
 	return c.part, c.more, c.next, c.size
 }
