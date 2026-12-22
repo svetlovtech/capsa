@@ -678,8 +678,12 @@ judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
 3. The audit row, last.
 
 A refused write writes no row, and a row that cannot be written takes the write
-back with it. A write of unchanged content writes no version and changes no row;
-its audit row alone is written, when there is one. A write whose statement found
+back with it. A write of unchanged content writes no version and changes no row of
+the concept; its audit row alone is written, when there is one — with one
+exception, a file of a connection: where the write carries one, the file's row is
+set anew where its facts ask for it (the source hash alone moved, or the row was
+gone and the file is back), and the audit row is written only where that row moved
+or its mark did. A write whose statement found
 the concept moved on since its read is read again and sent again, four times at
 most, and answers the conflict then. A write that was the victim of a cycle of
 locks — with an adoption, with a bundle's deletion — is sent again the same way:
@@ -1684,9 +1688,10 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   replacement listing another root begins under a pass of it takes another number — and
   the files the page names are marked with the number — in
   the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
-  connection's assets, taken by a pass, not gone or gone with their concept still live (the write that set the
-  row gone landed and the trash after it did not: the deletion is asked again until it is whole), their mark not
-  the number's, where the number is not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
+  connection's assets, taken by a pass, not gone and their mark not the number's, or gone with their concept
+  still live whatever their mark (the write that set the row gone landed and the trash after it did not, or the
+  write-back that follows did not land: the deletion is asked again until it is whole), where the number is
+  not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
   asks the same predicate, the concept joined. `ConnectionReconciled` ends the turn: where an asset is absent
   still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
   `connection.sync` row is written there, last. `connections.reconcile_after` (`0035`) is where the next pass
@@ -1702,15 +1707,28 @@ pass kept one; the age alone is in a view, never the value — and the partial i
   one marked with the number was named by a live change under the listing since the selection, and the write
   answers `ErrAssetNamed` and lands nothing either — the listing stands where it did. The reconciliation's
   gone-writes carry the number; a page's own deletions carry none.
+- **The write-back's guard.** `AssetInput.BringBack` is set by the reconciliation's write-back alone: the change
+  was built from a row read gone with the write's source hash, and in every lane — under the concept's row,
+  before the asset's is read: in the changed lane after the mark is read again, before the upsert; in the
+  unchanged lane and the revival, before the renewal — the asset's row is read for share and the write lands
+  only where it is still `gone` with that hash; another state, another hash or no row of the connection under
+  the concept answers `ErrAssetMoved` and nothing lands, so the hash read before another write is never written
+  over it, and a concept in the trash is not revived over such a row.
 - **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
   change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
-  create and the changed lane, alone in the unchanged one, where nothing else is written — so a file a live
+  create and the changed lane; in the unchanged one the mark alone, or the row too where its facts ask for it
+  (the source hash alone moved, or the row was gone and the file is back) — so a file a live
   change names under a listing is never absent from it, from the write on and not from the page's landing. A
   write that carries none leaves the mark as it stands.
-- **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the hash the
-  asker read and the state `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6` — and
-  answers false where the row is no longer as it was read: another ask stored the bytes first. The audit row
-  `file.fetch` (the asset's id and the hash) is written only where it landed; an unknown path is `ErrNotFound`.
+- **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the source
+  hash the asker read, the hash the asker read, the size and the modified time the asker read and the state
+  `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6 AND source_hash IS NOT DISTINCT FROM
+  NULLIF($7, '') AND size = $8 AND modified_at IS NOT DISTINCT FROM $9` — and answers false where the row is
+  no longer as it was read: another ask stored the bytes first, or a write set the row anew under the ask with
+  another source hash — still with no hash and pending —, or, where the source gives none, with another size or
+  modified time, whose bytes the ask's are not. The
+  audit row `file.fetch` (the asset's id and the hash) is written only where it landed; an unknown path is
+  `ErrNotFound`.
 
 ### The announcement of a lease (`0029_lease_announced.sql`)
 

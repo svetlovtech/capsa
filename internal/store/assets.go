@@ -76,6 +76,12 @@ type AssetInput struct {
 	// answers ErrAssetNamed, and nothing lands either. The reconciliation's gone-writes carry it; a page's
 	// writes carry none.
 	UnderListing int
+	// BringBack, when set, says the write brings a file back from a row it read gone with this write's SourceHash:
+	// the row lands only where it still stands so under the concept — gone, with that hash — so a write that set
+	// it since the read is never written over with the hash read before it; another state, another hash or no row
+	// of the connection under the concept answers ErrAssetMoved, and nothing lands. The reconciliation's
+	// bring-backs carry it; a page's writes carry none.
+	BringBack bool
 }
 
 // Asset is an asset's row as it stands. The nullable columns are pointers: nil where the row holds NULL.

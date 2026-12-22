@@ -8,7 +8,7 @@ import './switcher.css'
 // Journal; System is four — State, Tokens, Users and Plugins. A section's route is its first screen's;
 // the others stand beside it, and the rail marks the section on any of them
 // (shell.jsx reads these). No path moved: a bookmark of any opens its section.
-// Memory is nine — Catalogue, Graph, Tree, Hygiene, Bases, Review (DESIGN.md, «Review»), Trash, Files and Reads.
+// Memory is ten — Catalogue, Graph, Tree, Hygiene, Bases, Review (DESIGN.md, «Review»), Trash, Files, Reads and Eval.
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
   { path: '/map', label: 'Graph' },
@@ -19,6 +19,7 @@ export const MEMORY_SCREENS = [
   { path: '/trash', label: 'Trash' },
   { path: '/files', label: 'Files' },
   { path: '/reads', label: 'Reads' },
+  { path: '/eval', label: 'Eval' },
 ]
 export const ACTIVITY_SCREENS = [
   { path: '/logs', label: 'The feed' },

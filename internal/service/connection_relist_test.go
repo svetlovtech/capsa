@@ -718,7 +718,9 @@ func TestConnectionPassLeavesAFileALiveChangeWroteBetweenTheRereadAndTheTrash(t 
 // The state a failure between the two writes leaves — the row gone, the concept live — and a page of the standing
 // listing landing its mark on the file between the pass's reread and its trash: the mark is a change the hash rule
 // skipped, so no write grew the version. The trash is held to the listing as the gone-write was — the store reads
-// the mark (ErrAssetNamed): the concept stays live, the row stands gone, and the file is not absent.
+// the mark (ErrAssetNamed) and trashes nothing — and the listing names the file: the pass writes it back in the
+// turn, as a page's change does. The row is pending, the concept live with the live body, counted updated, never
+// gone, and the file is not absent. Before, the row stood gone under the gone body until a change named the file.
 func TestConnectionPassLeavesAFileAPageMarkedBetweenTheRereadAndTheTrash(t *testing.T) {
 	f := newConnectionFixture(t)
 	rival := &listingRival{}
@@ -775,11 +777,13 @@ func TestConnectionPassLeavesAFileAPageMarkedBetweenTheRereadAndTheTrash(t *test
 	require.True(t, named, "the pass reread the gone asset")
 	assert.Equal(t, "", status)
 	assert.Zero(t, counts.Gone, "the trash held to the listing was refused: the page named the file")
+	assert.Equal(t, 1, counts.Updated, "and the file was written back in the turn")
 	a, cp, v := f.asset(t, c.ID, "id:b")
-	assert.Equal(t, store.AssetGone, a.State, "the row stands gone")
-	assert.Equal(t, restored, v, "the trash landed nothing")
-	_, err = f.repo.GetConcept(t.Context(), bundle.ID, cp)
+	assert.Equal(t, store.AssetPending, a.State, "the row is pending again")
+	assert.Equal(t, restored+1, v, "the live body written once over the gone one")
+	concept, err := f.repo.GetConcept(t.Context(), bundle.ID, cp)
 	require.NoError(t, err, "the concept is live, not in the trash")
+	assert.Contains(t, concept.Content, "The file b.txt", "the live body, not the gone one")
 	standing, err := f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	absent, err := f.repo.ConnectionAbsent(t.Context(), c.ID, standing.Listing, 0, 10)
