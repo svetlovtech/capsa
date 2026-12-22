@@ -294,6 +294,7 @@ func TestCatalogRatchet(t *testing.T) {
 		taskClaimTool:  {"renewed", "task:null", "lease_expires_at"},
 		editTool:       {"the rest stays", "one frontmatter key"},
 		taskCreateTool: {toolTaskClaim},
+		taskNoteTool:   {"renews the lease"},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)

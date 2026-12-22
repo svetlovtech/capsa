@@ -285,19 +285,19 @@ func TestTaskNoteReachesTheJournalAlone(t *testing.T) {
 	task := seedTask(t, r, b, "a", "open")
 	row := store.AuditRow{TokenID: "tok1", Actor: "agent"}
 
-	note, err := r.AddTaskNote(ctx, task.ID, "tok1", "  stopped at step 3  ", row, b, "a")
+	note, _, _, err := r.AddTaskNote(ctx, task.ID, "tok1", "  stopped at step 3  ", time.Minute, row, b, "a")
 	require.NoError(t, err)
 	assert.Positive(t, note.ID)
 	assert.Equal(t, "tok1", note.Actor)
 	assert.Equal(t, "stopped at step 3", note.Text, "trimmed")
 
-	_, err = r.AddTaskNote(ctx, task.ID, "tok1", "   ", row, b, "a")
+	_, _, _, err = r.AddTaskNote(ctx, task.ID, "tok1", "   ", time.Minute, row, b, "a")
 	require.ErrorIs(t, err, store.ErrInvalidTaskNote)
-	_, err = r.AddTaskNote(ctx, task.ID, "tok1", strings.Repeat("n", store.MaxTaskNoteText+1), row, b, "a")
+	_, _, _, err = r.AddTaskNote(ctx, task.ID, "tok1", strings.Repeat("n", store.MaxTaskNoteText+1), time.Minute, row, b, "a")
 	require.ErrorIs(t, err, store.ErrInvalidTaskNote)
-	_, err = r.AddTaskNote(ctx, task.ID, "tok1", "a note", row, nil, "")
+	_, _, _, err = r.AddTaskNote(ctx, task.ID, "tok1", "a note", time.Minute, row, nil, "")
 	require.ErrorIs(t, err, store.ErrInvalidTaskNote)
-	_, err = r.AddTaskNote(ctx, task.ID, "tok1", "a note", row, b, "elsewhere")
+	_, _, _, err = r.AddTaskNote(ctx, task.ID, "tok1", "a note", time.Minute, row, b, "elsewhere")
 	require.ErrorIs(t, err, store.ErrNotFound)
 	counts, err := r.CountTaskNotes(ctx, []int64{task.ID})
 	require.NoError(t, err)
@@ -307,7 +307,7 @@ func TestTaskNoteReachesTheJournalAlone(t *testing.T) {
 	_, ok, err := r.ClaimTaskRowBy(ctx, task.ID, "tok1", claimant("holder-1"), time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = r.AddTaskNote(ctx, task.ID, "tok2", "second", store.AuditRow{TokenID: "tok2"}, b, "a")
+	_, _, _, err = r.AddTaskNote(ctx, task.ID, "tok2", "second", time.Minute, store.AuditRow{TokenID: "tok2"}, b, "a")
 	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	var held *store.LeaseHeldError
 	require.ErrorAs(t, err, &held)
@@ -316,8 +316,9 @@ func TestTaskNoteReachesTheJournalAlone(t *testing.T) {
 
 	// The journal: newest first, below a note, the counts and the head.
 	for _, text := range []string{"second", "third"} {
-		_, err = r.AddTaskNote(ctx, task.ID, "tok1", text, row, b, "a")
+		_, _, renewed, err := r.AddTaskNote(ctx, task.ID, "tok1", text, time.Minute, row, b, "a")
 		require.NoError(t, err)
+		assert.True(t, renewed, "the holder's note renews its live lease")
 	}
 	notes, err := r.ListTaskNotes(ctx, task.ID, 0, 0)
 	require.NoError(t, err)

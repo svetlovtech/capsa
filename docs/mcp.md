@@ -97,8 +97,8 @@ this table to the file:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 11 | 30 760 | 30 760 |
-| `all` | `write` | 22 | 53 637 | 53 637 |
-| `all` | `all` | 22 | 53 637 | 53 637 |
+| `all` | `write` | 22 | 53 726 | 53 726 |
+| `all` | `all` | 22 | 53 726 | 53 726 |
 | `memory` | `read` | 8 | 23 420 | 23 420 |
 | `memory` | `write` | 15 | 40 007 | 40 007 |
 | `memory` | `all` | 15 | 40 007 | 40 007 |
@@ -106,8 +106,8 @@ this table to the file:
 | `memory+lint` | `write` | 17 | 45 730 | 45 730 |
 | `memory+lint` | `all` | 17 | 45 730 | 45 730 |
 | `memory+tasks` | `read` | 9 | 25 037 | 25 037 |
-| `memory+tasks` | `write` | 20 | 47 914 | 47 914 |
-| `memory+tasks` | `all` | 20 | 47 914 | 47 914 |
+| `memory+tasks` | `write` | 20 | 48 003 | 48 003 |
+| `memory+tasks` | `all` | 20 | 48 003 | 48 003 |
 | `core` | `read` | 4 | 11 578 | 11 578 |
 | `core` | `write` | 6 | 18 367 | 18 367 |
 | `core` | `all` | 6 | 18 367 | 18 367 |
@@ -333,7 +333,7 @@ The model, the lease and the journal are in [tasks.md](tasks.md).
 | `task_list` | read | `bundle` (required), `status` (default `open`; `in_progress` \| `done` \| `failed` \| `cancelled` \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `rank` is the board's order, the lowest first; `notes` is the count of the journal. |
 | `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task, the lowest `rank` first), `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?}`. `task: null` when nothing is ready — not an error. `notes` is the newest of the journal, within 1 500 bytes. `renewed: true` when `path` named a task this token already holds: a renewal is a second `task_claim`, with no version written. `context`, on a fresh claim that asked for it: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[…], blocked_by[…]}` — the five concepts nearest to the task's title. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason` (with `fail`), `handoff` (with `release` alone; 1–2 000 characters after trimming) | `{bundle, path, status, version, note?{id, at}}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled, and a closed one reopened, by any writer. The handoff is a note of the journal, written in the release's request. |
-| `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming) | `{bundle, path, note: {id, at}}` — a note in the task's journal, under its lease rule. The audit row is `task.note`, identifiers only. |
+| `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming) | `{bundle, path, note: {id, at}, lease_expires_at?}` — a note in the task's journal, under its lease rule. By the holder of a live lease the note renews the lease, to the length of `CAPSA_TASK_LEASE_SECONDS` from the server's clock, and `lease_expires_at` is its new end; by any other token, and under a lease that ran out, nothing is renewed and the key is absent. The audit row is `task.note`, identifiers only — `renewed` and `lease_until` when it renewed. |
 
 ### Errors over MCP
 

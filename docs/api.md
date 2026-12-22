@@ -85,7 +85,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | | `POST …/tasks/complete`, `…/release`, `…/cancel`, `…/reopen` — `{"path"}` | `write` | `bundle`, `path`, `status`, `version` |
 | | `POST …/tasks/fail` — `{"path", "reason"}` | `write` | the same |
 | | `GET /bundles/{slug}/tasks/notes?path=` (`?before=`, `?limit=`) | `read` | `{notes, next_before}` — a task's journal, the newest note first |
-| | `POST /bundles/{slug}/tasks/notes` — `{"path", "text"}` | `write` | `{bundle, path, note}`; **201** |
+| | `POST /bundles/{slug}/tasks/notes` — `{"path", "text"}` | `write` | `{bundle, path, note}` — the note carries `renewed` and `lease_expires_at` when the caller held a live lease and the note renewed it; **201** |
 | **changes** | `GET /changes` (`?since=`, `?bundle=`, `?limit=`, `?newest=true`) | `read` | the change feed of `memory_changes`: identifiers and versions, never a body |
 | **hooks** | `GET /hooks/dropbox` (`?challenge=`) · `POST /hooks/dropbox` | none — the provider's own call | the challenge echoed as `text/plain` · `{"woken": n}`: the connections of the accounts named are made due at once |
 

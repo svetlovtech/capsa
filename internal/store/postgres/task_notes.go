@@ -123,18 +123,25 @@ func journalHead(ctx context.Context, q querier, conceptID int64, limit int) ([]
 // task.note last, so a refused note writes no row. The lane is under the lease rule of a put: the holder notes
 // freely; a lease of another token, ran out or not, refuses with ErrLeaseHeld and names the holder and the end. No
 // Task of that bundle stands at that path: ErrNotFound. The row's detail carries the task's id and what the audit
-// row adds, never the text. No version is written: a note is not a transition.
-func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit store.AuditRow, b *store.Bundle, path string) (store.TaskNote, error) {
+// row adds, never the text. No version is written: a note is not a transition. A note by the holder of a live
+// lease renews it between the note and its row, by renewOne — the statement a renewal is made with — and the row
+// says renewed and the lease's end; a ran-out lease, and a writer that holds none, are left as they stand.
+func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, lease time.Duration, audit store.AuditRow, b *store.Bundle, path string) (store.TaskNote, store.TaskLease, bool, error) {
 	const op = "add task note"
 	text, err := noteText(text, b, path)
 	if err != nil {
-		return store.TaskNote{}, fmt.Errorf("%s: %w", op, err)
+		return store.TaskNote{}, store.TaskLease{}, false, fmt.Errorf("%s: %w", op, err)
 	}
 	bundleID, err := s.bundleIDBySlug(ctx, b.Slug)
 	if err != nil {
-		return store.TaskNote{}, fmt.Errorf("%s: %w", op, err)
+		return store.TaskNote{}, store.TaskLease{}, false, fmt.Errorf("%s: %w", op, err)
 	}
-	var note store.TaskNote
+	var (
+		note    store.TaskNote
+		l       leaseRow
+		id      int64
+		renewed bool
+	)
 	err = s.transact(ctx, func(tx *sql.Tx) error {
 		// The write's side of a base's move: the registry's row is held to the end, and a base that was moved refuses the note.
 		if err := holdBase(ctx, tx, bundleID); err != nil {
@@ -149,12 +156,30 @@ func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text 
 			return fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		note.At, note.Actor, note.Text = utc(at), tokenID, text
-		return taskAuditRow(ctx, tx, conceptID, store.ActionTaskNote, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, nil)
+		if lease > 0 {
+			err := tx.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(l.scan(&id)...)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+			case err != nil:
+				return fmt.Errorf("%s: renew the lease: %w", op, mapErr(err))
+			default:
+				renewed = true
+			}
+		}
+		var more map[string]any
+		if renewed {
+			more = map[string]any{"renewed": true, "lease_until": l.lease(id, true).LeaseUntil.UTC().Format(time.RFC3339)}
+		}
+		return taskAuditRow(ctx, tx, conceptID, store.ActionTaskNote, audit, &store.Bundle{ID: bundleID, Slug: b.Slug}, path, more)
 	})
-	if err == nil {
-		s.wakeFeed()
+	if err != nil {
+		return note, store.TaskLease{}, false, err
 	}
-	return note, err
+	s.wakeFeed()
+	if !renewed {
+		return note, store.TaskLease{}, false, nil
+	}
+	return note, l.lease(id, true), true, nil
 }
 
 // taskAuditRow writes the audit row of a task's write — a note's, a reorder's — in the write's transaction, under

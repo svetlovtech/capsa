@@ -167,8 +167,9 @@ func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
 }
 
 // addTaskNote appends a note to a task's journal under the admin actor: 201
-// with the note's id and the time the server wrote it. The lease rule holds
-// as on every write of a task: the admin token holds no lease
+// with the note's id and the time the server wrote it, and the end of the
+// lease when the actor held a live one and the note renewed it. The lease
+// rule holds as on every write of a task: the admin token holds no lease
 // here unless it claimed the task itself, so a live lease of another token
 // refuses the note (409) naming the holder and the end.
 func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {

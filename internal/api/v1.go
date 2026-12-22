@@ -611,7 +611,7 @@ type taskNotesView struct {
 
 // taskNoteView is the answer of a note appended: 201.
 type taskNoteView struct {
-	Bundle string         `json:"bundle"`
-	Path   string         `json:"path"`
-	Note   store.TaskNote `json:"note"`
+	Bundle string        `json:"bundle"`
+	Path   string        `json:"path"`
+	Note   service.Noted `json:"note"`
 }

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -895,6 +896,7 @@ func TestAdminTaskNotes(t *testing.T) {
 		note := r.obj()["note"].(map[string]any)
 		assert.Greater(t, note["id"].(float64), float64(0))
 		assert.Contains(t, note["at"], "T")
+		assert.NotContains(t, note, "lease_expires_at", "nobody holds the task: the note renews no lease")
 		ids = append(ids, note["id"].(float64))
 	}
 	assert.Greater(t, ids[1], ids[0])
@@ -951,13 +953,22 @@ func TestAdminTaskNotes(t *testing.T) {
 
 	// A worker holds tasks/second: the admin's note is refused, the holder
 	// and the end named; the journal is still read.
-	_, worker, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
+	workerPlain, worker, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), worker, slugOps, "tasks/second", "")
+	claimed, err := svc.ClaimTask(t.Context(), worker, slugOps, "tasks/second", "")
 	require.NoError(t, err)
 	r = call(t, h, methodPOST, urlTasksNotes, admin, `{"path":"tasks/second","text":"the admin notes too"}`)
 	assert.Equal(t, http.StatusConflict, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "held by worker until")
+	// The holder's own note renews the live lease, and the answer names its new end.
+	r = call(t, h, methodPOST, urlTasksNotes, workerPlain, `{"path":"tasks/second","text":"halfway"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	note := r.obj()["note"].(map[string]any)
+	assert.Equal(t, true, note["renewed"])
+	until, err := time.Parse(time.RFC3339Nano, note["lease_expires_at"].(string))
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(service.DefaultTaskLease), until, time.Minute, "to now + the lease's length")
+	assert.False(t, until.Before(claimed.LeaseExpiresAt))
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "").status)
 	// A put through the admin API meets the same lease: 409, not 500.
 	r = call(t, h, "PUT", "/api/admin/bundles/ops/concepts/tasks/second", admin, `{"content":"---\ntype: Task\ntitle: Second\n---\n1. Do it\n"}`)
@@ -986,7 +997,18 @@ func TestAdminTaskNotes(t *testing.T) {
 			assert.True(t, strings.HasPrefix(m["actor"].(string), "admin:"), "under the admin actor: %v", m["actor"])
 		}
 	}
-	assert.Equal(t, 4, noted, "the refused note wrote no row")
+	assert.Equal(t, 5, noted, "the refused note wrote no row; the holder's own wrote one")
+	// The holder's note renewed the lease: its row says so, with the end.
+	var renewed bool
+	for _, e := range r.obj()["audit"].([]any) {
+		if m := e.(map[string]any); m["action"] == store.ActionTaskNote && m["path"] == "tasks/second" {
+			detail, _ := m["detail"].(map[string]any)
+			renewed = detail["renewed"] == true
+			assert.Contains(t, detail, "lease_until")
+		}
+	}
+	assert.True(t, renewed, "the row of the holder's note says renewed")
+	assert.NotContains(t, r.raw, "halfway")
 	assert.NotContains(t, r.raw, "third file")
 	assert.NotContains(t, r.raw, "kept for later")
 	assert.NotContains(t, r.raw, "the admin notes too")

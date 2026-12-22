@@ -45,7 +45,7 @@ Two agents race for a task; exactly one wins, and a task never stays
 | The order | The lowest `rank` first. A rank is the file's `x-capsa-rank`, else the instant of the task's creation; a tie is in path order. The board sets it through the admin API alone (§5); `capsa export` writes it as `x-capsa-rank` and `capsa import` reads it back. A page holds fifty tasks. |
 | The length | `CAPSA_TASK_LEASE_SECONDS`, 900 by default. The server's clock decides when a lease has run out. A live lease with a third of its length or less left is announced once — a third of the setting in force, `CAPSA_TASK_LEASE_SECONDS` as the process reads it, the length a claim and a renewal are made under, never of the time since the claim. A lease that outlived a change of the setting and was not renewed since is judged by the setting now read — and, made under a shorter one, not before its own last third. The janitor's pass writes the feed's row `task.lease_soon` and sets the lease's stamp; a renewal clears the stamp, and the announcement writes no Task, takes no lease and refuses no write. Nothing is pushed to an MCP client — the row stands in the feed, as any change — and a webhook is posted the row as any change — from the base's own feed under `CAPSA_DATABASE_PER_BASE=on`, as from the home's. An announcement depends on a pass inside the warning window: a lease shorter than the interval between two passes can run out between them and go back to `open` with no `task.lease_soon` — the row is written for a lease a pass sees inside its last third, not for every lease. |
 | A version | After the lease is taken, `status: in_progress` is written through the ordinary write path. If that write fails the lease is given back. |
-| Renewal | Extends a live lease and writes no version, and clears the announcement's stamp: a renewed lease earns its own third. A lease that ran out is not renewed: its holder claims again like anyone else. |
+| Renewal | Extends a live lease and writes no version, and clears the announcement's stamp: a renewed lease earns its own third. A lease that ran out is not renewed: its holder claims again like anyone else. The holder's note renews too, in the note's own request (§The journal). |
 | Who may | Renew, complete, fail, cancel a claimed task and release are the lease's token's alone; another token gets `ErrForbidden`, in the same bundle too. A lease that ran out still names its holder until another token takes the task or the janitor releases it. |
 | The janitor | `ReleaseExpiredTasks` runs at the server's start and at every `CAPSA_INDEX_INTERVAL_SECONDS`. An `in_progress` task with no live lease goes back to `open` as a new version whose actor is `process:lease-janitor`; the lease's properties are gone. Two replicas may run it at once: each clear is its own guarded request. |
 | The purge | The trash's pass respects the lease as every write path does: a Task in the trash older than `CAPSA_TRASH_DAYS` is purged with everything of it unless a live lease sits on it — then it waits for the pass after the lease runs out. |
@@ -59,7 +59,7 @@ A note is where a worker says where it stopped: a separate node (label
 | --- | --- |
 | Not OKF content | `capsa export` writes none, `capsa import` prunes nothing for them, and a task's delete drops its notes in the same request. |
 | The order | The note's own id, newest last. No counter and no version; the time is the server's. |
-| The lease | The holder notes freely; a lease of another token refuses the note; a task with no lease takes a note from any token. A note writes no version. |
+| The lease | The holder notes freely; a lease of another token refuses the note; a task with no lease takes a note from any token. A note writes no version. The holder's note renews a live lease, to the setting's length from the server's clock, as a renewal does — a worker that notes is alive; a lease that ran out is not renewed, and the note lands still. |
 | A handoff | A note that a release writes: `handoff` on `task_update` with `action: release`, or on the route `tasks/release`. It is written in the same request as the release's version, so a refused release leaves no version, no note and no row. |
 
 ## 2. The scopes rule
@@ -90,7 +90,7 @@ each path: a foreign bundle answers `ErrNoBundle`, a read and a write alike.
 | A prune | Takes back only what an import gave: a task claimed or made in capsa stays, counted `kept_native`. |
 | A section edit | Refuses every Task (`ErrTaskBody`): the body is the work and the outcome. |
 | The janitor | `ExpireTaskLeases` removes the lease that ran out before the write, which is refused while a live lease sits on the task. |
-| A note | Follows the invariant: while a lease of another token sits on the task, ran out or not, the note is refused. Its audit action is `task.note`, with identifiers only. |
+| A note | Follows the invariant: while a lease of another token sits on the task, ran out or not, the note is refused. Its audit action is `task.note`, with identifiers only. Written by the holder of a live lease, it renews the lease in the note's own transaction, by the statement a renewal is made with, and the row's detail says `renewed` and `lease_until`; `Noted` answers `renewed` and `lease_expires_at`. |
 | A read-only bundle | `x-capsa-write: read_only` in the bundle's manifest refuses every transition and a note with `ErrReadOnly` before the lease is asked. No row is written and no lease is taken; only `capsa import` writes the bundle. |
 | Errors | `ErrNoBundle`, `store.ErrNotFound` → 404; `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`, `ErrInvalidPath` → 400; `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired`, `ErrVersionConflict`, `ErrExists` → 409. Over MCP each is `Error: …` text. |
 | Views | `TaskView` is `{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at, warned}}` — `warned`: the janitor announced the lease as about to run out; the board words it («running out — announced») from the server's word, never its own clock. `ClaimedTask` is the `ConceptView` plus `holder` and `lease_expires_at`. |
@@ -104,6 +104,9 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - Renewal is a second `task_claim` with `path` on a task the token already
   holds: `renewed: true`, no version. A task claimed through the admin route
   is renewed through it.
+- `task_note` by the holder of a live lease renews it too, in the note's own
+  request, and answers `lease_expires_at`; the note's row says `renewed`. A
+  note by any other token, and under a lease that ran out, renews nothing.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
   nearest to the task's title and its dependencies: one search by the title
   alone, unlogged, fitted to 2 000 bytes. A renewal answers no context.
