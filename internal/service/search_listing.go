@@ -180,7 +180,7 @@ type rowHits struct {
 
 // readListing reads through one store the listing's keys of the concepts named by their keys, and sets them on each
 // concept's hits.
-func (s *Service) readListing(ctx context.Context, repo store.Store, at map[string][]int, res *Result) error {
+func (s *Service) readListing(ctx context.Context, repo store.Links, at map[string][]int, res *Result) error {
 	keys := make([]string, 0, len(at))
 	for key := range at {
 		keys = append(keys, key)

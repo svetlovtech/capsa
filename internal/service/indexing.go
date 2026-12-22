@@ -280,7 +280,7 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 
 // normalisedWordsOf is the words' pass on one database: the chunks that wait for their normalised words, page by
 // awaited page until the end of them. A database that cannot be opened is left out by the walk.
-func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Store, page int) (int, error) {
+func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Chunks, page int) (int, error) {
 	waiting, err := repo.CountChunksWithoutNorm(ctx)
 	if err != nil || waiting == 0 {
 		return 0, wrap("count the chunks without normalised words", err)
@@ -386,7 +386,7 @@ func (s *Service) embedChunk(ctx context.Context, repo store.Store, chunk *store
 // of a vector at another width: counted for a concept whose chunks were all
 // stored — a part stored means another pass made the rest meanwhile, and this
 // pass cannot say which.
-func (s *Service) storeVectors(ctx context.Context, repo store.Store, pending []store.PendingChunk, vecs [][]float32) (stored, again int, err error) {
+func (s *Service) storeVectors(ctx context.Context, repo store.Chunks, pending []store.PendingChunk, vecs [][]float32) (stored, again int, err error) {
 	if len(vecs) != len(pending) {
 		// A provider answers one vector per text or an error; one that answers
 		// less is refused here, not read past its end.

@@ -92,7 +92,7 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 // hashAsExported sets a task's hash to the bytes its export writes: its
 // file carries the rank as x-capsa-rank, a line the stored content may
 // lack, and the import hashes what it stores. One read for the page's tasks.
-func (s *Service) hashAsExported(ctx context.Context, repo store.Store, lines []*conceptVectors, keys []string) error {
+func (s *Service) hashAsExported(ctx context.Context, repo store.Chunks, lines []*conceptVectors, keys []string) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -317,7 +317,7 @@ func splitVectorPage(in []store.ConceptVectorsIn) (out [][]store.ConceptVectorsI
 // one read — and says of each record whether it is the stored chunk's: the
 // vectors to store, and the counts. A concept the bundle does not have is
 // stale, as one whose content moved is.
-func (s *Service) matchVectorPage(ctx context.Context, repo store.Store, slug, identity string, page []*conceptVectors) (in []store.ConceptVectorsIn, st VectorStats, err error) {
+func (s *Service) matchVectorPage(ctx context.Context, repo store.Chunks, slug, identity string, page []*conceptVectors) (in []store.ConceptVectorsIn, st VectorStats, err error) {
 	keys := make([]string, len(page))
 	for i := range page {
 		keys[i] = slug + "/" + page[i].Path

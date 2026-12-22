@@ -215,7 +215,7 @@ func webhookLogsOf(tok *store.Token, rows []store.BundleDatabase) []*webhookLog 
 // stands is not asked. The state is written in the home — the token's columns, or the cursors' row of that log. It
 // answers whether the token's turn goes on: false when a write answered ErrNotFound — the webhook was cleared, or
 // the token revoked or gone, under a post — and no change of another log is posted with the loaded address.
-func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.Store, out *WebhookPassStats, budget *int) bool {
+func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.AuditLog, out *WebhookPassStats, budget *int) bool {
 	if log.next != nil && log.next.After(s.now()) {
 		return true
 	}

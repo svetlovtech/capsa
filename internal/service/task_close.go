@@ -90,7 +90,7 @@ func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, concep
 // cancelLease is the lease's word on a cancel: what the audit row says of it,
 // whether it is the caller's own (released after the write), and the
 // refusal. A task in progress held by another token is refused with who holds it.
-func (s *Service) cancelLease(ctx context.Context, repo store.Store, tok *store.Token, c *store.Concept, inProgress bool) (detail map[string]any, mine bool, err error) {
+func (s *Service) cancelLease(ctx context.Context, repo store.Tasks, tok *store.Token, c *store.Concept, inProgress bool) (detail map[string]any, mine bool, err error) {
 	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return nil, false, wrap("get task lease", err)
