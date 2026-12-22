@@ -254,7 +254,6 @@ func TestChangesAnswersASecondWholeAtTheCut(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, last)
 	assert.Equal(t, "2026-12-20T12:00:02+03:00", inner)
-	cursor = inner
 
 	// A second not over yet is asked again: the file lands now, and is answered twice, harmless by the hash.
 	now := time.Now().UTC().Truncate(time.Second).Add(time.Hour).Format(time.RFC3339)
