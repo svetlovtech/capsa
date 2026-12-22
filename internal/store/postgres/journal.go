@@ -319,7 +319,9 @@ func (s *Store) JournalReads(ctx context.Context, q store.JournalReadsQuery) (*s
 	if err != nil {
 		return nil, err
 	}
-	out := &store.JournalReadsPage{Rows: make([]store.JournalReadsRow, 0, min(len(groups), limit))}
+	// No capacity is asked of the page: its size is the caller's limit, bounded above by JournalReadsLimit,
+	// and a page is appended row by row — a hundred rows cost nothing to grow.
+	out := &store.JournalReadsPage{}
 	for _, g := range groups[:min(len(groups), limit)] {
 		r := store.JournalReadsRow{Reads: g.reads, LastReadAt: g.at}
 		if byDocument || !narrowed {
