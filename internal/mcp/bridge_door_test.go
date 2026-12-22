@@ -125,7 +125,9 @@ func TestBridgeClaimNamesWhoIsWorking(t *testing.T) {
 	require.NoError(t, s.end())
 	res := through(t, line).Result
 	require.False(t, res.IsError, line)
-	var out taskClaimOutput
+	var out struct {
+		Task *claimedLease `json:"task"`
+	}
 	require.NoError(t, json.Unmarshal(res.StructuredContent, &out), line)
 	require.NotNil(t, out.Task, line)
 	assert.Equal(t, "ses_bridge", out.Task.Session)

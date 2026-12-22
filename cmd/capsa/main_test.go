@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/ext/tasks"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
@@ -23,6 +25,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	capsa.SetHomeLookup(func() (string, error) { return home, nil })
+	// The Tasks plugin's rows are mounted for a server by the registry's entry: a test that builds a
+	// server without the composition root lists the catalog the binary answers only once the extension
+	// is attached, as the root does — its own call replaces this one.
+	if err := plugin.Attach(plugin.Tasks.ID, tasks.New()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	code := testdb.Main(m)
 	_ = os.RemoveAll(home)
 	os.Exit(code)
