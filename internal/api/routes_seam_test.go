@@ -129,6 +129,7 @@ func TestTheTasksRowsLeaveTheTableWithTheEntry(t *testing.T) {
 		assert.False(t, strings.HasPrefix(rt.pattern, "/bundles/{slug}/tasks"), "%s %s: a tasks line", rt.method, rt.pattern)
 		have = append(have, rt.method+" "+rt.pattern)
 	}
+	require.Contains(t, have, "DELETE /bundles/{slug}/review/seen", "the review's unmark stands in the table without the plugin")
 	for i, line := range have {
 		if line == "DELETE /bundles/{slug}/review/seen" {
 			assert.Equal(t, "GET /tokens", have[i+1], "the tokens' listing follows the review at once")
