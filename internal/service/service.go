@@ -214,7 +214,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
 		webhookClient: newWebhookClient()}
-	svc.console = newConsole(svc, repo, logger)
+	svc.console = newConsole(svc)
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase
