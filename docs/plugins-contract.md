@@ -413,7 +413,12 @@ and the door that mounts it — and never a sibling plugin.
 Steps 1 and 2 come first because they touch nothing of the behaviour; step 3
 is the first that moves code, and steps 4–7 each stand alone after it. PGN4
 — the setting's full effect — follows: every gate of the tasks by hand is
-gone, and `CAPSA_PLUGINS` is read through the registry alone.
+gone, and `CAPSA_PLUGINS` is read through the registry alone. The first cut
+is the registration: the registry's entry carries the tasks' extension
+(`plugin.Attach`, from the composition root), its `Rules()` is the core's
+rule for the Task spelled again — the table keeps the core's, a type named
+twice keeping its first rule — and the domain stands in the service until
+step 3.
 
 ## 6. What is not in v1
 

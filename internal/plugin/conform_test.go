@@ -13,8 +13,9 @@ import (
 // TestBuiltInsConform is the core's run of the conformance suite (docs/plugins-contract.md §3): the
 // identity and the rules are read over the registry as it stands — checks 1 and 2 — and every
 // registered extension goes through the rest against the suite's fake Host: checks 2–6 and 9. The
-// checks 7 and 8 are the doors' own tests. A plugin whose code stays in the core registers nothing
-// yet; the suite's fake is registered beside it, and goes through the whole of it.
+// checks 7 and 8 are the doors' own tests. In this package's binary nothing attaches an extension — the
+// registry is a leaf, and the composition root attaches the tasks' — so the suite's fake is registered
+// beside the core's entry, and goes through the whole of it.
 func TestBuiltInsConform(t *testing.T) {
 	ext := &sdctest.Extension{}
 	require.NoError(t, Register(Info{ID: "sdctest", Title: "The suite's plugin", Default: true, Section: "/"}, ext))
@@ -41,6 +42,6 @@ func TestBuiltInsConform(t *testing.T) {
 	}
 	// 2–6 and 9, against the fake Host.
 	sdctest.Conform(t, ext)
-	require.Len(t, Rules(), 1, "the fake's one rule is the registry's: tasks registers nothing yet")
+	require.Len(t, Rules(), 1, "the fake's one rule is the registry's: in this package's binary nothing attaches the tasks'")
 	var _ sdk.Extension = ext
 }
