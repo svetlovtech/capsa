@@ -55,8 +55,8 @@ type doctorConfig struct {
 	plugins []string
 }
 
-// WithPlugins adds the `plugins` check: the plugins on, as a server of this configuration answers them.
-// nil is an unset CAPSA_PLUGINS: the console's rows decide.
+// WithPlugins gives the `plugins` check the list CAPSA_PLUGINS was parsed into. The check stands
+// without it, as an unset variable: nil is an unset CAPSA_PLUGINS, and the console's rows decide.
 func WithPlugins(configured []string) DoctorOption {
 	return func(c *doctorConfig) { c.plugins = configured }
 }

@@ -462,7 +462,8 @@ through the registry. The routes are the third: the rows the plugin's, the
 handlers the door's until the handlers' move. The passes are the fourth:
 the rows the plugin's, the domain the service's.
 
-**The setting's full effect is not built.** By hand, to-day: the hook's
+**The setting's effect is built at its three doors and named by the doctor;
+three places ask by hand.** By hand, to-day: the hook's
 brief asks `svc.PluginOn(plugin.Tasks.ID)` by name
 (`cmd/capsa/hook.go:154`); the agreement's rule names the group
 (`internal/mcp/server.go:152`, `:289`); the table's spread names the group
