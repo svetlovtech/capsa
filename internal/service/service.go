@@ -145,8 +145,8 @@ type Service struct {
 	// tokens is the agent tokens — tokens.go.
 	tokens *tokens
 	// now is the clock a stamp outside the tokens is read against — a connection's due, a plugin's reload, a
-	// read's week, a review's mark, a webhook's retry: time.Now, and a test's own. A token's life is read
-	// against the tokens' own clock.
+	// read's week, a review's mark, a webhook's retry, and the drop of a token whose life ended in BundleTokens
+	// (members.go): time.Now, and a test's own. The tokens' own reads of a token's life take their clock.
 	now func() time.Time
 	// webhookLookup resolves a webhook's host for the rule of its address: nil is the system's resolver, and a
 	// test's own names a private address for a public name. Asked at each check and never cached.
