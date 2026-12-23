@@ -13,6 +13,7 @@ import (
 // (alphabetical). A term leaves this list only when the documents stop naming
 // it; a term added to the documents is added here.
 var glossaryTerms = []string{
+	"base",
 	"bundle",
 	"byte budget",
 	"capsa init",
@@ -20,6 +21,7 @@ var glossaryTerms = []string{
 	"compose file",
 	"concept",
 	"consolidation",
+	"corpus",
 	"cursor",
 	"Document",
 	"embeddings model",

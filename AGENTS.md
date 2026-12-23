@@ -133,11 +133,13 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
 
 A personal memory and knowledge base for AI agents — for one person or a small
 team and their agents, not a service for many. OKF v0.3 markdown bundles (typed
-concepts with YAML frontmatter and links) live in **PostgreSQL** — PostgreSQL 17
-with pgvector and pg_textsearch, one database named by `CAPSA_DATABASE_URL`, that
-only capsa talks to (the store's contract is
-[docs/postgresql.md](docs/postgresql.md); the schema's ledger is applied at every
-start). Agents reach them over MCP —
+concepts with YAML frontmatter and links) live in bases, in **PostgreSQL** —
+PostgreSQL 17 with pgvector and pg_textsearch, that only capsa talks to: the home
+is the database `CAPSA_DATABASE_URL` names and holds the installation, and a base
+lives in the home or in a database of its own (`CAPSA_DATABASE_PER_BASE`, on by
+default). The store's contract is
+[docs/postgresql.md](docs/postgresql.md), and the schema's ledger is applied at
+every start. Agents reach them over MCP —
 Streamable HTTP at `/mcp` and stdio (`capsa mcp`), protocol revision
 2026-07-28 — with bearer tokens that carry scopes (`read`, `write`, `admin`)
 and an optional bundle restriction. What a token sees is the configured tool
@@ -452,8 +454,9 @@ agent's run has ended — a clean tree proves nothing about a running one.
    A new test is a unit test unless it checks the server's answer, and the kinds
    are never mixed in one test.
 9. **Keep the docs in step** with every flag, variable, tool or route: README,
-   `.env.example`, `skills/capsa-setup/SKILL.md`. Add a line under
-   `[Unreleased]` in `CHANGELOG.md`.
+   `.env.example`, `skills/capsa-setup/SKILL.md`. The documents say bundle, base
+   and corpus as [docs/glossary.md](docs/glossary.md) does — one word for one
+   thing. Add a line under `[Unreleased]` in `CHANGELOG.md`.
 10. **Commits**: Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`); PRs
     need the CI workflow green.
 11. **A decision worth re-reading is recorded outside the repository**, and the
