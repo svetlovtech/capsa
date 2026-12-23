@@ -12,7 +12,7 @@ import (
 
 // Every test package that uses testdb has this TestMain — without it
 // nothing stops the binary's server when its tests end: a container is left running after every run.
-// The Tasks plugin is attached first, as the root attaches it (config.go): its seventeen routes are the
+// The Tasks plugin is attached first, as the root attaches it (wiring.go): its seventeen routes are the
 // plugin's rows, in the table every fixture builds, and an internal test cannot import the plugin — it
 // imports this package — so the external TestMain does.
 func TestMain(m *testing.M) {

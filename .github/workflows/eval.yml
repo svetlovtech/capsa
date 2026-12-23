@@ -28,6 +28,7 @@ on:
       - internal/embed/**
       - okf/**
       - config.go
+      - wiring.go
       - Dockerfile.db
   push:
     branches: [main]
@@ -44,6 +45,7 @@ on:
       - internal/embed/**
       - okf/**
       - config.go
+      - wiring.go
       - Dockerfile.db
   schedule:
     - cron: "17 2 * * *"
