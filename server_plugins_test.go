@@ -2,7 +2,6 @@ package capsa
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -72,7 +71,7 @@ func TestWorkerRunsTheTasksPassesOnlyWhileThePluginIsOn(t *testing.T) {
 func TestWorkerLeavesTheTasksPassesOutByConfiguration(t *testing.T) {
 	st, _, _ := teststore.StoreOnDB(t)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, Plugins: []string{}}, nil)
-	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.DiscardHandler)))
 
 	assert.False(t, srv.svc.PluginOn(plugin.Tasks.ID), "the configuration is the whole truth")
 	names := passNames(srv.workerPasses(true))

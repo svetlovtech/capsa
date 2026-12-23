@@ -2,7 +2,6 @@ package capsa
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net/url"
 	"testing"
@@ -69,7 +68,7 @@ func TestWithTheSettingOnARoleThatMayMakeADatabaseNeedsAHandedTemplate(t *testin
 	theirs, _, _, err := asRole.NewStore(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = theirs.Close() })
-	svc, err := asRole.NewService(theirs, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc, err := asRole.NewService(theirs, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 

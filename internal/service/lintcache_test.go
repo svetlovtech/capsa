@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -86,7 +85,7 @@ func (s *lintStore) write(slug string) {
 }
 
 func lintService(st store.Store) *Service {
-	return New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(st, nil, slog.New(slog.DiscardHandler), Config{})
 }
 
 // Between two of a bundle's writes its lint is answered from the cache: the hygiene, the review and a lint read

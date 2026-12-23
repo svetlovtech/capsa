@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -36,7 +35,7 @@ func runArgsStdin(t *testing.T, in string, args ...string) (int, captured) {
 // serviceOn is the service on the database the CLI was pointed at, for what the CLI has no command for.
 func serviceOn(t *testing.T, url string) *service.Service {
 	t.Helper()
-	return service.New(teststore.StoreOnDSN(t, url), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return service.New(teststore.StoreOnDSN(t, url), nil, slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // The console's logins from the command line: a password on no flag and in no output.

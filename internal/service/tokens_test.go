@@ -1,7 +1,6 @@
 package service
 
 import (
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -93,7 +92,7 @@ func TestANameIsFreeAgainOnceItsTokenIsRevoked(t *testing.T) {
 // create under that name renames it and stands, once.
 func TestANameHeldByAnOldRevokedTokenIsFreedByTheCreate(t *testing.T) {
 	client, db, _ := teststore.StoreOnDB(t)
-	svc := New(client, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(client, nil, slog.New(slog.DiscardHandler), Config{})
 	ctx := t.Context()
 	_, old, err := svc.tokens.CreateToken(ctx, "admin", "agent", nil, nil)
 	require.NoError(t, err)

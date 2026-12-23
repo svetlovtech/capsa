@@ -1,7 +1,6 @@
 package api
 
 import (
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +27,7 @@ func (p renamedProvider) Name() string { return "other-model" }
 // all pending, the totals unchanged.
 func TestAdminStatusWithAProvider(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -78,7 +77,7 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 	// The same repo under another model's name: a vector of another known
 	// model is never ranked — none indexed, every one stale — and the row
 	// waits whole, its chunks unchanged.
-	svc2 := service.New(repo, renamedProvider{embedtest.NewFake(store.VectorDim)}, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc2 := service.New(repo, renamedProvider{embedtest.NewFake(store.VectorDim)}, slog.New(slog.DiscardHandler), service.Config{})
 	handler2 := NewHandler(svc2)
 	h2 := http.NewServeMux()
 	handler2.Register(h2)
@@ -114,7 +113,7 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 // embedded everything it tried — while `embeddings` stays true, since a provider is configured.
 func TestAdminStatusNamesTheProviderFailureByClassAlone(t *testing.T) {
 	fake := embedtest.NewFake(store.VectorDim)
-	svc := service.New(teststore.Store(t), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), fake, slog.New(slog.DiscardHandler), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
@@ -168,7 +167,7 @@ func TestAdminStatusCarriesNoWordOfTheProviderSError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	provider, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: srv.URL, APIKey: sent, Model: "m", Dim: store.VectorDim, Attempts: 1})
 	require.NoError(t, err)
-	svc := service.New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), service.Config{})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)

@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -34,7 +33,7 @@ type usageAnswer struct {
 func TestAdminUsageAnswersTheDaysAsked(t *testing.T) {
 	price := 0.5
 	repo := teststore.Store(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	svc := service.New(repo, nil, logger, service.Config{EmbeddingsUSDPerMTok: &price})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)

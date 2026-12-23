@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -305,7 +304,7 @@ func TestImportDryRunCountsAClaimedTask(t *testing.T) {
 	}
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
 	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Tokens().Authenticate(t.Context(), plain)

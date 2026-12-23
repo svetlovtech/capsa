@@ -3,7 +3,6 @@ package capsa
 import (
 	"bytes"
 	"context"
-	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -262,7 +261,7 @@ func TestTheDoorStandsTheTemplateForAMaking(t *testing.T) {
 			`SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, store.TemplateDatabase).Scan(&holding))
 		assert.Zero(t, holding, "no session holds the template: a copy may be made of it")
 	}
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	discard := slog.New(slog.DiscardHandler)
 
 	t.Run("the setting off: no door, nothing asked", func(t *testing.T) {
 		off := doorConfig(p.URL)

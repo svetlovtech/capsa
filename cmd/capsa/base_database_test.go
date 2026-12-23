@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"io"
 	"log/slog"
 	"net/url"
 	"path/filepath"
@@ -344,7 +343,7 @@ func TestWithTheSettingOnTheIndexFiguresAreTheSums(t *testing.T) {
 	t.Setenv(envDatabaseURL, dsn)
 	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
 	t.Setenv("CAPSA_FTS_NORM", "0")
-	(&capsa.Config{DatabaseURL: dsn, DatabasePerBase: true}).EnsureTemplate(t.Context(), home, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	(&capsa.Config{DatabaseURL: dsn, DatabasePerBase: true}).EnsureTemplate(t.Context(), home, slog.New(slog.DiscardHandler))
 	smoke, err := filepath.Abs("../../testdata/smoke") // absolute before the first runArgs: each call changes the working directory
 	require.NoError(t, err)
 	for _, slug := range []string{"own-a", "own-b"} {

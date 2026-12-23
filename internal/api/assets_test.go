@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"mime/multipart"
@@ -107,7 +106,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	assert.ErrorIs(t, err, service.ErrNotFound)
 
 	// Over the bound, the envelope with the bytes: 413, and nothing is stored.
-	small := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: 8})
+	small := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: 8})
 	small.SetFileDir(t.TempDir())
 	h := NewHandler(small)
 	smallMux := http.NewServeMux()
@@ -211,7 +210,7 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, call(t, mux, http.MethodGet, door+"harbour", reader, "").status, "the row is answered still")
 
 	// No store set: 503, naming the setting; the row needs no store.
-	bare := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: fileBound})
+	bare := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: fileBound})
 	bareMux := http.NewServeMux()
 	NewHandler(bare).Register(bareMux)
 	r = call(t, bareMux, http.MethodGet, door+"page?content=1", reader, "")

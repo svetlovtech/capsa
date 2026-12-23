@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"io"
 	"log/slog"
 	"testing"
 
@@ -17,7 +16,7 @@ import (
 // then, and absent when a search answered.
 func TestSearchAnswerNamesTheNearestWords(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, nil, slog.New(slog.DiscardHandler), service.Config{})
 	f := newFixtureWith(t, repo, svc)
 	repo.SetNormalisedWords(true)
 	f.put(t, "kb", "a", "---\ntype: Note\n---\nnightly backup of the vault\n")

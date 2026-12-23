@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -42,7 +41,7 @@ func (r *recorder) sent() []string {
 // configured with v1 does not rank it and makes it again at its next pass, as after a model switch.
 func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
 	rec := &recorder{Provider: embedtest.NewFake(store.VectorDim)}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	f := newServiceFixtureIn(t, "kb", Config{})
 	repo, v1 := f.repo, f.svc
 	v1.embed = rec

@@ -3,7 +3,6 @@ package service
 import (
 	"database/sql"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -38,7 +37,7 @@ func newServiceFixture(t *testing.T) serviceFixture {
 func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
 	t.Helper()
 	st, db, _ := teststore.StoreOnDB(t)
-	return serviceFixture{svc: New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: st, db: db, slug: slug}
+	return serviceFixture{svc: New(st, nil, slog.New(slog.DiscardHandler), cfg), repo: st, db: db, slug: slug}
 }
 
 func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {

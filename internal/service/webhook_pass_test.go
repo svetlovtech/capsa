@@ -115,7 +115,7 @@ type deliveryFixture struct {
 func newDeliveryFixture(t *testing.T, act func(w http.ResponseWriter)) *deliveryFixture {
 	t.Helper()
 	repo := teststore.Store(t)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(repo, nil, slog.New(slog.DiscardHandler), Config{})
 	f := &deliveryFixture{t: t, svc: svc, repo: repo, clock: time.Unix(1_800_000_000, 0).UTC()}
 	svc.now = func() time.Time { return f.clock }
 	f.rec = newReceiver(t, act)
