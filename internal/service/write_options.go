@@ -152,9 +152,6 @@ func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	return so
 }
 
-// ErrVersionConflict marks a write refused because the concept is at another version than the caller expected, or does not exist yet.
-var ErrVersionConflict = store.ErrVersionConflict
-
 // StoredVersion returns the stored and the expected version of a version
 // conflict, and whether err is one. The stored version is 0 for a concept that does not exist.
 func StoredVersion(err error) (stored, expected int, ok bool) {

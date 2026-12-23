@@ -387,7 +387,7 @@ func TestAnOwnersDeletionTakesTheDatabaseOfTheBase(t *testing.T) {
 	r = as(ox, http.MethodDelete, "/api/admin/bundles/solo?confirm=solo", "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	_, err = home.GetBundle(ctx, "solo")
-	assert.ErrorIs(t, err, store.ErrNotFound, "the registry's row is gone")
+	assert.ErrorIs(t, err, service.ErrNotFound, "the registry's row is gone")
 	assert.False(t, databaseStands(t, db, b.Database), "and the database with it")
 }
 

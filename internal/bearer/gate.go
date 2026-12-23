@@ -90,7 +90,7 @@ func sessionGate(console sessions, sessionScope string, asBearer, next http.Hand
 			// A base the member is not given: as an unknown one. The session stands — it is not what failed.
 			writeError(w, http.StatusNotFound, err.Error())
 			return
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
+		case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrUserDisabled):
 			ClearSessionCookie(w, r)
 			writeError(w, http.StatusUnauthorized, "no session, or the session ran out")
 			return

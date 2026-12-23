@@ -173,7 +173,7 @@ func hookStops(reason string) error {
 // authReason is why the token could not be resolved: the token itself, or the read that failed.
 // The two are told apart, so that a server that stopped is not blamed on the token.
 func authReason(err error) string {
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, service.ErrForbidden) {
+	if errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrForbidden) {
 		return tokenEnv + " is not an active token"
 	}
 	return "the database could not be reached"

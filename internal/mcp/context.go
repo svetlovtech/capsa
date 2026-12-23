@@ -268,7 +268,7 @@ func (s *Server) packNeighbors(ctx context.Context, tok *store.Token, bundle, pa
 // maxPackNeighbors — with a title never empty.
 func (s *Server) packLinks(ctx context.Context, tok *store.Token, bundle, path string) ([]neighborView, error) {
 	page, err := s.svc.ConceptLinks(ctx, tok, bundle, path, store.LinksBoth, nil, maxPackNeighbors)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, service.ErrNotFound) {
 		return nil, nil // in the trash, or gone between the search and this read: nothing to list
 	}
 	if err != nil {

@@ -79,7 +79,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusTooManyRequests, "too many failed logins; try again in a minute")
 	case errors.Is(err, service.ErrBadLogin):
 		httpx.WriteError(w, http.StatusUnauthorized, "the login or the password is wrong")
-	case errors.Is(err, store.ErrUserNoBundle):
+	case errors.Is(err, service.ErrUserNoBundle):
 		// The password was right: the user is given no bundle, and the refusal names the cause and the way out.
 		httpx.WriteError(w, http.StatusForbidden, err.Error())
 	default:
@@ -96,7 +96,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(bearer.SessionCookie)
 	if err == nil && cookie.Value != "" {
 		if err := h.svc.Console().Logout(r.Context(), cookie.Value); err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
+			if !errors.Is(err, service.ErrNotFound) {
 				slog.Warn("capsa: ending a session", "error", err)
 				httpx.WriteError(w, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 				return
@@ -130,7 +130,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	u, err := h.svc.Console().UserOfSession(r.Context(), cookie.Value)
 	switch {
 	case err == nil:
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
+	case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrUserDisabled):
 		// The session ended between the gate and here: as the gate answers.
 		bearer.ClearSessionCookie(w, r)
 		httpx.WriteError(w, http.StatusUnauthorized, "no session, or the session ran out")
