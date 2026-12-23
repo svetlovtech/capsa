@@ -55,7 +55,7 @@ func TestHookSessionStartFailsOpen(t *testing.T) {
 
 // A token that is unknown or revoked is named; a read that failed names the database.
 func TestHookAuthReason(t *testing.T) {
-	unknown := fmt.Errorf("authenticate: %w", store.ErrNotFound)
+	unknown := fmt.Errorf("authenticate: %w", service.ErrNotFound)
 	revoked := fmt.Errorf("authenticate: %w: token agent is revoked", service.ErrForbidden)
 	assert.Equal(t, "CAPSA_TOKEN is not an active token", authReason(unknown))
 	assert.Equal(t, "CAPSA_TOKEN is not an active token", authReason(revoked))

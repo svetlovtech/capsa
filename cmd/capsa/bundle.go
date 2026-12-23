@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
@@ -307,7 +306,7 @@ func refreshStatistics(ctx context.Context, w io.Writer, svc *service.Service, c
 // noteStatistics says once on stderr why the statistics were not refreshed: the way out, never a
 // name and never the server's own message.
 func noteStatistics(w io.Writer, err error, tail string) {
-	if errors.Is(err, store.ErrAnalyzeDenied) {
+	if errors.Is(err, service.ErrAnalyzeDenied) {
 		_, _ = fmt.Fprintf(w, "the search statistics were not refreshed: this role may not run ANALYZE — run it as the owner of the store's tables; %s\n", tail)
 		return
 	}

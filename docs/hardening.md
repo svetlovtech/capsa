@@ -237,7 +237,7 @@ has the same five.
 | Run | Right when | When it is not |
 | --- | --- | --- |
 | `docker compose ps`, then `ss -ltn \| grep '127.0.0.1'` | Every published address is `127.0.0.1`: capsa's, the database's, and under the profile the embeddings' | A local address of `0.0.0.0` or `[::]` is a port every machine reaches: stop it and bind it to loopback, or put the TLS proxy in front. |
-| `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one knowledge base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
+| `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
 | `capsa user list` | The console's login is there | `capsa user add --login NAME`; `--password-stdin` where there is no terminal. |
 | `capsa doctor`: its `storage` row | No `warn`: the database's storage answers `fsync` | `fsync` off: the server may lose acknowledged writes at a crash or a power cut. The row names the setting; a server of the operator's own is the operator's to set. |
 | `capsa doctor` | `"ready": true`, and no `warn` row | Read the row's `fix`; [docs/troubleshooting.md](troubleshooting.md) has the rest. |

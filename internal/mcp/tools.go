@@ -1253,7 +1253,7 @@ func (s *Server) countKept(ctx context.Context, out *getOutput, standing []stand
 // never had, a name that addresses several sections — and so an entry's; the bundle's and the server's
 // are the call's, as on one read.
 func refusedRead(err error) bool {
-	return errors.Is(err, store.ErrNotFound) || errors.Is(err, service.ErrInvalidSection)
+	return errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrInvalidSection)
 }
 
 // getMany is the answer to paths or sections: one entry per path or heading, in the order asked, each
@@ -1482,7 +1482,7 @@ func (s *Server) readFailure(ctx context.Context, in *getInput, sec *service.Sec
 		return s.noHeading(in.Path, in.Section, sec.Headings)
 	case errors.As(err, &nv):
 		return invalid("memory_get", "%s/%s has no version %d; its latest is %d", in.Bundle, service.NormalizePath(in.Path), nv.Asked, nv.Latest)
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, service.ErrNotFound):
 		return s.notFound(ctx, "memory_get", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
 	case err != nil:
 		return fail("memory_get", err)
@@ -2056,11 +2056,11 @@ func (s *Server) merge(ctx context.Context, _ *gomcp.CallToolRequest, in mergeIn
 // mergeNotFound words a merge's not-found: the dropped path is read again when the service's error is a not-found, so
 // the path that is not there is the one named — the kept one when both stand. Any other error answers nil.
 func (s *Server) mergeNotFound(ctx context.Context, in mergeInput, err error) *gomcp.CallToolResult {
-	if !errors.Is(err, store.ErrNotFound) {
+	if !errors.Is(err, service.ErrNotFound) {
 		return nil
 	}
 	missing := in.Keep
-	if _, readErr := s.svc.GetConcept(ctx, s.token(ctx), in.Bundle, in.Drop); readErr != nil && errors.Is(readErr, store.ErrNotFound) {
+	if _, readErr := s.svc.GetConcept(ctx, s.token(ctx), in.Bundle, in.Drop); readErr != nil && errors.Is(readErr, service.ErrNotFound) {
 		missing = in.Drop
 	}
 	return s.notFound(ctx, "memory_merge", in.Bundle, missing, "memory_search or memory_list shows the paths of "+in.Bundle, err)
@@ -2257,7 +2257,7 @@ func (s *Server) editFailure(ctx context.Context, in *editInput, err error) *gom
 			return invalid("memory_edit", "%s is a task: its frontmatter is written by the task tools (task_update; task_create), not memory_edit", in.Path)
 		}
 		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path)
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, service.ErrNotFound):
 		return s.notFound(ctx, "memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
 	case err != nil:
 		return fail("memory_edit", s.conflict(in.Path, err))
