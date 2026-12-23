@@ -49,10 +49,10 @@ func docWith(slug, path, staleAfter string) string {
 // answered that base's alone.
 func TestFreshnessCountsEachBaseOnce(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
 	counting := &freshCountingStore{Store: home}
-	svc := New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc := New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for slug, docs := range map[string][]string{
@@ -119,7 +119,7 @@ func splitWords(s string) []string { return strings.Fields(s) }
 func TestFreshnessEndsWithTheErrorOfABaseWhoseDatabaseIsClosed(t *testing.T) {
 	_, home, dsn, b, _ := ownBase(t, "closed")
 	ctx := t.Context()
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == b.Database {
 			return nil, errors.New("the database was dropped by hand")

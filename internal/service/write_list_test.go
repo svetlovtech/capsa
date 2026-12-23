@@ -88,9 +88,9 @@ func TestPutConcepts(t *testing.T) {
 func TestAListIsStoredInTheDatabaseOfItsBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	const note = "---\ntype: Note\n---\nfirst\n"
 

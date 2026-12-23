@@ -169,12 +169,12 @@ func TestAFixingLintDropsTheBundleSLint(t *testing.T) {
 // home's. A write in the home moves nothing: the base's lint stands. A write of the base is a miss.
 func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	var (
 		mu    sync.Mutex
 		bases []*countingStore // the stores of the bases' databases, as the registry opened them
 	)
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	inHome := &countingStore{Store: home}
 	svc := New(inHome, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {

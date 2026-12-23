@@ -2,12 +2,10 @@ package service
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,7 +35,7 @@ func (s *replacedOnWrite) UpsertConceptIn(ctx context.Context, _ *store.Concept,
 // nothing of it reaches the replacement.
 func TestAWriteIsNotSentAgainIntoABaseMadeAgainUnderTheSlug(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -45,7 +43,7 @@ func TestAWriteIsNotSentAgainIntoABaseMadeAgainUnderTheSlug(t *testing.T) {
 	require.NoError(t, err)
 	const replacement = "b_made_again"
 	require.NoError(t, home.CreateDatabase(t.Context(), replacement, store.TemplateDatabase))
-	dropDatabases(t, db, replacement)
+	teststore.DropDatabases(t, db, replacement)
 
 	asMoved := &replacedOnWrite{Store: home, replace: func(ctx context.Context, old *store.Bundle) error {
 		for _, q := range []struct {
@@ -62,7 +60,7 @@ func TestAWriteIsNotSentAgainIntoABaseMadeAgainUnderTheSlug(t *testing.T) {
 		}
 		return nil
 	}}
-	svc := New(asMoved, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(asMoved, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 
 	_, _, err = svc.PutConcept(t.Context(), writer, "older", "notes/after", noteOf("older", "after"))
@@ -99,16 +97,16 @@ func (s *conflictedThenMoved) UpsertConceptsIn(ctx context.Context, _ []store.Co
 // the home leave the destination its whole budget, and the list is written there.
 func TestAListSentAgainIntoTheBasesDatabaseKeepsItsEveryAttempt(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	b, err := older.CreateBundle(t.Context(), "agent", "older", "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 
-	asMoved := &conflictedThenMoved{Store: home, dsn: dsn, open: store.OpenDatabase(baseOpener(t, dsn))}
-	svc := New(asMoved, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	asMoved := &conflictedThenMoved{Store: home, dsn: dsn, open: store.OpenDatabase(teststore.BaseOpener(t, dsn))}
+	svc := New(asMoved, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 
 	views, err := svc.PutConcepts(t.Context(), writer, "older", []ConceptWrite{{Path: "notes/after", Content: noteOf("older", "after")}})
@@ -174,7 +172,7 @@ func TestAWriteWhoseReadMetNothingBecauseTheBaseMovedIsDecidedAgainThere(t *test
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			home, db, dsn := teststore.StoreOnDB(t)
-			standTemplate(t, db, dsn)
+			teststore.StandTemplate(t, db, dsn)
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			older := New(home, nil, logger, Config{})
 			admin := &store.Token{Name: "person", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
@@ -183,10 +181,10 @@ func TestAWriteWhoseReadMetNothingBecauseTheBaseMovedIsDecidedAgainThere(t *test
 			require.NoError(t, err)
 			_, _, err = older.PutConcept(t.Context(), admin, "older", "notes/one", front+"A note of the home.\n")
 			require.NoError(t, err)
-			dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+			teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 
-			asMoved := &movedOnRead{Store: home, dsn: dsn, open: store.OpenDatabase(baseOpener(t, dsn))}
-			svc := New(asMoved, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+			asMoved := &movedOnRead{Store: home, dsn: dsn, open: store.OpenDatabase(teststore.BaseOpener(t, dsn))}
+			svc := New(asMoved, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 			t.Cleanup(func() { _ = svc.CloseBaseStores() })
 
 			require.NoError(t, tc.write(t.Context(), svc, writer))
@@ -195,20 +193,6 @@ func TestAWriteWhoseReadMetNothingBecauseTheBaseMovedIsDecidedAgainThere(t *test
 			assert.Contains(t, read.Content, "Changed after the move.", "the write landed in the base's database")
 			assert.Contains(t, read.Content, "verified: { by: human:reviewer, at: 2026-11-10T00:00:00Z }", "the event stands as it was")
 			assert.Zero(t, homeConcepts(t, asMoved, "older"), "nothing of it landed in the home")
-		})
-	}
-}
-
-// dropDatabases drops the named databases of the home's server when the test ends: with a context of its own,
-// bounded, and its error checked — the test's context is cancelled before its cleanups run.
-func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
-	t.Helper()
-	for _, name := range names {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
-			assert.NoError(t, err)
 		})
 	}
 }

@@ -172,9 +172,9 @@ func TestDropboxWebhookRefusesWhatNoSecretSigned(t *testing.T) {
 // again, the next notification is 200 and repeats the wake that stood beside the base's own.
 func TestDropboxWebhookAnswersUnavailableWhenABaseDatabaseCannotBeOpened(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	dark := ""
-	opener := baseOpener(t, dsn)
+	opener := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == dark {
 			return nil, errors.New("the database was dropped by hand")

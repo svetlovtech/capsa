@@ -85,7 +85,7 @@ func TestTrendsCountsEachBaseOnce(t *testing.T) {
 func TestTrendsEndWithTheErrorOfABaseWhoseDatabaseIsClosed(t *testing.T) {
 	_, home, dsn, b, _ := ownBase(t, "closed")
 	ctx := t.Context()
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == b.Database {
 			return nil, errors.New("the database was dropped by hand")
