@@ -93,6 +93,8 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 		case "Service":
 			onService[fd.Name.Name] = true
 			assertForwarded(t, fd, on)
+		default:
+			t.Fatalf("%s takes *%s or *Service, never another receiver", fd.Name.Name, on)
 		}
 	}
 	assert.Equal(t, []string{"Journal", "JournalLost", "JournalPage", "JournalPageOf", "PruneJournal", "TokenUsed",
@@ -105,7 +107,7 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 	svc := New(repo, nil, nil, Config{})
 	require.NotNil(t, svc.journal, "New makes the journal")
 	assert.Same(t, svc.logger, svc.journal.logger, "New feeds the journal the logger, after its default")
-	assert.Equal(t, svc.repo, svc.journal.repo, "New feeds the journal the service's store")
+	assert.Same(t, svc.repo, svc.journal.repo, "New feeds the journal the service's store")
 	service := reflect.TypeFor[Service]()
 	for _, gone := range []string{"journalLost", "tokenUse"} {
 		_, has := service.FieldByName(gone)
