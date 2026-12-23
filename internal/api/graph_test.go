@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -85,7 +84,7 @@ func TestAdminBundleGraph(t *testing.T) {
 func nearAPI(t *testing.T) (mux *http.ServeMux, admin string, paths []string) {
 	t.Helper()
 	svc := service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim),
-		slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+		slog.New(slog.DiscardHandler), service.Config{})
 	h := NewHandler(svc)
 	mux = http.NewServeMux()
 	h.Register(mux)

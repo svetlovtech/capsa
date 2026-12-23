@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"slices"
@@ -300,7 +299,7 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 		f.all = append(f.all, b)
 		return b, nil
 	}
-	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
+	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = f.svc.CloseBaseStores() })
 	return f
 }

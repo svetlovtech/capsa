@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -22,7 +21,7 @@ import (
 // GET with inspect=true leaves no row in the journal.
 func TestTheRouteListsTheTrash(t *testing.T) {
 	st, db, _ := teststore.StoreOnDB(t)
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{TrashDays: 30})
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{TrashDays: 30})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)

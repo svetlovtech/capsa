@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/url"
 	"strconv"
@@ -59,7 +58,7 @@ func TestABaseIsMadeInADatabaseOfItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
 	standTemplate(t, db, dsn)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
 	// The home's log holds a row before the making: the making's stands above it.
 	require.NoError(t, home.Audit(ctx, "", "cli:x", "token.create", "", "", json.RawMessage(`{}`)))
@@ -133,7 +132,7 @@ func TestABaseInItsOwnDatabaseIsRefusedBeforeItIsWritten(t *testing.T) {
 	require.NoError(t, err)
 	asRole.User = url.User(limited)
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	refused := func(svc *Service, slug string, want error, said string) {
 		t.Helper()
 		_, err := svc.CreateBundle(ctx, "agent", slug, "", "")
@@ -173,7 +172,7 @@ func TestAMakingStandsTheTemplateThroughTheDoor(t *testing.T) {
 		asked++
 		return standTemplateNow(ctx, db, mustInDatabase(t, dsn, store.TemplateDatabase))
 	}
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: door})
 	for _, slug := range []string{"stood-first", "stood-second"} {
 		b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
@@ -197,7 +196,7 @@ func TestADoorThatCannotStandTheTemplateRefusesTheMaking(t *testing.T) {
 	ctx := t.Context()
 	dropTemplate(t, db)
 	cause := errors.New("the role capsa_x (the role may not make a database); an administrator runs ALTER ROLE capsa_x CREATEDB")
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: func(context.Context) error { return cause }})
 	_, err := svc.CreateBundle(ctx, "agent", "door-refused", "", "")
 	require.ErrorIs(t, err, ErrNoTemplate)
@@ -239,7 +238,7 @@ func TestTwoMakingsAtOnceOnAHomeWithoutTheTemplateBothSucceed(t *testing.T) {
 		}
 		return nil
 	}
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: door})
 	type answer struct {
 		b   *store.Bundle
@@ -280,7 +279,7 @@ func TestABaseIsMadeFromATemplateBehindTheHead(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, postgres.CreateExtensions(ctx, template))
 	asked := false
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: func(context.Context) error {
 			asked = true
 			return errors.New("the door was asked for a template that stands")
@@ -327,7 +326,7 @@ func standTemplateNow(ctx context.Context, db *sql.DB, template string) error {
 // asked of the server, and its audit row bundle.create stands in the home's log alone, under the home's own next.
 func TestABaseMadeWithTheSettingOffIsTheHomes(t *testing.T) {
 	home, db, _ := teststore.StoreOnDB(t)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 	b, err := svc.CreateBundle(t.Context(), "agent", "runet-home", "", "")
 	require.NoError(t, err)
 	assert.Empty(t, b.Database)
@@ -349,7 +348,7 @@ func TestABaseAFirstWriteMakesIsItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
 	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
 
 	b, err := svc.bundleForWrite(ctx, &store.Token{Name: "agent"}, "fresh-write")

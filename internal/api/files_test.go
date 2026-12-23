@@ -47,7 +47,7 @@ func newFileFix(t *testing.T, cfg *service.Config) fileFix {
 	if cfg.FileMaxBytes == 0 {
 		cfg.FileMaxBytes = fileBound
 	}
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), *cfg)
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), *cfg)
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)

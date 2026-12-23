@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -191,7 +190,7 @@ func (s staleLinkers) LinkersTo(ctx context.Context, conceptID int64) ([]store.I
 func TestMoveConceptStoppedThenTakenUp(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	seedRename(t, svc, writer, f.slug)
-	stale := New(staleLinkers{f.repo}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	stale := New(staleLinkers{f.repo}, nil, slog.New(slog.DiscardHandler), Config{})
 
 	_, err := stale.MoveConcept(t.Context(), writer, f.slug, fromPath, toPath)
 	require.ErrorIs(t, err, ErrVersionConflict)

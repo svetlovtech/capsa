@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -473,7 +472,7 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	h := NewHandler(service.New(deadStore(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{}))
+	h := NewHandler(service.New(deadStore(t), nil, slog.New(slog.DiscardHandler), service.Config{}))
 	mux := http.NewServeMux()
 	h.Register(mux)
 
@@ -500,7 +499,7 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	// whose read of the user fails — need a store that fails after the gate's
 	// read: a store of the test's own whose one question fails when armed.
 	watched := &secretStore{Store: teststore.Store(t)}
-	live := service.New(watched, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	live := service.New(watched, nil, slog.New(slog.DiscardHandler), service.Config{})
 	_, err := live.Console().AddUser(t.Context(), "cli", userAlice, alicePassword)
 	require.NoError(t, err)
 	issued, _, err := live.Console().Login(t.Context(), userAlice, alicePassword, "127.0.0.1")
@@ -722,7 +721,7 @@ func TestAUserWithNoBundleIsClosedOut(t *testing.T) {
 // malformed or that names trusted addresses alone leaves them one caller — the proxy, as they are when no proxy
 // is named.
 func TestTheThrottleBehindATrustedProxy(t *testing.T) {
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), service.Config{})
 	trusted, err := bearer.ParseTrustedProxies("127.0.0.1")
 	require.NoError(t, err)
 	behind, plain := http.NewServeMux(), http.NewServeMux()
