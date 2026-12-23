@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -202,7 +201,7 @@ func (c *touchCounter) TouchToken(ctx context.Context, id string) error {
 // last_used_at — never a write a call.
 func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 	counting := &touchCounter{Store: teststore.Store(t)}
-	svc := service.New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(counting, nil, slog.New(slog.DiscardHandler), service.Config{})
 	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	srv := New(svc, &Options{Version: testVersion})

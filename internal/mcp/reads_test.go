@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -253,7 +252,7 @@ func (noNear) NearOf(context.Context, int64, string, int) ([]store.NearEdge, boo
 // file or of a section — and a near pass that fails are refused calls, and a refused request counts
 // nothing. The call that follows sees none of them.
 func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
-	svc := service.New(noNear{teststore.Store(t)}, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(noNear{teststore.Store(t)}, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	tok, err := svc.Tokens().Authenticate(t.Context(), plain)

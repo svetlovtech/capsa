@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -41,7 +40,7 @@ func tieService(t *testing.T) *Service {
 	t.Helper()
 	repo := teststore.Store(t)
 	repo.SetNormalisedWords(true)
-	return New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 }
 
 // hitPathsOf is the answer's order as a client reads it: the bundle and the path of every hit.

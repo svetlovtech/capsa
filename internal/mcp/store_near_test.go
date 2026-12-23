@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -90,7 +89,7 @@ func newFixtureWith(t *testing.T, repo store.Store, svc *service.Service) *fixtu
 func newFixtureWithoutProvider(t *testing.T) *fixture {
 	t.Helper()
 	repo := teststore.Store(t)
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, nil, slog.New(slog.DiscardHandler), service.Config{})
 	return newFixtureWith(t, repo, svc)
 }
 
@@ -113,7 +112,7 @@ func (r *searchRefuser) SearchVector(ctx context.Context, query []float32, f *st
 func newFixtureWithRefusedSearch(t *testing.T) (*fixture, *searchRefuser) {
 	t.Helper()
 	tr := &searchRefuser{Store: teststore.Store(t)}
-	svc := service.New(tr, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(tr, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	return newFixtureWith(t, tr, svc), tr
 }
 

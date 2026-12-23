@@ -1,7 +1,6 @@
 package api
 
 import (
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -159,7 +158,7 @@ func TestPluginsRoutesRefuse(t *testing.T) {
 // A configuration that names the plugins is the whole truth: the console is answered 409 naming it,
 // and the status says the plugin is fixed.
 func TestPluginsFixedByConfiguration(t *testing.T) {
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Plugins: []string{}})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), service.Config{Plugins: []string{}})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -198,7 +197,7 @@ func TestMeNamesThePluginsOn(t *testing.T) {
 // Through the setting itself: a configuration that names no plugin takes the tasks' routes from /api/v1 as from
 // the admin API — a writer's call is 404 naming the plugin — and its index names none of their lines.
 func TestPluginsOffByConfigurationLeaveV1(t *testing.T) {
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Plugins: []string{}})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), service.Config{Plugins: []string{}})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
