@@ -129,8 +129,8 @@ type Host interface {
 `WriteOptions`, `WriteResult`, `Detail` and `AuditRow` are defined in `sdk`
 and re-exported by `internal/store` through type aliases, so no caller is
 edited; `okf.Concept` is imported from the public `okf` package. A `Caller`
-carries what a plugin may read — the id, the scopes and the bundle
-restriction — and never a token's secret. The sdk imports `okf` and the
+carries what a plugin may read — the id, the scopes and the restriction
+by base — and never a token's secret. The sdk imports `okf` and the
 standard library alone; the day the sdk becomes a module of its own (§2.2) no
 type moves.
 

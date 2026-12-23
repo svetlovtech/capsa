@@ -88,7 +88,7 @@ routes below answer `409`. `capsa doctor` names the plugins on in its
 ## 6. The two routes
 
 Both are of the admin API alone, behind the `admin` scope, and answer `403`
-to a token restricted to bundles: a plugin is the installation's.
+to a token restricted to bases: a plugin is the installation's.
 
 | Route | The body | The answer |
 | --- | --- | --- |

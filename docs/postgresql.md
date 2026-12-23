@@ -797,7 +797,7 @@ is missing. Nothing of the migration is left, and the same start stands once
 `store.Filter` is written once (`filter.go`), and the two searches and the
 grep read a chunk through it. It stands on the concept's row before the
 ranking or the order, so the limit is never spent on a concept the filter
-excludes: the token's bundle restriction, the type, the statuses (draft and
+excludes: the token's restriction by base, the type, the statuses (draft and
 stable unless the rest is asked for), the path prefix, the created range, the
 updated range and the tags. Both bounds of either range are inclusive; a lower
 bound with a fraction of a millisecond goes up to the next one. A filter that
@@ -1254,7 +1254,7 @@ deleted.
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
 its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
-bundle restriction, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
+restriction by base, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
 when the token has one) and `called`. No `bundle_ids` is every
 bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
@@ -1327,7 +1327,7 @@ page is empty: the head alone. A limit of zero or less is no rows, and the
 head still.
 
 The page's filters are the statement's own: the feed's kinds, `changed`, the
-token's bundles and — `ChangesOf` alone — the path. A row of another bundle,
+token's bases and — `ChangesOf` alone — the path. A row of another bundle,
 or of none, is never read for a restricted token. A row answers identifiers
 and a version alone: of the detail, two keys are read where the row stands,
 the slug of a bundle that is gone and the version, and the rest never leaves
@@ -1375,7 +1375,7 @@ to a number of rows.
 | `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_by_at (at, seq)`, then a sort |
 | `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_by_at (at, id)` by a bitmap, then a sort |
 
-The bundle restriction is a filter of each statement. On the query log the
+The restriction by base is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
 `cut` is true only when the rows kept reached the number asked for.
 `QueryTicks` never names the query's text: of a row's `data` it reads the
@@ -1468,7 +1468,7 @@ once no expired row stands.
 
 The console's login: fourteen methods on `users`, `sessions` and
 `user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
-adds a user's role and the table of the bundles a user is given, and
+adds a user's role and the table of the bases a user is given, and
 `0010_member_levels.sql` the level of a grant. A session's
 foreign key to its user and the indexes below serve every statement.
 
@@ -1487,7 +1487,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no base: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -1513,7 +1513,7 @@ error and no audit row carries either. An audit row names the user by its id.
   never written outside the two: the check refuses it.
 - `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
   and counts them where they stand, so two admins demoting themselves at once
-  leave one (`ErrLastAdmin`); a user is made only where a bundle is given
+  leave one (`ErrLastAdmin`); a user is made only where a base is given
   (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
 - `SetUserBundles` is one statement in three parts: a grant outside the list
   goes, one of the list that stands not comes in, and a grant whose level moved
@@ -1768,7 +1768,7 @@ secret itself.
   more. Each stands on a token that still names a webhook; one cleared or gone
   under the post answers `ErrNotFound`.
 - **The changes pending.** `ChangesPending` counts the feed's rows after a
-  cursor, in the token's bundles — a count, never a page. The reads that answer
+  cursor, in the token's bases — a count, never a page. The reads that answer
   a listing and one token make it, one statement a token that names a webhook
   with a cursor, and never the gate's read of a request. `ListTokens` closes its
   rows before it asks: a count asked while the rows were open held one
@@ -1950,7 +1950,7 @@ known only once every link is.
 
 ### The blobs
 
-A blob is a file of a base as it was written, found by its content. The table
+A blob is a file of a bundle as it was written, found by its content. The table
 `blobs` (`0019_blobs.sql`) holds a base's rows by `bundle_id`, and the primary
 key is the base and the SHA-256 of the bytes; a row says its size, the media
 type the client gave it with, the time it was made, and carries the bytes — a

@@ -146,8 +146,8 @@ cookie is answered on the admin API:
 | A provider's call | every session, every token and no credential alike: the gate stands nowhere — the line is on `/api/v1` alone and is not loopback-only; the credential is the signature under a connection's secret, which the handler asks the service to verify | Dropbox's webhook: `GET /hooks/dropbox`, `POST /hooks/dropbox` |
 
 The console's lines in the three rows are on `/api/admin` alone, behind `read` or `write`; the others of those
-rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its bundle
-restriction is the handler's: a base it was not given is 404, as an unknown one.
+rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its restriction
+by base is the handler's: a base it was not given is 404, as an unknown one.
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
 The two rows on a token for an account are asked cell by cell through the route with the session of each

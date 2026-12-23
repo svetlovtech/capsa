@@ -143,8 +143,8 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 
 | Listing | Cursor | Page |
 | --- | --- | --- |
-| `memory_list` | Opaque and stable: it names the last path a page returned and carries the listing's filters; a cursor sent with another bundle or filter is refused. Not signed: the token's bundle restriction is applied on every call. | 100 by default, at most 500 |
-| `memory_links` | Opaque: it names the last link a page returned and carries the bundle, the path and the direction; a cursor sent with another of them is refused. Not signed: the token's bundle restriction is applied on every call. | 20 by default, at most 100 |
+| `memory_list` | Opaque and stable: it names the last path a page returned and carries the listing's filters; a cursor sent with another bundle or filter is refused. Not signed: the token's restriction by base is applied on every call. | 100 by default, at most 500 |
+| `memory_links` | Opaque: it names the last link a page returned and carries the bundle, the path and the direction; a cursor sent with another of them is refused. Not signed: the token's restriction by base is applied on every call. | 20 by default, at most 100 |
 | `task_list` | The same | 50 by default, at most 200 |
 | `memory_changes` | Over one log not opaque: `since` and `next_cursor` are the audit log's row id — `0` the beginning, absent a baseline at the head (§6a). Over several logs opaque: a position a log, in `cursor` (§6) | 100 by default, at most 500 |
 | `memory_health` | A review's page: opaque, `memory_list`'s — it carries the bundle and the reason it was answered for, and one sent with another is refused, as one this server did not issue is; each cause ends with what to do next. | 50 by default, at most 100 |
@@ -198,7 +198,7 @@ itself: `{"query": "rollback", "source": "https://github.com/"}`; a concept with
 whenever a source is named. `generated_after` and `generated_before` keep the documents whose own date —
 `generated.at` in the frontmatter, the stamp capsa renews when it changes a body — is at or after the one
 and at or before the other: not the store's time of a write. A concept without the stamp, or with one the
-base cannot read as a time, is outside whenever a side is named. At most 16 exclusions of 1 to 256
+database cannot read as a time, is outside whenever a side is named. At most 16 exclusions of 1 to 256
 characters, a source of 1 to 256: the schema names the bounds and the tool refuses what is past them.
 
 `where` narrows `memory_search` and `memory_list` by the frontmatter: every key named must carry the
@@ -470,8 +470,8 @@ ends a stream by aborting the request; no final message follows.
 | Where it starts | A null cursor is the head: nothing is replayed. A cursor sent is replayed from — one page, under the byte budget. When more follows that page, the stream begins at the head and `active` says `truncated: true`: the rows past the page are `events/poll`'s, from the cursor the client kept. `active`'s `cursor` is the cursor the client sent, until the first event moves it. |
 | After a break | A client that lost its stream — a restart, a closed connection — sends the cursor of the last message it took, and the rule above applies. Nothing is kept for it: the feed is the record. |
 | A frame that cannot be written | A frame has ten seconds. A stream that cannot take it is closed, and the client returns with its cursor. |
-| The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bundles changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
-| Several streams | One reader of the feed serves every stream a process has open: the streams under one bundle restriction share a read, whatever their count — from the least position of the group, each stream taking the rows past its own. |
+| The token | Before every delivery and before every heartbeat the token is looked up again. A revoked one ends the stream with `terminated`; one whose bases changed is answered under the new restriction. A frame carries nothing of a bundle the token may not read. |
+| Several streams | One reader of the feed serves every stream a process has open: the streams under one restriction by base share a read, whatever their count — from the least position of the group, each stream taking the rows past its own. |
 | The wake | A write of the same process reaches its streams at once, in the home and in a base's own database alike: the signal is set on every store the process opens. |
 | A second capsa process | A write on another process over the same database reaches the streams at their next heartbeat. |
 | In front of capsa | A proxy holds a stream open longer than the heartbeat and buffers nothing of it. |
