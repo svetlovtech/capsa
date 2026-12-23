@@ -155,9 +155,7 @@ carries the facts a reader wants beside the path (`x-capsa-asset-sha256`,
 of `assets` are the facts the worker asks by: the connection, the state, the
 next attempt.
 
-**The tables and the migration.** `internal/store/postgres/migrations/0027_assets.sql` (the next free number on
-2026-12-20: `ls internal/store/postgres/migrations | tail -1` gives
-`0026_reads_weekly.sql`):
+**The tables and the migration.** `internal/store/postgres/migrations/0028_assets.sql`:
 
 ```sql
 CREATE TABLE connections (

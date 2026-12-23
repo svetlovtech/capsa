@@ -102,9 +102,9 @@ func rowLines(rows []GrowthRow) []string {
 // base's own database, and nothing else does; a pass that runs again finds nothing. No row is written by it.
 func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
-	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
@@ -151,10 +151,10 @@ func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
 // base's alone.
 func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
 	counting := &growthCountingStore{Store: home}
-	svc := New(counting, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc := New(counting, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
@@ -209,9 +209,9 @@ func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 // database that cannot be opened, as every pass's does.
 func TestGrowthLeavesOutABaseWithoutTwoWeeksAndEndsWithAClosedDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	var logs bytes.Buffer
 	svc := New(home, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
