@@ -420,14 +420,3 @@ func wrap(op string, err error) error {
 	}
 	return fmt.Errorf("%s: %w", op, err)
 }
-
-// RefreshSearchStatistics makes the searches' statistics fresh through the store — in the home and in every base's
-// database of the registry, one after another, as every pass of a command that changes content —: the two commands
-// that change content — `capsa import` and `capsa index` — end with it, and nothing on the server calls it
-// (autovacuum is the database's own there). A role that may not run it is store.ErrAnalyzeDenied, in whichever
-// database it was refused; a database that cannot be opened is named and left out.
-func (s *Service) RefreshSearchStatistics(ctx context.Context) error {
-	return wrap("refresh the search statistics", s.walkDatabases(ctx, "refresh_search_statistics", func(ctx context.Context, repo store.Store, _ string) error {
-		return repo.RefreshSearchStatistics(ctx)
-	}))
-}
