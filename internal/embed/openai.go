@@ -73,14 +73,14 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	cfg.BaseURL = strings.TrimSuffix(strings.TrimSpace(cfg.BaseURL), "/")
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	switch {
-	case cfg.BaseURL == "":
-		return nil, errors.New("embed: embeddings base URL is required")
-	case cfg.Model == "":
-		return nil, errors.New("embed: embeddings model is required")
+	case requireBaseURL(cfg.BaseURL) != nil:
+		return nil, fmt.Errorf("embed: %w", ErrBaseURLRequired)
+	case requireModel(cfg.Model) != nil:
+		return nil, fmt.Errorf("embed: %w", ErrModelRequired)
 	case cfg.Dim <= 0:
 		return nil, errors.New("embed: embeddings dimension must be positive")
-	case cfg.DataCollection != "" && cfg.DataCollection != DenyDataCollection:
-		return nil, fmt.Errorf("embed: embeddings data collection must be %q or empty, got %q", DenyDataCollection, cfg.DataCollection)
+	case requireDataCollection(cfg.DataCollection) != nil:
+		return nil, fmt.Errorf("embed: %w, got %q", ErrDataCollection, cfg.DataCollection)
 	}
 	if cfg.Batch <= 0 {
 		cfg.Batch = defaultBatch

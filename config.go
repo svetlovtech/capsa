@@ -1155,16 +1155,15 @@ func (c *Config) validateEmbeddings() error {
 }
 
 // validateEmbeddingsEndpoint: the endpoint is an http(s) URL, a key asks for a model, a request's time is a length.
+// The endpoint's rules are the provider's (embed.OpenAIConfig.Validate); the sentences are the settings' names.
 func (c *Config) validateEmbeddingsEndpoint() error {
-	if c.EmbeddingsBaseURL != "" {
-		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
-			return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
-		}
-		if c.EmbeddingsAPIKey != "" && strings.TrimSpace(c.EmbeddingsModel) == "" {
-			return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
-		}
-	}
-	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
+	err := (&embed.OpenAIConfig{BaseURL: c.EmbeddingsBaseURL, APIKey: c.EmbeddingsAPIKey, Model: c.EmbeddingsModel, DataCollection: c.EmbeddingsDataCollection}).Validate()
+	switch {
+	case errors.Is(err, embed.ErrBaseURLShape):
+		return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
+	case c.EmbeddingsAPIKey != "" && errors.Is(err, embed.ErrModelRequired):
+		return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
+	case errors.Is(err, embed.ErrDataCollection):
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
 	}
 	// Zero is the default: a Config built by hand needs no timeout.
@@ -1193,7 +1192,8 @@ func (c *Config) validateFallback() error {
 	if c.EmbeddingsFallbackURL == "" {
 		return errors.New("CAPSA_EMBEDDINGS_FALLBACK_API_KEY is set but CAPSA_EMBEDDINGS_FALLBACK_URL is not")
 	}
-	if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
+	err := (&embed.OpenAIConfig{BaseURL: c.EmbeddingsFallbackURL, APIKey: c.EmbeddingsFallbackAPIKey, Model: c.EmbeddingsModel, DataCollection: c.EmbeddingsDataCollection}).Validate()
+	if errors.Is(err, embed.ErrBaseURLShape) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", maskURL(c.EmbeddingsFallbackURL))
 	}
 	return nil
@@ -1329,15 +1329,6 @@ func maskURL(raw string) string {
 	// A percent-encoded password: the masked form is written as a URL encodes it.
 	u.User = url.UserPassword(u.User.Username(), "***")
 	return u.String()
-}
-
-// httpURL says whether a string is an http or https URL with a host.
-func httpURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("not an http(s) URL")
-	}
-	return nil
 }
 
 func envOr(name, fallback string) string {
