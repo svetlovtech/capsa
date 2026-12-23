@@ -1772,7 +1772,7 @@ function Replay({ slug, admin }) {
             </label>
             <AgentSelect choices={choices} value={choice} onChange={chooseAgent} />
             <SceneSelect value={shownScene(scene, fallback)} onChange={chooseScene} />
-            <ReplayExport slug={slug} days={days} clock={clock} stage={stageOf(scene, fallback)} still={canvasRef} engine={stageRef} box={box} events={events.length} />
+            <ReplayExport slug={slug} days={days} clock={clock} stage={engineOn ? stageOf(scene, fallback) : null} still={canvasRef} engine={stageRef} box={box} events={events.length} />
           </div>
           {model.noSearches && (
             <p className="state">

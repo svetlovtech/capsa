@@ -23,8 +23,8 @@
 import { useRef, useState } from 'react'
 import { GIFEncoder, applyPalette, quantize } from 'gifenc/dist/gifenc.esm.js'
 import { ENGINE } from './replay-flat.js'
-import { lengthOf, OPEN } from './replay-field.js'
-import { BEFORE, HOLD_MS, NO_VIDEO, SHOWN, extOf, fileNameOf, gifProgress, planOf, saved, videoOf, videoProgress } from './replay-export.js'
+import { FLIGHT_MS, lengthOf, OPEN } from './replay-field.js'
+import { BEFORE, CHANGED, FAILED, HOLD_MS, NO_VIDEO, SHOWN, extOf, fileNameOf, gifProgress, planOf, saved, videoOf, videoProgress } from './replay-export.js'
 import './replay-export.css'
 
 // The page's recorder, where a browser has one — the browser's answer to
@@ -91,12 +91,14 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
     live.current = null
   }
 
-  const cancel = () => {
+  // stop ends a recording without a file — the loop, the clock, the recorder,
+  // the stream and the URL — and a line stays where one is given.
+  const stop = (line) => {
     const r = live.current
     if (!r) return
     r.cancelled = true
     cancelAnimationFrame(r.raf)
-    if (clockRef.current.C.playing) clockRef.current.toggle()
+    if (r.state.playing) r.clock.toggle()
     if (r.recorder) {
       r.recorder.onstop = null
       if (r.recorder.state !== 'inactive') r.recorder.stop()
@@ -104,43 +106,71 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
     if (r.stream) r.stream.getTracks().forEach((track) => track.stop())
     if (r.url) URL.revokeObjectURL(r.url)
     live.current = null
-    setStatus(null)
+    setStatus(line ? { line, on: false } : null)
   }
+
+  const cancel = () => stop(null)
 
   const start = (kind) => {
     const source = stage === ENGINE ? engine.current : still.current
     if (!source || !ready || live.current) return
     const scene = stage === ENGINE ? '3d' : '2d'
-    const r = { kind, name: fileNameOf(slug, days, scene, kind === 'video' ? extOf(mime) : 'gif'), done: false, cancelled: false, frames: 0, seconds: 0, endedAt: 0, url: '' }
-    live.current = r
-    setStatus({ line: `${BEFORE} ${SHOWN}`, on: true })
-    if (kind === 'video') {
-      r.stream = source.captureStream(30)
-      r.recorder = new MediaRecorder(r.stream, { mimeType: mime })
-      r.chunks = []
-      r.recorder.ondataavailable = (e) => {
-        if (live.current !== r || !e.data.size) return
-        r.chunks.push(e.data)
-        setStatus({ line: `${videoProgress(++r.seconds, seconds, r.chunks.reduce((n, b) => n + b.size, 0))} ${SHOWN}`, on: true })
+    const r = { kind, name: fileNameOf(slug, days, scene, kind === 'video' ? extOf(mime) : 'gif'), done: false, cancelled: false, failed: false, frames: 0, seconds: 0, endedAt: 0, url: '' }
+    // The recorder, the stream and the encoder are taken before anything is
+    // held or played: one that cannot start leaves the buttons as they were,
+    // and a line says so.
+    try {
+      if (kind === 'video') {
+        r.stream = source.captureStream(30)
+        r.recorder = new MediaRecorder(r.stream, { mimeType: mime })
+        r.chunks = []
+        r.recorder.ondataavailable = (e) => {
+          if (live.current !== r || !e.data.size) return
+          r.chunks.push(e.data)
+          setStatus({ line: `${videoProgress(++r.seconds, seconds, r.chunks.reduce((n, b) => n + b.size, 0))} ${SHOWN}`, on: true })
+        }
+        // A recorder that fails answers an error and then a stop: the chunks
+        // it gathered are saved by no one.
+        r.recorder.onerror = () => {
+          r.failed = true
+        }
+        r.recorder.onstop = () => {
+          r.stream.getTracks().forEach((track) => track.stop())
+          if (live.current !== r) return
+          if (r.failed) {
+            live.current = null
+            setStatus({ line: FAILED, on: false })
+            return
+          }
+          save(new Blob(r.chunks, { type: mime }), r.name)
+          live.current = null
+        }
+        r.recorder.start(1000)
+      } else {
+        // The whole playback: the window's length, the last event's landing
+        // and the end's hold.
+        r.plan = planOf(seconds * 1000 + FLIGHT_MS + HOLD_MS, box.w, box.h)
+        r.canvas = document.createElement('canvas')
+        r.canvas.width = r.plan.width
+        r.canvas.height = r.plan.height
+        r.ctx = r.canvas.getContext('2d')
+        if (!r.ctx) throw new Error('the export has no 2D context')
+        r.gif = GIFEncoder()
       }
-      r.recorder.onstop = () => {
-        r.stream.getTracks().forEach((track) => track.stop())
-        if (live.current !== r) return
-        save(new Blob(r.chunks, { type: mime }), r.name)
-        live.current = null
-      }
-      r.recorder.start(1000)
-    } else {
-      r.plan = planOf(seconds * 1000, box.w, box.h)
-      r.canvas = document.createElement('canvas')
-      r.canvas.width = r.plan.width
-      r.canvas.height = r.plan.height
-      r.ctx = r.canvas.getContext('2d')
-      r.gif = GIFEncoder()
+    } catch {
+      if (r.stream) r.stream.getTracks().forEach((track) => track.stop())
+      setStatus({ line: FAILED, on: false })
+      return
     }
+    live.current = r
+    // The recording plays the clock it started with: a clock replaced by
+    // another model's (a new state) is not the one it plays, and ends it.
+    r.clock = clockRef.current
+    r.state = r.clock.C
+    setStatus({ line: `${BEFORE} ${SHOWN}`, on: true })
     // The window from its start, played by the clock in its own loop.
-    clockRef.current.goTo(OPEN)
-    clockRef.current.toggle()
+    r.clock.goTo(OPEN)
+    r.clock.toggle()
     const tick = (now) => {
       if (live.current !== r) return
       if (!r.started) {
@@ -148,6 +178,10 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
         r.next = now // the first sample at the first frame
       }
       const c = clockRef.current
+      if (c.C !== r.state) {
+        stop(CHANGED) // another walk stands where this one recorded
+        return
+      }
       if (c.ended && !r.endedAt) r.endedAt = now
       if (r.plan) {
         while (now >= r.next && r.frames < r.plan.frames) {
@@ -158,7 +192,9 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
         }
       }
       const held = r.endedAt > 0 && now - r.endedAt >= HOLD_MS
-      const cut = r.plan && r.frames >= r.plan.frames
+      // The frame budget ends a GIF where the plan says the window is cut;
+      // elsewhere the walk's end does, the last frame holding what it showed.
+      const cut = r.plan && r.plan.cut && r.frames >= r.plan.frames
       if (held || cut) {
         if (cut && !held && c.C.playing) c.toggle() // the cut: the clock rests where the file ends
         finish()

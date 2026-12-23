@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { GIFEncoder, applyPalette, quantize } from 'gifenc/dist/gifenc.esm.js'
-import { BEFORE, GIF_FRAMES, NO_VIDEO, SHOWN, extOf, fileNameOf, gifProgress, planOf, saved, sizeOf, videoOf, videoProgress } from '../src/replay-export.js'
+import { BEFORE, CHANGED, FAILED, GIF_FRAMES, NO_VIDEO, SHOWN, extOf, fileNameOf, gifProgress, planOf, saved, sizeOf, videoOf, videoProgress } from '../src/replay-export.js'
 
 test('the module is a leaf: nothing is imported, nothing is asked', () => {
   // The Replay's «window» is the days it plays — a word of its comments and of
@@ -93,7 +93,7 @@ test('the delay passed to the library is in milliseconds: the frame’s own byte
   }
 })
 
-test('the words: what is in no file, the progress of a video and of a GIF, the cut, and where no video stands', () => {
+test('the words: what is in no file, the progress of a video and of a GIF, the cut, a recording that failed or lost its walk, and where no video stands', () => {
   assert.match(BEFORE, /stage alone/)
   assert.equal(videoProgress(3, 60, 1234567), `Recording the video · 3 s of 60 s · 1.2 MB`)
   assert.equal(sizeOf(340 * 1024), '340 KB')
@@ -102,4 +102,6 @@ test('the words: what is in no file, the progress of a video and of a GIF, the c
   assert.match(NO_VIDEO, /no video; a GIF stands/)
   assert.match(SHOWN, /hidden tab/)
   assert.equal(saved('replay-notes-30d-3d.webm'), 'Saved replay-notes-30d-3d.webm.')
+  assert.match(FAILED, /nothing was saved. Try again/)
+  assert.match(CHANGED, /walk changed while it recorded/)
 })

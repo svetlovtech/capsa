@@ -34,9 +34,10 @@ export const GIF_WIDTH = 480
 export const GIF_FRAMES = 120
 export const GIF_RATES = Object.freeze([10, 5, 2, 1])
 
-// planOf: the GIF's plan for a window of ms milliseconds over a stage of w × h
+// planOf: the GIF's plan for a playback of ms milliseconds over a stage of w × h
 // page pixels — the rate a second, the frames, the delay of a frame, the
-// file's size and whether the window is cut.
+// file's size and whether the playback is cut. The caller passes the whole
+// playback: the window's length, the last event's landing and the end's hold.
 export const planOf = (ms, w, h) => {
   const seconds = ms / 1000
   const fps = GIF_RATES.find((rate) => rate * seconds <= GIF_FRAMES) || GIF_RATES[GIF_RATES.length - 1]
@@ -64,6 +65,12 @@ export const BEFORE = 'The file is the stage alone: the ring, the labels and the
 export const NO_VIDEO = 'This browser records no video; a GIF stands.'
 // A hidden tab pauses the clock, so the status asks that the tab stay shown.
 export const SHOWN = 'Keep this tab shown: a hidden tab pauses the clock.'
+// A recorder that could not start, or failed while it ran: nothing is saved,
+// and the buttons stand again.
+export const FAILED = 'The recording failed; nothing was saved. Try again.'
+// Another model chosen while a recording ran: the clock it plays is replaced,
+// the recording ends and nothing is saved.
+export const CHANGED = 'The walk changed while it recorded; nothing was saved.'
 // The video: the seconds against the window's length, and the bytes so far.
 export const videoProgress = (seconds, length, bytes) => `Recording the video · ${seconds} s of ${Math.round(length)} s · ${sizeOf(bytes)}`
 // The GIF: the frames against the plan's, at its rate — and the cut, where the window is cut.

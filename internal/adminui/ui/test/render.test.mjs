@@ -819,9 +819,10 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(replay, /export const SceneSelect = memo\(function SceneSelect\(/, 'the control is a memo with stable props, as the Agent’s')
   // The export stands after the Scene select in the same row: a group of two
   // buttons — «Save a video» where the browser answers a mime, «Save a GIF»
-  // always — and the row comes with the model, the export with it.
+  // always — and the row comes with the model, the export with it. The stage
+  // handed over is the one paintRef paints: the still's until the engine is on.
   assert.ok(row.indexOf('<SceneSelect ') < row.indexOf('<ReplayExport ') && row.indexOf('<ReplayExport ') < row.indexOf('</div>'), 'after the Scene select')
-  assert.match(row, /<ReplayExport slug=\{slug\} days=\{days\} clock=\{clock\} stage=\{stageOf\(scene, fallback\)\} still=\{canvasRef\} engine=\{stageRef\} box=\{box\} events=\{events\.length\} \/>/)
+  assert.match(row, /<ReplayExport slug=\{slug\} days=\{days\} clock=\{clock\} stage=\{engineOn \? stageOf\(scene, fallback\) : null\} still=\{canvasRef\} engine=\{stageRef\} box=\{box\} events=\{events\.length\} \/>/)
   const stage = { slug: 'notes', days: 30, clock: { C: { playing: false }, speed: 1 }, stage: ENGINE, still: { current: null }, engine: { current: null }, box: { w: 1200, h: 700 }, events: 12 }
   const exportHtml = (props) => bundle.replayExport(props)
   assert.equal(exportHtml({ ...stage, video: 'video/webm;codecs=vp9' }), '<div class="replay-export" role="group" aria-label="Export"><button type="button">Save a video</button><button type="button">Save a GIF</button></div>')
