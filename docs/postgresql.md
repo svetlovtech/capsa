@@ -1973,7 +1973,7 @@ says so. A row goes when its base goes.
   the stream: content-addressing is the write's idempotence.
 - **The bound** is `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024), handed to
   every store the configuration opens — the home, the template, a base's own
-  (`openDatabase`, `config.go`). A blob over it is refused whole, by its count:
+  (`openDatabase`, `wiring.go`). A blob over it is refused whole, by its count:
   `store.ErrBlobTooLarge` says the size and the bound. Nothing is cut. Bytes
   that are not the ones their hash names are refused whole too
   (`store.ErrBlobHash`).

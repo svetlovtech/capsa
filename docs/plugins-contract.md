@@ -430,7 +430,7 @@ the plan's: every file and line was read on `main` at `6646483a`
 
 | # | The step as it landed | Where it stands | What it needed |
 | --- | --- | --- | --- |
-| 1 | **The registration** — `a97b8bff` (2026-12-22). The registry's entry carries the tasks' extension: its `Rules()` spells the core's rule again, and the table keeps the core's. | `internal/ext/tasks/tasks.go:19-36` — `Plugin`, `New`, `Rules()` answering one rule (`okf.TaskType`, okf's five statuses, `Current` false, `Leased` true), `var _ sdk.Extension`; `internal/plugin/plugin.go:116-128` (`Attach` — a second call for an id replaces, never appends) and `:130-140` (`Rules` walks `All`); `config.go:1686-1690` — the composition root's `plugin.Attach(plugin.Tasks.ID, tasks.New())` in `NewService`. | `Entry.Ext` (`plugin.go:43-46`) and the table of the types' rules (`internal/store/type_rules.go:19`, §4's third row). |
+| 1 | **The registration** — `a97b8bff` (2026-12-22). The registry's entry carries the tasks' extension: its `Rules()` spells the core's rule again, and the table keeps the core's. | `internal/ext/tasks/tasks.go:19-36` — `Plugin`, `New`, `Rules()` answering one rule (`okf.TaskType`, okf's five statuses, `Current` false, `Leased` true), `var _ sdk.Extension`; `internal/plugin/plugin.go:116-128` (`Attach` — a second call for an id replaces, never appends) and `:130-140` (`Rules` walks `All`); `wiring.go:368-372` — the composition root's `plugin.Attach(plugin.Tasks.ID, tasks.New())` in `NewService`. | `Entry.Ext` (`plugin.go:43-46`) and the table of the types' rules (`internal/store/type_rules.go:19`, §4's third row). |
 | 2 | **The MCP door** — `40a8d54b`, `d4e12a7a` (2026-12-22). The needs of a handler at the door are one interface a plugin's rows are built with. | `internal/mcp/door.go:13-46` — `Door`: `RequireScope`, `Fail`, `Invalid`, `NotFoundResult`, `NotFoundAnswer`, `CallerOf`, `CutText`, `MaxResultBytes`, `Log`, `PageCursor`, `TaskPage`, `Service`; `:49` — `*Server` is its one implementation. | §4's first row, the tools' table. |
 | 3 | **The tools' rows** — `47c48d79`, `d706787f` (2026-12-22). Five rows built with `Gated` for the door's `Door` at the mount; the handlers in the plugin's package, over the service. | `internal/ext/tasks/tasks.go:38-53` — `Tools(door mcp.Door)`: `task_list`, `task_claim`, `task_create`, `task_update`, `task_note`, and `var _ mcp.ToolGroup`; `internal/ext/tasks/tools.go:19-23` — the handlers are methods of one `tools` a mount; `internal/mcp/server.go:431-441` — `extensionLines` asks every entry's `ToolGroup`. | The registration, the door. |
 | 4 | **The routes' rows** — `d2851761`, `fc9b340f`, `88f490fd`, `6eb397c5` (2026-12-22). Seventeen rows are the plugin's; the handlers stay the door's until the handlers' move. | `internal/api/routes_seam.go:12` (`Route`), `:20` (`Routes`), `:27-35` (`OnBoth`, `OnConsole`), `:43-51` (`Doc`); `internal/api/v1.go:212-228` (`extensionRoutes`) and `:349` — one spread at the rows' place; `internal/ext/tasks/routes.go:22-50` — twelve `OnBoth` and five `OnConsole`, the handlers the door's methods (`:19-21`); `tasks.go:55` (`var _ api.Routes`). | The registration, the seam `Routes`. |
@@ -471,8 +471,8 @@ at its place (`internal/api/v1.go:349`). The registry's, to-day: the tools
 (`internal/mcp/server.go:431-441`), the passes (`worker.go:57-64`) and the
 routes (`internal/api/v1.go:212-228`), which `gates` mounts under the
 plugin's state (`internal/api/admin.go:166`). The setting itself is read in
-the root (`config.go:555`), parsed by the registry
-(`internal/plugin/plugin.go:300`), validated again (`config.go:1278`) and
+the root (`config.go:546`), parsed by the registry
+(`internal/plugin/plugin.go:300`), validated again (`config.go:1269`) and
 shown and exported by the config command (`cmd/capsa/config.go:152`,
 `:157`), and the doctor names the ones on (`doctor_database.go`).
 
