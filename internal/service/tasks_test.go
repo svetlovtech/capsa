@@ -417,7 +417,17 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.False(t, has, "the lease is released")
 	failure := mustAudit(t, repo, auditTaskFail, taskPathA)
 	assert.EqualValues(t, 3, mustKey(t, failure.Detail, "version"))
-	assert.NotContains(t, string(failure.Detail), "503", "a reason is content: it never reaches the audit log")
+	// The row carries the lease's identifiers alone: its keys are named - never a reason's, a title's or a body's - and its
+	// values are asked for the reason's words. (The reason's digits are not: the holder's name may hold the same digits.)
+	var failureDetail map[string]any
+	require.NoError(t, json.Unmarshal(failure.Detail, &failureDetail))
+	failureKeys := make([]string, 0, len(failureDetail))
+	for key := range failureDetail {
+		failureKeys = append(failureKeys, key)
+	}
+	assert.ElementsMatch(t, []string{"hash", "holder", "changed", "created", "version", "expected_version"}, failureKeys,
+		"the audit row of a failed task carries identifiers alone")
+	assert.NotContains(t, string(failure.Detail), "The API answered", "a reason is content: it never reaches the audit log")
 	// A closed task is not claimable; only done satisfies a dependency.
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
 	require.ErrorIs(t, err, ErrTaskNotReady)

@@ -57,7 +57,7 @@ func union(mode string, states []searchState, rows []store.BundleDatabase, leg f
 // One leg of the hybrid failing leaves the other to answer; each fall is named in Fallback.
 // Only the vector leg names the identity whose chunks are ranked. Each leg reads as wide as
 // its own reranker decision needs (candidateWidth).
-func (s *Service) searchLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
+func (s *search) searchLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
 	switch q.Mode {
 	case ModeWord:
 		// The caller asked for the words: not a fallback, so no reason is named.
@@ -72,7 +72,7 @@ func (s *Service) searchLeg(ctx context.Context, repo store.Store, text string, 
 // wordLeg runs the word search and names its mode. The word search ranks no vector: a chunk
 // waiting for one is still found by its words. reason is the fall already known — its text, and its class for
 // the count — "" when the caller asked for the words.
-func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, reason, class string) (searchState, error) {
+func (s *search) wordLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, reason, class string) (searchState, error) {
 	var st searchState
 	st.mode, st.fallback, st.fallbackClass = modeFTS, reason, class
 	filter.EmbeddingModel = ""
@@ -88,7 +88,7 @@ func (s *Service) wordLeg(ctx context.Context, repo store.Store, text string, fi
 // withSimilar is the state given, and when its legs answered no row, the nearest words' answer in their place:
 // the mode and the reason stand, and the answer says the fallback answered. The nearest words are asked of the
 // store the legs read — a base's own when the base lives in a database of its own.
-func (s *Service) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, st *searchState) {
+func (s *search) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, st *searchState) {
 	if len(st.hits) > 0 {
 		return
 	}
@@ -100,7 +100,7 @@ func (s *Service) withSimilar(ctx context.Context, repo store.Store, text string
 // the normalised words and the same filter, in the store the search read. It is asked when a search answered no
 // row and failed not — a search that found something is ranked by its words, and nothing forgives a letter then.
 // Its own failure leaves the empty answer and is never the search's error.
-func (s *Service) similarLeg(ctx context.Context, repo store.Search, text string, filter *store.Filter) []store.Hit {
+func (s *search) similarLeg(ctx context.Context, repo store.Search, text string, filter *store.Filter) []store.Hit {
 	hits, err := repo.SearchSimilar(ctx, text, filter)
 	if err != nil {
 		s.logger.Warn("capsa: the fallback of the nearest words failed, answering nothing", "error", err)
@@ -112,8 +112,8 @@ func (s *Service) similarLeg(ctx context.Context, repo store.Search, text string
 // vectorLeg runs the vector leg by name: chunks this identity made, and those of no recorded
 // model, are the candidates (Filter.EmbeddingModel). A provider that fails is the word
 // search's answer, named in Fallback — and it fails for the whole search (queryVector).
-func (s *Service) vectorLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
-	if s.embed == nil {
+func (s *search) vectorLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
+	if s.providers.embedProvider() == nil {
 		// No provider is configured: the word search index has every chunk (it is there from the chunk's write).
 		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured", fallbackNoProvider)
 	}
@@ -139,6 +139,18 @@ func (e providerError) Error() string { return e.err.Error() }
 
 func (e providerError) Unwrap() error { return e.err }
 
+// vectorIdentity is the configured model's identity, the one a ranked chunk's vector was made by: the service's
+// chunkIdentity. The search asks for that one method.
+type vectorIdentity interface {
+	chunkIdentity() string
+}
+
+// providerSource is the embeddings provider, read at the call: the service's. No product path writes the service's
+// provider after New, and a test's line that sets it is read by the search as the indexing reads it.
+type providerSource interface {
+	embedProvider() embed.Provider
+}
+
 // queryVector is the query's vector made once for a search, whatever databases it asks: one call of the provider.
 // The first leg that needs it makes it and every other waits for the same outcome — the vector is every store's, and
 // the provider's failure is every store's too, the word search answering in each as it does in one. A provider that
@@ -151,12 +163,13 @@ type queryVector struct {
 
 // of answers the query's vector, making it at its first ask. A search by the words alone, or with no provider
 // configured, makes none: both answer an empty vector and no failure, and no leg asks them for it.
-func (q *queryVector) of(ctx context.Context, s *Service, text string) ([]float32, error) {
+func (q *queryVector) of(ctx context.Context, s *search, text string) ([]float32, error) {
 	q.once.Do(func() {
-		if s.embed == nil {
+		p := s.providers.embedProvider()
+		if p == nil {
 			return
 		}
-		vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
+		vecs, err := p.Embed(ctx, []string{text}, embed.Query)
 		if err != nil {
 			q.err = providerError{err}
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
@@ -168,13 +181,13 @@ func (q *queryVector) of(ctx context.Context, s *Service, text string) ([]float3
 }
 
 // vectorHits reads the vector leg with the query's vector — the search's one (queryVector.of).
-func (s *Service) vectorHits(ctx context.Context, repo store.Search, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) ([]store.Hit, error) {
+func (s *search) vectorHits(ctx context.Context, repo store.Search, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) ([]store.Hit, error) {
 	vec, err := qv.of(ctx, s, text)
 	if err != nil {
 		return nil, err
 	}
 	f := *filter
-	f.EmbeddingModel = s.chunkIdentity()
+	f.EmbeddingModel = s.identity.chunkIdentity()
 	hits, err := repo.SearchVector(ctx, vec, &f, s.candidateWidth(ModeVector, q, limit))
 	return hits, wrap("vector search", err)
 }
@@ -185,8 +198,8 @@ func (s *Service) vectorHits(ctx context.Context, repo store.Search, text string
 // answer, the word search's failure is the vectors'
 // order with the lexical pass on it. Both failing is the error. No provider is the words
 // alone: nothing new fails.
-func (s *Service) hybridLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
-	if s.embed == nil {
+func (s *search) hybridLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
+	if s.providers.embedProvider() == nil {
 		return s.wordLeg(ctx, repo, text, filter, q, limit, "no embedding provider configured", fallbackNoProvider)
 	}
 	var (
@@ -250,9 +263,9 @@ func vectorScores(hits []store.Hit) map[hitKey]float32 {
 // 2026-12-04). Without one — none configured, or left out of this search — the pool is as wide as
 // RerankCandidates and never under four times the limit: the answer is then the one of a server
 // that has no reranker.
-func (s *Service) candidateWidth(mode string, q *Query, limit int) int {
+func (s *search) candidateWidth(mode string, q *Query, limit int) int {
 	if !s.rerankWanted(mode, q) {
-		return max(limit*4, s.cfg.RerankCandidates)
+		return max(limit*4, s.rerankCandidates)
 	}
-	return max(limit*4, 5*s.cfg.RerankCandidates)
+	return max(limit*4, 5*s.rerankCandidates)
 }

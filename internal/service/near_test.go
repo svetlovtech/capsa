@@ -44,7 +44,7 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
 	fake := embedtest.NewFake(store.VectorDim)
 	svc, repo := newService(t, fake)
-	svc.cfg.Reranker = rr
+	svc.search.reranker = rr
 	seedContext(t, svc)
 	reader := token(t, svc, store.ScopeRead)
 	before, err := svc.RecentQueries(t.Context(), 10)
