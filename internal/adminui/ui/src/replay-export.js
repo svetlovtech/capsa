@@ -1,8 +1,9 @@
 // The Replay's export, derived — the pure half of replay-export.jsx: nothing
 // is imported and nothing is asked, so the cases are read under node alone.
-// The file is the canvas that draws the stage, pixel for pixel, and no word of
-// the page: the ring, the hubs' labels, the centre's marks and the Caption
-// stand in the DOM over the stage and are drawn into no file — the Caption
+// The file is the canvas that draws the stage, pixel for pixel: on the engine's
+// stage no word of the page — the ring, the hubs' labels, the centre's marks
+// and the Caption stand in the DOM over it and are drawn into no file; on the
+// still's the count it draws is its own, a figure and one fixed word. The Caption
 // carries a search's first words, and a query's words never leave the browser
 // in a file. The frames are taken while the clock plays in its own loop: the
 // export steps nothing and paints nothing.

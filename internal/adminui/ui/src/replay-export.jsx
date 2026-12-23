@@ -2,9 +2,11 @@
 // own recorder where it stands, a GIF by gifenc at the few frames the window's
 // length allows (the plan and the words are replay-export.js's). The source is
 // the canvas that draws the stage — the engine's on its stage, the still's on
-// its own — and nothing else: the ring, the hubs' labels, the centre's marks
-// and the Caption stand in the DOM over the stage and enter no file, and the
-// status says so before the first frame. The frames are taken while the clock
+// its own — and nothing else: on the engine's stage the ring, the hubs' labels,
+// the centre's marks and the Caption stand in the DOM over it and enter no file;
+// on the still's the count it draws is the still's own — a figure and one fixed
+// word. The status says what is in no file before the first frame. The frames
+// are taken while the clock
 // plays in its own loop, as the person sees them: the export steps nothing and
 // paints nothing, and reads the source in a requestAnimationFrame callback of
 // its own — registered after the engine's loop, so after its draw of a frame.
@@ -63,6 +65,10 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
   // The clock's return is a new object each render; the loop reads the latest.
   const clockRef = useRef(clock)
   clockRef.current = clock
+  // The stage handed over follows the render: a recording begun before the engine
+  // is on samples the still, and a video ends when the engine takes the stage.
+  const stageRef = useRef(stage)
+  stageRef.current = stage
 
   const ready = events > 0 && box.w > 0 && box.h > 0
   const seconds = lengthOf(events, clock.speed)
@@ -96,7 +102,6 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
   const stop = (line) => {
     const r = live.current
     if (!r) return
-    r.cancelled = true
     cancelAnimationFrame(r.raf)
     if (r.state.playing) r.clock.toggle()
     if (r.recorder) {
@@ -115,7 +120,7 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
     const source = stage === ENGINE ? engine.current : still.current
     if (!source || !ready || live.current) return
     const scene = stage === ENGINE ? '3d' : '2d'
-    const r = { kind, name: fileNameOf(slug, days, scene, kind === 'video' ? extOf(mime) : 'gif'), done: false, cancelled: false, failed: false, frames: 0, seconds: 0, endedAt: 0, url: '' }
+    const r = { kind, name: fileNameOf(slug, days, scene, kind === 'video' ? extOf(mime) : 'gif'), done: false, failed: false, frames: 0, seconds: 0, endedAt: 0, url: '' }
     // The recorder, the stream and the encoder are taken before anything is
     // held or played: one that cannot start leaves the buttons as they were,
     // and a line says so.
@@ -167,6 +172,7 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
     // another model's (a new state) is not the one it plays, and ends it.
     r.clock = clockRef.current
     r.state = r.clock.C
+    r.speed = r.state.speed
     setStatus({ line: `${BEFORE} ${SHOWN}`, on: true })
     // The window from its start, played by the clock in its own loop.
     r.clock.goTo(OPEN)
@@ -178,14 +184,22 @@ export function ReplayExport({ slug, days, clock, stage, still, engine, box, eve
         r.next = now // the first sample at the first frame
       }
       const c = clockRef.current
-      if (c.C !== r.state) {
-        stop(CHANGED) // another walk stands where this one recorded
+      if (c.C !== r.state || c.C.speed !== r.speed) {
+        stop(CHANGED) // another walk, or another pace, stands where this one recorded
+        return
+      }
+      // The canvas that paints now: the GIF samples it; a video's stream is bound
+      // to one canvas, so a stage changed under it ends it.
+      const painting = stageRef.current === ENGINE ? engine.current : still.current
+      if (r.kind === 'video' && painting !== source) {
+        stop(CHANGED)
         return
       }
       if (c.ended && !r.endedAt) r.endedAt = now
       if (r.plan) {
+        if (now - r.next > 2 * r.plan.delay) r.next = now // a hidden tab pauses the clock: the paused frame is not sampled in a burst
         while (now >= r.next && r.frames < r.plan.frames) {
-          sample(r, source)
+          sample(r, painting || source)
           r.frames++
           r.next += r.plan.delay
           setStatus({ line: `${gifProgress(r.frames, r.plan)} ${SHOWN}`, on: true })

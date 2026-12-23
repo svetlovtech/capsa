@@ -1919,7 +1919,8 @@ What each drive covers, and what no drive has run:
 What no drive has run:
 
 - Search: a vector leg through a real model's endpoint.
-- The Replay's export: no drive has run.
+- The Replay's export: a look on a live instance on 2026-12-23 (the Later drives below);
+  the look at 1024 and 768, in the dark scheme and against a stub is not measured.
 - The state: the line after a model switch, the poll's pause in a hidden tab, the
   page without JavaScript.
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.
@@ -1943,7 +1944,10 @@ gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; th
 pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
 compare of the versions on 2026-12-12, 116 checks at 1440, 390, 360 and in
 the dark mode, with the reader's boxes the same to a tenth as `main`'s when the
-compare is closed.
+compare is closed; the Replay's export on 2026-12-23, a look with headless Chromium and
+swiftshader over the branch's binary, not a drive's assertions: a GIF of the 3D stage
+drawn frame by frame (66 frames, none blank, 54 of them distinct), a GIF of the 2D
+stage, a video vp9 written, the status lines, 1440 and 390.
 
 ## Visual checks
 
