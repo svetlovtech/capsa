@@ -173,7 +173,7 @@ func TestAttachOneSourceAlone(t *testing.T) {
 	assert.EqualValues(t, 0, opened.Load(), "no path is resolved on an invalid call")
 	// Nothing was stored.
 	_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "a")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 }
 
 // Bytes are an asset, by the service's one way: the same figures under `file`, the asset's row beside them,
@@ -224,7 +224,7 @@ func TestAttachBytesAreAnAsset(t *testing.T) {
 	assert.Contains(t, text, "memory_whoami lists the bundles")
 	for _, p := range []string{"odd", "bare"} {
 		_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, p)
-		assert.ErrorIs(t, err, store.ErrNotFound, "nothing of a refused call is stored: %s", p)
+		assert.ErrorIs(t, err, service.ErrNotFound, "nothing of a refused call is stored: %s", p)
 	}
 }
 
@@ -314,7 +314,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 		assert.Contains(t, text, "CAPSA_FILE_MAX_MB is the bound")
 	})
 	_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "harbour")
-	assert.True(t, errors.Is(err, store.ErrNotFound), "nothing of a refused call is stored: %v", err)
+	assert.True(t, errors.Is(err, service.ErrNotFound), "nothing of a refused call is stored: %v", err)
 }
 
 // A token restricted to another bundle writes nothing, as on every write: the bundle answers as unknown.
