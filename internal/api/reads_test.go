@@ -173,7 +173,7 @@ func TestAdminBundleReads(t *testing.T) {
 		{TokenID: other.ID, Actor: "other", Kind: store.JournalTool, Name: "memory_get", Bundle: slugOps, Target: "ops/notes/c", Status: store.JournalRefused},
 	} {
 		e.At = at.Add(time.Duration(i) * time.Minute)
-		svc.Journal(t.Context(), e)
+		svc.Journal(t.Context(), &e)
 	}
 
 	read := func(query string) *readsRows {

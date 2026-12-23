@@ -157,11 +157,9 @@ type Service struct {
 	providerFailure atomic.Value
 	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
 	baseStores *baseStores
-	// journalLost counts the rows of the journal this process could not write (journal.go); JournalLost
-	// answers the count.
-	journalLost atomic.Int64
-	// tokenUse is when each token's last use was last written (journal.go).
-	tokenUse tokenUse
+	// journal is the journal — journal.go: a call's row and a token's last use; *Service keeps the journal's six
+	// names as one-statement forwarders.
+	journal *journal
 	// lints are the bundles' lints between two of their writes (lintcache.go).
 	lints lintCache
 	// pluginSet is the plugins' state as it was last read (plugins.go); nil until the first ask.
@@ -215,6 +213,7 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
 		webhookClient: newWebhookClient()}
+	svc.journal = newJournal(repo, logger)
 	svc.console = newConsole(repo, repo, logger, cfg.EnvAdmin, svc)
 	svc.tokens = newTokens(repo, svc.console, svc, svc, cfg.Tools)
 	// The one field set after a construction: the console reads the tokens for the groups, and the tokens
