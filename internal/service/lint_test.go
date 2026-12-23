@@ -59,12 +59,10 @@ func TestLintStoredBundle(t *testing.T) {
 func keysOf(rep *LintReport) []string {
 	keys := make([]string, 0, len(rep.Findings))
 	for _, f := range rep.Findings {
-		keys = append(keys, f.Path+":"+itoa(f.Line)+":"+f.Rule)
+		keys = append(keys, f.Path+":"+strconv.Itoa(f.Line)+":"+f.Rule)
 	}
 	return keys
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }
 
 // lintDir lints the directory the way the CLI does.
 func lintDir(t *testing.T, root string) *okf.LintReport {
