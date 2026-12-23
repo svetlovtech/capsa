@@ -19,15 +19,29 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// tokens is the agent tokens. It holds the service alone: the store is read through it at each call, as a test
-// sets it after New.
+// bundleResolver is the one bundle a token is restricted to, by its slug: the service's bundle. The tokens
+// ask for that one method.
+type bundleResolver interface {
+	bundle(ctx context.Context, slug string) (*store.Bundle, error)
+}
+
+// tokens is the agent tokens. It holds what its methods read: the tokens' family of the store, the account a
+// token is made for, the bundle it names, the rule of its webhook's address, the tool groups as New was given
+// them, and the clock. Nothing of it is *Service: the account's reader is the console, and the bundle and the
+// rule are fed to it as one-method interfaces.
 type tokens struct {
-	svc *Service
+	repo     store.Tokens
+	accounts accountReader
+	bundles  bundleResolver
+	rule     webhookRule
+	tools    []string
+	// now is the clock a token's life is read against: time.Now, and a test's own.
+	now func() time.Time
 }
 
 // newTokens makes the agent tokens.
-func newTokens(svc *Service) *tokens {
-	return &tokens{svc: svc}
+func newTokens(repo store.Tokens, accounts accountReader, bundles bundleResolver, rule webhookRule, tools []string) *tokens {
+	return &tokens{repo: repo, accounts: accounts, bundles: bundles, rule: rule, tools: tools, now: time.Now}
 }
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
@@ -71,7 +85,7 @@ func TokenGroups() []string { return plugin.GroupNames() }
 // package cannot be imported here — a test there holds the two equal. A token's own groups narrow its
 // catalog and are never among them.
 func (t *tokens) ToolGroups() []string {
-	on := toolGroupsOn(t.svc.cfg.Tools)
+	on := toolGroupsOn(t.tools)
 	if len(on) == 0 {
 		on = plugin.DefaultGroups()
 	}
@@ -125,7 +139,7 @@ func (t *tokens) mintInstalled(ctx context.Context, actor string, asked *MintReq
 	}
 	prefix := plaintext[:mintPrefixLen]
 	tok, err := t.mintUnderName(ctx, req.name, func() (*store.Token, error) {
-		return t.svc.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
+		return t.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: req.auditDetail(prefix)})
 	})
 	if err != nil {
@@ -197,7 +211,7 @@ func (t *tokens) tokenExpiry(expiresAt *time.Time) (*time.Time, error) {
 	if expiresAt == nil {
 		return nil, nil
 	}
-	if expiresAt.Before(t.svc.now()) {
+	if expiresAt.Before(t.now()) {
 		return nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
 	}
 	at := expiresAt.UTC()
@@ -227,7 +241,7 @@ func (t *tokens) mintUnderName(ctx context.Context, name string, mint func() (*s
 	if !errors.Is(refused, store.ErrTokenNameTaken) {
 		return tok, refused
 	}
-	holder, err := t.svc.repo.GetTokenByName(ctx, name)
+	holder, err := t.repo.GetTokenByName(ctx, name)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, wrap("create token", err)
 	}
@@ -235,7 +249,7 @@ func (t *tokens) mintUnderName(ctx context.Context, name string, mint func() (*s
 		return nil, refused // a live token: the refusal stands
 	}
 	if holder != nil {
-		freed, err := t.svc.repo.ReleaseTokenName(ctx, holder.ID)
+		freed, err := t.repo.ReleaseTokenName(ctx, holder.ID)
 		if err != nil {
 			return nil, wrap("create token", err)
 		}
@@ -284,7 +298,7 @@ func tokenScopes(scopes []string) ([]string, error) {
 func (t *tokens) tokenBundles(ctx context.Context, bundles []string) ([]string, error) {
 	ids := make([]string, 0, len(bundles))
 	for _, slug := range bundles {
-		b, err := t.svc.bundle(ctx, slug)
+		b, err := t.bundles.bundle(ctx, slug)
 		if err != nil {
 			return nil, err
 		}
@@ -341,14 +355,14 @@ func (t *tokens) Authenticate(ctx context.Context, plaintext string) (*store.Tok
 	if plaintext == "" {
 		return nil, store.ErrNotFound
 	}
-	tok, err := t.svc.repo.GetTokenByHash(ctx, hashToken(plaintext))
+	tok, err := t.repo.GetTokenByHash(ctx, hashToken(plaintext))
 	if err != nil {
 		return nil, wrap("authenticate", err)
 	}
 	if !tok.Active() {
 		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.DisplayName())
 	}
-	if tok.Expired(t.svc.now()) {
+	if tok.Expired(t.now()) {
 		return nil, fmt.Errorf("%w: token %s has run out", ErrForbidden, tok.DisplayName())
 	}
 	if tok.Account != nil {
@@ -365,7 +379,7 @@ func (t *tokens) Authenticate(ctx context.Context, plaintext string) (*store.Tok
 // ListTokens returns every token. A revoked one is under the name it was
 // called: Token.DisplayName.
 func (t *tokens) ListTokens(ctx context.Context) ([]store.Token, error) {
-	tokens, err := t.svc.repo.ListTokens(ctx)
+	tokens, err := t.repo.ListTokens(ctx)
 	return tokens, wrap("list tokens", err)
 }
 
@@ -390,7 +404,7 @@ func (t *tokens) RevokeToken(ctx context.Context, actor, id string) error {
 // nobody revokes another's but an administrator — minter nil is one. The installation's tokens are an
 // administrator's alone to revoke. The audit row carries the account's id, never a value.
 func (t *tokens) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
-	tok, err := t.svc.repo.GetToken(ctx, id)
+	tok, err := t.repo.GetToken(ctx, id)
 	if err != nil {
 		return wrap("revoke token", err)
 	}
@@ -401,13 +415,13 @@ func (t *tokens) RevokeTokenAs(ctx context.Context, minter *store.Session, actor
 	if tok.UserID != "" {
 		extra = map[string]any{"user_id": tok.UserID}
 	}
-	return wrap("revoke token", t.svc.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
+	return wrap("revoke token", t.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
 }
 
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a
 // success that writes nothing, so a script that runs twice stays right; an unknown name is ErrNotFound.
 func (t *tokens) RevokeTokenByName(ctx context.Context, actor, name string) error {
-	tok, err := t.svc.repo.GetTokenByName(ctx, name)
+	tok, err := t.repo.GetTokenByName(ctx, name)
 	switch {
 	case err == nil:
 		if !tok.Active() {
@@ -430,7 +444,7 @@ func (t *tokens) RevokeTokenByName(ctx context.Context, actor, name string) erro
 // revokedUnderName says whether a token was revoked under that name: the
 // revoke keeps it in `called`, which has no index — the listing is the read.
 func (t *tokens) revokedUnderName(ctx context.Context, name string) (bool, error) {
-	tokens, err := t.svc.repo.ListTokens(ctx)
+	tokens, err := t.repo.ListTokens(ctx)
 	if err != nil {
 		return false, wrap("list tokens", err)
 	}

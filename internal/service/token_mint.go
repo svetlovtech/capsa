@@ -9,6 +9,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// accountReader is the account a token is made for, by its login: the console's userByLogin. The tokens ask
+// for that one method.
+type accountReader interface {
+	userByLogin(ctx context.Context, login string) (*store.User, error)
+}
+
 // Who may make a token for whom. A token made for an account is never above it: the mint asks that the
 // account holds each scope, base and tool group the token names, before anything is written, and the cut
 // of a request (token_account.go) holds it there afterwards.
@@ -70,7 +76,7 @@ func (t *tokens) readMint(ctx context.Context, minter *store.Session, asked *Min
 	if login == "" {
 		login = minter.UserLogin
 	}
-	acc, err := t.svc.console.userByLogin(ctx, login)
+	acc, err := t.accounts.userByLogin(ctx, login)
 	if err != nil {
 		return nil, wrap("mint token", err)
 	}
@@ -131,7 +137,7 @@ func (t *tokens) mintForAccount(ctx context.Context, minter *store.Session, acto
 		extra["by"] = minter.UserID // who made it: an identifier, as the account's; the actor names the command line's
 	}
 	tok, err := t.mintUnderName(ctx, m.req.name, func() (*store.Token, error) {
-		return t.svc.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
+		return t.repo.CreateTokenFor(ctx, m.acc.ID, m.req.name, hashToken(plaintext), prefix, m.req.scopes, m.req.bundles, m.tools, m.req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
