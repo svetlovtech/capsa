@@ -417,7 +417,8 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.False(t, has, "the lease is released")
 	failure := mustAudit(t, repo, auditTaskFail, taskPathA)
 	assert.EqualValues(t, 3, mustKey(t, failure.Detail, "version"))
-	assert.NotContains(t, string(failure.Detail), "503", "a reason is content: it never reaches the audit log")
+	// The reason's words are asked for, never its digits: the row carries a holder's name, which may hold the same digits.
+	assert.NotContains(t, string(failure.Detail), "The API answered", "a reason is content: it never reaches the audit log")
 	// A closed task is not claimable; only done satisfies a dependency.
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
 	require.ErrorIs(t, err, ErrTaskNotReady)
