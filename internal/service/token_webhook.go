@@ -7,10 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
+
+// webhookRule is the rule of a webhook's address: the service's validWebhook, which refuses what is not
+// public. The tokens ask for that one method.
+type webhookRule interface {
+	validWebhook(ctx context.Context, raw string) (*url.URL, error)
+}
 
 // tokenWebhook reads a webhook's address as asked for: empty is none, and any other stands under the rule
 // (validWebhook) — read before anything is written. The answer is the address trimmed, as it stands on the row.
@@ -19,7 +26,7 @@ func (t *tokens) tokenWebhook(ctx context.Context, raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if _, err := t.svc.validWebhook(ctx, raw); err != nil {
+	if _, err := t.rule.validWebhook(ctx, raw); err != nil {
 		return "", err
 	}
 	return raw, nil
@@ -38,7 +45,7 @@ func (t *tokens) attachWebhook(ctx context.Context, actor string, tok *store.Tok
 	if err != nil {
 		return nil, err
 	}
-	set, err := t.svc.repo.SetTokenWebhook(ctx, tok.ID, raw, secret, &store.AuditRow{
+	set, err := t.repo.SetTokenWebhook(ctx, tok.ID, raw, secret, &store.AuditRow{
 		Actor: actor, Action: store.ActionTokenWebhook, Extra: map[string]any{auditKeyHost: webhookHost(raw)},
 	})
 	if err == nil {
@@ -46,7 +53,7 @@ func (t *tokens) attachWebhook(ctx context.Context, actor string, tok *store.Tok
 		return set, nil
 	}
 	err = fmt.Errorf("the token was made and its webhook was not set: %w", err)
-	if rerr := t.svc.repo.RevokeToken(ctx, tok.ID, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke,
+	if rerr := t.repo.RevokeToken(ctx, tok.ID, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke,
 		Extra: map[string]any{"why": "webhook_not_set"}}); rerr != nil && !errors.Is(rerr, store.ErrNotFound) {
 		return nil, fmt.Errorf("%w; it was not taken back and stands live: revoke it by its name", err)
 	}
@@ -75,7 +82,7 @@ func (t *tokens) SetTokenWebhookAs(ctx context.Context, minter *store.Session, a
 	if err != nil {
 		return nil, err
 	}
-	tok, err := t.svc.repo.SetTokenWebhook(ctx, id, address, secret, &store.AuditRow{
+	tok, err := t.repo.SetTokenWebhook(ctx, id, address, secret, &store.AuditRow{
 		Actor: actor, Action: store.ActionTokenWebhook, Extra: map[string]any{auditKeyHost: webhookHost(address)},
 	})
 	if err != nil {
@@ -90,7 +97,7 @@ func (t *tokens) ClearTokenWebhookAs(ctx context.Context, minter *store.Session,
 	if err := adminNamesWebhook(minter); err != nil {
 		return err
 	}
-	tok, err := t.svc.repo.GetToken(ctx, id)
+	tok, err := t.repo.GetToken(ctx, id)
 	if err != nil {
 		return wrap("clear token webhook", err)
 	}
@@ -101,7 +108,7 @@ func (t *tokens) ClearTokenWebhookAs(ctx context.Context, minter *store.Session,
 	if host := webhookHost(tok.WebhookURL); host != "" {
 		extra[auditKeyHost] = host
 	}
-	return wrap("clear token webhook", t.svc.repo.ClearTokenWebhook(ctx, id,
+	return wrap("clear token webhook", t.repo.ClearTokenWebhook(ctx, id,
 		&store.AuditRow{Actor: actor, Action: store.ActionTokenWebhook, Extra: extra}))
 }
 
