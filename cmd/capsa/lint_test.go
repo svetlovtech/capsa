@@ -631,7 +631,7 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 
 	_, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	assert.Equal(t, 1, exitCode(err), "the run stops at the claimed task")
-	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	require.ErrorIs(t, err, service.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), "lint: fix tasks/held: capsa: the task is held by another token: tasks/held is held by worker until ", "the command, the task, the holder and until when")
 	// The task is as its holder left it; the fix before it stands.
 	held, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")
