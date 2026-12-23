@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
@@ -72,6 +73,7 @@ func DoctorDatabase(ctx context.Context, dsn string, fix bool, logger *slog.Logg
 	}
 	r.vectorsOf(ctx, st, cfg.identity)
 	r.checkUsers(ctx, st)
+	r.checkPlugins(ctx, st, cfg.plugins)
 	r.setReady()
 	return r, nil
 }
@@ -88,6 +90,47 @@ func (r *Report) checkUsers(ctx context.Context, st store.Users) {
 	default:
 		r.add("users", StatusOK, fmt.Sprintf("%d users", len(users)), "")
 	}
+}
+
+// checkPlugins is the `plugins` check: the plugins on, in the registry's order, as a server of this configuration
+// answers — the console's rows where CAPSA_PLUGINS is unset, its list where it is set, and then no row is read. A
+// plugin off is no failure: ready does not move. The console's rows that cannot be read are a warning naming the
+// defaults a server then stands in.
+func (r *Report) checkPlugins(ctx context.Context, st store.Plugins, configured []string) {
+	const op = "plugins"
+	stored := make(map[string]bool)
+	if configured == nil {
+		rows, err := st.PluginStates(ctx)
+		if err != nil {
+			r.add(op, StatusWarn, "the console's rows of the plugins could not be read: "+storeCodeOf(err)+
+				"; a server stands in the defaults: "+pluginsDetail(nil, nil), "")
+			return
+		}
+		for _, row := range rows {
+			stored[row.ID] = row.Enabled
+		}
+	}
+	r.add(op, StatusOK, pluginsDetail(configured, stored), "")
+}
+
+// pluginsDetail says the plugins on in the registry's order — `none on` under a list that names none — and names
+// the variable where its list is the whole truth. Identifiers alone.
+func pluginsDetail(configured []string, stored map[string]bool) string {
+	on, fixed := plugin.Resolve(configured, stored)
+	var names []string
+	for _, p := range plugin.All {
+		if on[p.ID] {
+			names = append(names, p.ID)
+		}
+	}
+	detail := "none on"
+	if len(names) > 0 {
+		detail = "on: " + strings.Join(names, ", ")
+	}
+	if fixed {
+		detail += " — named by CAPSA_PLUGINS"
+	}
+	return detail
 }
 
 // checkExtensions is the `extensions` check: the two the schema needs, with their versions. The bool is false

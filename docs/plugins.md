@@ -82,7 +82,8 @@ plugin is off, and is at the next tick after it is on.
 
 `CAPSA_PLUGINS` is a comma list of the ids on. Empty: the console decides.
 `none`: no plugin. An unknown name is refused at start. With a list the two
-routes below answer `409`.
+routes below answer `409`. `capsa doctor` names the plugins on in its
+`plugins` row.
 
 ## 6. The two routes
 

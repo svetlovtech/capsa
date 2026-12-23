@@ -61,6 +61,22 @@ func TestDoctorCommand(t *testing.T) {
 	assert.Equal(t, "warn", storage["status"], "the tests' server runs with fsync off: a word, never a failure")
 	assert.Contains(t, storage["detail"], "fsync")
 
+	// The plugins on: a plugin nobody set stands in its default.
+	plugins := check(t, got, "plugins")
+	assert.Equal(t, "ok", plugins["status"])
+	assert.Equal(t, "on: tasks", plugins["detail"])
+
+	// CAPSA_PLUGINS is the whole truth: the row says so, and ready does not move.
+	t.Setenv("CAPSA_PLUGINS", "none")
+	code, out = runArgs(t, "doctor")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Equal(t, true, got["ready"])
+	plugins = check(t, got, "plugins")
+	assert.Equal(t, "ok", plugins["status"])
+	assert.Equal(t, "none on — named by CAPSA_PLUGINS", plugins["detail"])
+	t.Setenv("CAPSA_PLUGINS", "")
+
 	// --fix is accepted and adds nothing.
 	code, out = runArgs(t, "doctor", "--fix")
 	require.Equal(t, exitOK, code, out.stderr)

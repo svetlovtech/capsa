@@ -16,6 +16,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// groupSource is the installation's tool groups as a session's grant is checked against them: the tokens'
+// ToolGroups. The console asks for that one method.
+type groupSource interface {
+	ToolGroups() []string
+}
+
 const (
 	// DefaultSessionTTL is a session's length: twelve hours, absolute — the cookie is not renewed by use.
 	DefaultSessionTTL = 12 * time.Hour
@@ -57,7 +63,7 @@ func (c *console) SessionOn(ctx context.Context, token, slug string) (*store.Tok
 	if token == "" {
 		return nil, nil, store.ErrNotFound
 	}
-	sess, err := c.svc.repo.GetSession(ctx, hashToken(token))
+	sess, err := c.repo.GetSession(ctx, hashToken(token))
 	if err != nil {
 		return nil, nil, wrap(op, err)
 	}
@@ -181,7 +187,7 @@ func (c *console) HoldsGroup(tok *store.Token, group string) bool {
 	if group == "" || group == groupMemory {
 		return true
 	}
-	if !holdsGroup(c.svc.tokens.ToolGroups(), group) {
+	if !holdsGroup(c.groups.ToolGroups(), group) {
 		return false
 	}
 	if tok == nil || tok.ToolGroups == nil {
@@ -205,7 +211,7 @@ func holdsGroup(list []string, group string) bool {
 
 // UserOfSession answers the user a session's token belongs to, for `GET /api/admin/me`.
 func (c *console) UserOfSession(ctx context.Context, token string) (*store.User, error) {
-	sess, err := c.svc.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
+	sess, err := c.repo.GetSession(ctx, hashToken(strings.TrimSpace(token)))
 	if err != nil {
 		return nil, wrap("session", err)
 	}
@@ -217,17 +223,17 @@ func (c *console) UserOfSession(ctx context.Context, token string) (*store.User,
 func (c *console) Logout(ctx context.Context, token string) error {
 	const op = "logout"
 	hash := hashToken(strings.TrimSpace(token))
-	sess, err := c.svc.repo.GetSession(ctx, hash)
+	sess, err := c.repo.GetSession(ctx, hash)
 	switch {
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
-		return wrap(op, c.svc.repo.DeleteSession(ctx, hash, nil))
+		return wrap(op, c.repo.DeleteSession(ctx, hash, nil))
 	case err != nil:
 		return wrap(op, err)
 	}
 	// The row names the user as the login's row does — by its login.
-	u, err := c.svc.repo.GetUser(ctx, sess.UserID)
+	u, err := c.repo.GetUser(ctx, sess.UserID)
 	if err != nil {
 		return wrap(op, err)
 	}
-	return wrap(op, c.svc.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
+	return wrap(op, c.repo.DeleteSession(ctx, hash, &store.AuditRow{Actor: userActor(u), Action: store.ActionSessionLogout}))
 }

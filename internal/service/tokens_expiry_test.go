@@ -26,7 +26,7 @@ func TestATokenWithALifeRunsOutOnTheClock(t *testing.T) {
 	_, err = svc.tokens.Authenticate(t.Context(), plain)
 	require.NoError(t, err, "before its moment the token is good")
 
-	svc.now = func() time.Time { return at }
+	svc.tokens.now = func() time.Time { return at }
 	_, err = svc.tokens.Authenticate(t.Context(), plain)
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.ErrorContains(t, err, "brief", "the refusal names the token, as the one of a revoked token does")
@@ -35,7 +35,7 @@ func TestATokenWithALifeRunsOutOnTheClock(t *testing.T) {
 	plain, tok, err = svc.tokens.CreateToken(t.Context(), "admin", "plain", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Nil(t, tok.ExpiresAt, "no expiry asked for, none recorded: the property is absent")
-	svc.now = func() time.Time { return time.Now().Add(100 * 365 * 24 * time.Hour) }
+	svc.tokens.now = func() time.Time { return time.Now().Add(100 * 365 * 24 * time.Hour) }
 	_, err = svc.tokens.Authenticate(t.Context(), plain)
 	require.NoError(t, err, "a token with no life lives until it is revoked")
 }
@@ -82,7 +82,7 @@ func TestARanOutTokenKeepsItsNameUntilItIsRevoked(t *testing.T) {
 	at := time.Now().Add(time.Minute)
 	_, _, err := svc.tokens.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
 	require.NoError(t, err)
-	svc.now = func() time.Time { return at.Add(time.Second) }
+	svc.tokens.now = func() time.Time { return at.Add(time.Second) }
 
 	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil)
 	require.ErrorIs(t, err, ErrExists, "the name is the ran-out token's until it is revoked")

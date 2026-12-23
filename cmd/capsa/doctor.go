@@ -19,7 +19,7 @@ func newDoctorCmd(c *cli) *cobra.Command {
 		Short: "Check the database capsa opens: what a start needs of it, and what to run",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			opts := []capsa.DoctorOption{}
+			opts := []capsa.DoctorOption{capsa.WithPlugins(c.cfg.Plugins)}
 			if c.cfg.VectorWidth() > 0 {
 				opts = append(opts, capsa.WithVectorWidth(c.cfg.VectorWidth()))
 				if identity := c.cfg.VectorIdentity(); identity != "" {
