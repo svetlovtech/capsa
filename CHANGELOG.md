@@ -94,6 +94,7 @@
 
 ### Fixed
 
+- **config** — a template made half-way is dropped though the context of its making was cut: the drop is a cleanup with a time of its own, as a restore's is — a server stopped at its start no longer leaves a template every later start refuses.
 - **config** — a refused `CAPSA_EMBEDDINGS_BASE_URL` is quoted masked in the error, as the fallback's and the reranker's are: an address may carry a password.
 - **files** — a file a listing named is not taken for absent, as a review found two ways: a row keeps the greater of its mark and the write's (`putAsset`, `markAsset`) — a pass that read the connection under an old listing and writes after a newer one marked the file leaves the newer mark; and a gone-write under a listing reads the asset's row again under the concept's row (`namedSince`), so the mark of a live write that landed after its first read is found (`ErrAssetNamed`, nothing lands). Two cases of the store's suite, a test of the package's own and one of the service's.
 - **files** — a page lands only where the connection stands at the root the pass read, as a review found: a root changed between the listing and the landing — the cursor emptied, the next pass due at once — let the page of the old root land under the empty cursor, keep the old folder's listing cursor and follow the old folder. `ListingPage.Root` names the root the pass built its page over, and `ConnectionSynced` asks it of the connection; the page is kept not, and the next pass is the new root's first.
