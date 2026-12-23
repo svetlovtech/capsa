@@ -67,7 +67,7 @@ function MissRow({ row, onAsk, onKeep }) {
             {row.bundle}
           </Link>
         ) : (
-          <span className="miss-bundle">every base</span>
+          <span className="miss-bundle">every bundle</span>
         )}
         <span>
           asked <span className="num">{row.times.toLocaleString()}</span> time{row.times === 1 ? '' : 's'}
