@@ -20,7 +20,7 @@ import (
 // route was refused, and before that it passed what changed before the move without writing the file.
 func TestAnExportOverHTTPBelowABaseMoveWritesWhatChangedBeforeTheMove(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	logger := slog.New(slog.DiscardHandler)
 	older := service.New(home, nil, logger, service.Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -38,7 +38,7 @@ func TestAnExportOverHTTPBelowABaseMoveWritesWhatChangedBeforeTheMove(t *testing
 	require.NoError(t, err)
 	_, _, err = older.PutConcept(ctx, writer, "older", "notes/one", one+"\nChanged before the move.\n")
 	require.NoError(t, err)
-	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	_, err = svc.MigrateBases(ctx, "cli:migrate-bases", []string{"older"}, true)
 	require.NoError(t, err)

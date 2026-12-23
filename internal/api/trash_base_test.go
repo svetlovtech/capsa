@@ -19,7 +19,7 @@ import (
 // restore.
 func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	logger := slog.New(slog.DiscardHandler)
 	older := service.New(home, nil, logger, service.Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -31,7 +31,7 @@ func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 	})
 	_, _, err = older.PutConcept(ctx, writer, "own", "notes/one", noteFile("one"))
 	require.NoError(t, err)
-	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	_, err = svc.MigrateBases(ctx, "cli:migrate-bases", []string{"own"}, true)
 	require.NoError(t, err)

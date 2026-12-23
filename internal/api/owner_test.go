@@ -15,7 +15,6 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -352,9 +351,9 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 // with it, and without it nothing goes.
 func TestAnOwnersDeletionTakesTheDatabaseOfTheBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	svc := service.New(home, nil, slog.New(slog.DiscardHandler),
-		service.Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+		service.Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)
@@ -494,37 +493,6 @@ func auditCount(t *testing.T, svc *service.Service, actor, action string) int {
 		}
 	}
 	return n
-}
-
-// baseOpener opens a database of the registry as a store, as a start of capsa opens it.
-func baseOpener(t *testing.T, dsn string) service.OpenDatabase {
-	t.Helper()
-	return func(_ context.Context, database string) (store.Store, error) {
-		other, err := postgres.InDatabase(dsn, database)
-		if err != nil {
-			return nil, err
-		}
-		return teststore.StoreOnDSN(t, other), nil
-	}
-}
-
-// standTemplate stands the template on the server of the home's database as capsa serve does: an empty database
-// with both extensions and the ledger applied in it, and no store left open on it. It is dropped when the test ends.
-func standTemplate(t *testing.T, db *sql.DB, dsn string) {
-	t.Helper()
-	ctx := t.Context()
-	_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `CREATE DATABASE "capsa_template" TEMPLATE template0`)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	})
-	template, err := postgres.InDatabase(dsn, store.TemplateDatabase)
-	require.NoError(t, err)
-	require.NoError(t, postgres.CreateExtensions(ctx, template))
-	opened := teststore.StoreOnDSN(t, template)
-	require.NoError(t, opened.Close())
 }
 
 // databaseStands says whether a database of that name stands on the server of the home.

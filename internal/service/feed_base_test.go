@@ -23,13 +23,13 @@ import (
 func ownBase(t *testing.T, slug string) (svc *Service, home store.Store, dsn string, b *store.Bundle, ownHead int64) {
 	t.Helper()
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
-	svc = New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc = New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for i, p := range []string{"notes/one", "notes/two", "notes/three"} {
 		_, _, err := svc.PutConcept(ctx, writer, slug, p, noteOf(slug, p))
@@ -154,7 +154,7 @@ func TestTheFeedOfABaseWhoseDatabaseIsClosedAnswersErrBaseDatabase(t *testing.T)
 	ctx := t.Context()
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	from := int64(0)
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == b.Database {
 			return nil, errors.New("the database was dropped by hand")
