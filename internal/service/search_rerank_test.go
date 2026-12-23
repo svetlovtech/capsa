@@ -50,7 +50,7 @@ func TestRerankCutsToTheLimitAfterTheScores(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Config{Reranker: &fakeReranker{order: tc.order}, RerankCandidates: 20})
-			out, err := svc.rerank(t.Context(), "query", hits, tc.limit)
+			out, err := svc.search.rerank(t.Context(), "query", hits, tc.limit)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, concepts(out))
 			assert.InDeltaSlice(t, tc.scores, scoresOf(out), 1e-6)

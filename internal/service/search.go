@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -231,9 +233,67 @@ type searchState struct {
 // FallbackSimilar is what Result.Similar says when the nearest words answered.
 const FallbackSimilar = "similar"
 
-// Search ranks the chunks of the allowed bundles against the query. Every
-// call is logged but a search the server made on its own (Query.Unlogged).
+// search is the search: its twenty methods stand on it — the legs and their fusion, the reranker and the view —
+// and it holds what they read: the home's store, the logger, the seven settings as New made them, the bases'
+// setting, and the calls that cross into other families, each behind a one-method interface. Nothing of it is
+// *Service: the provider is read through providerSource at the call, as the indexing reads the service's.
+type search struct {
+	repo   store.Store
+	logger *slog.Logger
+	// maxLimit, defaultLimit, rerankCandidates, rerankMinScore, rerankWords and rerankVector are the settings the
+	// search reads, as New normalized them; reranker is the configured reranker, nil when there is none.
+	maxLimit         int
+	defaultLimit     int
+	rerankCandidates int
+	rerankMinScore   float32
+	rerankWords      bool
+	rerankVector     bool
+	reranker         rerank.Provider
+	// perBase says the bases live in a database of their own: a search that names no base asks every base's.
+	perBase bool
+	// The crosses: one method each, satisfied by *Service as New feeds them.
+	providers providerSource
+	bundles   bundleResolver
+	bases     everyBaseLister
+	batches   batchHolder
+	stores    storeHolder
+	identity  vectorIdentity
+	shown     shownCounter
+	counted   searchCounter
+}
+
+// shownCounter grows the reads of the concepts a search showed: the service's countShown. The search asks for that
+// one method.
+type shownCounter interface {
+	countShown(ctx context.Context, batches []readBatch)
+}
+
+// searchCounter counts one answered search: the service's countSearch. The search asks for that one method.
+type searchCounter interface {
+	countSearch(door, mode, fallbackClass string)
+}
+
+// newSearch makes the search over what its methods read: the settings as New normalized them, and the service
+// behind the eight interfaces of the crosses.
+func newSearch(repo store.Store, logger *slog.Logger, maxLimit, defaultLimit, rerankCandidates int, rerankMinScore float32,
+	rerankWords, rerankVector bool, reranker rerank.Provider, perBase bool, providers providerSource, bundles bundleResolver,
+	bases everyBaseLister, batches batchHolder, stores storeHolder, identity vectorIdentity, shown shownCounter,
+	counted searchCounter) *search {
+	return &search{repo: repo, logger: logger, maxLimit: maxLimit, defaultLimit: defaultLimit,
+		rerankCandidates: rerankCandidates, rerankMinScore: rerankMinScore, rerankWords: rerankWords,
+		rerankVector: rerankVector, reranker: reranker, perBase: perBase, providers: providers, bundles: bundles,
+		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted}
+}
+
+// Search is the search's method, reached through the service: it ranks the chunks of the allowed bundles against
+// the query, and every call is logged but a search the server made on its own (Query.Unlogged).
 func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
+	return s.search.Search(ctx, tok, q)
+}
+
+// Search ranks the chunks of the allowed bundles against the query: the legs, their fusion, the reranker, the cut
+// to the limit and the listing. Every call is logged but a search the server made on its own (Query.Unlogged).
+func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
 	start := time.Now()
 	text, cutFrom, err := q.textOf()
 	if err != nil {
@@ -261,8 +321,8 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, &st, len(res.Hits), res.LowConfidence, start)
-		s.countShown(ctx, shownBatches(&st, res))
-		s.countSearch(q.Door, st.mode, st.fallbackClass)
+		s.shown.countShown(ctx, shownBatches(&st, res))
+		s.counted.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
 }
@@ -305,7 +365,7 @@ func cutToRunes(s string, n int) string {
 // logSearch writes what ends a search — a row of the query log and the token's `last_used_at` —
 // and neither is awaited: a flush of the write-ahead log on every search cost 78.5 ms p50 against
 // 12.9 (2026-12-05). Nothing reads either back to decide anything.
-func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
+func (s *search) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
 	var top *float32
 	if len(st.hits) > 0 {
 		top = &st.hits[0].Score
@@ -337,11 +397,11 @@ func hitKeys(hits []store.Hit) []string {
 }
 
 // answerLimit is how many hits a search answers with: the limit asked for, 0 the default, nothing above MaxLimit.
-func (s *Service) answerLimit(n int) int {
+func (s *search) answerLimit(n int) int {
 	if n == 0 {
-		return s.cfg.DefaultLimit
+		return s.defaultLimit
 	}
-	return min(max(n, 1), s.cfg.MaxLimit)
+	return min(max(n, 1), s.maxLimit)
 }
 
 // shortErr keeps a provider error to one short line for logs and results.

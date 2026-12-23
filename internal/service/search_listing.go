@@ -118,7 +118,7 @@ func ClipSnippet(line string, n int) string {
 // one the search holds. Several: the store of each hit's database, held again eight at a time, as the search held them.
 // A read that fails ends the search, as a read of the chunks would; a concept a read does not answer keeps the keys
 // empty — a concept in the trash, taken between the search and the read.
-func (s *Service) listing(ctx context.Context, st *searchState, res *Result, text string) error {
+func (s *search) listing(ctx context.Context, st *searchState, res *Result, text string) error {
 	terms := queryTermsOf(text)
 	for i := range res.Hits {
 		res.Hits[i].Snippet = snippetOf(res.Hits[i].Text, terms)
@@ -152,7 +152,7 @@ func (s *Service) listing(ctx context.Context, st *searchState, res *Result, tex
 	}
 	for start := 0; start < len(rows); start += maxHeldStores {
 		batch := rows[start:min(start+maxHeldStores, len(rows))]
-		held, err := s.holdRows(ctx, batch, "search")
+		held, err := s.batches.holdRows(ctx, batch, "search")
 		if err != nil {
 			return err
 		}
@@ -180,7 +180,7 @@ type rowHits struct {
 
 // readListing reads through one store the listing's keys of the concepts named by their keys, and sets them on each
 // concept's hits.
-func (s *Service) readListing(ctx context.Context, repo store.Links, at map[string][]int, res *Result) error {
+func (s *search) readListing(ctx context.Context, repo store.Links, at map[string][]int, res *Result) error {
 	keys := make([]string, 0, len(at))
 	for key := range at {
 		keys = append(keys, key)
