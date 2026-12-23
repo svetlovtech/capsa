@@ -28,15 +28,43 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 	f, err := parser.ParseFile(gotoken.NewFileSet(), file, nil, 0)
 	require.NoError(t, err, "the file parsed")
 
-	structs, interfaces, throughField := map[string]int{}, map[string]int{}, map[string]int{}
-	walkDeclarations(t, file, f, []string{on}, nil, structs, interfaces)
-	walkBodies(t, file, f, on, nil, throughField)
+	structs := map[string]int{}
+	walkDeclarations(t, file, f, []string{on}, nil, structs, map[string]int{})
+	walkBodies(t, file, f, on, nil, map[string]int{})
 	assert.Equal(t, map[string]int{on: 1}, structs, "the type, declared once as a struct, and no field of it the service")
-	assert.Empty(t, interfaces, "no interface is declared for a call of the journal")
-	assert.Empty(t, throughField, "no call of the journal crosses into another family")
+	// The file declares no interface of its own, and the type holds four fields alone: a call into another family
+	// has no field to go through. Both are counted here, not by the walks, which count what a cross names.
+	declared, held := 0, []string{}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != gotoken.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if _, isIface := ts.Type.(*ast.InterfaceType); isIface {
+				declared++
+			}
+			st, isStruct := ts.Type.(*ast.StructType)
+			if !isStruct || ts.Name.Name != on {
+				continue
+			}
+			for _, field := range st.Fields.List {
+				for _, name := range field.Names {
+					held = append(held, name.Name)
+				}
+			}
+		}
+	}
+	assert.Zero(t, declared, "the file declares no interface: the one door to the store is the store's own")
+	fields := []string{"journalLost", "logger", "repo", "tokenUse"}
+	slices.Sort(held)
+	assert.Equal(t, fields, held, "the journal holds the four fields alone: no field leads into another family")
 
 	// Each of the journal's fields is read by its methods, and each read is on the receiver of the method.
-	fields := []string{"journalLost", "logger", "repo", "tokenUse"}
 	methods, read := map[string]bool{}, map[string]bool{}
 	onService := map[string]bool{}
 	for _, decl := range f.Decls {
@@ -73,7 +101,8 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 	assert.Equal(t, fields, slices.Sorted(maps.Keys(read)), "the four fields are read, and on the journal alone")
 
 	// New makes the journal over what the service was given, and the two counters are the journal's alone.
-	svc := New(nil, nil, nil, Config{})
+	repo := &countedStore{}
+	svc := New(repo, nil, nil, Config{})
 	require.NotNil(t, svc.journal, "New makes the journal")
 	assert.Same(t, svc.logger, svc.journal.logger, "New feeds the journal the logger, after its default")
 	assert.Equal(t, svc.repo, svc.journal.repo, "New feeds the journal the service's store")
@@ -85,7 +114,7 @@ func TestTheJournalHoldsWhatItReads(t *testing.T) {
 }
 
 // assertForwarded reads a method of the service as a forwarder to the type on: one statement, calling the method's
-// own name on the service's field of that type.
+// own name on the service's field of that type, each parameter in its position.
 func assertForwarded(t *testing.T, fd *ast.FuncDecl, on string) {
 	t.Helper()
 	name := fd.Name.Name
@@ -101,6 +130,19 @@ func assertForwarded(t *testing.T, fd *ast.FuncDecl, on string) {
 		t.Fatalf("%s is a return or a call, never %T", name, stmt)
 	}
 	require.NotNil(t, call, "%s is one call", name)
+	require.NotNil(t, fd.Type.Params, "%s takes what it forwards", name)
+	var given []string
+	for _, field := range fd.Type.Params.List {
+		for _, name := range field.Names {
+			given = append(given, name.Name)
+		}
+	}
+	require.Len(t, call.Args, len(given), "%s forwards every parameter it takes", name)
+	for i, want := range given {
+		arg, isIdent := call.Args[i].(*ast.Ident)
+		require.True(t, isIdent, "%s forwards the parameter %s as it was given", name, want)
+		assert.Equal(t, want, arg.Name, "%s forwards %s in its position", name, want)
+	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	require.True(t, ok, "%s calls a method on a field", name)
 	assert.Equal(t, name, sel.Sel.Name, "%s forwards to its own name", name)

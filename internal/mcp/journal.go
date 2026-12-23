@@ -44,7 +44,7 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			if slices.Contains(listed, call.Params.Name) || skippedTool(skipped, call.Params.Name) {
 				name = call.Params.Name
 			}
-			s.svc.Journal(ctx, store.JournalEntry{
+			s.svc.Journal(ctx, &store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
 				Bundle: bundleArg(call.Params.Arguments, call.Params.Name, bounds), Ms: int(time.Since(start).Milliseconds()),
 				Target: firstKey(*targets), Targets: *targets,

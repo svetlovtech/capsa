@@ -40,7 +40,7 @@ func TestTheJournalAsASessionReadsIt(t *testing.T) {
 	at := time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)
 	row := func(tokenID, slug string) {
 		t.Helper()
-		svc.Journal(ctx, store.JournalEntry{At: at, TokenID: tokenID, Actor: "x", Kind: store.JournalAPI, Name: "GET /api/admin/pulse", Bundle: slug, Status: "200", Ms: 1})
+		svc.Journal(ctx, &store.JournalEntry{At: at, TokenID: tokenID, Actor: "x", Kind: store.JournalAPI, Name: "GET /api/admin/pulse", Bundle: slug, Status: "200", Ms: 1})
 	}
 	row(owner.ID, "ops")
 	row(reader.ID, "ops")

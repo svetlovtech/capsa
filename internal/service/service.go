@@ -158,7 +158,7 @@ type Service struct {
 	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
 	baseStores *baseStores
 	// journal is the journal — journal.go: a call's row and a token's last use; *Service keeps the journal's six
-	// names as one-line forwarders.
+	// names as one-statement forwarders.
 	journal *journal
 	// lints are the bundles' lints between two of their writes (lintcache.go).
 	lints lintCache

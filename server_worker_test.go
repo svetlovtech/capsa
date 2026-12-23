@@ -371,7 +371,7 @@ func TestWorkerPrunesTheJournal(t *testing.T) {
 			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 			for _, s := range tt.seeded {
 				for range s.n {
-					srv.svc.Journal(t.Context(), store.JournalEntry{At: time.Now().Add(-s.ago), TokenID: "tok_prune", Actor: "worker",
+					srv.svc.Journal(t.Context(), &store.JournalEntry{At: time.Now().Add(-s.ago), TokenID: "tok_prune", Actor: "worker",
 						Kind: store.JournalTool, Name: "memory_search", Status: store.JournalAnswered})
 				}
 			}

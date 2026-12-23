@@ -56,20 +56,20 @@ func newJournal(repo store.Store, logger *slog.Logger) *journal {
 // Journal writes one call's row. A row with no token is not written: a call refused before a token is known
 // writes nothing. The service returns no error: the call was answered, and a row the store could not take is
 // counted and one line at debug.
-func (j *journal) Journal(ctx context.Context, e store.JournalEntry) { //nolint:gocritic // a row is passed on to the store as it was made
+func (j *journal) Journal(ctx context.Context, e *store.JournalEntry) {
 	if e.TokenID == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
 	defer cancel()
-	if err := j.repo.Journal(ctx, e); err != nil {
+	if err := j.repo.Journal(ctx, *e); err != nil {
 		j.journalLost.Add(1)
 		j.logger.Debug("capsa: a row of the journal is not written", "kind", e.Kind, "error", err)
 	}
 }
 
 // Journal is the journal's method, reached through the service.
-func (s *Service) Journal(ctx context.Context, e store.JournalEntry) { //nolint:gocritic // a row is passed on to the store as it was made
+func (s *Service) Journal(ctx context.Context, e *store.JournalEntry) {
 	s.journal.Journal(ctx, e)
 }
 
