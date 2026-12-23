@@ -310,7 +310,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(freshEmpty, /NaN|undefined|null/, 'no share is guessed')
   const freshCut = bundle.freshness({ answer: { documents: 30, stale: 3, malformed: 0, share: 0.1, bases_total: 3,
     bases: [{ slug: 'a', title: 'A', documents: 10, stale: 1, share: 0.1 }, { slug: 'b', title: 'B', documents: 10, stale: 1, share: 0.1 }] } })
-  assert.match(freshCut, /1 more base is not listed\./)
+  assert.match(freshCut, /1 more bundle is not listed\./)
   const refusedFreshness = bundle.freshness({ error: { status: 403, detail: 'no' } })
   assert.match(refusedFreshness, /capsa answered 403 for the freshness: no/)
   assert.match(bundle.freshness({}), /The freshness is asked of capsa\./)
@@ -954,13 +954,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rows, /<span class="miss-words"><a href="\/admin\/search">when do the proofs have to be checked<\/a><\/span>/)
   assert.match(rows, /<a href="\/admin\/browse\/guide" class="miss-bundle"><svg[\s\S]*?<\/svg>guide<\/a>/)
   assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
-  assert.match(rows, /<span class="miss-bundle">every base<\/span>/)
+  assert.match(rows, /<span class="miss-bundle">every bundle<\/span>/)
   assert.match(rows, /<span>asked <span class="num">1<\/span> time<\/span><span class="miss-outcome">a weak answer · 3 hits<\/span>/)
   // A base deleted after the search was logged is said so: the row is not of
   // every base, and it is no way to a catalogue.
   const gone = misses({ ...window, empty: 0, weak: 0, words: 1, rows: [{ query: 'roll back', bundle_gone: true, mode: 'fts', times: 1, results: 0, last_at: '2026-01-07T09:00:00Z' }] })
   assert.match(gone, /<span class="miss-bundle">a deleted base<\/span>/)
-  assert.doesNotMatch(gone, /every base|href="\/admin\/browse\//)
+  assert.doesNotMatch(gone, /every bundle|href="\/admin\/browse\//)
   // Nothing of the page's own — a comment, a note of the code — is a row's text.
   assert.doesNotMatch(rows, /\/\//)
   // A row keeps no token's id, no hit and no latency: none is in the list.

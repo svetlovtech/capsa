@@ -111,7 +111,7 @@ test('a case is kept from a logged miss by its entry, its file and its section â
   // The preview is exactly what will be kept, as label and text.
   assert.deepEqual(previewOf(row, 'runbook/rollback', ''), [
     { label: 'Question', value: 'roll back' },
-    { label: 'Base', value: 'guide' },
+    { label: 'Bundle', value: 'guide' },
     { label: 'Tool', value: 'memory_search' },
     { label: 'Mode', value: 'fts' },
     { label: 'File', value: 'runbook/rollback' },

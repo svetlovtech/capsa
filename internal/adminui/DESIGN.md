@@ -141,7 +141,7 @@ days whose newest ask found nothing (`results` at zero) or found weakly — the
 search's own `low_confidence` on the row, never a threshold of the page's — the
 empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
 words, the base as a way to its catalogue — «a deleted base» for one that is
-gone, which is no way anywhere and is never read as every base —, «asked N
+gone, which is no way anywhere and is never read as every bundle —, «asked N
 times», what was found and how long ago. The line above the rows says the searches of the window and how
 many of them are on the list: the counts are of searches, so a wording asked
 five times is five of them behind one row, and the sentence reads true beside
@@ -640,24 +640,25 @@ The texts and the fold stand in
 
 
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
-administrator's. `/base` is one row a base the session owns — the slug, the title,
-the description, the count; a user who owns none is told who gives `owner`, and an
-administrator with no base is led to Tokens. `/base/<slug>` is the base read whole
-once: its record (the title and the description; the slug never changes), the
-members with their levels and tool groups, the tokens restricted to it, and its
-life. The forms do what the bounds do (`ui/src/base-data.js`, pure): an owner
-gives `read` and `write` and the line says that `owner` is an administrator's to
-give; no grant at `owner` has a Level or a Take off under an owner, their own
-included; a token is offered for a member at `read` or at `write` alone, restricted
-to the base, and its plaintext is shown once in a dialog; nobody revokes a token
-here. The deletion asks for the slug to be typed again — an owner's hand must, an
-administrator's may leave it empty. A member below `owner` on a base is told in a
-line whose hand it is, a base not given is never asked, and a 409 of a member who
-would be left with no base is the server's detail as a sentence. The switcher's
-fourth name is in the rail for every member: a member below `owner` reads the page
-in the order of every screen — the heading, the sentence of whose hand it is, the
-switcher — and under it the way onward, the base's catalogue; a base not given is
-the sentence and the way back.
+administrator's. `/base` is one row a base the session owns — the slug under a
+column that says **Bundle**, the title, the description, the count; the screen's
+word is the base's, who may read it. A user who owns none is told who gives
+`owner`, and an administrator with no base is led to Tokens. `/base/<slug>` is the
+base read whole once: its record (the title and the description; the slug never
+changes), the members with their levels and tool groups, the tokens restricted to
+it, and its life. The forms do what the bounds do (`ui/src/base-data.js`, pure):
+an owner gives `read` and `write` and the line says that `owner` is an
+administrator's to give; no grant at `owner` has a Level or a Take off under an
+owner, their own included; a token is offered for a member at `read` or at `write`
+alone, restricted to the base, and its plaintext is shown once in a dialog; nobody
+revokes a token here. The deletion asks for the slug to be typed again — an
+owner's hand must, an administrator's may leave it empty. A member below `owner`
+on a base is told in a line whose hand it is, a base not given is never asked, and
+a 409 of a member who would be left with no base is the server's detail as a
+sentence. The switcher's fourth name is in the rail for every member: a member
+below `owner` reads the page in the order of every screen — the heading, the
+sentence of whose hand it is, the switcher — and under it the way onward, the
+base's catalogue; a base not given is the sentence and the way back.
 
 **Tasks** (`/board`, `/board/<slug>`). The Board answers what is moving, what is next
 and what needs a person. The server names the lane of every card and the page draws it:
@@ -1588,7 +1589,7 @@ its fill stand under a hatch and it says «counted in part» — its figures are
 the searches from the cut on, never of the day's whole. A click on a day filters the
 listings through `?day=`: the URL is the filter, and the changes' timeline does
 the same. Six tables carry the same numbers — the days, the bundles searched and
-the tokens that asked under the block, «every base» the name of a search of them
+the tokens that asked under the block, «every bundle» the name of a search of them
 all — three closed until a keyboard opens them. What it leaves out: a write that
 changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
@@ -1623,12 +1624,12 @@ listings above stand as they were. The share stands as a percentage beside its w
 37 of 412 documents past their stale_after», and «, 2 unreadable» only when some carry a
 `stale_after` that parses as no instant — counted apart, never among the stale). Under the
 words a bar of two inks: the stale part is a surface's muted ink over the track, and there is
-no colour of good or bad — as the trends' lines rule. Under the bar the bases, a row a base:
-its name over its slug, both one link to its Browse, then its share, its documents, the stale
-and the unreadable; the greatest share first, twenty named at the most, and a line says how
-many more are not listed. With no document the block says «No document to measure» and draws
-no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's `detail`
-with its status — and the block fails alone. A Task is not a document.
+no colour of good or bad — as the trends' lines rule. Under the bar the bundles, a row a
+bundle: its name over its slug, both one link to its Browse, then its share, its documents,
+the stale and the unreadable; the greatest share first, twenty named at the most, and a line
+says how many more are not listed. With no document the block says «No document to measure»
+and draws no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's
+`detail` with its status — and the block fails alone. A Task is not a document.
 
 **Growing fastest** is Pulse's fifth block, under the freshness: the documents
 read more in the last closed week than in the one before. It is measured, never
