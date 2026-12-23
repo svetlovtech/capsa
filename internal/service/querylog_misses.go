@@ -127,12 +127,18 @@ func (w missWindow) of(days int) bool {
 	return w.Until.Sub(w.From) == time.Duration(days)*24*time.Hour
 }
 
+// bundleFilterer answers the bases a read of the misses is narrowed to: the service's feedBundle. The query log asks
+// for that one method.
+type bundleFilterer interface {
+	feedBundle(ctx context.Context, tok *store.Token, bundle string) ([]string, error)
+}
+
 // QueryMisses is what the agents asked and did not find over the last days (0: the default; 1 to 31), one page of
 // at most limit rows (0: the default) after a cursor. A bundle named narrows the list and the counts to it —
 // ErrNoBundle for an unknown one and for one outside the caller's reach, alike — and none named is every base the
 // caller may read: the reach is the statement's filter. Weak is the search's own signal on the row, never a
 // threshold of this read's; a row logged before the signal was kept is on the list by an empty ask alone.
-func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, bundle, cursor string, limit int) (*QueryMisses, error) {
+func (q *queryLog) QueryMisses(ctx context.Context, tok *store.Token, days int, bundle, cursor string, limit int) (*QueryMisses, error) {
 	days, err := missesDays(days)
 	if err != nil {
 		return nil, err
@@ -148,17 +154,17 @@ func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, b
 		until := missEnd(now)
 		window = missWindow{From: until.Add(-time.Duration(days) * 24 * time.Hour), Until: until}
 	}
-	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	bundleIDs, err := q.bundles.feedBundle(ctx, tok, bundle)
 	if err != nil {
 		return nil, err
 	}
-	asked, err := s.repo.QueryMisses(ctx, window.From, window.Until, bundleIDs, after, missesLimit(limit))
+	asked, err := q.repo.QueryMisses(ctx, window.From, window.Until, bundleIDs, after, missesLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("query misses: %w", err)
 	}
 	out := &QueryMisses{Days: days, From: window.From, Until: window.Until, Since: asked.Since, Searches: asked.Searches, Empty: asked.Empty, Weak: asked.Weak, Words: asked.Words,
 		Attempts: attemptsOf(asked.Attempts), Rows: make([]QueryMissView, 0, len(asked.Rows))}
-	names, err := s.missNames(ctx, asked.Rows)
+	names, err := q.missNames(ctx, asked.Rows)
 	if err != nil {
 		return nil, err
 	}
@@ -180,16 +186,21 @@ func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, b
 	return out, nil
 }
 
+// QueryMisses is the query log's method, reached through the service.
+func (s *Service) QueryMisses(ctx context.Context, tok *store.Token, days int, bundle, cursor string, limit int) (*QueryMisses, error) {
+	return s.queryLog.QueryMisses(ctx, tok, days, bundle, cursor, limit)
+}
+
 // missNames answers the slugs of the bases a page's rows searched, once: a row of every base (an empty id)
 // names none, and a base that is gone is not answered.
-func (s *Service) missNames(ctx context.Context, rows []store.QueryMiss) (map[string]string, error) {
+func (q *queryLog) missNames(ctx context.Context, rows []store.QueryMiss) (map[string]string, error) {
 	ids := make([]string, 0, len(rows))
 	for i := range rows {
 		if rows[i].BundleID != "" {
 			ids = append(ids, rows[i].BundleID)
 		}
 	}
-	names, err := s.repo.BundleSlugs(ctx, ids)
+	names, err := q.repo.BundleSlugs(ctx, ids)
 	return names, wrap("the names of the bases", err)
 }
 

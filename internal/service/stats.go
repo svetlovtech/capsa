@@ -51,7 +51,7 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.foldQueryLogAt(ctx, time.Now())
+	s.queryLog.foldQueryLogAt(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
