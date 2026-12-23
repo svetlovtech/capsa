@@ -6,8 +6,9 @@
 // protocol is refused as not built.
 //
 // The bridge (`capsa mcp`, one server) is beside it here, on the same loop. The package opens no
-// database and has no token of its own: a token is read from the environment at a call, and nothing
-// of the protocol reaches its logger.
+// database and has no token of its own: a token is handed to it by the caller — read from the
+// environment by `cmd/capsa` alone, never by the package — and nothing of the protocol reaches its
+// logger.
 package hub
 
 import (
