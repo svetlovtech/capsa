@@ -1,11 +1,8 @@
 package store
 
-// The types the service and the transports exchange with the store, frozen:
-// the names and fields the service already
-// used. The `db` tags are inert here — a node's properties are read
-// through decode.go — and go when nothing needs them to remember it.
+// The types the service and the transports exchange with the store.
 // A time is a time.Time at millisecond precision, UTC: the store keeps
-// an instant as an i64 of milliseconds since the epoch (decode.go).
+// an instant as an i64 of milliseconds since the epoch.
 
 import (
 	"encoding/json"
@@ -173,8 +170,7 @@ type WriteOptions struct {
 	// concept, whoever holds it: the janitor's rule, and the rule the service
 	// gives a writer that carries no token of its own — such a writer holds
 	// no lease, so no lease is its own. A lease that ran out does not refuse
-	// it: the task is free, as it is to a claim. The two rules are journal
-	// 021's pair (lease.go).
+	// it: the task is free, as it is to a claim. The two rules are a pair.
 	AnyLeaseRefuses bool
 	// Imported marks the version the write makes as an import's. The content
 	// of the newest marked version is the base the next import decides by
