@@ -299,7 +299,7 @@ func respond(w http.ResponseWriter, v any, err error) {
 // secret, refused before anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with
 // its stats. ErrEnvAdmin — a hand's change to the administrator the environment names — is 403. The users'
 // refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
-// the last admin and a user left with no base are 409; an unknown login is 404, as store.ErrNotFound.
+// the last admin and a user left with no base are 409; an unknown login is 404, as service.ErrNotFound.
 // ErrInvalidMerge — a merge that cannot be made as it was asked — and ErrNotVerifiable — a confirmation whose
 // frontmatter the guard cannot keep whole — are 400.
 // ErrInvalidDepth — a bundle's tree asked for a depth that is not a number from 1 to 8 — is 400, as
@@ -315,10 +315,10 @@ func errorStatus(err error) int {
 	}
 	var violated *store.UniqueViolationError
 	switch {
-	case errors.Is(err, store.ErrBlobTooLarge):
+	case errors.Is(err, service.ErrBlobTooLarge):
 		// A file over CAPSA_FILE_MAX_MB: refused whole, and the detail says the size and the bound.
 		status = http.StatusRequestEntityTooLarge
-	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
+	case errors.Is(err, service.ErrNoBundle), errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin),
 		errors.Is(err, service.ErrBelowOwner), errors.Is(err, service.ErrOwnersHand), errors.Is(err, service.ErrMemberIsAdmin),
@@ -344,7 +344,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),
 		errors.Is(err, service.ErrUnknownPlugin),                                                                                      // a plugin named by an id no plugin has
-		errors.Is(err, store.ErrInvalidConnection), errors.Is(err, source.ErrInvalidSecret), errors.Is(err, source.ErrInvalidOptions), // a connection's facts, its secret or its settings
+		errors.Is(err, service.ErrInvalidConnection), errors.Is(err, source.ErrInvalidSecret), errors.Is(err, source.ErrInvalidOptions), // a connection's facts, its secret or its settings
 		errors.Is(err, service.ErrEvalCaseNoBase): // a keep from a logged search that asked every base
 		status = http.StatusBadRequest
 	case errors.Is(err, source.ErrUnknownFile):
@@ -359,8 +359,8 @@ func errorStatus(err error) int {
 		status = http.StatusServiceUnavailable
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
-		errors.Is(err, store.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),
-		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle),
+		errors.Is(err, service.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),
+		errors.Is(err, service.ErrLoginTaken), errors.Is(err, service.ErrLastAdmin), errors.Is(err, service.ErrUserNoBundle),
 		errors.Is(err, service.ErrSourcePath),
 		errors.Is(err, service.ErrPluginFixed): // CAPSA_PLUGINS names the plugins: the console cannot turn one
 		status = http.StatusConflict
