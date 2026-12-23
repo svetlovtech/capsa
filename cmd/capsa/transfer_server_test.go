@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -65,7 +64,7 @@ func trCursor(t *testing.T, stdout string) string {
 // both. What the commands store and give did not move when their door was made the bridge's.
 func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 	st := teststore.Store(t) // skips without a server
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
 	h := api.NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)

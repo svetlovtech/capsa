@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -71,7 +70,7 @@ func storeLintAnswers(t *testing.T, svc *Service, reader *store.Token, before fu
 // write and after one: the new state at once. Five reads are one listing; a write of another bundle is no miss.
 func TestTheCachedLintIsByteForByteTheLint(t *testing.T) {
 	st := teststore.Store(t)
-	seeded := New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	seeded := New(st, nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, seeded, store.ScopeWrite)
 	for _, f := range hygieneFiles {
 		_, _, err := seeded.PutConcept(t.Context(), writer, "kb", f.path, f.content)
@@ -79,8 +78,8 @@ func TestTheCachedLintIsByteForByteTheLint(t *testing.T) {
 	}
 	counted := &countingStore{Store: st}
 	plain := &countingStore{Store: st}
-	cached := New(counted, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	uncached := New(plain, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	cached := New(counted, nil, slog.New(slog.DiscardHandler), Config{})
+	uncached := New(plain, nil, slog.New(slog.DiscardHandler), Config{})
 	fixed := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC) // an age is counted at the same day by both
 	cached.now, uncached.now = func() time.Time { return fixed }, func() time.Time { return fixed }
 	reader := token(t, cached, store.ScopeRead)
@@ -132,7 +131,7 @@ func bareFindings(t *testing.T, svc *Service, reader *store.Token) int {
 // lint that stands.
 func TestAFixingLintDropsTheBundleSLint(t *testing.T) {
 	counted := &countingStore{Store: teststore.Store(t)}
-	svc := New(counted, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(counted, nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, content := range map[string]string{
 		"notes/bare":   "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
@@ -176,7 +175,7 @@ func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	)
 	open := teststore.BaseOpener(t, dsn)
 	inHome := &countingStore{Store: home}
-	svc := New(inHome, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(inHome, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
 			st, err := open(ctx, database)
 			if err != nil {

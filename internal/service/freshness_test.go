@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -52,7 +51,7 @@ func TestFreshnessCountsEachBaseOnce(t *testing.T) {
 	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
 	counting := &freshCountingStore{Store: home}
-	svc := New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
+	svc := New(counting, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for slug, docs := range map[string][]string{
@@ -67,7 +66,7 @@ func TestFreshnessCountsEachBaseOnce(t *testing.T) {
 		}
 	}
 	// A base made with the setting off lives in the home; the service with it on counts it there.
-	flat := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	flat := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 	inHome, err := flat.CreateBundle(ctx, "agent", "athome", "", "")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(ctx, writer, "athome", "notes/gone", docWith("athome", "notes/gone", "2020-01-01"))
@@ -126,7 +125,7 @@ func TestFreshnessEndsWithTheErrorOfABaseWhoseDatabaseIsClosed(t *testing.T) {
 		}
 		return open(ctx, database)
 	}
-	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: closed})
+	dark := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = dark.CloseBaseStores() })
 	admin := &store.Token{Name: "admin", Scopes: []string{store.ScopeAdmin}}
 	got, err := dark.Freshness(ctx, admin, time.Now())
@@ -140,7 +139,7 @@ func TestFreshnessEndsWithTheErrorOfABaseWhoseDatabaseIsClosed(t *testing.T) {
 func TestFreshnessBasesAreBoundedByShare(t *testing.T) {
 	home, _, _ := teststore.StoreOnDB(t)
 	counting := &freshCountingStore{Store: home}
-	svc := New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(counting, nil, slog.New(slog.DiscardHandler), Config{})
 	ctx := t.Context()
 	admin := &store.Token{Name: "admin", Scopes: []string{store.ScopeAdmin}}
 

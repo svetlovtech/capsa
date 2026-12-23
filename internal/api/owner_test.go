@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -353,7 +352,7 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 func TestAnOwnersDeletionTakesTheDatabaseOfTheBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	teststore.StandTemplate(t, db, dsn)
-	svc := service.New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := service.New(home, nil, slog.New(slog.DiscardHandler),
 		service.Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)

@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -27,7 +26,7 @@ func TestTheTasksPluginOwnsTheTasksGroup(t *testing.T) {
 // the console cannot turn them on.
 func TestAPluginOffByConfigurationLeavesTheCatalog(t *testing.T) {
 	f := newFixture(t)
-	f.svc = service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Plugins: []string{}})
+	f.svc = service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{Plugins: []string{}})
 	f.srv = New(f.svc, &Options{Version: testVersion, Wake: f.wake})
 	e := f.endpoint(t, f.plain[tokenAdmin])
 

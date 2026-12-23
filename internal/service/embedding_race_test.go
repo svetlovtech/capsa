@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -52,7 +51,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	f := newServiceFixture(t)
 	late := &lateProvider{Provider: embedtest.NewFake(store.VectorDim), entered: make(chan struct{}), release: make(chan struct{})}
 	freeA := releaseOnce(t, late.release)
-	svc := New(f.repo, late, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(f.repo, late, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, f.svc, store.ScopeWrite)
 	ctx := t.Context()
 	// A: the put indexes as part of the write, so the put is what waits.
@@ -78,7 +77,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	// so that only the version stands between A's answer and B's chunk.
 	late2 := &lateProvider{Provider: embedtest.NewFake(store.VectorDim), fail: map[int32]bool{2: true}, entered: make(chan struct{}), release: make(chan struct{})}
 	freeB := releaseOnce(t, late2.release)
-	svc = New(f.repo, late2, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc = New(f.repo, late2, slog.New(slog.DiscardHandler), Config{})
 	done = make(chan error, 1)
 	go func() {
 		_, _, err := svc.PutConcept(ctx, writer, f.slug, notePathB, "---\ntype: Note\n---\ngamma words here\n")
@@ -125,7 +124,7 @@ func sectionBody(middle string) string {
 func TestAnEditReEmbedsOnlyTheChangedChunk(t *testing.T) {
 	f := newServiceFixture(t)
 	counting := &countingProvider{Provider: embedtest.NewFake(store.VectorDim)}
-	svc := New(f.repo, counting, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(f.repo, counting, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, f.svc, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/long", "---\ntype: Note\n---\n"+sectionBody(strings.Repeat("wordtwo ", 100)))
 	require.NoError(t, err)

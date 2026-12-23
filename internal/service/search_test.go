@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -23,7 +22,7 @@ import (
 
 func quietService(t *testing.T, provider embed.Provider, cfg Config) *Service {
 	t.Helper()
-	return New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+	return New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), cfg)
 }
 
 // seedMany stores n single-chunk concepts that all match the query words.
@@ -241,7 +240,7 @@ func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
 	assert.Equal(t, []string{"kb/one#0", "own/uno#0"}, named(diversify(hits, 4)), "a chunk of each stays")
 	assert.Equal(t, []string{"kb/one", "own/uno"}, hitKeys(hits), "the log's keys name each base")
 
-	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 	st := searchState{mode: ModeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
 	res := svc.search.hitsView(&st, time.Now())
 	placed := make([]string, 0, len(res.Hits))

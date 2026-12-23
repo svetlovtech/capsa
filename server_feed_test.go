@@ -2,7 +2,6 @@ package capsa
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -29,7 +28,7 @@ func wakePending(wakes <-chan struct{}) bool {
 func TestAWriteWakesTheChangeFeed(t *testing.T) {
 	st := teststore.Store(t)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
-	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.DiscardHandler)))
 	_, tok, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "feed", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	for wakePending(srv.feed.Wake()) { // what the start and the token wrote

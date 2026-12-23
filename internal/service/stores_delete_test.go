@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"io"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -50,7 +49,7 @@ func TestABaseInItsOwnDatabaseIsDeletedWithIt(t *testing.T) {
 		}
 		return teststore.StoreOnDSN(t, other), nil
 	}
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: opener})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: opener})
 	st, err := svc.storeOf(ctx, row)
 	require.NoError(t, err, "opened at the first request: the ledger runs in the base's database")
 	_, err = st.StoreBundle(ctx, &store.Bundle{ID: row.ID, Slug: row.Slug, Title: row.Title, OKFVersion: row.OKFVersion, Settings: row.Settings}, nil)

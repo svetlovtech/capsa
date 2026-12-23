@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -181,7 +180,7 @@ func TestDropboxWebhookAnswersUnavailableWhenABaseDatabaseCannotBeOpened(t *test
 		}
 		return opener(ctx, database)
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}

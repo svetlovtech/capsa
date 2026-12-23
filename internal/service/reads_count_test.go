@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -22,7 +21,7 @@ import (
 // the vectors, the rest by the words. The concept twice counts once, at its first place, by the leg that
 // placed that hit; the discount is the formula at the first, third, fifth and tenth place.
 func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
-	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 	st := searchState{mode: ModeHybrid, hits: []store.Hit{
 		{ConceptID: 7, Ord: 1}, {ConceptID: 20}, {ConceptID: 9, Ord: 0}, {ConceptID: 11}, {ConceptID: 24},
 		{ConceptID: 7, Ord: 0}, {ConceptID: 9, Ord: 2}, {ConceptID: 25}, {ConceptID: 26}, {ConceptID: 27},

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -95,7 +94,7 @@ func TestWakeConnectionsNamesNoConnectionOfAProviderWithoutAWebhook(t *testing.T
 func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	teststore.StandTemplate(t, db, dsn)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}
 	reg.Register(dropbox.Name, dropbox.Build)
@@ -155,7 +154,7 @@ func TestWakeConnectionsEndsWithADatabaseThatCannotBeOpened(t *testing.T) {
 		}
 		return opener(ctx, database)
 	}
-	logs := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logs := slog.New(slog.DiscardHandler)
 	svc := New(home, nil, logs, Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}
