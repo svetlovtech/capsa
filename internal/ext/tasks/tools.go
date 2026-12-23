@@ -481,7 +481,7 @@ func (t *tools) taskUpdateFailure(ctx context.Context, in *taskUpdateInput, err 
 		// No lease of this token is on the task — never claimed, or
 		// released: the way in is the claim.
 		return t.door.Fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, service.ErrNotFound):
 		return t.door.NotFoundResult(ctx, "task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
 	}
 	return t.door.Fail("task_update", err)

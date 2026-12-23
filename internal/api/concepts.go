@@ -165,7 +165,7 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 	if req.ExpectedVersion != nil {
 		current, err := h.svc.GetConcept(r.Context(), tok, slug, conceptPath)
 		switch {
-		case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound):
+		case errors.Is(err, service.ErrNoBundle), errors.Is(err, service.ErrNotFound):
 			if *req.ExpectedVersion != 0 {
 				httpx.WriteError(w, http.StatusConflict, fmt.Sprintf("concept %s does not exist; the editor expected version %d", conceptPath, *req.ExpectedVersion))
 				return
@@ -222,7 +222,7 @@ func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if err != nil || n < 1 {
-		respond(w, nil, fmt.Errorf("%w: version %q", store.ErrNotFound, r.PathValue("n")))
+		respond(w, nil, fmt.Errorf("%w: version %q", service.ErrNotFound, r.PathValue("n")))
 		return
 	}
 	out, err := h.svc.ConceptVersion(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"), n)

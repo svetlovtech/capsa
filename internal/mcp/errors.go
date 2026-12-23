@@ -75,7 +75,7 @@ const (
 // between the two, at most three with their similarity: the way in for a path mistyped. A slug and paths only:
 // never content. Any other error is nil, and orFail answers it as it is. An empty path is none of this.
 func (s *Server) notFound(ctx context.Context, tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
-	if !errors.Is(err, store.ErrNotFound) || rawPath == "" {
+	if !errors.Is(err, service.ErrNotFound) || rawPath == "" {
 		return nil
 	}
 	path := service.NormalizePath(rawPath)

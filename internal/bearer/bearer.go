@@ -55,7 +55,7 @@ func authenticate(tokens authenticator, w http.ResponseWriter, r *http.Request) 
 	tok, err := tokens.Authenticate(r.Context(), strings.TrimSpace(auth[len("Bearer "):]))
 	switch {
 	case err == nil:
-	case errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrForbidden):
+	case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrForbidden):
 		writeError(w, http.StatusForbidden, "Invalid or inactive bearer token")
 		return nil, false
 	default:

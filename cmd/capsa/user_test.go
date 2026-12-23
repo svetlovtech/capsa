@@ -144,7 +144,7 @@ func TestUserCommands(t *testing.T) {
 	}
 	ended := func(token string) bool {
 		_, err := svc.Console().SessionToken(t.Context(), token)
-		return errors.Is(err, store.ErrNotFound)
+		return errors.Is(err, service.ErrNotFound)
 	}
 	one := signIn()
 	code, out = runArgsStdin(t, "", cmdUser, "passwd", flagPasswordStdin, "alice")

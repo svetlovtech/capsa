@@ -84,7 +84,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, r.status, r.raw)
 	assert.Contains(t, r.raw, "CAPSA_FILES_DIR")
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "harbour")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 
 	svc.SetFileDir(t.TempDir())
 	ct, body = uploadBody(t, "harbour.txt", "text/plain", content)
@@ -104,7 +104,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	r = call(t, mux, http.MethodPost, V1Prefix+"/bundles/"+nameTest+"/files", jwt, "plain bytes")
 	assert.Equal(t, http.StatusUnsupportedMediaType, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "plain")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 
 	// Over the bound, the envelope with the bytes: 413, and nothing is stored.
 	small := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: 8})
@@ -116,7 +116,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	r = postFile(t, smallMux, jwt, nameTest, ct, body, "")
 	assert.Equal(t, http.StatusRequestEntityTooLarge, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "big")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 }
 
 // The read door of an asset, by its concept's path: the row without the query, the bytes with content=1 —
