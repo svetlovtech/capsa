@@ -94,3 +94,19 @@ func TestTheSentinelsAreDistinct(t *testing.T) {
 	assert.Contains(t, ErrDataCollection.Error(), DenyDataCollection)
 	assert.True(t, strings.HasPrefix(ErrBaseURLRequired.Error(), "embeddings "), "the package's name is the constructor's to add")
 }
+
+// The constructor trims once: the predicates read the address and the model as written, and its two trims stand after
+// them on every path. An address of two slashes is one slash once trimmed - present: the model's rule answers where the
+// model is empty, and a whole configuration is built, as before the predicates were the package's shared ones.
+func TestTheConstructorTrimsOnce(t *testing.T) {
+	refused := &OpenAIConfig{BaseURL: "//", Dim: 3}
+	_, err := NewOpenAI(refused)
+	require.EqualError(t, err, "embed: embeddings model is required")
+	assert.Equal(t, "/", refused.BaseURL, "the trims stand on the refused path as they stood")
+
+	built := &OpenAIConfig{BaseURL: "//", Model: "m", Dim: 3}
+	p, err := NewOpenAI(built)
+	require.NoError(t, err)
+	assert.Equal(t, "/", built.BaseURL)
+	assert.Equal(t, "/", p.cfg.BaseURL)
+}

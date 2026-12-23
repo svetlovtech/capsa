@@ -70,12 +70,15 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // NewOpenAI validates the configuration and returns the provider.
 func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
+	// The predicates read the address and the model as written - each trims once; the two lines after are that same trim,
+	// kept on every path as it stood.
+	base, model := cfg.BaseURL, cfg.Model
 	cfg.BaseURL = strings.TrimSuffix(strings.TrimSpace(cfg.BaseURL), "/")
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	switch {
-	case requireBaseURL(cfg.BaseURL) != nil:
+	case requireBaseURL(base) != nil:
 		return nil, fmt.Errorf("embed: %w", ErrBaseURLRequired)
-	case requireModel(cfg.Model) != nil:
+	case requireModel(model) != nil:
 		return nil, fmt.Errorf("embed: %w", ErrModelRequired)
 	case cfg.Dim <= 0:
 		return nil, errors.New("embed: embeddings dimension must be positive")
