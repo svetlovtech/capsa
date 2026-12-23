@@ -75,7 +75,7 @@ S a select, G a grid of figures or cards, † a stage.
 | 13 | Tasks | `/board` | `board.jsx`, `board-table.jsx` | T ×1 (`board-table.jsx:168-169`), D ×5, S ×2, G | `board.css:613`, `:620`; `board-table.css:282-383` | everyone, while the tasks plugin is on |
 | 14 | The feed | `/logs` | `logs.jsx` | T ×3 (`:310-311`, `:641-642`, `:684-685`), S ×5, G | **none** | everyone |
 | 15 | Pulse | `/pulse` | `pulse.jsx` | T ×8 (`:458-459`, `:639-640`, `:797-798`, `:1077-1078`, `:1149-1150`, `:1186-1187`, `:1254-1255`, `:1297-1298`), S ×1, G | `pulse.css:301`, `:466` | everyone |
-| 16 | Replay | `/replay` | `replay.jsx`, `replay-ask.jsx` | T ×2 (`replay.jsx:541-542`, `:1824-1825`), S ×2, G, † (`:647`, `:1766-1797`) | `replay.css:394` | everyone |
+| 16 | Replay | `/replay` | `replay.jsx`, `replay-ask.jsx`, `replay-export.jsx` | T ×2 (`replay.jsx:541-542`, `:1824-1825`), S ×2, G, † (`:647`, `:1766-1797`) | `replay.css:394` | everyone |
 | 17 | Journal | `/journal` | `journal.jsx` | T ×1 (`:307-308`), S ×3 (`:270`, `:278`, `:289`), G | **none** | everyone |
 | 18 | State | `/state` | `state.jsx`, `usage.jsx` | T ×2 (`state.jsx:331-332`, `:368-369`), T ×1 (`usage.jsx:55-56`), S ×1, G | **none** of its own | an administrator's alone |
 | 19 | Tokens | `/tokens` | `tokens.jsx` | T ×2 (`:503-504`, `:748-749`), D ×6, G | **none** | an administrator's alone |

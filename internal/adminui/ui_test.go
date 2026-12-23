@@ -1007,7 +1007,7 @@ func TestBundleCarriesItsLicences(t *testing.T) {
 			require.Greater(t, end, 0, "the notice is a comment the script begins with")
 			notice := script[:end]
 			assert.True(t, strings.HasPrefix(script, "/*! @license "), "the notice stands at the top")
-			for _, pkg := range []string{"react", "react-dom", "scheduler", "three"} {
+			for _, pkg := range []string{"gifenc", "react", "react-dom", "scheduler", "three"} {
 				assert.Contains(t, notice, "@license "+pkg+" ")
 			}
 			assert.Contains(t, notice, "Permission is hereby granted, free of charge")
