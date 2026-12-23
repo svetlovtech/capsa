@@ -70,7 +70,7 @@ progress is the lease's rule (§3), not a scope's.
 ## 3. The service API
 
 The methods are one a file under `internal/service/` (`task_*.go`). Each takes
-`ctx` and the calling `*store.Token`, and the bundle restriction holds on
+`ctx` and the calling `*store.Token`, and the restriction by base holds on
 each path: a foreign bundle answers `ErrNoBundle`, a read and a write alike.
 
 - `TaskContext` is what the memory holds on a task: one search by the title
