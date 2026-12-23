@@ -1160,7 +1160,7 @@ func (c *Config) validateEmbeddingsEndpoint() error {
 	err := (&embed.OpenAIConfig{BaseURL: c.EmbeddingsBaseURL, APIKey: c.EmbeddingsAPIKey, Model: c.EmbeddingsModel, DataCollection: c.EmbeddingsDataCollection}).Validate()
 	switch {
 	case errors.Is(err, embed.ErrBaseURLShape):
-		return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
+		return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", maskURL(c.EmbeddingsBaseURL))
 	case c.EmbeddingsAPIKey != "" && errors.Is(err, embed.ErrModelRequired):
 		return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
 	case errors.Is(err, embed.ErrDataCollection):
