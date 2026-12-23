@@ -48,7 +48,8 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 	return p, nil
 }
 
-// reachTimeout is how long the door waits for the database to answer at a start.
+// reachTimeout is how long the door waits for the database to answer at a start, and how long a cleanup that outlives
+// its caller's context — the drop of a template made half-way — may take.
 const reachTimeout = 30 * time.Second
 
 // startTimeout is how long the door waits for the database to come to the schema this binary carries: the
@@ -195,7 +196,10 @@ func (c *Config) templateDoor(home store.Databases) func(context.Context) error 
 
 // makeTemplate makes the template from template0, as the role, which owns it then and copies it when a base is made, and
 // with both extensions: at admin's address when a superuser's is given, else the role's. What was made when the extensions
-// failed is dropped, best-effort, and both are named.
+// failed is dropped, best-effort, and both are named. The drop is a cleanup that must outlive the caller's context: a
+// context that was cut is what cut the extensions short — a start's end, a request's end — and on it the drop would fail
+// too, and a template made half-way and left standing is refused at every later start, for the extension it lacks. The
+// drop has a time of its own.
 func (c *Config) makeTemplate(ctx context.Context, home store.Databases, admin string) error {
 	role, may, err := home.CreateDatabaseRight(ctx)
 	if err != nil {
@@ -219,7 +223,9 @@ func (c *Config) makeTemplate(ctx context.Context, home store.Databases, admin s
 		return nil
 	}
 	what := fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
-	if dropErr := home.DropDatabase(ctx, store.TemplateDatabase); dropErr != nil {
+	drop, cancel := context.WithTimeout(context.WithoutCancel(ctx), reachTimeout)
+	defer cancel()
+	if dropErr := home.DropDatabase(drop, store.TemplateDatabase); dropErr != nil {
 		return errors.Join(what, fmt.Errorf("its drop after that: %w", dropErr))
 	}
 	return what

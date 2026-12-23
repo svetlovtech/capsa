@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -89,7 +88,7 @@ func TestAListIsStoredInTheDatabaseOfItsBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
 	standTemplate(t, db, dsn)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	const note = "---\ntype: Note\n---\nfirst\n"

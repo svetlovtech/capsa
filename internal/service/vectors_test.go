@@ -45,7 +45,7 @@ func (otherIdentity) Name() string { return "other" }
 // the shipped width (store.VectorDim), so the fake makes vectors of it.
 func vectorService(t *testing.T, provider embed.Provider) *Service {
 	t.Helper()
-	return New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), Config{})
 }
 
 // vectorFiles is a bundle of three concepts.

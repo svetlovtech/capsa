@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -117,7 +116,7 @@ func seedListing(t *testing.T, svc *Service) {
 
 func listingService(t *testing.T, repo store.Store) *Service {
 	t.Helper()
-	return New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 }
 
 // A hit of a search carries the four keys beside its passage: the snippet of its chunk about the query, the number

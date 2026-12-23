@@ -10,7 +10,6 @@ import (
 	"go/parser"
 	"go/printer"
 	gotoken "go/token" // the package has its `token`: a credential of the tests
-	"io"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -415,7 +414,7 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 func newEnvAdminService(t *testing.T, login string) (*Service, store.Store) {
 	t.Helper()
 	repo := teststore.Store(t)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{EnvAdmin: login})
+	svc := New(repo, nil, slog.New(slog.DiscardHandler), Config{EnvAdmin: login})
 	return svc, repo
 }
 
@@ -977,7 +976,7 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	ctx := context.Background()
 	repo := teststore.Store(t)
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	quiet := slog.New(slog.DiscardHandler)
 	a, b := New(repo, nil, quiet, Config{}), New(repo, nil, quiet, Config{})
 	addUser(t, a, fixtureAlice)
 	for range LoginFailures {

@@ -3,7 +3,6 @@ package capsa
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +44,7 @@ func TestAProvidersCallsReachTheUsageRoute(t *testing.T) {
 	t.Cleanup(embeddings.Close)
 
 	st := teststore.StoreDim(t, dim)
-	m := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := usage.NewMeter(nil, slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
 	cfg := &Config{EmbeddingsBaseURL: embeddings.URL, EmbeddingsModel: "m", EmbeddingsDim: dim, Meter: m}
 	m.Bind(st)

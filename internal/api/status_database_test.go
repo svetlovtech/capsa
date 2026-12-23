@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -19,7 +18,7 @@ import (
 // it what the start read of the database: set before Register, as the wiring does.
 func adminAPIHandler(t *testing.T) (*service.Service, *Handler, string) {
 	t.Helper()
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), service.Config{})
 	h := NewHandler(svc)
 	plaintext, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"mime"
@@ -211,7 +210,7 @@ func TestAttachBytesAreAnAsset(t *testing.T) {
 	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"odd.txt","content_base64":"%%% not base64"}`)
 	assert.Contains(t, text, "Error: "+toolAttach+": content_base64 is not base64")
 
-	bare := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	bare := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	none := &endpoint{t: t, url: served(t, New(bare, &Options{Version: testVersion})), token: f.plain[tokenWriter]}
 	text = none.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"bare.txt","content_base64":"`+encoded+`"}`)
 	assert.Contains(t, text, "Error: "+toolAttach+": "+filestore.ErrNoStore.Error())
@@ -305,7 +304,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 	})
 	t.Run("over the bound", func(t *testing.T) {
 		big := fileServer(t, "big.txt", bytes.Repeat([]byte("a"), 2048))
-		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: 1024})
+		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: 1024})
 		allow, err := bearer.ParseTrustedProxies(hostOf(big))
 		require.NoError(t, err)
 		srv := New(svc, &Options{Version: testVersion, FetchAllow: allow})

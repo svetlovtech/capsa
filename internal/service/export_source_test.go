@@ -206,7 +206,7 @@ func (c *exportCounter) Unwrap() store.Store { return c.Store }
 func TestACollisionCheckAsksNothingMore(t *testing.T) {
 	st, _, _ := teststore.StoreOnDB(t)
 	counting := &exportCounter{Store: st}
-	f := serviceFixture{svc: New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}), repo: st, slug: "kb"}
+	f := serviceFixture{svc: New(counting, nil, slog.New(slog.DiscardHandler), Config{}), repo: st, slug: "kb"}
 	ctx := t.Context()
 	tok := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
 	_, err := f.svc.CreateBundle(ctx, "test", f.slug, "Knowledge", "")

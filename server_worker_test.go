@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -399,7 +398,7 @@ func TestWorkerPrunesTheJournal(t *testing.T) {
 // the same, and the chunks wait as they were written.
 func TestWorkerMakesTheNormalisedWordsOfTheChunksThatWait(t *testing.T) {
 	st, _, _ := teststore.StoreOnDB(t)
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	discard := slog.New(slog.DiscardHandler)
 	off := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
 	require.NoError(t, off.Start(context.Background(), st, discard))
 	_, tok, err := off.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)

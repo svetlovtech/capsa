@@ -2,7 +2,6 @@ package service
 
 import (
 	"database/sql"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -25,7 +24,7 @@ func TestNormalisedWordsPass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, st.WordsWaiting, "off: no search reads the column, so no chunk waits")
 
-	on := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{NormalisedWords: true})
+	on := New(repo, nil, slog.New(slog.DiscardHandler), Config{NormalisedWords: true})
 	st, err = on.Stats(t.Context())
 	require.NoError(t, err)
 	assert.EqualValues(t, 5, st.WordsWaiting, "on: five chunks wait for the pass")

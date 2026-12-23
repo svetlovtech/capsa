@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -250,7 +249,7 @@ func TestADatabaseLeftOutOfTheFeedKeepsItsEntryAndMakesMoreFollow(t *testing.T) 
 		}
 		return open(ctx, database)
 	}
-	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: gated})
+	dark := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: gated})
 	t.Cleanup(func() { _ = dark.CloseBaseStores() })
 
 	from := int64(0)

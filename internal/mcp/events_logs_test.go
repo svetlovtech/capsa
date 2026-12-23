@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -94,7 +93,7 @@ func newFixtureGated(t *testing.T, refused func(database string) bool, wrap func
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
 	opener := baseOpener(t, dsn)
-	svc := service.New(home, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := service.New(home, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler),
 		service.Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
 			if refused != nil && refused(database) {
 				return nil, errDatabaseShut

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -38,7 +37,7 @@ func (s *replacedOnWrite) UpsertConceptIn(ctx context.Context, _ *store.Concept,
 func TestAWriteIsNotSentAgainIntoABaseMadeAgainUnderTheSlug(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	_, err := older.CreateBundle(t.Context(), "agent", "older", "", "")
@@ -100,7 +99,7 @@ func (s *conflictedThenMoved) UpsertConceptsIn(ctx context.Context, _ []store.Co
 func TestAListSentAgainIntoTheBasesDatabaseKeepsItsEveryAttempt(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	b, err := older.CreateBundle(t.Context(), "agent", "older", "", "")
@@ -175,7 +174,7 @@ func TestAWriteWhoseReadMetNothingBecauseTheBaseMovedIsDecidedAgainThere(t *test
 		t.Run(tc.name, func(t *testing.T) {
 			home, db, dsn := teststore.StoreOnDB(t)
 			standTemplate(t, db, dsn)
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			logger := slog.New(slog.DiscardHandler)
 			older := New(home, nil, logger, Config{})
 			admin := &store.Token{Name: "person", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
 			writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}

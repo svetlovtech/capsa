@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -20,7 +19,7 @@ import (
 func faultService(t *testing.T) (*Service, store.Store, *sql.DB) {
 	t.Helper()
 	st, db, _ := teststore.StoreOnDB(t)
-	svc := New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(st, nil, slog.New(slog.DiscardHandler), Config{})
 	return svc, st, db
 }
 
