@@ -2,6 +2,7 @@ package capsa
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -64,4 +65,18 @@ func TestWorkerRunsTheTasksPassesOnlyWhileThePluginIsOn(t *testing.T) {
 	assert.Equal(t, okf.TaskOpen, status(held), "released at the tick after the plugin is on")
 	cancel()
 	<-done
+}
+
+// Through the setting itself: a configuration that names no plugin builds the list of a tick without the
+// plugin's two passes, as the console's hand does above — and the core's rows stand.
+func TestWorkerLeavesTheTasksPassesOutByConfiguration(t *testing.T) {
+	st, _, _ := teststore.StoreOnDB(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, Plugins: []string{}}, nil)
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.NewTextHandler(io.Discard, nil))))
+
+	assert.False(t, srv.svc.PluginOn(plugin.Tasks.ID), "the configuration is the whole truth")
+	names := passNames(srv.workerPasses(true))
+	assert.NotContains(t, names, "release-expired-tasks")
+	assert.NotContains(t, names, "fill-task-ranks")
+	assert.NotEmpty(t, names, "the core's rows stand")
 }

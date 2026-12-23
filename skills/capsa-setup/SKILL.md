@@ -76,7 +76,7 @@ A person at a terminal: `capsa init` alone asks the way (the database, the port,
   over its env file. With `--home` elsewhere: `export ENV_FILE=<env_file of the document>`; the steps below leave it out.
 - [ ] With `--database`: Linux with systemd, `systemctl --user link <server.unit> && systemctl --user enable --now capsa`;
   elsewhere `capsa init` started the server in a session of its own — `capsa serve stop` ends it, `capsa serve start` starts it again after a reboot, its log is `serve.log` in the home.
-- [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`); `capsa ready` — `ok`.
+- [ ] `capsa doctor` — `"ready": true` (a `"status": "warn"` row leaves it true: read its `fix`; its `plugins` row names the plugins on); `capsa ready` — `ok`.
 - [ ] The console: `server.console_url` of the document (`/admin/`) opens the login in a browser on the host
   alone — it answers a loopback peer under a loopback name in `Host` (`localhost`, `127.0.0.1`, `::1`) and no other.
 - [ ] The agent's first call, with the `agent` token in `CAPSA_TOKEN`, at that address's host and port (8116 unless `--http-port` named another):

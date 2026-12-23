@@ -462,7 +462,8 @@ through the registry. The routes are the third: the rows the plugin's, the
 handlers the door's until the handlers' move. The passes are the fourth:
 the rows the plugin's, the domain the service's.
 
-**The setting's full effect is not built.** By hand, to-day: the hook's
+**The setting's effect is built at its three doors and named by the doctor;
+three places ask by hand.** By hand, to-day: the hook's
 brief asks `svc.PluginOn(plugin.Tasks.ID)` by name
 (`cmd/capsa/hook.go:154`); the agreement's rule names the group
 (`internal/mcp/server.go:152`, `:289`); the table's spread names the group
@@ -473,7 +474,7 @@ plugin's state (`internal/api/admin.go:166`). The setting itself is read in
 the root (`config.go:555`), parsed by the registry
 (`internal/plugin/plugin.go:300`), validated again (`config.go:1278`) and
 shown and exported by the config command (`cmd/capsa/config.go:152`,
-`:157`).
+`:157`), and the doctor names the ones on (`doctor_database.go`).
 
 ## 6. What is not in v1
 
