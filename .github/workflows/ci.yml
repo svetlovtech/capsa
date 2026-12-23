@@ -337,10 +337,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The labels of GitHub's standard hosted runners, read on 2026-12-11
-        # in its reference of them: ubuntu-latest and macos-latest move (24.04
-        # and 26 today); windows-2022 is the image the Windows probe ran on.
-        os: [windows-2022, macos-latest, ubuntu-latest]
+        # The labels of GitHub's standard hosted runners, read on 2026-12-23
+        # in its reference of them: ubuntu-latest moves (26.04 today);
+        # windows-2022 is the image the Windows probe ran on. The macOS leg is
+        # macOS 26 for x64 by its name: macos-latest is macOS 26 on arm64, and
+        # a queued job there is given up by GitHub when no arm64 runner is
+        # free — «not acquired by Runner of type hosted even after multiple
+        # attempts». The leg gates as before; only the runner's architecture
+        # moves.
+        os: [windows-2022, macos-26-intel, ubuntu-latest]
     defaults:
       run:
         # One shell on the three runners: bash is Git Bash on Windows.
