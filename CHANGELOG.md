@@ -142,6 +142,7 @@
 - **api** — a deprecation names the key it was asked, as a review of the page of duplicates found: `DELETE /bundles/{slug}/concepts/{path}` with `superseded_by` — and `memory_deprecate`, and a family retired by a filter — normalized the path once more than a read does, so a key ending in `.md` (`dir/two.md`, asked as its file's name `dir/two.md.md`) was deprecated under the key without the suffix, `dir/two`, when both stood at the version asked; the path is normalized once, by the read and by the write over what the read was asked.
 - **hub** — a fanned answer stays within the hub's byte budget when servers fail: a failed server's words are cut to what the budget holds beside the entries (`fitErrors` — the same number of bytes in each, `…` for an end, never through a character; the text of a call every server failed names the cut words), and the hits take what is left; before, the words were in a search's answer whatever the hits, and nothing bounded several servers' together.
 - **service** — a caller that comes to a bundle's lint after the first one ended takes the cache's answer, never a second reading of the bundle (a race under concurrent first reads, met by CI's Test on 2026-12-22).
+- **config** — a template made half-way is dropped though the context of its making was cut: the drop is a cleanup with a time of its own, as a restore's is — a server stopped at its start no longer leaves a template every later start refuses.
 
 ## [0.7.1] - 2026-12-15
 
