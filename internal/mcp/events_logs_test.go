@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
@@ -10,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/stretchr/testify/assert"
@@ -20,7 +18,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -32,50 +29,6 @@ const (
 	// homeBaseID is the id of the base the fixture stands in the home.
 	homeBaseID = "6ec3bd1c-0000-4000-8000-00000000fed4"
 )
-
-// standTemplate stands the template on the server of the home's database as capsa serve does: an empty database with
-// both extensions, the ledger applied in it, and no store left open on it. The template is dropped when the test ends.
-func standTemplate(t *testing.T, db *sql.DB, dsn string) {
-	t.Helper()
-	ctx := t.Context()
-	_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `CREATE DATABASE "capsa_template" TEMPLATE template0`)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	})
-	other, err := postgres.InDatabase(dsn, store.TemplateDatabase)
-	require.NoError(t, err)
-	require.NoError(t, postgres.CreateExtensions(ctx, other))
-	template := teststore.StoreOnDSN(t, other)
-	require.NoError(t, template.Close())
-}
-
-// baseOpener opens a database of the installation as a store, as the configuration's opener does.
-func baseOpener(t *testing.T, dsn string) service.OpenDatabase {
-	t.Helper()
-	return func(_ context.Context, database string) (store.Store, error) {
-		other, err := postgres.InDatabase(dsn, database)
-		if err != nil {
-			return nil, err
-		}
-		return teststore.StoreOnDSN(t, other), nil
-	}
-}
-
-// dropDatabases drops the databases when the test ends.
-func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
-	t.Helper()
-	for _, name := range names {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
-			assert.NoError(t, err)
-		})
-	}
-}
 
 // newFixtureOn is the fixture with the setting on, over two logs: the bundle of ownBundle in a database of its own,
 // the bundle of homeBundle in the home. The wake is set as the server sets it — on the service, which gives it to
@@ -91,8 +44,8 @@ func newFixtureOn(t *testing.T) *fixture {
 func newFixtureGated(t *testing.T, refused func(database string) bool, wrap func(store.Store) store.Store) *fixture {
 	t.Helper()
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	opener := baseOpener(t, dsn)
+	teststore.StandTemplate(t, db, dsn)
+	opener := teststore.BaseOpener(t, dsn)
 	svc := service.New(home, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler),
 		service.Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
 			if refused != nil && refused(database) {
@@ -118,7 +71,7 @@ func newFixtureGated(t *testing.T, refused func(database string) bool, wrap func
 	}
 	own, err := svc.CreateBundle(t.Context(), "agent", ownBundle, "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(own.ID, own.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(own.ID, own.Slug))
 	_, err = home.StoreBundle(t.Context(), &store.Bundle{ID: homeBaseID, Slug: homeBundle, Title: "Home base", OKFVersion: "0.3",
 		Settings: []byte(`{}`)}, nil)
 	require.NoError(t, err)
