@@ -574,7 +574,7 @@ scripts/thirdparty.sh              # the licences of what the binary bundles; no
 # PG_BIN starts a child process, PG_IMAGE a container (the pinned image, pulled once); without one of the three
 # they skip, and say so — a skip is not a pass
 go test -race -shuffle=on -count=1 ./...
-go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/   # the unit packages alone
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/ ./internal/mcp/ ./internal/mcp/hub/   # the unit packages alone
 PG_IMAGE=ghcr.io/svetlovtech/capsa-pg:17 go test -race -count=1 -p 1 ./internal/store/postgres/   # the store's tests on PostgreSQL
 make cover                         # the same with a profile: the coverage of every package and the total
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export
