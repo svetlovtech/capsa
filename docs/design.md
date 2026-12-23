@@ -62,7 +62,7 @@ The store's contract is [postgresql.md](postgresql.md).
 Goals:
 
 - An agent searches by meaning, in any language the embedding model covers, and
-  reads a few kilobytes, not the whole corpus.
+  reads a few kilobytes, not the whole bundle.
 - The knowledge stays in a format that outlives the tool: OKF v0.3 Markdown
   bundles. The database is a projection of the files.
 - One PostgreSQL database (`CAPSA_DATABASE_URL`): no second store, no message
@@ -87,7 +87,7 @@ Non-goals:
 - Agent-issued queries over the knowledge base.
 - Latent memory tokens: they are useful only to the model whose embedding space
   they were trained for, and capsa hands text to any model (§7).
-- Multi-tenancy beyond the token's bundle restriction (capsa is for one person or a
+- Multi-tenancy beyond the token's restriction by base (capsa is for one person or a
   small team and their agents), rate limiting and TLS termination (the reverse proxy
   or the gateway in front of capsa does it, by choice), an LLM gateway.
 
@@ -136,7 +136,7 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   digits of at least two characters: unique, at most 32. They feed the key-term
   boost alone.
 2. The shared filter. `store.Filter` holds one bundle when the request names
-  one, the token's bundle restriction, the type, the tags and
+  one, the token's restriction by base, the type, the tags and
   `IncludeNotCurrent`. Both legs start at the bundles it names, so the
   restriction holds whether or not a bundle is named, in every mode
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
@@ -291,8 +291,8 @@ One process, bound to `CAPSA_HTTP_ADDR` (loopback by default). The routes and
   missing scope is 403 with the scope it lacks; a token store that fails is 503,
   not "invalid token", which made agents re-issue good tokens.
 - The admin API alone reads the session's cookie, from the console's own origin
-  and from loopback alone, as a token with the `admin` scope and no bundle
-  restriction. `/mcp` reads no cookie, and a test pins it.
+  and from loopback alone, as a token with the `admin` scope and no restriction.
+  `/mcp` reads no cookie, and a test pins it.
 - A login explains nothing: an unknown login, a wrong password and a disabled
   user are one 401 that costs the same work against a dummy hash. The fifth
   failure of one login or one peer inside a minute is 429 for the rest of the
@@ -318,7 +318,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | A bundle's vectors are written beside its files, not into them | The files stay byte for byte what an export wrote. The sidecar names the identity of its vectors (the model, the recipe, the width) and carries the hash of the text each was made from. An import takes it under the same identity, and a vector only where the hashes equal | Vectors written into the files; an import that embeds the bundle again |
 | 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 58.6 % R@5 and MRR@10 0.410 under the default — the normalised words, on by default since 2026-12-11 — and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
 | — | The vector index is pgvector's HNSW, built at every start at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
-| — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole corpus; a vector of another known model is never ranked | Refusing every vector without a model |
+| — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole bundle; a vector of another known model is never ranked | Refusing every vector without a model |
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |
 | — | A whole-file put stamps the generation when its text changes | A `verified` badge does not survive a changed text (OKF §5.3) | A badge that outlives its text |
 | — | 1024 dimensions by default | The default model's own width | 512: a vector half as wide and so half the bytes, and no figure of its recall through the product on this store |
@@ -414,7 +414,7 @@ statement of a search names the table, and a figure fed back into a ranker
 would feed the ranker its own bias. They are not a verdict: `use` is a key to
 sort by, every input of it stands beside it, and nothing is deleted,
 deprecated or rewritten by a count. Nothing decays: a half-life is the
-corpus's to choose and it buries the rare-but-critical fact; the time of the
+bundle's to choose and it buries the rare-but-critical fact; the time of the
 last read stands in the row for the one who wants to weigh it.
 
 **A review is a list, never a verdict (2026-12-12).** The linter already
@@ -509,7 +509,7 @@ the network keeps from the outside.
 built** ([files.md](files.md), the second half). An asset is a concept of the
 type `Asset`: its facts in a table of its own, its text's chunks and their
 vectors in `chunks` as every concept's — one vector index and one word index,
-the bundle restriction and the page of the pending served with no second copy —
+the restriction by base and the page of the pending served with no second copy —
 and its bytes in a file store, never in the database: the local directory under
 `CAPSA_FILES_DIR` and S3 behind one interface, a blob content-addressed by its
 SHA-256 and bounded by `CAPSA_FILE_MAX_MB` alone, a stream counted as it flows.
@@ -528,7 +528,7 @@ the types it brings, as data the registry holds from the start — and every
 other contribution of it is an optional interface that the door mounting it
 asserts by type; the core offers one small `Host` whose every method names an
 invariant that stays the core's: the lease on a write and the audit row, the
-token's bundle restriction, the search's filter, the byte budget, the ledger.
+token's restriction by base, the search's filter, the byte budget, the ledger.
 The contract is a package of the main module (`sdk/`), versioned with the
 binary, and what holds it is the one method, a conformance suite over every
 built-in plugin and the fake `Host`, and a compatibility file that must

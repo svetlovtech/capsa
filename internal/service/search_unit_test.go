@@ -15,9 +15,9 @@ import (
 // another family is read on a field whose type is an interface of that one method — the six declared in the files
 // beside the body that reads each, and the tokens' bundleResolver, reused — in the twenty methods; the one method of
 // queryVector, whose parameter is the search's too, is pinned apart (TestQueryVectorTakesTheSearch). Twenty methods
-// stand on *search and three
-// on *Service beside its one forwarder. This is a unit test: it reads the source and starts no server. The five files are
-// named and each is asserted parsed, so a guard on an empty set would not pass.
+// stand on *search, and on *Service the one forwarder alone: the walk over every base and the statistics' refresh
+// stand in walk.go. This is a unit test: it reads the source and starts no server. The five files are named and each
+// is asserted parsed, so a guard on an empty set would not pass.
 func TestTheSearchHoldsWhatItReads(t *testing.T) {
 	const search = "search"
 	// A call that crosses: the field it is read on and the interface of that field (crosses_unit_test.go).
@@ -61,8 +61,7 @@ func TestTheSearchHoldsWhatItReads(t *testing.T) {
 	assert.Equal(t, map[string]int{"bundle": 1, "embedProvider": 2, "storesOfEveryBase": 1, "holdRows": 2, "holdStore": 1,
 		"chunkIdentity": 2, "countShown": 1, "countSearch": 1}, throughField, "each call that crosses is read on the field of its interface")
 	assert.Equal(t, map[string]int{search: 20}, methods, "the search's twenty methods on the search")
-	assert.Equal(t, map[string]bool{"Search": true, "storesOfEveryBase": true, "holdRows": true, "RefreshSearchStatistics": true}, onService,
-		"on the service, in the five files: the one forwarder and three methods of other families")
+	assert.Equal(t, map[string]bool{"Search": true}, onService, "on the service, in the five files: the one forwarder alone")
 
 	// New makes the search and feeds it the service behind its eight interfaces: the settings as New normalized them.
 	svc := New(nil, nil, nil, Config{})

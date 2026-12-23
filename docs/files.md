@@ -144,8 +144,8 @@ type `Asset` — a type is a constant of `okf` to-day (`DocumentType`,
 in the bundle its connection is bound to. The reason is the tree's:
 a chunk is keyed to its concept — `PRIMARY KEY (concept_id, ord)`, the concept's
 row deleted with its chunks (`internal/store/postgres/migrations/0001_store_tables.sql:56-66`), and the two
-searches, the token's bundle restriction (`store.Filter.BundleIDs`), the page of
-the pending chunks and the pass that normalises their words all read that one
+searches, the token's restriction by base (`store.Filter.BundleIDs`), the page
+of the pending chunks and the pass that normalises their words all read that one
 table (`internal/store/postgres/search.go`, `server.go:747-760`). A table of an
 asset's own would be a second vector index and a second BM25 index to keep in
 step, a second page of the pending and a union on every search. The frontmatter
@@ -575,7 +575,7 @@ needs a public redirect URI, which a personal installation behind a loopback
 has not. The steps of Google Drive and of Dropbox read the provider's own page the day they build it.
 
 **The routes** — the admin API's alone (`adminOnly`, behind `admin`; a
-bundle-restricted token gets the 404 of a foreign bundle through
+restricted token gets the 404 of a foreign bundle through
 `existingBundle`):
 
 | Method and path | What |
@@ -726,7 +726,7 @@ asset's door is `assets/{path}`, and one lookup — the row by the concept's pat
 row first by its id, each beside its concept's path (`concept_path`, the way
 to the document), by `limit` (a hundred at most), `state` (one of the five)
 and `connection` (a row's id), with `next_cursor` where a page stands after
-it — opaque, and refused with another base's. A read of rows alone: no byte
+it — opaque, and refused with another bundle's. A read of rows alone: no byte
 of a file, no audit row; a concept in the trash keeps its row out — a `gone`
 row's concept is in the trash, so `?state=gone` answers empty until one is
 restored.
