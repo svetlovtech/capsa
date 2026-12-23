@@ -14,27 +14,27 @@ import (
 // another. A token restricted to some bundles searches only those, whether or not the request names a bundle: the
 // restriction belongs to the filter — BundleIDs is the token's in every database asked —, never to a branch that
 // resolves a bundle name.
-func (s *Service) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, everyBase, error) {
+func (s *search) searchDatabases(ctx context.Context, tok *store.Token, q *Query) (store.Filter, everyBase, error) {
 	filter := filterOf(q, tok)
 	if !q.Stale.Valid() {
 		return filter, everyBase{}, ErrInvalidStale
 	}
 	if q.Bundle == "" {
 		// With the setting off every base is the home's: the search reads the home's, as it always did.
-		if s.baseStores == nil {
+		if !s.perBase {
 			return filter, homeAlone(s.repo), nil
 		}
-		dbs, err := s.storesOfEveryBase(ctx, tok)
+		dbs, err := s.bases.storesOfEveryBase(ctx, tok)
 		return filter, dbs, err
 	}
-	b, err := s.bundle(ctx, q.Bundle)
+	b, err := s.bundles.bundle(ctx, q.Bundle)
 	if err != nil {
 		return filter, everyBase{}, err
 	}
 	if err := visible(tok, b); err != nil {
 		return filter, everyBase{}, err
 	}
-	repo, done, err := s.holdStore(ctx, b)
+	repo, done, err := s.stores.holdStore(ctx, b)
 	if err != nil {
 		return filter, everyBase{}, err
 	}
@@ -52,6 +52,24 @@ func filterOf(q *Query, tok *store.Token) store.Filter {
 		ExcludePathPrefixes: q.ExcludePathPrefixes, Source: q.Source, GeneratedAfter: q.GeneratedAfter, GeneratedBefore: q.GeneratedBefore,
 		Where: q.Where,
 	}
+}
+
+// everyBaseLister is the databases of a read that names no base, with the setting on: the service's
+// storesOfEveryBase. The search asks for that one method.
+type everyBaseLister interface {
+	storesOfEveryBase(ctx context.Context, tok *store.Token) (everyBase, error)
+}
+
+// batchHolder holds the stores of one batch of the registry's rows: the service's holdRows. The search asks for
+// that one method.
+type batchHolder interface {
+	holdRows(ctx context.Context, rows []store.BundleDatabase, read string) (everyBase, error)
+}
+
+// storeHolder holds the store of a base to the end of a request: the service's holdStore. The search asks for that
+// one method.
+type storeHolder interface {
+	holdStore(ctx context.Context, b *store.Bundle) (store.Store, func(), error)
 }
 
 // everyBase is the databases a read asks, each once. A read that names a base holds its one store from its first use to
@@ -137,7 +155,7 @@ func (s *Service) holdRows(ctx context.Context, rows []store.BundleDatabase, rea
 // before anything is cut. A database whose search fails ends the search with its error, as one database's does. The
 // query's vector is the search's one (queryVector): every database is asked by it, and the provider's failure is
 // every database's.
-func (s *Service) searchEvery(ctx context.Context, dbs *everyBase, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
+func (s *search) searchEvery(ctx context.Context, dbs *everyBase, text string, filter *store.Filter, q *Query, limit int) (searchState, error) {
 	if len(dbs.rows) == 0 {
 		st, err := s.searchLeg(ctx, dbs.repos[0], text, filter, q, limit, &queryVector{})
 		if err != nil {
@@ -150,7 +168,7 @@ func (s *Service) searchEvery(ctx context.Context, dbs *everyBase, text string, 
 	var states []searchState
 	var rows []store.BundleDatabase
 	for start := 0; start < len(dbs.rows); start += maxHeldStores {
-		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "search")
+		batch, err := s.batches.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], "search")
 		if err != nil {
 			return searchState{}, err
 		}

@@ -16,11 +16,10 @@ import (
 // reads it, and satisfied by *Service, by *tokens or by *console, as New feeds them (service.go). The one field
 // set after a construction — the console's groups, which are the tokens — is left set by New. This is a unit
 // test: it reads the source and starts no server. The five files are named and each is asserted parsed, so a
-// guard on an empty set would not pass.
+// guard on an empty set would not pass. The walks are crosses_unit_test.go's.
 func TestTheLoginAndTheTokensHoldWhatTheyRead(t *testing.T) {
 	const console, tokens = "console", "tokens"
-	// A call that crosses: the field it is read on and the interface of that field.
-	type cross struct{ field, iface string }
+	// A call that crosses: the field it is read on and the interface of that field (crosses_unit_test.go).
 	crosses := map[string]cross{
 		"ListBundles":  {"bundles", "bundleLister"},
 		"ToolGroups":   {"groups", "groupSource"},
@@ -35,72 +34,8 @@ func TestTheLoginAndTheTokensHoldWhatTheyRead(t *testing.T) {
 		f, err := parser.ParseFile(gotoken.NewFileSet(), name, nil, 0)
 		require.NoError(t, err)
 		parsed++
-		for _, decl := range f.Decls {
-			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != gotoken.TYPE {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				ts, ok := spec.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				switch ty := ts.Type.(type) {
-				case *ast.StructType:
-					if ts.Name.Name != console && ts.Name.Name != tokens {
-						continue
-					}
-					structs[ts.Name.Name]++
-					for _, field := range ty.Fields.List {
-						assert.NotEqual(t, "Service", typeName(field.Type), "%s: %s holds what it reads, never the service", name, ts.Name.Name)
-					}
-				case *ast.InterfaceType:
-					for call, c := range crosses {
-						if ts.Name.Name != c.iface {
-							continue
-						}
-						interfaces[c.iface]++
-						require.Len(t, ty.Methods.List, 1, "%s: %s is the one method its reader reads", name, c.iface)
-						require.Len(t, ty.Methods.List[0].Names, 1, "%s: %s names a method", name, c.iface)
-						assert.Equal(t, call, ty.Methods.List[0].Names[0].Name, "%s: %s's method", name, c.iface)
-					}
-				}
-			}
-		}
-		for _, decl := range f.Decls {
-			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Recv == nil || fd.Recv.List == nil || len(fd.Recv.List) != 1 || len(fd.Recv.List[0].Names) != 1 {
-				continue
-			}
-			recv := fd.Recv.List[0].Names[0].Name
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				switch v := n.(type) {
-				case *ast.Ident:
-					assert.NotEqual(t, "svc", v.Name, "%s: no value named svc — the types hold what they read", name)
-				case *ast.CallExpr:
-					call, ok := v.Fun.(*ast.SelectorExpr)
-					if !ok {
-						return true
-					}
-					c, isCross := crosses[call.Sel.Name]
-					if !isCross {
-						return true
-					}
-					field, isField := call.X.(*ast.SelectorExpr)
-					if !isField {
-						// The type's own method, on its receiver.
-						owner, isIdent := call.X.(*ast.Ident)
-						assert.True(t, isIdent && owner.Name == recv, "%s: %s is called on the receiver or on a field", name, call.Sel.Name)
-						return true
-					}
-					owner, ok := field.X.(*ast.Ident)
-					require.True(t, ok && owner.Name == recv, "%s: %s is read on a field of the type", name, call.Sel.Name)
-					assert.Equal(t, c.field, field.Sel.Name, "%s: %s is read on the field of its interface", name, call.Sel.Name)
-					throughField[call.Sel.Name]++
-				}
-				return true
-			})
-		}
+		walkDeclarations(t, name, f, []string{console, tokens}, crosses, structs, interfaces)
+		walkBodies(t, name, f, "", crosses, throughField)
 	}
 	assert.Equal(t, len(files), parsed, "the five files parsed")
 	assert.Equal(t, map[string]int{console: 1, tokens: 1}, structs, "the two types, each declared once")

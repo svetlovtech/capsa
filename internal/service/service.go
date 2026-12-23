@@ -144,6 +144,8 @@ type Service struct {
 	console *console
 	// tokens is the agent tokens — tokens.go.
 	tokens *tokens
+	// search is the search — search.go: *Service keeps Search as its one forwarder.
+	search *search
 	// now is the clock a stamp outside the tokens is read against — a connection's due, a plugin's reload, a
 	// read's week, a review's mark, a webhook's retry, and the drop of a token whose life ended in BundleTokens
 	// (members.go): time.Now, and a test's own. The tokens' own reads of a token's life take their clock.
@@ -223,6 +225,8 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	// The one field set after a construction: the console reads the tokens for the groups, and the tokens
 	// read the console for an account — a cycle, closed here. HoldsGroup runs at a request, never at a build.
 	svc.console.groups = svc.tokens
+	svc.search = newSearch(repo, logger, cfg.MaxLimit, cfg.DefaultLimit, cfg.RerankCandidates, cfg.RerankMinScore, cfg.RerankWords, cfg.RerankVector,
+		cfg.Reranker, cfg.DatabasePerBase && cfg.OpenDatabase != nil, svc, svc, svc, svc, svc, svc, svc, svc)
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase
@@ -246,6 +250,9 @@ func (s *Service) Tokens() *tokens {
 	}
 	return s.tokens
 }
+
+// embedProvider is the embeddings provider as the search reads it at the call (providerSource, search_legs.go).
+func (s *Service) embedProvider() embed.Provider { return s.embed }
 
 // storeOf is the store a request about a base runs on: the home's when the setting is off or the base lives there — its
 // row in the registry names no database — and else the store of the base's database. The row is the home's: the row of a
