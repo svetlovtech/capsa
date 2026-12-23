@@ -1544,6 +1544,10 @@ at its first use, and that use is the load's, not the first event's of a play.
 A frame out of the view draws nothing, and the next at rest asks again: a
 canvas back in view under a play is warm at the first frame at rest after it,
 back in view in a turn at the next frame.
+The export saves the walk as a file: «Save a video» by the browser's own recorder, or «Save a GIF» of the
+whole window at the few frames its length allows — the canvas that draws the stage, taken while the clock
+plays at the window's pace, and nothing else: what stands in no canvas (the ring, the hubs' labels, the
+Caption) is in no file, and under the CSP as it stands nothing is previewed.
 
 **The pulse** (`/pulse`). Is the memory alive — who writes, when, how much — and
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
@@ -1915,6 +1919,7 @@ What each drive covers, and what no drive has run:
 What no drive has run:
 
 - Search: a vector leg through a real model's endpoint.
+- The Replay's export: no drive has run.
 - The state: the line after a model switch, the poll's pause in a hidden tab, the
   page without JavaScript.
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.

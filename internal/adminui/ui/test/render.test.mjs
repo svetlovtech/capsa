@@ -18,6 +18,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
+import { ENGINE } from '../src/replay-flat.js'
 import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -65,6 +66,7 @@ import { drawMap, FallbackLine } from '../../src/map.jsx'
 import AskCard from '../../src/replay-ask.jsx'
 import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
 import { AgentSelect, Caption, Controls, Hover, ReplayFallback, SceneSelect, figuresOf } from '../../src/replay.jsx'
+import { ReplayExport } from '../../src/replay-export.jsx'
 export { FLAT_SCENE, choseScene, stageOf } from '../../src/replay-flat.js'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 import { CuratorBar, MassBar, MassDialog } from '../../src/browse.jsx'
@@ -237,6 +239,9 @@ export function agentSelect(props) {
 }
 export function sceneSelect(props) {
   return renderToString(createElement(SceneSelect, props)).replaceAll('<!-- -->', '')
+}
+export function replayExport(props) {
+  return renderToString(createElement(ReplayExport, props))
 }
 export function hover(props) {
   return renderToString(createElement(Hover, props)).replaceAll('<!-- -->', '')
@@ -812,6 +817,24 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal(sceneHtml('2d'), '<label class="replay-window replay-scene">Scene <select><option value="3d">3D</option><option value="2d" selected="">2D</option></select></label>')
   assert.equal((sceneHtml('3d').match(/<option /g) || []).length, 2, 'the two scenes alone')
   assert.match(replay, /export const SceneSelect = memo\(function SceneSelect\(/, 'the control is a memo with stable props, as the Agent’s')
+  // The export stands after the Scene select in the same row: a group of two
+  // buttons — «Save a video» where the browser answers a mime, «Save a GIF»
+  // always — and the row comes with the model, the export with it.
+  assert.ok(row.indexOf('<SceneSelect ') < row.indexOf('<ReplayExport ') && row.indexOf('<ReplayExport ') < row.indexOf('</div>'), 'after the Scene select')
+  assert.match(row, /<ReplayExport slug=\{slug\} days=\{days\} clock=\{clock\} stage=\{stageOf\(scene, fallback\)\} still=\{canvasRef\} engine=\{stageRef\} box=\{box\} events=\{events\.length\} \/>/)
+  const stage = { slug: 'notes', days: 30, clock: { C: { playing: false }, speed: 1 }, stage: ENGINE, still: { current: null }, engine: { current: null }, box: { w: 1200, h: 700 }, events: 12 }
+  const exportHtml = (props) => bundle.replayExport(props)
+  assert.equal(exportHtml({ ...stage, video: 'video/webm;codecs=vp9' }), '<div class="replay-export" role="group" aria-label="Export"><button type="button">Save a video</button><button type="button">Save a GIF</button></div>')
+  // Where the browser records no video, one button stands and one line says so.
+  assert.equal(exportHtml({ ...stage, video: null }), '<div class="replay-export" role="group" aria-label="Export"><button type="button">Save a GIF</button></div><p class="state replay-export-note">This browser records no video; a GIF stands.</p>')
+  // Nothing to record — no event in the window, or no stage measured: both stand disabled.
+  assert.equal(exportHtml({ ...stage, events: 0, video: 'video/webm' }), '<div class="replay-export" role="group" aria-label="Export"><button type="button" disabled="">Save a video</button><button type="button" disabled="">Save a GIF</button></div>')
+  assert.match(replay, /import \{ ReplayExport \} from '\.\/replay-export\.jsx'\n/, 'the import is one line')
+  // The export asks no route, keeps nothing and styles nothing in a source.
+  const exportSrc = readFileSync(path.join(ui, 'src', 'replay-export.jsx'), 'utf8')
+  assert.doesNotMatch(exportSrc, /localStorage|sessionStorage|indexedDB|\bfetch\(|\bapi\./)
+  assert.doesNotMatch(exportSrc, /\sstyle=/)
+  assert.match(readFileSync(path.join(ui, 'src', 'replay-export.css'), 'utf8'), /\.state-actions\.replay-filters > \.replay-export-status,\n\.state-actions\.replay-filters > \.replay-export-note \{\n  flex-basis: 100%;\n  margin: 0;\n\}/)
   // The stage is derived by replay-flat.js from the choice and the engine's
   // answer — the one place the engine is gated. In 2D three is false: the
   // engine's effect returns before its import, and its canvas and its
