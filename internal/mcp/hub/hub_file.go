@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // The hub's file: what CAPSA_SERVERS_FILE names. The servers `capsa hub` carries stdio to, in the
 // file's order, each with the name of the variable its token is read from — a token is never in the

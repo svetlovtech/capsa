@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // The bridge against a stand that answers as the Streamable HTTP binding says. No server is needed:
 // the stand is an httptest.Server and the pipes are the test's own.

@@ -1,7 +1,8 @@
-// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp,
-// and the bridge (`capsa mcp`) that carries a client's stdio to it. One SDK
-// server per scope set: a token's tools/list holds only the tools its scopes
-// allow, in a fixed order. docs/mcp.md is the contract.
+// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp;
+// the stdio bindings (`capsa mcp`, `capsa hub`) are `internal/mcp/hub/`, their
+// names kept in `stdio.go`. One SDK server per scope set: a token's tools/list
+// holds only the tools its scopes allow, in a fixed order. docs/mcp.md is the
+// contract.
 package mcp
 
 import (
@@ -29,6 +30,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // Options tunes the server.
@@ -58,7 +61,7 @@ type Options struct {
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
 const (
-	DefaultMaxResultBytes = 32 << 10
+	DefaultMaxResultBytes = hub.DefaultMaxResultBytes
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
 	// cacheScopePrivate: the result depends on the token that asked.

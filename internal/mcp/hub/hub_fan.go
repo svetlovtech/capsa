@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // The fan-out: the reads that ask every server at once — a search that names no server while the
 // file names several, and `server: "all"` on memory_search, memory_whoami and memory_health. Each

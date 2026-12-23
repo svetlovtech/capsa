@@ -7,8 +7,10 @@
 // WebGL 2 is refused or lost, the still's field is drawn and the line says
 // why — and while «Scene» is 2D, the person's choice for a machine without
 // WebGL: the same still's field under the same clock, the engine's chunk
-// never imported (replay-flat.js). Routes: /replay (the bases as a gallery)
-// and /replay/<slug>.
+// never imported (replay-flat.js). The walk is saved as a video or a GIF by
+// the export of its own (replay-export.jsx): the canvas that draws the stage
+// at the clock's pace, and no word of the page. Routes: /replay (the bases as
+// a gallery) and /replay/<slug>.
 //
 // A frame is «the memory after event k». A memory's time is bursts and quiet
 // weeks, so the clock walks the events: the scrubber is their order and the
@@ -30,6 +32,7 @@ import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
 import { StarReader } from './map.jsx'
 import ReplayAsk from './replay-ask.jsx'
+import { ReplayExport } from './replay-export.jsx'
 import { ENGINE, FLAT_SCENE, SCENE_2D, SCENE_3D, SCENE_NAMES, choseScene, shownScene, stageOf } from './replay-flat.js'
 import { browseTo } from './reader.jsx'
 import { Link } from './router.jsx'
@@ -1769,6 +1772,7 @@ function Replay({ slug, admin }) {
             </label>
             <AgentSelect choices={choices} value={choice} onChange={chooseAgent} />
             <SceneSelect value={shownScene(scene, fallback)} onChange={chooseScene} />
+            <ReplayExport slug={slug} days={days} clock={clock} stage={engineOn ? stageOf(scene, fallback) : null} still={canvasRef} engine={stageRef} box={box} events={events.length} />
           </div>
           {model.noSearches && (
             <p className="state">

@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // A page across servers against spokes: memory_changes, memory_list and events/poll asked of every
 // server answer one page and one cursor, the stamps' order, no row lost and none twice but after a cut.

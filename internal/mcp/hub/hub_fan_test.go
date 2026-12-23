@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // The fan-out against spokes: a call asked of every server at once answers once, a server never
 // silently.

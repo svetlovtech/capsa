@@ -2,7 +2,8 @@
 // binding on its own streams, the Streamable HTTP binding to the server's /mcp, built on the SDK's
 // client transport: it posts every message as the revision says and reads both forms of an answer.
 // It carries who is working — the environment it was given, as the three headers of a remote client.
-package mcp
+
+package hub
 
 import (
 	"bufio"
