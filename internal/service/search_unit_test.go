@@ -13,7 +13,9 @@ import (
 // The search holds what its twenty methods read, and never the service: the type search is declared once and no
 // field of it is *Service, no body of its five files names a value svc, and each of the eight calls that cross into
 // another family is read on a field whose type is an interface of that one method — the six declared in the files
-// beside the body that reads each, and the tokens' bundleResolver, reused. Twenty methods stand on *search and three
+// beside the body that reads each, and the tokens' bundleResolver, reused — in the twenty methods; the one method of
+// queryVector, whose parameter is the search's too, is pinned apart (TestQueryVectorTakesTheSearch). Twenty methods
+// stand on *search and three
 // on *Service beside its one forwarder. This is a unit test: it reads the source and starts no server. The five files are
 // named and each is asserted parsed, so a guard on an empty set would not pass.
 func TestTheSearchHoldsWhatItReads(t *testing.T) {
@@ -73,5 +75,48 @@ func TestTheSearchHoldsWhatItReads(t *testing.T) {
 		assert.Same(t, svc, fed, "New feeds the search the service for %s", name)
 	}
 	assert.Equal(t, defaultRerankCandidates, svc.search.rerankCandidates, "the settings as New normalized them")
+	// The constructor is positional: its two pairs of same-typed neighbours are pinned by their values.
+	assert.Equal(t, 50, svc.search.maxLimit, "the maximum before the default — New's own normalized value")
+	assert.Equal(t, 8, svc.search.defaultLimit, "the default after the maximum")
+	words := New(nil, nil, nil, Config{RerankWords: true})
+	assert.True(t, words.search.rerankWords, "rerankWords before rerankVector")
+	assert.False(t, words.search.rerankVector, "rerankVector after rerankWords")
 	assert.False(t, svc.search.perBase, "no base lives in a database of its own here")
+}
+
+// queryVector.of is the one body of the five files whose parameter took the search's type: it takes *search — never *Service —
+// and asks the provider once, on the search's field. A unit test: it reads the source and starts no server.
+func TestQueryVectorTakesTheSearch(t *testing.T) {
+	f, err := parser.ParseFile(gotoken.NewFileSet(), "search_legs.go", nil, 0)
+	require.NoError(t, err)
+	var of *ast.FuncDecl
+	for _, decl := range f.Decls {
+		if fd, ok := decl.(*ast.FuncDecl); ok && fd.Recv != nil && receiverType(fd) == "queryVector" && fd.Name.Name == "of" {
+			of = fd
+		}
+	}
+	require.NotNil(t, of, "queryVector.of stands in search_legs.go")
+	require.Len(t, of.Type.Params.List, 3, "of takes the context, the search and the text")
+	star, ok := of.Type.Params.List[1].Type.(*ast.StarExpr)
+	require.True(t, ok, "the search is a pointer")
+	id, ok := star.X.(*ast.Ident)
+	require.True(t, ok, "a named type")
+	assert.Equal(t, "search", id.Name, "the search's type, never the service's")
+	calls := 0
+	ast.Inspect(of.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "embedProvider" {
+			return true
+		}
+		field, ok := sel.X.(*ast.SelectorExpr)
+		require.True(t, ok, "embedProvider is read on a field")
+		assert.Equal(t, "providers", field.Sel.Name, "the search's field of its interface")
+		calls++
+		return true
+	})
+	assert.Equal(t, 1, calls, "the provider is asked once in of — the value is kept, not asked twice")
 }
