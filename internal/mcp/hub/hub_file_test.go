@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // The hub's file: what CAPSA_SERVERS_FILE names, read as `capsa hub` reads it. An error names the
 // server and its field — never a value.

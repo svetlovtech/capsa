@@ -1,10 +1,14 @@
-package mcp
-
-// The hub: `capsa hub` on a machine that reaches several capsa servers — the servers of the file
-// CAPSA_SERVERS_FILE names. It runs the bridge's loop over a connection to each of them. A call to a
-// tool names its server as `server` and is posted to that server alone, with `server` taken out, and
-// the server's answer is written to stdout as it came; initialize, ping and tools/list are the hub's
-// own answers, and the rest of the protocol is refused as not built.
+// Package hub is the stdio bindings over one loop. The hub — `capsa hub` on a
+// machine that reaches several capsa servers — runs the bridge's loop over a connection to each of
+// the servers of the file CAPSA_SERVERS_FILE names. A call to a tool names its server as `server`
+// and is posted to that server alone, with `server` taken out, and the server's answer is written to
+// stdout as it came; initialize, ping and tools/list are the hub's own answers, and the rest of the
+// protocol is refused as not built.
+//
+// The bridge (`capsa mcp`, one server) is beside it here, on the same loop. The package opens no
+// database and has no token of its own: a token is read from the environment at a call, and nothing
+// of the protocol reaches its logger.
+package hub
 
 import (
 	"context"
