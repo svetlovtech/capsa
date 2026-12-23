@@ -130,7 +130,7 @@ Links: [docs/design.md](design.md#near-edges), [the README](../README.md#mcp-too
 
 ### OKF
 
-Open Knowledge Format: a knowledge base is a directory of OKF Markdown — typed concepts with YAML frontmatter and links. capsa implements the consumer side of the spec (OKF v0.3) in the `okf` package, and its linter checks a bundle's conformance.
+Open Knowledge Format: a bundle — a knowledge base, in the spec's own word — is a directory of OKF Markdown: typed concepts with YAML frontmatter and links. capsa implements the consumer side of the spec (OKF v0.3) in the `okf` package, and its linter checks a bundle's conformance.
 
 Links: [the README](../README.md#why-capsa), [the okf package](../okf/)
 
