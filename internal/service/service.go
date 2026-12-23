@@ -29,11 +29,6 @@ var (
 	ErrInvalidConcept = errors.New("capsa: not a concept")
 	ErrInvalidScope   = errors.New("capsa: unknown scope")
 	ErrInvalidPath    = errors.New("capsa: invalid concept path")
-	// ErrExists marks a thing another already holds — a bundle's slug, a concept at a task's path, or a
-	// token's name; the maker's tail says which of the three it was. It is the store's sentinel, the one for
-	// the refusal: a slug the store refuses — another request's write landed first — is answered as the
-	// refusal that came before the write.
-	ErrExists = store.ErrExists
 	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
 	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
 )
