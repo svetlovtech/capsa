@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // A page across servers: memory_changes, memory_list and events/poll with `server: "all"` ask every
 // server once and answer ONE page and ONE cursor. Each server's page is read and never changed, and
@@ -326,6 +326,10 @@ type serverPage struct {
 }
 
 const notAPage = "the server answered what is not a page"
+
+// resultComplete is what a poll's result says of itself — the Events extension's word, which the door
+// declares for its own answers and the hub's page declares here for the page it composes.
+const resultComplete = "complete"
 
 // pollOf is a server's answer to events/poll as the hub reads it: the page — the answer's result —
 // or its error's words.

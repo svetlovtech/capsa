@@ -1,4 +1,4 @@
-package mcp
+package hub
 
 // The hub against stands that answer as the Streamable HTTP binding says — a server of the file
 // each. No server is needed: a spoke is an httptest.Server and the pipes are the test's own.
