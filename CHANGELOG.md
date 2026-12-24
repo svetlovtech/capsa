@@ -78,6 +78,7 @@
 
 ### Changed
 
+- **scripts** — `scripts/tei_rerank.py` and `scripts/locomo_ranker.py` go: nothing on the tree names either — no workflow, the Makefile, a document, the skill, a test or another script. A reranker of Text Embeddings Inference needs no bridge: `CAPSA_RERANK_BASE_URL` takes its address as the README says, and its answer, a bare array, is read as it comes.
 - **ci** — the macOS leg runs on macOS 26 for x64 (`macos-26-intel`): `macos-latest` is macOS 26 on arm64, where GitHub gives a queued job up when no runner is free — the leg gates as before, on another runner.
 - **api** — `DELETE /bundles/{slug}/concepts/{path}` puts a document in the trash and answers 204: the document is hidden from every read until it is brought back, and nothing purges the trash yet; the route is on both HTTP doors now, and with `superseded_by` it deprecates a document as before — kept and readable, with no replacement when the value is empty. Before, the route deprecated with no replacement and `/api/v1` alone had it.
 - **mcp** — `memory_search` answers a listing: a hit carries its title, its id, where it matched and the rest of its keys but the passage, which comes when `fields` names `text`; a listing is never shortened, and a title is never empty in the answers of `memory_search`, `memory_get` and `memory_list` — the frontmatter's, else the last segment of the path. The Search page's «What the agent gets» is the same document, made by the tool's own shaping.
