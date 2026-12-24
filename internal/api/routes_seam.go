@@ -6,7 +6,7 @@ import (
 )
 
 // Route is one line of the routes' table as a plugin brings it: the seam's row (v1.go), by
-// alias. A plugin builds its lines with Both and ConsoleOnly, the exported twins of the table's
+// alias. A plugin builds its lines with OnBoth and OnConsole, the exported twins of the table's
 // own builders, and the document's Doc in place of opDoc; .of(group) stays the package's own —
 // the door sets a plugin's rows under the plugin's group (extensionRoutes, v1.go).
 type Route = route
