@@ -331,7 +331,10 @@ jobs:
   cli-platforms:
     name: CLI platforms (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Forty minutes: the entrypoint's tests (five cases of forty runs and one of
+    # two hundred) took thirteen on a slow macOS runner on 2026-12-23, and one
+    # leg ran past twenty.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:
