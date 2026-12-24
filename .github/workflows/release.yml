@@ -53,6 +53,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           # No cache in a release: a build that ships reads none a pull request
@@ -85,6 +86,7 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           # No cache in a release: a build that ships reads none a pull request
@@ -137,6 +139,7 @@ jobs:
       # file when it exists. The script fails here on a licence it does not
       # know, before anything is pushed.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           # No cache in a release: a build that ships reads none a pull request
