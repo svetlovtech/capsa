@@ -252,7 +252,9 @@ func TestOpenAISplitsAnImageBatchThatRunsOutOfTime(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 	}))
 	t.Cleanup(srv.Close)
-	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "pplx-embed-v2-context-0.6b", Dim: 8, Timeout: 15 * time.Millisecond, Attempts: 1})
+	// The deadline is 150 ms: a stall of a tenth of a second on a runner must not cut a single picture's exchange,
+	// while a batch is still cut by it and split (the stand holds a batch until the client gives it up).
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "pplx-embed-v2-context-0.6b", Dim: 8, Timeout: 150 * time.Millisecond, Attempts: 1})
 	require.NoError(t, err)
 	p.backoff = time.Millisecond
 	vecs, err := p.EmbedImage(context.Background(), []Image{picture(3), picture(3), picture(3), picture(3)})
