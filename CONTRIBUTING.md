@@ -45,7 +45,7 @@ go vet ./...
 
 ## Tests
 
-Four kinds — unit, with the test server, live, over private material — each
+Three kinds — unit, with the test server, over private material — each
 said by what it calls: [AGENTS.md](AGENTS.md) §5, rule 8.
 
 ```bash
@@ -104,7 +104,7 @@ bug even when the tests pass. The two a contributor meets first:
 1. **Never log content, query text or secrets.** Log lines carry identifiers
    (bundle slug, concept path, token name) and counts.
 2. **All content reads and writes go through `internal/store`.** It is the only
-   package that reads or writes a node's content; the service asks it and never
+   package that reads or writes a concept's content; the service asks it and never
    speaks to the database itself.
 
 ## Commit style
