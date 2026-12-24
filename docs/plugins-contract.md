@@ -22,7 +22,11 @@ to-day ([plugins.md](plugins.md) §3). What does not stand is the contract for
 code: a plugin's code has no home and no promise.
 
 **Where the tasks' code is to-day** (`ls <dir>/*.go | grep -i task | grep -v
-_test | wc -l`, and the files naming it by `grep -l -i task`):
+_test | wc -l`; the other two columns count the `.go` files without `_test`
+and those of them `grep -l -i task` names — the console's row, every file
+under its directory). The table was read on `main` at `2d73bca8` (2026-12-20),
+its two rows `internal/mcp` and `internal/ext/tasks` at `47c48d79`
+(2026-12-22)):
 
 | Package | Files named `*task*` | Files naming it | Of |
 | --- | --- | --- | --- |
@@ -43,8 +47,9 @@ _test | wc -l`, and the files naming it by `grep -l -i task`):
 (`internal/api/plugins.go:57` `pluginOff`, `:62`); a tool group on every `add`
 of `registerTools` (`internal/mcp/server.go:423`; the tasks' five at
 `:454`–`:458`); 17 routes under `.of(mcp.GroupTasks)` (`internal/api/v1.go:301`–`:324`);
-two passes gated by hand (`server.go:687` `fillRanksOnce`, `:704`
-`releaseExpiredTasks`); the hook's brief (`cmd/capsa/hook.go:154`).
+the tasks' two passes as rows of the worker's list
+(`internal/ext/tasks/passes.go:17` `release-expired-tasks`, `:18`
+`fill-task-ranks`); the hook's brief (`cmd/capsa/hook.go:154`).
 
 **What does not:** the worker's loop names every pass (`server.go:467`
 `RunWorker`; the tasks' first, at `:477`); the type's currency rule is two
