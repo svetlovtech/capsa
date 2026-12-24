@@ -91,7 +91,7 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 		b.Unread = append(b.Unread, "tasks: no bundle named")
 		return b
 	}
-	if _, err := s.resumeBundle(ctx, tok, bundle); err != nil {
+	if _, err := s.BundleForRow(ctx, tok, bundle); err != nil {
 		b.Unread = append(b.Unread, "tasks: "+unreadClass(err))
 		return b
 	}
@@ -119,19 +119,6 @@ func (s *Service) unansweredOf(ctx context.Context, tok *store.Token) (brief *Un
 		return nil, ""
 	}
 	return &UnansweredBrief{Days: misses.Days, Searches: misses.Searches, Empty: misses.Empty, Weak: misses.Weak, Rows: misses.Rows}, ""
-}
-
-// resumeBundle is the bundle the brief's tasks are of; one outside the token's restriction answers like an
-// unknown one.
-func (s *Service) resumeBundle(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
-	if err := visible(tok, b); err != nil {
-		return nil, err
-	}
-	return b, nil
 }
 
 // lastChanges is the newest change of each path on the page.
