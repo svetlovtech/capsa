@@ -1,6 +1,6 @@
 # CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
-# cross-platform build matrix, the packages that need no server tested on
+# cross-platform build matrix, the packages tested without a server on
 # Windows, macOS and Linux, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
 # scripts, the hygiene of a pull request, the links of the documentation, the
@@ -327,7 +327,7 @@ jobs:
         run: go build ./...
 
   # -------------------------------------------------------------------------
-  # The packages that need no server, tested on the three systems the release
+  # The packages tested without a server on the three systems the release
   # ships for — built as the release builds them (CGO_ENABLED=0; no -race, it
   # needs cgo: the Test job keeps it, on Linux). No server is configured here:
   # the tests that need one skip, scripts/test-counts.py counts and names them
