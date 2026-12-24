@@ -206,9 +206,9 @@ func recordOf(b *store.Bundle) bundleRecord {
 // importTarget is the bundle an import writes into: a stored one, or a draft that its first stored concept creates
 // — in a database of its own when bases have one, made before the first request. A stored bundle's record is
 // refreshed when the directory says something else, by one request of its own, sent unawaited: the sequence's one
-// awaited write is the audit row that ends it (store/doc.go). The answer is the stored bundle, and it says whether a
-// record was written — the bundle changed then. A record that already says what the import would write is not sent
-// — not in the home, and not in the database of a base of its own.
+// awaited write is the audit row that ends it (internal/store/postgres/audit_write.go). The answer is the stored
+// bundle, and it says whether a record was written — the bundle changed then. A record that already says what the
+// import would write is not sent — not in the home, and not in the database of a base of its own.
 //
 // manifest is what the imported index.md states. Nil is a file that stated none readably (CAPSA-W008): a stored
 // bundle then keeps the manifest it had. The defaults take the bundle's away — the store says what the last
