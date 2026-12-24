@@ -242,7 +242,10 @@ func TestOpenAISplitsAnImageBatchThatRunsOutOfTime(t *testing.T) {
 		_ = json.Unmarshal(raw, &req)
 		calls.Add(1)
 		if len(req.Input) > 1 {
-			time.Sleep(40 * time.Millisecond) // a server of its own: the batch's time is cut by the client, below
+			// The batch is held until the client gives the request up, and nothing is written before: the client's
+			// deadline decides, never the scheduling. A transport uses a response that races the close of a request's
+			// context, so a stand answering at a time of its own has its answer read by a client stalled past its deadline.
+			<-r.Context().Done()
 			return
 		}
 		data := []map[string]any{{"index": 0, "embedding": packed(t, 0, 8)}}
