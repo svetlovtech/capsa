@@ -44,6 +44,7 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -96,6 +97,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -231,6 +233,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -253,6 +256,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -275,6 +279,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           # No cache here: the job runs the release tool, and a release
@@ -309,6 +314,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -369,6 +375,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -425,6 +432,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -631,6 +639,7 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -688,6 +697,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           # `stable` is the newest stable release on the day of the run:
           # go1.27.5 on 2026-12-08 (go.dev/dl), which go.mod names today.
