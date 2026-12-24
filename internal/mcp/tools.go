@@ -190,7 +190,7 @@ var (
 	}
 )
 
-// whereBounds bound a search's `where`: the schema names them and the SDK holds a client to them; the handlers ask
+// The bounds of a search's `where`: the schema names them and the SDK holds a client to them; the handlers ask
 // again, so nothing past them reaches a statement. A key's own length the schema does not name: the handler does.
 const (
 	maxWhereKeys  = 16

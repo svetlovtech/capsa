@@ -26,7 +26,6 @@ const (
 	defaultContextLimit = 5
 	maxContextLimit     = 20
 	defaultPassageBytes = 800
-	maxPassageBytes     = 4000
 	defaultContextHops  = 1
 	maxContextHops      = 2
 	maxPackNeighbors    = 20
