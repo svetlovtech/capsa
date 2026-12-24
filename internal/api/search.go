@@ -230,7 +230,7 @@ func generatedRange(q url.Values) (after, before time.Time, err error) {
 	return after, before, nil
 }
 
-// searchPathBounds are the excluded paths' and the source's, as memory_search's are: a prefix and a source
+// The bounds of the excluded paths and the source are memory_search's: a prefix and a source
 // of 1 to 256 characters, at most 16 prefixes. The excluded paths are given once a prefix each; the source once.
 const (
 	maxExcludePrefixes = 16
