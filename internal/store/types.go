@@ -626,7 +626,7 @@ type ClaimedTaskRow struct {
 	// Version is the task's version when the lease was taken.
 	Version int
 	// Notes is the head of the task's journal as the claim's own request
-	// read it back: the newest notes, at most as many notes as the claim asked, newest first —
+	// read it back: the newest notes first, as many as that request asked for —
 	// nil when the task has none (the task journal, task_notes.go).
 	Notes []TaskNote
 }
