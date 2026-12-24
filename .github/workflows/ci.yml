@@ -4,9 +4,10 @@
 # Windows, macOS and Linux, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
 # scripts, the hygiene of a pull request, the links of the documentation, the
-# registry entry against its schema, the fuzzing of okf and the build on the
-# latest stable Go. Runs on every push to main and every pull request; a
-# newer push cancels the older run.
+# registry entry against its schema, the unit tests of the scripts the
+# workflows run, the fuzzing of okf and the build on the latest stable Go.
+# Runs on every push to main and every pull request; a newer push cancels the
+# older run.
 name: CI
 
 on:
@@ -569,6 +570,8 @@ jobs:
   # entry fails here and not when a release publishes it. scripts/server-json.py
   # also proves the gate can fail (an entry without its name is refused) and
   # that the version is one: the server's, the package's, the image's tag.
+  # The job also runs the unit tests of the scripts the workflows run, the
+  # fifth of them under the venv the validation makes.
   # -------------------------------------------------------------------------
   registry-entry:
     name: MCP Registry entry (server.json)
