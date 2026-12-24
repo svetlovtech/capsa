@@ -4,9 +4,10 @@
 # Windows, macOS and Linux, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
 # scripts, the hygiene of a pull request, the links of the documentation, the
-# registry entry against its schema, the fuzzing of okf and the build on the
-# latest stable Go. Runs on every push to main and every pull request; a
-# newer push cancels the older run.
+# registry entry against its schema, the unit tests of the scripts the
+# workflows run, the fuzzing of okf and the build on the latest stable Go.
+# Runs on every push to main and every pull request; a newer push cancels the
+# older run.
 name: CI
 
 on:
@@ -331,7 +332,10 @@ jobs:
   cli-platforms:
     name: CLI platforms (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Forty minutes: the entrypoint's tests (five cases of forty runs and one of
+    # two hundred) took thirteen on a slow macOS runner on 2026-12-23, and one
+    # leg ran past twenty.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:
@@ -566,6 +570,8 @@ jobs:
   # entry fails here and not when a release publishes it. scripts/server-json.py
   # also proves the gate can fail (an entry without its name is refused) and
   # that the version is one: the server's, the package's, the image's tag.
+  # The job also runs the unit tests of the scripts the workflows run, the
+  # fifth of them under the venv the validation makes.
   # -------------------------------------------------------------------------
   registry-entry:
     name: MCP Registry entry (server.json)
@@ -586,6 +592,20 @@ jobs:
           /tmp/server-json-venv/bin/python scripts/server-json.py \
             --file server.json \
             --schema https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+
+      # The unit tests of the scripts the workflows run: eval_ci.py,
+      # eval_split.py, locomo.py, public_benchmark.py and server-json.py.
+      # The last starts scripts/server-json.py under its own interpreter,
+      # and that script imports jsonschema: under the venv made above it
+      # runs, because the runner's image lists no jsonschema for python3
+      # (the image's software list, read on 2026-12-24).
+      - name: The unit tests of the scripts
+        run: |
+          python3 scripts/test_eval_ci.py
+          python3 scripts/test_eval_split.py
+          python3 scripts/test_locomo.py
+          python3 scripts/test_public_benchmark.py
+          /tmp/server-json-venv/bin/python scripts/test_server_json.py
 
   # -------------------------------------------------------------------------
   # Fuzzing where untrusted input enters: the okf package parses the bundle
