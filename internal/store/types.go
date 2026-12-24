@@ -110,7 +110,7 @@ type Concept struct {
 	// Rank is a Task's place in the board's order — the file's
 	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
 	// it carries none: the write then gives a new task its `created_at` and
-	// leaves a stored one as it is (task_rank.go, taskRankProps). The queue
+	// leaves a stored one as it is (task_rank.go). The queue
 	// hands out the lowest rank first. A concept of another type
 	// carries none.
 	Rank *int64
@@ -626,7 +626,7 @@ type ClaimedTaskRow struct {
 	// Version is the task's version when the lease was taken.
 	Version int
 	// Notes is the head of the task's journal as the claim's own request
-	// read it back: the newest notes, at most ClaimNotes, newest first —
+	// read it back: the newest notes, at most as many notes as the claim asked, newest first —
 	// nil when the task has none (the task journal, task_notes.go).
 	Notes []TaskNote
 }
