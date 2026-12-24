@@ -150,9 +150,9 @@ itself, so a chunk is findable by its words from the moment it is written.
   makes the bundle read-only for every token, whatever its scope — `admin` too. Only
   `capsa import` writes it; a write through MCP answers `isError`, and the admin API 403.
 - Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
-  groups» field of the console's Tokens screen — `core` (the five tools every
-  agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
-  `memory_whoami`), `memory`, `tasks`, `lint`, and `literal`
+  groups» field of the console's Tokens screen — `core` (the six tools every
+  agent needs: `memory_whoami`, `memory_search`, `memory_get`, `memory_links`,
+  `memory_store`, `memory_edit`), `memory`, `tasks`, `lint`, and `literal`
   (`memory_grep`, off by default). An unknown name is refused (exit 2 on the CLI,
   400 on the API) and nothing is minted. **The groups narrow a listing and grant
   nothing**: a scope still takes its tools away, and a group the installation
