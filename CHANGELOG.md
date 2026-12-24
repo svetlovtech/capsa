@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memory_file`, the Files screen, a folder followed at Google Drive, Dropbox or Yandex Disk, S3 as a file store; a delete puts a document in the trash and `memory_restore` brings it back, and the last N versions of a document are kept; the Reads screen tells who read what and an inspected read leaves no row; the doors answer more — `memory_move`, `memory_merge`, `memory_links`, `memory_context`, the outline and the several documents of `memory_get`, the filters of a search, a token's webhook — and `capsa hub` is one door to several servers; the console gains the notification centre, Home's week, Tree, the Eval screen, the page of duplicates and the Replay on the galaxy's stage; the linter warns of personal data and of a date of record, checks external URLs by a flag and refuses a write it answers with an error; SciFact's part is a gate of CI.
+
 ### Added
 
 - **plugins** — `capsa doctor` names the plugins on: a `plugins` row says which plugins run — the console's rows where `CAPSA_PLUGINS` is unset, its list where it is set — and `ready` does not move for a plugin off.
@@ -95,6 +99,7 @@
 
 ### Fixed
 
+- **test** — the test of `docker/standalone-entrypoint.sh` stands a stalled runner: its stand-in of the server waits on a sleeper that the TERM wakes and not on a poll, and a stop-path case gives the server three seconds of the copy's bound where one ended 137 in CI once; a server that ignores TERM keeps the second and waits it out, and the script is not changed.
 - **config** — a refused `CAPSA_EMBEDDINGS_BASE_URL` is quoted masked in the error, as the fallback's and the reranker's are: an address may carry a password.
 - **files** — a file a listing named is not taken for absent, as a review found two ways: a row keeps the greater of its mark and the write's (`putAsset`, `markAsset`) — a pass that read the connection under an old listing and writes after a newer one marked the file leaves the newer mark; and a gone-write under a listing reads the asset's row again under the concept's row (`namedSince`), so the mark of a live write that landed after its first read is found (`ErrAssetNamed`, nothing lands). Two cases of the store's suite, a test of the package's own and one of the service's.
 - **files** — a page lands only where the connection stands at the root the pass read, as a review found: a root changed between the listing and the landing — the cursor emptied, the next pass due at once — let the page of the old root land under the empty cursor, keep the old folder's listing cursor and follow the old folder. `ListingPage.Root` names the root the pass built its page over, and `ConnectionSynced` asks it of the connection; the page is kept not, and the next pass is the new root's first.
@@ -786,7 +791,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/svetlovtech/capsa/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/svetlovtech/capsa/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.7.0
 [0.6.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.6.0
