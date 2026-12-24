@@ -42,7 +42,7 @@ type IndexingRow struct {
 	Links int64 `json:"links"`
 }
 
-// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request — `ListBundles`,
+// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request a database — `ListBundles`,
 // whose counts walk every chunk — so a screen asks it on a refresh, never on a poll.
 func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
