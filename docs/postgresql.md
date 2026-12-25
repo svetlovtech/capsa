@@ -1040,7 +1040,8 @@ nor one with `foo` alone.
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
 stemmers make them — an English word by one, a Russian one by another, a
-French one and a Spanish one by their own (`fts_norm_fr.go`, `fts_norm_es.go`):
+French one, a Spanish one and an Arabic one by their own (`fts_norm_fr.go`, `fts_norm_es.go`,
+`fts_norm_ar.go`):
 the word is sent to a stemmer by the letters it is written with and its
 accents are folded first (`fts_norm_lang.go`: `langOf`, `foldAccent`); a word
 of another language is left as it is, lower-cased — under
@@ -1050,9 +1051,18 @@ and the word search reads it, the query made by the same stemmer, once no
 chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
-rule its words were made by (`norm_rule`); the store's rule is the fifth, the
-first with the French and the Spanish stemmers, and a base made under the one
-before is made again by the pass. Until the pass has reached a chunk of such a
+rule its words were made by (`norm_rule`); the store's rule is the sixth, the
+first with the Arabic stemmer, and a base made under the one before is made
+again by the pass. An Arabic word is stemmed by `stemAR`, ported by hand from
+the Snowball definition (read on 2026-12-25): the letters normalised, the
+suffixes in backward mode, then the prefixes, the definite article among them.
+One rule stands beside the definition: the final ت does not go where an alif
+stands before it and the word is five letters or more, so the ات of a sound
+plural without the article is the noun's and is cut whole — by the definition
+alone قرارات gave قرارا and never met قرار. A broken plural is not joined to its
+singular (الخيول is not حصان), and a singular of five letters ending in ا ن,
+asked with the article, loses those two letters (الحيوان is حيو) and meets
+neither its plural nor the same word without the article. Until the pass has reached a chunk of such a
 base the search reads its text as written, and in that window — after an
 upgrade that changes the rule, until the worker of `capsa serve` has given the
 base its words page by page — the forms a stemmer joins are not found: `run`

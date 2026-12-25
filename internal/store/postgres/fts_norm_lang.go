@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -10,7 +11,9 @@ import (
 // before: its stem on the index's side changes nowhere. A letter of French alone sends to the French stemmer, a
 // letter of Spanish alone to the Spanish one. é alone, and ü alone, are both languages': they go to the French
 // stemmer — under either the word meets its own forms, both folding the letter to its base before the stemmer. A
-// term with a digit, or with a letter of neither list, is left as it is.
+// term whose every letter is Arabic — a haraka of the block and the tatweel count with them, the stemmer drops
+// them — goes to the Arabic stemmer, its letters left as written: no accent of the Latin letters is folded there. A
+// term with a digit, or with a letter of neither list, or Arabic beside Latin, is left as it is.
 type wordLang int
 
 const (
@@ -18,6 +21,7 @@ const (
 	wordEN
 	wordFR
 	wordES
+	wordAR
 )
 
 const (
@@ -26,12 +30,18 @@ const (
 	lettersBoth = "éü"
 )
 
+// isArabicRune reports whether r is of the Arabic block as the stemmer reads a word: a letter of the script, a
+// combining mark of the block (the harakat are of no script and of no letter class) or the tatweel.
+func isArabicRune(r rune) bool {
+	return unicode.Is(unicode.Arabic, r) || r >= 0x0600 && r <= 0x06FF && (unicode.Is(unicode.Mn, r) || r == 0x0640)
+}
+
 // langOf says which stemmer a lowercased term is for.
 func langOf(t string) wordLang {
 	if t == "" {
 		return wordNone
 	}
-	fr, es, both := false, false, false
+	fr, es, both, ar := false, false, false, false
 	for _, r := range t {
 		switch {
 		case r >= 'a' && r <= 'z':
@@ -41,6 +51,8 @@ func langOf(t string) wordLang {
 			es = true
 		case strings.ContainsRune(lettersBoth, r):
 			both = true
+		case isArabicRune(r):
+			ar = true
 		default:
 			return wordNone
 		}
@@ -52,6 +64,14 @@ func langOf(t string) wordLang {
 		return wordES
 	case both:
 		return wordFR
+	case ar:
+		// beside a Latin letter the term is of neither language: it was a–z that kept the other flags quiet
+		for _, r := range t {
+			if r >= 'a' && r <= 'z' {
+				return wordNone
+			}
+		}
+		return wordAR
 	}
 	return wordEN
 }
