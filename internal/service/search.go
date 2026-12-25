@@ -320,6 +320,7 @@ func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Resul
 	st.keepStale(filter.Stale, start)
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
+	st.nearestOnly()
 	res := s.hitsView(&st, start)
 	if err := s.listing(ctx, &st, res, text); err != nil {
 		return nil, err
