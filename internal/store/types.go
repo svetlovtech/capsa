@@ -121,7 +121,7 @@ type Concept struct {
 	// Assignee is a Task's addressee: the login of an account of the installation, as its file's `x-capsa-assign`
 	// names it (okf.AssignKey), and empty when the task is addressed to nobody — whoever asks may claim it. A
 	// concept of another type carries none. AssigneeBad says the file carries the key in another form than one
-	// login on one line: the one write refuses it (ErrBadTaskAssign), as the linter warns.
+	// login as the accounts are named: the one write refuses it (ErrBadTaskAssign), as the linter warns.
 	Assignee    string
 	AssigneeBad bool
 }

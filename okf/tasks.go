@@ -73,9 +73,29 @@ func (c *Concept) TaskRank() *int64 {
 // carries none, or an empty value, is addressed to nobody: whoever asks may claim it.
 const AssignKey = "x-capsa-assign"
 
-// TaskAssign returns the addressee the file names by AssignKey, as written and trimmed: empty when the key is
-// absent, empty or blank, and when its value is not one login on one line (TaskAssignMalformed says so). Another
-// type carries none. Whether an installation has the account is the write's to judge: the linter reads a directory,
+// loginMaxBytes is the longest login an account of an installation has.
+const loginMaxBytes = 64
+
+// ValidLogin reports whether login is a login as the accounts of an installation are named: one byte to
+// loginMaxBytes, each a lower-case Latin letter, a digit or one of ".", "_", "@" and "-". The value is judged as
+// written — nothing is trimmed and no letter is folded to a lower case: a Task's file carries the login as the
+// accounts are named (TaskAssignMalformed asks this), and the service folds what a caller sends before it asks.
+// The grammar is defined here once; the service's ValidLogin is built on it.
+func ValidLogin(login string) bool {
+	if login == "" || len(login) > loginMaxBytes {
+		return false
+	}
+	for i := range len(login) {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789._@-", rune(login[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// TaskAssign returns the addressee the file names by AssignKey, as written: empty when the key is absent, empty or
+// blank, and when its value is not one login as the accounts are named (TaskAssignMalformed says so). Another type
+// carries none. Whether an installation has the account is the write's to judge: the linter reads a directory,
 // never a base.
 func (c *Concept) TaskAssign() string {
 	if c.Type != TaskType || c.TaskAssignMalformed() {
@@ -85,9 +105,10 @@ func (c *Concept) TaskAssign() string {
 	return strings.TrimSpace(s)
 }
 
-// TaskAssignMalformed reports whether the file carries AssignKey in a form that is not one login: a list, a
-// second line, a mapping or another type. The linter warns (CAPSA-W013) and a write refuses the file. An absent
-// key and an empty value are well formed.
+// TaskAssignMalformed reports whether the file carries AssignKey in a form that is not one login as the accounts
+// are named: a value of another type — a list, a mapping —, or a string outside the grammar of ValidLogin (a
+// second line, a space, an upper-case letter, another character, past its length). The linter warns (CAPSA-W013)
+// and a write refuses the file. An absent key, a null, an empty and a blank value are well formed: no addressee.
 func (c *Concept) TaskAssignMalformed() bool {
 	if c.Type != TaskType {
 		return false
@@ -97,7 +118,7 @@ func (c *Concept) TaskAssignMalformed() bool {
 		return false
 	}
 	s, isString := v.(string)
-	return !isString || strings.ContainsAny(s, "\n\r\u2028\u2029")
+	return !isString || (strings.TrimSpace(s) != "" && !ValidLogin(s))
 }
 
 // DependsOn returns the dependencies as concept ids, normalized, in the order written and without

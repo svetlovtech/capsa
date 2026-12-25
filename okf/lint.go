@@ -183,7 +183,7 @@ var registry = []Rule{
 	{ID: "CAPSA-W012", Name: "type-field-missing", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "The bundle's manifest names, for the concept's type (x-capsa-required in the root index.md), a frontmatter field the concept does not carry. memory_store does not check it."},
 	{ID: "CAPSA-W013", Name: "task-assign", Severity: SeverityWarning, Section: sectionTask,
-		Description: "A Task's x-capsa-assign is not one login on one line: a list, a second line or another form. A write refuses the file."},
+		Description: "A Task's x-capsa-assign is not one login as the accounts of an installation are named — lower-case letters, digits, '.', '_', '@' and '-', at most 64 bytes: a list, a second line, an upper-case letter, a space or another form. A write refuses the file."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,

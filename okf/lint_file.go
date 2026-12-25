@@ -337,11 +337,13 @@ func (f *fileLint) rank() {
 	}
 }
 
-// assign lints a Task's addressee (x-capsa-assign): one login on one line. A list, a second line or another form
-// warns here, and a write refuses the file. Whether the installation has the account is the write's to judge.
+// assign lints a Task's addressee (x-capsa-assign): one login on one line, as the accounts are named (ValidLogin
+// judges the value as written). A list, a second line or another form — an upper-case letter, a space, another
+// character, past the grammar's length — warns here, and a write refuses the file. Whether the installation has
+// the account is the write's to judge.
 func (f *fileLint) assign() {
 	if f.c.TaskAssignMalformed() {
-		f.l.emitf("CAPSA-W013", f.p, f.d.keyLine(AssignKey), "task addressee %s is not one login on one line", AssignKey)
+		f.l.emitf("CAPSA-W013", f.p, f.d.keyLine(AssignKey), "task addressee %s is not one login as the accounts are named: a list, a second line, an upper-case letter, a space, another character or past %d bytes", AssignKey, loginMaxBytes)
 	}
 }
 

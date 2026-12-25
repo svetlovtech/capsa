@@ -94,14 +94,10 @@ func (s *Service) taskAssignee(ctx context.Context, assign string) (string, erro
 }
 
 // addressee is a task's addressee as the store keeps it, and whether the file carries the key in a form that is not one
-// login: the login normalized as the accounts are named (ValidLogin judges it; a second line folded by YAML into one
-// string with a space is not one), or the linter's malformed — the write refuses it, ErrBadTaskAssign.
+// login as the accounts are named — the linter's malformed (okf.TaskAssignMalformed judges the file's value as written):
+// the write refuses it, ErrBadTaskAssign.
 func addressee(c *okf.Concept) (login string, bad bool) {
-	login = c.TaskAssign()
-	if login != "" && !ValidLogin(normalizeLogin(login)) {
-		return "", true
-	}
-	return normalizeLogin(login), c.TaskAssignMalformed()
+	return normalizeLogin(c.TaskAssign()), c.TaskAssignMalformed()
 }
 
 // taskPath is the title and the path a new task is stored as: the path asked for, or `tasks/`

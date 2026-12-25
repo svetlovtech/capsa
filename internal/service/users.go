@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // bundleLister is the listing of bundles the console reads when it makes the first user: the service's
@@ -47,8 +48,6 @@ func newConsole(repo store.Users, audit store.AuditLog, logger *slog.Logger, env
 // same error at the same cost; the audit log alone tells them apart.
 
 const (
-	maxLoginBytes = 64
-
 	// envAdminActor is the audit actor of the rows the start's assertion writes: the settings' hand,
 	// not a person's and not the command line's.
 	envAdminActor = "env:admin"
@@ -186,18 +185,11 @@ func grantNames(grants []Grant) []string {
 // normalizeLogin is the login as it is stored and looked up: case-insensitive.
 func normalizeLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
 
-// ValidLogin tells whether the login is inside the grammar.
+// ValidLogin tells whether the login is inside the grammar, which okf defines once (okf.ValidLogin): the login is
+// read as the accounts are named — trimmed and lower-case — before it is judged.
 func ValidLogin(login string) bool {
 	login = normalizeLogin(login)
-	if login == "" || len(login) > maxLoginBytes {
-		return false
-	}
-	for _, r := range login {
-		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789._@-", r) {
-			return false
-		}
-	}
-	return true
+	return login != "" && okf.ValidLogin(login)
 }
 
 // refusedLogin answers ErrBadLoginName with how many bytes the login has, and nil for a login inside the grammar.

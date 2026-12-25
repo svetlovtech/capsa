@@ -39,11 +39,17 @@ func TestTaskCreateNamesItsAddressee(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, bundles, "a refused task creates no bundle")
 
-	// A file that carries the key in another form than one login is refused by every write of a Task: nothing is stored.
+	// A file that carries the key in another form than one login as the accounts are named is refused by every write
+	// of a Task — the linter's rule (okf.TaskAssignMalformed) is the write's: nothing is stored.
 	for name, value := range map[string]string{
-		"a list":        "[bob, ada]",
-		"a second line": "bob\n  ada",
-		"a mapping":     "{login: bob}",
+		"a list":                          "[bob, ada]",
+		"a second line":                   "bob\n  ada",
+		"a mapping":                       "{login: bob}",
+		"an upper-case letter":            "Ada",
+		"a space inside":                  "ada lovelace",
+		"a space around in quotes":        "' ada '",
+		"a character outside the grammar": "ada+l",
+		"past the grammar's length":       strings.Repeat("a", 65),
 	} {
 		t.Run(name, func(t *testing.T) {
 			content := "---\ntype: Task\nstatus: open\n" + okf.AssignKey + ": " + value + "\n---\ndo it\n"
@@ -65,12 +71,20 @@ func TestTaskCreateNamesItsAddressee(t *testing.T) {
 	require.Len(t, toBob, 1)
 	assert.Equal(t, v.Path, toBob[0].Path)
 
-	// A file written as any concept is: the column keeps the login normalized, whatever the file's case.
+	// A file is judged as written: an upper-case letter is outside the grammar of a login (okf.ValidLogin), and the
+	// write refuses it as the linter warns — the column never keeps a form the queue's account would not match.
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "tasks/from-a-file", "---\ntype: Task\nstatus: open\n"+okf.AssignKey+": Ada\n---\ndo it\n")
+	require.ErrorIs(t, err, ErrBadTaskAssign, "the file's addressee is one login as the accounts are named")
+	_, err = f.repo.GetConceptOf(t.Context(), f.base(t), "tasks/from-a-file")
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored")
+
+	// A file the tools wrote carries the login lower-case: an export imports back, and the column keeps the login.
+	exported := stored.Content
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "tasks/imported", exported)
 	require.NoError(t, err)
-	stored, err = f.repo.GetConceptOf(t.Context(), f.base(t), "tasks/from-a-file")
+	stored, err = f.repo.GetConceptOf(t.Context(), f.base(t), "tasks/imported")
 	require.NoError(t, err)
-	assert.Equal(t, "ada", stored.Assignee, "the store keeps the login as the accounts are named")
+	assert.Equal(t, "bob", stored.Assignee, "an exported file imports back with its addressee")
 
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone", Assign: "  "})
 	require.NoError(t, err)
