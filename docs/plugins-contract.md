@@ -190,7 +190,7 @@ searches and the grep (`filter.go`), the listings (`listings.go`), the listing
 by reads (`reads.go`), the weekly reads (`reads_weekly.go`), the freshness
 (`freshness.go`), the recent audit (`recent.go`), the trends (`trends.go`),
 the tree (`tree.go`), the review's sources (`review.go`) and the near edges
-(`near.go`). A test of the tree holds the ten files to it
+(`near.go`). A test of the tree holds the eleven files to it
 (`type_rules_sql_unit_test.go`). Not yet the table's: the write's flag
 (`concepts_write.go`, `isTask` — the table has no column for it), the tasks'
 own SQL (they ask for their type positively), the service's refusals of a
@@ -448,7 +448,7 @@ the plan's: every file and line was read on `main` at `6646483a`
 
 | Not a step | Where it stands | What it would take |
 | --- | --- | --- |
-| **The domain** — a candidate for the owner's plan, not a step taken | `internal/service`: nine `task_*.go` (`task_caller`, `task_claim`, `task_close`, `task_context`, `task_create`, `task_edit`, `task_janitor`, `task_list`, `task_notes`) beside `tasks.go` — ten files (`git ls-tree`). The plugin's rows reach it through the door alone (`internal/ext/tasks/passes.go:27`, `:44`; `tools.go:22-23`). | `sdk.Host` (`sdk/host.go:12`) and the store's task family, with the doors edited none: `service.TaskCreate` and its siblings become aliases that call the plugin's. |
+| **The domain** — a candidate for the owner's plan, not a step taken | `internal/service`: ten `task_*.go` (`task_assign`, `task_caller`, `task_claim`, `task_close`, `task_context`, `task_create`, `task_edit`, `task_janitor`, `task_list`, `task_notes`) beside `tasks.go` — eleven files (`git ls-tree`). The plugin's rows reach it through the door alone (`internal/ext/tasks/passes.go:27`, `:44`; `tools.go:22-23`). | `sdk.Host` (`sdk/host.go:12`) and the store's task family, with the doors edited none: `service.TaskCreate` and its siblings become aliases that call the plugin's. |
 | **The storage** | Nothing moved: `internal/store/tasks.go`, `task_notes.go`, `task_rank.go` (3); `internal/store/postgres/tasks.go`, `task_announce.go`, `task_janitor.go`, `task_leases.go`, `task_notes.go`, `task_queue.go`, `task_rank.go` (7); the suite's eight under `internal/store/storetest/` — `seed_tasks.go`, `tasks.go`, `tasks_claim.go`, `tasks_identity.go`, `tasks_lease.go`, `tasks_notes.go`, `tasks_queue.go`, `tasks_rank.go` (`git ls-tree`). `0005_task_leases.sql` stays (§4, the ledger). The family's interface stands composed in `Store` as `store.Tasks` (`internal/store/store.go:344`, embedded at `:32`); no `TaskFamily`, `TaskStore` or «task family» is named in `internal/store/`, `sdk/` or `internal/ext/` (`git grep`, no match). The plugin imports the store for its types, its sentinel error and its scope constants (`internal/ext/tasks/tools.go:15`, `:484`; `context.go:10`; `routes.go:24-30`). | The files behind the family's interface: the suite's files move as they are and call their function beside the store. |
 | **The page** | `internal/adminui/ui/src/plugins/` exists not (`git ls-tree`). The Board is `board.jsx`, `board-data.js`, `board-table.jsx`, `board-table.js`, `board-table.css` and `board.css` under `internal/adminui/ui/src/`; `plugins.jsx`, `plugins-data.js` and `plugins.css` there are the console's Plugins screen. | §4's sixth seam, not cut: one module a plugin owns, `ui/src/plugins/<id>/index.jsx`. |
 
