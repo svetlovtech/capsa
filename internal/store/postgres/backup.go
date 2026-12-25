@@ -325,13 +325,13 @@ func headRoom(m *Manifest) (int, error) {
 	return len(body), nil
 }
 
-// BackupWith writes the archive of every source to file — a new, empty file made by the caller — with the
-// installation's file store, where the bytes of the blobs a pass moved stand, and answers its manifest. The part
-// of those blobs is read from it: a file the store lacks stops the backup before a byte is written, and so does a
-// moved blob where no store is set — an archive without their bytes would restore a base without its files. Each
-// database is read in one transaction at the REPEATABLE READ level, read only: one snapshot, and
-// nothing blocked for the reader. The tables are the schema's, read from the catalog and held against the ledger: a
-// table the archive does not carry ends the backup with an error naming it. Nothing is written before every
+// BackupWith writes the archive of every source to file — a new, empty file made by the caller, opened for reading
+// and writing — with the installation's file store, where the bytes of the blobs a pass moved stand, and answers its
+// manifest. The part of those blobs is read from it: a file the store lacks stops the backup before a byte is
+// written, and so does a moved blob where no store is set — an archive without their bytes would restore a base
+// without its files. Each database is read in one transaction at the REPEATABLE READ level, read only: one snapshot,
+// and nothing blocked for the reader. The tables are the schema's, read from the catalog and held against the ledger:
+// a table the archive does not carry ends the backup with an error naming it. Nothing is written before every
 // database is read; on an error what stands is the caller's to remove.
 //
 // The first source is the home. Its own snapshot names the bases outside it — every row of the registry that names a
