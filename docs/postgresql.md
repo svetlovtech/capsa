@@ -1038,7 +1038,11 @@ waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
 rule its words were made by (`norm_rule`); the store's rule is the fifth, the
 first with the French and the Spanish stemmers, and a base made under the one
-before is made again by the pass. The store asks whether a
+before is made again by the pass. Until the pass has reached a chunk of such a
+base the search reads its text as written, and in that window — after an
+upgrade that changes the rule, until the worker of `capsa serve` has given the
+base its words page by page — the forms a stemmer joins are not found: `run`
+does not find `running`. `capsa index` makes them now. The store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and
 thirty seconds have passed since it was given; a stale answer costs the
