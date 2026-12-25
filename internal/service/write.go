@@ -168,13 +168,13 @@ func (s *Service) writeAnswer(ctx context.Context, repo store.Store, tok *store.
 }
 
 // storedBundleOf is the bundle as stored: one the write itself created is a
-// draft no request knows the id of, so it is read again.
+// draft no request knows the id of, so it is read again. The draft's flag is
+// not carried over — whether the write made the bundle is the store's answer.
 func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bundle) *store.Bundle {
 	if !fresh(b) {
 		return b
 	}
 	if made, err := s.bundle(ctx, slug); err == nil {
-		made.Made = b.Made
 		return made
 	}
 	return b
@@ -309,7 +309,9 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 	v, err := s.view(ctx, b, row)
 	if v != nil {
 		v.Changed, v.Created = res.Changed, res.Created
-		v.BundleCreated, v.Dangling = b.Made, s.danglingOf(ctx, repo, b, row)
+		// The base the service made itself, or the row this request inserted: a draft's flag says nothing — a write
+		// that finds the bundle another request made meanwhile did not make it.
+		v.BundleCreated, v.Dangling = b.Made || res.BundleCreated, s.danglingOf(ctx, repo, b, row)
 	}
 	return v, res.Created, err
 }

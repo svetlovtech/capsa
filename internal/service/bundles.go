@@ -156,12 +156,14 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	// A base in a database of its own is made before the concept's request — never inside it: its database stands
-	// when the request is sent to it. A write refused after this leaves the base, empty.
-	b, _, err = s.makeIfOwn(ctx, tok.Name, s.draftBundle(slug, "", ""))
+	// when the request is sent to it. A write refused after this leaves the base, empty. Only that making is the
+	// service's to say: in the home the draft's flag stays off, and the store's write answers whether its own
+	// request made the bundle's row.
+	b, made, err := s.makeIfOwn(ctx, tok.Name, s.draftBundle(slug, "", ""))
 	if err != nil {
 		return nil, err
 	}
-	b.Made = true // stood nowhere before this call: the write makes it
+	b.Made = made
 	return b, nil
 }
 

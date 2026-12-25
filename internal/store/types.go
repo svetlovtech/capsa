@@ -52,9 +52,9 @@ type Bundle struct {
 	// from a slug at a request (store.DatabaseName makes the one a base is given at its making). No answer carries
 	// it: a transport names a base by its slug and its id.
 	Database string `json:"-"`
-	// Made is true of a bundle the write's own call made: it stood nowhere before it — a draft the write's request
-	// creates, or the base a first write makes in a database of its own. Set by the service on the bundle it hands a
-	// write; no row and no answer of the store carries it.
+	// Made is true of a bundle the service itself made before the concept's request — a base in a database of its
+	// own. Set by the service on the bundle it hands a write. In the home the service makes none, and the store's
+	// answer says whether the write's request did (UpsertConceptResult.BundleCreated).
 	Made bool `json:"-"`
 }
 
@@ -132,6 +132,10 @@ type UpsertConceptResult struct {
 	// write carried none — and when it changed nothing, which writes no
 	// note.
 	Note *TaskNote `json:"note,omitempty"`
+	// BundleCreated is true when this request made the bundle's row: the bundle came as a draft — one no request
+	// had stored — and the write, not another request meanwhile, inserted it. False when the bundle stood, and
+	// under a standing bundle whatever the write did. A list is one request: its answer is on every item.
+	BundleCreated bool `json:"bundle_created,omitempty"`
 }
 
 // LinkInput is one OKF link of a concept — link, source, resource,

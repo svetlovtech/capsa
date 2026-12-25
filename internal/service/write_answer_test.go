@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"log/slog"
 	"testing"
 
@@ -54,4 +55,38 @@ func TestAListAnswersTheBundleItMadeOnEachItem(t *testing.T) {
 	assert.True(t, views[0].BundleCreated)
 	assert.True(t, views[1].BundleCreated)
 	assert.Nil(t, views[0].Dangling, "a link to an item of the same list leads somewhere: the list stands")
+}
+
+// staleLookup is the store as a second writer read it: the bundle's row stands and its lookup says nothing — the
+// read was made before the first writer's request inserted the row.
+type staleLookup struct {
+	store.Store
+	slug string
+}
+
+func (s staleLookup) GetBundle(ctx context.Context, slug string) (*store.Bundle, error) {
+	if slug == s.slug {
+		return nil, store.ErrNotFound
+	}
+	return s.Store.GetBundle(ctx, slug)
+}
+
+// A write that comes as a draft and finds the bundle standing — another request made it under the slug between
+// the lookup and the write — is written into it and answers without bundle_created: the outcome is the statement's
+// that made the row, never the draft's flag.
+func TestAWriteThatAdoptsAStandingBundleDoesNotSayItMadeIt(t *testing.T) {
+	real := teststore.Store(t)
+	first := New(real, nil, slog.New(slog.DiscardHandler), Config{})
+	writer := token(t, first, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+
+	v, _, err := first.PutConcept(ctx, writer, "shared", "first/a", "---\ntype: Note\n---\ntext\n")
+	require.NoError(t, err)
+	assert.True(t, v.BundleCreated, "the first writer made the bundle")
+
+	second := New(staleLookup{Store: real, slug: "shared"}, nil, slog.New(slog.DiscardHandler), Config{})
+	v, _, err = second.PutConcept(ctx, writer, "shared", "second/a", "---\ntype: Note\n---\ntext\n")
+	require.NoError(t, err)
+	assert.False(t, v.BundleCreated, "the write adopted the bundle another request made")
+	assert.Equal(t, "shared", v.Bundle, "written into the bundle that stands")
 }
