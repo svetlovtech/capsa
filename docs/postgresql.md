@@ -1039,6 +1039,14 @@ A query is cut the same way as a chunk: `foo/bar` asked of the word search is
 one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
 nor one with `foo` alone.
 
+A run of Han characters — Chinese — is one term to `simple` too (probed on
+2026-12-25: `to_bm25query('公共图书馆')` is that one term), and a word inside it
+is no term of the engine's. The index over the text as written keeps it so.
+Under the normalisation the run is cut into its overlapping pairs before the
+index ([below](#the-normalised-words)), so that a word of two characters or more
+inside a run is found by a term, and one of one character only where it stands as
+a run of its own.
+
 ### The normalised words
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
@@ -1054,8 +1062,8 @@ and the word search reads it, the query made by the same stemmer, once no
 chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
-rule its words were made by (`norm_rule`); the store's rule is the sixth, the
-first with the Arabic stemmer, and a base made under the one before is made
+rule its words were made by (`norm_rule`); the store's rule is the seventh, the
+first with the Han characters cut into pairs, and a base made under the one before is made
 again by the pass. An Arabic word is stemmed by `stemAR`, ported by hand from
 the Snowball definition (read on 2026-12-25): the letters normalised, the
 suffixes in backward mode, then the prefixes, the definite article among them.
@@ -1065,7 +1073,14 @@ plural without the article is the noun's and is cut whole — by the definition
 alone قرارات gave قرارا and never met قرار. A broken plural is not joined to its
 singular (الخيول is not حصان), and a singular of five letters ending in ا ن,
 asked with the article, loses those two letters (الحيوان is حيو) and meets
-neither its plural nor the same word without the article. Until the pass has reached a chunk of such a
+neither its plural nor the same word without the article. A run of Han
+characters is cut into its overlapping pairs (`fts_norm.go`: `isHan`,
+`termStep`), on both sides of a search alike — `公共图书馆` is
+`公共 共图 图书 书馆`, and a query's `图书馆` is asked as `图书 书馆`, which
+the document's run holds — with no dictionary and no dependency: a word of
+three characters is found by its two pairs. A run of one character stands as
+itself, and a run beside another script's letter or a digit is cut from it,
+the Latin rules changing nowhere. Until the pass has reached a chunk of such a
 base the search reads its text as written, and in that window — after an
 upgrade that changes the rule, until the worker of `capsa serve` has given the
 base its words page by page — the forms a stemmer joins are not found: `run`

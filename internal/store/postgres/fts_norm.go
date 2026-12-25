@@ -69,6 +69,10 @@ func isTermRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r >= 0x0600 && r <= 0x06FF && unicode.Is(unicode.Mn, r)
 }
 
+// isHan reports whether a rune is of the Han script — the letters of the script, as isTermRune keeps a term to it.
+// The cut of NormRuleHanPairs reads it alone.
+func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
+
 // NormRule is the rule the normalised words are made by. A chunk's text_norm is made by one, the column
 // norm_rule says which, and the store asks it before its word search reads that column: a base made by another
 // rule is made again by the pass, and until then the search reads a chunk's text. The zero value is no rule: a
@@ -98,11 +102,18 @@ const (
 	// a vocalised word and the same word without its harakat give one stem. It is the store's rule: a base made
 	// under the rule before it was made without the stemmer, and is made again by the pass.
 	NormRuleStemArabic
+	// NormRuleHanPairs is NormRuleStemArabic, and a run of Han characters is cut into its overlapping pairs before
+	// the index — 公共图书馆 is 公共 共图 图书 书馆 — on both sides of a search alike: a query's 图书馆 is 图书 书馆,
+	// which the document's run holds. A run of one character stands as itself, and a run beside another script's
+	// letter or a digit is cut from it. It is the store's rule: a base made under the rule before it was made
+	// without the cut, and is made again by the pass.
+	NormRuleHanPairs
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
-// terms — cut where the rule says a term is two (termEnd) — and each term is normalised by normTerm. The terms
-// are joined by one space, which is all that tokeniser needs. Nothing is allocated but the result.
+// terms — cut where the rule says a term is two (termEnd), and from NormRuleHanPairs on a run of Han characters
+// into its overlapping pairs — and each term is normalised by normTerm. The terms are joined by one space, which is
+// all that tokeniser needs. Nothing is allocated but the result.
 func normWordsBy(text string, rule NormRule) string { return normWordsWith(text, rule, normTerm) }
 
 // normWordsQuery normalises the text of a query: as the index's words are, save that a term of ASCII letters alone
@@ -134,21 +145,48 @@ func normWordsWith(text string, rule NormRule, term func(string, NormRule) strin
 				b.WriteByte(' ')
 			}
 			b.WriteString(term(run[start:next], rule))
-			start = next
+			start += termStep(run[start:next], run[next:], rule)
 		}
 		text = text[end:]
 	}
 	return b.String()
 }
 
+// termStep is how far a run is read past its first term, rest being what the run holds after it: the term's own
+// length — and, under NormRuleHanPairs, one character past a pair of Han characters that the run continues after
+// in the script, where the next pair begins. The pairs overlap; no other term does. A pair that ends the run of
+// Han characters is read whole: the one character that would be left is in it — 公共图书馆 is four pairs.
+func termStep(first, rest string, rule NormRule) int {
+	if rule >= NormRuleHanPairs && rest != "" {
+		r, w := utf8.DecodeRuneInString(first)
+		r2, w2 := utf8.DecodeRuneInString(first[w:])
+		if isHan(r) && isHan(r2) && w+w2 == len(first) {
+			if r3, _ := utf8.DecodeRuneInString(rest); isHan(r3) {
+				return w
+			}
+		}
+	}
+	return len(first)
+}
+
 // termEnd is the length of the first term of a run of term runes: the whole run when the rule cuts nothing in
 // it. A cut is before an upper-case letter that follows a lower-case letter or a digit, before the last
 // capital of a run of capitals that two lower-case letters follow at least — a run of capitals stays one term,
 // at the end of a word and before the one letter of a plural (APIs) — and, from NormRuleDigit on, where a
-// digit and a letter meet. The first letter is never cut.
+// digit and a letter meet. The first letter is never cut. From NormRuleHanPairs on, a term that begins with a
+// Han character is a pair of two — the run's cut — or the one character that ends the run.
 func termEnd(part string, rule NormRule) int {
 	if rule == NormRuleWhole {
 		return len(part)
+	}
+	if rule >= NormRuleHanPairs {
+		if r, w := utf8.DecodeRuneInString(part); isHan(r) {
+			r2, w2 := utf8.DecodeRuneInString(part[w:])
+			if !isHan(r2) {
+				return w // 人 stands as itself
+			}
+			return w + w2 // 公共 of 公共图书馆
+		}
 	}
 	var before, prev rune
 	for i, r := range part {
@@ -175,6 +213,8 @@ func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
 		return true // HTTPServer, JSONParser: the last capital of a run begins a word
 	case rule >= NormRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
 		return true // bge3, E4021
+	case rule >= NormRuleHanPairs && isHan(r) != isHan(prev):
+		return true // AI公共图书馆, 3公共: the run of Han characters is cut by its own rule
 	}
 	return false
 }
