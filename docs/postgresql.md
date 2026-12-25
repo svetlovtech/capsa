@@ -689,8 +689,11 @@ judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
 
 A refused write writes no row, and a row that cannot be written takes the write
 back with it. A write of unchanged content writes no version and changes no row of
-the concept; its audit row alone is written, when there is one — with one
-exception, a file of a connection: where the write carries one, the file's row is
+the concept; its audit row alone is written, when there is one — with two
+exceptions. A task's addressee: where the row's column differs from its file's
+key, the write sets the column, under the version it read and the lease rule — a
+lease of another token refuses it as it refuses a changed write. A file of a
+connection: where the write carries one, the file's row is
 set anew where its facts ask for it (the source hash alone moved, or the row was
 gone and the file is back), and the audit row is written only where that row moved
 or its mark did. A write whose statement found

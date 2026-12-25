@@ -232,3 +232,66 @@ func TestListTasksAddressedOverEveryBundle(t *testing.T) {
 		assert.Equal(t, "kb", v.Bundle, "a bundle outside the restriction is not among them")
 	}
 }
+
+// A task's column follows its file on a write of the file's own bytes too. A row stored before the column was
+// filled — the key in the content, the column empty — takes its addressee from an assign of the login the file
+// already names, though no byte changes and no version is made: the task is in the addressee's listing from then,
+// and a claim by path of a token of the installation is refused. The repair is a write under the lease's rule: a
+// claimed task is its holder's alone.
+func TestTaskAssignSetsTheColumnOverUnchangedBytes(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	_, err := svc.console.AddUser(t.Context(), "cli:user", "bob", testPassword)
+	require.NoError(t, err)
+	v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for bob", Assign: "bob"})
+	require.NoError(t, err)
+	key := f.slug + "/" + v.Path
+	stage := func() {
+		t.Helper()
+		_, err := f.db.ExecContext(t.Context(), `UPDATE concepts SET assignee = NULL WHERE key = $1`, key)
+		require.NoError(t, err)
+	}
+
+	// The row as a task stored before the column was filled stands: the file names the addressee, the column does not.
+	stage()
+	rows, _, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Assignee: "bob", Status: "all"})
+	require.NoError(t, err)
+	require.Empty(t, rows, "the listing reads the column")
+	before, err := f.repo.GetConceptOf(t.Context(), f.base(t), v.Path)
+	require.NoError(t, err)
+
+	// An assign of the login the file names writes the file's own bytes: no version is made, and the column is set.
+	view, err := svc.AssignTask(t.Context(), writer, "kb", v.Path, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, before.Version, view.Version, "no version is made over unchanged bytes")
+	stored, err := f.repo.GetConceptOf(t.Context(), f.base(t), v.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "bob", stored.Assignee, "the column takes the file's addressee")
+	assert.Equal(t, before.Content, stored.Content, "the file is the same")
+	rows, _, err = svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Assignee: "bob", Status: "all"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "the task is in its addressee's listing")
+	_, err = svc.ClaimTask(t.Context(), writer, "kb", v.Path, "")
+	require.ErrorIs(t, err, ErrForbidden, "a token of the installation cannot claim it by path now")
+	assert.Contains(t, err.Error(), "bob", "the refusal names the addressee")
+
+	// Under the lease's rule: a claimed task's column is its holder's alone to set — another token's assign is
+	// refused as every write of a claimed task is, and the column stays.
+	bobs := token(t, svc, store.ScopeWrite)
+	bobs.UserLogin = "bob" // the token was made for the addressee's account
+	_, err = svc.ClaimTask(t.Context(), bobs, "kb", v.Path, "")
+	require.NoError(t, err)
+	stage()
+	_, err = svc.AssignTask(t.Context(), writer, "kb", v.Path, "bob")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "held by another token")
+	stored, err = f.repo.GetConceptOf(t.Context(), f.base(t), v.Path)
+	require.NoError(t, err)
+	assert.Empty(t, stored.Assignee, "a refused write writes nothing")
+	_, err = svc.AssignTask(t.Context(), bobs, "kb", v.Path, "bob")
+	require.NoError(t, err, "the holder's assign sets it")
+	stored, err = f.repo.GetConceptOf(t.Context(), f.base(t), v.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "bob", stored.Assignee)
+}

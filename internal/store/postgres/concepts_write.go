@@ -18,7 +18,7 @@ import (
 // The concept write: one transaction. The concept's row is written by one statement that carries its guards — the
 // version the write read, and the lease rule — then what hangs under it (the version, the chunks, the links, the
 // tags, the near queue, the note of a handoff), and last the audit row; or none of it is. A write that changed
-// nothing writes nothing but its row.
+// nothing writes nothing but its row — and a task's addressee's column where the row's differs from its file's.
 //
 // A write whose statement found the concept moved on since its read — another writer got there first — is read
 // again and sent again, a bounded number of times (writeRounds). So is a write that was the victim of a cycle of
@@ -271,7 +271,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		case stored.ContentHash == c.ContentHash && !stored.Trashed:
 			// Unchanged, at or past the version the caller read: nothing is written but the row — and an asset of the
 			// connection kind writes its row only where the row moved: set anew by its facts, a mark moved, a row
-			// claimed. Every other write's row stands as it always did.
+			// claimed. Every other write's row stands as it always did. A task's addressee's column follows its file.
 			moved := true
 			if o.Asset != nil {
 				// The concept's row at the version read, before its file's row: a gone-write may hold it since
@@ -287,6 +287,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				var err error
 				if moved, err = renewAsset(ctx, tx, stored.ID, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
+				}
+			}
+			if isTask && stored.Assignee != assignee {
+				if err := setAssignee(ctx, tx, c, stored, assignee, o); err != nil {
+					return res, read, false, err
 				}
 			}
 			if o.Audit != nil && (o.Asset == nil || o.Asset.Kind != store.AssetConnection || moved) {
@@ -591,6 +596,49 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 		return fmt.Errorf("upsert concept: %w", err)
 	}
 	return writeUnder(ctx, tx, stored.ID, slug, stored.Version+1, actor, o, c)
+}
+
+// setAssignee writes the addressee's column of a task whose write changed nothing else — the content is the
+// stored one — where the row's differs from its file's: a task stored before the column was filled takes its
+// addressee from a write of its file. The statement stands where a changed write's does, under the version the
+// write read and the lease rule: a lease of another token refuses it as it refuses that one. No version is made.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func setAssignee(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, assignee string, o store.WriteOptions) error {
+	args := []any{assignee, stored.ID, stored.Version}
+	query := `UPDATE concepts SET assignee = NULLIF($1, '') WHERE id = $2 AND version = $3`
+	rule, token, guarded := leaseRule(o, len(args)+1)
+	why := []any{stored.ID}
+	if guarded {
+		if token != nil {
+			args, why = append(args, token), append(why, token)
+		}
+		//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
+		query += ` AND ` + rule
+	}
+	written, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("upsert concept: %w", mapErr(err))
+	}
+	if n, err := written.RowsAffected(); err != nil || n == 0 {
+		// Nothing was written: the concept moved on since the read, or the lease rule refused the write.
+		var version int
+		var passes bool
+		diagnostic, _, _ := leaseRule(o, 2)
+		err := tx.QueryRowContext(ctx, `SELECT version, `+diagnostic+` FROM concepts WHERE id = $1`, why...).Scan(&version, &passes)
+		switch {
+		case errors.Is(err, sql.ErrNoRows) && o.ExpectedVersion > 0:
+			return &store.VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+		case errors.Is(err, sql.ErrNoRows), err == nil && version != stored.Version:
+			return errWriteAgain
+		case err != nil:
+			return fmt.Errorf("upsert concept: %w", mapErr(err))
+		case !passes:
+			return store.ErrLeaseHeld
+		}
+		return errWriteAgain
+	}
+	return nil
 }
 
 // writeUnder is what hangs under a concept the write made: its links and tags, and its version.
