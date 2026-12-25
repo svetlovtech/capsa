@@ -119,7 +119,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 		if err != nil {
 			return nil, err
 		}
-		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.UserLogin, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 		if err != nil {
 			return nil, wrap("claim next task", err)
 		}

@@ -362,7 +362,7 @@ type Tasks interface {
 	ListTaskNotes(ctx context.Context, conceptID, before int64, limit int) ([]TaskNote, error)
 	CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error)
 	TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error)
-	ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
+	ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, account, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
 	FillTaskRanks(ctx context.Context) (filled int, err error)
 	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
 	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)

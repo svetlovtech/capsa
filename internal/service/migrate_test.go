@@ -798,11 +798,11 @@ type moveBeforeQueue struct {
 	answered error
 }
 
-func (m *moveBeforeQueue) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+func (m *moveBeforeQueue) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, account, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
 	if m.armed.CompareAndSwap(true, false) {
 		m.moved()
 	}
-	got, ok, err := m.Store.ClaimNextReadyTaskIn(ctx, b, prefix, tokenID, who, lease, opts...)
+	got, ok, err := m.Store.ClaimNextReadyTaskIn(ctx, b, prefix, account, tokenID, who, lease, opts...)
 	m.answered = err
 	return got, ok, err
 }

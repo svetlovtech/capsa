@@ -30,6 +30,18 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("a task's delete drops its notes", func(t *testing.T) { taskDeleteDropsItsNotes(t, newStore(t)) })
 	t.Run("the queue hands the first ready task", func(t *testing.T) { claimNextReadyTask(t, newStore(t)) })
 	t.Run("the queue is in the board's order", func(t *testing.T) { claimNextReadyTaskIsTheBoardsOrder(t, newStore(t)) })
+	t.Run("a task's addressee is written, read and listed", func(t *testing.T) {
+		taskAssigneeIsWrittenReadAndListed(t, newStore(t))
+	})
+	t.Run("a malformed addressee is refused, nothing written", func(t *testing.T) {
+		taskAssigneeMalformedIsRefused(t, newStore(t))
+	})
+	t.Run("a task with no addressee is addressed to nobody", func(t *testing.T) {
+		taskWithoutAssigneeIsAddressedToNobody(t, newStore(t))
+	})
+	t.Run("the queue passes over a task addressed to another", func(t *testing.T) {
+		claimNextReadyTaskPassesOverAnotherAddressed(t, newStore(t))
+	})
 	t.Run("three workers pull three different tasks", func(t *testing.T) {
 		claimNextReadyTaskConcurrently(t, newStore(t))
 	})
