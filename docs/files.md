@@ -120,10 +120,14 @@ is, and `memory_get` reads it as any concept's. Its state is `read` at an
 upload, whatever the format: a picture is one chunk of an empty text, sent to
 no text model — its chunk pending, its vector a multimodal model's (§8's last
 row) — and a format no reader takes is stored with its facts alone and no
-chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
-`?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the
-sources and their connections and an image's vector. The console's page stands
-(§8). The S3 store stands (§2).
+chunk. The console's page stands (§8). The S3 store stands (§2). **Built since
+that reading (read on 2026-12-25):** `memory_file` (`internal/mcp/files.go`);
+the read door `GET /api/v1/bundles/{slug}/assets/{path…}` with `?content=1`,
+by the concept's path (`internal/api/assets.go`); `capsa stats`'
+`assets_unread` and `image_unembedded` (`internal/service/stats.go`); the
+sources and their connections (`internal/source`,
+`internal/service/connections.go`); a picture's vector
+(`internal/service/index_images.go`).
 
 ### 1. The asset
 

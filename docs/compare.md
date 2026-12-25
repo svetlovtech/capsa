@@ -45,7 +45,7 @@ A figure of another's benchmark stays where it was measured: its corpus, its jud
 In capsa's own words, each with the page that says why:
 
 - Not a service for many: one person or a small team and their agents, not a store for tenants ([docs/design.md](design.md)).
-- Not a home for files: a PDF, an image or a binary is read outside, by the agent with its own tools ([Why capsa](../README.md#why-capsa)).
+- Not a reader of its own: a file is stored as written and its text is read by a reader of its format, never a model; a scan or a picture is stored and not read, and the operator's OCR writes its text ([Why capsa](../README.md#why-capsa), [docs/files.md](files.md)).
 - No TLS of its own, and no rate limiting of the routes but the console's login: the reverse proxy in front of capsa does both ([docs/hardening.md](hardening.md)).
 - No restored versions: `memory_get` reads a version and a write stores what was read ([docs/mcp.md](mcp.md)).
 - The database's volume and its backups are the host's to protect ([docs/hardening.md](hardening.md)).
