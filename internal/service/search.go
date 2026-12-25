@@ -260,6 +260,8 @@ type search struct {
 	identity  vectorIdentity
 	shown     shownCounter
 	counted   searchCounter
+	// breakers is the provider's breaker: the failures that time can change, and the pause they open.
+	breakers *breaker
 }
 
 // shownCounter grows the reads of the concepts a search showed: the service's countShown. The search asks for that
@@ -282,7 +284,8 @@ func newSearch(repo store.Store, logger *slog.Logger, maxLimit, defaultLimit, re
 	return &search{repo: repo, logger: logger, maxLimit: maxLimit, defaultLimit: defaultLimit,
 		rerankCandidates: rerankCandidates, rerankMinScore: rerankMinScore, rerankWords: rerankWords,
 		rerankVector: rerankVector, reranker: reranker, perBase: perBase, providers: providers, bundles: bundles,
-		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted}
+		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted,
+		breakers: newBreaker()}
 }
 
 // Search is the search's method, reached through the service: it ranks the chunks of the allowed bundles against

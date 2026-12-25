@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- A search does not ask an embeddings provider that timed out again for sixty seconds: the words answer at once and `fallback_reason` says so; one request asks it again after the pause, and `memory_health` answers the provider's breaker in `embeddings`.
+
 ## [0.8.0] - 2026-12-24
 
 A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memory_file`, the Files screen, a folder followed at Google Drive, Dropbox or Yandex Disk, S3 as a file store; a delete puts a document in the trash and `memory_restore` brings it back, and the last N versions of a document are kept; the Reads screen tells who read what and an inspected read leaves no row; the doors answer more — `memory_move`, `memory_merge`, `memory_links`, `memory_context`, the outline and the several documents of `memory_get`, the filters of a search, a token's webhook — and `capsa hub` is one door to several servers; the console gains the notification centre, Home's week, Tree, the Eval screen, the page of duplicates and the Replay on the galaxy's stage; the linter warns of personal data and of a date of record, checks external URLs by a flag and refuses a write it answers with an error; SciFact's part is a gate of CI.

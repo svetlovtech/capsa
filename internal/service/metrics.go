@@ -27,6 +27,8 @@ const (
 	fallbackVectorFailed   = "vector_failed"
 	fallbackWordFailed     = "word_failed"
 	fallbackRerankerFailed = "reranker_failed"
+	// fallbackProviderSkipped is the provider not asked: its breaker stands open after a failure that can change.
+	fallbackProviderSkipped = "provider_skipped"
 )
 
 // The reasons a lease is released, by what released it.
@@ -70,7 +72,7 @@ func countsOf() *serviceCounts {
 			"The searches answered, by the door they came through and by the mode that answered.", door, mode)
 		counts.fallbacks = m.Counters("capsa_search_requests_fallback_total",
 			"The searches answered by another leg than the one asked for, by door, by mode and by the class of the reason.",
-			door, mode, metrics.Label{Name: "reason", Values: []string{fallbackNoProvider, fallbackProviderFailed, fallbackVectorFailed, fallbackWordFailed, fallbackRerankerFailed}})
+			door, mode, metrics.Label{Name: "reason", Values: []string{fallbackNoProvider, fallbackProviderFailed, fallbackProviderSkipped, fallbackVectorFailed, fallbackWordFailed, fallbackRerankerFailed}})
 		counts.releases = m.Counters("capsa_lease_releases_total", "The task leases released, by what released them.",
 			metrics.Label{Name: "reason", Values: []string{releaseExpired, releaseReleased, releaseCompleted, releaseFailed}})
 	})
