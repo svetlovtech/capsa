@@ -37,8 +37,8 @@ func TestStemES(t *testing.T) {
 		// A pronoun on a verb form, and the forms in y.
 		{"haciendola", "hac"}, {"haciendo", "hac"}, {"mostrandolo", "mostr"},
 		{"construyendo", "construu"}, {"construyeron", "construu"},
-		// The u of a gu; an ending short of RV stands.
-		{"guen", "guen"}, {"ague", "agu"}, {"guo", "gu"},
+		// An ending short of RV stands: guen, guo.
+		{"guen", "guen"}, {"ague", "agu"}, {"guo", "guo"},
 		// A word with no vowel, or nothing in RV, stands.
 		{"y", "y"}, {"ya", "ya"}, {"pq", "pq"},
 	}
