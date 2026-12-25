@@ -156,7 +156,7 @@ var frVerbEndings = []frEnding{
 
 // frMatch answers the ending of the table that ends w and begins at or after from — the longest when more than
 // one does — and its length; nil when none does. A list is read whole, as the definition's among reads it.
-func frMatch(w string, from int, table []frEnding) (*frEnding, int) {
+func frMatch(w string, from int, table []frEnding) (hit *frEnding, end int) {
 	var found *frEnding
 	n := 0
 	for i := range table {
@@ -169,7 +169,7 @@ func frMatch(w string, from int, table []frEnding) (*frEnding, int) {
 }
 
 // frVerbSuffix is step 2b: the endings of the forms of the first group, and ions, in RV. It answers the word and
-// whether an ending went. An ending matched whose condition fails fails the step: a shorter one is not tried.
+// whether an ending went. An ending matched whose condition fails brings the step down: a shorter one is not tried.
 func frVerbSuffix(w string, pv, p2 int) (string, bool) {
 	e, n := frMatch(w, pv, frVerbEndings)
 	if e == nil {
@@ -188,7 +188,7 @@ func frVerbSuffix(w string, pv, p2 int) (string, bool) {
 		}
 	}
 	stem := w[:cut]
-	if e.kind == frVerbA && strings.HasSuffix(stem, "e") && len(stem)-1 >= pv {
+	if e.kind == frVerbA && strings.HasSuffix(stem, "e") && len(stem) > pv {
 		stem = stem[:len(stem)-1]
 	}
 	return stem, true
@@ -266,7 +266,7 @@ func frStdPut(kind uint8) string {
 }
 
 // frStandardSuffix is the standard step: the endings of nouns, adjectives and adverbs. It answers the word and
-// whether the step succeeded. An ending matched whose condition fails fails the step; three of them fail it on
+// whether the step succeeded. An ending matched whose condition fails brings the step down; three of them fail it on
 // purpose after they changed the word, and answer the word as they left it. A vowel that stands before an ending
 // is looked for in RV: the test of the definition, v RV.
 func frStandardSuffix(w string, pv, p1, p2 int) (string, bool) {
@@ -307,7 +307,7 @@ func frStandardSuffix(w string, pv, p1, p2 int) (string, bool) {
 			return stem + frStdPut(e.kind), false
 		}
 	case frStdMent:
-		if cut > 0 && cut-1 >= pv && before {
+		if cut > 0 && cut > pv && before {
 			return stem, false
 		}
 	}

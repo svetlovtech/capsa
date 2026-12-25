@@ -178,6 +178,7 @@ func normTerm(term string, rule NormRule) string {
 	t := strings.ToLower(term)
 	if rule >= NormRuleStem {
 		switch langOf(t) {
+		case wordNone:
 		case wordEN:
 			return stemEN(t)
 		case wordFR:

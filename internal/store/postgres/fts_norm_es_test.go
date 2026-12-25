@@ -31,7 +31,7 @@ func TestStemES(t *testing.T) {
 		{"total", "total"}, {"totales", "total"}, {"totalidad", "total"}, {"totalizaba", "totaliz"},
 		{"totalmente", "total"}, {"trabajador", "trabaj"}, {"trabajadoras", "trabaj"}, {"trabajando", "trabaj"},
 		// A step of its own.
-		{"logia", "log"}, {"logias", "log"}, {"instituciones", "institu"}, {"independencias", "independent"}, //nolint:misspell // Spanish
+		{"logia", "log"}, {"logias", "log"}, {"instituciones", "institu"}, {"independencias", "independent"},
 		{"ivamente", "iv"}, {"ativamente", "ativ"}, {"mentalmente", "mental"}, {"mental", "mental"},
 		{"idades", "idad"}, {"actividades", "activ"}, {"activas", "activ"}, {"activos", "activ"},
 		// A pronoun on a verb form, and the forms in y.

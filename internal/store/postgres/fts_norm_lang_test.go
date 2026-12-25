@@ -36,7 +36,7 @@ var langPairs = []struct {
 	{"es", "animales", "animal", "", true, true},
 	{"es", "trabajos", "trabajo", "", true, true},
 	{"es", "países", "país", "paises", true, true},
-	{"es", "decisiones", "decisión", "", true, true},
+	{"es", "decisiones", "decisión", "", true, true}, //nolint:misspell // Spanish
 	{"es", "días", "día", "dias", false, true},
 	{"es", "escuelas", "escuela", "", true, true},
 	{"es", "libros", "libro", "", true, true},
