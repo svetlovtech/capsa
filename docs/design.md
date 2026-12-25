@@ -162,7 +162,9 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   (`CAPSA_FTS_NORM`): a chunk's heading and text are stored lower-cased, `ё`
   made `е`, a Russian, an English, a French, a Spanish or an Arabic word reduced to
   its stem by the product's own Go stemmers — the word is sent to one by the letters it is
-  written with, its accents folded first, an Arabic word's article going before its stemmer runs; a word of another language is left
+  written with, its accents folded first, an Arabic word's article going before its stemmer runs
+  where the definition would take it — where it refuses it, four letters or fewer standing where its
+  prefixes' step reads, the stem is the definition's: اللغة is اللغ, apart from لغة; a word of another language is left
   as it is, lower-cased — and the query is made the same way, a query's word
   of ASCII letters alone asked with its French and its Spanish stem beside its
   English one; a word is found
