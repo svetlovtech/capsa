@@ -46,9 +46,9 @@ func taskAssigneeIsWrittenReadAndListed(t *testing.T, r store.Store) {
 	all, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
 	require.NoError(t, err)
 	require.Len(t, all, 2)
-	assert.Equal(t, "bob", all[0].Assignee)
-	assert.Equal(t, "tasks/for-bob", all[0].Path)
-	assert.Empty(t, all[1].Assignee, "the listing reads the column, never the file")
+	assert.Equal(t, "", all[0].Assignee, "tasks/for-anyone, first in path order, is addressed to nobody")
+	assert.Equal(t, "tasks/for-anyone", all[0].Path)
+	assert.Equal(t, "bob", all[1].Assignee, "the listing reads the column, never the file")
 	toBob, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Assignee: "bob"})
 	require.NoError(t, err)
 	require.Len(t, toBob, 1, "the listing keeps the tasks addressed to the account alone")
@@ -57,8 +57,14 @@ func taskAssigneeIsWrittenReadAndListed(t *testing.T, r store.Store) {
 	require.NoError(t, err)
 	assert.Empty(t, toAlice, "an account nothing is addressed to lists nothing")
 
-	// The same write with the addressee named empty: nobody's from now on, at the next version.
+	// A changed write of bob's task with the addressee named empty: nobody's from now on, at the next version. The file
+	// changes with it — the key leaves the frontmatter — and a write of an unchanged file is a no-op, whatever its
+	// properties say.
+	c, err = r.GetConceptOf(ctx, b, "tasks/for-bob")
+	require.NoError(t, err)
 	c.Assignee = ""
+	c.Body, c.Content = c.Body+" again", c.Content+"\n"
+	c.ContentHash = standInHash(c.Content)
 	_, err = r.UpsertConceptIn(ctx, c, b, actorAgent, store.WriteOptions{})
 	require.NoError(t, err)
 	toBob, err = r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Assignee: "bob"})

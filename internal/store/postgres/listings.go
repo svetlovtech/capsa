@@ -69,8 +69,11 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 			return fmt.Sprintf("$%d", len(args))
 		}, k, where[k]))
 	}
-	return query + strings.Join(wheres, "") + ` ORDER BY c.key`, args
+	return query + strings.Join(wheres, "") + orderByKey, args
 }
+
+// orderByKey closes every statement of listingQuery: a condition added after it is set before it.
+const orderByKey = ` ORDER BY c.key`
 
 // listBundle lists, in path order, the concepts of the bundle slug whose path is under prefix and after the cursor
 // after: with the type ("" any) and one of the statuses (nil: every one). limit of zero or less is every one.
@@ -81,13 +84,13 @@ func listingQuery(columns, keyCond string, keys []any, typ string, statuses []st
 func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, assignee string, where map[string]string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
 	_, never := s.currentLists()
 	// addressed keeps the tasks addressed to one account alone — the column the write keeps beside the rank; no account
-	// named, every row of the range is read.
+	// named, every row of the range is read. The condition stands before the order, as a where key's does.
 	addressed := func(q string, args []any) (string, []any) {
 		if assignee == "" {
 			return q, args
 		}
 		args = append(slices.Clone(args), assignee)
-		return q + fmt.Sprintf(` AND c.assignee = $%d`, len(args)), args
+		return strings.TrimSuffix(q, orderByKey) + fmt.Sprintf(` AND c.assignee = $%d`, len(args)) + orderByKey, args
 	}
 	read := func(q string, args ...any) (n int, last string, err error) {
 		rows, err := s.db.QueryContext(ctx, q, args...)
