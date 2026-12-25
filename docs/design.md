@@ -160,9 +160,12 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   provider is configured or the provider fails. It is BM25 by pg_textsearch
   under the tokeniser `simple`. By default the words are normalised
   (`CAPSA_FTS_NORM`): a chunk's heading and text are stored lower-cased, `ё`
-  made `е`, a Russian or an English word reduced to its stem by the product's
-  own Go stemmers — a word of another language is left as it is, lower-cased —
-  and the query is made the same way; a word is found
+  made `е`, a Russian, an English, a French or a Spanish word reduced to its stem by
+  the product's own Go stemmers — the word is sent to one by the letters it is
+  written with, its accents folded first; a word of another language is left
+  as it is, lower-cased — and the query is made the same way, a query's word
+  of ASCII letters alone asked with its French and its Spanish stem beside its
+  English one; a word is found
   in another case or form, the heading's words among them, and there is no
   prefix. While a chunk of the database has no normalised words, written with
   the setting off, the search reads a chunk's text as written and finds no less
