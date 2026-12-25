@@ -100,7 +100,7 @@ func taskAssigneeMalformedIsRefused(t *testing.T, r store.Store) {
 	require.NoError(t, err)
 	assert.Equal(t, before, c.Version, "the stored task stands as it was")
 	assert.Empty(t, c.Assignee)
-	assert.True(t, hasLease(t, r, id) == false, "and no lease was taken")
+	assert.False(t, hasLease(t, r, id), "and no lease was taken")
 }
 
 // A task stored without the property is addressed to nobody: no account's listing names it, and the queue hands it
