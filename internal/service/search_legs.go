@@ -117,10 +117,14 @@ func (s *search) withSimilar(ctx context.Context, repo store.Store, text string,
 // asWrittenLeg is the first fallback of an empty answer: the plain index asked with the text as written, over the
 // same filter and in the store the search read — the store sends no statement under its normalisation off, the plain
 // index being the search itself then. A word the normaliser cannot cut is found here: an identifier glued in lower
-// case. It is asked once for any query after an empty answer, and it answers alone: its rows stand as the word
-// search's, the mode is the word search's, and the fallback is named apart — the two BM25 indexes are not one
-// measure, so its score is merged with no normalised one, judged by no line of a base and kept by no history. ok is
-// false when it answered no row, or failed: its failure leaves the empty answer and is never the search's error.
+// case. It is asked once for any query after an empty answer, and it answers alone: its rows stand as the answer
+// and the fallback is named apart — the two BM25 indexes are not one measure, so its score is merged with no
+// normalised one, judged by no line of a base and kept by no history. It is a fallback, as the nearest words are,
+// and leaves the state's mode to the legs: they answered in the database and found nothing, and a state's mode is
+// the merge's contract (mergeStates) — another database's vectors then stand in the union, where a mode set here
+// sent the union to the words alone. The answer's mode is the word search's, named where the single answer is built
+// (answered). ok is false when it answered no row, or failed: its failure leaves the empty answer and is never the
+// search's error.
 func (s *search) asWrittenLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, width int, st *searchState) bool {
 	hits, err := repo.SearchFTSAsWritten(ctx, text, filter, width)
 	if err != nil {
@@ -131,7 +135,7 @@ func (s *search) asWrittenLeg(ctx context.Context, repo store.Store, text string
 		return false
 	}
 	st.hits, st.words, st.asWritten = hits, hits, true
-	st.mode, st.fallback, st.fallbackClass = modeFTS, fallbackAsWrittenReason, fallbackAsWritten
+	st.fallback, st.fallbackClass = fallbackAsWrittenReason, fallbackAsWritten
 	return true
 }
 

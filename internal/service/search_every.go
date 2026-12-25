@@ -120,7 +120,9 @@ func (s *search) searchEvery(ctx context.Context, dbs *everyBase, text string, f
 // where their statistics are alike. When one leg failed in a database and not in another the answers are of two
 // modes, whose scores compare no better than the legs' do: the union answers by the leg that answered in every
 // database, as one database answers by the leg that answered in it. A database that lost its vectors and another its
-// words is an error, as both legs failing in one database is. rows is the registry's row of each state's database.
+// words is an error, as both legs failing in one database is. A state's mode is this contract: the legs that answered
+// in its database, which a fallback of an empty answer — the words as written, the nearest words — leaves as it found
+// them, and the answer's own mode is named after the merge (answered). rows is the registry's row of each state's database.
 func mergeStates(states []searchState, rows []store.BundleDatabase) (searchState, error) {
 	for i := 1; i < len(states); i++ {
 		if states[i].mode != states[0].mode {

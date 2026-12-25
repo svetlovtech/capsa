@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // The standby of the word leg. The normaliser cuts a term where a capital stands, so memoryList stands as
@@ -137,4 +139,91 @@ func TestAnAnswerOfTheWordsAsWrittenStandsInTheUnionWhileNoDatabaseFoundARow(t *
 	assert.Equal(t, []string{"o2#0:7.00"}, named(st.hits), "a row the words found in a database stands alone: the plain score is merged with none")
 	assert.False(t, st.asWritten, "and the answer names no fallback")
 	assert.Empty(t, st.fallback)
+}
+
+// The fallback leaves its database's state in the mode of the legs that answered there — a state's mode is the
+// merge's contract —, and the answer names the word search's where the words as written are what answered (Search,
+// after the merge). So a database whose vectors answered and another whose words as written did are one union: a row
+// found anywhere sends the fallback back to nothing, and the vectors' answer stands.
+func TestAFallbackOfTheWordsAsWrittenKeepsItsDatabaseInTheModeOfItsLegs(t *testing.T) {
+	home := store.BundleDatabase{Bundle: store.Bundle{ID: "h", Slug: "home"}}
+	own := store.BundleDatabase{Database: "b_own_da1b528", Bundle: store.Bundle{ID: "o", Slug: "own"}}
+	rows := []store.BundleDatabase{home, own}
+	plain := searchState{mode: ModeHybrid, asWritten: true, hits: []store.Hit{{BundleID: "h", ConceptID: 1, Score: 9}},
+		fallback: fallbackAsWrittenReason, fallbackClass: fallbackAsWritten}
+	byVectors := searchState{mode: ModeHybrid, hits: []store.Hit{{BundleID: "o", ConceptID: 1, Score: float32(1.0 / 61.0)}},
+		vectors: []store.Hit{{BundleID: "o", ConceptID: 1, Score: 0.8}}, vecScore: map[hitKey]float32{{bundle: "o", concept: 1}: 0.8}}
+
+	st, err := mergeStates([]searchState{plain, byVectors}, rows)
+	require.NoError(t, err, "the legs answered in every database: one union, by no leg alone")
+	assert.Equal(t, ModeHybrid, st.mode, "the fallback set no mode")
+	assert.Equal(t, []store.Hit{{BundleID: "o", ConceptID: 1, Score: 1.0 / 61.0}}, st.hits, "the vectors' answer of the other database stands")
+	assert.False(t, st.asWritten, "a row found anywhere sends the fallback back to nothing")
+	assert.Empty(t, st.fallback, "and the answer names no fallback")
+
+	// No database found a row: the words as written answer, under the word search's mode.
+	st, err = mergeStates([]searchState{plain, {mode: ModeHybrid}}, rows)
+	require.NoError(t, err)
+	assert.Equal(t, ModeHybrid, st.mode, "the union keeps the legs' mode: the answer's is named after the merge")
+	assert.True(t, st.asWritten)
+	assert.Equal(t, fallbackAsWrittenReason, st.fallback)
+	st.answered()
+	assert.Equal(t, modeFTS, st.mode, "the answer of the words as written is the word search's")
+	st.asWritten = false
+	st.answered()
+	assert.Equal(t, modeFTS, st.mode, "the answer's mode is the state's where the words as written answered not")
+}
+
+// Two databases and the search names no base: in one the vector leg and the normalised words answer nothing — the
+// chunk waits for its vector, and the query is an identifier glued in lower case — and its words as written answer;
+// in the other the vectors answer. The answer is the vectors', under `hybrid`, and names no fallback. Before, the
+// fallback set its state's mode to the word search's: the union took two modes for the word leg's alone, and the
+// answer held no hit.
+func TestTheVectorsAnswerOfADatabaseStandsBesideAFallbackOfTheWordsAsWrittenInAnother(t *testing.T) {
+	home, db, dsn := teststore.StoreOnDB(t)
+	teststore.StandTemplate(t, db, dsn)
+	home.SetNormalisedWords(true)
+	open := teststore.BaseOpener(t, dsn)
+	normalised := func(ctx context.Context, database string) (store.Store, error) {
+		other, err := open(ctx, database)
+		if err == nil {
+			other.SetNormalisedWords(true)
+		}
+		return other, err
+	}
+	cfg := Config{DatabasePerBase: true, OpenDatabase: normalised}
+	svc := New(home, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), cfg)
+	t.Cleanup(func() { _ = svc.CloseBaseStores() })
+	// The base whose chunk waits for its vector is written with no provider: its vector leg has nothing to rank.
+	bare := New(home, nil, slog.New(slog.DiscardHandler), cfg)
+	t.Cleanup(func() { _ = bare.CloseBaseStores() })
+	ctx := t.Context()
+	glued, err := svc.CreateBundle(ctx, "agent", "glued", "", "")
+	require.NoError(t, err)
+	teststore.DropDatabases(t, db, store.DatabaseName(glued.ID, glued.Slug))
+	vault := &store.Bundle{ID: "0b7c2d3e-0000-4000-8000-00000000a51a", Slug: "vault", Title: "Vault", OKFVersion: "0.3", Settings: []byte(`{}`)}
+	_, err = home.StoreBundle(ctx, vault, nil)
+	require.NoError(t, err)
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, _, err = svc.PutConcept(ctx, writer, "vault", "backup", "---\ntype: Note\n---\nThe vault is copied to the standby host nightly.\n")
+	require.NoError(t, err)
+	_, _, err = bare.PutConcept(ctx, writer, "glued", "list", "---\ntype: Note\n---\nmemoryList answers the concepts a token may read.\n")
+	require.NoError(t, err)
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+
+	res, err := svc.Search(ctx, reader, &Query{Text: "memorylist", Mode: ModeHybrid})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1, "the vectors' answer of the one database stands")
+	assert.Equal(t, "vault/backup", res.Hits[0].Bundle+"/"+res.Hits[0].Path)
+	assert.Equal(t, ModeHybrid, res.Mode, "the legs that answered named the mode: the fallback of another database changed none")
+	assert.Empty(t, res.Fallback, "a row found anywhere sends the fallback back to nothing")
+	assert.Empty(t, res.Similar)
+
+	// The one database alone: its words as written answer, and the answer is the word search's.
+	res, err = svc.Search(ctx, reader, &Query{Text: "memorylist", Mode: ModeHybrid, Bundle: "glued"})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "list", res.Hits[0].Path)
+	assert.Equal(t, modeFTS, res.Mode, "the answer's mode where the words as written are what answered")
+	assert.Equal(t, fallbackAsWrittenReason, res.Fallback)
 }

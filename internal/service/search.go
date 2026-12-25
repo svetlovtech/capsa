@@ -237,6 +237,17 @@ type searchState struct {
 	stores map[string]*store.BundleDatabase
 }
 
+// answered names the answer's mode where the single answer is built, after the merge: the word search's where the
+// words as written are what answered — their rows stand under `fts` — and the state's elsewhere. A state's mode is
+// the merge's contract, the legs that answered in its database, which a fallback of an empty answer leaves as it
+// found it; the answer's mode is what Result.Mode names, what the reranker's switch reads and the query log's row
+// keeps.
+func (st *searchState) answered() {
+	if st.asWritten {
+		st.mode = modeFTS
+	}
+}
+
 // FallbackSimilar is what Result.Similar says when the nearest words answered.
 const FallbackSimilar = "similar"
 
@@ -328,6 +339,7 @@ func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Resul
 	if err != nil {
 		return nil, err
 	}
+	st.answered()
 	// The line of the base the words are judged by: read once for the answer, whatever leg gave it — only a
 	// word answer is judged (wordDoubt).
 	st.threshold = s.baseThreshold(ctx, filter.BundleID)
