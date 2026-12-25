@@ -29,7 +29,14 @@ const (
 	fallbackRerankerFailed = "reranker_failed"
 	// fallbackProviderSkipped is the provider not asked: its breaker stands open after a failure that can change.
 	fallbackProviderSkipped = "provider_skipped"
+	// fallbackAsWritten is the normalised words answering no row and the plain index — the text as written —
+	// answering in their place (fallbackAsWrittenReason).
+	fallbackAsWritten = "words_as_written"
 )
+
+// fallbackAsWrittenReason is what an answer of the plain index names: the normalised words found nothing, and the
+// text was asked as written of the index over a chunk's text. Its class is fallbackAsWritten.
+const fallbackAsWrittenReason = "the normalised words found nothing; asked as written"
 
 // The reasons a lease is released, by what released it.
 const (
@@ -72,7 +79,7 @@ func countsOf() *serviceCounts {
 			"The searches answered, by the door they came through and by the mode that answered.", door, mode)
 		counts.fallbacks = m.Counters("capsa_search_requests_fallback_total",
 			"The searches answered by another leg than the one asked for, by door, by mode and by the class of the reason.",
-			door, mode, metrics.Label{Name: "reason", Values: []string{fallbackNoProvider, fallbackProviderFailed, fallbackProviderSkipped, fallbackVectorFailed, fallbackWordFailed, fallbackRerankerFailed}})
+			door, mode, metrics.Label{Name: "reason", Values: []string{fallbackNoProvider, fallbackProviderFailed, fallbackProviderSkipped, fallbackVectorFailed, fallbackWordFailed, fallbackRerankerFailed, fallbackAsWritten}})
 		counts.releases = m.Counters("capsa_lease_releases_total", "The task leases released, by what released them.",
 			metrics.Label{Name: "reason", Values: []string{releaseExpired, releaseReleased, releaseCompleted, releaseFailed}})
 	})

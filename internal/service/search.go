@@ -220,6 +220,9 @@ type searchState struct {
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool
+	// asWritten says the plain index answered: the normalised words found no row, and the text was asked as written.
+	// Its score is another index's than the base's history: judged by no line and kept by no history.
+	asWritten bool
 	// threshold is the base's line for a word answer — the fifth percentile of its history (wordThreshold) —
 	// and zero when the base has none: under it a best BM25 score is the answer's doubt.
 	threshold float32
@@ -232,6 +235,17 @@ type searchState struct {
 	// which a later batch may have closed. Nothing resolves a store from a concept's id.
 	repo   store.Store
 	stores map[string]*store.BundleDatabase
+}
+
+// answered names the answer's mode where the single answer is built, after the merge: the word search's where the
+// words as written are what answered — their rows stand under `fts` — and the state's elsewhere. A state's mode is
+// the merge's contract, the legs that answered in its database, which a fallback of an empty answer leaves as it
+// found it; the answer's mode is what Result.Mode names, what the reranker's switch reads and the query log's row
+// keeps.
+func (st *searchState) answered() {
+	if st.asWritten {
+		st.mode = modeFTS
+	}
 }
 
 // FallbackSimilar is what Result.Similar says when the nearest words answered.
@@ -325,6 +339,7 @@ func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Resul
 	if err != nil {
 		return nil, err
 	}
+	st.answered()
 	// The line of the base the words are judged by: read once for the answer, whatever leg gave it — only a
 	// word answer is judged (wordDoubt).
 	st.threshold = s.baseThreshold(ctx, filter.BundleID)
@@ -385,7 +400,9 @@ func cutToRunes(s string, n int) string {
 // 12.9 (2026-12-05). Nothing reads either back to decide anything.
 func (s *search) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
 	var top *float32
-	if len(st.hits) > 0 {
+	// An answer of the plain index keeps no best score: its BM25 is another index's, and a base's line is read from
+	// the normalised words' scores alone — the two are not one measure.
+	if len(st.hits) > 0 && !st.asWritten {
 		top = &st.hits[0].Score
 	}
 	// The row keeps the search's own signal: low with a result, and never without one. A reader of what

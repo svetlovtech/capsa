@@ -60,7 +60,7 @@ func TestTheSearchHoldsWhatItReads(t *testing.T) {
 		"vectorIdentity": 1, "shownCounter": 1, "searchCounter": 1}, interfaces, "the seven interfaces, each declared once")
 	assert.Equal(t, map[string]int{"bundle": 1, "embedProvider": 2, "storesOfEveryBase": 1, "holdRows": 2, "holdStore": 1,
 		"chunkIdentity": 2, "countShown": 1, "countSearch": 1}, throughField, "each call that crosses is read on the field of its interface")
-	assert.Equal(t, map[string]int{search: 20}, methods, "the search's twenty methods on the search")
+	assert.Equal(t, map[string]int{search: 21}, methods, "the search's twenty-one methods on the search")
 	assert.Equal(t, map[string]bool{"Search": true}, onService, "on the service, in the five files: the one forwarder alone")
 
 	// New makes the search and feeds it the service behind its eight interfaces: the settings as New normalized them.
