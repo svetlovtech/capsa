@@ -184,14 +184,15 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 		return nil, res, err
 	}
 	made, audited := standing, audit != nil
-	if standing == nil && fs != nil {
+	switch {
+	case standing == nil && fs != nil:
 		if _, err := tx.ExecContext(ctx, putBlobRowSQL, b.ID, sum, size, mediaType); err != nil {
 			return nil, res, fmt.Errorf("put blob: %w", mapErr(err))
 		}
 		if made, err = blobMetaIn(ctx, tx, b.ID, sum); err != nil {
 			return nil, res, err
 		}
-	} else if standing == nil {
+	case standing == nil:
 		pr, pw := io.Pipe()
 		sent := make(chan error, 1)
 		go func() { sent <- sendBlob(pw, b.ID, sum, size, mediaType, r) }()
@@ -225,8 +226,10 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 				return nil, res, err
 			}
 		}
-	} else if w == nil {
-		return made, res, nil
+	default:
+		if w == nil {
+			return made, res, nil
+		}
 	}
 	var revived bool
 	if w != nil {
@@ -303,7 +306,7 @@ func blobRowIn(ctx context.Context, q querier, bundleID, sum string) (*blobRow, 
 	if err != nil {
 		return nil, fmt.Errorf("the blob's row: %w", mapErr(err))
 	}
-	return &blobRow{BlobMeta: store.BlobMeta{SHA256: sum, Size: size, MediaType: mediaType, CreatedAt: utc(createdAt)}, moved: moved}, nil
+	return &blobRow{store.BlobMeta{SHA256: sum, Size: size, MediaType: mediaType, CreatedAt: utc(createdAt)}, moved}, nil
 }
 
 // GetBlob is Store.GetBlob. The copy runs on a connection of its own until the stream is closed: the goroutine

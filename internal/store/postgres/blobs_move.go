@@ -6,7 +6,7 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"sync"
+	"sync/atomic"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -31,9 +31,8 @@ const unmoveBlob = `UPDATE blobs SET content = NULL WHERE bundle_id = $1 AND sha
 // made before the failure are not counted twice — they no longer wait. Two processes may each run a pass, and each
 // then writes of what it moved.
 type blobPass struct {
-	mu     sync.Mutex
-	moved  int
-	failed int
+	moved  atomic.Int64
+	failed atomic.Int64
 }
 
 // MoveBlobs is Store.MoveBlobs.
@@ -45,11 +44,10 @@ func (s *Store) MoveBlobs(ctx context.Context, after *store.BlobCursor, limit in
 	if limit <= 0 {
 		return out, nil
 	}
-	s.blobPass.mu.Lock()
 	if after == nil || *after == (store.BlobCursor{}) {
-		s.blobPass.moved, s.blobPass.failed = 0, 0
+		s.blobPass.moved.Store(0)
+		s.blobPass.failed.Store(0)
 	}
-	s.blobPass.mu.Unlock()
 	fs := s.fileStoreOf()
 	if fs == nil {
 		// Nothing to move to: the answer counts what waits.
@@ -71,24 +69,20 @@ func (s *Store) MoveBlobs(ctx context.Context, after *store.BlobCursor, limit in
 		out.Moved++
 		out.Last = store.BlobCursor{BundleID: row.bundleID, SHA256: row.sum}
 	}
-	s.blobPass.mu.Lock()
-	s.blobPass.moved += out.Moved
-	s.blobPass.failed += len(out.Failed)
+	s.blobPass.moved.Add(int64(out.Moved))
+	s.blobPass.failed.Add(int64(len(out.Failed)))
 	if more {
-		s.blobPass.mu.Unlock()
 		return out, nil
 	}
-	// The pass is over: its counts are the row's, and the next pass begins from zero.
-	moved, failed := s.blobPass.moved, s.blobPass.failed
-	s.blobPass.moved, s.blobPass.failed = 0, 0
-	s.blobPass.mu.Unlock()
+	// The pass is over: its counts are the row's, read and zeroed in one step, and the next pass begins from zero.
+	moved, failed := s.blobPass.moved.Swap(0), s.blobPass.failed.Swap(0)
 	// The end of the pass: what still waits, and its one row — when something moved.
 	out.Complete = failed == 0
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM blobs WHERE content IS NOT NULL`).Scan(&out.Waiting); err != nil {
 		return nil, fmt.Errorf("move blobs: %w", mapErr(err))
 	}
 	if moved > 0 && audit != nil {
-		if err := s.auditBlobMove(ctx, *audit, moved, out.Waiting, out.Complete); err != nil {
+		if err := s.auditBlobMove(ctx, *audit, int(moved), out.Waiting, out.Complete); err != nil {
 			return nil, err
 		}
 	}
