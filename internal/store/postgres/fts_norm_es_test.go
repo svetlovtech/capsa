@@ -35,7 +35,7 @@ func TestStemES(t *testing.T) {
 		{"ivamente", "iv"}, {"ativamente", "ativ"}, {"mentalmente", "mental"}, {"mental", "mental"},
 		{"idades", "idad"}, {"actividades", "activ"}, {"activas", "activ"}, {"activos", "activ"},
 		// A pronoun on a verb form, and the forms in y.
-		{"haciendola", "haciendo"}, {"haciendo", "hac"}, {"mostrandolo", "mostr"},
+		{"haciendola", "hac"}, {"haciendo", "hac"}, {"mostrandolo", "mostr"},
 		{"construyendo", "construu"}, {"construyeron", "construu"},
 		// The u of a gu; an ending short of RV stands.
 		{"guen", "guen"}, {"ague", "agu"}, {"guo", "gu"},
