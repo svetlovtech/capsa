@@ -153,7 +153,7 @@ func TestTheLangSetsThroughTheWordSearch(t *testing.T) {
 		var words sql.NullString
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
 			WHERE c.key = $1 AND k.ord = 0`, slug+"/notes/doc").Scan(&rule, &words))
-		assert.Equal(t, int16(NormRuleStemLang), rule, p.doc)
+		assert.Equal(t, int16(NormRuleStemArabic), rule, p.doc)
 		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, NormRuleStemLang)), "%s: %q", p.doc, words.String)
 
 		questions := []struct {
@@ -220,7 +220,7 @@ func TestABaseOfTheRuleBeforeIsMadeAgainWithTheStemmers(t *testing.T) {
 	assert.Equal(t, int16(NormRuleStem), rule)
 	assert.True(t, strings.HasPrefix(words.String, "décisions"), words.String)
 
-	underRule(s, NormRuleStemLang)
+	underRule(s, NormRuleStemArabic)
 	assert.True(t, s.normWaiting.Load(), "until a statement says none does, a chunk is taken to wait")
 	hits, err := s.SearchFTS(ctx, "decision", in, 10)
 	require.NoError(t, err)
@@ -234,7 +234,7 @@ func TestABaseOfTheRuleBeforeIsMadeAgainWithTheStemmers(t *testing.T) {
 	assert.False(t, more)
 	assert.False(t, s.normWaiting.Load())
 	rule, words = ruleAndWords()
-	assert.Equal(t, int16(NormRuleStemLang), rule)
+	assert.Equal(t, int16(NormRuleStemArabic), rule)
 	assert.True(t, strings.HasPrefix(words.String, "decis"), words.String)
 	for _, q := range []string{"decision", "décision", "decisions"} {
 		hits, err = s.SearchFTS(ctx, q, in, 10)

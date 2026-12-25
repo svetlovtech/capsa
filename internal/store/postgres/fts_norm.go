@@ -62,8 +62,12 @@ func normChunkText(heading, text string, rule NormRule) string {
 	return normWordsBy(heading+"\n"+text, rule)
 }
 
-// isTermRune reports whether a rune continues a term: a letter or a digit.
-func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+// isTermRune reports whether a rune continues a term: a letter or a digit — and a combining mark of the Arabic
+// block: the vowel signs of the script are of no letter class, and a vocalised word would be cut at its first one.
+// A combining mark of any other script still ends a term, as before.
+func isTermRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r >= 0x0600 && r <= 0x06FF && unicode.Is(unicode.Mn, r)
+}
 
 // NormRule is the rule the normalised words are made by. A chunk's text_norm is made by one, the column
 // norm_rule says which, and the store asks it before its word search reads that column: a base made by another
@@ -89,6 +93,11 @@ const (
 	// as written (langOf). It is the store's rule: a base made under the rule before it was made without the two
 	// stemmers, and is made again by the pass.
 	NormRuleStemLang
+	// NormRuleStemArabic is NormRuleStemLang, and an Arabic word is reduced to its stem by stemAR — the article, the
+	// endings of the sound plurals and the variants of alef go — as the term's letters say it is Arabic (langOf);
+	// a vocalised word and the same word without its harakat give one stem. It is the store's rule: a base made
+	// under the rule before it was made without the stemmer, and is made again by the pass.
+	NormRuleStemArabic
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
@@ -174,12 +183,18 @@ func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
 // English word goes through stemEN: the bases made under the rules before it were made without it, and are made
 // again. From NormRuleStemLang on a word goes to a stemmer by the letters of the term as written (langOf), its
 // accents folded before the stemmer (foldAccent) — one rule with the query's side (normQueryTerm), so that a word
-// meets its own forms. An all-Cyrillic word goes through stemRU under every rule.
+// meets its own forms. From NormRuleStemArabic on an Arabic word goes through stemAR, its letters as written: no
+// accent is folded on the way, which is not the Arabic letters' to touch. An all-Cyrillic word goes through stemRU
+// under every rule.
 func normTerm(term string, rule NormRule) string {
 	t := strings.ToLower(term)
 	if rule >= NormRuleStem {
 		switch langOf(t) {
 		case wordNone:
+		case wordAR:
+			if rule >= NormRuleStemArabic {
+				return stemAR(t)
+			}
 		case wordEN:
 			return stemEN(t)
 		case wordFR:
