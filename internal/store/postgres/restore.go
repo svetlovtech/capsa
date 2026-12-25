@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -568,7 +569,7 @@ func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *Database
 	for _, name := range order {
 		i := slices.IndexFunc(d.Tables, func(t TableCount) bool { return t.Name == name })
 		q := pgx.Identifier{schema, name}.Sanitize()
-		rows, err := copyIn(ctx, conn, file, q, tables[i])
+		rows, err := copyIn(ctx, conn, file, q, d.Tables[i], tables[i])
 		if err != nil {
 			return fmt.Errorf("the table %s: %w", name, err)
 		}
@@ -679,24 +680,58 @@ func waitsOn(name string, waits map[string]map[string]struct{}, placed map[strin
 	return false
 }
 
+// keptErrorReader keeps the error its reader answered: the copy reports it as its own, and the error of the archive
+// is named as that. The copy reads in a goroutine of its own and may return before the goroutine ends, so the error
+// is kept in an atomic pointer: Read stores it and keptErr loads it — never a bare read of the field.
+type keptErrorReader struct {
+	io.Reader
+	err atomic.Pointer[error]
+}
+
+func (r *keptErrorReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.err.Store(&err)
+	}
+	return n, err //nolint:wrapcheck // a reader's error as it is: the copy must read io.EOF as the stream's end
+}
+
+// keptErr answers the error its reader answered, and nil where it answered none: io.EOF is the stream's end, not an
+// error of the archive.
+func (r *keptErrorReader) keptErr() error {
+	if kept := r.err.Load(); kept != nil {
+		return *kept
+	}
+	return nil
+}
+
 // copyIn loads one table's bytes of the archive into the table, in the driver's binary form, and answers how many
-// rows it wrote. The copy runs on the connection the transaction is open on.
-func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string, b tableBytes) (int64, error) {
+// rows it wrote. The copy runs on the connection the transaction is open on; the bytes are read as the copy wrote
+// them, through the compression the manifest names.
+func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string, t TableCount, b tableBytes) (int64, error) {
+	r, _, err := tableReader(file, t, b)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", qualified, err)
+	}
+	rd := &keptErrorReader{Reader: r}
 	var rows int64
-	err := conn.Raw(func(dc any) error {
+	rawErr := conn.Raw(func(dc any) error {
 		c, ok := dc.(*stdlib.Conn)
 		if !ok {
 			return errors.New("the driver's connection is not pgx's")
 		}
-		tag, err := c.Conn().PgConn().CopyFrom(ctx, io.NewSectionReader(file, b.Off, b.Len), `COPY `+qualified+` FROM STDIN (FORMAT BINARY)`)
+		tag, err := c.Conn().PgConn().CopyFrom(ctx, rd, `COPY `+qualified+` FROM STDIN (FORMAT BINARY)`)
 		if err != nil {
+			if kept := rd.keptErr(); kept != nil {
+				return fmt.Errorf("%w: the table's bytes: %w", ErrDamaged, kept)
+			}
 			return mapErr(err)
 		}
 		rows = tag.RowsAffected()
 		return nil
 	})
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", qualified, err)
+	if rawErr != nil {
+		return 0, fmt.Errorf("%s: %w", qualified, rawErr)
 	}
 	return rows, nil
 }
