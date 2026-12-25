@@ -83,10 +83,13 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      against 12.9 % for the same terms spelled right (2026-12-12,
      [the benchmark](docs/benchmark.md)).
   3. `type: Task` carries a meaning in the domain layer (a lifecycle in the OKF
-     `status` field, dependencies in `x-capsa-depends-on`, a lease on every
-     claim). A task's status is outside `draft | stable | deprecated`, so it is
-     not current knowledge: `memory_search` and the default `memory_list` never
-     show it; `task_list` does. A claimed task is its holder's to write: no
+     `status` field, dependencies in `x-capsa-depends-on`, an addressee in
+     `x-capsa-assign` — the login of an account of the installation: `task_list`
+     by it over every bundle the token reads, `task_claim next` passing over
+     another account's — and a lease on every claim). A task's status is
+     outside `draft | stable | deprecated`, so it is not current knowledge:
+     `memory_search` and the default `memory_list` never show it; `task_list`
+     does. A claimed task is its holder's to write: no
      write path changes it but the holder's ([docs/tasks.md](docs/tasks.md) §3).
      A stored `type: Skill` concept is an ordinary one; the name `skills` (a
      scope, a tool group) is refused as removed, never silently.
