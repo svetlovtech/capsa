@@ -54,7 +54,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      case, `ё` → `е`, a Russian, an English, a French, a Spanish or an Arabic
      word reduced to its stem by the product's own stemmers, and a Latin
      identifier cut at its case boundaries and where a digit meets a letter
-     (`memoryList` is `memory list`)
+     (`memoryList` is `memory list`), and a run of Han characters cut into
+     its overlapping pairs (`公共图书馆` is `公共 共图 图书 书馆`)
      — under an index of their own, and `store.SearchFTS` asks of it with a query
      made the same way. **While a chunk of the database waits for its words —
      written with the setting off, by the first rule, or by the rule before an
@@ -375,9 +376,10 @@ the token's restriction stands in the SQL of both searches from the first bound.
 non-current concepts are not negotiable. The word search names no language:
 pg_textsearch runs under `simple`, and a language's rule never enters the code;
 the normalisation of `CAPSA_FTS_NORM`, on by default — the product's own
-stemmers, of Russian, of English, of French, of Spanish and of Arabic — is the
-one exception. Each search is one query; its error carries the SQLSTATE class
-alone, never the server's message (rule 1).
+stemmers, of Russian, of English, of French, of Spanish and of Arabic, and
+its cut of a run of Han characters into pairs — is the one exception. Each
+search is one query; its error carries the SQLSTATE class alone, never the
+server's message (rule 1).
 Measure before you claim, through the product (`memory_search`), never through a
 spike's own loader, and on one corpus: [docs/benchmark.md](docs/benchmark.md).
 The store on PostgreSQL is measured the same way, and its figures stand in the
