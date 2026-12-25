@@ -168,3 +168,16 @@ func TestStemARTheArticle(t *testing.T) {
 		require.Equal(t, p[1], stemAR(p[0]), p[0])
 	}
 }
+
+// TestTheArticleGoesUnderTheStoresRule: the join is made by the normaliser under the store's rule, on the index and on
+// the query alike — the term of a word with its article is the term of the same word without it. The Han characters,
+// beside the Arabic word, are cut as before: the rule raised changes the Arabic word alone.
+func TestTheArticleGoesUnderTheStoresRule(t *testing.T) {
+	for _, r := range []NormRule{NormRuleStemArabic, NormRuleHanPairs, NormRuleArArticle} {
+		assert.Equal(t, normWordsBy("الحيوان", r), normWordsBy("حيوان", r), "index, rule %d", r)
+		assert.Equal(t, normWordsQuery("الحيوان", r), normWordsQuery("حيوان", r), "query, rule %d", r)
+	}
+	assert.Equal(t, "حيوان", normWordsBy("الحيوان", NormRuleArArticle))
+	assert.Equal(t, "عنوان", normWordsQuery("العنوان", NormRuleArArticle))
+	assert.Equal(t, normWordsQuery("الحيوان 图书馆", NormRuleArArticle), normWordsQuery("حيوان 图书馆", NormRuleArArticle))
+}

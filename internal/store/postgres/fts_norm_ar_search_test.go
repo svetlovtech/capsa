@@ -15,12 +15,13 @@ import (
 
 // arPairs is the set the step was measured on: the document's form — a plural with the article — and the question's
 // form, the singular without it. A sound plural, and البلدان among the broken plurals, meets its singular at one
-// stem: a term of the question finds the document, in the document's own form and without the article. Asked with the
-// article, a singular of five letters ending in ا ن is cut by those two letters (الحيوان gives حيو, as the published
-// algorithm stems it): الحيوانات is then no term's — the withArticle column. A broken plural is no term's: the five
-// are the stemmer's limit. The nearest words (SearchSimilar, the service's fallback) find a document or not — by
-// the question and by the question with the article — as the last two columns say, on the documents this test
-// writes. Every column is measured, not a claim of a stem.
+// stem: a term of the question finds the document, in the document's own form and with the article — the withArticle
+// column — because the article goes before the stemmer runs: الحيوان is stemmed as حيوان. البلدان meets بلدان and not
+// بلد: the bare word loses its ب to the verb's path, as the published algorithm stems it, and the word with its article
+// is stemmed as that bare word. A broken plural is no term's: the five are the stemmer's limit. The nearest words
+// (SearchSimilar, the service's fallback) find a document or not — by the question and by the question with the
+// article — as the last two columns say, on the documents this test writes. Every column is measured, not a claim
+// of a stem.
 var arPairs = []struct {
 	doc, question         string
 	term, withArticle     bool
@@ -28,8 +29,8 @@ var arPairs = []struct {
 }{
 	{"المكتبات", "مكتبة", true, true, true, true},
 	{"المنظمات", "منظمة", true, true, true, true},
-	{"الحيوانات", "حيوان", true, false, true, true},
-	{"البلدان", "بلد", true, true, true, true},
+	{"الحيوانات", "حيوان", true, true, true, true},
+	{"البلدان", "بلدان", true, true, true, true},
 	{"الخيول", "حصان", false, false, false, false},
 	{"الأبحاث", "بحث", false, false, false, false},
 	{"أيام", "يوم", false, false, false, false},
@@ -39,8 +40,8 @@ var arPairs = []struct {
 
 // TestTheArabicSetThroughTheWordSearch: with the normalisation on, the document's Arabic words are stored under the
 // store's rule by the Arabic stemmer, and the word search finds a sound plural by its singular at the first place —
-// without the article and in the document's own form, with the article where the algorithm joins them. A broken
-// plural is found by no term: the nearest words find some and not the rest, as arPairs pins.
+// without the article and in the document's own form, with the article too: a word with its article is stemmed as the
+// same word without it. A broken plural is found by no term: the nearest words find some and not the rest, as arPairs pins.
 
 func TestTheArabicSetThroughTheWordSearch(t *testing.T) {
 	s, db := wordsStore(t)
@@ -56,7 +57,7 @@ func TestTheArabicSetThroughTheWordSearch(t *testing.T) {
 		var words sql.NullString
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
 			WHERE c.key = $1 AND k.ord = 0`, slug+"/notes/doc").Scan(&rule, &words))
-		assert.Equal(t, int16(NormRuleHanPairs), rule, p.doc)
+		assert.Equal(t, int16(NormRuleArArticle), rule, p.doc)
 		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, NormRuleStemArabic)), "%s: %q", p.doc, words.String)
 
 		in := &store.Filter{BundleID: b.ID}

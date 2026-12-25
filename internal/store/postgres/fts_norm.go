@@ -108,6 +108,11 @@ const (
 	// letter or a digit is cut from it. It is the store's rule: a base made under the rule before it was made
 	// without the cut, and is made again by the pass.
 	NormRuleHanPairs
+	// NormRuleArArticle is NormRuleHanPairs, and stemAR takes the article of an Arabic word off before the
+	// definition runs — الحيوان is stemmed as حيوان, by construction. It is the store's rule: a base made under the
+	// rule before it was made with the article's letters counted in every length of the definition, and is made
+	// again by the pass.
+	NormRuleArArticle
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
