@@ -1043,8 +1043,9 @@ A run of Han characters — Chinese — is one term to `simple` too (probed on
 2026-12-25: `to_bm25query('公共图书馆')` is that one term), and a word inside it
 is no term of the engine's. The index over the text as written keeps it so.
 Under the normalisation the run is cut into its overlapping pairs before the
-index ([below](#the-normalised-words)), so that a word inside a run is found by
-a term.
+index ([below](#the-normalised-words)), so that a word of two characters or more
+inside a run is found by a term, and one of one character only where it stands as
+a run of its own.
 
 ### The normalised words
 
