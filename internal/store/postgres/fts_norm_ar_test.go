@@ -11,12 +11,29 @@ import (
 
 // arDepartures is the closed table of the words where the stemmer stands apart from the published algorithm: each a
 // sound plural in ات that the article does not define, where the rule of capsa's own at Suffix_Verb_Step2a (fts_norm_ar.go)
-// keeps the ت for the noun's Step 2b. A divergence on any other word is a defect of the port
-// (TestStemARMatchesTheReference), never a rule.
+// keeps the ت for the noun's Step 2b. The second class of departures is the second rule — the words with their article,
+// stemmed as the same word without it (TestStemARMatchesTheReference: each by its own bare stem, their number pinned).
+// A divergence on any other word is a defect of the port, never a rule.
 var arDepartures = map[string][2]string{ // the word → the reference's stem, capsa's stem
 	"قرارات":  {"قرارا", "قرار"},
 	"مقابلات": {"مقابلا", "مقابل"},
 	"مكتبات":  {"مكتبا", "مكتب"},
+}
+
+// arArticleTaken is the number of the vocabulary's words with their article whose stem the second rule changes against
+// the reference implementation: each is stemmed as the word without it (TestStemARTheArticle). The words of the
+// vocabulary where the definition refuses the article keep the reference's stem and are not counted.
+const arArticleTaken = 105
+
+// arBareOf gives the word without its article where ال stands at its start once its letters are normalised, and says
+// whether it does.
+func arBareOf(w string) (string, bool) {
+	a := arStem{w: []rune(w), noun: true, verb: true}
+	a.normalizePre()
+	if a.startsWith("ال") {
+		return string(a.w[2:]), true
+	}
+	return "", false
 }
 
 // readARRows reads a file of the stemmer's test data: a word and what stands beside it, a tab between, a line each.
@@ -42,11 +59,18 @@ func TestStemARMatchesTheReference(t *testing.T) {
 	require.Greater(t, len(rows), 3000)
 	var apart []string
 	apartTotal := 0
+	taken := 0
 	for _, r := range rows {
 		got := stemAR(r[0])
 		if d, ok := arDepartures[r[0]]; ok {
 			require.Equal(t, d[0], r[1], "the reference's stem of %q", r[0])
 			require.Equal(t, d[1], got, "capsa's stem of %q", r[0])
+			continue
+		}
+		if bare, ok := arBareOf(r[0]); ok && got != r[1] {
+			// the second rule: the article taken, the word stemmed as the word without it
+			taken++
+			require.Equal(t, stemAR(bare), got, "the article taken: %q is stemmed as %q", r[0], bare)
 			continue
 		}
 		if got != r[1] {
@@ -62,6 +86,7 @@ func TestStemARMatchesTheReference(t *testing.T) {
 		}
 	}
 	assert.Empty(t, apart, "%d words where the port stands apart from the reference implementation", apartTotal)
+	assert.Equal(t, arArticleTaken, taken, "the words with their article that the second rule stems as the word without it")
 }
 
 // arKept says whether w is a row of the file read.
@@ -108,11 +133,38 @@ func TestStemAR(t *testing.T) {
 	for _, p := range one {
 		require.Equal(t, stemAR(p[1]), stemAR(p[0]), "%q and %q", p[0], p[1])
 	}
-	// The broken plurals, as the stemmer finds them. البلدان meets بلد: its ن goes by the noun's Step1b and the ا
-	// by Step2a, the article by the prefixes. The other five meet their singulars by no rule of endings — the
-	// stemmer's limit, named in the README.
+	// The broken plurals, as the stemmer finds them. البلدان meets بلد no more (TestStemARTheArticle). The five meet
+	// their singulars by no rule of endings — the stemmer's limit, named in the README.
 	for _, p := range [][2]string{{"الخيول", "حصان"}, {"الأبحاث", "بحث"}, {"أيام", "يوم"}, {"المدارس", "مدرسة"}, {"الكتب", "كتاب"}} {
 		require.NotEqual(t, stemAR(p[1]), stemAR(p[0]), "a broken plural meets its singular: %q and %q", p[0], p[1])
 	}
-	require.Equal(t, stemAR("بلد"), stemAR("البلدان"))
+}
+
+// TestStemARTheArticle: the second rule of capsa's own — a word with its article is stemmed as the same word without it.
+// By the published algorithm alone the article's two letters counted in every length: الحيوان, seven with them, lost
+// its ن and its ا where حيوان, five, kept both.
+func TestStemARTheArticle(t *testing.T) {
+	for _, p := range [][2]string{
+		{"الحيوان", "حيوان"}, {"الحيوانات", "حيوانات"}, {"الحيوان", "الحيوانات"},
+		{"العنوان", "عنوان"}, {"البزكن", "بزكن"}, {"المؤمن", "مؤمن"}, {"البلدان", "بلدان"},
+		{"المكتبة", "مكتبة"}, {"المكتبات", "مكتبات"},
+	} {
+		require.Equal(t, stemAR(p[1]), stemAR(p[0]), "%q and %q", p[0], p[1])
+	}
+	require.Equal(t, "حيوان", stemAR("الحيوان"))
+	require.Equal(t, "حيوان", stemAR("الحيوانات"))
+	require.Equal(t, "عنوان", stemAR("العنوان"))
+	require.Equal(t, "بزك", stemAR("البزكن"))
+	// البلدان meets بلدان and بلد no more: that meet was the article's letters counted in Step 1b. The bare word's ب goes
+	// by the verb's step — the published quirk, not this rule's.
+	require.NotEqual(t, stemAR("بلد"), stemAR("البلدان"))
+	// Where the definition refuses the article — four letters or fewer stand where its prefixes' step reads — and for
+	// لل, بال and كال, the stem is the definition's.
+	for _, p := range [][2]string{{"الذي", "الذ"}, {"اللغة", "اللغ"}, {"للكتاب", "كتاب"}, {"بالمكتب", "مكتب"}, {"كالمكتب", "مكتب"}} {
+		require.Equal(t, p[1], stemAR(p[0]), p[0])
+	}
+	// A word without its article is not moved: the published algorithm's stems.
+	for _, p := range [][2]string{{"حيوان", "حيوان"}, {"عنوان", "عنوان"}, {"بزكن", "بزك"}, {"مؤمن", "موم"}, {"بلدان", "لدان"}, {"لرة", "لرة"}} {
+		require.Equal(t, p[1], stemAR(p[0]), p[0])
+	}
 }

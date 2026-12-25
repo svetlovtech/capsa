@@ -11,8 +11,8 @@ import (
 // 2026-12-25), as the English one (stemEN), the Russian one (stemRU), the French one (stemFR) and the Spanish one
 // (stemES) were. It works on runes: every length of the definition is in letters. The port was checked against the
 // definition's reference implementation — the stemmer Snowball 3.2.1 generates from that source — on the words kept in
-// testdata/ar_oracle.tsv: the two agree on every one but the table of departures (arDepartures), which is one rule of
-// capsa's own, named at the verb's Step 2a below.
+// testdata/ar_oracle.tsv: the two agree on every one but the table of departures (arDepartures), which is made of two
+// rules of capsa's own, named at the verb's Step 2a and at articleTaken below.
 //
 // Three things are read as the reference implementation reads them, not as the page's wording suggests:
 //   - len, in a test of the definition, is the length of the whole word as it stands when the test runs — after its
@@ -29,26 +29,44 @@ const arHamzaCarriers = "آأؤإئ"
 // and مكتبة give مكتب, الحيوانات and حيوان give حيوان. The word comes as the normaliser hands it over: its letters
 // any of the script's, its diacritics in place. The definite article goes, the endings of the verbs and of the sound
 // plurals go, the variants of alef are made one and the last hamza of a word stands on its own. The broken plurals —
-// الخيول against حصان — are not joined by any rule of endings: that is the stemmer's limit, named in the README.
+// plurals — are not joined by any rule of endings: that is the stemmer's limit, named in the README.
 func stemAR(word string) string {
 	a := arStem{w: []rune(word), noun: true, verb: true}
 	a.checks()
 	a.normalizePre()
+	// The word without its article, for the second rule: kept where ال stands at its start, nothing elsewhere.
+	var bare string
+	if a.startsWith("ال") {
+		bare = string(a.w[2:])
+	}
 	a.suffixes()
 	a.prefixes()
 	a.normalizePost()
+	if a.articleTaken {
+		return stemAR(bare) // the second rule: the remainder is stemmed as the bare word
+	}
 	return string(a.w)
 }
 
 // arStem is a word under the stemmer's hands: its letters, what the checks said of it, and — in the backward block —
 // the cursor: the suffixes are read ending there, and next moves it one letter toward the start.
 type arStem struct {
-	w         []rune
-	c         int
-	noun      bool
-	verb      bool
-	isDefined bool
+	w            []rune
+	c            int
+	noun         bool
+	verb         bool
+	isDefined    bool
+	articleTaken bool
 }
+
+// articleTaken is the mark of the second rule of capsa's own: the prefixes' step took ال at the word's start. Where ال
+// stands there and the definition's prefixes' step would take it — Prefix_Step3a_Noun's len > 4, the limit less the
+// cursor at the word's start, read as the reference reads it once the endings went — stemAR stems the word without its
+// article as the bare word: stem(الX) is stem(X), by construction. The published algorithm counts the article's letters
+// in every length: الحيوان, seven with them, lost its ن by the noun's Step 1b and its ا by Step 2a where حيوان, five,
+// kept both, so a word asked with its article did not meet itself without it. No length is recounted: every len stays
+// the definition's. Where the definition refuses the article — four letters or fewer stand where the prefixes' step
+// reads — the word keeps the stem the definition gives; لل, بال and كال are the definition's, as they stood.
 
 // arLen is the number of letters of a suffix or a prefix of the definition, written as a string.
 func arLen(s string) int { return utf8.RuneCountInString(s) }
@@ -437,6 +455,9 @@ func (a *arStem) prefixes() {
 		return
 	}
 	if (a.stands(p, "ال") || a.stands(p, "لل")) && len(a.w) > 4 {
+		if p == 0 && a.stands(0, "ال") {
+			a.articleTaken = true
+		}
 		a.cutAt(p, 2)
 		return
 	}
