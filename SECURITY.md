@@ -74,7 +74,7 @@ Structural columns (the filters, the listings and the pages need them):
 | Table | Columns | What for |
 |---|---|---|
 | `bundles` | `slug`; `data`: `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which lets a reader of a dump run it on the vectors |
-| `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the seven lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it) | search filters, listings, version detection, the lease |
+| `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the eight lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it — `lease_session`, `lease_harness`, `lease_machine` — and `lease_announced_at`: when the janitor announced that the lease is about to run out, once; NULL when it was not announced, or a renewal cleared it) | search filters, listings, version detection, the lease |
 | `chunks` | `embedding`, `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `versions` | `content_hash`, `actor`, `created_at` | history |
 | `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 16 characters), `scopes`, `bundle_ids`, `tool_groups`, `expires_at`; `user_id`, the account a token is made for — absent on the installation's token | authentication and display |
@@ -110,7 +110,8 @@ itself, so a chunk is findable by its words from the moment it is written.
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
   `memory_deprecate`, the task tools,
   and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route, and
-  nine of its routes take besides the scope they name (the console's, below). A
+  eighteen of its routes take besides the scope they name (the console's,
+  below). A
   token with no scope given gets `read`; an unknown scope is refused. The scope
   `skills` is refused as removed; a token whose stored scopes still carry it is
   not locked out — the gate ignores a scope that no longer exists.
@@ -131,13 +132,23 @@ itself, so a chunk is findable by its words from the moment it is written.
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so
     the restriction holds whether or not the request names a bundle) all work
     inside them.
-  - **The console's lines:** `GET /api/admin/search` and `/pulse`, a base's map
-    (`/bundles/{slug}/graph`), a task's lease, the board and a task's form
-    behind `read`; a task's move, edit and reorder behind `write`. A bearer
-    with `read` or `write` reads and works in the bundles it may through them —
-    what `/api/v1` already answers it — and a base outside its restriction is
-    404, as an unknown one, on a read and on a write alike; the search and the
-    pulse name no bundle, and answer over the bundles of the restriction.
+  - **The console's lines:** eighteen routes of `/api/admin`, never on
+    `/api/v1` — thirteen the table of `internal/api/v1.go` writes and five the
+    tasks' plugin mounts through `OnConsole`. Eleven a bearer reaches with the
+    scope they name — `read` or `write` — or with `admin`, and a session
+    reaches: `GET /api/admin/search` and `/pulse` with `/pulse/freshness` and
+    `/pulse/growth`, a base's map (`/bundles/{slug}/graph`), a task's lease,
+    the board and a task's form behind `read`; a task's move, edit and reorder
+    behind `write`. A bearer with `read` or `write` reads and works in the
+    bundles it may through them — what `/api/v1` already answers it — and a
+    base outside its restriction is 404, as an unknown one, on a read and on a
+    write alike; the search and the pulse name no bundle, and answer over the
+    bundles of the restriction. The seven others a bearer of `read` or `write`
+    alone never reaches: `/journal`, which a bearer takes by the `admin` scope
+    alone and a session reads within what it may; and the six of a base under
+    an owner's hand — a session as an owner of the base or an administrator, a
+    bearer by the `admin` scope alone: delete the base, patch its record, list,
+    give and take its members, and list the live tokens restricted to it.
   - **The whole installation — 403:** `GET /api/admin/status`, `/stats`,
     `/usage`, `/queries`, `/audit`, `/journal`, `/tokens` (listing, creating,
     revoking), the six routes of `/api/admin/users`, and `POST
@@ -204,7 +215,7 @@ itself, so a chunk is findable by its words from the moment it is written.
   reads no cookie and sends no CORS header. The restriction by base holds on
   every route; `GET /api/v1` names the routes the calling token may call and
   nobody else's; a write is audited as `api:<token name>`. A token with `read`
-  and `write` and no `admin` reaches, of `/api/admin`, the console's nine lines
+  and `write` and no `admin` reaches, of `/api/admin`, the console's eleven lines
   alone — which carry what `/api/v1` carries — and no route of the whole
   installation; so an automation is given that token, never the admin one. `docs/api/openapi.yaml` is generated
   from the handlers' own types (`TestOpenAPIDocument`).
@@ -400,8 +411,11 @@ the name. Every sentence of this section is held by a test, in
   transaction, so a password changed for fear of a leak closes what the old one
   opened. `--keep-sessions` keeps them, for a rotation by a script. The audit row
   of the change carries how many sessions ended and whether they were kept —
-  never a password, never a hash. No route changes a password: the command line
-  is the door.
+  never a password, never a hash. No route changes a caller's own password: the
+  command line is that door. An administrator sets a user's password by `PUT
+  /api/admin/users/{login}/password` — an administrator's session or an `admin`
+  bearer — through the service's one call, and every session of the user ends
+  there as `capsa user passwd` ends them: the route keeps none.
 - **The sign-in is throttled.** The fifth failed login of one login name, or of
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. The count is in the memory of one process, so replicas
@@ -479,8 +493,10 @@ the name. Every sentence of this section is held by a test, in
 - **Ids follow commits.** Every audit row takes its number from a counter read
   and grown inside the write's own request, so a cursor never skips a change.
 - **The feed carries identifiers, never content**: cursor, time, kind, the
-  token's name, bundle, path and the version after the change, for fifteen kinds
-  of change. The token's restriction by base holds on it as on every read.
+  token's name, bundle, path and the version after the change, for thirty-two
+  kinds of change — eight of a concept, nine of a task, four of a bundle, four
+  of a connection, three of a file or an asset, two of a skill and two of a
+  plugin. The token's restriction by base holds on it as on every read.
 - **A `verified` event is an admin's to write.** The trust tier believes the
   file: `verified: [{by: human:alice, …}]` on its own text would dress it as
   read by a person, which is the cheapest poisoning path there is. A `verified`
