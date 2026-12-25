@@ -3,8 +3,10 @@ package service
 // The confidence of the word leg's answer: the base's threshold and the flag it raises.
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"time"
 )
 
 // BM25's figure is each database's own — its statistics are its index's — so the line under which a best score
@@ -23,6 +25,10 @@ const (
 	// asks — an import's checks, one question asked twice — would set its line, and a line set by chance flags
 	// the true or trusts the foreign. A base under it has no threshold, and its word answers name no doubt.
 	wordThresholdMinAsks = 100
+	// wordThresholdSpan is how long the bases' lines stand as read. The history is a window of days and its
+	// fifth percentile moves by a row's score at a time, while a read walks the window's rows: read on every
+	// search, each would walk it for a line that no answer inside the span could tell from the last.
+	wordThresholdSpan = time.Minute
 )
 
 // wordThreshold is a base's threshold: the wordThresholdPercentile-th percentile of the best scores of the
@@ -66,4 +72,41 @@ func wordDoubt(st *searchState) bool {
 // with or without a reranker's order.
 func wordAnswered(st *searchState) bool {
 	return strings.TrimSuffix(st.mode, rerankSuffix) == modeFTS
+}
+
+// baseThreshold is the line of the base a search names — "" when it names none, the searches of every base being
+// a base of their own in the log — and zero when the base has none. The lines of every base are read together
+// and stand for wordThresholdSpan: a search inside the span reads the memory alone.
+func (s *search) baseThreshold(ctx context.Context, bundleID string) float32 {
+	s.thresholdsMu.Lock()
+	fresh := s.thresholds != nil && s.now().Sub(s.thresholdsAt) < wordThresholdSpan
+	s.thresholdsMu.Unlock()
+	if !fresh {
+		s.readThresholds(ctx)
+	}
+	s.thresholdsMu.Lock()
+	defer s.thresholdsMu.Unlock()
+	return s.thresholds[bundleID]
+}
+
+// readThresholds reads the bases' history — the best scores of the word mode's searches over the window, as the
+// log keeps them — and keeps the line of each base that has one. A read that fails keeps no line and is one log
+// line: no base names a doubt until a read lands, and the span stands all the same, so a store that fails is
+// asked once a span and not by every search. Two searches that find the lines stale both read, and the one that
+// lands last is kept: nothing is held across the store's call.
+func (s *search) readThresholds(ctx context.Context) {
+	scores, err := s.repo.BestScores(ctx, s.now().Add(-wordThresholdDays*24*time.Hour), modeFTS)
+	lines := make(map[string]float32, len(scores))
+	if err != nil {
+		s.logger.Warn("capsa: the bases' word thresholds were not read, naming no doubt", "error", err)
+	} else {
+		for base, best := range scores {
+			if line, ok := wordThreshold(best); ok {
+				lines[base] = line
+			}
+		}
+	}
+	s.thresholdsMu.Lock()
+	defer s.thresholdsMu.Unlock()
+	s.thresholds, s.thresholdsAt = lines, s.now()
 }
