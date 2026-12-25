@@ -117,7 +117,9 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_list` takes `assignee`: a login, or `mine` for the account the token
   was made for (`user_login` of `memory_whoami`); from a token of the
   installation, made for no account, `mine` is an invalid argument that says
-  so. With `assignee` and no `bundle` the listing runs over every bundle the
+  so. `mine` is reserved: `capsa user add` makes no account under it, for the
+  alias could not be told from such an account. With `assignee` and no
+  `bundle` the listing runs over every bundle the
   token reads: the bundles in the order of their slugs, each in path order,
   one page under the byte budget. A row names its `bundle`; the cursor —
   bound to the addressee, the status and the prefix — carries the bundle the

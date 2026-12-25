@@ -118,7 +118,7 @@ type taskListInput struct {
 }
 
 // taskAssigneeMine is task_list's assignee that names the caller's own account.
-const taskAssigneeMine = "mine"
+const taskAssigneeMine = service.LoginMine
 
 type taskListOutput struct {
 	Tasks      []service.TaskView `json:"tasks"`

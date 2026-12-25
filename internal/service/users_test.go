@@ -555,6 +555,12 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadLoginName)
 	_, err = svc.console.AddUser(ctx, "cli:user", "", testPassword)
 	require.ErrorIs(t, err, ErrBadLoginName)
+	// mine is task_list's alias for the caller's own account: no account is made under it, in any case.
+	for _, login := range []string{"mine", "Mine", "MINE"} {
+		_, err = svc.console.AddUser(ctx, "cli:user", login, testPassword)
+		require.ErrorIs(t, err, ErrBadLoginName, login)
+		assert.Contains(t, err.Error(), "reserved", login)
+	}
 	addUser(t, svc, fixtureAlice)
 	addUser(t, svc, "bob")
 	users, err := svc.console.ListUsers(ctx)

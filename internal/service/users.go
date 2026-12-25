@@ -307,6 +307,10 @@ func (c *console) AddUserAs(ctx context.Context, actor, login, password, role st
 	if err := refusedLogin(login); err != nil {
 		return nil, err
 	}
+	if normalizeLogin(login) == LoginMine {
+		// The alias of task_list's assignee: an account under it could not be told from the caller's own account.
+		return nil, fmt.Errorf("%w: mine is reserved, it names the caller's own account in task_list's assignee", ErrBadLoginName)
+	}
 	if !ValidPassword(password) {
 		return nil, ErrBadPassword
 	}

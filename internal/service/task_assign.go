@@ -8,6 +8,12 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// LoginMine is the one login an account is never made under: task_list's assignee mine names the caller's own
+// account — the login the token was made for —, and an account named so could not be told from the alias. An account
+// that stands under the name already is not renamed: it logs in as it did, and its tasks are asked by a token of
+// its own.
+const LoginMine = "mine"
+
 // AssignTask sets or clears the addressee of a task: a login sets it, an empty string clears it. The login
 // is judged as a new task's is — an account the installation has, or ErrInvalidTask naming it — before
 // anything is written. The write is the one every concept takes (PutConcept), under the lease's rule as every
