@@ -17,7 +17,6 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/ext/tasks"
-	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -89,6 +88,12 @@ func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Sto
 	st.SetNormalisedWords(c.FTSNorm)
 	// The bound of a blob's write is asked of the size before a byte is written: set here, before the first write.
 	st.SetFileMax(c.FileMaxBytes())
+	// The file store of the installation — the place of a blob's bytes and of an asset's, one store — is set here
+	// too: every database of the installation reads and writes a blob through the one its settings name.
+	if err := c.setFileStore(st); err != nil {
+		_ = st.Close()
+		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, err)
+	}
 	schema, err := postgres.Schema()
 	if err != nil {
 		_ = st.Close()
@@ -249,6 +254,19 @@ func openStore(ctx context.Context, db *sql.DB, width uint, opts postgres.Option
 	return st, facts, nil
 }
 
+// setFileStore gives a store the installation's file store — nil when the settings name none, and the store then
+// keeps a blob's bytes in the column.
+func (c *Config) setFileStore(st store.Store) error {
+	fs, err := c.OpenFileStore()
+	if err != nil {
+		return err
+	}
+	if files, ok := st.(store.Files); ok {
+		files.SetFileStore(fs)
+	}
+	return nil
+}
+
 // reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
 // answering ends a start instead of holding it. The facts it read are the start's answer too: a second read
 // would ask the same of the server again.
@@ -365,9 +383,9 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 	svc := service.New(st, provider, logger, svcCfg)
 	// The file store of an asset's bytes is opened here, once, by its settings: a bucket or a directory — one
 	// store an installation. Neither named: no store, an upload is refused by name and nothing else changes.
-	fs, err := filestore.Open(c.fileStoreOptions())
+	fs, err := c.OpenFileStore()
 	if err != nil {
-		return nil, fmt.Errorf("the file store: %w", err)
+		return nil, err
 	}
 	svc.SetFileStore(fs)
 	svc.SetSources(sourceRegistry())

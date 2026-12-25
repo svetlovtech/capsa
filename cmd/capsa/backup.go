@@ -51,7 +51,7 @@ func (c *cli) backup(cmd *cobra.Command, path string, yes bool) error {
 		return fmt.Errorf("%s: %w", path, statErr)
 	}
 	about := postgres.About{Build: build(), Model: c.cfg.EmbeddingsModel, Width: int(c.cfg.VectorWidth())}
-	m, err := writeBackup(cmd, path, about, c.sources())
+	m, err := c.writeBackup(cmd, path, about, c.sources())
 	if err != nil {
 		return fmt.Errorf("the backup of %s: %w", path, err)
 	}
@@ -61,7 +61,12 @@ func (c *cli) backup(cmd *cobra.Command, path string, yes bool) error {
 
 // writeBackup writes the archive to a file beside path and moves it there when it is whole: a backup that fails
 // leaves neither a half-written file nor a damaged earlier one. The file is made with mode 0600 and stays so.
-func writeBackup(cmd *cobra.Command, path string, about postgres.About, sources []postgres.Source) (postgres.Manifest, error) {
+func (c *cli) writeBackup(cmd *cobra.Command, path string, about postgres.About, sources []postgres.Source) (postgres.Manifest, error) {
+	// The file store of the installation, where the bytes of the blobs a pass moved stand: the archive carries them.
+	files, err := c.cfg.OpenFileStore()
+	if err != nil {
+		return postgres.Manifest{}, fmt.Errorf("the file store: %w", err)
+	}
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	tmp, err := os.CreateTemp(dir, "."+base+"-*.part")
 	if err != nil {
@@ -74,7 +79,7 @@ func writeBackup(cmd *cobra.Command, path string, about postgres.About, sources 
 			_ = os.Remove(tmp.Name())
 		}
 	}()
-	m, err := postgres.Backup(cmd.Context(), tmp, about, sources)
+	m, err := postgres.BackupWith(cmd.Context(), tmp, about, sources, files)
 	if err != nil {
 		return postgres.Manifest{}, fmt.Errorf("the archive: %w", err)
 	}
@@ -117,7 +122,11 @@ func (c *cli) restore(cmd *cobra.Command, path string) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	defer func() { _ = file.Close() }()
-	opt := postgres.RestoreOptions{PerBase: c.cfg.DatabasePerBase, Width: c.cfg.VectorWidth()}
+	files, err := c.cfg.OpenFileStore()
+	if err != nil {
+		return fmt.Errorf("the file store: %w", err)
+	}
+	opt := postgres.RestoreOptions{PerBase: c.cfg.DatabasePerBase, Width: c.cfg.VectorWidth(), FileStore: files}
 	m, err := postgres.Restore(cmd.Context(), file, c.sources(), opt)
 	if err != nil {
 		return fmt.Errorf("the restore: %w", err)

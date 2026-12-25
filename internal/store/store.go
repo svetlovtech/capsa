@@ -451,9 +451,25 @@ type Files interface {
 	GetBlob(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, io.ReadCloser, error)
 	// CountBlobs answers how many blobs the database holds and their bytes: two counts, for the statistics.
 	CountBlobs(ctx context.Context) (BlobSizes, error)
+	// MoveBlobs is one page of the pass that moves the bytes of the blobs still carrying them in the column to the
+	// file store: the rows in key order after the cursor (nil: the first), at most limit of them. A row is the
+	// bytes read, Put to the store by the sum — the size and the hash checked as the store checks them — and ONE
+	// statement; a row that fails stands as it was and is named in the answer, and the cursor moves past it. With
+	// no file store set nothing moves and the answer counts what waits. A page of nothing (limit zero or less) is
+	// nothing. The pass — the pages from the first row to one that is not full — writes ONE audit row at its end
+	// (blob.move: moved, left, complete), when it moved a row; the audit given names the actor. What a page moved
+	// stands if a later row fails: the cursor stays where it reached, and a pass taken up there goes on.
+	MoveBlobs(ctx context.Context, after *BlobCursor, limit int, audit *AuditRow) (*BlobMove, error)
+	// CountBlobsWaiting answers how many blobs of this database still carry their bytes in the column, waiting for
+	// the pass — every blob where no file store is set. A count alone: nothing is read or written.
+	CountBlobsWaiting(ctx context.Context) (int64, error)
 	// SetFileMax is the bound of a blob's write, in bytes: CAPSA_FILE_MAX_MB as the configuration reads it.
 	// Zero or below is the store's default (DefaultFileMax). Called before the first write.
 	SetFileMax(bytes int64)
+	// SetFileStore is Store.SetFileMax's neighbour: the file store of the installation, where a blob's bytes go
+	// by their hash — as an asset's do — and its row is written with no bytes in the column; nil, and they stay in
+	// the column as they always did. A read answers the same bytes from either place. Called before the first write.
+	SetFileStore(fs BlobFileStore)
 }
 
 // Connections is the connections, a folder of a provider a bundle's files are followed by, and the assets a pass reads by the provider's id. Its types: connections.go (Connection, ListingPage, AbsentAsset).

@@ -2,7 +2,9 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +52,9 @@ type RestoreOptions struct {
 	// Width is the vectors' width, the configured model's: the template a restore stands when it is missing is
 	// opened once at it, as a start opens every database, and its index of the vector search is built at it.
 	Width uint
+	// FileStore is the installation's file store, where the bytes of the blobs the archive's part carries go
+	// before any row is loaded. An archive with a part and no store is refused, with nothing written.
+	FileStore store.BlobFileStore
 }
 
 // Restore loads the archive in file into the databases the configuration names — one for each database of the
@@ -142,6 +147,11 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 			return Manifest{}, fmt.Errorf("%s: %w", a.Manifest.Databases[i].Name, err)
 		}
 	}
+	// The part of the blobs goes into the file store before any row: a row whose column is NULL promises its file
+	// there.
+	if err := restoreBlobs(ctx, file, a, opt.FileStore); err != nil {
+		return Manifest{}, err
+	}
 	made, err := makeLacking(ctx, home, homeDB, lacking, opt)
 	if err != nil {
 		return Manifest{}, err
@@ -180,6 +190,32 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 	}
 	loaded = true
 	return a.Manifest, nil
+}
+
+// restoreBlobs writes the part of the blobs — the bytes of every blob the archive's databases keep in a file
+// store — into the file store of the configuration, each checked against its sum as it is written. An archive
+// with no part writes nothing; one with a part and no file store set is refused, with nothing written.
+func restoreBlobs(ctx context.Context, file *os.File, a *Archive, files store.BlobFileStore) error {
+	p := a.Manifest.Blobs
+	if p == nil {
+		return nil
+	}
+	if files == nil {
+		return fmt.Errorf("the archive holds the bytes of %d blobs and no file store is set (CAPSA_FILES_DIR or CAPSA_S3_BUCKET): "+
+			"the bases would stand without their files", len(p.Files))
+	}
+	off := a.Blobs.Off
+	for _, f := range p.Files {
+		h := sha256.New()
+		if err := files.Put(ctx, f.SHA256, f.Size, io.TeeReader(io.NewSectionReader(file, off, f.Size), h)); err != nil {
+			return fmt.Errorf("the blob %s: %w", f.SHA256, err)
+		}
+		if hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
+			return fmt.Errorf("the blob %s: %w", f.SHA256, ErrDamaged)
+		}
+		off += f.Size
+	}
+	return nil
 }
 
 // lackingOf is every base's database of the archive that the home's server does not have, in the archive's order.
