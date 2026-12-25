@@ -566,7 +566,7 @@ type putStored struct {
 	BundleCreated bool `json:"bundle_created,omitempty"`
 	// DanglingLinks is the paths the links of the content name that lead nowhere — no concept of the base stands at
 	// them, as the relink pass resolves them; absent when every link resolves. The write is stored: a missing target
-	// is an info of the linter, never a refusal.
+	// is the linter's to count — an info, or a warning where a mapped field names it — never a refusal.
 	DanglingLinks []string `json:"dangling_links,omitempty"`
 }
 
