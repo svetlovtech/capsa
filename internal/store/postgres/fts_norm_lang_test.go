@@ -1,35 +1,45 @@
 package postgres
 
 import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// langPairs are the step's sets: a language, the document's form, the question's form and the same typed without
-// accents when it has any.
-var langPairs = []struct{ lang, doc, question, plain string }{
-	{"fr", "châteaux", "château", ""},
-	{"fr", "bibliothèques", "bibliothèque", "bibliotheques"},
-	{"fr", "organisations", "organisation", ""},
-	{"fr", "animaux", "animal", ""},
-	{"fr", "travaux", "travail", ""},
-	{"fr", "conseils", "conseil", ""},
-	{"fr", "décisions", "décision", "decisions"},
-	{"fr", "yeux", "œil", ""},
-	{"fr", "chevaux", "cheval", ""},
-	{"fr", "étudiants", "étudiant", "etudiants"},
-	{"es", "bibliotecas", "biblioteca", ""},
-	{"es", "caballos", "caballo", ""},
-	{"es", "organizaciones", "organización", ""},
-	{"es", "animales", "animal", ""},
-	{"es", "trabajos", "trabajo", ""},
-	{"es", "países", "país", "paises"},
-	{"es", "decisiones", "decisión", ""},
-	{"es", "días", "día", "dias"},
-	{"es", "escuelas", "escuela", ""},
-	{"es", "libros", "libro", ""},
+// langPairs are the step's sets: a language, the document's form, the question's form, the same typed without
+// accents when it has any, and whether a term of the question finds the document through the word search — the
+// question's form, then the same without accents.
+var langPairs = []struct {
+	lang, doc, question, plain string
+	term, plainTerm            bool
+}{
+	{"fr", "châteaux", "château", "", true, true},
+	{"fr", "bibliothèques", "bibliothèque", "bibliotheques", true, true},
+	{"fr", "organisations", "organisation", "", true, true},
+	{"fr", "animaux", "animal", "", false, true},
+	{"fr", "travaux", "travail", "", false, true},
+	{"fr", "conseils", "conseil", "", true, true},
+	{"fr", "décisions", "décision", "decisions", true, true},
+	{"fr", "yeux", "œil", "", false, true},
+	{"fr", "chevaux", "cheval", "", false, true},
+	{"fr", "étudiants", "étudiant", "etudiants", true, true},
+	{"es", "bibliotecas", "biblioteca", "", true, true},
+	{"es", "caballos", "caballo", "", true, true},
+	{"es", "organizaciones", "organización", "", false, true},
+	{"es", "animales", "animal", "", true, true},
+	{"es", "trabajos", "trabajo", "", true, true},
+	{"es", "países", "país", "paises", true, true},
+	{"es", "decisiones", "decisión", "", true, true},
+	{"es", "días", "día", "dias", false, true},
+	{"es", "escuelas", "escuela", "", true, true},
+	{"es", "libros", "libro", "", true, true},
 }
 
 func TestLangOf(t *testing.T) {
@@ -116,4 +126,95 @@ func TestNormQueryTerm(t *testing.T) {
 			"question: %q", p.question)
 	}
 	require.Equal(t, normTerm("организация", NormRuleStemLang), normQueryTerm("организация", NormRuleStemLang))
+}
+
+// The sets through the word search, with a server. A pair's document stands in a base of its own beside a record
+// nothing of the sets resembles; the question's form is asked, and the same typed without accents. term says whether
+// a term finds the document at the first place — the singular and the plural give one normalised word, or the query's
+// French or Spanish stem beside the English one does. The other pairs are the nearest words' — the service's
+// fallback, which the store's word search does not run — or nothing's: no row answers.
+func TestTheLangSetsThroughTheWordSearch(t *testing.T) {
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	s.SetNormalisedWords(true)
+	for i, p := range langPairs {
+		slug := fmt.Sprintf("kb%d", i)
+		b, err := s.UpsertBundle(ctx, slug, p.doc, "", "0.3", json.RawMessage(`{}`))
+		require.NoError(t, err)
+		writeNorm(t, s, b, "notes/doc", p.doc, "Le document parle de "+p.doc+" ici.")
+		writeNorm(t, s, b, "notes/other", "Другое", "Запись первый второй третий")
+		var rule int16
+		var words sql.NullString
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
+			WHERE c.key = $1 AND k.ord = 0`, slug+"/notes/doc").Scan(&rule, &words))
+		assert.Equal(t, int16(NormRuleStemLang), rule, p.doc)
+		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, NormRuleStemLang)), "%s: %q", p.doc, words.String)
+
+		questions := []struct {
+			text string
+			term bool
+		}{{p.question, p.term}}
+		if p.plain != "" {
+			questions = append(questions, struct {
+				text string
+				term bool
+			}{p.plain, p.plainTerm})
+		}
+		for _, q := range questions {
+			hits, err := s.SearchFTS(ctx, q.text, &store.Filter{BundleID: b.ID}, 10)
+			require.NoError(t, err)
+			if !q.term {
+				assert.Empty(t, hits, "%s, asked %q: by no term", p.doc, q.text)
+				continue
+			}
+			require.NotEmpty(t, hits, "%s, asked %q", p.doc, q.text)
+			assert.Equal(t, "notes/doc", hits[0].Path, "%s, asked %q", p.doc, q.text)
+		}
+	}
+}
+
+// A base made under the rule before the two stemmers — a word with its accents left as written — waits under the
+// store's rule and is read through its text; the pass makes it again, the accents folded and the word by its own
+// stemmer, and the forms meet.
+func TestABaseOfTheRuleBeforeIsMadeAgainWithTheStemmers(t *testing.T) {
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	in := &store.Filter{BundleID: b.ID}
+	ruleAndWords := func() (rule int16, words sql.NullString) {
+		t.Helper()
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
+			WHERE c.key = $1 AND k.ord = 0`, "kb/notes/one").Scan(&rule, &words))
+		return rule, words
+	}
+	underRule(s, NormRuleStem)
+	s.SetNormalisedWords(true)
+	writeNorm(t, s, b, "notes/one", "décisions", "Les décisions sont prises.")
+	rule, words := ruleAndWords()
+	assert.Equal(t, int16(NormRuleStem), rule)
+	assert.True(t, strings.HasPrefix(words.String, "décisions"), words.String)
+
+	underRule(s, NormRuleStemLang)
+	assert.True(t, s.normWaiting.Load(), "until a statement says none does, a chunk is taken to wait")
+	hits, err := s.SearchFTS(ctx, "decision", in, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits, "a chunk waits: the text is read, and the word is in it with its accents")
+	n, err := s.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	made, _, more, err := s.FillTextNorm(ctx, "", 100)
+	require.NoError(t, err)
+	assert.Equal(t, 1, made)
+	assert.False(t, more)
+	assert.False(t, s.normWaiting.Load())
+	rule, words = ruleAndWords()
+	assert.Equal(t, int16(NormRuleStemLang), rule)
+	assert.True(t, strings.HasPrefix(words.String, "decis"), words.String)
+	for _, q := range []string{"decision", "décision", "decisions"} {
+		hits, err = s.SearchFTS(ctx, q, in, 10)
+		require.NoError(t, err)
+		require.Len(t, hits, 1, q)
+		assert.Equal(t, "notes/one", hits[0].Path, q)
+	}
 }
