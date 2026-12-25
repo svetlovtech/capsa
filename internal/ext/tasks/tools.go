@@ -364,7 +364,13 @@ func (t *tools) taskListFitted(in *taskListInput, assignee string, rows []servic
 func (t *tools) taskListPage(in *taskListInput, assignee string, rows []service.TaskView) *taskListOutput {
 	o := taskListOutput{Tasks: rows}
 	if len(rows) > 0 {
-		o.NextCursor = t.door.PageByCursor(assignee, rows[len(rows)-1].Bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
+		// The cursor names the bundle the page stopped in: the listing's own, or — over every bundle, where a
+		// row names its — the last row's.
+		bundle := in.Bundle
+		if bundle == "" {
+			bundle = rows[len(rows)-1].Bundle
+		}
+		o.NextCursor = t.door.PageByCursor(assignee, bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
 	}
 	return &o
 }
