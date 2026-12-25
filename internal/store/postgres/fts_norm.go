@@ -83,12 +83,25 @@ const (
 	// stemRU. It is the store's rule: every normalised word is made by it, and a base made by another rule is made
 	// again by the pass.
 	NormRuleStem
+	// NormRuleStemLang is NormRuleStem, and a French or a Spanish word is reduced to its stem by its own stemmer,
+	// stemFR or stemES, after its accents are folded (foldAccent); a word is sent to one by the letters of the term
+	// as written (langOf). It is the store's rule: a base made under the rule before it was made without the two
+	// stemmers, and is made again by the pass.
+	NormRuleStemLang
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
 // terms — cut where the rule says a term is two (termEnd) — and each term is normalised by normTerm. The terms
 // are joined by one space, which is all that tokeniser needs. Nothing is allocated but the result.
-func normWordsBy(text string, rule NormRule) string {
+func normWordsBy(text string, rule NormRule) string { return normWordsWith(text, rule, normTerm) }
+
+// normWordsQuery normalises the text of a query: as the index's words are, save that a term of ASCII letters alone
+// is asked with its French and its Spanish stem beside its own (normQueryTerm).
+func normWordsQuery(text string, rule NormRule) string {
+	return normWordsWith(text, rule, normQueryTerm)
+}
+
+func normWordsWith(text string, rule NormRule, term func(string, NormRule) string) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	for text != "" {
@@ -110,7 +123,7 @@ func normWordsBy(text string, rule NormRule) string {
 			if b.Len() > 0 {
 				b.WriteByte(' ')
 			}
-			b.WriteString(normTerm(run[start:next], rule))
+			b.WriteString(term(run[start:next], rule))
 			start = next
 		}
 		text = text[end:]
@@ -156,12 +169,26 @@ func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
 	return false
 }
 
-// normTerm normalises one term under the rule the words are made by. An English word goes through stemEN under
-// NormRuleStem alone: the bases made under the rules before it were made without it, and are made again.
+// normTerm normalises one term under the rule the words are made by — the index's side. From NormRuleStem on an
+// English word goes through stemEN: the bases made under the rules before it were made without it, and are made
+// again. From NormRuleStemLang on a word goes to a stemmer by the letters of the term as written (langOf), its
+// accents folded before the stemmer (foldAccent) — one rule with the query's side (normQueryTerm), so that a word
+// meets its own forms. An all-Cyrillic word goes through stemRU under every rule.
 func normTerm(term string, rule NormRule) string {
 	t := strings.ToLower(term)
-	if rule == NormRuleStem && stemENReady(t) {
-		return stemEN(t)
+	if rule >= NormRuleStem {
+		switch langOf(t) {
+		case wordEN:
+			return stemEN(t)
+		case wordFR:
+			if rule >= NormRuleStemLang {
+				return stemFR(foldAccent(t))
+			}
+		case wordES:
+			if rule >= NormRuleStemLang {
+				return stemES(foldAccent(t))
+			}
+		}
 	}
 	cyrillic := true
 	for _, r := range t {
@@ -194,7 +221,7 @@ func (s *Store) SetNormalisedWords(on bool) {
 }
 
 // normWords is a query's text normalised by the store's rule: the column and the query come from one normaliser.
-func (s *Store) normWords(text string) string { return normWordsBy(text, s.normRule) }
+func (s *Store) normWords(text string) string { return normWordsQuery(text, s.normRule) }
 
 // wordsReadText reports whether the word search, the normalisation on, answers from a chunk's text: while a chunk
 // waits for its normalised words — and until normRefresh has passed since the last one was said to. The answer is
