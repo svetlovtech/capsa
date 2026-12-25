@@ -37,6 +37,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	limit = min(limit, maxTaskPage)
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), After: in.Cursor, Limit: limit + 1,
+		Assignee: normalizeLogin(in.Assignee),
 	})
 	if err != nil {
 		return nil, "", wrap("list tasks", err)
@@ -131,6 +132,7 @@ func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, liv
 	if r.Rank != nil {
 		v.Rank = *r.Rank
 	}
+	v.Assign = r.Assignee
 	for _, d := range deps {
 		if d.SrcPath != r.Path {
 			continue
@@ -161,6 +163,9 @@ func validateTaskFilter(in TaskFilter) error {
 		if err := ValidatePath(p); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidTask, err)
 		}
+	}
+	if in.Assignee != "" && !ValidLogin(in.Assignee) {
+		return fmt.Errorf("%w: the addressee is not a login: %q", ErrInvalidTask, in.Assignee)
 	}
 	return nil
 }

@@ -67,6 +67,9 @@ type TaskFilter struct {
 	Limit int `json:"limit"`
 	// Cursor is the path the previous page ended at.
 	Cursor string `json:"cursor"`
+	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
+	// named. Empty asks for every task, whoever it is addressed to.
+	Assignee string `json:"assignee"`
 }
 
 // Unknown is what a view says of an identifier no source named: never guessed, and never an empty cell on the board.
@@ -125,6 +128,8 @@ type TaskView struct {
 	// Rank is the task's place in the board's order (`x-capsa-rank`): the lowest ready one is
 	// task_claim next's.
 	Rank int64 `json:"rank"`
+	// Assign is the task's addressee — a login — and absent when the task is addressed to nobody.
+	Assign string `json:"assign,omitempty"`
 }
 
 // ClaimedTask is a task together with the lease that holds it; the view is the concept, content

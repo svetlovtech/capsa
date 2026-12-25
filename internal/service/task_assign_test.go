@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,4 +78,80 @@ func TestTaskCreateNamesItsAddressee(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stored.Assignee, "a blank is no addressee")
 	assert.False(t, strings.Contains(stored.Content, okf.AssignKey+":"), "and the file carries no key")
+}
+
+// An assign sets or clears the addressee of a task, under the lease's rule, with one audit row that carries the
+// login alone; the listing keeps the tasks addressed to one account and names each row's addressee; a claim by
+// path of a task addressed to another account is refused naming the addressee, and its addressee's claim is as
+// any claim.
+func TestTaskAssignAndListByAddressee(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, login := range []string{"bob", "ada"} {
+		_, err := svc.console.AddUser(t.Context(), "cli:user", login, testPassword)
+		require.NoError(t, err)
+	}
+	anyone, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone"})
+	require.NoError(t, err)
+	toBob, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for bob", Assign: "bob"})
+	require.NoError(t, err)
+
+	// The listing by the addressee, as the accounts are named; a row names its addressee.
+	rows, next, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Assignee: " BOB ", Status: "all"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, toBob.Path, rows[0].Path)
+	assert.Equal(t, "bob", rows[0].Assign, "the row names its addressee")
+	assert.Empty(t, next)
+	rows, _, err = svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Status: "all"})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Empty(t, rows[0].Assign, "a task addressed to nobody carries no assign")
+	_, _, err = svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Assignee: "two words"})
+	require.ErrorIs(t, err, ErrInvalidTask)
+
+	// An assign to an account the installation has not is refused before anything is written.
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "nobody")
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Contains(t, err.Error(), "nobody", "the refusal names the login")
+	stored, err := f.repo.GetConceptOf(t.Context(), f.base(t), anyone.Path)
+	require.NoError(t, err)
+	assert.Empty(t, stored.Assignee, "nothing is written")
+
+	// A claim by path of a task addressed to another account is refused, the addressee named: a token of the
+	// installation has no account.
+	_, err = svc.ClaimTask(t.Context(), writer, "kb", toBob.Path, "")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "bob", "the refusal names the addressee")
+	bobs := token(t, svc, store.ScopeWrite)
+	bobs.UserLogin = "bob" // the token was made for the addressee's account
+	_, err = svc.ClaimTask(t.Context(), bobs, "kb", toBob.Path, "")
+	require.NoError(t, err, "the addressee's claim is as any claim")
+
+	// A claimed task is its holder's alone to assign: the refusal is the lease's own sentence.
+	_, err = svc.AssignTask(t.Context(), writer, "kb", toBob.Path, "ada")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "held by another token")
+	_, err = svc.AssignTask(t.Context(), bobs, "kb", toBob.Path, " Ada ")
+	require.NoError(t, err)
+	stored, err = f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "ada", stored.Assignee)
+	assert.Contains(t, stored.Content, okf.AssignKey+": ada\n")
+	assert.NotContains(t, stored.Content, okf.AssignKey+": bob")
+	assert.True(t, strings.Contains(stored.Content, "status: "+okf.TaskInProgress), "the status in progress survives the assign")
+	row := mustAudit(t, f.repo, store.ActionTaskAssign, toBob.Path)
+	assert.Contains(t, string(row.Detail), `"assign": "ada"`, "the row carries the login alone")
+
+	// An open task is assigned by any writer, and an empty string clears the addressee.
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "bob")
+	require.NoError(t, err)
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "")
+	require.NoError(t, err)
+	stored, err = f.repo.GetConceptOf(t.Context(), f.base(t), anyone.Path)
+	require.NoError(t, err)
+	assert.Empty(t, stored.Assignee, "cleared")
+	assert.NotContains(t, stored.Content, okf.AssignKey+":", "the file carries no key")
+	assert.True(t, slices.Contains(store.ChangeKinds(), store.ActionTaskAssign), "the feed shows an assign")
 }

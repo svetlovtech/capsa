@@ -63,6 +63,11 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 		if err != nil {
 			return nil, err
 		}
+		// A task addressed to an account is its addressee's and nobody's else: the caller's account is the one
+		// the token was made for, and a token of the installation has none.
+		if c.Assignee != "" && c.Assignee != tok.UserLogin {
+			return nil, fmt.Errorf("%w: %s is addressed to %s", ErrForbidden, c.Path, c.Assignee)
+		}
 		lease, has, err := repo.GetTaskLease(ctx, c.ID)
 		if err != nil {
 			return nil, wrap("claim task", err)
