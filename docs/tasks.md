@@ -120,7 +120,8 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_list` takes `assignee`: a login, or `mine` for the account the token
   was made for (`user_login` of `memory_whoami`); from a token of the
   installation, made for no account, `mine` answers an empty page — nothing
-  is addressed to an account the caller has none of. `mine` is reserved: `capsa user add` makes no account under it, for the
+  is addressed to an account the caller has none of. `mine` is reserved: `capsa user add` makes no account under it, nor
+  does the start's assertion of `CAPSA_ADMIN_LOGIN` — refused with the reason — for the
   alias could not be told from such an account. With `assignee` and no
   `bundle` the listing runs over every bundle the
   token reads: the bundles in the order of their slugs, each in path order,

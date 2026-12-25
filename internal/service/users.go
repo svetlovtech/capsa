@@ -200,6 +200,17 @@ func refusedLogin(login string) error {
 	return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
 }
 
+// refusedMine is the reservation of task_list's alias (LoginMine), asked wherever an account is made: a login that
+// reads mine in any case is refused with its reason, and nil for any other. It is asked of a creation alone — an
+// account that stands under the name already is not touched.
+func refusedMine(login string) error {
+	if normalizeLogin(login) != LoginMine {
+		return nil
+	}
+	// The alias of task_list's assignee: an account under it could not be told from the caller's own account.
+	return fmt.Errorf("%w: mine is reserved, it names the caller's own account in task_list's assignee", ErrBadLoginName)
+}
+
 // Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
 // store holds its hash alone — and the session. A refusal is one read and one audit row of its own, with
 // its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none).
@@ -307,9 +318,8 @@ func (c *console) AddUserAs(ctx context.Context, actor, login, password, role st
 	if err := refusedLogin(login); err != nil {
 		return nil, err
 	}
-	if normalizeLogin(login) == LoginMine {
-		// The alias of task_list's assignee: an account under it could not be told from the caller's own account.
-		return nil, fmt.Errorf("%w: mine is reserved, it names the caller's own account in task_list's assignee", ErrBadLoginName)
+	if err := refusedMine(login); err != nil {
+		return nil, err
 	}
 	if !ValidPassword(password) {
 		return nil, ErrBadPassword
@@ -497,9 +507,11 @@ func (c *console) SetUserDisabled(ctx context.Context, actor, login string, disa
 // AssertEnvAdmin asserts the administrator the environment names, at a start: the account of that login
 // exists, is an enabled admin, and its stored hash verifies against the password. A missing account is
 // made, a user is made an admin, a disabled one is enabled, and a password that does not verify is
-// replaced — the PBKDF2 computed only then. The rows carry the actor env:admin; an account already as
-// the settings say writes no row. A store that refuses one of these fails the start with its error:
-// the operator asked for the account by the setting.
+// replaced — the PBKDF2 computed only then. A missing account under the alias of task_list's assignee
+// (LoginMine) is refused with ErrBadLoginName, as capsa user add refuses it, and nothing is written; one
+// that stands under the name already is asserted as any account. The rows carry the actor env:admin; an
+// account already as the settings say writes no row. A store that refuses one of these fails the start
+// with its error: the operator asked for the account by the setting.
 func (c *console) AssertEnvAdmin(ctx context.Context, login, password string) error {
 	const op = "assert the administrator of the environment"
 	if err := refusedLogin(login); err != nil {
@@ -511,6 +523,11 @@ func (c *console) AssertEnvAdmin(ctx context.Context, login, password string) er
 	login = normalizeLogin(login)
 	u, err := c.repo.GetUserByLogin(ctx, login)
 	if errors.Is(err, store.ErrNotFound) {
+		// Made here as capsa user add makes one, under the same reservation: the alias of task_list's assignee names
+		// no account. The check is of the creation alone — an account that stands under the name is not refused.
+		if err := refusedMine(login); err != nil {
+			return err
+		}
 		h, err := hashPassword(password)
 		if err != nil {
 			return wrap(op, err)
