@@ -67,6 +67,9 @@ type TaskFilter struct {
 	Limit int `json:"limit"`
 	// Cursor is the path the previous page ended at.
 	Cursor string `json:"cursor"`
+	// CursorBundle is the bundle Cursor's path is in, for a listing over every bundle: the page goes on from
+	// that bundle's place in the order of the slugs.
+	CursorBundle string `json:"cursor_bundle"`
 	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
 	// named. Empty asks for every task, whoever it is addressed to.
 	Assignee string `json:"assignee"`
@@ -130,6 +133,9 @@ type TaskView struct {
 	Rank int64 `json:"rank"`
 	// Assign is the task's addressee — a login — and absent when the task is addressed to nobody.
 	Assign string `json:"assign,omitempty"`
+	// Bundle is the bundle the task is in, named by a listing over every bundle alone: one bundle's listing
+	// and the board's cards know it already.
+	Bundle string `json:"bundle,omitempty"`
 }
 
 // ClaimedTask is a task together with the lease that holds it; the view is the concept, content

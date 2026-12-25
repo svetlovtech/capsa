@@ -155,3 +155,53 @@ func TestTaskAssignAndListByAddressee(t *testing.T) {
 	assert.NotContains(t, stored.Content, okf.AssignKey+":", "the file carries no key")
 	assert.True(t, slices.Contains(store.ChangeKinds(), store.ActionTaskAssign), "the feed shows an assign")
 }
+
+// A listing by an addressee with no bundle runs over every bundle the token reads — the bundles in the order of
+// their slugs, each in path order — one page at a time: the cursor names the bundle the page stopped in and the
+// next page goes on from there; a token restricted by base sees its bundles alone.
+func TestListTasksAddressedOverEveryBundle(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	_, err := svc.console.AddUser(t.Context(), "cli:user", "bob", testPassword)
+	require.NoError(t, err)
+	for slug, titles := range map[string][]string{"kb": {"a", "b"}, "aaa": {"c"}} {
+		for _, title := range titles {
+			_, err := svc.TaskCreate(t.Context(), writer, slug, TaskInput{Title: title, Assign: "bob"})
+			require.NoError(t, err)
+		}
+	}
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone"})
+	require.NoError(t, err)
+
+	views, bundle, next, err := svc.ListTasksAddressed(t.Context(), writer, TaskFilter{Assignee: "bob", Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	assert.Equal(t, "aaa", views[0].Bundle, "the bundles in the order of their slugs")
+	assert.Equal(t, "tasks/c", views[0].Path)
+	assert.Equal(t, "bob", views[0].Assign)
+	assert.Equal(t, "kb", views[1].Bundle)
+	assert.Equal(t, "tasks/a", views[1].Path)
+	assert.Equal(t, "kb", bundle)
+	assert.Equal(t, "tasks/a", next, "the cursor names the bundle the page stopped in")
+
+	views, bundle, next, err = svc.ListTasksAddressed(t.Context(), writer, TaskFilter{Assignee: "bob", Limit: 2, Cursor: next, CursorBundle: bundle})
+	require.NoError(t, err)
+	require.Len(t, views, 1, "a task addressed to nobody is not among them")
+	assert.Equal(t, "tasks/b", views[0].Path)
+	assert.Empty(t, next)
+	assert.Empty(t, bundle)
+
+	_, _, _, err = svc.ListTasksAddressed(t.Context(), writer, TaskFilter{})
+	require.ErrorIs(t, err, ErrInvalidTask, "the listing is asked by the addressee")
+
+	// A token restricted by base sees its bundles alone.
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "agent", "one-base", []string{store.ScopeRead}, []string{"kb"})
+	require.NoError(t, err)
+	views, _, _, err = svc.ListTasksAddressed(t.Context(), restricted, TaskFilter{Assignee: "bob"})
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	for _, v := range views {
+		assert.Equal(t, "kb", v.Bundle, "a bundle outside the restriction is not among them")
+	}
+}
