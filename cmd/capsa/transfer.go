@@ -167,7 +167,8 @@ func importRemote(cmd *cobra.Command, c *cli, plan door, dir, slug string, opts 
 	if err != nil {
 		return fmt.Errorf("import: %w", err)
 	}
-	printJSON(importReport{ImportStats: st, Indexing: serverIndexing})
+	printJSON(importReport{ImportStats: st, Indexing: serverIndexing,
+		Embeddings: service.EmbeddingsReport{Note: embeddingsServerNote}})
 	noteLint(cmd.ErrOrStderr(), st.Lint)
 	// A prune refused above the line is no failed import: the files are stored, the document is whole and the
 	// refusal is the command's error. The route's document carries the count, never a path.

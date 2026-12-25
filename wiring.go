@@ -347,6 +347,7 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		ConnectionPage: c.ConnectionPage,
 		RerankWords:    c.RerankWords, RerankVector: c.RerankVector,
 		Tools: c.Tools, Plugins: c.Plugins,
+		EmbeddingsBaseURL:    c.EmbeddingsBaseURL,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
 		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,

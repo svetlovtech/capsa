@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **import** — the import's document names where the chunks' text went: `embeddings` carries the embeddings endpoint's scheme and host (a userinfo `***`), the model, how many chunks the pass sent, how many the provider refused and how many wait; with no endpoint it says that search is by words alone and nothing left this host. After the document one line on stderr names the host that took the chunks where the endpoint is neither a loopback or a private address nor a single-label name. `capsa serve` says the endpoint and the model at its start, or that none is set. The HTTP API's import carries the object too.
+
 ## [0.8.0] - 2026-12-24
 
 A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memory_file`, the Files screen, a folder followed at Google Drive, Dropbox or Yandex Disk, S3 as a file store; a delete puts a document in the trash and `memory_restore` brings it back, and the last N versions of a document are kept; the Reads screen tells who read what and an inspected read leaves no row; the doors answer more — `memory_move`, `memory_merge`, `memory_links`, `memory_context`, the outline and the several documents of `memory_get`, the filters of a search, a token's webhook — and `capsa hub` is one door to several servers; the console gains the notification centre, Home's week, Tree, the Eval screen, the page of duplicates and the Replay on the galaxy's stage; the linter warns of personal data and of a date of record, checks external URLs by a flag and refuses a write it answers with an error; SciFact's part is a gate of CI.

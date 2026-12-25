@@ -63,6 +63,9 @@ type Config struct {
 	Plugins []string
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
+	// EmbeddingsBaseURL is CAPSA_EMBEDDINGS_BASE_URL as configured: where the provider is asked for a vector.
+	// An answer names it as ShowEndpoint does — the scheme and the host — and never as written.
+	EmbeddingsBaseURL string
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
 	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
 	// (Service.chunkIdentity).
