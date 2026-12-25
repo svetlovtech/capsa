@@ -1052,7 +1052,10 @@ before is made again by the pass. Until the pass has reached a chunk of such a
 base the search reads its text as written, and in that window — after an
 upgrade that changes the rule, until the worker of `capsa serve` has given the
 base its words page by page — the forms a stemmer joins are not found: `run`
-does not find `running`. `capsa index` makes them now. The store asks whether a
+does not find `running`. `capsa index` makes them now — in the database: a server already
+running keeps its answer that a chunk waits until the worker's next tick, when
+its pass asks again, and reads the words from then; no restart is needed. The
+store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and
 thirty seconds have passed since it was given; a stale answer costs the
