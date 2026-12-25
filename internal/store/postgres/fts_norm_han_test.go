@@ -78,7 +78,8 @@ var hanTitles = []string{
 
 // What the pairs cost, on the set: a run of N characters gives N-1 terms and the bytes of two characters a term,
 // against one term before; a text without a Han character is the same under both rules, byte for byte — as
-// SciFact's is, where none stands. The numbers are logged beside the rule they are held to.
+// SciFact's is, where none stands. The numbers are logged beside the rule they are held to. The terms are counted
+// on the title — a run of its own, its text the same under both rules — and the bytes on the title and its text.
 func TestWhatTheHanPairsCost(t *testing.T) {
 	var before, after int
 	for _, title := range hanTitles {
@@ -88,7 +89,7 @@ func TestWhatTheHanPairsCost(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(normWordsBy(title, NormRuleStemArabic), " ")+1, "terms before: %q", title)
 		before += len(b)
 		after += len(a)
-		t.Logf("%q: %d bytes, %d terms -> %d bytes, %d terms", title, len(b), 1, len(a), len(run)-1)
+		t.Logf("%q: the title and its text, %d bytes -> %d bytes; the title's terms, %d -> %d", title, len(b), len(a), 1, len(run)-1)
 	}
 	t.Logf("the ten titles, each with a text without Han: %d bytes -> %d bytes", before, after)
 	for _, text := range []string{"Hepatitis B is a disease of the liver.", "Резервная копия: the tool memoryList lists"} {
