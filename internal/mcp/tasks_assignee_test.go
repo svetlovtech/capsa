@@ -142,3 +142,35 @@ func TestTaskListRefusesAPageNoRowOfWhichFits(t *testing.T) {
 	assert.Contains(t, refused, "CAPSA_MCP_MAX_RESULT_BYTES", refused)
 	assert.Contains(t, refused, "tasks/huge", refused)
 }
+
+// A page's cursor is bound to the listing's scope — one named bundle, or every bundle — beside its addressee,
+// status and prefix. Over every bundle the cursor names the bundle the page stopped in: a place in that listing,
+// which a request naming that one bundle does not continue, as a one-bundle cursor is not carried over every
+// bundle. In its own scope the page goes on from where it stopped.
+func TestTaskListCursorIsBoundToItsScope(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	for _, slug := range []string{opsBundle, "other"} {
+		f.put(t, slug, "notes/plain", "---\ntype: Note\n---\nNot a task.\n")
+	}
+	// An addressee is an account of the installation.
+	_, err := f.svc.Console().AddUserAs(t.Context(), "cli:user", "bob", "correct horse battery staple", service.RoleUser, []string{opsBundle, "other"})
+	require.NoError(t, err)
+	for _, slug := range []string{opsBundle, "other"} {
+		for _, path := range []string{"tasks/a", "tasks/b"} {
+			e.must(toolTaskCreate, fmt.Sprintf(`{"bundle":%q,"title":"For bob","path":%q,"assign":"bob"}`, slug, path))
+		}
+	}
+	one, _ := e.must(toolTaskList, `{"bundle":"ops","assignee":"bob","limit":1}`)["next_cursor"].(string)
+	require.NotEmpty(t, one, "a row waits in ops")
+	assert.Contains(t, e.fails(toolTaskList, `{"assignee":"bob","limit":1,"cursor":`+js(one)+`}`), "another listing",
+		"a one-bundle cursor is not continued over every bundle")
+
+	page, _ := e.must(toolTaskList, `{"assignee":"bob","limit":1}`)["next_cursor"].(string)
+	require.NotEmpty(t, page, "the page stopped in ops")
+	second := e.must(toolTaskList, `{"assignee":"bob","limit":1,"cursor":`+js(page)+`}`)
+	require.Len(t, second[keyTasks].([]any), 1, "its own scope goes on from where the page stopped")
+	assert.Equal(t, "tasks/b", second[keyTasks].([]any)[0].(map[string]any)[keyPath])
+	assert.Contains(t, e.fails(toolTaskList, `{"bundle":"ops","assignee":"bob","limit":1,"cursor":`+js(page)+`}`), "another listing",
+		"a cursor over every bundle is not continued by the bundle it stopped in")
+}

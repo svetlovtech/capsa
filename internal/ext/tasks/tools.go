@@ -120,6 +120,21 @@ type taskListInput struct {
 // taskAssigneeMine is task_list's assignee that names the caller's own account.
 const taskAssigneeMine = service.LoginMine
 
+// taskScopeEvery marks, in a page's cursor, the listing over every bundle. It stands before the addressee in the
+// cursor's own field: a byte outside the grammar of a login, so it is never a login's, and a page's cursor is told
+// from a listing of one bundle by it alone. A cursor continues the listing that made it and no other: one made
+// over every bundle is refused by a listing of one bundle, and the other way round.
+const taskScopeEvery = "*"
+
+// taskScopeKey is what a page's cursor is bound to beside the prefix and the status: the addressee, marked as
+// over every bundle where the listing names no bundle.
+func taskScopeKey(bundle, assignee string) string {
+	if bundle == "" {
+		return taskScopeEvery + assignee
+	}
+	return assignee
+}
+
 type taskListOutput struct {
 	Tasks      []service.TaskView `json:"tasks"`
 	NextCursor string             `json:"next_cursor,omitempty"`
@@ -333,14 +348,16 @@ func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *tas
 }
 
 // taskListAfter is where the page starts: the bundle and the row after which its cursor names. A cursor of
-// another listing — another addressee, bundle, status or prefix — is refused, not continued.
+// another listing — another addressee, scope, status or prefix — is refused, not continued: the scope is one named
+// bundle or every bundle, and over every bundle the cursor names the bundle the page stopped in, which is a place
+// in that listing and not its scope.
 func (t *tools) taskListAfter(in *taskListInput, assignee string) (bundle, after string, res *gomcp.CallToolResult) {
 	if in.Cursor == "" {
 		return in.Bundle, "", nil
 	}
-	bundle, after, ok := t.door.PageBy(in.Cursor, assignee, in.Prefix, in.Status)
+	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee), in.Prefix, in.Status)
 	if !ok || in.Bundle != "" && bundle != in.Bundle {
-		return "", "", t.door.Invalid("task_list", "the cursor belongs to another listing (another addressee, bundle, status or prefix); start again without it")
+		return "", "", t.door.Invalid("task_list", "the cursor belongs to another listing (another addressee, scope, status or prefix); start again without it")
 	}
 	return bundle, after, nil
 }
@@ -377,7 +394,7 @@ func (t *tools) taskListPage(in *taskListInput, assignee string, rows []service.
 		if bundle == "" {
 			bundle = rows[len(rows)-1].Bundle
 		}
-		o.NextCursor = t.door.PageByCursor(assignee, bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
+		o.NextCursor = t.door.PageByCursor(taskScopeKey(in.Bundle, assignee), bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
 	}
 	return &o
 }

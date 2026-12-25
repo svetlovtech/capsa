@@ -122,8 +122,9 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
   `bundle` the listing runs over every bundle the
   token reads: the bundles in the order of their slugs, each in path order,
   one page under the byte budget. A row names its `bundle`; the cursor —
-  bound to the addressee, the status and the prefix — carries the bundle the
-  page stopped in. The token's restriction by base holds as on every read.
+  bound to the addressee, the status, the prefix and the listing's scope, one
+  bundle or every bundle — carries the bundle the page stopped in. The
+  token's restriction by base holds as on every read.
 - `task_claim` with `path` of a task addressed to another account is refused
   with the addressee named; `next` passes over such a task and hands out the
   tasks addressed to nobody and to the caller.
