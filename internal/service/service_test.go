@@ -1009,6 +1009,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		require.NoError(t, err, tc.name)
 		require.Equal(t, FallbackSimilar, res.Similar, "%s: the answer names the fallback", tc.name)
 		require.NotEmpty(t, res.Hits, tc.name)
+		assert.True(t, res.LowConfidence, "%s: only the nearest words answered: read before trusting", tc.name)
 		assert.NotContains(t, only(res), fixtureBeta, "%s: no bundle named, still only the token's bundle", tc.name)
 		_, err = svc.Search(t.Context(), reader, &Query{Text: "nightli backp", Bundle: fixtureBeta, Mode: tc.mode})
 		require.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle reads as not found, like an unknown one", tc.name)

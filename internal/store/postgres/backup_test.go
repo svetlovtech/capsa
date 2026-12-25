@@ -81,14 +81,16 @@ func wordHits(t *testing.T, s *Store, bundleID, text string, n int) []store.Hit 
 	return hits
 }
 
-// tableBytesOf reads a table's bytes of an archive from its file.
+// tableBytesOf reads a table's bytes of an archive as the copy wrote them: through the compression its entry names.
 func tableBytesOf(t *testing.T, path string, a *Archive, database, table int) []byte {
 	t.Helper()
 	file, err := os.Open(path)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
 	b := a.Bytes[database][table]
-	out, err := io.ReadAll(io.NewSectionReader(file, b.Off, b.Len))
+	r, _, err := tableReader(file, a.Manifest.Databases[database].Tables[table], b)
+	require.NoError(t, err)
+	out, err := io.ReadAll(r)
 	require.NoError(t, err)
 	return out
 }

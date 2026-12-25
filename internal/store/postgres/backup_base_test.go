@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -73,14 +74,15 @@ func sizeOf(t *testing.T, file *os.File) int64 {
 	return fi.Size()
 }
 
-// manifestBody is the manifest's own bytes in an archive: what a reader reads first.
+// manifestBody is the manifest's own bytes in an archive: what a reader reads first — the head's region without
+// the spaces that end it. A JSON document never ends in a space.
 func manifestBody(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
 	head := len(archiveMagic) + lenBytes
 	n := binary.BigEndian.Uint64(b[len(archiveMagic):head])
-	return b[head : head+int(n)]
+	return bytes.TrimRight(b[head:head+int(n)], " ")
 }
 
 // rowsOfATable is the rows the manifest gives a table of a database.

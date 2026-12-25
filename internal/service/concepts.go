@@ -52,6 +52,13 @@ type ConceptView struct {
 	// an update and of a write that changed nothing. Never answered — a tool's answer says it where
 	// it belongs.
 	Created bool `json:"-"`
+	// BundleCreated says whether the write that returns this view made the bundle too: it stood nowhere before
+	// the write. Never answered — a tool's answer says it where it belongs.
+	BundleCreated bool `json:"-"`
+	// Dangling is the paths the links of the stored file name that lead nowhere — no concept of the base stands at
+	// them — as the relink pass resolves them; nil when every link resolves. Never answered — a tool's answer says
+	// it where it belongs.
+	Dangling []string `json:"-"`
 }
 
 func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {

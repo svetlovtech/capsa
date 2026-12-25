@@ -499,6 +499,16 @@ read as before.
   `CREATEDB`; a template that is missing is stood first as a start stands it.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
+- **The archive's format.** The manifest's `format` is 2: every table's bytes
+  stand in the file in gzip, of the standard library, and the table's entry
+  names it (`compression: "gzip"`) with the bytes' length as they stand there.
+  The manifest is written after the data, in a head's region as wide as it can
+  be — the copy alone knows a length —, and the digest of the archive is over
+  the manifest and the bytes as the copy wrote them, a restore decompressing
+  before it verifies: a byte changed or a stream cut short is refused. The
+  backup takes the digest from the file it wrote, as a restore reads it. An
+  archive of the format before (1) carries no compression and is restored as
+  it always was; a capsa made before this one refuses the format 2 as newer.
 - **The move of a base out of the home.** `capsa migrate-bases` moves the
   bases an older installation keeps in the home into a database each — once:
   the setting is on by default, and a base made before it stood on for an
@@ -1231,6 +1241,7 @@ search: the search is answered, and its row of the log is missing.
 | `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
 | `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
 | `QueryMisses` | `WHERE at >= $1 AND at < $2`, the bundle filter in the statement: the window's rows grouped by the query, the tool, the mode and the base — the lines whose newest ask found nothing or weakly — the searches behind them, their count and one page, in one statement | `query_log_by_at`, a bitmap |
+| `BestScores` | `WHERE at >= $1 AND mode = $2`, the rows that answered a row and not by the nearest words: their best scores by base, in one statement — read from the rows, never from the fold's counters, which keep sums and no score | `query_log_by_at`, a bitmap |
 
 A limit of zero or less answers no rows on every read.
 
@@ -1249,6 +1260,13 @@ window's oldest rows moves `since`, the oldest row the window holds; two tests
 of the suite pin both. A row keeps the search's own signal, `low_confidence`
 in its `data`: a line is weak by that key alone and by no threshold of the read,
 and a row logged before the key was kept is on the list by an empty ask alone.
+A row keeps a second mark, `similar`: the nearest words alone answered, so
+nothing was found — such a row is weak to the list, and no base's history.
+`BestScores` reads the rows of one mode over a window that answered a row and
+carry no such mark, by base — the history of what a base's words find. It is
+read from the rows and never from the fold's counters, which keep sums and no
+score: a fold changes no answer, and a prune that took the rows took their
+scores with them.
 
 `QueryStats` adds up two parts in one statement, so they are one snapshot:
 the counters the fold keeps — rows of `counters`, named `query_log:` and the

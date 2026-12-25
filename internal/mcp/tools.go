@@ -561,6 +561,13 @@ type putStored struct {
 	// mode alone: the ids and the scores of those, the nearest first, and a sentence. A warning, never a refusal:
 	// the write is stored.
 	Warning *storeWarning `json:"warning,omitempty"`
+	// BundleCreated is true when the write made the bundle — it stood nowhere before the write; absent where
+	// the bundle stood.
+	BundleCreated bool `json:"bundle_created,omitempty"`
+	// DanglingLinks is the paths the links of the content name that lead nowhere — no concept of the base stands at
+	// them, as the relink pass resolves them; absent when every link resolves. The write is stored: a missing target
+	// is the linter's to count — an info, or a warning where a mapped field names it — never a refusal.
+	DanglingLinks []string `json:"dangling_links,omitempty"`
 }
 
 type putOutput struct {
@@ -569,8 +576,9 @@ type putOutput struct {
 	// Stored is the answer of a list: each concept as the single write answers one. Absent on the single
 	// shape, whose answer is as it was.
 	Stored []putStored `json:"stored,omitempty"`
-	// Truncated says the byte budget left the last items of a list's answer out: every item is stored,
-	// and memory_get names the version of one the answer does not.
+	// Truncated says the byte budget left something out. On a list, its last items: every item is stored, and
+	// memory_get names the version of one the answer does not. On the single shape, the last paths of its
+	// dangling_links: the write is stored, and okf_lint names every target.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -1757,6 +1765,7 @@ func (s *Server) putOne(ctx context.Context, tok *store.Token, in *putInput) (*g
 		return orFail(s.missingVersion(ctx, in, err), "memory_store", s.conflict(in.Path, err)), out, nil
 	}
 	out = putOutput{Bundle: v.Bundle, putStored: s.storedOf(ctx, tok, v, created)}
+	s.fitDangling(&out)
 	return nil, out, nil
 }
 
@@ -1828,6 +1837,24 @@ func (s *Server) fitList(out *putOutput) {
 	}
 }
 
+// fitDangling brings the single shape's answer within the byte budget when its dangling links are what is over
+// it: the paths go from the end — the longest prefix whose answer fits, in the order of the file — and truncated
+// says that paths went, so the ones kept are never read as the whole. Nothing else of the answer is cut: each of
+// its other parts is bounded on its own.
+func (s *Server) fitDangling(out *putOutput) {
+	if s.fits(out) || len(out.DanglingLinks) == 0 {
+		return
+	}
+	whole := out.DanglingLinks
+	// The answer is measured with its truncated in place: a cut one carries the key, and is the larger for it.
+	out.DanglingLinks = fitRows(s, whole, func(kept []string) any {
+		c := *out
+		c.DanglingLinks, c.Truncated = kept, len(kept) < len(whole)
+		return &c
+	})
+	out.Truncated = len(out.DanglingLinks) < len(whole)
+}
+
 // itemRefusal words the refusal of one item of a list: its place in the list (the first is 1) and its
 // path, then the reason as the single write words the same refusal. An error no item owns is the list's own.
 func (s *Server) itemRefusal(of int, err error) error {
@@ -1847,6 +1874,7 @@ func (s *Server) itemRefusal(of int, err error) error {
 func (s *Server) storedOf(ctx context.Context, tok *store.Token, v *service.ConceptView, created bool) putStored {
 	st := putStored{Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
 	st.Lint = s.lintCounts(v)
+	st.BundleCreated, st.DanglingLinks = v.BundleCreated, v.Dangling
 	if created {
 		st.Near, st.Warning = s.storeNear(ctx, tok, v)
 	}
