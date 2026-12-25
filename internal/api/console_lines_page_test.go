@@ -20,6 +20,11 @@ import (
 // internal/ext/tasks/routes.go writes it.
 var pluginConsoleLine = regexp.MustCompile(`(?m)^\s*api\.OnConsole\(`)
 
+// scopesSentence is the sentence of the Tokens' scopes on the routes of /api/admin that take a scope beside
+// admin, its count captured: it is a bearer's count — the lines a token takes by the scope they name — and
+// never the console's in all.
+var scopesSentence = regexp.MustCompile(`([a-z-]+) of its routes take besides the scope they name`)
+
 // consoleLine is a line of the table of routes written through consoleOnly: its method, its
 // pattern and the modifiers chained after it.
 type consoleLine struct {
@@ -147,8 +152,9 @@ func words(n int) string {
 
 // SECURITY.md counts the lines of the console alone as the table writes them and the tasks'
 // plugin mounts them, and names the lines a bearer takes by the admin scope alone: a line moved
-// to a bearer of a lesser scope, or another number in the page, is red here. Files alone: no
-// server, no configuration.
+// to a bearer of a lesser scope, or another number in the page, is red here. The sentence of the
+// scopes counts what a bearer takes by the scope they name, never the console's in all. Files
+// alone: no server, no configuration.
 func TestSecurityPageCountsTheConsoleLines(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "SECURITY.md"))
 	require.NoError(t, err)
@@ -177,8 +183,14 @@ func TestSecurityPageCountsTheConsoleLines(t *testing.T) {
 
 	inAll := len(lines) + ofPlugin
 	byAdminAlone := len(owners) + len(adminBearer)
-	says(t, page, words(inAll)+" of its routes take besides the scope they name",
-		"the console's lines among the routes of /api/admin")
+	// The sentence of the scopes is held by its number alone, wherever the page puts it: the console's
+	// total written there says a bearer of read or write reaches the journal and the six of an owner.
+	said := scopesSentence.FindAllStringSubmatch(page, -1)
+	require.Len(t, said, 1, "SECURITY.md: the sentence of the scopes is written once")
+	require.Equal(t, words(inAll-byAdminAlone), said[0][1],
+		"SECURITY.md: the sentence of the scopes counts the lines a bearer takes by the scope they name, never the console's in all")
+	says(t, page, "the console's "+words(byAdminAlone)+" others a bearer takes by the `admin` scope alone",
+		"in the sentence of the scopes, the console's lines a bearer takes by admin alone")
 	says(t, page, words(inAll)+" routes of `/api/admin`, never on `/api/v1` — "+
 		words(len(lines))+" the table of `internal/api/v1.go` writes and "+words(ofPlugin)+" the tasks' plugin mounts",
 		"the console's lines, the table's and the plugin's")

@@ -110,8 +110,9 @@ itself, so a chunk is findable by its words from the moment it is written.
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
   `memory_deprecate`, the task tools,
   and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route, and
-  eighteen of its routes take besides the scope they name (the console's,
-  below). A
+  eleven of its routes take besides the scope they name (the console's,
+  below); the console's seven others a bearer takes by the `admin` scope
+  alone. A
   token with no scope given gets `read`; an unknown scope is refused. The scope
   `skills` is refused as removed; a token whose stored scopes still carry it is
   not locked out — the gate ignores a scope that no longer exists.
