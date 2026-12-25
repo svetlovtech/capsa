@@ -1,9 +1,20 @@
 ## [Unreleased]
 
+### Added
+
+- **import** — the import's document names where the chunks' text went: `embeddings` carries the embeddings endpoint's scheme and host (a userinfo `***`), the model, how many chunks the pass sent, how many the provider refused and how many wait; with no endpoint it says that search is by words alone and nothing left this host. After the document one line on stderr names the host that took the chunks where the endpoint — or the fallback, when it was asked in the run — is neither a loopback or a private address nor a single-label name; `sent` counts the chunks handed to the provider, stored or not, and an import against a server carries the server's object. `capsa serve` says the endpoint and the model at its start, or that none is set. The HTTP API's import carries the object too.
+- **import** — the import's document and `capsa doctor` name the memory the build of the vector index takes where the chunks stand past about 14,000 — at 1024 wide the graph outgrows the server's default 64 MB of `maintenance_work_mem` after 13,933 tuples (measured 2026-12-11): the document carries `index_build` with the count, the value of `CAPSA_INDEX_BUILD_MEM` or null and a notice, one line on stderr says it, and the doctor's `index_build` check is `ok` under the bound or where the setting stands and `warn` past the bound with the setting empty — `ready` stays true. Under the bound nothing is said; an import against a server carries neither.
+
 ### Changed
 
+- **files** — a Document's source is kept in the file store by its hash, as an asset's bytes are: with `CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET` set a file's bytes go there first and its row holds no byte, the worker's pass and `capsa index` move the rows that still carry theirs (`blobs_moved` and `blobs_waiting`; `capsa stats` answers `blobs_waiting`), every read answers the same bytes from either place, and `capsa backup` carries the moved bytes in a part of the archive that `capsa restore` writes back before the rows — a base stops growing with its files.
 - A search does not ask an embeddings provider that timed out again for sixty seconds: the words answer at once and `fallback_reason` says so; one request asks it again after the pause, and `memory_health` answers the provider's breaker in `embeddings`.
 - **mcp** — the catalog's input schemas are lighter: a property more than one tool takes is described by one string, memory_search's choosing properties are spelled in full there alone and pointed at everywhere else, and a bound is left to the schema that carries it beside the property; with the write profile the catalog of every group is 48,832 bytes on the wire, 4,805 fewer than 53,637, and `memory` alone 35,286 against 40,007 (measured 2026-12-25). No tool, property, type or bound moved, and every described property keeps a description.
+- **mcp** — `memory_search` answers a listing of five keys by default: `path`, `title`, `heading`, `score` and `snippet`, and `bundle` where the search named none; every other key of a hit — `description`, the type, the status, the links, the tags, the time of the last change, the passage among them — is asked through `fields`, as to-day. An agent that read `description` from a search names it in `fields` or reads the concept; the console's «What the agent gets» shows the same listing. The catalog carries 49 bytes more in every profile — the description of `fields` says what the default is: 49,083 bytes on the wire with the write profile (measured 2026-12-25).
+
+### Fixed
+
+- **adminui** — the Replay draws a search that named no base under a base alone where one of its hits is of that base: the query log is the installation's, and such a row — a search over every base the token is granted — was an event of every base, among them bases the search never touched. A search that found nothing is an event of none; `results` stays the row's own figure.
 
 ## [0.8.0] - 2026-12-24
 

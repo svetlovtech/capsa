@@ -38,7 +38,9 @@ func indexOID(t *testing.T, db *sql.DB) uint32 {
 // The index of the vector search is built when a store opens, at its width: a store of no width builds none, a
 // second start changes nothing, and a store of another width takes the index to its own.
 func TestTheIndexOfTheVectorSearchIsBuiltOverTheConfiguredWidth(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	// A database from nothing: the stand's template carries an index built at the width the binary ships, and this
+	// is about the index a store's open builds in a database without one.
+	db := testdb.BarePG(t).DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
 		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
 		require.NoError(t, err)

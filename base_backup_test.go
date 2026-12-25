@@ -55,7 +55,7 @@ func TestWithTheSettingOnABackupAndARestoreSpanEveryBase(t *testing.T) {
 	dropDatabases(t, p, `capsa_template`)
 
 	// Another installation: an empty home with the two extensions, and nothing else.
-	to := doorDatabase(t)
+	to := bareDoorDatabase(t)
 	t.Cleanup(func() {
 		dropDatabases(t, to, `b\_%`)
 		dropDatabases(t, to, `capsa_template`)

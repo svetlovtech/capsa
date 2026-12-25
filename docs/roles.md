@@ -116,7 +116,7 @@ that base alone is refused as an inactive one; one that named others answers the
 A token of a disabled account is refused as a revoked one. `memory_whoami` answers the rights as read now and
 the account's login, so a client sees what was cut.
 
-The token routes — `GET`, `POST` and `DELETE /api/admin/tokens` — are reached by the session of every
+The token routes — `GET`, `POST` and `DELETE /api/admin/tokens/{id}` — are reached by the session of every
 account. **The listing and the revoke:** a session that is not an administrator's lists its own tokens alone
 — a token made for a member is the member's, not the maker's — and an account revokes its own; nobody revokes
 another's but an administrator. **The installation's tokens, bound to no account, are an administrator's

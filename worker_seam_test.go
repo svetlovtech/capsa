@@ -47,7 +47,7 @@ func TestTheTasksPassesLeaveTheListWithTheEntry(t *testing.T) {
 	s := &Server{embed: embedtest.NewFake(store.VectorDim)}
 	assert.Equal(t, []string{"expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
 		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins",
-		"relink-at-start", "note-no-user", "make-normalised-words", "index"}, passNames(s.allPasses(true)), "the others stand in their order")
+		"relink-at-start", "note-no-user", "make-normalised-words", "move-blobs", "index"}, passNames(s.allPasses(true)), "the others stand in their order")
 }
 
 // placesPasses is a plugin of the tests that gives a row of every place.

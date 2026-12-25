@@ -67,11 +67,12 @@ func TestFitSearchUnderOneHit(t *testing.T) {
 }
 
 // TestSearchUnderOneHitOverMCP is the same through the product: a concept
-// whose title, description and heading are over the floor is found — and the
-// answer a budget of the floor gives holds no hit, and says so.
+// whose title and heading are over the floor is found — and the answer a
+// budget of the floor gives holds no hit, and says so. The two are among the
+// default's five keys; the description, not among them, is left whole.
 func TestSearchUnderOneHitOverMCP(t *testing.T) {
 	f := newFixture(t)
-	long := strings.Repeat("x", 400)
+	long := strings.Repeat("x", 600)
 	f.put(t, opsBundle, "notes/heavy", "---\ntype: Note\ntitle: "+long+"\ndescription: "+long+"\n---\n# "+long+"\n\nThe answer is forty-two.\n")
 
 	// With the default budget the hit is there, and its metadata alone is

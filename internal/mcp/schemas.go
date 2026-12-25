@@ -61,7 +61,7 @@ const searchSchema = `{
     "generated_after": {"type": "string", "description": "Frontmatter generated.at at or after: the document's own date, not the store's; the shapes of created_after. No stamp: left out"},
     "generated_before": {"type": "string", "description": "generated.at at or before; the same two shapes"},
     "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with this scalar value, e.g. {\"status\": \"active\"}; a non-scalar value never matches"},
-    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: every key but text. text: the passage; path and score: the search-then-get pattern"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: path, title, heading, score, snippet, and bundle when none is given. text: the passage; path and score: the search-then-get pattern"}
   },
   "required": ["query"],
   "additionalProperties": false

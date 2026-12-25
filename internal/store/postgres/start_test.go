@@ -67,7 +67,9 @@ func TestAStartNamesAMissingExtensionAndInstallsNothing(t *testing.T) {
 		{"pg_textsearch alone is", TextSearchExt, VectorExt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := testdb.NewPG(t).DB(t)
+			// A database from nothing: the stand's template stands both extensions in every copy, and this is about
+			// what a start reads in one without them.
+			db := testdb.BarePG(t).DB(t)
 			if tc.made != "" {
 				_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+tc.made)
 				require.NoError(t, err, "the role of the tests' server may create an extension")
@@ -84,7 +86,9 @@ func TestAStartNamesAMissingExtensionAndInstallsNothing(t *testing.T) {
 // CREATE EXTENSION is a superuser's, and capsa never runs it: on the tests' server, where the role may create an
 // extension, a refused start leaves the catalogue as it was.
 func TestARefusedStartInstallsNothingARoleMayCreate(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	// A database from nothing: the stand's template stands both extensions in every copy, and this is about
+	// what a start reads in one without them.
+	db := testdb.BarePG(t).DB(t)
 	// The role is a superuser's on every server the tests take: it may run the command the refusal names.
 	var may bool
 	require.NoError(t, db.QueryRowContext(t.Context(),
@@ -100,7 +104,7 @@ func TestARefusedStartInstallsNothingARoleMayCreate(t *testing.T) {
 // A database with both extensions answers what it is: the server's version and each extension's, and the library
 // loaded on the tests' server. What a start asks of it is all there.
 func TestAStartIsAnsweredByVersionAndExtensions(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	for _, name := range neededExtensions {
 		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+name)
 		require.NoError(t, err)
@@ -118,7 +122,7 @@ func TestAStartIsAnsweredByVersionAndExtensions(t *testing.T) {
 
 // What a start refuses changes nothing in the ledger's table: the refusal comes before any migration, and none ran.
 func TestARefusedStartWroteNoSchema(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	require.Error(t, Require(t.Context(), db))
 	var has bool
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&has))

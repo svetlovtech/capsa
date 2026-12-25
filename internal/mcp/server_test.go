@@ -421,7 +421,9 @@ func TestMemoryTools(t *testing.T) {
 	assert.Equal(t, false, again["created"])
 	assert.Equal(t, put[keyVersion], again[keyVersion])
 
-	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
+	// The keys the default leaves out are asked by fields (the five of the default are
+	// TestSearchAnswersListing's): the hit carries every one of them when named.
+	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3,"fields":["bundle","path","type","title","status","trust_tier","heading","score","version"]}`)
 	assert.Equal(t, "hybrid", search["mode"])
 	assert.NotContains(t, search, "truncated", "a small answer is not cut")
 	hits := search["hits"].([]any)

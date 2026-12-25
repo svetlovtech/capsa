@@ -45,7 +45,7 @@ go vet ./...
 
 ## Tests
 
-Three kinds — unit, with the test server, over private material — each
+The kinds — unit, with the test server, over private material — each
 said by what it calls: [AGENTS.md](AGENTS.md) §5, rule 8.
 
 ```bash

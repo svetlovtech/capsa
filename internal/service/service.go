@@ -63,6 +63,9 @@ type Config struct {
 	Plugins []string
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
+	// EmbeddingsBaseURL is CAPSA_EMBEDDINGS_BASE_URL as configured: where the provider is asked for a vector.
+	// An answer names it as ShowEndpoint does — the scheme and the host — and never as written.
+	EmbeddingsBaseURL string
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
 	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
 	// (Service.chunkIdentity).
@@ -155,6 +158,12 @@ type Service struct {
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
+	// fallbackAsked counts the calls handed to the fallback endpoint since the process started, answered or refused:
+	// the texts of each left for the second address, as the import's line names it (FallbackAsked). A count, never
+	// a text.
+	fallbackAsked atomic.Int64
+	// fallbackAnswered counts the calls the fallback endpoint answered since the process started (FallbackAnswered).
+	fallbackAnswered atomic.Int64
 	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
 	baseStores *baseStores
 	// journal is the journal — journal.go: a call's row and a token's last use; *Service keeps the journal's six
@@ -208,14 +217,17 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// A failover endpoint says when it answered: by host, an identifier, at debug.
+	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
+		webhookClient: newWebhookClient()}
+	// A failover endpoint says as it is asked — the count the import's line stands by, naming the second address
+	// once a text was handed to it — and when it answered: by host, an identifier, at debug.
 	if fo := failoverOf(provider); fo != nil {
+		fo.OnAsk = func(string) { svc.fallbackAsked.Add(1) }
 		fo.OnFallback = func(host string) {
+			svc.fallbackAnswered.Add(1)
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
-		webhookClient: newWebhookClient()}
 	svc.journal = newJournal(repo, logger)
 	svc.queryLog = newQueryLog(repo, logger, svc)
 	svc.console = newConsole(repo, repo, logger, cfg.EnvAdmin, svc)
@@ -321,6 +333,15 @@ func (s *Service) CloseBaseStores() error {
 	}
 	return s.baseStores.closeAll()
 }
+
+// FallbackAsked says whether the fallback endpoint was asked since this process started: the texts of that call
+// left for the second address — answered or refused — where the first one did not answer in a way that can
+// change. False without a fallback, and until it is asked.
+func (s *Service) FallbackAsked() bool { return s.fallbackAsked.Load() > 0 }
+
+// FallbackAnswered says whether the fallback endpoint answered a call since this process started. False without
+// a fallback, and until it answers: a call it refused is asked and not answered.
+func (s *Service) FallbackAnswered() bool { return s.fallbackAnswered.Load() > 0 }
 
 // failoverOf is the failover under a provider, if there is one: the provider itself, or the one its query cache wraps.
 func failoverOf(p embed.Provider) *embed.Failover {
