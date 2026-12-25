@@ -118,6 +118,12 @@ type Concept struct {
 	// hands out the lowest rank first. A concept of another type
 	// carries none.
 	Rank *int64
+	// Assignee is a Task's addressee: the login of an account of the installation, as its file's `x-capsa-assign`
+	// names it (okf.AssignKey), and empty when the task is addressed to nobody — whoever asks may claim it. A
+	// concept of another type carries none. AssigneeBad says the file carries the key in another form than one
+	// login as the accounts are named: the one write refuses it (ErrBadTaskAssign), as the linter warns.
+	Assignee    string
+	AssigneeBad bool
 }
 
 // UpsertConceptResult tells what a concept write did.
@@ -686,6 +692,9 @@ type TypedQuery struct {
 	Statuses []string
 	// After lists the paths after it: the cursor of a previous page.
 	After string
+	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
+	// named; empty asks for every task, whatever its addressee.
+	Assignee string
 	// Limit caps the page (0 and less: 50).
 	Limit int
 }
@@ -708,6 +717,8 @@ type TypedConcept struct {
 	// Rank is a Task's place in the board's order; nil for a concept
 	// of another type and for a task written before the rank existed.
 	Rank *int64
+	// Assignee is the task's addressee — a login — and empty when the task is addressed to nobody or is not a task.
+	Assignee string
 }
 
 // DependencyEdge is one depends_on edge with the status of its target: what

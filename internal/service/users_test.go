@@ -488,6 +488,38 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	}
 }
 
+// mine is reserved where an account is made, and the start's assertion makes one: CAPSA_ADMIN_LOGIN naming the
+// alias, in any case, is refused with the reason capsa user add gives, and nothing is written. An account that
+// stands under the name from before the reservation is the start's as any account is: not refused, not renamed.
+func TestTheStartAssertsNoAccountUnderTheAlias(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+
+	for _, login := range []string{"mine", " Mine ", "MINE"} {
+		err := svc.console.AssertEnvAdmin(ctx, login, testPassword)
+		require.ErrorIs(t, err, ErrBadLoginName, login)
+		assert.Contains(t, err.Error(), "reserved", login)
+		users, err := svc.console.ListUsers(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, users, login, "no account is made")
+		assert.Empty(t, recentRows(t, repo, 10), login, "nothing is written")
+	}
+
+	// An account that stands under the name already, as the settings say: the assertion writes no row, as for
+	// any account, and the same row logs in.
+	h, err := hashPassword(testPassword)
+	require.NoError(t, err)
+	made, err := repo.CreateUserAs(ctx, LoginMine, h, RoleAdmin, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.console.AssertEnvAdmin(ctx, " Mine ", testPassword))
+	assert.Empty(t, recentRows(t, repo, 10), "an account already as the settings say writes no row")
+	_, _, err = svc.console.Login(ctx, "mine", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	u, err := repo.GetUserByLogin(ctx, LoginMine)
+	require.NoError(t, err)
+	assert.Equal(t, made.ID, u.ID, "the same row: not renamed, not made again")
+}
+
 // While the settings name the account, every hand's change is refused with ErrEnvAdmin and no row;
 // the same calls succeed once the password is unset again.
 func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
@@ -555,6 +587,12 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadLoginName)
 	_, err = svc.console.AddUser(ctx, "cli:user", "", testPassword)
 	require.ErrorIs(t, err, ErrBadLoginName)
+	// mine is task_list's alias for the caller's own account: no account is made under it, in any case.
+	for _, login := range []string{"mine", "Mine", "MINE"} {
+		_, err = svc.console.AddUser(ctx, "cli:user", login, testPassword)
+		require.ErrorIs(t, err, ErrBadLoginName, login)
+		assert.Contains(t, err.Error(), "reserved", login)
+	}
 	addUser(t, svc, fixtureAlice)
 	addUser(t, svc, "bob")
 	users, err := svc.console.ListUsers(ctx)

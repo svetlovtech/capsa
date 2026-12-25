@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,6 +82,72 @@ func TestDependsOn(t *testing.T) {
 	// A task in a subdirectory: the values are ids, not links relative to the file, so "tasks/b" is tasks/b wherever the task lives.
 	c := parse(t, "work/2026/a", "---\ntype: Task\nx-capsa-depends-on: tasks/b\n---\n")
 	assert.Equal(t, []string{tasksB}, c.DependsOn())
+}
+
+// The grammar of a login is defined once, and the linter and the write read it: one byte to 64, each a lower-case
+// Latin letter, a digit or one of ".", "_", "@" and "-". Nothing is trimmed and no letter is folded here — the
+// service folds what a caller sends before it asks.
+func TestValidLogin(t *testing.T) {
+	for name, tc := range map[string]struct {
+		login string
+		want  bool
+	}{
+		"empty":                        {"", false},
+		"one letter":                   {"a", true},
+		"every character":              {"a0._@-z9", true},
+		"an upper-case letter":         {"Alice", false},
+		"a space inside":               {"alice bob", false},
+		"a space around":               {" alice ", false},
+		"a line break":                 {"alice\nbob", false},
+		"a character outside":          {"alice+bob", false},
+		"a letter with an accent":      {"aliça", false},
+		"a letter of another alphabet": {"алиса", false},
+		"64 bytes":                     {strings.Repeat("a", 64), true},
+		"65 bytes":                     {strings.Repeat("a", 65), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, ValidLogin(tc.login))
+		})
+	}
+}
+
+// A task carries one addressee or none: an absent key, a null, an empty and a blank value are nobody, and a value
+// is read as written. A list, a mapping, a number, a boolean and a second line are another form, and so is a string
+// outside the grammar of a login — an upper-case letter, a space, another character, past 64 bytes: no addressee,
+// and malformed; a concept of another type carries none, whatever its file says.
+func TestTaskAssign(t *testing.T) {
+	for name, tc := range map[string]struct {
+		frontmatter string
+		want        string
+		malformed   bool
+	}{
+		"absent":                          {"type: Task\n", "", false},
+		"null":                            {"type: Task\nx-capsa-assign:\n", "", false},
+		"empty string":                    {"type: Task\nx-capsa-assign: ''\n", "", false},
+		"blank":                           {"type: Task\nx-capsa-assign: '  '\n", "", false},
+		"one login":                       {"type: Task\nx-capsa-assign: alice\n", "alice", false},
+		"64 bytes":                        {"type: Task\nx-capsa-assign: " + strings.Repeat("a", 64) + "\n", strings.Repeat("a", 64), false},
+		"every character of the grammar":  {"type: Task\nx-capsa-assign: a0._@-z9\n", "a0._@-z9", false},
+		"a space around":                  {"type: Task\nx-capsa-assign: ' alice '\n", "", true},
+		"a space inside":                  {"type: Task\nx-capsa-assign: alice bob\n", "", true},
+		"an upper-case letter":            {"type: Task\nx-capsa-assign: Alice\n", "", true},
+		"a character outside the grammar": {"type: Task\nx-capsa-assign: alice+\n", "", true},
+		"a letter of another alphabet":    {"type: Task\nx-capsa-assign: алиса\n", "", true},
+		"65 bytes":                        {"type: Task\nx-capsa-assign: " + strings.Repeat("a", 65) + "\n", "", true},
+		"list":                            {"type: Task\nx-capsa-assign: [alice, bob]\n", "", true},
+		"list of one":                     {"type: Task\nx-capsa-assign: [alice]\n", "", true},
+		"mapping":                         {"type: Task\nx-capsa-assign: {a: b}\n", "", true},
+		"number":                          {"type: Task\nx-capsa-assign: 7\n", "", true},
+		"boolean":                         {"type: Task\nx-capsa-assign: true\n", "", true},
+		"second line":                     {"type: Task\nx-capsa-assign: |\n  alice\n  bob\n", "", true},
+		"other type":                      {"type: Playbook\nx-capsa-assign: [alice]\n", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := parse(t, "tasks/x", fmOpen+tc.frontmatter+"---\nbody\n")
+			assert.Equal(t, tc.want, c.TaskAssign())
+			assert.Equal(t, tc.malformed, c.TaskAssignMalformed())
+		})
+	}
 }
 
 func TestTaskStatus(t *testing.T) {

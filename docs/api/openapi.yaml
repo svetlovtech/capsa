@@ -2644,6 +2644,10 @@ paths:
                           type: integer
                         rank:
                           type: integer
+                        assign:
+                          type: string
+                        bundle:
+                          type: string
                   next_cursor:
                     type: string
         default:
@@ -2686,6 +2690,8 @@ paths:
                 description:
                   type: string
                 body:
+                  type: string
+                assign:
                   type: string
                 depends_on:
                   type:
