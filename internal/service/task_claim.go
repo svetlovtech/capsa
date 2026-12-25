@@ -194,6 +194,12 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
+	// The addressee is judged again on this read, made under the lease: a task assigned to another account between
+	// the caller's read and the lease is not the caller's, and the claim is undone as a task no longer claimable is.
+	if c.Assignee != "" && c.Assignee != tok.UserLogin {
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
+		return nil, fmt.Errorf("%w: %s is addressed to %s", ErrForbidden, c.Path, c.Assignee)
+	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs(store.ActionTaskClaim, withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
