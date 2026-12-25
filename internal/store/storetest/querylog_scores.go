@@ -81,7 +81,8 @@ func QueryLogScores(t *testing.T, newStore Factory) {
 	// words is weak too — and no base's history.
 	t.Run("a row keeps its marks", func(t *testing.T) {
 		r := newStore(t)
-		ask(t, r, "weak", "one", 2, &yes)
+		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "weak", "one", modeFTS, time.Millisecond, 2, nil, nil,
+			&store.QueryLogMarks{LowConfidence: yes}))
 		require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "near", "one", modeFTS, time.Millisecond, 2, score(4), nil,
 			&store.QueryLogMarks{LowConfidence: true, Similar: true}))
 		from, until := window()

@@ -38,7 +38,7 @@ func (h *historyStore) set(scores map[string][]float32, err error) {
 	h.scores, h.err = scores, err
 }
 
-func (h *historyStore) asked() (int, time.Time, string) {
+func (h *historyStore) asked() (asks int, since time.Time, mode string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.asks, h.since, h.mode
@@ -105,22 +105,18 @@ func TestSearchesThatFindTheLinesStaleReadTogether(t *testing.T) {
 	ctx := t.Context()
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			assert.Equal(t, float32(5), s.baseThreshold(ctx, "one"))
-		}()
+		})
 	}
 	wg.Wait()
 	asks, _, _ := repo.asked()
 	assert.GreaterOrEqual(t, asks, 1)
 	clock = clock.Add(wordThresholdSpan)
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			assert.Equal(t, float32(5), s.baseThreshold(ctx, "one"))
-		}()
+		})
 	}
 	wg.Wait()
 }

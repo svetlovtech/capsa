@@ -47,7 +47,7 @@ func TestAWordAnswerIsJudgedByItsBasesHistoryOnTheServer(t *testing.T) {
 	// A history of a hundred asks over the base's own best score: its line stands above every answer it will
 	// give. The other base's history holds one ask short of the minimum — its own ask among them.
 	over := func(base string, best float32, asks int) {
-		for i := 0; i < asks; i++ {
+		for i := range asks {
 			score := best + 10
 			require.NoError(t, repo.QueryLog(t.Context(), reader.ID, toolMemorySearch, "ask "+strconv.Itoa(i), base, modeFTS,
 				time.Millisecond, 1, &score, nil, nil))
