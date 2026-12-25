@@ -336,6 +336,7 @@ func TestABaseAFirstWriteMakesIsItsOwn(t *testing.T) {
 	b, err := svc.bundleForWrite(ctx, &store.Token{Name: "agent"}, "fresh-write")
 	require.NoError(t, err)
 	assert.False(t, fresh(b), "stored, not a draft")
+	assert.True(t, b.Made, "the service made the base itself, before the concept's request: the write's answer says so")
 	assert.Equal(t, store.DatabaseName(b.ID, b.Slug), b.Database)
 	audit := mustAudit(t, home, "bundle.create", "fresh-write")
 	assert.Equal(t, "agent", audit.Actor)
