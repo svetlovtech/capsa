@@ -75,8 +75,8 @@ func (s staleLookup) GetBundle(ctx context.Context, slug string) (*store.Bundle,
 // the lookup and the write — is written into it and answers without bundle_created: the outcome is the statement's
 // that made the row, never the draft's flag.
 func TestAWriteThatAdoptsAStandingBundleDoesNotSayItMadeIt(t *testing.T) {
-	real := teststore.Store(t)
-	first := New(real, nil, slog.New(slog.DiscardHandler), Config{})
+	home := teststore.Store(t)
+	first := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, first, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 
@@ -84,7 +84,7 @@ func TestAWriteThatAdoptsAStandingBundleDoesNotSayItMadeIt(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, v.BundleCreated, "the first writer made the bundle")
 
-	second := New(staleLookup{Store: real, slug: "shared"}, nil, slog.New(slog.DiscardHandler), Config{})
+	second := New(staleLookup{Store: home, slug: "shared"}, nil, slog.New(slog.DiscardHandler), Config{})
 	v, _, err = second.PutConcept(ctx, writer, "shared", "second/a", "---\ntype: Note\n---\ntext\n")
 	require.NoError(t, err)
 	assert.False(t, v.BundleCreated, "the write adopted the bundle another request made")
