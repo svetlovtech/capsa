@@ -277,11 +277,11 @@ type importReport struct {
 }
 
 // printImport writes an import's document and says on stderr where the chunks' text went — the first
-// address, and the fallback's when it answered in this run.
+// address, and the fallback's when it was asked in this run.
 func (c *cli) printImport(cmd *cobra.Command, svc *service.Service, report *importReport) {
 	printJSON(report)
 	noteEmbeddings(cmd.ErrOrStderr(), report.Embeddings, c.cfg.EmbeddingsBaseURL, c.cfg.EmbeddingsFallbackURL,
-		svc.FallbackAnswered(), report.Pending)
+		svc.FallbackAsked(), report.Pending)
 }
 
 // embedAfterImport is the indexing step of `capsa import`: a refused chunk is no failure of it. Why nothing

@@ -184,6 +184,12 @@ func TestImportRefreshesTheStatisticsWhenAVectorsStepFails(t *testing.T) {
 	clearSettings(t)
 	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
 	t.Setenv(envDatabaseURL, dsn)
+	// An endpoint is named, so the object carries the counts; the indexing step is left out and the sidecar's
+	// fails before a text is read: nothing is sent.
+	endpoint, _ := countingProvider(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
 
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "note.md"), []byte("---\ntype: Note\n---\n\nA body of a few words.\n"), 0o600))

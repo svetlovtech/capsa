@@ -22,10 +22,11 @@ const embeddingsServerNote = "the chunks are the server's worker's to embed: the
 // wait — pending is how many — and `capsa stats` counts them: nothing left this host. With one away from the
 // loopback and the private addresses, the provider that took the chunks is named by its host. The fallback
 // (CAPSA_EMBEDDINGS_FALLBACK_URL) is asked for a batch the first address did not answer in a way that can
-// change: when it answered in this run and it is away too, its host stands beside the first's — alone, where
-// the first is local. The count is the pass's, of every bundle's chunks it took. The hosts and the counts
-// alone: never a key, never a userinfo, never a text.
-func noteEmbeddings(w io.Writer, e service.EmbeddingsReport, raw, fallback string, fallbackAnswered bool, pending int) {
+// change: when it was asked in this run and it is away too, its host stands beside the first's — alone, where
+// the first is local. Asked, not answered: a text handed to the fallback left this host whatever came back. The
+// count is the pass's, of every bundle's chunks it took. The hosts and the counts alone: never a key, never a
+// userinfo, never a text.
+func noteEmbeddings(w io.Writer, e service.EmbeddingsReport, raw, fallback string, fallbackAsked bool, pending int) {
 	if e.Endpoint == nil {
 		if e.Note == service.EmbeddingsNone {
 			_, _ = fmt.Fprintf(w, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks wait for a vector "+
@@ -38,12 +39,12 @@ func noteEmbeddings(w io.Writer, e service.EmbeddingsReport, raw, fallback strin
 	}
 	first, second := endpointIsLocal(raw), endpointIsLocal(fallback)
 	switch {
-	case fallbackAnswered && !second && first:
+	case fallbackAsked && !second && first:
 		_, _ = fmt.Fprintf(w, "the text of some of %d chunks was sent to the fallback %s (CAPSA_EMBEDDINGS_FALLBACK_URL): "+
 			"%s did not answer\n", *e.Sent, hostOf(fallback), hostOf(raw))
 	case !first:
 		_, _ = fmt.Fprintf(w, "the text of %d chunks was sent to %s (CAPSA_EMBEDDINGS_BASE_URL)", *e.Sent, hostOf(raw))
-		if fallbackAnswered && !second {
+		if fallbackAsked && !second {
 			_, _ = fmt.Fprintf(w, ", some of them to its fallback %s (CAPSA_EMBEDDINGS_FALLBACK_URL) where %s did not answer",
 				hostOf(fallback), hostOf(raw))
 		}

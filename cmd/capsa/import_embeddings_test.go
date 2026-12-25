@@ -172,8 +172,8 @@ func TestShowEndpoint(t *testing.T) {
 
 // The line of an import's end names a provider away from this one by its host and counts the chunks — the
 // pass's, never a claim that the whole bundle reached it; the userinfo never reaches the line. A local
-// address gets no line. The fallback is named when it answered in the run and is away too: beside the first
-// address, or alone where that one is local.
+// address gets no line. The fallback is named when it was asked in the run and is away too — answered or not: a
+// text handed to it left this host whatever came back: beside the first address, or alone where that one is local.
 func TestNoteEmbeddingsNamesAHostAwayFromThisOne(t *testing.T) {
 	shown, ok := service.ShowEndpoint("https://u:p@api.example.com/v1")
 	require.True(t, ok)
@@ -184,7 +184,8 @@ func TestNoteEmbeddingsNamesAHostAwayFromThisOne(t *testing.T) {
 	noteEmbeddings(&b, away, first, "", false, pending)
 	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL)\n", b.String())
 
-	// The fallback is asked for a batch the first address did not answer in a way that can change.
+	// The fallback is asked for a batch the first address did not answer in a way that can change: named from
+	// the ask — a batch it refused as much as one it answered.
 	b.Reset()
 	noteEmbeddings(&b, away, first, mirror, true, pending)
 	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL), "+
@@ -193,12 +194,12 @@ func TestNoteEmbeddingsNamesAHostAwayFromThisOne(t *testing.T) {
 	b.Reset()
 	noteEmbeddings(&b, away, first, mirror, false, pending)
 	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL)\n", b.String(),
-		"a fallback that did not answer is not named: no text reached it")
+		"a fallback never asked is not named: no text reached it")
 	b.Reset()
 	noteEmbeddings(&b, away, "http://127.0.0.1:11434/v1", mirror, true, pending)
 	assert.Equal(t, "the text of some of 5 chunks was sent to the fallback mirror.example.com "+
 		"(CAPSA_EMBEDDINGS_FALLBACK_URL): 127.0.0.1:11434 did not answer\n", b.String(),
-		"a local first address, and a fallback away from this one that answered")
+		"a local first address, and a fallback away from this one that was asked — it refused as well as answered")
 	b.Reset()
 	noteEmbeddings(&b, away, "http://127.0.0.1:11434/v1", mirror, false, pending)
 	assert.Empty(t, b.String(), "a local first address and a fallback that was never asked: nothing left this host")
