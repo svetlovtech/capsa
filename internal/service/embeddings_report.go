@@ -13,8 +13,9 @@ type EmbeddingsReport struct {
 	Endpoint *string `json:"endpoint"`
 	// Model is the embeddings model's name as the provider gives it (CAPSA_EMBEDDINGS_MODEL); absent without an endpoint.
 	Model string `json:"model,omitempty"`
-	// Sent is how many chunks the run handed the provider: the vectors stored, the chunks it refused — each
-	// tried alone — and the pictures stored. Absent without an endpoint.
+	// Sent is how many distinct chunks the run handed the provider — each once however many times a refused
+	// batch asked for it alone: the vectors stored, the chunks it refused and the pictures sent among them,
+	// and a chunk whose vector a later write set aside. Absent without an endpoint.
 	Sent *int `json:"sent,omitempty"`
 	// Failed is how many of the sent the provider refused: they stay pending.
 	Failed *int `json:"failed,omitempty"`
@@ -42,7 +43,9 @@ func ShowEndpoint(raw string) (shown string, ok bool) {
 // EmbeddingsOf is the `embeddings` object of a run of this service: the endpoint as an answer names it and
 // the model's name, or the note that none is set. The counts are the caller's, each counted once: pass is
 // the indexing pass's own — what it handed the provider and what was refused — and pending is the stats',
-// how many chunks of the bundle still wait. pass is nil when no pass ran: nothing was sent.
+// how many chunks of the bundle still wait. The pass runs over every bundle's pending chunks, the imported
+// one's among them: `sent` is the pass's figure, never one bundle's. pass is nil when no pass ran: nothing
+// was sent.
 func (s *Service) EmbeddingsOf(pass *IndexResult, pending int) EmbeddingsReport {
 	if !s.HasEmbeddings() {
 		return EmbeddingsReport{Note: EmbeddingsNone}
@@ -54,6 +57,6 @@ func (s *Service) EmbeddingsOf(pass *IndexResult, pending int) EmbeddingsReport 
 	if pass == nil {
 		pass = &IndexResult{}
 	}
-	sent, failed := pass.Embedded+pass.Failed+pass.Images, pass.Failed
+	sent, failed := pass.Sent, pass.Failed
 	return EmbeddingsReport{Endpoint: &shown, Model: s.embedName(), Sent: &sent, Failed: &failed, Pending: &pending}
 }

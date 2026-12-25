@@ -16,21 +16,28 @@ import (
 func TestEmbeddingsOfNamesTheEndpointAndTheCounts(t *testing.T) {
 	fake := embedtest.NewFake(8)
 	away := New(nil, fake, slog.New(slog.DiscardHandler), Config{EmbeddingsBaseURL: "https://u:p@api.example.com/v1"})
-	pass := IndexResult{Embedded: 5, Failed: 1, Images: 1}
+	pass := IndexResult{Sent: 8, Embedded: 5, Failed: 1, Images: 1}
 	got := away.EmbeddingsOf(&pass, 2)
 	require.NotNil(t, got.Endpoint)
 	assert.Equal(t, "https://***@api.example.com", *got.Endpoint)
 	assert.Equal(t, fake.Name(), got.Model, "the model is the provider's name")
 	require.NotNil(t, got.Sent)
-	assert.Equal(t, 7, *got.Sent, "stored, refused and the pictures: what the pass handed the provider")
+	assert.Equal(t, 8, *got.Sent, "what the pass handed the provider: the count is the pass's own, not a sum of what became of it")
 	require.NotNil(t, got.Failed)
 	assert.Equal(t, 1, *got.Failed)
 	require.NotNil(t, got.Pending)
 	assert.Equal(t, 2, *got.Pending)
 	b, err := json.Marshal(got)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"endpoint":"https://***@api.example.com","model":`+quoted(fake.Name())+`,"sent":7,"failed":1,"pending":2}`, string(b))
+	assert.JSONEq(t, `{"endpoint":"https://***@api.example.com","model":`+quoted(fake.Name())+`,"sent":8,"failed":1,"pending":2}`, string(b))
 	assert.NotContains(t, string(b), ":p@")
+
+	// A pass whose vectors none of the store took — a write moved the concepts on meanwhile — handed its
+	// chunks all the same: they left this host, and the count says so.
+	handed := IndexResult{Sent: 3}
+	sent := away.EmbeddingsOf(&handed, 3)
+	require.NotNil(t, sent.Sent)
+	assert.Equal(t, 3, *sent.Sent, "handed, though nothing was stored")
 
 	none := New(nil, nil, slog.New(slog.DiscardHandler), Config{})
 	b, err = json.Marshal(none.EmbeddingsOf(&pass, 2))
