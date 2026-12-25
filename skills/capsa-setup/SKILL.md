@@ -7,7 +7,7 @@ description: Install and configure capsa — a memory and knowledge base for AI 
 
 A checklist around `capsa init`, the one command from nothing to a working capsa: the env file,
 a database, the console's login, two tokens, an import and a client's entry. capsa keeps OKF markdown
-bundles in one PostgreSQL 17 database with pgvector and pg_textsearch — the concepts, the vectors and
+bundles in one PostgreSQL 17 instance with pgvector and pg_textsearch — the concepts, the vectors and
 the words in it — and serves them over MCP. At the end the user has capsa and its database on loopback,
 a token in their MCP client and their knowledge searchable.
 
