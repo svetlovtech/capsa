@@ -1064,7 +1064,20 @@ column as it had it, empty or not.
 ### The nearest words
 
 When the word search answers no row — in the hybrid, when neither leg does —
-`SearchSimilar` answers the chunks nearest to the query:
+the plain index is asked first, and the nearest words after it.
+`SearchFTSAsWritten` is the word search's standby: the statement of the word
+search under the setting off — `-COALESCE(k.text <@> to_bm25query($1,
+'chunks_by_words'), 0)` through `chunks_by_words` — with the text as written,
+on the same filter and the candidate width. It sends no statement when its
+answer would be the one the word search gave: the normalisation off, or a
+chunk waiting for its normalised words, the text being read then. A word the
+normaliser cannot cut is found here alone: `memoryList` is `memory list` in the
+normalised words and one term, `memorylist`, in the plain index. Its score is
+the plain index's own and is merged with no normalised one: the two BM25
+indexes are not one measure, each counted over the statistics of its own
+terms; the service judges it by no line of a base and keeps it in no history.
+Where it answers no row too, `SearchSimilar` answers the chunks nearest to the
+query:
 `word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
 similar first, on the filter the two searches share. The threshold holds for its
 statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index
