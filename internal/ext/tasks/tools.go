@@ -293,10 +293,7 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	if res != nil {
 		return res, out, nil
 	}
-	assignee, asked, res := t.taskAssignee(&in, tok)
-	if res != nil {
-		return res, out, nil
-	}
+	assignee, asked := t.taskAssignee(&in, tok)
 	if asked && assignee == "" {
 		// mine from a token of the installation: the caller has no account, and no task is addressed to one — the
 		// empty page, a bundle named or none.
@@ -324,16 +321,16 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 // says the listing is by an addressee. A token of the installation has no account: mine from it asks for the
 // account that is none, and the page is the empty one — nothing is addressed to an account the caller has none
 // of.
-func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (assignee string, asked bool, res *gomcp.CallToolResult) {
+func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (assignee string, asked bool) {
 	switch a := strings.ToLower(strings.TrimSpace(in.Assignee)); {
 	case a == "":
-		return "", false, nil
+		return "", false
 	case a == taskAssigneeMine && tok.UserLogin == "":
-		return "", true, nil
+		return "", true
 	case a == taskAssigneeMine:
-		return tok.UserLogin, true, nil
+		return tok.UserLogin, true
 	default:
-		return a, true, nil
+		return a, true
 	}
 }
 
