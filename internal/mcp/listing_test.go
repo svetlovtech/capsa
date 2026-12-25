@@ -15,47 +15,60 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A search asked for no fields answers a listing — every key of a hit but the passage — and the
-// passage comes when fields names text, with exactly the keys named.
+// A search asked for no fields answers a listing of five keys — the hit's bundle beside them where the
+// search named none — and the passage comes when fields names text, with exactly the keys named.
 func TestSearchAnswersListing(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	f.put(t, opsBundle, "runbooks/restore-backup", "---\ntype: Note\ndescription: From the nightly copy\ntags: [backup]\n---\n# Keep\n\nThe backups are kept on the second disk.\n")
 
-	// The default: the listing, in the type's order, with no passage.
+	// The default: the five keys, in the type's order, with no passage and no description.
 	raw, err := project(service.Hit{Bundle: opsBundle, Path: "x", Type: typeNote, Title: "T", Description: "D", Status: statusStable,
 		TrustTier: tierUnverified, Stale: true, Heading: "H", Text: "the passage", Score: 0.5, Version: 2,
-		Snippet: "a line", Links: 2, Tags: []string{"t"}, Updated: "2026-12-17T10:00:00Z"}, hitKeys, projection(listingKeys))
+		Snippet: "a line", Links: 2, Tags: []string{"t"}, Updated: "2026-12-17T10:00:00Z"}, hitKeys, projection(defaultKeys))
 	require.NoError(t, err)
-	assert.Equal(t, `{"bundle":"ops","path":"x","type":"Note","title":"T","description":"D","status":"stable","trust_tier":"unverified","stale":true,"heading":"H","score":0.5,"version":2,`+
-		`"snippet":"a line","links":2,"tags":["t"],"updated":"2026-12-17T10:00:00Z"}`, string(raw))
+	assert.Equal(t, `{"path":"x","title":"T","heading":"H","score":0.5,"snippet":"a line"}`, string(raw))
+	// The fifteen that are not the passage are one fields away, as they were.
 	assert.Equal(t, slices.DeleteFunc(slices.Clone(hitKeys), func(key string) bool { return key == fieldText }), listingKeys)
 
 	listing := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops"}`)
 	require.NotEmpty(t, listing["hits"].([]any))
 	for _, hit := range listing["hits"].([]any) {
-		assert.Equal(t, slices.Sorted(slices.Values(listingKeys)), slices.Sorted(maps.Keys(hit.(map[string]any))), "every key but the passage")
+		assert.Equal(t, slices.Sorted(slices.Values(defaultKeys)), slices.Sorted(maps.Keys(hit.(map[string]any))), "the five keys, and no bundle: the search named it")
 		assert.NotContains(t, hit, fieldText, "no passage unless fields names it")
-		assert.Contains(t, hit, "heading", "where it matched")
-		h := hit.(map[string]any)
-		assert.Contains(t, h[fieldSnippet], "backups are kept", "the line of the chunk about the match")
-		assert.Equal(t, float64(0), h[fieldLinks], "a concept without links")
-		assert.Equal(t, []any{"backup"}, h[fieldTags], "the tags in their order")
-		_, err := time.Parse(time.RFC3339Nano, h[fieldUpdated].(string))
-		assert.NoError(t, err, "the time of the last change, RFC 3339")
+		assert.NotContains(t, hit, "description", "the description is read in the concept, or asked through fields")
+		assert.Contains(t, hit.(map[string]any)[fieldSnippet], "backups are kept", "the line of the chunk about the match")
 	}
 	assert.NotContains(t, listing, "truncated", "a listing is not cut")
 
-	// The four keys named alone answer alone.
+	// The same search over every base: a hit says its own.
+	every := e.must(toolMemorySearch, `{"query":"where the backups are kept"}`)
+	require.NotEmpty(t, every["hits"].([]any))
+	withBundle := slices.Sorted(slices.Values(append([]string{"bundle"}, defaultKeys...)))
+	for _, hit := range every["hits"].([]any) {
+		assert.Equal(t, withBundle, slices.Sorted(maps.Keys(hit.(map[string]any))), "the five keys and the bundle: the search named none")
+		assert.NotEmpty(t, hit.(map[string]any)["bundle"])
+	}
+
+	// The keys named alone answer alone — the bookkeeping the default leaves out among them, answering as it did.
 	for fields, keys := range map[string][]string{
 		`["snippet"]`: {fieldSnippet}, `["links","tags","updated"]`: {fieldLinks, fieldTags, fieldUpdated},
 	} {
 		alone := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops","fields":`+fields+`}`)
 		require.NotEmpty(t, alone["hits"].([]any))
 		for _, hit := range alone["hits"].([]any) {
-			assert.ElementsMatch(t, keys, slices.Collect(maps.Keys(hit.(map[string]any))), "exactly the keys named")
+			h := hit.(map[string]any)
+			assert.ElementsMatch(t, keys, slices.Collect(maps.Keys(h)), "exactly the keys named")
+			if _, named := h[fieldLinks]; named {
+				assert.Equal(t, float64(0), h[fieldLinks], "a concept without links")
+				assert.Equal(t, []any{"backup"}, h[fieldTags], "the tags in their order")
+				_, err := time.Parse(time.RFC3339Nano, h[fieldUpdated].(string))
+				assert.NoError(t, err, "the time of the last change, RFC 3339")
+			}
 		}
 	}
+	// An unknown key is refused, as the schema's enum says.
+	e.fails(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops","fields":["nope"]}`)
 
 	// The passage, with exactly the keys named.
 	passage := e.must(toolMemorySearch, `{"query":"where the backups are kept","bundle":"ops","fields":["title","path","text"]}`)
@@ -84,19 +97,24 @@ func TestSearchAnswersListing(t *testing.T) {
 	assert.Equal(t, pathsOf(listing), pathsOf(passage))
 }
 
-// A concept without tags answers an empty array — the key is always in a hit — and without links answers zero; its keys
-// beside the passage are the four the listing carries.
+// A concept without tags answers an empty array and without links answers zero — the keys are always in a hit
+// that asks them — and the snippet, which the default carries, is there whatever the concept has beside its chunk.
 func TestSearchListingKeysOfAPlainConcept(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	f.put(t, opsBundle, "runbooks/plain", "---\ntype: Note\n---\n# Plain\n\nThe backups are checked each morning.\n")
-	answer := e.must(toolMemorySearch, `{"query":"checked each morning","bundle":"ops"}`)
+	answer := e.must(toolMemorySearch, `{"query":"checked each morning","bundle":"ops","fields":["snippet","links","tags","updated"]}`)
 	require.Len(t, answer["hits"].([]any), 1)
 	h := answer["hits"].([]any)[0].(map[string]any)
 	assert.Equal(t, []any{}, h[fieldTags], "no tags: an empty array")
-	assert.Contains(t, h, fieldSnippet, "the key is in the hit")
 	assert.Contains(t, h, fieldUpdated, "the key is in the hit")
 	assert.Equal(t, float64(0), h[fieldLinks])
+	assert.Equal(t, "The backups are checked each morning.", h[fieldSnippet])
+	// The default: the five keys, the snippet among them.
+	listing := e.must(toolMemorySearch, `{"query":"checked each morning","bundle":"ops"}`)
+	require.Len(t, listing["hits"].([]any), 1)
+	h = listing["hits"].([]any)[0].(map[string]any)
+	assert.ElementsMatch(t, defaultKeys, slices.Collect(maps.Keys(h)))
 	assert.Equal(t, "The backups are checked each morning.", h[fieldSnippet])
 }
 
@@ -160,15 +178,16 @@ func TestTitleOfTheViews(t *testing.T) {
 }
 
 // The console's copy of what the agent gets is made by SearchAnswer, the
-// shaping the tool's own handler goes through: the listing with no fields,
-// exactly the keys fields names, and a title that is never empty.
+// shaping the tool's own handler goes through: the listing of five keys with no
+// fields — the hit's bundle where the search named none —, exactly the keys
+// fields names, and a title that is never empty.
 func TestSearchAnswerIsTheToolsShaping(t *testing.T) {
 	r := &service.Result{Mode: "hybrid", Hits: []service.Hit{
 		{Bundle: opsBundle, Path: "runbooks/restore-backup", Heading: "Backups", Text: "the passage"},
 		{Bundle: opsBundle, Path: "titled", Title: "A title of its own", Heading: "Own", Text: "its passage"},
 	}}
-	hit := func(i int, fields []string) map[string]any {
-		raw, err := json.Marshal(SearchAnswer(r, fields))
+	hit := func(i int, fields []string, bundle string) map[string]any {
+		raw, err := json.Marshal(SearchAnswer(r, fields, bundle))
 		require.NoError(t, err)
 		var out struct {
 			Mode string           `json:"mode"`
@@ -180,26 +199,34 @@ func TestSearchAnswerIsTheToolsShaping(t *testing.T) {
 		return out.Hits[i]
 	}
 	for i, want := range []string{"restore-backup", "A title of its own"} {
-		listing := hit(i, nil)
+		listing := hit(i, nil, opsBundle)
 		assert.NotContains(t, listing, fieldText, "hit %d: the listing carries no passage", i)
 		assert.Equal(t, want, listing[fieldTitle], "hit %d: a title is never empty", i)
 		assert.Contains(t, listing, "heading", "hit %d: where the match is", i)
+		assert.NotContains(t, listing, "description", "hit %d: the description is the concept's, or fields'", i)
 	}
-	assert.Equal(t, "the passage", hit(0, []string{fieldText})[fieldText], "the passage comes when fields names text")
+	// The five keys; a search that named no bundle answers the hit's too. (The bytes' order is searchshape's test's;
+	// a chunk under no heading leaves the heading out, as the type's omitempty does — the HTTP door's test pins it.)
+	assert.ElementsMatch(t, defaultKeys, slices.Collect(maps.Keys(hit(1, nil, opsBundle))))
+	assert.ElementsMatch(t, append([]string{"bundle"}, defaultKeys...), slices.Collect(maps.Keys(hit(0, nil, ""))))
+	assert.Equal(t, "the passage", hit(0, []string{fieldText}, opsBundle)[fieldText], "the passage comes when fields names text")
 	assert.Equal(t, map[string]any{fieldTitle: "A title of its own", fieldPath: "titled", fieldText: "its passage"},
-		hit(1, []string{fieldTitle, fieldPath, fieldText}), "exactly the keys named")
+		hit(1, []string{fieldTitle, fieldPath, fieldText}, ""), "exactly the keys named — a bundle not named adds none")
 	// Every key named: the hit whole, and its empty description left out as the type's omitempty does.
-	assert.Len(t, hit(1, slices.Clone(hitKeys)), len(hitKeys)-1)
-	// The four keys beside the passage are in every hit of the listing, whatever the concept has: no tags is an
-	// empty array, no links zero, and the snippet and the stamp are strings — empty when there is nothing to say.
-	listing := hit(1, nil)
-	for _, key := range []string{fieldSnippet, fieldLinks, fieldTags, fieldUpdated} {
-		assert.Contains(t, listing, key, "%s: always in a hit", key)
-	}
-	assert.Equal(t, []any{}, listing[fieldTags], "no tags: an empty array, never null")
-	assert.Equal(t, float64(0), listing[fieldLinks])
+	assert.Len(t, hit(1, slices.Clone(hitKeys), opsBundle), len(hitKeys)-1)
+	// The snippet is in every hit of the default, whatever the concept has: a string, empty when there is nothing to
+	// say. The keys the default leaves out answer as they did when fields names them: no tags is an empty array,
+	// no links zero, the stamp a string.
+	listing := hit(1, nil, opsBundle)
 	assert.IsType(t, "", listing[fieldSnippet])
-	assert.IsType(t, "", listing[fieldUpdated])
+	named := hit(1, []string{fieldSnippet, fieldLinks, fieldTags, fieldUpdated}, opsBundle)
+	for _, key := range []string{fieldSnippet, fieldLinks, fieldTags, fieldUpdated} {
+		assert.Contains(t, named, key, "%s: always in a hit that asks it", key)
+	}
+	assert.Equal(t, []any{}, named[fieldTags], "no tags: an empty array, never null")
+	assert.Equal(t, float64(0), named[fieldLinks])
+	assert.IsType(t, "", named[fieldSnippet])
+	assert.IsType(t, "", named[fieldUpdated])
 }
 
 // A listing has no passage to shorten: it is cut only when the listing alone is over the budget,

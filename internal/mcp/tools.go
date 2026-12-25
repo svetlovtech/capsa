@@ -44,6 +44,7 @@ const (
 var (
 	hitKeys     = searchshape.HitKeys
 	listingKeys = searchshape.ListingKeys
+	defaultKeys = searchshape.DefaultKeys
 	projection  = searchshape.Projection
 	project     = searchshape.Project
 	titleOf     = searchshape.TitleOf
@@ -289,7 +290,8 @@ type searchInput struct {
 	// Where keeps the concepts whose frontmatter carries every named key with the value as its
 	// scalar text; absent is no filter.
 	Where map[string]string `json:"where"`
-	// Fields projects each hit to the named keys; empty is the listing — every key but the passage.
+	// Fields projects each hit to the named keys; empty is the listing — the five keys of searchshape.DefaultKeys,
+	// and the hit's bundle where the search named none.
 	Fields []string `json:"fields"`
 }
 
@@ -808,7 +810,7 @@ func (s *Server) search(ctx context.Context, _ *gomcp.CallToolRequest, in search
 	if err != nil {
 		return fail("memory_search", err), out, nil
 	}
-	out = shapedSearch(r, in.Fields)
+	out = shapedSearch(r, in.Fields, in.Bundle)
 	// The projection shrinks each hit before the budget is applied: more
 	// hits fit, and a hit cut by the budget keeps the keys it was asked for.
 	s.fitSearch(&out)
@@ -864,13 +866,16 @@ func searchLimit(given int) int {
 
 // SearchAnswer is a search's answer as memory_search shapes it, before the
 // byte budget: the leaf's shaping (searchshape.Answer), answered as any.
-func SearchAnswer(r *service.Result, fields []string) any { return shapedSearch(r, fields) }
+func SearchAnswer(r *service.Result, fields []string, bundle string) any {
+	return shapedSearch(r, fields, bundle)
+}
 
 // shapedSearch is the one shaping of a search's answer, the leaf's: no fields
-// named is the listing — every key but the passage, which comes when fields
-// names text.
-func shapedSearch(r *service.Result, fields []string) searchOutput {
-	return searchshape.Answer(r, fields)
+// named is the listing — the leaf's five default keys, and the hit's bundle
+// where the search named none — and every other key, the passage among them,
+// comes when fields names it.
+func shapedSearch(r *service.Result, fields []string, bundle string) searchOutput {
+	return searchshape.Answer(r, fields, bundle)
 }
 
 // createdRange reads a search's four bounds, created_after, created_before, updated_after and
