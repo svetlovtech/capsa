@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **mcp** — the catalog's input schemas are lighter: a property more than one tool takes is described by one string, memory_search's choosing properties are spelled in full there alone and pointed at everywhere else, and a bound is left to the schema that carries it beside the property; with the write profile the catalog of every group is 48,832 bytes on the wire, 4,805 fewer than 53,637, and `memory` alone 35,286 against 40,007 (measured 2026-12-25). No tool, property, type or bound moved, and every described property keeps a description.
+
 ## [0.8.0] - 2026-12-24
 
 A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memory_file`, the Files screen, a folder followed at Google Drive, Dropbox or Yandex Disk, S3 as a file store; a delete puts a document in the trash and `memory_restore` brings it back, and the last N versions of a document are kept; the Reads screen tells who read what and an inspected read leaves no row; the doors answer more — `memory_move`, `memory_merge`, `memory_links`, `memory_context`, the outline and the several documents of `memory_get`, the filters of a search, a token's webhook — and `capsa hub` is one door to several servers; the console gains the notification centre, Home's week, Tree, the Eval screen, the page of duplicates and the Replay on the galaxy's stage; the linter warns of personal data and of a date of record, checks external URLs by a flag and refuses a write it answers with an error; SciFact's part is a gate of CI.
