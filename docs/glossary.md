@@ -34,7 +34,7 @@ Links: [docs/design.md](design.md#chunking), [the README](../README.md#how-a-sea
 
 ### compose file
 
-The file that starts capsa and its one PostgreSQL 17 database with pgvector and pg_textsearch together: `docker compose up -d` runs both, and the data is the database's named volume.
+The file that starts capsa and its one PostgreSQL 17 instance with pgvector and pg_textsearch together: `docker compose up -d` runs both, and the data is the instance's named volume.
 
 Links: [the README](../README.md#get-capsa), [docs/hardening.md](hardening.md)
 

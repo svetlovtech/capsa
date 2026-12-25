@@ -55,7 +55,7 @@
         "name": "capsa",
         "url": "https://svetlovtech.github.io/capsa/",
         "codeRepository": "https://github.com/svetlovtech/capsa",
-        "description": "A personal memory and knowledge base for one person or a small team and their agents: OKF Markdown in one PostgreSQL database you run yourself, over MCP.",
+        "description": "A personal memory and knowledge base for one person or a small team and their agents: OKF Markdown in one PostgreSQL instance you run yourself, over MCP.",
         "operatingSystem": "Linux, macOS, Windows",
         "applicationCategory": "DeveloperApplication",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -166,9 +166,9 @@
       <section class="wrap how-it-works" id="how-it-works" aria-labelledby="how-title">
         <div class="split">
           <h2 id="how-title">How it works<span>.</span></h2>
-          <p>Your assistant talks to capsa over MCP, and capsa keeps every note in one PostgreSQL database you run yourself.</p>
+          <p>Your assistant talks to capsa over MCP, and capsa keeps every note in one PostgreSQL instance you run yourself.</p>
         </div>
-        <svg class="how" viewBox="0 0 800 380" role="img" aria-label="Your assistant talks to capsa over MCP, by HTTP or stdio, and capsa keeps everything in one PostgreSQL 17 database; a folder or an Obsidian vault, documents such as PDF, DOCX, XLSX and HTML, and the console at /admin all lead into capsa.">
+        <svg class="how" viewBox="0 0 800 380" role="img" aria-label="Your assistant talks to capsa over MCP, by HTTP or stdio, and capsa keeps everything in one PostgreSQL 17 instance; a folder or an Obsidian vault, documents such as PDF, DOCX, XLSX and HTML, and the console at /admin all lead into capsa.">
           <defs><marker id="how-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker></defs>
           <rect class="box" x="38" y="16" width="140" height="110" rx="12"/>
           <text class="name" x="108" y="66">Your</text>
@@ -201,7 +201,7 @@
         <dl class="three">
           <div><dt>Files</dt><dd>A bundle is a directory of OKF Markdown: typed concepts with YAML frontmatter and links. <code>capsa import</code> takes the directory in, and <code>capsa export</code> gives the same files back, byte for byte.</dd></div>
           <div><dt>No model in retrieval</dt><dd>A search costs one embeddings call and a sort. No model stands between a note and its store; capsa records the decision.</dd></div>
-          <div><dt>One binary, one database</dt><dd>One PostgreSQL 17 database, with pgvector and pg_textsearch in it, holds the concepts, the vectors and the words. One token connects an agent.</dd></div>
+          <div><dt>One binary, one instance</dt><dd>One PostgreSQL 17 instance, with pgvector and pg_textsearch in it, holds the concepts, the vectors and the words: a base made from now on in a database of its own by default, and a base made before in the home database until <code>capsa migrate-bases</code> moves it. One token connects an agent.</dd></div>
         </dl>
       </section>
       <section id="meaning" class="wrap handoff">
