@@ -108,7 +108,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
 				if st != nil {
-					c.printImport(cmd, svc, &importReport{ImportStats: *st,
+					c.printImport(cmd, svc, slug, &importReport{ImportStats: *st,
 						Embeddings: svc.EmbeddingsOf(nil, st.Pending), Analyzed: refresh(), Error: err.Error()})
 				}
 				return fmt.Errorf("import: %w", err)
@@ -122,7 +122,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 				report.Embeddings = svc.EmbeddingsOf(nil, report.Pending)
 				report.Analyzed = refresh()
 				report.Error = err.Error()
-				c.printImport(cmd, svc, &report)
+				c.printImport(cmd, svc, slug, &report)
 				return fmt.Errorf("import: %w", err)
 			}
 			if report.Vectors.Note != "" {
@@ -135,7 +135,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 					report.Embeddings = svc.EmbeddingsOf(&report.IndexResult, report.Pending)
 					report.Analyzed = refresh()
 					report.Error = err.Error()
-					c.printImport(cmd, svc, &report)
+					c.printImport(cmd, svc, slug, &report)
 					return fmt.Errorf("import: %w", err)
 				}
 				report.Embeddings = svc.EmbeddingsOf(&report.IndexResult, report.Pending)
@@ -149,7 +149,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 			}
 			// Before the document goes out, so the next search is planned on what is stored now.
 			report.Analyzed = refresh()
-			c.printImport(cmd, svc, &report)
+			c.printImport(cmd, svc, slug, &report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
 			if aboveLine {
 				// err is the last step's by now: the refusal itself is the error, its paths after its line.
@@ -274,11 +274,19 @@ type importReport struct {
 	// Embeddings names where the chunks' text went — the endpoint, the model, how many chunks were sent, how
 	// many were refused and how many wait — or says that no endpoint is set.
 	Embeddings service.EmbeddingsReport `json:"embeddings"`
+	// IndexBuild names the memory the build of the vector index takes where the base's chunks stand past
+	// indexBuildMemChunks: the count, the setting's value and the notice. Absent under the bound, and on an
+	// import that went to a server — the setting there is not this command's to read.
+	IndexBuild *indexBuild `json:"index_build,omitempty"`
 }
 
 // printImport writes an import's document and says on stderr where the chunks' text went — the first
-// address, and the fallback's when it was asked in this run.
-func (c *cli) printImport(cmd *cobra.Command, svc *service.Service, report *importReport) {
+// address, and the fallback's when it was asked in this run — and, where the base's chunks stand past the
+// bound, one line of the memory the build of the vector index takes: the document's object, in words.
+func (c *cli) printImport(cmd *cobra.Command, svc *service.Service, slug string, report *importReport) {
+	if report.IndexBuild = indexBuildOf(cmd.Context(), svc, slug, c.cfg.IndexBuildMem); report.IndexBuild != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "index_build: %d chunks; %s\n", report.IndexBuild.Chunks, report.IndexBuild.Notice)
+	}
 	printJSON(report)
 	noteEmbeddings(cmd.ErrOrStderr(), report.Embeddings, c.cfg.EmbeddingsBaseURL, c.cfg.EmbeddingsFallbackURL,
 		svc.FallbackAsked(), report.Pending)
@@ -563,17 +571,66 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 
 // pendingOf is how many chunks of the bundle still wait for an embedding: -1 when it cannot be listed.
 func pendingOf(ctx context.Context, svc *service.Service, slug string) int {
-	bundles, err := svc.ListBundles(ctx)
-	if err != nil {
+	b, ok := bundleOf(ctx, svc, slug)
+	if !ok {
 		return -1
 	}
+	return b.Pending
+}
+
+// bundleOf is the base's row of the listing — its counts as they stand, as `capsa stats` reads them — and false
+// when the listing cannot be read or holds no base of the slug.
+func bundleOf(ctx context.Context, svc *service.Service, slug string) (service.BundleInfo, bool) {
+	bundles, err := svc.ListBundles(ctx)
+	if err != nil {
+		return service.BundleInfo{}, false
+	}
 	for i := range bundles {
-		b := &bundles[i]
-		if b.Slug == slug {
-			return b.Pending
+		if bundles[i].Slug == slug {
+			return bundles[i], true
 		}
 	}
-	return -1
+	return service.BundleInfo{}, false
+}
+
+// indexBuildMemChunks is where the import and the doctor name the memory the build of the vector index takes.
+// Past it the graph no longer fits the server's default 64 MB of maintenance_work_mem and the build slows:
+// docs/postgresql.md, «The index of the vector search: its build's memory» — at 1024 wide the engine's notice
+// came after 13,933 tuples of 50,000 under 64MB, and the build stood at 560.4 s where 512MB took 130.3 s
+// (measured 2026-12-11).
+const indexBuildMemChunks = 14_000
+
+// indexBuildMemBound is the bound in words, as the notice and the doctor say it.
+const indexBuildMemBound = "about 14,000 chunks"
+
+// indexBuildMemNotice is what the import's document carries past the bound.
+const indexBuildMemNotice = "past " + indexBuildMemBound + " the index is built inside the server's maintenance_work_mem — " +
+	"64 MB by default — and the build slows past that; CAPSA_INDEX_BUILD_MEM names more"
+
+// indexBuild is the import's object of the build's memory, where the base stands past the bound: the count of its
+// chunks, the setting's value — null when CAPSA_INDEX_BUILD_MEM is empty — and the notice.
+type indexBuild struct {
+	Chunks   int64   `json:"chunks"`
+	BuildMem *string `json:"build_mem"`
+	Notice   string  `json:"notice"`
+}
+
+// indexBuildPast says whether a count of chunks stands past the bound.
+func indexBuildPast(chunks int64) bool { return chunks > indexBuildMemChunks }
+
+// indexBuildOf is the import's object of the build's memory: nil under the bound — nothing is said — and past it
+// the count, the setting's value and the notice. A count that cannot be read says nothing: the object is the
+// import's courtesy, never its failure.
+func indexBuildOf(ctx context.Context, svc *service.Service, slug, buildMem string) *indexBuild {
+	b, ok := bundleOf(ctx, svc, slug)
+	if !ok || !indexBuildPast(b.Chunks) {
+		return nil
+	}
+	var mem *string
+	if buildMem != "" {
+		mem = &buildMem
+	}
+	return &indexBuild{Chunks: b.Chunks, BuildMem: mem, Notice: indexBuildMemNotice}
 }
 
 // newStatsCmd is `capsa stats`.
