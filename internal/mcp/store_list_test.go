@@ -29,7 +29,7 @@ const listBundle = "notes"
 
 // listMarked is the text no row of the journal, no error and no log line may hold: it goes into the
 // content of a stored item and of a refused one.
-const listMarked = "WRT1-MARK-4c9e1b-d7a3"
+const listMarked = "MARK-4c9e1b-d7a3"
 
 // listItem is one concept of a list as the tool takes it.
 type listItem struct {

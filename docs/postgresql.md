@@ -1025,10 +1025,12 @@ nor one with `foo` alone.
 ### The normalised words
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
-stemmer makes them — it stems Russian alone — under `CAPSA_FTS_NORM`, on by
-default; the setting is the database's, alike on every process that writes
-into it. With the setting on, a write carries the column and the word search
-reads it, the query made by the same stemmer, once no chunk of the database
+stemmers make them — an English word by one, a Russian one by the other; a
+word of another language is left as it is, lower-cased — under
+`CAPSA_FTS_NORM`, on by default; the setting is the database's, alike on every
+process that writes into it. With the setting on, a write carries the column
+and the word search reads it, the query made by the same stemmer, once no
+chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. The store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
@@ -1094,6 +1096,25 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 - **The grep** reads every chunk's text, joins those carrying the needle to
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
+
+**By size.** Measured on 2026-12-25 on a server of the pinned image — one
+concept a chunk, a vector of 1024 of `random()` for each, the index built as
+the store builds it, the table analysed after every size, and the statement of
+the vector search read with `EXPLAIN` alone under the three settings above, at
+the width of a search of the default limit (32) and at the reranker's (100). At
+100 chunks the planner serves the search by the exact scan: every chunk read,
+sorted and cut to the limit. From 200 chunks on it goes through
+`chunks_by_vector`, at every size read — 200, 300, 600, 1,000, 3,000, 6,000,
+10,000, 30,000 and 50,000 — and the cost it gives the search grows slowly with
+the size: 21.52, 38.00, 54.45, 87.38, 251.99, 498.94, 541.41, 557.70 and 561.33
+at the width of 32, where the exact scan costs 21.21 at 100 chunks (at 50,000
+chunks the reranker's hundred is costed at 1,664.57). The bundle named moves
+nothing: behind one that keeps a tenth of the concepts, one that keeps nine
+tenths, and with none named, the plan and its cost are the same. What turns the
+planner is its estimate, not the count: `vector_dims(k.embedding) = 1024` is a
+comparison the statistics do not know, estimated at half a percent of the table
+— 50 candidates at 10,000 chunks — and against so few the walk of the index
+costs less than a scan from two hundred chunks on.
 
 **When the statistics are made fresh.** A big import or an indexing pass
 leaves the planner on the statistics of before, where the word search is
