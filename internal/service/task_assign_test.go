@@ -211,6 +211,17 @@ func TestListTasksAddressedOverEveryBundle(t *testing.T) {
 	_, _, _, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{})
 	require.ErrorIs(t, err, ErrInvalidTask, "the listing is asked by the addressee")
 
+	// The path a cursor names is its own bundle's alone: the cursor's bundle gone from the listing — here one the
+	// token never had, before kb in the order of the slugs —, the next bundle starts at its first row, and no task is
+	// cut away by a path that named a place in another bundle.
+	views, bundle, next, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Assignee: "bob", Cursor: "tasks/z", CursorBundle: "aaa"})
+	require.NoError(t, err)
+	require.Len(t, views, 2, "kb's tasks are all answered")
+	assert.Equal(t, "tasks/a", views[0].Path)
+	assert.Equal(t, "tasks/b", views[1].Path)
+	assert.Empty(t, next)
+	assert.Empty(t, bundle)
+
 	// A token restricted by base sees its bundles alone.
 	_, restricted, err := svc.tokens.CreateToken(t.Context(), "agent", "one-base", []string{store.ScopeRead}, []string{"kb"})
 	require.NoError(t, err)

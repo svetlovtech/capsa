@@ -96,7 +96,9 @@ func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in *
 		}
 		room := limit - len(views)
 		q := store.TypedQuery{Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), Assignee: normalizeLogin(in.Assignee), Limit: room + 1}
-		if i == from && in.Cursor != "" {
+		// The path the cursor names is a place in the cursor's own bundle alone: a bundle that is gone, or a bundle the
+		// listing reaches after it, starts from its first row — the cursor's path would cut its tasks away.
+		if i == from && in.Cursor != "" && b.Slug == in.CursorBundle {
 			q.After = in.Cursor
 		}
 		rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, q)
