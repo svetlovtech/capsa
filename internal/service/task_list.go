@@ -60,8 +60,8 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 // there — the rest of that bundle, then the bundles after it. Each row names its bundle. A page no row was cut
 // from is ended by a cursor all the same when it is full: the bundles after the last row's may hold more. The
 // token's restriction by base holds as on every read: a bundle outside it is not among them.
-func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in TaskFilter) (views []TaskView, nextBundle, next string, err error) {
-	if err := validateTaskFilter(in); err != nil {
+func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in *TaskFilter) (views []TaskView, nextBundle, next string, err error) {
+	if err := validateTaskFilter(*in); err != nil {
 		return nil, "", "", err
 	}
 	if in.Assignee == "" {

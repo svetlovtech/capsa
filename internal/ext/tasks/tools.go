@@ -323,7 +323,7 @@ func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *tas
 	if res != nil {
 		return res, out, nil
 	}
-	rows, _, next, err := t.door.Service().ListTasksAddressed(ctx, tok, service.TaskFilter{
+	rows, _, next, err := t.door.Service().ListTasksAddressed(ctx, tok, &service.TaskFilter{
 		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after, CursorBundle: bundle, Assignee: assignee,
 	})
 	if err != nil {

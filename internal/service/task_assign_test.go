@@ -174,7 +174,7 @@ func TestListTasksAddressedOverEveryBundle(t *testing.T) {
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone"})
 	require.NoError(t, err)
 
-	views, bundle, next, err := svc.ListTasksAddressed(t.Context(), writer, TaskFilter{Assignee: "bob", Limit: 2})
+	views, bundle, next, err := svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Assignee: "bob", Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, views, 2)
 	assert.Equal(t, "aaa", views[0].Bundle, "the bundles in the order of their slugs")
@@ -185,20 +185,20 @@ func TestListTasksAddressedOverEveryBundle(t *testing.T) {
 	assert.Equal(t, "kb", bundle)
 	assert.Equal(t, "tasks/a", next, "the cursor names the bundle the page stopped in")
 
-	views, bundle, next, err = svc.ListTasksAddressed(t.Context(), writer, TaskFilter{Assignee: "bob", Limit: 2, Cursor: next, CursorBundle: bundle})
+	views, bundle, next, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Assignee: "bob", Limit: 2, Cursor: next, CursorBundle: bundle})
 	require.NoError(t, err)
 	require.Len(t, views, 1, "a task addressed to nobody is not among them")
 	assert.Equal(t, "tasks/b", views[0].Path)
 	assert.Empty(t, next)
 	assert.Empty(t, bundle)
 
-	_, _, _, err = svc.ListTasksAddressed(t.Context(), writer, TaskFilter{})
+	_, _, _, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{})
 	require.ErrorIs(t, err, ErrInvalidTask, "the listing is asked by the addressee")
 
 	// A token restricted by base sees its bundles alone.
 	_, restricted, err := svc.tokens.CreateToken(t.Context(), "agent", "one-base", []string{store.ScopeRead}, []string{"kb"})
 	require.NoError(t, err)
-	views, _, _, err = svc.ListTasksAddressed(t.Context(), restricted, TaskFilter{Assignee: "bob"})
+	views, _, _, err = svc.ListTasksAddressed(t.Context(), restricted, &TaskFilter{Assignee: "bob"})
 	require.NoError(t, err)
 	require.Len(t, views, 2)
 	for _, v := range views {
