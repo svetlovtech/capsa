@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -219,6 +220,9 @@ type searchState struct {
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool
+	// threshold is the base's line for a word answer — the fifth percentile of its history (wordThreshold) —
+	// and zero when the base has none: under it a best BM25 score is the answer's doubt.
+	threshold float32
 	// vectors and words are the legs' answers as they came from a store, before any fusion: read when one leg
 	// failed in one database and not in another (mergeStates).
 	vectors, words []store.Hit
@@ -262,6 +266,13 @@ type search struct {
 	counted   searchCounter
 	// breakers is the provider's breaker: the failures that time can change, and the pause they open.
 	breakers *breaker
+	// thresholds are the bases' lines for a word answer, by the id of the base ("" the searches of every base),
+	// read from the query log at thresholdsAt and standing wordThresholdSpan: a search inside the span reads the
+	// memory alone. thresholdsMu keeps the two. now is the clock they are read by.
+	thresholdsMu sync.Mutex
+	thresholds   map[string]float32
+	thresholdsAt time.Time
+	now          func() time.Time
 }
 
 // shownCounter grows the reads of the concepts a search showed: the service's countShown. The search asks for that
@@ -285,7 +296,7 @@ func newSearch(repo store.Store, logger *slog.Logger, maxLimit, defaultLimit, re
 		rerankCandidates: rerankCandidates, rerankMinScore: rerankMinScore, rerankWords: rerankWords,
 		rerankVector: rerankVector, reranker: reranker, perBase: perBase, providers: providers, bundles: bundles,
 		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted,
-		breakers: newBreaker()}
+		breakers: newBreaker(), now: time.Now}
 }
 
 // Search is the search's method, reached through the service: it ranks the chunks of the allowed bundles against
@@ -314,9 +325,13 @@ func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Resul
 	if err != nil {
 		return nil, err
 	}
+	// The line of the base the words are judged by: read once for the answer, whatever leg gave it — only a
+	// word answer is judged (wordDoubt).
+	st.threshold = s.baseThreshold(ctx, filter.BundleID)
 	st.keepStale(filter.Stale, start)
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
+	st.nearestOnly()
 	res := s.hitsView(&st, start)
 	if err := s.listing(ctx, &st, res, text); err != nil {
 		return nil, err
@@ -374,9 +389,11 @@ func (s *search) logSearch(ctx context.Context, tok *store.Token, text, bundleID
 		top = &st.hits[0].Score
 	}
 	// The row keeps the search's own signal: low with a result, and never without one. A reader of what
-	// the agents did not find takes a line for weak from this key alone.
+	// the agents did not find takes a line for weak from this key alone. The nearest words are kept apart:
+	// an answer of them alone found nothing, and it is no base's history of what its words find.
 	weak := answered > 0 && low
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), &weak, store.Unawaited())
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits),
+		&store.QueryLogMarks{LowConfidence: weak, Similar: st.similar}, store.Unawaited())
 	// The token's last use is the journal's note (TokenUsed): once a minute for a token, never a write a search.
 }
 

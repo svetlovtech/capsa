@@ -118,9 +118,29 @@ func (s *search) hitsView(st *searchState, start time.Time) *Result {
 	res.LowConfidence = lowConfidenceOf(st)
 	if st.similar {
 		res.Similar = FallbackSimilar
+		// The nearest words say where to look and nothing of what is there: the answer is short (nearestOnly).
+		for i := range res.Hits {
+			res.Hits[i].Description, res.Hits[i].Heading, res.Hits[i].Text = "", "", ""
+		}
 	}
 	res.LatencyMs = int(time.Since(start).Milliseconds())
 	return res
+}
+
+// maxSimilarHits is how many of the nearest words an answer names when they alone answered: three, the most
+// similar. They are a guess at a letter — no word was found — and a listing of twenty of them, with the
+// description and the snippet, read as an answer: on the repository's own measure each of five negatives got
+// one of 16.0 KB on average (docs/benchmark.md).
+const maxSimilarHits = 3
+
+// nearestOnly cuts an answer of the nearest words to maxSimilarHits: the most similar, in the order the
+// store answered them; a search's answer is left as long as its limit made it. The cut comes before the view,
+// so the page, its reads and the query log's row count the same hits.
+func (st *searchState) nearestOnly() {
+	if !st.similar {
+		return
+	}
+	st.hits = st.hits[:min(len(st.hits), maxSimilarHits)]
 }
 
 // rerankerOf is the reranker's name when it ordered an answer of this mode, "" when it did not run:
@@ -166,10 +186,18 @@ func lowConfidence(scores []float32) bool {
 	}
 }
 
-// lowConfidenceOf compares the original cosines of the hits that reached the page.
-// Their displayed order may differ after the lexical boost, fusion or a hybrid rerank.
-// A reranked vector answer and a word answer have no confidence signal.
+// lowConfidenceOf names the doubt of an answer by the leg that answered it. The word leg reads its best
+// BM25 score against the base's threshold (wordDoubt). A vector answer and a hybrid one compare the original
+// cosines of the hits that reached the page — their displayed order may differ after the lexical boost,
+// fusion or a hybrid rerank. A reranked vector answer has no confidence signal.
 func lowConfidenceOf(st *searchState) bool {
+	if st.similar {
+		// Only the nearest words answered: nothing was found, and every hit is a guess at a letter.
+		return true
+	}
+	if wordAnswered(st) {
+		return wordDoubt(st)
+	}
 	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
 		return false
 	}

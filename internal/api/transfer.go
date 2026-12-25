@@ -112,7 +112,8 @@ func (h *Handler) importBundle(w http.ResponseWriter, r *http.Request) {
 
 // importAnswer is an import's answer over HTTP: the import's counts, and `embeddings` — where the chunks' text
 // goes. The worker embeds them, so `sent` and `failed` stand at zero: the object names the endpoint and the model
-// the worker will ask, or that none is set, and how many chunks wait.
+// the worker will ask, or that none is set, and how many chunks wait — and, in `fallback`, the fallback's host
+// where the worker has had it answer in this server.
 type importAnswer struct {
 	service.ImportStats
 	Embeddings service.EmbeddingsReport `json:"embeddings"`

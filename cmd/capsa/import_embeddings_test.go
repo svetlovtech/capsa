@@ -232,7 +232,8 @@ func TestNoteEmbeddingsNamesAHostAwayFromThisOne(t *testing.T) {
 }
 
 // A server's start says, in one line at INFO, where the chunks' text goes: the endpoint's scheme and host
-// and the model's name — the userinfo never — or that none is set.
+// and the model's name — the userinfo never — or that none is set. Where a fallback is set, its scheme and
+// host stand on the same line: the worker may send a batch there.
 func TestServeLogsTheEmbeddingsEndpoint(t *testing.T) {
 	var b bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&b, nil))
@@ -244,6 +245,27 @@ func TestServeLogsTheEmbeddingsEndpoint(t *testing.T) {
 	assert.Contains(t, lines[0], "endpoint=https://***@api.example.com")
 	assert.Contains(t, lines[0], "model=bge-m3")
 	assert.NotContains(t, lines[0], ":p@")
+	assert.NotContains(t, lines[0], "fallback", "no fallback is set: the first address alone")
+
+	// Both are set: both hosts on the one line, the fallback's userinfo never.
+	b.Reset()
+	logEmbeddings(t.Context(), logger, &capsa.Config{EmbeddingsBaseURL: "https://u:p@api.example.com/v1", EmbeddingsModel: "bge-m3",
+		EmbeddingsFallbackURL: "https://u:q@mirror.example.com/v1"})
+	lines = strings.Split(strings.TrimSpace(b.String()), "\n")
+	require.Len(t, lines, 1, "one line: %s", b.String())
+	assert.Contains(t, lines[0], "capsa: embeddings endpoint")
+	assert.Contains(t, lines[0], "endpoint=https://***@api.example.com")
+	assert.Contains(t, lines[0], "fallback=https://***@mirror.example.com")
+	assert.Contains(t, lines[0], "fallback_setting=CAPSA_EMBEDDINGS_FALLBACK_URL")
+	assert.NotContains(t, lines[0], ":q@")
+	assert.NotContains(t, lines[0], ":p@")
+
+	// A fallback that is not an http(s) URL with a host is not echoed.
+	b.Reset()
+	logEmbeddings(t.Context(), logger, &capsa.Config{EmbeddingsBaseURL: "https://api.example.com/v1", EmbeddingsFallbackURL: "mirror.example.com:443/v1"})
+	lines = strings.Split(strings.TrimSpace(b.String()), "\n")
+	require.Len(t, lines, 1, "one line: %s", b.String())
+	assert.NotContains(t, lines[0], "fallback", "the line stands, without the second host")
 
 	b.Reset()
 	logEmbeddings(t.Context(), logger, &capsa.Config{})

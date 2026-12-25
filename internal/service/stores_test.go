@@ -220,8 +220,13 @@ func (b *baseStore) BundleDatabases(_ context.Context, ids []string, after strin
 
 func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
 
-func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *bool, ...store.SendOption) error {
+func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *store.QueryLogMarks, ...store.SendOption) error {
 	return nil
+}
+
+// BestScores: a test's base has no history of its words, so no search through it names a doubt.
+func (b *baseStore) BestScores(context.Context, time.Time, string) (map[string][]float32, error) {
+	return map[string][]float32{}, nil
 }
 
 func (b *baseStore) QueryMisses(context.Context, time.Time, time.Time, []string, *store.QueryMissCursor, int) (*store.QueryMisses, error) {
