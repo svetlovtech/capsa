@@ -373,7 +373,9 @@ func TestImportDryRunDocumentIsTheImportsShape(t *testing.T) {
 		"pending_chunks", "removed", "unchanged", "updated"}
 	for key, value := range imported {
 		switch key {
-		case "vectors", "analyzed", "embedded":
+		// The indexing step is not run, and the plan names no endpoint: where the chunks' text would go is the
+		// import's to say, at its end.
+		case "vectors", "analyzed", "embedded", "embeddings":
 			assert.NotContains(t, plan, key, "the indexing step is not run")
 			continue
 		case "created", "unchanged", "updated":

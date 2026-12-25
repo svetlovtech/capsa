@@ -38,23 +38,40 @@ func keysOf(t *testing.T, raw []byte) []string {
 	return keys
 }
 
-// TestAnswerIsTheListingWithNoFields: a search asked for no fields answers every key of a hit but
-// the passage, in the hit's order, under the mode the search ran in.
+// TestAnswerIsTheListingWithNoFields: a search asked for no fields answers the five default keys, in the hit's
+// order, under the mode the search ran in — and the hit's bundle beside them where the search named none: an
+// agent that cannot tell a hit's base cannot read the concept. Every default key is one a hit has.
 func TestAnswerIsTheListingWithNoFields(t *testing.T) {
-	out := searchshape.Answer(&service.Result{Mode: "hybrid", Hits: []service.Hit{hit()}}, nil)
-	assert.Equal(t, "hybrid", out.Mode)
-	raw, err := json.Marshal(out.Hits[0])
-	require.NoError(t, err)
-	assert.Equal(t, searchshape.ListingKeys, keysOf(t, raw))
-	assert.NotContains(t, string(raw), searchshape.FieldText)
+	for _, c := range []struct{ name, bundle, want string }{
+		{"a bundle named: the five keys", "ops", `{"path":"notes/backups","title":"Backups","heading":"H","score":0.5,"snippet":"a line"}`},
+		{"no bundle named: the hit's bundle first", "", `{"bundle":"ops","path":"notes/backups","title":"Backups","heading":"H","score":0.5,"snippet":"a line"}`},
+	} {
+		out := searchshape.Answer(&service.Result{Mode: "hybrid", Hits: []service.Hit{hit()}}, nil, c.bundle)
+		assert.Equal(t, "hybrid", out.Mode, c.name)
+		raw, err := json.Marshal(out.Hits[0])
+		require.NoError(t, err)
+		assert.Equal(t, c.want, string(raw), c.name)
+		assert.NotContains(t, string(raw), searchshape.FieldText, "%s: no passage", c.name)
+	}
+	for _, key := range searchshape.DefaultKeys {
+		assert.Contains(t, searchshape.HitKeys, key, "a default key is one a hit has")
+	}
+	assert.NotContains(t, searchshape.DefaultKeys, searchshape.FieldText)
+	assert.NotContains(t, searchshape.DefaultKeys, "description")
 }
 
-// TestAnswerKeepsTheNamedKeys: fields name what a hit carries — exactly that, in the hit's order.
+// TestAnswerKeepsTheNamedKeys: fields name what a hit carries — exactly that, in the hit's order; the hit's
+// bundle is the caller's to name where keys are named, a bundle given or not.
 func TestAnswerKeepsTheNamedKeys(t *testing.T) {
-	out := searchshape.Answer(&service.Result{Hits: []service.Hit{hit()}}, []string{searchshape.FieldText, searchshape.FieldPath})
+	out := searchshape.Answer(&service.Result{Hits: []service.Hit{hit()}}, []string{searchshape.FieldText, searchshape.FieldPath}, "")
 	raw, err := json.Marshal(out.Hits[0])
 	require.NoError(t, err)
 	assert.Equal(t, `{"path":"notes/backups","text":"the passage"}`, string(raw))
+	// The fifteen that are not the passage are one fields away, as they were.
+	out = searchshape.Answer(&service.Result{Hits: []service.Hit{hit()}}, searchshape.ListingKeys, "")
+	raw, err = json.Marshal(out.Hits[0])
+	require.NoError(t, err)
+	assert.Equal(t, searchshape.ListingKeys, keysOf(t, raw))
 }
 
 // TestHitsCarryATitleAndAnArray: a title is never empty — the path's last segment stands in — and

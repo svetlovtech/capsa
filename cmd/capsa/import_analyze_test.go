@@ -184,6 +184,12 @@ func TestImportRefreshesTheStatisticsWhenAVectorsStepFails(t *testing.T) {
 	clearSettings(t)
 	_, db, dsn := teststore.StoreOnDB(t, store.VectorDim)
 	t.Setenv(envDatabaseURL, dsn)
+	// An endpoint is named, so the object carries the counts; the indexing step is left out and the sidecar's
+	// fails before a text is read: nothing is sent.
+	endpoint, _ := countingProvider(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
 
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "note.md"), []byte("---\ntype: Note\n---\n\nA body of a few words.\n"), 0o600))
@@ -199,6 +205,12 @@ func TestImportRefreshesTheStatisticsWhenAVectorsStepFails(t *testing.T) {
 	assert.EqualValues(t, 1, got["created"])
 	assert.Equal(t, true, got["analyzed"], "the import's writes are made fresh whatever the later step did")
 	assert.NotEmpty(t, got["error"], "the step's error is in the document")
+	// The step that failed stored pages of the sidecar before it stopped, maybe: the document's two pending
+	// counts are read after it, and say one thing.
+	emb, ok := got["embeddings"].(map[string]any)
+	require.True(t, ok, "the document carries the object: %v", got)
+	assert.Contains(t, emb, "pending")
+	assert.Equal(t, got["pending_chunks"], emb["pending"], "pending_chunks and embeddings.pending are counted alike")
 	for _, table := range analyzeTables {
 		assert.True(t, analyzeStat(t, db, table).Valid, "last_analyze is set for %s", table)
 	}

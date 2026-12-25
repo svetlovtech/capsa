@@ -132,11 +132,11 @@ func withChunk(t *testing.T, s *Store, b *store.Bundle, path, content, hash stri
 	return c
 }
 
-// emptyWithExtensions is a database of the test's own with the two extensions made in it and nothing else: what a
-// restore is pointed at.
+// emptyWithExtensions is a database of the test's own made from nothing, with the two extensions made in it and
+// nothing else — no ledger's table, which the stand's template carries: what a restore is pointed at.
 func emptyWithExtensions(t *testing.T) *testdb.PG {
 	t.Helper()
-	p := testdb.NewPG(t)
+	p := testdb.BarePG(t)
 	withExtensions(t, p.DB(t))
 	return p
 }
@@ -148,7 +148,7 @@ func home(p *testdb.PG) Source { return Source{Name: HomeName, URL: p.URL} }
 func withExtensions(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, extension := range []string{VectorExt, TextSearchExt} {
-		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension); err != nil {
+		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension); err != nil {
 			t.Fatalf("the extension %s: %v", extension, err)
 		}
 	}
@@ -401,7 +401,7 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	// A database as that capsa left it: its ledger alone — none of today's files — with a bundle and a concept,
 	// written as the older schema takes them: a write of today names what a later file adds to a bundle and to a
 	// chunk. No store is opened on it: New would bring the ledger to today's.
-	old := testdb.NewPG(t)
+	old := testdb.BarePG(t)
 	oldDB := old.DB(t)
 	withExtensions(t, oldDB)
 	require.NoError(t, Apply(t.Context(), oldDB, older))
