@@ -127,15 +127,15 @@ type UpsertConceptResult struct {
 	Version int   `json:"version"`
 	// Created is true when the concept did not exist before the write.
 	Created bool `json:"created"`
+	// BundleCreated is true when this request made the bundle's row: the bundle came as a draft — one no request
+	// had stored — and the write, not another request meanwhile, inserted it. False when the bundle stood, and
+	// under a standing bundle whatever the write did. A list is one request: its answer is on every item.
+	BundleCreated bool `json:"bundle_created,omitempty"`
 	// Note is the handoff the write left in the task's journal
 	// (WriteOptions.Handoff), as its own request wrote it. nil when the
 	// write carried none — and when it changed nothing, which writes no
 	// note.
 	Note *TaskNote `json:"note,omitempty"`
-	// BundleCreated is true when this request made the bundle's row: the bundle came as a draft — one no request
-	// had stored — and the write, not another request meanwhile, inserted it. False when the bundle stood, and
-	// under a standing bundle whatever the write did. A list is one request: its answer is on every item.
-	BundleCreated bool `json:"bundle_created,omitempty"`
 }
 
 // LinkInput is one OKF link of a concept — link, source, resource,
