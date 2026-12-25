@@ -12,13 +12,15 @@ import (
 )
 
 // The searches' suite over the PostgreSQL store: the vector search, the word search, the literal lookup, the
-// word search's opt-in normalisation, whose index the store builds at its switch, the created range, the updated
+// word search's opt-in normalisation, whose index the store builds at its switch, the nearest words, the words as
+// written (the standby of the word search), the created range, the updated
 // range, the excluded paths, the source and the generated range, the frontmatter filter, the tags' two ways, a store at another width, a change of the width under one model
 // and a store left at the old width.
 func TestSuiteSearch(t *testing.T) {
 	storetest.Search(t, newEmptyStore)
 	storetest.NormalisedWords(t, newEmptyStore)
 	storetest.Similar(t, newEmptyStore)
+	storetest.AsWritten(t, newEmptyStore)
 	storetest.CreatedRange(t, newDatedStore)
 	storetest.UpdatedRange(t, newUpdatedStore)
 	storetest.ExcludedPathsSourceAndGenerated(t, newEmptyStore)
