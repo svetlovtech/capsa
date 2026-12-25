@@ -653,6 +653,8 @@ func TestAdminPutConcept(t *testing.T) {
 		{"expected an existing concept", "/api/admin/bundles/ops/concepts/howto/missing", fmt.Sprintf(`{"content":%q,"expected_version":1}`, second), "does not exist", http.StatusConflict},
 		{"not a concept", path, `{"content":"no frontmatter here"}`, "", http.StatusBadRequest},
 		{"reserved path", "/api/admin/bundles/ops/concepts/index", fmt.Sprintf(`{"content":%q}`, second), "", http.StatusBadRequest},
+		{"a task's addressee with an upper-case letter", "/api/admin/bundles/ops/concepts/tasks/assigned", `{"content":"---\ntype: Task\nstatus: open\nx-capsa-assign: Ada\n---\ndo it\n"}`, "addressee", http.StatusBadRequest},
+		{"a task's addressee as a list", "/api/admin/bundles/ops/concepts/tasks/assigned", `{"content":"---\ntype: Task\nstatus: open\nx-capsa-assign: [alice, bob]\n---\ndo it\n"}`, "addressee", http.StatusBadRequest},
 		{"malformed body", path, `{"content":`, "", http.StatusUnprocessableEntity},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -666,6 +668,8 @@ func TestAdminPutConcept(t *testing.T) {
 	r = call(t, h, methodGET, path, admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.InDelta(t, float64(2), r.obj()["version"], 0, "a refused write changed nothing")
+	// A task whose addressee is not one login as the accounts are named is an invalid request, and nothing is stored.
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ops/concepts/tasks/assigned", admin, "").status, "the refused task is not stored")
 
 	r = call(t, h, "PUT", "/api/admin/bundles/ghost/concepts/howto/x", admin, fmt.Sprintf(`{"content":%q}`, second))
 	assert.Equal(t, http.StatusNotFound, r.status, "an unknown bundle is not created by a write")
