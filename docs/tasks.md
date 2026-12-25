@@ -113,7 +113,10 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
   an account of the installation; `task_update` with `action: assign` sets it,
   and an empty `assign` clears it. An open task is assigned by any token with
   `write`, a claimed one by its holder alone; a login the installation has
-  not is refused, naming it, and nothing is written.
+  not is refused, naming it, and nothing is written. A login is given as the
+  accounts are named, but for its case (`BOB` is `bob`): at the tools' door
+  the schema's pattern refuses a space beside a login, before the handler, on
+  `assign` and on `assignee` alike.
 - `task_list` takes `assignee`: a login, or `mine` for the account the token
   was made for (`user_login` of `memory_whoami`); from a token of the
   installation, made for no account, `mine` answers an empty page — nothing
