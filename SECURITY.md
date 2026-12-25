@@ -494,8 +494,8 @@ the name. Every sentence of this section is held by a test, in
 - **Ids follow commits.** Every audit row takes its number from a counter read
   and grown inside the write's own request, so a cursor never skips a change.
 - **The feed carries identifiers, never content**: cursor, time, kind, the
-  token's name, bundle, path and the version after the change, for thirty-two
-  kinds of change — eight of a concept, nine of a task, four of a bundle, four
+  token's name, bundle, path and the version after the change, for thirty-three
+  kinds of change — eight of a concept, ten of a task, four of a bundle, four
   of a connection, three of a file or an asset, two of a skill and two of a
   plugin. The token's restriction by base holds on it as on every read.
 - **A `verified` event is an admin's to write.** The trust tier believes the
