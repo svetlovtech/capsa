@@ -126,6 +126,7 @@ func TestSearchHitCarriesTheListingKeys(t *testing.T) {
 	counter := &listingCounter{Store: teststore.Store(t)}
 	svc := listingService(t, counter)
 	seedListing(t, svc)
+	counter.meta, counter.counts = 0, 0 // a write whose file has links asks the store for their targets: its reads are not the page's
 	reader := token(t, svc, store.ScopeRead)
 	res, err := svc.Search(t.Context(), reader, &Query{Text: listingQuery, Bundle: "kb", Mode: ModeVector})
 	require.NoError(t, err)

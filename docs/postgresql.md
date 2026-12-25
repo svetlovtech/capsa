@@ -499,6 +499,16 @@ read as before.
   `CREATEDB`; a template that is missing is stood first as a start stands it.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
+- **The archive's format.** The manifest's `format` is 2: every table's bytes
+  stand in the file in gzip, of the standard library, and the table's entry
+  names it (`compression: "gzip"`) with the bytes' length as they stand there.
+  The manifest is written after the data, in a head's region as wide as it can
+  be — the copy alone knows a length —, and the digest of the archive is over
+  the manifest and the bytes as the copy wrote them, a restore decompressing
+  before it verifies: a byte changed or a stream cut short is refused. The
+  backup takes the digest from the file it wrote, as a restore reads it. An
+  archive of the format before (1) carries no compression and is restored as
+  it always was; a capsa made before this one refuses the format 2 as newer.
 - **The move of a base out of the home.** `capsa migrate-bases` moves the
   bases an older installation keeps in the home into a database each — once:
   the setting is on by default, and a base made before it stood on for an

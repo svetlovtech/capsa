@@ -181,6 +181,7 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **store.Bundle, draft bool, actor string, o store.WriteOptions, handoff string) (res store.UpsertConceptResult, read int, revived bool, err error) {
 	b := *bp
 	defer func() { *bp = b }()
+	var bundleMade bool // this request's statement made the bundle's row: a draft nobody stored, inserted here
 	if err := assetOf(&o, c); err != nil {
 		return res, read, false, err
 	}
@@ -245,11 +246,11 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		switch {
 		case stored == nil:
 			// The create lane: nothing under the key, and a bundle to hang it in.
-			made, bundle, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.writeRule())
+			made, bundle, inserted, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.writeRule())
 			if err != nil {
 				return res, read, false, err
 			}
-			id, b = made, bundle
+			id, b, bundleMade = made, bundle, inserted
 			if o.Asset != nil {
 				if err := insertAsset(ctx, tx, id, o.Asset); err != nil {
 					return res, read, false, fmt.Errorf("upsert concept: %w", err)
@@ -353,7 +354,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 				return res, read, false, fmt.Errorf("upsert concept: %w", err)
 			}
 		}
-		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left}
+		res = store.UpsertConceptResult{ID: id, Changed: true, Version: version, Created: created, Note: left, BundleCreated: bundleMade}
 	}
 	return res, read, revived, nil
 }
@@ -424,6 +425,16 @@ func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *s
 	if err == nil && revived {
 		s.broughtBack()
 	}
+	if err == nil {
+		// One request made the bundle when any of its writes inserted the row: the answer is the list's, on every item.
+		made := false
+		for i := range res {
+			made = made || res[i].BundleCreated
+		}
+		for i := range res {
+			res[i].BundleCreated = made
+		}
+	}
 	return res, at, saw, err
 }
 
@@ -432,7 +443,7 @@ func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *s
 // it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm NormRule) (id int64, made *store.Bundle, err error) {
+func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm NormRule) (id int64, made *store.Bundle, inserted bool, err error) {
 	if !stands {
 		// The bundle is stored as a draft is made: its id when it names one, a fresh one when it names none — two
 		// bundles cannot share an empty one — and the defaults of an empty version and empty settings.
@@ -442,56 +453,56 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 		}
 		raw, err := dataOf(draft).raw()
 		if err != nil {
-			return 0, nil, fmt.Errorf("upsert concept: %w", err)
+			return 0, nil, false, fmt.Errorf("upsert concept: %w", err)
 		}
 		var bid string
 		err = tx.QueryRowContext(ctx, `INSERT INTO bundles (id, slug, data, created_at, updated_at)
 			VALUES ($1, $2, $3::jsonb, now(), now()) ON CONFLICT (slug) DO NOTHING RETURNING id`, draft.ID, draft.Slug, raw).Scan(&bid)
 		switch {
 		case err == nil:
-			b = &store.Bundle{ID: bid, Slug: b.Slug}
+			b, inserted = &store.Bundle{ID: bid, Slug: b.Slug}, true // this request's statement made the row
 		case errors.Is(err, sql.ErrNoRows):
 			// Made by another request between the lookup and the insert: theirs is written into.
 			if err := tx.QueryRowContext(ctx, `SELECT id FROM bundles WHERE slug = $1`, b.Slug).Scan(&bid); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
-					return 0, nil, errWriteAgain
+					return 0, nil, false, errWriteAgain
 				}
-				return 0, nil, fmt.Errorf("upsert concept: %w", mapErr(err))
+				return 0, nil, false, fmt.Errorf("upsert concept: %w", mapErr(err))
 			}
 			b = &store.Bundle{ID: bid, Slug: b.Slug}
 		default:
-			return 0, nil, fmt.Errorf("upsert concept: %w", mapErr(err))
+			return 0, nil, false, fmt.Errorf("upsert concept: %w", mapErr(err))
 		}
 	} else {
 		var there bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM bundles WHERE id = $1)`, b.ID).Scan(&there); err != nil {
-			return 0, nil, fmt.Errorf("upsert concept: %w", mapErr(err))
+			return 0, nil, false, fmt.Errorf("upsert concept: %w", mapErr(err))
 		}
 		if !there {
-			return 0, nil, store.ErrNotFound // the bundle is gone
+			return 0, nil, false, store.ErrNotFound // the bundle is gone
 		}
 	}
 	d.CreatedBy = actor
 	raw, err := d.raw()
 	if err != nil {
-		return 0, nil, fmt.Errorf("upsert concept: %w", err)
+		return 0, nil, false, fmt.Errorf("upsert concept: %w", err)
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, rank, near_queued, data, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, 1, $6, CASE WHEN $7 THEN COALESCE($8::bigint, floor(extract(epoch FROM now()) * 1000)::bigint) END, $3, $9::jsonb, now(), now())
 		RETURNING id`, b.ID, c.Path, key, c.Type, c.Status, c.ContentHash, isTask, rank, raw).Scan(&id)
 	if err != nil {
 		if race(err) {
-			return 0, nil, errWriteAgain
+			return 0, nil, false, errWriteAgain
 		}
-		return 0, nil, fmt.Errorf("upsert concept: %w", mapErr(err))
+		return 0, nil, false, fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
 	if err := writeChunks(ctx, tx, id, key, o.Chunks, norm); err != nil {
-		return 0, nil, fmt.Errorf("upsert concept: %w", err)
+		return 0, nil, false, fmt.Errorf("upsert concept: %w", err)
 	}
 	if err := writeUnder(ctx, tx, id, b.Slug, 1, actor, o, c); err != nil {
-		return 0, nil, err
+		return 0, nil, false, err
 	}
-	return id, b, nil
+	return id, b, inserted, nil
 }
 
 // changeConcept is the changed lane: the concept's row under its guards — the version the write read and the lease
