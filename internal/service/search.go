@@ -220,6 +220,9 @@ type searchState struct {
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool
+	// asWritten says the plain index answered: the normalised words found no row, and the text was asked as written.
+	// Its score is another index's than the base's history: judged by no line and kept by no history.
+	asWritten bool
 	// threshold is the base's line for a word answer — the fifth percentile of its history (wordThreshold) —
 	// and zero when the base has none: under it a best BM25 score is the answer's doubt.
 	threshold float32
@@ -385,7 +388,9 @@ func cutToRunes(s string, n int) string {
 // 12.9 (2026-12-05). Nothing reads either back to decide anything.
 func (s *search) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
 	var top *float32
-	if len(st.hits) > 0 {
+	// An answer of the plain index keeps no best score: its BM25 is another index's, and a base's line is read from
+	// the normalised words' scores alone — the two are not one measure.
+	if len(st.hits) > 0 && !st.asWritten {
 		top = &st.hits[0].Score
 	}
 	// The row keeps the search's own signal: low with a result, and never without one. A reader of what

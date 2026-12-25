@@ -20,7 +20,7 @@ import (
 // they are not asked then.
 func union(mode string, states []searchState, rows []store.BundleDatabase, leg func(*searchState) []store.Hit) searchState {
 	out := searchState{mode: mode, stores: make(map[string]*store.BundleDatabase)}
-	var found, nearest []store.Hit
+	var found, nearest, plain []store.Hit
 	regular := false
 	for i := range states {
 		st := &states[i]
@@ -37,16 +37,27 @@ func union(mode string, states []searchState, rows []store.BundleDatabase, leg f
 		for j := range st.hits {
 			out.stores[st.hits[j].BundleID] = &row
 		}
-		if st.similar {
+		switch {
+		case st.similar:
 			nearest = append(nearest, st.hits...)
-		} else {
+		case st.asWritten:
+			// An answer of the plain index stands while no database found a row: its score is never merged with
+			// another index's, and in one database it is not asked beside a found row.
+			plain = append(plain, st.hits...)
+		default:
 			found = append(found, leg(st)...)
 			regular = regular || len(st.hits) > 0
 		}
 	}
 	out.hits = found
 	if len(found) == 0 && !regular {
-		out.hits, out.similar = nearest, len(nearest) > 0
+		switch {
+		case len(plain) > 0:
+			out.hits, out.asWritten = plain, true
+			out.fallback, out.fallbackClass = fallbackAsWrittenReason, fallbackAsWritten
+		case len(nearest) > 0:
+			out.hits, out.similar = nearest, true
+		}
 	}
 	slices.SortStableFunc(out.hits, byScoreThenPath)
 	return out
@@ -81,19 +92,44 @@ func (s *search) wordLeg(ctx context.Context, repo store.Store, text string, fil
 	if err != nil {
 		return st, wrap("word search", err)
 	}
-	s.withSimilar(ctx, repo, text, filter, &st)
+	s.withSimilar(ctx, repo, text, filter, q, limit, &st)
 	return st, nil
 }
 
-// withSimilar is the state given, and when its legs answered no row, the nearest words' answer in their place:
-// the mode and the reason stand, and the answer says the fallback answered. The nearest words are asked of the
-// store the legs read — a base's own when the base lives in a database of its own.
-func (s *search) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, st *searchState) {
+// withSimilar is the state given, and when its legs answered no row, another answer in their place: the words as
+// written first — the plain index, asked of the store the legs read (asWrittenLeg) — and where they answer no row
+// too, the nearest words'. The answer says which of them answered. The nearest words are asked in the store the
+// legs read — a base's own when the base lives in a database of its own.
+func (s *search) withSimilar(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, st *searchState) {
 	if len(st.hits) > 0 {
+		return
+	}
+	if s.asWrittenLeg(ctx, repo, text, filter, s.candidateWidth(modeFTS, q, limit), st) {
 		return
 	}
 	st.hits = s.similarLeg(ctx, repo, text, filter)
 	st.similar = len(st.hits) > 0
+}
+
+// asWrittenLeg is the first fallback of an empty answer: the plain index asked with the text as written, over the
+// same filter and in the store the search read — the store sends no statement under its normalisation off, the plain
+// index being the search itself then. A word the normaliser cannot cut is found here: an identifier glued in lower
+// case. It is asked once for any query after an empty answer, and it answers alone: its rows stand as the word
+// search's, the mode is the word search's, and the fallback is named apart — the two BM25 indexes are not one
+// measure, so its score is merged with no normalised one, judged by no line of a base and kept by no history. ok is
+// false when it answered no row, or failed: its failure leaves the empty answer and is never the search's error.
+func (s *search) asWrittenLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, width int, st *searchState) bool {
+	hits, err := repo.SearchFTSAsWritten(ctx, text, filter, width)
+	if err != nil {
+		s.logger.Warn("capsa: the fallback of the words as written failed, asking the nearest words", "error", err)
+		return false
+	}
+	if len(hits) == 0 {
+		return false
+	}
+	st.hits, st.words, st.asWritten = hits, hits, true
+	st.mode, st.fallback, st.fallbackClass = modeFTS, fallbackAsWrittenReason, fallbackAsWritten
+	return true
 }
 
 // similarLeg is the fallback of an empty answer: the chunks nearest to the query by trigram similarity, over
@@ -248,7 +284,7 @@ func (s *search) hybridLeg(ctx context.Context, repo store.Store, text string, f
 			reason, class = r, c
 		}
 		st := searchState{mode: modeFTS, hits: wh, words: wh, fallback: reason, fallbackClass: class}
-		s.withSimilar(ctx, repo, text, filter, &st)
+		s.withSimilar(ctx, repo, text, filter, q, limit, &st)
 		return st, nil
 	case woErr != nil:
 		// The words failed alone: the vectors' order answers as the vector mode's does, and
@@ -256,9 +292,10 @@ func (s *search) hybridLeg(ctx context.Context, repo store.Store, text string, f
 		return searchState{mode: ModeVector, hits: vh, vectors: vh, fallback: "word search failed: " + shortErr(woErr), fallbackClass: fallbackWordFailed}, nil //nolint:nilerr // one leg failing leaves the other to answer
 	}
 	if len(vh) == 0 && len(wh) == 0 {
-		// Both legs answered no row: the nearest words answer once, for the two.
+		// Both legs answered no row: the words as written answer first and the nearest words after them, once
+		// for the two.
 		st := searchState{mode: ModeHybrid, vectors: vh, words: wh}
-		s.withSimilar(ctx, repo, text, filter, &st)
+		s.withSimilar(ctx, repo, text, filter, q, limit, &st)
 		return st, nil
 	}
 	fused, scores := FuseRRF(vh, wh, keyOf)
