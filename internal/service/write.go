@@ -174,6 +174,7 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 		return b
 	}
 	if made, err := s.bundle(ctx, slug); err == nil {
+		made.Made = b.Made
 		return made
 	}
 	return b
@@ -308,8 +309,44 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 	v, err := s.view(ctx, b, row)
 	if v != nil {
 		v.Changed, v.Created = res.Changed, res.Created
+		v.BundleCreated, v.Dangling = b.Made, s.danglingOf(ctx, repo, b, row)
 	}
 	return v, res.Created, err
+}
+
+// danglingOf answers the paths the links of a stored file name that lead nowhere: the links read as the relink
+// pass reads them, asked of the base's store by their keys in one request. A target that stands not, or stands in
+// the trash, leads nowhere, as it makes no edge; a URL and a path that leaves the base are no link to a concept and
+// are not asked. In the order of the file, each path once. A read that fails is a warning and answers nothing.
+func (s *Service) danglingOf(ctx context.Context, repo store.Store, b *store.Bundle, row *store.Concept) []string {
+	links, err := linksOfStored(store.RelinkSource{Path: row.Path, Content: row.Content}, bundleManifest(b))
+	if err != nil || len(links) == 0 {
+		return nil
+	}
+	var paths, keys []string
+	seen := make(map[string]bool, len(links))
+	for _, l := range links {
+		if !seen[l.Path] {
+			seen[l.Path] = true
+			paths, keys = append(paths, l.Path), append(keys, b.Slug+"/"+l.Path)
+		}
+	}
+	meta, err := repo.ConceptMeta(ctx, keys)
+	if err != nil {
+		s.logger.Warn("capsa: concept stored, the links that lead nowhere were not read", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
+		return nil
+	}
+	stands := make(map[string]bool, len(meta))
+	for _, m := range meta {
+		stands[m.Key] = true
+	}
+	var out []string
+	for i, k := range keys {
+		if !stands[k] {
+			out = append(out, paths[i])
+		}
+	}
+	return out
 }
 
 // oneLine keeps a value of the request on one line of the log: a line break in a path or in an

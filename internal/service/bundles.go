@@ -158,7 +158,11 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	// A base in a database of its own is made before the concept's request — never inside it: its database stands
 	// when the request is sent to it. A write refused after this leaves the base, empty.
 	b, _, err = s.makeIfOwn(ctx, tok.Name, s.draftBundle(slug, "", ""))
-	return b, err
+	if err != nil {
+		return nil, err
+	}
+	b.Made = true // stood nowhere before this call: the write makes it
+	return b, nil
 }
 
 // draftBundle is a bundle no request has stored yet: at the version capsa consumes, with this server's settings.

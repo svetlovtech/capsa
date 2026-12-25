@@ -52,6 +52,10 @@ type Bundle struct {
 	// from a slug at a request (store.DatabaseName makes the one a base is given at its making). No answer carries
 	// it: a transport names a base by its slug and its id.
 	Database string `json:"-"`
+	// Made is true of a bundle the write's own call made: it stood nowhere before it — a draft the write's request
+	// creates, or the base a first write makes in a database of its own. Set by the service on the bundle it hands a
+	// write; no row and no answer of the store carries it.
+	Made bool `json:"-"`
 }
 
 // BundleWithCount is a bundle with its counts: the concepts under it, the
