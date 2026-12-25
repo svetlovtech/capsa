@@ -66,12 +66,48 @@ func TestPGDatabaseIsDroppedWithTheTest(t *testing.T) {
 		name = NewPG(t).Name
 		require.Equal(t, 1, pgDatabases(t.Context(), t, srv, name))
 	})
+	// The drop is the stand's, in the background: the test waits for the drops handed to it before it counts.
+	dropping.Wait()
 	require.Zero(t, pgDatabases(context.Background(), t, srv, name))
 }
 
-// The image has both extensions, and the preload line is there: a test creates them in its own database.
+// Every test's database is a copy of one template: what the template stands, two databases carry alike — the type
+// the extension made in it has one number in both — where a database made from nothing has another.
+func TestPGDatabaseIsACopyOfTheTemplate(t *testing.T) {
+	srv, err := sharedPG()
+	if err != nil {
+		answer(t, err)
+		return
+	}
+	vectorType := func(p *PG) int64 {
+		var oid int64
+		require.NoError(t, p.DB(t).QueryRowContext(t.Context(), `SELECT 'vector'::regtype::oid::bigint`).Scan(&oid))
+		return oid
+	}
+	first, second := NewPG(t), NewPG(t)
+	require.Equal(t, vectorType(first), vectorType(second), "the two are copies of one database")
+	bare := BarePG(t)
+	_, err = bare.DB(t).ExecContext(t.Context(), `CREATE EXTENSION vector`)
+	require.NoError(t, err)
+	require.NotEqual(t, vectorType(first), vectorType(bare), "a database made from nothing makes its own")
+	require.Equal(t, 1, pgDatabases(t.Context(), t, srv, templateDatabase), "one template stands")
+}
+
+// BarePG's database is made from nothing, as every test's was before the template: no extension of the schema's
+// stands in it, and a plain CREATE EXTENSION makes one.
+func TestBarePGIsMadeFromNothing(t *testing.T) {
+	db := BarePG(t).DB(t)
+	var installed int
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM pg_extension WHERE extname IN ('vector', 'pg_textsearch')`).Scan(&installed))
+	require.Zero(t, installed)
+	_, err := db.ExecContext(t.Context(), `CREATE EXTENSION vector`)
+	require.NoError(t, err)
+}
+
+// The image has both extensions, and the preload line is there: a test creates them in a database of its own.
 func TestPGHasBothExtensions(t *testing.T) {
-	db := NewPG(t).DB(t)
+	db := BarePG(t).DB(t)
 	_, err := db.ExecContext(t.Context(), `CREATE EXTENSION vector`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `CREATE EXTENSION pg_textsearch`)
@@ -263,7 +299,9 @@ func TestPGRefusesAConnectionStringNotInURLForm(t *testing.T) {
 	require.NotContains(t, err.Error(), "/var/run")
 }
 
-// The binary's own server, adopted: it answers what the tests need, and a database is made on it the same way.
+// The binary's own server, adopted: it answers what the tests need, and a database is made on it the same way —
+// a copy of the template that stands there. Its drop is the background's: the pool of the server is open until
+// the drops are over.
 func TestPGAdoptsAServerThatAnswersWhatTheTestsNeed(t *testing.T) {
 	own, err := sharedPG()
 	if err != nil {
@@ -273,8 +311,17 @@ func TestPGAdoptsAServerThatAnswersWhatTheTestsNeed(t *testing.T) {
 	srv, err := adoptPG(context.Background(), own.dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.admin.Close() })
-	_, err = srv.fresh(t).DB(t).ExecContext(t.Context(), `CREATE EXTENSION pg_textsearch`)
-	require.NoError(t, err)
+	var name string
+	t.Run("a database is made on it the same way", func(t *testing.T) {
+		p := srv.fresh(t)
+		name = p.Name
+		var installed int
+		require.NoError(t, p.DB(t).QueryRowContext(t.Context(),
+			`SELECT count(*) FROM pg_extension WHERE extname IN ('vector', 'pg_textsearch')`).Scan(&installed))
+		require.Equal(t, 2, installed, "a copy of the template carries both extensions")
+	})
+	dropping.Wait()
+	require.Zero(t, pgDatabases(context.Background(), t, srv, name), "dropped, in the background")
 }
 
 // A role that is not a superuser's is refused on a real server: CREATE EXTENSION would fail in every test.

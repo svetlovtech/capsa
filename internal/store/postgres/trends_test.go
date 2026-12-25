@@ -29,7 +29,7 @@ func TestTrendsOverRowsOfEachWeek(t *testing.T) {
 	ctx := t.Context()
 	db := testdb.NewPG(t).DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(ctx, `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err, extension)
 	}
 	s, err := postgres.New(ctx, db)
