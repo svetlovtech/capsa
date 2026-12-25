@@ -84,7 +84,9 @@ func TestContextAnswersTheSearchsDocuments(t *testing.T) {
 	e := f.endpoint(t, f.plain[tokenReader])
 	packBase(t, f)
 
-	search := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5}`)
+	// The pack keeps every key of a listing's hit — the fifteen — while the search's default answers
+	// five: the search asks for the fifteen here.
+	search := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5,"fields":["bundle","path","type","title","description","status","trust_tier","stale","heading","score","version","snippet","links","tags","updated"]}`)
 	pack := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops"}`)
 	hits, docs := packObjects(t, search, "hits"), packObjects(t, pack, "documents")
 	require.NotEmpty(t, hits, "the search answers")
