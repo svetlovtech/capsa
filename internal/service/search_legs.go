@@ -110,8 +110,9 @@ func (s *search) similarLeg(ctx context.Context, repo store.Search, text string,
 }
 
 // vectorLeg runs the vector leg by name: chunks this identity made, and those of no recorded
-// model, are the candidates (Filter.EmbeddingModel). A provider that fails is the word
-// search's answer, named in Fallback — and it fails for the whole search (queryVector).
+// model, are the candidates (Filter.EmbeddingModel). A provider that fails — or that the breaker
+// keeps from being asked — is the word search's answer, named in Fallback, and it fails for the
+// whole search (queryVector).
 func (s *search) vectorLeg(ctx context.Context, repo store.Store, text string, filter *store.Filter, q *Query, limit int, qv *queryVector) (searchState, error) {
 	if s.providers.embedProvider() == nil {
 		// No provider is configured: the word search index has every chunk (it is there from the chunk's write).
@@ -121,13 +122,25 @@ func (s *search) vectorLeg(ctx context.Context, repo store.Store, text string, f
 	if err == nil {
 		return searchState{mode: ModeVector, hits: hits, vectors: hits}, nil
 	}
-	if _, ok := errors.AsType[providerError](err); !ok {
-		// The store's vector search failed: its error is answered, as it always did. Only the
-		// provider's failure is the word search's to stand in for.
-		return searchState{}, err
+	if reason, class, ok := providerFall(err); ok {
+		return s.wordLeg(ctx, repo, text, filter, q, limit, reason, class)
 	}
-	reason := "embedding provider failed: " + shortErr(err)
-	return s.wordLeg(ctx, repo, text, filter, q, limit, reason, fallbackProviderFailed)
+	// The store's vector search failed: its error is answered, as it always did. Only the
+	// provider's failure is the word search's to stand in for.
+	return searchState{}, err
+}
+
+// providerFall is the word search's reason and class for a failure of the vector leg that was the provider's:
+// the breaker's when it stood open and the provider was not asked, the provider's own when it failed. ok is
+// false when neither — the store's failure is answered as it is.
+func providerFall(err error) (reason, class string, ok bool) {
+	if skip, skipped := errors.AsType[*breakerError](err); skipped {
+		return skip.Error(), fallbackProviderSkipped, true
+	}
+	if _, failed := errors.AsType[providerError](err); failed {
+		return "embedding provider failed: " + shortErr(err), fallbackProviderFailed, true
+	}
+	return "", "", false
 }
 
 // providerError is the embeddings provider's failure to make the query's vector: the one failure of the
@@ -169,7 +182,13 @@ func (q *queryVector) of(ctx context.Context, s *search, text string) ([]float32
 		if p == nil {
 			return
 		}
+		if skip := s.breakers.skip(); skip != nil {
+			// The breaker stands open: the provider failed inside the pause, is not asked, and the words answer.
+			q.err = skip
+			return
+		}
 		vecs, err := p.Embed(ctx, []string{text}, embed.Query)
+		s.breakers.record(err)
 		if err != nil {
 			q.err = providerError{err}
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
@@ -224,9 +243,9 @@ func (s *search) hybridLeg(ctx context.Context, repo store.Store, text string, f
 		return searchState{}, errors.Join(vecErr, woErr)
 	case vecErr != nil:
 		reason, class := "vector search failed: "+shortErr(vecErr), fallbackVectorFailed
-		if _, ok := errors.AsType[providerError](vecErr); ok {
-			// The provider failed, not the store: the reason names the provider, as it always did.
-			reason, class = "embedding provider failed: "+shortErr(vecErr), fallbackProviderFailed
+		if r, c, ok := providerFall(vecErr); ok {
+			// The provider failed or was not asked, not the store: the reason names it, as it always did.
+			reason, class = r, c
 		}
 		st := searchState{mode: modeFTS, hits: wh, words: wh, fallback: reason, fallbackClass: class}
 		s.withSimilar(ctx, repo, text, filter, &st)
