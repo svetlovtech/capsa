@@ -1953,10 +1953,12 @@ known only once every link is.
 A blob is a file of a bundle as it was written, found by its content. The table
 `blobs` (`0019_blobs.sql`) holds a base's rows by `bundle_id`, and the primary
 key is the base and the SHA-256 of the bytes; a row says its size, the media
-type the client gave it with, the time it was made, and carries the bytes — a
-`bytea` stored `EXTERNAL`, out of line. The store compresses nothing and
-changes nothing of them: a blob is stored as written, and the column's comment
-says so. A row goes when its base goes.
+type the client gave it with and the time it was made, and either carries the
+bytes — a `bytea` stored `EXTERNAL`, out of line — or holds NULL in `content`
+and names them by its `sha256`: they stand in the file store
+(`0037_blobs_file_store.sql`). The store compresses nothing and changes
+nothing of them: a blob is stored as written, and the column's comment says
+so. A row goes when its base goes.
 
 | Call (`internal/store/blobs.go`) | Input | Output |
 | --- | --- | --- |
@@ -1964,6 +1966,8 @@ says so. A row goes when its base goes.
 | `BlobMeta(ctx, bundle, sha256)` | A base and a hash. | The size, the type and the time — no byte is read. |
 | `GetBlob(ctx, bundle, sha256)` | A base and a hash. | The row and the bytes as a stream. |
 | `CountBlobs(ctx)` | — | How many blobs the database holds, and their bytes: `capsa stats` answers them as `blobs`. |
+| `MoveBlobs(ctx, after, limit, audit)` | A cursor and a page's size. | One page of the pass: the rows moved, the rows that wait, the rows that failed. |
+| `CountBlobsWaiting(ctx)` | — | How many blobs still carry their bytes in the column: `capsa stats` answers `blobs_waiting`. |
 
 - **One write, one transaction.** The bound is asked of the size before a byte
   is read. The bytes are hashed on their way in and copied into the table
@@ -1971,6 +1975,19 @@ says so. A row goes when its base goes.
   transaction's last entry, and names the hash, the size and the type — never
   a byte. The same bytes again answer the row that stands, and read nothing of
   the stream: content-addressing is the write's idempotence.
+- **The place of the bytes.** The file store is the assets' own
+  (`CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET`, `wiring.go`): set, the bytes go
+  there first — by their hash, the size and the hash checked as the file store
+  checks them — and the row is written with `content` NULL; with no store set
+  they go into the column, as every row's did before. A transaction that fails
+  after the file was written leaves an orphan file, as a refused write can
+  leave an orphan blob: nothing prunes either. The pass moves a row that still
+  carries its bytes — the worker's, beside the normalised words, and
+  `capsa index` (`blobs_moved`, `blobs_waiting`): a page behind a cursor, the
+  bytes read, `Put` to the file store by the hash, then one statement a row. A
+  row the store refuses stands as it was. Each database's pass writes one
+  audit row, `blob.move` — the count moved, the count left, `complete` false
+  where a row failed — when it moved a row.
 - **The bound** is `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024), handed to
   every store the configuration opens — the home, the template, a base's own
   (`openDatabase`, `wiring.go`). A blob over it is refused whole, by its count:
@@ -1981,14 +1998,22 @@ says so. A row goes when its base goes.
   at a time — 256 KB a tuple, through `COPY … TO STDOUT` — so a 50 MB blob
   takes the server's memory by a piece, never by the blob. The snapshot, a
   restore and a base's copy stream their rows as `COPY` does, and hold one row
-- **The WAL.** A base of blobs takes about as much again in the WAL while
-  it is written: 50 MB of WAL for a file of 50 MB. Leave the volume room
-  for the blobs twice.
+- **The WAL.** A base of blobs in the column takes about as much again in
+  the WAL while it is written: 50 MB of WAL for a file of 50 MB. Leave the
+  volume room for them twice. A blob whose bytes stand in the file store
+  writes no WAL but its row's.
   whole: a blob is held whole there, once.
 - **Carried.** The snapshot and the restore carry the table as the others:
   the tables come from the catalog, and a restore loads what the manifest
-  names. A base's copy carries it by `bundle_id`, and when a base moves into
-  a database of its own the home forgets its blobs with its concepts.
+  names. The bytes of the blobs the file store holds stand in a part after
+  the tables, which the manifest names — one file by its hash, read from the
+  file store at the snapshot; a file the store lacks stops the backup before
+  a byte is written. A restore writes the part into the file store before
+  any row is loaded, each file checked against its hash, and refuses an
+  archive with a part where no store is set; an archive without a part loads
+  as it always did. A base's copy carries the table by `bundle_id`, and when
+  a base moves into a database of its own the home forgets its blobs with its
+  concepts.
 - **Apart from the search.** No statement of a search names the table: it
   stands beside the chunks. A blob no concept cites stays — there is no prune
   of blobs.
