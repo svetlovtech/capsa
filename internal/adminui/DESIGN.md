@@ -1681,6 +1681,11 @@ page's thread and nothing is painted at rest.
 | a hop, a refined ask | the link graph's links; the earlier search's hits of the same walk | a thread along the link, fading over the four events after; a smaller, brighter pulse, the hits the two searches do not share dimmed |
 | a task's row, an import | the change feed | the list alone |
 
+- A search is this base's alone: a row of the query log that names the base,
+  or one that names none — a search over every base the token is granted —
+  where one of its hits is of the base. A search that found nothing is an event
+  of no base; `results` is the row's own figure under each base, and the hits,
+  answered and unlinked are the base's.
 - An event is drawn to be seen over the galaxy: a comet's head is three and a
   half pixels, a flare's ring travels from the star to five radii and ten pixels
   beyond it, and a star the frame has written keeps its halo at three times its
