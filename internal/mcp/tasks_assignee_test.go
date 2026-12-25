@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,4 +127,18 @@ func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	assert.Equal(t, path, own["task"].(map[string]any)[keyPath], "the addressee's claim by path is as any claim")
 	claim = bob.must(toolTaskClaim, `{"bundle":"other","next":true}`)
 	assert.Equal(t, "tasks/anyone", claim["task"].(map[string]any)[keyPath], "the addressee's next is the task addressed to it")
+}
+
+// A page with rows of which none fits the byte budget is refused, naming the budget and the row: an empty page
+// without a cursor reads as the listing's end, and the tasks after that row would stay out of reach. A title has
+// no bound of its own, so the case is a permitted write's.
+func TestTaskListRefusesAPageNoRowOfWhichFits(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "notes/plain", "---\ntype: Note\n---\nNot a task.\n")
+	e.must(toolTaskCreate, fmt.Sprintf(`{"bundle":%q,"title":%q,"path":"tasks/huge"}`, opsBundle, strings.Repeat("t", 48<<10)))
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"Small","path":"tasks/small"}`)
+	refused := e.fails(toolTaskList, `{"bundle":"ops"}`)
+	assert.Contains(t, refused, "CAPSA_MCP_MAX_RESULT_BYTES", refused)
+	assert.Contains(t, refused, "tasks/huge", refused)
 }

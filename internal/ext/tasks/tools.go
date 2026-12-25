@@ -296,7 +296,7 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}
-	return nil, t.taskListFitted(&in, assignee, rows, next), nil
+	return t.taskListFitted(&in, assignee, rows, next)
 }
 
 // taskAssignee is the addressee task_list was asked by: mine is the caller's account — the login the token
@@ -329,7 +329,7 @@ func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *tas
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}
-	return nil, t.taskListFitted(in, assignee, rows, next), nil
+	return t.taskListFitted(in, assignee, rows, next)
 }
 
 // taskListAfter is where the page starts: the bundle and the row after which its cursor names. A cursor of
@@ -346,17 +346,24 @@ func (t *tools) taskListAfter(in *taskListInput, assignee string) (bundle, after
 }
 
 // taskListFitted is the page as answered: the service pages by the limit; the byte budget may cut the page
-// shorter, and the cursor follows the last row kept.
-func (t *tools) taskListFitted(in *taskListInput, assignee string, rows []service.TaskView, next string) taskListOutput {
+// shorter, and the cursor follows the last row kept. A page with rows of which none fits is refused, naming the
+// budget and the first row: an empty page without a cursor reads as the listing's end, and the tasks after that row
+// would stay out of reach.
+func (t *tools) taskListFitted(in *taskListInput, assignee string, rows []service.TaskView, next string) (*gomcp.CallToolResult, taskListOutput, error) {
+	var out taskListOutput
 	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []service.TaskView) any { return t.taskListPage(in, assignee, rows) })
-	out := *t.taskListPage(in, assignee, kept)
+	if len(kept) == 0 && len(rows) > 0 {
+		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the first task of the page, %s; raise CAPSA_MCP_MAX_RESULT_BYTES",
+			t.door.MaxResultBytes(), rows[0].Path)), out, nil
+	}
+	out = *t.taskListPage(in, assignee, kept)
 	if out.Tasks == nil {
 		out.Tasks = []service.TaskView{}
 	}
 	if len(kept) == len(rows) && next == "" {
 		out.NextCursor = ""
 	}
-	return out
+	return nil, out, nil
 }
 
 // taskListPage is a page as answered: its rows, and the cursor of the last one kept — bound to the listing's
