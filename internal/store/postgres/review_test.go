@@ -19,7 +19,8 @@ func TestSuiteReview(t *testing.T) {
 // The migration of the review's marks is applied with the schema, and its row stands in the ledger under the
 // number the file is named by.
 func TestReviewMarksMigrationIsInTheLedger(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	// A database from nothing: the stand's template carries the schema, and this is about what the open leaves.
+	db := testdb.BarePG(t).DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
 		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension); err != nil {
 			t.Fatalf("the extension %s: %v", extension, err)

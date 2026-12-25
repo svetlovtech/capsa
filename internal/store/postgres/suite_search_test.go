@@ -54,7 +54,7 @@ func newEmptyDB(tb testing.TB) *sql.DB {
 	tb.Helper()
 	db := testdb.NewPG(tb).DB(tb)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		if _, err := db.ExecContext(tb.Context(), `CREATE EXTENSION `+extension); err != nil {
+		if _, err := db.ExecContext(tb.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension); err != nil {
 			tb.Fatalf("the extension %s: %v", extension, err)
 		}
 	}

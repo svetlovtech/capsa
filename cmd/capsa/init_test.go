@@ -1107,7 +1107,7 @@ func initDockerReady(t *testing.T) string {
 	adb, err := postgres.Open(adminDSN)
 	require.NoError(t, err)
 	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
-		_, err := adb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := adb.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	require.NoError(t, adb.Close())
@@ -1140,7 +1140,7 @@ func roleDatabase(t *testing.T) string {
 	adb, err := postgres.Open(adminDSN)
 	require.NoError(t, err)
 	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
-		_, err := adb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := adb.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	require.NoError(t, adb.Close())
@@ -1155,7 +1155,7 @@ func roleDatabase(t *testing.T) string {
 	tdb, err := postgres.Open(templateDSN)
 	require.NoError(t, err)
 	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
-		_, err := tdb.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := tdb.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	require.NoError(t, tdb.Close())

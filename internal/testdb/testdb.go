@@ -1,8 +1,9 @@
 // Package testdb gives the tests a PostgreSQL server, and the store of one database of it.
 //
 // One server serves a whole test binary, started at the first NewPG and stopped by Main; every test binary that
-// uses the package has `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Every test makes a database on
-// it and drops it, under internal/testlock; never t.Parallel() with it. Where that server comes from, in order:
+// uses the package has `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Every test takes a database on
+// it and drops it when the test ends, in the background; under internal/testlock; never t.Parallel() with it.
+// Where that server comes from, in order:
 //
 //   - DATABASE_URL names one, adopted, in the URL form (postgres://host:port/database): the role must be a
 //     superuser, the server must have pgvector and pg_textsearch installed, and pg_textsearch must be preloaded
@@ -11,8 +12,13 @@
 //   - One container per test binary, of PG_IMAGE or the default ghcr.io/svetlovtech/capsa-pg:17. It needs Docker.
 //   - None of these is possible: the test is skipped, and the message names the three ways. A skip is not a pass.
 //
+// Every test's database is a copy of one template, made once for the binary from nothing: both extensions are in
+// it, and what OnTemplate names stands on the head of the migrations — internal/teststore names the store's open
+// for the binaries that import it. A copy carries all of it, so a test's store opens without a migration. A test
+// about what a store's open or an extension's creation leaves in a database takes BarePG's, made from nothing.
+//
 // A started server takes its port from the loopback, asks no password and loads three libraries:
-// pg_textsearch, which the tests need — they create both extensions in every database — and
+// pg_textsearch, which the tests need — the template stands both extensions — and
 // pg_stat_statements and auto_explain: the first is on, the second is loaded and off
 // (auto_explain.log_min_duration = -1), as every start of the image's server has them.
 // auto_explain never comes without auto_explain.log_parameter_max_length = 0: its default writes every
@@ -37,12 +43,12 @@ func Main(m *testing.M) int {
 	signal.Notify(interrupt, os.Interrupt)
 	go func() {
 		<-interrupt
-		stopPG()
+		stopPG(false)
 		// 128 + SIGINT, what the shell reports for a ^C.
 		os.Exit(130) //nolint:revive // deep-exit: an interrupt ends the test binary here, after its server was stopped
 	}()
 	code := m.Run()
 	signal.Stop(interrupt)
-	stopPG()
+	stopPG(true)
 	return code
 }

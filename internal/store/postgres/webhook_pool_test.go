@@ -21,7 +21,7 @@ func newStoreAtThePool(tb testing.TB) store.Store {
 	}
 	tb.Cleanup(func() { _ = db.Close() })
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		if _, err := db.ExecContext(tb.Context(), `CREATE EXTENSION `+extension); err != nil {
+		if _, err := db.ExecContext(tb.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension); err != nil {
 			tb.Fatalf("the extension %s: %v", extension, err)
 		}
 	}

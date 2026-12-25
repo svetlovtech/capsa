@@ -18,7 +18,7 @@ func TestTheSessionReadAndTheJanitorGoThroughTheirIndexes(t *testing.T) {
 	ctx := t.Context()
 	db := pg.DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(ctx, `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	_, err := New(ctx, db)
@@ -78,7 +78,7 @@ func TestTheSessionReadTakesTheGrantsUnderTheirPrimaryKey(t *testing.T) {
 	ctx := t.Context()
 	db := pg.DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(ctx, `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	_, err := New(ctx, db)

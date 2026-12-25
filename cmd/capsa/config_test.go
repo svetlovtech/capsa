@@ -860,14 +860,15 @@ func TestConfigMasksAnAddressOfASetting(t *testing.T) {
 	assert.NotContains(t, out.stderr, addressPassword)
 }
 
-// extendedDatabase is a PostgreSQL database of the tests' own with the two extensions the schema needs, as an
-// administrator made them. Its ledger is what the test leaves.
+// extendedDatabase is a PostgreSQL database of the tests' own made from nothing, with the two extensions the schema
+// needs, as an administrator made them. Its ledger is what the test leaves: none, where the test reads one as a
+// start finds it — the stand's template carries the ledger, so this base is not a copy of it.
 func extendedDatabase(t *testing.T) *testdb.PG {
 	t.Helper()
-	p := testdb.NewPG(t)
+	p := testdb.BarePG(t)
 	db := p.DB(t)
 	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	return p
