@@ -2,6 +2,7 @@
 
 ### Changed
 
+- A search does not ask an embeddings provider that timed out again for sixty seconds: the words answer at once and `fallback_reason` says so; one request asks it again after the pause, and `memory_health` answers the provider's breaker in `embeddings`.
 - **mcp** — the catalog's input schemas are lighter: a property more than one tool takes is described by one string, memory_search's choosing properties are spelled in full there alone and pointed at everywhere else, and a bound is left to the schema that carries it beside the property; with the write profile the catalog of every group is 48,832 bytes on the wire, 4,805 fewer than 53,637, and `memory` alone 35,286 against 40,007 (measured 2026-12-25). No tool, property, type or bound moved, and every described property keeps a description.
 
 ## [0.8.0] - 2026-12-24
