@@ -55,9 +55,10 @@ func appliedMigrations(t *testing.T, db *sql.DB) int {
 }
 
 // The door: the database is brought to the schema this binary carries and the store answers on it. A second
-// pass changes nothing.
+// pass changes nothing. The database is made from nothing: a copy of the stand's template may carry the ledger
+// already, and would show nothing of what a start applies.
 func TestNewStoreBringsTheDatabaseToTheSchemaAndAnswers(t *testing.T) {
-	p := doorDatabase(t)
+	p := bareDoorDatabase(t)
 	ctx := t.Context()
 	db := p.DB(t)
 
