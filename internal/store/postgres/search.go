@@ -215,14 +215,47 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 	if err != nil {
 		return nil, err
 	}
-	// The ordered scan of the index answers the matches alone. A plan that scores every row — the planner may
-	// prefer it on a small table — answers the rest at a score of zero, last: they are not hits.
+	return scored(hits), nil
+}
+
+// scored keeps the rows a match answered — a score over zero — in the index's order. The ordered scan of the index
+// answers the matches alone; a plan that scores every row — the planner may prefer it on a small table — answers the
+// rest at a score of zero, last: they are not hits. No row is nil.
+func scored(hits []store.Hit) []store.Hit {
 	hits = slices.DeleteFunc(hits, func(h store.Hit) bool { return h.Score <= 0 })
 	if len(hits) == 0 {
-		return nil, nil
+		return nil
 	}
 	orderHits(hits)
-	return hits, nil
+	return hits
+}
+
+// SearchFTSAsWritten is the word search's standby, asked when SearchFTS answers no row: the plain index — BM25 over
+// a chunk's text as written — with the text as written, over the same filter. The normaliser cuts a term where a
+// capital stands or a digit meets a letter, so an identifier glued in lower case (memorylist) is one term here and
+// the stem of nothing in the normalised words: the plain index finds it. No statement is sent when the answer would
+// be the one the word search gave — the normalisation off, or a chunk waiting for its normalised words, the text
+// being read then — nor when the text names no term or the filter keeps nothing allowed. Its score is the plain
+// index's own, never merged with the normalised words': the two are not one measure. No row is nil, not an error.
+func (s *Store) SearchFTSAsWritten(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+	if !s.norm || !hasTerm(text) {
+		return nil, nil
+	}
+	allowed, ok := allowedBundles(f)
+	if !ok || limit <= 0 {
+		return nil, nil
+	}
+	if s.normErr != nil {
+		return nil, s.normErr
+	}
+	if s.wordsReadText(ctx) {
+		return nil, nil // the word search read the text as written: asked again, it would answer the same
+	}
+	hits, err := s.wordsStatement(`k.text`, wordsIndex, text, f, allowed, limit).hits(ctx, s.db, "word search as written")
+	if err != nil {
+		return nil, err
+	}
+	return scored(hits), nil
 }
 
 // The similar-words fallback: the chunks nearest to the query by trigram similarity, over the normalised words and

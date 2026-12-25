@@ -602,9 +602,13 @@ union is cut once into one page. The vectors compare, since one model, one
 recipe and one width are the installation's. **BM25's figure is each database's
 own**: its statistics are its index's, so the words' scores are honest only
 where two databases are alike. The nearest words (`SearchSimilar`) answer
-in a database whose legs found no row and merge by their similarity; the
-union keeps their mark while no database found a row, and a row found
-anywhere sends them back to nothing. The figures of a base — its concepts, its
+in a database whose legs found no row and merge by their similarity, and the
+words as written (`SearchFTSAsWritten`) so, before them; the union keeps
+their mark while no database found a row, and a row found anywhere sends
+them back to nothing. Neither sets its database's mode: the mode names the
+legs that answered there, and by it the databases are one union — another
+database's vectors stand, and the answer's mode is the word search's alone
+where the words as written are what answered. The figures of a base — its concepts, its
 chunks, what a row carries — are read in its own database, and the pulse sums
 the ticks of one day over them and over the home's, whose feed holds what the
 home wrote of a base. The merge is the service's, in the process: a
@@ -1080,7 +1084,20 @@ column as it had it, empty or not.
 ### The nearest words
 
 When the word search answers no row — in the hybrid, when neither leg does —
-`SearchSimilar` answers the chunks nearest to the query:
+the plain index is asked first, and the nearest words after it.
+`SearchFTSAsWritten` is the word search's standby: the statement of the word
+search under the setting off — `-COALESCE(k.text <@> to_bm25query($1,
+'chunks_by_words'), 0)` through `chunks_by_words` — with the text as written,
+on the same filter and the candidate width. It sends no statement when its
+answer would be the one the word search gave: the normalisation off, or a
+chunk waiting for its normalised words, the text being read then. A word the
+normaliser cannot cut is found here alone: `memoryList` is `memory list` in the
+normalised words and one term, `memorylist`, in the plain index. Its score is
+the plain index's own and is merged with no normalised one: the two BM25
+indexes are not one measure, each counted over the statistics of its own
+terms; the service judges it by no line of a base and keeps it in no history.
+Where it answers no row too, `SearchSimilar` answers the chunks nearest to the
+query:
 `word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
 similar first, on the filter the two searches share. The threshold holds for its
 statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index

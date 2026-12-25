@@ -50,7 +50,9 @@ func wordThreshold(best []float32) (threshold float32, ok bool) {
 // doubts nothing. A reranked word answer is judged by the search's own scores, which the state kept in before,
 // never by the reranker's.
 func wordDoubt(st *searchState) bool {
-	if st.threshold <= 0 || len(st.hits) == 0 {
+	// An answer of the plain index is judged by no line: the base's is the normalised words', and the two BM25
+	// indexes are not one measure.
+	if st.asWritten || st.threshold <= 0 || len(st.hits) == 0 {
 		return false
 	}
 	best := st.hits[0].Score

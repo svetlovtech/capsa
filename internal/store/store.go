@@ -248,6 +248,13 @@ type Search interface {
 	// off, when the text names no term, or for a bundle outside the token's restriction. No row is nil, not an
 	// error: the caller answers that nothing was found.
 	SearchSimilar(ctx context.Context, text string, f *Filter) ([]Hit, error)
+	// SearchFTSAsWritten is the word search's standby, asked when SearchFTS answers no row: BM25 over a chunk's text
+	// as written — the plain index — with the text as written, over the same filter. A word the normaliser cannot cut is
+	// found here alone. Nil without a statement when the normalisation (CAPSA_FTS_NORM) is off — the plain index is
+	// the search itself then —, when the word search read the text (a chunk waits for its normalised words), when the
+	// text names no term, or for a bundle outside the token's restriction. No row is nil, not an error. The score is
+	// the plain index's own: it is never merged with the normalised words' — the two are not one measure.
+	SearchFTSAsWritten(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
 	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
 	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
 	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
