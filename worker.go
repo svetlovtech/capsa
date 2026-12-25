@@ -191,6 +191,7 @@ func (s *Server) allPasses(first bool) []workerPass {
 		list = append(list, workerPass{Name: "note-no-user", Bound: passBound, Run: s.noteNoUser})
 	}
 	list = append(list, workerPass{Name: "make-normalised-words", Bound: passBound, Run: s.normOnce})
+	list = append(list, workerPass{Name: "move-blobs", Bound: passBound, Run: s.blobsOnce})
 	if s.embed != nil {
 		list = append(list, workerPass{Name: "index", Bound: indexBound, Run: s.indexOnce})
 	}
@@ -229,7 +230,7 @@ func (s *Server) failure(ctx context.Context, warn string, err error) {
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always — the lease one only while the tasks plugin is on
 // —, the webhooks' delivery, the plugins' rows read again, the normalised words of the chunks that
-// wait for them, the pending chunks and the near edges when there is a
+// wait for them, the blobs' bytes to the file store, the pending chunks and the near edges when there is a
 // provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
 // how many are kept — the trash's purge when CAPSA_TRASH_DAYS names its days, and the record of the
 // weeks when a week has closed. The first pass runs at start, so a restart releases what ran out
@@ -431,6 +432,21 @@ func (s *Server) normOnce(ctx context.Context) error {
 		s.logger.Warn("capsa: making the chunks' normalised words", "error", err)
 	case n > 0:
 		s.logger.Info("capsa: normalised words made", "count", n)
+	}
+	return stopped(ctx)
+}
+
+// blobsOnce moves the bytes of the blobs that still carry them in the column to the file store, page by awaited
+// page, in every database. With no file store set nothing moves. A failure is one line and is left to the next
+// tick; a row the store refuses stands as it was and the next pass tries it again.
+func (s *Server) blobsOnce(ctx context.Context) error {
+	r, err := s.svc.MoveBlobsPass(ctx, 256)
+	switch {
+	case silenced(ctx, err):
+	case err != nil:
+		s.logger.Warn("capsa: moving the blobs' bytes to the file store", "error", err)
+	case r.Moved > 0 || r.Failed > 0:
+		s.logger.Info("capsa: blobs moved to the file store", "moved", r.Moved, "failed", r.Failed, "waiting", r.Waiting)
 	}
 	return stopped(ctx)
 }

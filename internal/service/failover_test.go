@@ -46,6 +46,31 @@ func newAnswering(t *testing.T, status int) *answering {
 	return a
 }
 
+// A fallback that refuses the batch was asked all the same: the texts left for the second address, and the
+// import's line names it from that — while answered stays false and the debug line is unwritten.
+func TestServiceToldWhenTheFallbackIsAskedAndRefuses(t *testing.T) {
+	f := newServiceFixture(t)
+	down := newAnswering(t, 0)
+	base := down.URL
+	down.Close() // a connection error: the fallback is asked
+	mirror := newAnswering(t, http.StatusInternalServerError)
+	primary, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: base, Model: "m", Dim: store.VectorDim, Attempts: 1})
+	require.NoError(t, err)
+	second, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: mirror.URL, Model: "m", Dim: store.VectorDim, Attempts: 1})
+	require.NoError(t, err)
+	fo := embed.NewFailover(primary, second, "mirror.example")
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	svc := New(f.repo, embed.NewCached(fo, 8), logger, Config{})
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	assert.False(t, svc.FallbackAsked(), "until the fallback is asked, no text left for it")
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\nthe harbour keeps its beacon\n")
+	require.NoError(t, err, "the write stands: its chunk waits for a vector")
+	assert.True(t, svc.FallbackAsked(), "the import's line names the second address from this")
+	assert.False(t, svc.FallbackAnswered(), "a refused batch is asked and not answered")
+	assert.NotContains(t, logs.String(), "fallback endpoint")
+}
+
 // The service is told when the fallback endpoint answered — by host, an identifier, at debug —
 // and the line carries nothing of the query. The fallback sits under the query cache, as built.
 func TestServiceLogsTheFallbackHostAtDebug(t *testing.T) {
@@ -65,8 +90,12 @@ func TestServiceLogsTheFallbackHostAtDebug(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	svc := New(f.repo, embed.NewCached(fo, 8), logger, Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	assert.False(t, svc.FallbackAsked(), "until the fallback is asked, no text left for it")
+	assert.False(t, svc.FallbackAnswered(), "until the fallback answers, it did not answer")
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\nthe harbour keeps its beacon\n")
 	require.NoError(t, err, "the write's documents were embedded by the fallback")
+	assert.True(t, svc.FallbackAsked(), "the import's line names the second address from this")
+	assert.True(t, svc.FallbackAnswered(), "and it answered")
 
 	res, err := svc.Search(t.Context(), writer, &Query{Text: "harbor beacon", Bundle: f.slug, Mode: ModeVector})
 	require.NoError(t, err)

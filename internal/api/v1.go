@@ -243,7 +243,7 @@ func (h *Handler) routes() []route {
 		consoleOnly("DELETE", "/bundles/{slug}/members/{login}", store.ScopeRead, h.removeMember).byOwner(),
 		consoleOnly("GET", "/bundles/{slug}/tokens", store.ScopeRead, h.bundleTokens).byOwner(),
 		both("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle imported: a tar archive in gzip in the body, unpacked and imported as a directory on the server would be", kind: "bundles", archive: true,
-			answer: reflect.TypeFor[*service.ImportStats](),
+			answer: reflect.TypeFor[*importAnswer](),
 			query: []queryDoc{{"prune", typeBoolean, "remove the concepts the archive no longer holds: true or 1"}, {"wrap", typeBoolean, "turn the plain markdown files (no type) into concepts: true or 1"},
 				{"yes", typeBoolean, "let prune delete more than a tenth of what an import gave, and store a file that conflicts with what capsa holds: true or 1"},
 				{"allow-secrets", typeBoolean, "store the archive although a line of it looks like a secret: true or 1"}, {"exclude", typeString, "a name at any depth or a directory with its tree, left out; repeats"}},

@@ -108,16 +108,21 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
 				if st != nil {
-					printJSON(importReport{ImportStats: *st, Analyzed: refresh(), Error: err.Error()})
+					c.printImport(cmd, svc, &importReport{ImportStats: *st,
+						Embeddings: svc.EmbeddingsOf(nil, st.Pending), Analyzed: refresh(), Error: err.Error()})
 				}
 				return fmt.Errorf("import: %w", err)
 			}
 			report := importReport{ImportStats: *st}
 			// The sidecar's vectors go in before the indexing step, so only what is left is embedded.
 			if report.Vectors, err = svc.ImportVectors(cmd.Context(), slug, dir); err != nil {
+				// Pending is counted again: the sidecar's pages are stored one after another, and a run that stopped
+				// may have stored some — the document's two counts say the same thing.
+				report.Pending = pendingOf(cmd.Context(), svc, slug)
+				report.Embeddings = svc.EmbeddingsOf(nil, report.Pending)
 				report.Analyzed = refresh()
 				report.Error = err.Error()
-				printJSON(report)
+				c.printImport(cmd, svc, &report)
 				return fmt.Errorf("import: %w", err)
 			}
 			if report.Vectors.Note != "" {
@@ -127,18 +132,24 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					// The files are stored, and the chunks embedded that were: the document says how many wait still.
 					report.Pending = pendingOf(cmd.Context(), svc, slug)
+					report.Embeddings = svc.EmbeddingsOf(&report.IndexResult, report.Pending)
 					report.Analyzed = refresh()
 					report.Error = err.Error()
-					printJSON(report)
+					c.printImport(cmd, svc, &report)
 					return fmt.Errorf("import: %w", err)
 				}
-			} else if report.Vectors.Taken > 0 {
-				// Pending is counted again: the import's count is from before the sidecar's vectors went in.
-				report.Pending = pendingOf(cmd.Context(), svc, slug)
+				report.Embeddings = svc.EmbeddingsOf(&report.IndexResult, report.Pending)
+			} else {
+				if report.Vectors.Taken > 0 {
+					// Pending is counted again: the import's count is from before the sidecar's vectors went in.
+					report.Pending = pendingOf(cmd.Context(), svc, slug)
+				}
+				// The step did not run: nothing was sent.
+				report.Embeddings = svc.EmbeddingsOf(nil, report.Pending)
 			}
 			// Before the document goes out, so the next search is planned on what is stored now.
 			report.Analyzed = refresh()
-			printJSON(report)
+			c.printImport(cmd, svc, &report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
 			if aboveLine {
 				// err is the last step's by now: the refusal itself is the error, its paths after its line.
@@ -260,14 +271,23 @@ type importReport struct {
 	Indexing string `json:"indexing,omitempty"`
 	// Error is set when the run stopped: what was stored stands.
 	Error string `json:"error,omitempty"`
+	// Embeddings names where the chunks' text went — the endpoint, the model, how many chunks were sent, how
+	// many were refused and how many wait — or says that no endpoint is set.
+	Embeddings service.EmbeddingsReport `json:"embeddings"`
 }
 
-// embedAfterImport is the indexing step of `capsa import`: a refused chunk is no failure of it.
+// printImport writes an import's document and says on stderr where the chunks' text went — the first
+// address, and the fallback's when it was asked in this run.
+func (c *cli) printImport(cmd *cobra.Command, svc *service.Service, report *importReport) {
+	printJSON(report)
+	noteEmbeddings(cmd.ErrOrStderr(), report.Embeddings, c.cfg.EmbeddingsBaseURL, c.cfg.EmbeddingsFallbackURL,
+		svc.FallbackAsked(), report.Pending)
+}
+
+// embedAfterImport is the indexing step of `capsa import`: a refused chunk is no failure of it. Why nothing
+// was embedded is the document's and the line's at the import's end (noteEmbeddings), not a line of the step.
 func embedAfterImport(cmd *cobra.Command, svc *service.Service, slug string) (service.IndexResult, int, error) {
 	step, err := embedPending(cmd.Context(), svc, false)
-	if step.Note != "" {
-		fmt.Fprintln(os.Stderr, step.Note)
-	}
 	noteRefused(os.Stderr, step.IndexResult)
 	if err != nil {
 		return step.IndexResult, -1, err
@@ -490,6 +510,10 @@ type indexStep struct {
 	Normalised int `json:"normalised_words,omitempty"`
 	// Near is how many concepts got their near edges here: 0 when the vectors are not all made.
 	Near int `json:"near_edges,omitempty"`
+	// BlobsMoved is how many blobs' bytes went to the file store here; BlobsWaiting is how many still carry them
+	// in the column — every blob where no file store is set.
+	BlobsMoved   int `json:"blobs_moved,omitempty"`
+	BlobsWaiting int `json:"blobs_waiting,omitempty"`
 }
 
 // embedPending embeds the pending chunks in one pass, then makes the near edges
@@ -503,6 +527,12 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 	if err != nil {
 		// What the pass made stands and is the answer's, as below.
 		return step, fmt.Errorf("make the chunks' normalised words: %w", err)
+	}
+	blobs, err := svc.MoveBlobsPass(ctx, 256)
+	step.BlobsMoved, step.BlobsWaiting = blobs.Moved, blobs.Waiting
+	if err != nil {
+		// What the pass moved stands and is the answer's, as above.
+		return step, fmt.Errorf("move the blobs' bytes to the file store: %w", err)
 	}
 	if !svc.HasEmbeddings() {
 		pending := 0

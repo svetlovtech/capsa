@@ -532,9 +532,9 @@ func TestTheWorkersPassesAreAList(t *testing.T) {
 		first    bool
 		want     []string
 	}{
-		{"the first tick, with a provider", true, true, slices.Concat(every, start, []string{"make-normalised-words", "index"})},
-		{"a later tick, with a provider", true, false, slices.Concat(every, []string{"make-normalised-words", "index"})},
-		{"the first tick, no provider", false, true, slices.Concat(every, start, []string{"make-normalised-words"})},
+		{"the first tick, with a provider", true, true, slices.Concat(every, start, []string{"make-normalised-words", "move-blobs", "index"})},
+		{"a later tick, with a provider", true, false, slices.Concat(every, []string{"make-normalised-words", "move-blobs", "index"})},
+		{"the first tick, no provider", false, true, slices.Concat(every, start, []string{"make-normalised-words", "move-blobs"})},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := &Server{}
