@@ -293,7 +293,7 @@ func TestLintUsage(t *testing.T) {
 }
 
 // lintRules is the count of the linter's registry, as its documents name it.
-const lintRules = 62
+const lintRules = 63
 
 // lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike, a
 // document too long and personal data in a line — that every format is read for beside the count: an entry is

@@ -166,7 +166,7 @@ Links: [the README](../README.md#a-concept), [docs/tasks.md](tasks.md#1-the-mode
 
 ### task
 
-A concept of `type: Task`: a unit of work an agent claims with a [lease](#lease), does and closes. Its lifecycle is in the OKF `status` field and its dependencies in `x-capsa-depends-on`; `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them.
+A concept of `type: Task`: a unit of work an agent claims with a [lease](#lease), does and closes. Its lifecycle is in the OKF `status` field, its dependencies in `x-capsa-depends-on` and its addressee, where it has one, in `x-capsa-assign` — the login of an account of the installation, as its accounts are named. `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them.
 
 Links: [docs/tasks.md](tasks.md), [the README](../README.md#tasks-and-where-memory-goes)
 

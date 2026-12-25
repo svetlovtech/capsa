@@ -63,6 +63,11 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 		if err != nil {
 			return nil, err
 		}
+		// A task addressed to an account is its addressee's and nobody's else: the caller's account is the one
+		// the token was made for, and a token of the installation has none.
+		if c.Assignee != "" && c.Assignee != tok.UserLogin {
+			return nil, fmt.Errorf("%w: %s is addressed to %s", ErrForbidden, c.Path, c.Assignee)
+		}
 		lease, has, err := repo.GetTaskLease(ctx, c.ID)
 		if err != nil {
 			return nil, wrap("claim task", err)
@@ -119,7 +124,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 		if err != nil {
 			return nil, err
 		}
-		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.UserLogin, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 		if err != nil {
 			return nil, wrap("claim next task", err)
 		}
@@ -188,6 +193,12 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
 		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
+	}
+	// The addressee is judged again on this read, made under the lease: a task assigned to another account between
+	// the caller's read and the lease is not the caller's, and the claim is undone as a task no longer claimable is.
+	if c.Assignee != "" && c.Assignee != tok.UserLogin {
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
+		return nil, fmt.Errorf("%w: %s is addressed to %s", ErrForbidden, c.Path, c.Assignee)
 	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs(store.ActionTaskClaim, withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))

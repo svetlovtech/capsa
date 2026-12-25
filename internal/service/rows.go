@@ -16,6 +16,7 @@ import (
 
 // conceptRow maps a parsed concept onto its stored row.
 func (s *Service) conceptRow(bundleID string, c *okf.Concept) *store.Concept {
+	assign, bad := addressee(c)
 	fm, err := json.Marshal(c.Frontmatter)
 	if err != nil {
 		// A frontmatter that does not serialize (non-string keys) is stored
@@ -31,7 +32,9 @@ func (s *Service) conceptRow(bundleID string, c *okf.Concept) *store.Concept {
 		BundleID: bundleID, Path: c.ID, Type: c.Type, Title: title, Description: c.Description, Tags: c.Tags,
 		Status: c.Status, StaleAfter: c.StaleAfter, StaleMalformed: c.StaleMalformed, SupersededBy: c.SupersededBy,
 		TrustTier: c.TrustTier(), Frontmatter: fm, Body: c.Body, Content: c.Content, ContentHash: hash(c.Content),
-		Rank: c.TaskRank(),
+		Rank:        c.TaskRank(),
+		Assignee:    assign,
+		AssigneeBad: bad,
 	}
 }
 

@@ -38,6 +38,7 @@ var pageNamesNotTools = map[string]string{
 	"task_context": "internal/service/task_context.go",
 	"task_edit":    "internal/service/task_edit.go",
 	"task_janitor": "internal/service/task_janitor.go",
+	"task_assign":  "internal/service/task_assign.go",
 }
 
 // pageNamesRefused is a tool a page names as refused — never built. The

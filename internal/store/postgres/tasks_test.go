@@ -130,7 +130,7 @@ func TestTaskClaimRefusals(t *testing.T) {
 	_, ok, err = r.GetTaskLease(ctx, task.ID)
 	require.NoError(t, err)
 	assert.False(t, ok, "a refused claim wrote no lease")
-	_, _, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", store.Claimant{Holder: "h", Harness: "bad harness"}, time.Minute)
+	_, _, err = r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok1", store.Claimant{Holder: "h", Harness: "bad harness"}, time.Minute)
 	require.ErrorIs(t, err, store.ErrBadClaimant)
 
 	// A task whose status is not one a claim takes: cancelled.
@@ -219,29 +219,29 @@ func TestTaskQueueTakesTheFirstReady(t *testing.T) {
 	seedTask(t, r, b, "sub/x", "open", store.LinkInput{Kind: "depends_on", Path: "a"})
 
 	// The board is a, c, sub/x: a waits for c.
-	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", claimant("w1"), time.Minute)
+	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok1", claimant("w1"), time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "c", got.Path)
 	assert.Equal(t, "tok1", got.TokenID)
-	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok2", claimant("w2"), time.Minute)
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok2", claimant("w2"), time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "the rest waits for what was taken")
-	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "sub/", "tok2", claimant("w2"), time.Minute)
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "sub/", "", "tok2", claimant("w2"), time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "a task behind a dependency is not ready under a prefix either")
-	_, ok, err = r.ClaimNextReadyTaskIn(ctx, &store.Bundle{ID: "no-such-bundle", Slug: "no-such-bundle"}, "", "tok1", claimant("w1"), time.Minute)
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, &store.Bundle{ID: "no-such-bundle", Slug: "no-such-bundle"}, "", "", "tok1", claimant("w1"), time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "an unknown bundle has nothing ready")
 
 	// c done: a is ready; a done: sub/x.
 	seedTask(t, r, b, "c", "done")
-	got, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok2", claimant("w2"), time.Minute)
+	got, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok2", claimant("w2"), time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "a", got.Path)
 	seedTask(t, r, b, "a", "done")
-	got, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "sub/", "tok3", claimant("w3"), time.Minute)
+	got, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "sub/", "", "tok3", claimant("w3"), time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "sub/x", got.Path)
@@ -255,7 +255,7 @@ func TestTaskQueueTakesTheFirstReady(t *testing.T) {
 	for i := range 2 {
 		go func() {
 			<-start
-			got, ok, err := r.ClaimNextReadyTaskIn(t.Context(), b, "t", "worker", claimant(strings.Repeat("w", i+1)), time.Minute)
+			got, ok, err := r.ClaimNextReadyTaskIn(t.Context(), b, "t", "", "worker", claimant(strings.Repeat("w", i+1)), time.Minute)
 			answers <- answer{path: got.Path, ok: ok, err: err}
 		}()
 	}
@@ -681,7 +681,7 @@ func TestTaskFillGivesTheCreationTime(t *testing.T) {
 	assert.Zero(t, filled, "idempotent: a second pass finds nothing")
 
 	for _, path := range []string{"older", "newer"} {
-		got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", claimant("w"), time.Minute)
+		got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok1", claimant("w"), time.Minute)
 		require.NoError(t, err)
 		require.True(t, ok, path)
 		assert.Equal(t, path, got.Path, "claimed after the fill, the oldest ready first")
@@ -710,12 +710,12 @@ func TestTaskQueueReachesPastAPageOfOneRank(t *testing.T) {
 	ready := seedTask(t, r, b, "tasks/z-ready", "open")
 	atOneRank("tasks/z-ready", ready.ID)
 
-	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "tok1", claimant("w"), time.Minute)
+	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok1", claimant("w"), time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "tasks/z-ready", got.Path, "the first ready task, behind a page of one rank")
 	assert.Equal(t, ready.ID, got.ConceptID)
-	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "tok2", claimant("w"), time.Minute)
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "", "tok2", claimant("w"), time.Minute)
 	require.NoError(t, err)
 	assert.False(t, ok, "the rest waits for the gate")
 }

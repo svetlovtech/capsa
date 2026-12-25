@@ -1,0 +1,61 @@
+package service
+
+import (
+	"context"
+	"errors"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// LoginMine is the one login an account is never made under: task_list's assignee mine names the caller's own
+// account — the login the token was made for —, and an account named so could not be told from the alias. An account
+// that stands under the name already is not renamed: it logs in as it did, and its tasks are asked by a token of
+// its own.
+const LoginMine = "mine"
+
+// AssignTask sets or clears the addressee of a task: a login sets it, an empty string clears it. The login
+// is judged as a new task's is — an account the installation has, or ErrInvalidTask naming it — before
+// anything is written. The write is the one every concept takes (PutConcept), under the lease's rule as every
+// write of a Task is: an open task is assigned by any token with write on the bundle, a claimed one by its
+// holder alone.
+func (s *Service) AssignTask(ctx context.Context, tok *store.Token, slug, conceptPath, assign string) (*ConceptView, error) {
+	assign, err := s.taskAssignee(ctx, assign)
+	if err != nil {
+		return nil, err
+	}
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, repo, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	// The key is edited line by line, never re-marshalled, as the editor does: the status and the rank of a
+	// task in progress survive an assign. An empty value removes the line.
+	line := ""
+	if assign != "" {
+		line = yamlValue(assign)
+	}
+	content, err := setFrontmatterKeys(c.Content, map[string]string{okf.AssignKey: line})
+	if err != nil {
+		return nil, err
+	}
+	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content,
+		append(orExpected(nil, c.Version), auditAs(store.ActionTaskAssign, taskAssignDetail(assign)), inBundle(b), justRead(c))...)
+	if errors.Is(err, store.ErrLeaseHeld) {
+		return nil, s.leaseTaken(ctx, repo, c, tok)
+	}
+	return v, err
+}
+
+// taskAssignDetail is what the audit row of an assign carries: the login — an identifier — and never the title
+// or the body; absent when the addressee is cleared.
+func taskAssignDetail(assign string) map[string]any {
+	detail := map[string]any{}
+	if assign != "" {
+		detail["assign"] = assign
+	}
+	return detail
+}

@@ -810,7 +810,7 @@ func TestTaskFileYAML(t *testing.T) {
 			if title == "multiline description" {
 				desc = "line one\nline two"
 			}
-			content := taskFile(title, desc, []string{taskPathA}, "do it")
+			content := taskFile(title, desc, []string{taskPathA}, "do it", "")
 			c, err := okf.ParseConcept("tasks/x", "tasks", []byte(content))
 			require.NoError(t, err, content)
 			assert.Equal(t, strings.TrimSpace(title), c.Title, "the parser trims, as for any frontmatter value")
@@ -822,7 +822,7 @@ func TestTaskFileYAML(t *testing.T) {
 		})
 	}
 	// No body, no dependencies, no description.
-	content := taskFile("t", "", nil, "  ")
+	content := taskFile("t", "", nil, "  ", "")
 	c, err := okf.ParseConcept("tasks/x", "", []byte(content))
 	require.NoError(t, err)
 	assert.Empty(t, c.Body)
@@ -886,7 +886,7 @@ func TestTwoOutcomeSectionsAreRefusedAlike(t *testing.T) {
 // lines for one list, and an edit keeps its file's line break.
 func TestDependenciesBlockBytes(t *testing.T) {
 	deps := []string{"tasks/a", "tasks/b: c", "tasks/d e"}
-	file := taskFile("t", "", deps, "")
+	file := taskFile("t", "", deps, "", "")
 	i := strings.Index(file, okf.DependsOnKey+":")
 	require.Positive(t, i)
 	block := strings.TrimSuffix(file[i:], "---\n")
