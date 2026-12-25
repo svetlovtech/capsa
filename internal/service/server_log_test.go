@@ -136,7 +136,7 @@ func storeAndSearchTheMarker(t *testing.T, settings ...string) (string, *sql.DB)
 	}
 	db := p.DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch", "pg_stat_statements"} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err, extension)
 	}
 	for _, s := range settings {

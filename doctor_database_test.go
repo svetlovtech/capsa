@@ -37,7 +37,7 @@ func mustDoctorDatabase(t *testing.T, dsn string, opts ...DoctorOption) *Report 
 // The doctor on a database an administrator made ready: every check is there, the ledger is brought to this
 // binary's head as at every start, and a second run changes nothing. The tests' server runs with fsync off.
 func TestDoctorDatabaseBringsTheLedgerAsAtEveryStart(t *testing.T) {
-	p := doorDatabase(t)
+	p := bareDoorDatabase(t)
 	db := p.DB(t)
 
 	report := mustDoctorDatabase(t, p.URL)
@@ -173,7 +173,7 @@ func TestDoctorDatabaseBuildsTheIndexAtTheWidth(t *testing.T) {
 // `index` check fails and the `ledger` check does not.
 func TestDoctorDatabaseNamesTheIndexARoleMayNotBuild(t *testing.T) {
 	const role = "capsa_index_limited"
-	p := doorDatabase(t)
+	p := bareDoorDatabase(t)
 	db := p.DB(t)
 	_, err := db.ExecContext(t.Context(), `DROP ROLE IF EXISTS `+role)
 	require.NoError(t, err)
@@ -211,7 +211,8 @@ func TestDoctorDatabaseNamesTheIndexARoleMayNotBuild(t *testing.T) {
 // with its command, and the report ends there — a start refuses the database before the ledger.
 func TestDoctorDatabaseNamesWhatAnAdministratorDoes(t *testing.T) {
 	t.Run("an extension not installed", func(t *testing.T) {
-		p := testdb.NewPG(t)
+		// A database from nothing: the stand's template stands the extensions in every copy of it.
+		p := testdb.BarePG(t)
 		report := mustDoctorDatabase(t, p.URL)
 		assert.False(t, report.Ready)
 		extensions := doctorCheck(report, "extensions")
