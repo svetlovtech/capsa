@@ -82,8 +82,9 @@ func endpointIsLocal(raw string) bool {
 }
 
 // logEmbeddings says at a server's start where the chunks' text goes: the embeddings endpoint's scheme and
-// host, and the model's name — or that none is set. One line at INFO, in the structured form of the server's
-// start; the host and the name alone, never a key.
+// host, and the model's name — or that none is set. Where a fallback (CAPSA_EMBEDDINGS_FALLBACK_URL) is set its
+// scheme and host stand on the same line: the worker may send a batch there. One line at INFO, in the structured
+// form of the server's start; the hosts and the name alone, never a key — a userinfo is ***.
 func logEmbeddings(ctx context.Context, logger *slog.Logger, cfg *capsa.Config) {
 	const setting = "CAPSA_EMBEDDINGS_BASE_URL"
 	if cfg.EmbeddingsBaseURL == "" {
@@ -94,5 +95,9 @@ func logEmbeddings(ctx context.Context, logger *slog.Logger, cfg *capsa.Config) 
 	if !ok {
 		shown = "(not an http(s) URL with a host)"
 	}
-	logger.InfoContext(ctx, "capsa: embeddings endpoint", "endpoint", shown, "model", cfg.EmbeddingsModel, "setting", setting)
+	attrs := []any{"endpoint", shown, "model", cfg.EmbeddingsModel, "setting", setting}
+	if mirror, ok := service.ShowEndpoint(cfg.EmbeddingsFallbackURL); ok {
+		attrs = append(attrs, "fallback", mirror, "fallback_setting", "CAPSA_EMBEDDINGS_FALLBACK_URL")
+	}
+	logger.InfoContext(ctx, "capsa: embeddings endpoint", attrs...)
 }

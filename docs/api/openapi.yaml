@@ -242,6 +242,10 @@ paths:
                         type:
                           - "null"
                           - string
+                      fallback:
+                        type:
+                          - "null"
+                          - string
                       model:
                         type: string
                       sent:
