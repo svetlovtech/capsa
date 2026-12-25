@@ -201,7 +201,7 @@ func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.R
 		return key, nil
 	}
 	if path == "" {
-		err := s.listBundle(ctx, slug, "", "", "", nil, nil, 0, columns, take, func() int { return len(out) })
+		err := s.listBundle(ctx, slug, "", "", "", nil, "", nil, 0, columns, take, func() int { return len(out) })
 		if err != nil {
 			return nil, fmt.Errorf("relink sources: %w", err)
 		}

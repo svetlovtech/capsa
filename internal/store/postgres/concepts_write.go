@@ -193,6 +193,16 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 	if isTask && c.Rank != nil {
 		rank = c.Rank
 	}
+	// A task whose file carries its addressee in another form than one login on one line is refused before anything is read
+	// or written: a list under x-capsa-assign would otherwise stand as a task addressed to nobody — the dead note the
+	// addressee exists to end. A concept of another type carries none, whatever its file says.
+	if isTask && c.AssigneeBad {
+		return res, read, false, fmt.Errorf("upsert concept: %w: %s", store.ErrBadTaskAssign, c.Path)
+	}
+	assignee := ""
+	if isTask {
+		assignee = c.Assignee
+	}
 	var left *store.TaskNote
 	// The registry's row of the base is held before anything of the concept is read and decided. A write that chose
 	// the home before a move committed finds nothing under the key, and the version it asks for would read as a
@@ -246,7 +256,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 		switch {
 		case stored == nil:
 			// The create lane: nothing under the key, and a bundle to hang it in.
-			made, bundle, inserted, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, s.writeRule())
+			made, bundle, inserted, err := createConcept(ctx, tx, c, b, stands, key, actor, o, d, isTask, rank, assignee, s.writeRule())
 			if err != nil {
 				return res, read, false, err
 			}
@@ -319,7 +329,7 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			}
 			id = stored.ID
 		default:
-			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, s.writeRule()); err != nil {
+			if err := changeConcept(ctx, tx, c, stored, chunks, b.Slug, key, actor, o, d, isTask, rank, assignee, s.writeRule()); err != nil {
 				return res, read, false, err
 			}
 			id = stored.ID
@@ -443,7 +453,7 @@ func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *s
 // it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm NormRule) (id int64, made *store.Bundle, inserted bool, err error) {
+func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, assignee string, norm NormRule) (id int64, made *store.Bundle, inserted bool, err error) {
 	if !stands {
 		// The bundle is stored as a draft is made: its id when it names one, a fresh one when it names none — two
 		// bundles cannot share an empty one — and the defaults of an empty version and empty settings.
@@ -487,9 +497,10 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 	if err != nil {
 		return 0, nil, false, fmt.Errorf("upsert concept: %w", err)
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, rank, near_queued, data, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 1, $6, CASE WHEN $7 THEN COALESCE($8::bigint, floor(extract(epoch FROM now()) * 1000)::bigint) END, $3, $9::jsonb, now(), now())
-		RETURNING id`, b.ID, c.Path, key, c.Type, c.Status, c.ContentHash, isTask, rank, raw).Scan(&id)
+	err = tx.QueryRowContext(ctx, `INSERT INTO concepts (bundle_id, path, key, type, status, version, content_hash, rank, assignee, near_queued, data, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, 1, $6, CASE WHEN $7 THEN COALESCE($8::bigint, floor(extract(epoch FROM now()) * 1000)::bigint) END,
+			CASE WHEN $7 THEN NULLIF($10, '') END, $3, $9::jsonb, now(), now())
+		RETURNING id`, b.ID, c.Path, key, c.Type, c.Status, c.ContentHash, isTask, rank, raw, assignee).Scan(&id)
 	if err != nil {
 		if race(err) {
 			return 0, nil, false, errWriteAgain
@@ -519,7 +530,7 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 // the cycle (40P01) and the transaction that was the victim takes the round again (race, transactAgain).
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, norm NormRule) error {
+func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, assignee string, norm NormRule) error {
 	d.CreatedBy = stored.CreatedBy
 	raw, err := d.raw()
 	if err != nil {
@@ -527,11 +538,13 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	}
 	// A task whose file names no rank keeps the stored one, and takes its created_at when it has none. A concept of
 	// another type carries no rank, whatever it carried as a task.
-	args := []any{c.Type, c.Status, c.ContentHash, stored.Version + 1, key, raw, isTask, rank, stored.CreatedAt.UnixMilli(), stored.ID, stored.Version}
+	// The addressee follows the file: named, it is the task's; named empty, the task is addressed to nobody from now on.
+	args := []any{c.Type, c.Status, c.ContentHash, stored.Version + 1, key, raw, isTask, rank, stored.CreatedAt.UnixMilli(), stored.ID, stored.Version, assignee}
 	// A changed write of a path in the trash makes the concept live again: the column is cleared with the rest.
 	query := `UPDATE concepts SET type = $1, status = $2, content_hash = $3, version = $4, near_queued = $5, updated_at = now(), data = $6::jsonb,
 		deleted_at = NULL,
-		rank = CASE WHEN NOT $7 THEN NULL WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END
+		rank = CASE WHEN NOT $7 THEN NULL WHEN $8::bigint IS NOT NULL THEN $8::bigint ELSE COALESCE(rank, $9::bigint) END,
+		assignee = CASE WHEN NOT $7 THEN NULL ELSE NULLIF($12, '') END
 		WHERE id = $10 AND version = $11`
 	rule, token, guarded := leaseRule(o, len(args)+1)
 	why := []any{stored.ID}
