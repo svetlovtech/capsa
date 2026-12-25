@@ -16,8 +16,8 @@ import (
 // An addressee at the door. task_create.assign is stored — a row of task_list names it — and a login that is
 // no account of the installation is refused, naming it; task_update assigns and clears; task_list by an
 // addressee and no bundle reads every bundle the token reads, the bundles in the order of their slugs, its
-// cursor bound to the addressee; mine is the login of the account a token was made for, and an invalid
-// argument from a token of the installation; task_claim by path of a task addressed to another account is
+// cursor bound to the addressee; mine is the login of the account a token was made for, and the empty
+// page from a token of the installation; task_claim by path of a task addressed to another account is
 // refused with the addressee named, and next passes over it.
 func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	f := newFixture(t)
@@ -90,8 +90,13 @@ func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	assert.Equal(t, "tasks/for-ada", rowsOf(bob.must(toolTaskList, `{"assignee":"ada"}`))["tasks/for-ada"][keyPath],
 		"a login names the tasks addressed to that account, over every bundle the token reads")
 	assert.Contains(t, bob.fails(toolTaskList, `{"assignee":"two words"}`), "two words")
-	// mine asks for an account: a token of the installation was made for none.
-	assert.Contains(t, e.fails(toolTaskList, `{"assignee":"mine"}`), "made for none")
+	// mine from a token of the installation, made for no account: the empty page — nothing is addressed to an
+	// account the caller has none of —, over every bundle and in one bundle.
+	for _, args := range []string{`{"assignee":"mine"}`, `{"assignee":"mine","bundle":"other"}`} {
+		none := e.must(toolTaskList, args)
+		assert.Empty(t, none[keyTasks], args)
+		assert.Empty(t, none["next_cursor"], args)
+	}
 	// A bundle may stand beside the addressee: the listing is that bundle's alone.
 	one := bob.must(toolTaskList, `{"assignee":"mine","bundle":"other"}`)
 	require.Len(t, one[keyTasks].([]any), 1)

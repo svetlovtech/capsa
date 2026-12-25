@@ -293,9 +293,14 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	if res != nil {
 		return res, out, nil
 	}
-	assignee, res := t.taskAssignee(&in, tok)
+	assignee, asked, res := t.taskAssignee(&in, tok)
 	if res != nil {
 		return res, out, nil
+	}
+	if asked && assignee == "" {
+		// mine from a token of the installation: the caller has no account, and no task is addressed to one — the
+		// empty page, a bundle named or none.
+		return nil, taskListOutput{Tasks: []service.TaskView{}}, nil
 	}
 	// An addressee and no bundle: every bundle the token reads, each by its own order.
 	if assignee != "" && in.Bundle == "" {
@@ -315,18 +320,20 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 }
 
 // taskAssignee is the addressee task_list was asked by: mine is the caller's account — the login the token
-// was made for, or the login of a session — and any other value is a login, as the accounts are named. A
-// token of the installation has no account: mine from it is an invalid argument that says so.
-func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (string, *gomcp.CallToolResult) {
+// was made for, or the login of a session — and any other value is a login, as the accounts are named. asked
+// says the listing is by an addressee. A token of the installation has no account: mine from it asks for the
+// account that is none, and the page is the empty one — nothing is addressed to an account the caller has none
+// of.
+func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (assignee string, asked bool, res *gomcp.CallToolResult) {
 	switch a := strings.ToLower(strings.TrimSpace(in.Assignee)); {
 	case a == "":
-		return "", nil
+		return "", false, nil
 	case a == taskAssigneeMine && tok.UserLogin == "":
-		return "", t.door.Invalid("task_list", "assignee mine asks for the tasks addressed to your account, and this token was made for none: name a login")
+		return "", true, nil
 	case a == taskAssigneeMine:
-		return tok.UserLogin, nil
+		return tok.UserLogin, true, nil
 	default:
-		return a, nil
+		return a, true, nil
 	}
 }
 
