@@ -272,10 +272,12 @@ const (
 
 // SearchSimilar answers the chunks nearest to the text by trigram similarity, most similar first, over the
 // normalised words and the filter the two searches share. It runs when the word search answers no row: a query
-// one letter off a word. The query is made by the normaliser of the column it is read against, and the index the
-// migration 0017 builds over that column answers the <% operator. The normalisation off, the column stands empty
-// and nothing is answered: the fallback reads no chunk's text and no index of it. A chunk that waits for its
-// normalised words is not among the answers. The score is the similarity, 0 to 1.
+// one letter off a word. The query is made by the normaliser of the column it is read against, by the term's own
+// form alone (normWordsOfTerm): the stems a term would gain beside its own in the word search are not
+// alternatives here, and the index the migration 0017 builds over that column answers the <% operator. The
+// normalisation off, the column stands empty and nothing is answered: the fallback reads no chunk's text and no
+// index of it. A chunk that waits for its normalised words is not among the answers. The score is the
+// similarity, 0 to 1.
 func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter) ([]store.Hit, error) {
 	if !s.norm || !hasTerm(text) {
 		return nil, nil
@@ -288,7 +290,7 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 		return nil, s.normErr
 	}
 	q := &stmt{}
-	query := q.param(s.normWords(text))
+	query := q.param(s.normWordsOfTerm(text))
 	similarity := `word_similarity(` + query + `, k.text_norm)`
 	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm`
 	s.filter(q, f, allowed)

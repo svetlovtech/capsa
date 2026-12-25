@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -209,4 +211,81 @@ func onlyPath(rep *service.LintReport, path string) {
 	out.count(kept)
 	rep.Errors, rep.Warnings, rep.Infos = out.Errors, out.Warnings, out.Infos
 	rep.Files = 1
+}
+
+// lintCounts is what the linter found in what a write stored, as an import counts it: errors and
+// warnings, never the infos. Nil when there are neither.
+func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
+	var c service.LintCounts
+	for _, f := range s.svc.LintContent(v.Path, v.Content, okf.LintOptions{}) {
+		switch f.Severity {
+		case okf.SeverityError:
+			c.Errors++
+		case okf.SeverityWarning:
+			c.Warnings++
+		case okf.SeverityInfo:
+			// Worth knowing, not worth a write's answer saying so.
+		}
+	}
+	if c.Errors == 0 && c.Warnings == 0 {
+		return nil
+	}
+	return &c
+}
+
+// lintErrors is what the linter refuses a write for: the findings of the severity error in a content as it
+// would be stored, by the rules of one file — read as the counts of a stored write read them. Nil when
+// there is none: a warning and an info cost a write nothing.
+func (s *Server) lintErrors(path, content string) []okf.Finding {
+	var errs []okf.Finding
+	for _, f := range s.svc.LintContent(path, content, okf.LintOptions{}) {
+		if f.Severity == okf.SeverityError {
+			errs = append(errs, f)
+		}
+	}
+	return errs
+}
+
+// lintRefusal is the answer to a content the linter answers with an error: nothing is written. where is
+// the path, or an item of a list as itemRefusal words one. The text says the count of the errors, then
+// the findings — each its id, its line and its sentence — as many as the byte budget holds; the rest are
+// counted, with the errors the list's other items carry (elsewhere in elsewhereN items), which are
+// never printed. A sentence is the linter's own: it may name a key or a heading, never the content.
+func (s *Server) lintRefusal(where string, findings []okf.Finding, elsewhere, elsewhereN int) *gomcp.CallToolResult {
+	answer := func(shown []okf.Finding) *gomcp.CallToolResult {
+		text := fmt.Sprintf("%s: %d error%s of the linter, nothing stored", where, len(findings), plural(len(findings)))
+		if parts := findingLines(shown); len(parts) > 0 {
+			text += ": " + strings.Join(parts, "; ")
+		}
+		if more := len(findings) - len(shown); more > 0 {
+			text += fmt.Sprintf(" (and %d more)", more)
+		}
+		if elsewhere > 0 {
+			text += fmt.Sprintf("; %d error%s in %d other item%s, not printed", elsewhere, plural(elsewhere), elsewhereN, plural(elsewhereN))
+		}
+		return invalid("memory_store", "%s", text)
+	}
+	return answer(fitRows(s, findings, func(rows []okf.Finding) any { return answer(rows) }))
+}
+
+// findingLines is the findings as a refusal prints them: the rule's id, its line (the file as a whole
+// has none), and its sentence.
+func findingLines(findings []okf.Finding) []string {
+	lines := make([]string, 0, len(findings))
+	for _, f := range findings {
+		line := f.Rule
+		if f.Line > 0 {
+			line += fmt.Sprintf(" line %d", f.Line)
+		}
+		lines = append(lines, line+": "+f.Message)
+	}
+	return lines
+}
+
+// plural is "" for one and "s" for any other count.
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

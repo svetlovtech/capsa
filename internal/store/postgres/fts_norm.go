@@ -16,9 +16,10 @@ import (
 // document finds it by the luck of an exact form.
 // With the setting on, a chunk's normalised heading and text stand in text_norm, under a BM25 index of its own, and
 // the word search asks of that column, the query made by the same normaliser — once no chunk of the database
-// waits for its column: a chunk written while the setting was off is found through its text until the pass has
-// reached it, so no search finds less than it did before the setting came on. Nothing here calls a model, and with
-// the setting off nothing of this is on any path.
+// waits for its column. A chunk written while the setting was off is found through its text until the pass has
+// reached it, so no search finds less than it did before the setting came on; one made by the rule before an
+// upgrade that changed the rule is read through its text until then too, and in that window the forms a stemmer
+// joins are not found there. Nothing here calls a model, and with the setting off nothing of this is on any path.
 
 // fillBatch is how many chunks one statement of a fill sets.
 const fillBatch = 200
@@ -83,12 +84,25 @@ const (
 	// stemRU. It is the store's rule: every normalised word is made by it, and a base made by another rule is made
 	// again by the pass.
 	NormRuleStem
+	// NormRuleStemLang is NormRuleStem, and a French or a Spanish word is reduced to its stem by its own stemmer,
+	// stemFR or stemES, after its accents are folded (foldAccent); a word is sent to one by the letters of the term
+	// as written (langOf). It is the store's rule: a base made under the rule before it was made without the two
+	// stemmers, and is made again by the pass.
+	NormRuleStemLang
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
 // terms — cut where the rule says a term is two (termEnd) — and each term is normalised by normTerm. The terms
 // are joined by one space, which is all that tokeniser needs. Nothing is allocated but the result.
-func normWordsBy(text string, rule NormRule) string {
+func normWordsBy(text string, rule NormRule) string { return normWordsWith(text, rule, normTerm) }
+
+// normWordsQuery normalises the text of a query: as the index's words are, save that a term of ASCII letters alone
+// is asked with its French and its Spanish stem beside its own (normQueryTerm).
+func normWordsQuery(text string, rule NormRule) string {
+	return normWordsWith(text, rule, normQueryTerm)
+}
+
+func normWordsWith(text string, rule NormRule, term func(string, NormRule) string) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	for text != "" {
@@ -110,7 +124,7 @@ func normWordsBy(text string, rule NormRule) string {
 			if b.Len() > 0 {
 				b.WriteByte(' ')
 			}
-			b.WriteString(normTerm(run[start:next], rule))
+			b.WriteString(term(run[start:next], rule))
 			start = next
 		}
 		text = text[end:]
@@ -156,12 +170,27 @@ func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
 	return false
 }
 
-// normTerm normalises one term under the rule the words are made by. An English word goes through stemEN under
-// NormRuleStem alone: the bases made under the rules before it were made without it, and are made again.
+// normTerm normalises one term under the rule the words are made by — the index's side. From NormRuleStem on an
+// English word goes through stemEN: the bases made under the rules before it were made without it, and are made
+// again. From NormRuleStemLang on a word goes to a stemmer by the letters of the term as written (langOf), its
+// accents folded before the stemmer (foldAccent) — one rule with the query's side (normQueryTerm), so that a word
+// meets its own forms. An all-Cyrillic word goes through stemRU under every rule.
 func normTerm(term string, rule NormRule) string {
 	t := strings.ToLower(term)
-	if rule == NormRuleStem && stemENReady(t) {
-		return stemEN(t)
+	if rule >= NormRuleStem {
+		switch langOf(t) {
+		case wordNone:
+		case wordEN:
+			return stemEN(t)
+		case wordFR:
+			if rule >= NormRuleStemLang {
+				return stemFR(foldAccent(t))
+			}
+		case wordES:
+			if rule >= NormRuleStemLang {
+				return stemES(foldAccent(t))
+			}
+		}
 	}
 	cyrillic := true
 	for _, r := range t {
@@ -193,8 +222,17 @@ func (s *Store) SetNormalisedWords(on bool) {
 	s.normWaiting.Store(true)
 }
 
-// normWords is a query's text normalised by the store's rule: the column and the query come from one normaliser.
-func (s *Store) normWords(text string) string { return normWordsBy(text, s.normRule) }
+// normWords is a query's text normalised by the store's rule for the word search: the column and the query come
+// from one normaliser, and a term gains its other stems beside its own (normQueryTerm).
+func (s *Store) normWords(text string) string { return normWordsQuery(text, s.normRule) }
+
+// normWordsOfTerm is a query's text normalised by the term's own form alone — as the column's words are, the other
+// side of a search alike. The nearest words measure the query as one string against text_norm, where the stems a
+// term gains beside its own are not alternatives but a longer string: scored the lower for them, a word one
+// letter off would be lost. The word search keeps normWords.
+func (s *Store) normWordsOfTerm(text string) string {
+	return normWordsWith(text, s.normRule, normTerm)
+}
 
 // wordsReadText reports whether the word search, the normalisation on, answers from a chunk's text: while a chunk
 // waits for its normalised words — and until normRefresh has passed since the last one was said to. The answer is
@@ -210,8 +248,8 @@ func (s *Store) wordsReadText(ctx context.Context) bool {
 }
 
 // refreshNormWaiting asks whether a chunk of the database waits for its normalised words under the store's rule and
-// keeps the answer. A statement that fails keeps the search on the text — the column that never finds less — and is
-// asked again after normRefresh, not at every search.
+// keeps the answer. A statement that fails keeps the search on the text — which finds what was written, as before the
+// normalisation — and is asked again after normRefresh, not at every search.
 func (s *Store) refreshNormWaiting(ctx context.Context) {
 	s.normChecked.Store(time.Now().UnixNano())
 	var waiting bool
