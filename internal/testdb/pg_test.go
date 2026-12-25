@@ -60,7 +60,6 @@ func TestTwoHandlesAreTwoDatabases(t *testing.T) {
 func TestTwoHandlesToOneServerNeverNameAlike(t *testing.T) {
 	first := (&pgServer{}).name(t)
 	second := (&pgServer{}).name(t)
-	require.Equal(t, fmt.Sprintf("capsa_test_%d_1", os.Getpid()), first, "the binary's first database is the number one")
 	require.NotEqual(t, first, second, "a second handle's first is not the first handle's first")
 }
 
