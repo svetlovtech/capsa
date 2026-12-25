@@ -26,7 +26,8 @@ database the registry names.
 
 The file holds everything the databases hold — the concepts and their chunks with the vectors, the hashes of the
 tokens and of the users, the audit log and the query log — and is written with mode 0600: whoever reads the file
-reads the store, so keep it as the database's own disk is kept. ` + "`capsa restore`" + ` loads it into empty databases.`,
+reads the store, so keep it as the database's own disk is kept. Every table's bytes stand in the file in gzip: the
+manifest says so for each, and a capsa made before this one refuses the file as of a newer format. ` + "`capsa restore`" + ` loads it into empty databases.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return c.backup(cmd, out, yes)
@@ -102,7 +103,8 @@ func newRestoreCmd(c *cli) *cobra.Command {
 		Long: `Load a backup into the empty databases the configuration names, one for each database of the archive.
 
 A base's database the archive holds is brought back on the home's server under its name; one the server lacks
-is made from the template before anything is loaded, by a role that may.
+is made from the template before anything is loaded, by a role that may. An archive of the format before, its
+tables not compressed, is loaded as it always was.
 
 The schema is made as the backup's ledger had it, the data is loaded in one transaction per database, and the
 rows of every table are counted against the backup's manifest before anything is committed. A database that holds
