@@ -602,9 +602,13 @@ union is cut once into one page. The vectors compare, since one model, one
 recipe and one width are the installation's. **BM25's figure is each database's
 own**: its statistics are its index's, so the words' scores are honest only
 where two databases are alike. The nearest words (`SearchSimilar`) answer
-in a database whose legs found no row and merge by their similarity; the
-union keeps their mark while no database found a row, and a row found
-anywhere sends them back to nothing. The figures of a base — its concepts, its
+in a database whose legs found no row and merge by their similarity, and the
+words as written (`SearchFTSAsWritten`) so, before them; the union keeps
+their mark while no database found a row, and a row found anywhere sends
+them back to nothing. Neither sets its database's mode: the mode names the
+legs that answered there, and by it the databases are one union — another
+database's vectors stand, and the answer's mode is the word search's alone
+where the words as written are what answered. The figures of a base — its concepts, its
 chunks, what a row carries — are read in its own database, and the pulse sums
 the ticks of one day over them and over the home's, whose feed holds what the
 home wrote of a base. The merge is the service's, in the process: a
