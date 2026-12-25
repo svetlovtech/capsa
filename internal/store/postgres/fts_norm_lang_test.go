@@ -179,6 +179,25 @@ func TestTheLangSetsThroughTheWordSearch(t *testing.T) {
 	}
 }
 
+// TestTheSimilarWordsMeasureTheTermAlone: the nearest words measure a query by the term's own form alone, as the
+// index's words are. A term of ASCII letters alone is asked with its French and Spanish stems beside its own in the
+// word search (normQueryTerm); here they would be a longer string, not alternatives, and a word typed one letter
+// off would score the lower for them and be lost.
+func TestTheSimilarWordsMeasureTheTermAlone(t *testing.T) {
+	s, _ := wordsStore(t)
+	ctx := t.Context()
+	s.SetNormalisedWords(true)
+	require.Equal(t, "anim animal", normQueryTerm("animal", NormRuleStemLang), "the word search's query gains a stem")
+	require.Equal(t, normTerm("animmal", NormRuleStemLang), s.normWordsOfTerm("animmal"))
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	writeNorm(t, s, b, "notes/doc", "animal", "The animal is here.")
+	hits, err := s.SearchSimilar(ctx, "animmal", &store.Filter{BundleID: b.ID})
+	require.NoError(t, err)
+	require.NotEmpty(t, hits, "a word one letter off, by the term's own form")
+	assert.Equal(t, "notes/doc", hits[0].Path)
+}
+
 // A base made under the rule before the two stemmers — a word with its accents left as written — waits under the
 // store's rule and is read through its text; the pass makes it again, the accents folded and the word by its own
 // stemmer, and the forms meet.
