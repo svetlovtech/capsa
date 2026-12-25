@@ -13,6 +13,9 @@ type Failover struct {
 	Host string
 	// OnFallback, when set, is called with the host after the second endpoint answered; an identifier, never a text.
 	OnFallback func(host string)
+	// OnAsk, when set, is called with the host as the second endpoint is asked, before it answers: the texts of the
+	// call went out to it whatever comes back; an identifier, never a text.
+	OnAsk func(host string)
 }
 
 // NewFailover wraps primary with secondary as its failover; host is the second endpoint's host.
@@ -47,6 +50,9 @@ func (f *Failover) EmbedImage(ctx context.Context, images []Image) ([][]float32,
 		return vecs, err //nolint:wrapcheck // the provider's error as it is: a wrapper must not change what the caller reads from it
 	}
 	if secondary, ok := ImageEmbedderOf(f.secondary); ok {
+		if f.OnAsk != nil {
+			f.OnAsk(f.Host)
+		}
 		vecs, err = secondary.EmbedImage(ctx, images)
 		if err == nil && f.OnFallback != nil {
 			f.OnFallback(f.Host)
@@ -60,6 +66,9 @@ func (f *Failover) Embed(ctx context.Context, texts []string, kind Kind) ([][]fl
 	vecs, err := f.primary.Embed(ctx, texts, kind)
 	if err == nil || !Retryable(err) {
 		return vecs, err //nolint:wrapcheck // the provider's error as it is: a wrapper must not change what the caller reads from it
+	}
+	if f.OnAsk != nil {
+		f.OnAsk(f.Host)
 	}
 	vecs, err = f.secondary.Embed(ctx, texts, kind)
 	if err == nil && f.OnFallback != nil {

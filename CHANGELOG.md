@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **import** — the import's document names where the chunks' text went: `embeddings` carries the embeddings endpoint's scheme and host (a userinfo `***`), the model, how many chunks the pass sent, how many the provider refused and how many wait; with no endpoint it says that search is by words alone and nothing left this host. After the document one line on stderr names the host that took the chunks where the endpoint — or the fallback, when it was asked in the run — is neither a loopback or a private address nor a single-label name; `sent` counts the chunks handed to the provider, stored or not, and an import against a server carries the server's object. `capsa serve` says the endpoint and the model at its start, or that none is set. The HTTP API's import carries the object too.
+
 ### Changed
 
 - **files** — a Document's source is kept in the file store by its hash, as an asset's bytes are: with `CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET` set a file's bytes go there first and its row holds no byte, the worker's pass and `capsa index` move the rows that still carry theirs (`blobs_moved` and `blobs_waiting`; `capsa stats` answers `blobs_waiting`), every read answers the same bytes from either place, and `capsa backup` carries the moved bytes in a part of the archive that `capsa restore` writes back before the rows — a base stops growing with its files.

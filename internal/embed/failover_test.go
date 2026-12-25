@@ -108,6 +108,42 @@ func TestFailoverAnswersWhenThePrimaryIsDown(t *testing.T) {
 	assert.Equal(t, []string{"mirror.example"}, *told, "the log line's identifier is the host")
 }
 
+// The second endpoint is announced as it is asked — its texts went out to it whatever comes back — and said to have
+// answered only when it did: a fallback that refuses the batch was asked, and the texts reached it all the same.
+func TestFailoverTellsWhenTheFallbackIsAsked(t *testing.T) {
+	down := newEndpoint(t, 0)
+	down.Close() // nothing listens: a connection error, retryable
+	mirror := newEndpoint(t, http.StatusInternalServerError)
+	fo, told := clients(t, down, mirror, 0)
+	var asked []string
+	fo.OnAsk = func(host string) { asked = append(asked, host) }
+
+	_, err := fo.Embed(t.Context(), []string{textOne, "two"}, Document)
+	require.Error(t, err, "the fallback refused the batch")
+	assert.Contains(t, err.Error(), "status 500", "the fallback's error")
+	calls, _, _ := mirror.asked()
+	assert.Equal(t, 1, calls, "the texts reached the fallback")
+	assert.Equal(t, []string{"mirror.example"}, asked, "asked: said as the call is made, whatever comes back")
+	assert.Empty(t, *told, "answered: not said of a refusal")
+
+	// The fallback answers the next call: asked once more, and answered once.
+	mirror.status = 0
+	_, err = fo.Embed(t.Context(), []string{textOne}, Document)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mirror.example", "mirror.example"}, asked)
+	assert.Equal(t, []string{"mirror.example"}, *told)
+
+	// A primary that answers: the fallback is asked for nothing and says nothing.
+	up := newEndpoint(t, 0)
+	fo, told = clients(t, up, mirror, 0)
+	asked = nil
+	fo.OnAsk = func(host string) { asked = append(asked, host) }
+	_, err = fo.Embed(t.Context(), []string{textOne}, Document)
+	require.NoError(t, err)
+	assert.Empty(t, asked)
+	assert.Empty(t, *told)
+}
+
 // A client error from the primary is final: the error is the primary's, and the second endpoint is not asked the same impossible thing.
 func TestFailoverDoesNotRetryAClientError(t *testing.T) {
 	primary := newEndpoint(t, http.StatusBadRequest)
