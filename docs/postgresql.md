@@ -1062,18 +1062,30 @@ and the word search reads it, the query made by the same stemmer, once no
 chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
-rule its words were made by (`norm_rule`); the store's rule is the seventh, the
-first with the Han characters cut into pairs, and a base made under the one before is made
-again by the pass. An Arabic word is stemmed by `stemAR`, ported by hand from
-the Snowball definition (read on 2026-12-25): the letters normalised, the
-suffixes in backward mode, then the prefixes, the definite article among them.
-One rule stands beside the definition: the final ت does not go where an alif
-stands before it and the word is five letters or more, so the ات of a sound
-plural without the article is the noun's and is cut whole — by the definition
-alone قرارات gave قرارا and never met قرار. A broken plural is not joined to its
-singular (الخيول is not حصان), and a singular of five letters ending in ا ن,
-asked with the article, loses those two letters (الحيوان is حيو) and meets
-neither its plural nor the same word without the article. A run of Han
+rule its words were made by (`norm_rule`); the store's rule is the eighth, the
+first with the article of an Arabic word taken before its stemmer runs, and a
+base made under the one before is made again by the pass. An Arabic word is
+stemmed by `stemAR`, ported by hand from the Snowball definition (read on
+2026-12-25): the letters normalised, the suffixes in backward mode, then the
+prefixes, the definite article among them. Two rules stand beside the
+definition. The first: the final ت does not go where an alif stands before it
+and the word is five letters or more, so the ات of a sound plural without the
+article is the noun's and is cut whole — by the definition alone قرارات gave
+قرارا and never met قرار. The second: where ال stands at the word's start and
+the definition's prefixes' step would take it, the article goes before the
+definition runs and the remainder is stemmed as the bare word — a word with its
+article is stemmed as the same word without it (الحيوان is حيوان, as حيوانات is;
+by the definition alone it was حيو). Where the definition refuses the article
+the stem is its (الذي is الذ). A broken plural is not joined to its singular
+(الخيول is not حصان), and بلد does not find البلدان: the bare word loses its ب
+to the verb's path (لدان), and the word with its article is stemmed as that bare
+word — by the definition alone the two met, the article's letters counted in the
+noun's Step 1b. Measured on 2026-12-25 through the product in the word mode, on
+ten documents and thirty questions: R@5 66.7, R@10 66.7 and MRR@10 0.667 with
+the port as published and with the first rule; 60.0, 60.0 and 0.600 with both —
+الحيوانات asked by الحيوان is a term's now and was the nearest words', and
+البلدان asked by بلد is no term's now. SciFact's 300 do not move by the word
+leg: R@5 86.3, R@10 90, MRR@10 0.783 before and after. A run of Han
 characters is cut into its overlapping pairs (`fts_norm.go`: `isHan`,
 `termStep`), on both sides of a search alike — `公共图书馆` is
 `公共 共图 图书 书馆`, and a query's `图书馆` is asked as `图书 书馆`, which
@@ -1086,7 +1098,9 @@ upgrade that changes the rule, until the worker of `capsa serve` has given the
 base its words page by page — the forms a stemmer joins are not found: `run`
 does not find `running`. `capsa index` makes them now — in the database: a server already
 running keeps its answer that a chunk waits until the worker's next tick, when
-its pass asks again, and reads the words from then; no restart is needed. The
+its pass asks again, and reads the words from then; no restart is needed — for a
+server on the new binary: the servers still on the one before are stopped or
+moved to it first, their pass making the words again under the rule before. The
 store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and

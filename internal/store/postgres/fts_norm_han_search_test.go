@@ -58,9 +58,9 @@ func TestTheChineseSetThroughTheWordSearch(t *testing.T) {
 		var words sql.NullString
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
 			WHERE c.key = $1 AND k.ord = 0`, slug+"/notes/doc").Scan(&rule, &words))
-		assert.Equal(t, int16(NormRuleHanPairs), rule, p.title)
-		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.title, NormRuleHanPairs)), "%s: %q", p.title, words.String)
-		assert.Contains(t, words.String, strings.Join(strings.Fields(normWordsBy(p.inner, NormRuleHanPairs)), " "), "%s: the inner word's pairs are terms", p.title)
+		assert.Equal(t, int16(NormRuleArArticle), rule, p.title)
+		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.title, NormRuleArArticle)), "%s: %q", p.title, words.String)
+		assert.Contains(t, words.String, strings.Join(strings.Fields(normWordsBy(p.inner, NormRuleArArticle)), " "), "%s: the inner word's pairs are terms", p.title)
 
 		in := &store.Filter{BundleID: b.ID}
 		for _, q := range []string{p.inner, p.title} {
