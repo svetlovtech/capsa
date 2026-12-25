@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -680,18 +681,28 @@ func waitsOn(name string, waits map[string]map[string]struct{}, placed map[strin
 }
 
 // keptErrorReader keeps the error its reader answered: the copy reports it as its own, and the error of the archive
-// is named as that.
+// is named as that. The copy reads in a goroutine of its own and may return before the goroutine ends, so the error
+// is kept in an atomic pointer: Read stores it and keptErr loads it — never a bare read of the field.
 type keptErrorReader struct {
 	io.Reader
-	err error
+	err atomic.Pointer[error]
 }
 
 func (r *keptErrorReader) Read(p []byte) (int, error) {
 	n, err := r.Reader.Read(p)
 	if err != nil && err != io.EOF {
-		r.err = err
+		r.err.Store(&err)
 	}
 	return n, err //nolint:wrapcheck // a reader's error as it is: the copy must read io.EOF as the stream's end
+}
+
+// keptErr answers the error its reader answered, and nil where it answered none: io.EOF is the stream's end, not an
+// error of the archive.
+func (r *keptErrorReader) keptErr() error {
+	if kept := r.err.Load(); kept != nil {
+		return *kept
+	}
+	return nil
 }
 
 // copyIn loads one table's bytes of the archive into the table, in the driver's binary form, and answers how many
@@ -711,8 +722,8 @@ func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string
 		}
 		tag, err := c.Conn().PgConn().CopyFrom(ctx, rd, `COPY `+qualified+` FROM STDIN (FORMAT BINARY)`)
 		if err != nil {
-			if rd.err != nil {
-				return fmt.Errorf("%w: the table's bytes: %w", ErrDamaged, rd.err)
+			if kept := rd.keptErr(); kept != nil {
+				return fmt.Errorf("%w: the table's bytes: %w", ErrDamaged, kept)
 			}
 			return mapErr(err)
 		}
