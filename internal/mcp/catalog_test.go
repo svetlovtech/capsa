@@ -424,7 +424,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemoryRestore:   {hintBundlePath, hintBundlePath},
 		toolOKFLint:         {"", ""},
 		toolMemoryHealth:    {"", ""}, // a bundle named or none; a review's page when a reason is named — review says it needs bundle
-		toolTaskList:        {keyBundle, keyBundle},
+		toolTaskList:        {"", ""}, // bundle is described and no longer required alone: it or assignee (anyOf)
 		toolTaskClaim:       {keyBundle, keyBundle},
 		toolTaskCreate:      {keyBundle, "bundle title"},
 		toolTaskUpdate:      {"action bundle path", "bundle path action"},
@@ -462,8 +462,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 34, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path + memory_restore's bundle and path + memory_context's include_deprecated + memory_move's bundle, path and to + memory_merge's bundle, keep and drop + memory_file's bundle and path
-	assert.Equal(t, 16, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links + memory_restore + memory_move + memory_merge + memory_file
+	assert.Equal(t, 33, undescribed, "the parameters without a description") // 17 + task_note's bundle and path + memory_store's items + memory_attach's bundle + memory_links' bundle and path + memory_restore's bundle and path + memory_context's include_deprecated + memory_move's bundle, path and to + memory_merge's bundle, keep and drop + memory_file's bundle and path, one fewer: task_list's bundle is described
+	assert.Equal(t, 15, withBundle, "the tools that require bundle")         // 9 + task_note + memory_attach + memory_links + memory_restore + memory_move + memory_merge + memory_file, task_list requiring bundle or assignee
 }
 
 // catalogKept is the file the catalog's exact bytes are kept in: the instructions, and tools/list for
