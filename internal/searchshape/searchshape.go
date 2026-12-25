@@ -136,7 +136,8 @@ type Output struct {
 	LowConfidence bool   `json:"low_confidence"`
 	Fallback      string `json:"fallback_reason,omitempty"`
 	// Similar names the fallback that answered, "similar": the word search found no row and the
-	// chunks nearest to the query answer in their place. Absent when a search answered.
+	// chunks nearest to the query answer in their place — at most three, each where the concept is,
+	// and low_confidence true. Absent when a search answered.
 	Similar  string `json:"fallback,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
 	// Truncated says the answer was cut to fit the byte budget.
@@ -158,12 +159,23 @@ type Output struct {
 // never empty. The listing is DefaultKeys, and the hit's bundle beside them
 // where the search named none: its hits may span bases then, and an agent
 // that cannot tell a hit's base cannot read the concept. bundle is the base
-// the search named, empty when it named none. The console's copy of what the
-// agent gets is made by it too: one shaping, two doors.
+// the search named, empty when it named none. An answer of the nearest words
+// alone — Similar set — is short: each hit is SimilarKeys, whatever fields
+// asked for, with the bundle beside them where the search named none. The
+// console's copy of what the agent gets is made by it too: one shaping, two
+// doors.
 func Answer(r *service.Result, fields []string, bundle string) Output {
 	out := Output{Mode: r.Mode, Hits: make([]Hit, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
-	keep := Projection(fields)
-	if keep == nil {
+	var keep map[string]bool
+	switch {
+	case r.Similar != "":
+		keep = Projection(SimilarKeys)
+		if bundle == "" {
+			keep[FieldBundle] = true
+		}
+	case len(fields) > 0:
+		keep = Projection(fields)
+	default:
 		keep = Projection(DefaultKeys)
 		if bundle == "" {
 			keep[FieldBundle] = true
@@ -172,6 +184,11 @@ func Answer(r *service.Result, fields []string, bundle string) Output {
 	out.Hits = Hits(r.Hits, keep)
 	return out
 }
+
+// SimilarKeys are what a hit of the nearest words carries: where the concept
+// is — its path and its title. No word was found, so the answer is no listing:
+// it says where to look, and low_confidence says to read before trusting.
+var SimilarKeys = []string{FieldPath, FieldTitle}
 
 // Hits is the service's hits as the answer carries them: each with a title
 // that is never empty, projected to the keys keep names.

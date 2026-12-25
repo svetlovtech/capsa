@@ -99,8 +99,9 @@ func TestSearchBreaksATieByThePath(t *testing.T) {
 		{"vector", ModeVector, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
 		{"word", ModeWord, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
 		{"hybrid", ModeHybrid, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
-		// The nearest words: five at one similarity, the path's order whole.
-		{"similar", ModeWord, "harbour", []string{"kb/notes/alpha", "kb/notes/apart", "kb/notes/mid", "kb/notes/zeta", "zz/notes/aaaa"}},
+		// The nearest words: five at one similarity, the path's order — and an answer of them alone names the
+		// first three of it (nearestOnly).
+		{"similar", ModeWord, "harbour", []string{"kb/notes/alpha", "kb/notes/apart", "kb/notes/mid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := svc.Search(t.Context(), reader, &Query{Text: tc.text, Limit: 8, Mode: tc.mode})

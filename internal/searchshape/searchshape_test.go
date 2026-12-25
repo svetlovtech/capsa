@@ -99,3 +99,32 @@ func TestKeepsIsEveryKeyWithNoProjection(t *testing.T) {
 	assert.Equal(t, slices.DeleteFunc(slices.Clone(searchshape.HitKeys), func(key string) bool { return key == searchshape.FieldText }),
 		searchshape.ListingKeys)
 }
+
+// TestAnswerOfTheNearestWordsIsShort: when only the nearest words answered, a hit is where the concept is —
+// its path and its title — whatever fields asked for, with the bundle beside them where the search named
+// none; and the answer carries low_confidence: nothing was found, and read before trusting.
+func TestAnswerOfTheNearestWordsIsShort(t *testing.T) {
+	r := &service.Result{Mode: "fts", Similar: "similar", LowConfidence: true, Hits: []service.Hit{hit(), hit()}}
+	for _, c := range []struct {
+		name    string
+		bundle  string
+		fields  []string
+		hitJSON string
+	}{
+		{"a bundle named", "ops", nil, `{"path":"notes/backups","title":"Backups"}`},
+		{"no bundle named: the bundle first", "", nil, `{"bundle":"ops","path":"notes/backups","title":"Backups"}`},
+		{"fields asked for are not answered", "ops", []string{searchshape.FieldText, "score"}, `{"path":"notes/backups","title":"Backups"}`},
+	} {
+		out := searchshape.Answer(r, c.fields, c.bundle)
+		assert.True(t, out.LowConfidence, c.name)
+		assert.Equal(t, "similar", out.Similar, c.name)
+		require.Len(t, out.Hits, 2, c.name)
+		raw, err := json.Marshal(out.Hits[0])
+		require.NoError(t, err)
+		assert.Equal(t, c.hitJSON, string(raw), c.name)
+	}
+	for _, key := range searchshape.SimilarKeys {
+		assert.Contains(t, searchshape.HitKeys, key, "a key of the nearest words is one a hit has")
+	}
+	assert.NotContains(t, searchshape.SimilarKeys, searchshape.FieldText)
+}
