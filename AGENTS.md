@@ -55,10 +55,12 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      product's own stemmers, and a Latin identifier cut at its case
      boundaries and where a digit meets a letter (`memoryList` is `memory list`)
      — under an index of their own, and `store.SearchFTS` asks of it with a query
-     made the same way. **While a chunk of the database waits for its column —
-     written with the setting off, or by the first rule, an identifier whole —
-     the search reads a chunk's text as written, so it never finds less than
-     before the default moved**; the worker of `capsa serve` makes the waiting chunks'
+     made the same way. **While a chunk of the database waits for its words —
+     written with the setting off, by the first rule, or by the rule before an
+     upgrade that changed it — the search reads a chunk's text as written, so a
+     stored base answers from its texts until the worker has given it its words
+     page by page, and in that window the forms a stemmer joins are not found; `capsa
+     index` makes them now**; the worker of `capsa serve` makes the waiting chunks'
      words, and nobody runs a command for it. The setting is the database's,
      alike on every process that writes into it: the store asks again at a
      search only while its last answer is that no chunk waits, so for up to
