@@ -31,6 +31,18 @@ const arHamzaCarriers = "آأؤإئ"
 // plurals go, the variants of alef are made one and the last hamza of a word stands on its own. The broken plurals —
 // plurals — are not joined by any rule of endings: that is the stemmer's limit, named in the README.
 func stemAR(word string) string {
+	return stemARDepth(word, 0)
+}
+
+// arArticleDepth bounds the second rule: the article is taken at most this many times in one word. A word of the
+// language carries one article; four is room for a typo, never a loop. Past it the remainder is stemmed by the
+// definition alone, the eligibility check unchanged at every depth. Without the bound a word of many articles before
+// a word — a query may carry thousands of letters — ran the definition once per article: work that grew with the
+// square of the word's length before any SQL was sent.
+const arArticleDepth = 4
+
+// stemARDepth is stemAR where the article has been taken depth times in the word already.
+func stemARDepth(word string, depth int) string {
 	a := arStem{w: []rune(word), noun: true, verb: true}
 	a.checks()
 	a.normalizePre()
@@ -42,8 +54,8 @@ func stemAR(word string) string {
 	a.suffixes()
 	a.prefixes()
 	a.normalizePost()
-	if a.articleTaken {
-		return stemAR(bare) // the second rule: the remainder is stemmed as the bare word
+	if a.articleTaken && depth < arArticleDepth {
+		return stemARDepth(bare, depth+1) // the second rule: the remainder is stemmed as the bare word
 	}
 	return string(a.w)
 }

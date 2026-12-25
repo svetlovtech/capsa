@@ -169,6 +169,20 @@ func TestStemARTheArticle(t *testing.T) {
 	}
 }
 
+// TestStemARTheArticleIsBounded: the second rule takes the article at most arArticleDepth times in one word — a result
+// pinned, never a time. Four articles before a word are taken, and the word stands as it does alone. Past the bound the
+// remainder is the definition's alone, which takes one article more and keeps the others: forty articles leave
+// thirty-five before the word, four hundred leave three hundred and ninety-five. Without the bound both would be
+// stemmed down to the word.
+func TestStemARTheArticleIsBounded(t *testing.T) {
+	const ar = "ال"
+	for _, n := range []int{1, 2, 3, 4} {
+		require.Equal(t, "مكتب", stemAR(strings.Repeat(ar, n)+"مكتب"), "%d articles before the word", n)
+	}
+	require.Equal(t, strings.Repeat(ar, 35)+"مكتب", stemAR(strings.Repeat(ar, 40)+"مكتب"))
+	require.Equal(t, strings.Repeat(ar, 395)+"مكتب", stemAR(strings.Repeat(ar, 400)+"مكتب"))
+}
+
 // TestTheArticleGoesUnderTheStoresRule: the join is made by the normaliser under the store's rule, on the index and on
 // the query alike — the term of a word with its article is the term of the same word without it. The Han characters,
 // beside the Arabic word, are cut as before: the rule raised changes the Arabic word alone.
