@@ -13,18 +13,21 @@ import (
 )
 
 // union is the lists of the states — the one leg picks from each — in one state of the mode given: the hits merge
-// by score, the vector leg's cosines are one map, the fallback is the first named, and every hit keeps the registry's
-// row of the database it was read from, by its base. A database whose legs found no row may have answered by its
-// nearest words: they stand in the union while no database found a row — by any leg, whatever leg the union answers
-// by —, and the union keeps their mark; a row found anywhere sends them back to nothing, as in one database, where
-// they are not asked then.
+// by score, the vector leg's cosines are one map, the fallback is the first named — never the reason of an answer
+// of the plain index, which is named when the union answers by it alone —, and every hit keeps the registry's row
+// of the database it was read from, by its base. A database whose legs found no row may have answered by the words
+// as written or by its nearest words: they stand in the union while no database found a row — by any leg, whatever
+// leg the union answers by —, the words as written before the nearest words, and the union keeps their mark; a row
+// found anywhere sends them back to nothing, as in one database, where they are not asked then.
 func union(mode string, states []searchState, rows []store.BundleDatabase, leg func(*searchState) []store.Hit) searchState {
 	out := searchState{mode: mode, stores: make(map[string]*store.BundleDatabase)}
 	var found, nearest, plain []store.Hit
 	regular := false
 	for i := range states {
 		st := &states[i]
-		if out.fallback == "" {
+		// The reason of an answer of the plain index is the union's only when the union answers by it: a row found by
+		// a leg in another database answers alone, and names no fallback of a database that found none.
+		if out.fallback == "" && !st.asWritten {
 			out.fallback, out.fallbackClass = st.fallback, st.fallbackClass
 		}
 		for k, v := range st.vecScore {
