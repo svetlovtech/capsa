@@ -90,20 +90,21 @@ func esLongest(w string, list []string) int {
 }
 
 // esCut takes the longest of a step's suffixes off the word when it lies whole in the region that begins at
-// from, and puts by in its place. The answer says whether anything was cut.
-func esCut(w string, from int, list []string, by string) (string, bool) {
+// from. The answer says whether anything was cut.
+func esCut(w string, from int, list []string) (string, bool) {
 	n := esLongest(w, list)
 	if n == 0 || len(w)-n < from {
 		return w, false
 	}
-	return w[:len(w)-n] + by, true
+	return w[:len(w)-n], true
 }
 
 // esAttachedPronoun takes a pronoun off the end of a verb form: sela selo … la le lo — when the form that
 // precedes it lies in RV, as iendo, ando, ar, er or ir do, or yendo. An accented form (iéndo, ándo, ár, ér, ír)
-// is its accentless one after the fold, so the pronoun goes and the form stands. A yendo gives u, as it does in
-// the step of the verbs in y (esYSuffix): the definition puts a u before the cut there, and the reading taken
-// is that it takes the suffix's place. A pronoun after anything else stays.
+// is its accentless one after the fold, so the pronoun goes and the form stands. A yendo gives what the step of
+// the verbs in y gives (esCutAfterU): the definition's ('u' delete) — the u is the test before the suffix, and the
+// suffix goes, nothing in its place. A yendo with no u before it stays, with its pronoun. A pronoun after
+// anything else stays.
 func esAttachedPronoun(w string, pv int) string {
 	n := esLongest(w, esPronouns)
 	if n == 0 {
@@ -115,7 +116,10 @@ func esAttachedPronoun(w string, pv int) string {
 		return w
 	}
 	if head[len(head)-m:] == "yendo" {
-		return head[:len(head)-m] + "u"
+		if s, ok := esCutAfterU(head, pv, esVerbForms); ok {
+			return s
+		}
+		return w
 	}
 	return head
 }
@@ -139,7 +143,7 @@ var esStandard = []esRule{
 	{"ismo", "", 0}, {"ismos", "", 0}, {"able", "", 0}, {"ables", "", 0}, {"ible", "", 0}, {"ibles", "", 0},
 	{"ista", "", 0}, {"istas", "", 0}, {"oso", "", 0}, {"osa", "", 0}, {"osos", "", 0}, {"osas", "", 0},
 	{"amiento", "", 0}, {"amientos", "", 0}, {"imiento", "", 0}, {"imientos", "", 0},
-	{"adora", "", 1}, {"ador", "", 1}, {"acion", "", 1}, {"adoras", "", 1}, {"adores", "", 1}, {"acciones", "", 1},
+	{"adora", "", 1}, {"ador", "", 1}, {"acion", "", 1}, {"adoras", "", 1}, {"adores", "", 1}, {"aciones", "", 1},
 	{"ante", "", 1}, {"antes", "", 1}, {"ancia", "", 1}, {"ancias", "", 1},
 	{"logia", "log", 2}, {"logias", "log", 2}, {"ucion", "u", 2}, {"uciones", "u", 2},
 	{"encia", "ente", 2}, {"encias", "ente", 2},
@@ -177,7 +181,7 @@ func esStandardSuffix(w string, p1, p2 int) (string, bool) {
 	s := w[:len(w)-len(best.suffix)] + best.by
 	switch best.kind {
 	case 1:
-		s, _ = esCut(s, p2, esIC, "")
+		s, _ = esCut(s, p2, esIC)
 	case 3:
 		if n := esLongest(s, esAfterIv); n > 0 && len(s)-n >= p2 {
 			if s[len(s)-n:] == "iv" && strings.HasSuffix(s[:len(s)-n], "at") && len(s)-n-2 >= p2 {
@@ -186,20 +190,32 @@ func esStandardSuffix(w string, p1, p2 int) (string, bool) {
 			s = s[:len(s)-n]
 		}
 	case 4:
-		s, _ = esCut(s, p2, esAfterM, "")
+		s, _ = esCut(s, p2, esAfterM)
 	case 5:
-		s, _ = esCut(s, p2, esAfterD, "")
+		s, _ = esCut(s, p2, esAfterD)
 	case 6:
-		s, _ = esCut(s, p2, esAt, "")
+		s, _ = esCut(s, p2, esAt)
 	}
 	return s, true
 }
 
 var esYSuffixes = []string{"ya", "ye", "yan", "yen", "yeron", "yendo", "yo", "yas", "yes", "yais", "yamos"}
 
-// esYSuffix takes a verb's suffix in y off in RV and puts u in its place, as the definition does: ya, yendo,
-// yo — yó once folded — and their forms.
-func esYSuffix(w string, pv int) (string, bool) { return esCut(w, pv, esYSuffixes, "u") }
+// esCutAfterU takes the longest of a step's suffixes off the word when it lies whole in the region that begins at
+// from and a u stands before it, and puts nothing in its place — the definition's ('u' delete): the u is the test
+// before the suffix. The answer says whether anything was cut.
+func esCutAfterU(w string, from int, list []string) (string, bool) {
+	n := esLongest(w, list)
+	if n == 0 || len(w)-n < from || !strings.HasSuffix(w[:len(w)-n], "u") {
+		return w, false
+	}
+	return w[:len(w)-n], true
+}
+
+// esYSuffix takes a verb's suffix in y off in RV where a u stands before it, and puts nothing in its place, as the
+// definition does: ya, yendo, yo — yó once folded — and their forms give the verb's u alone. A y with no u before
+// it stays, and the verb's suffixes are tried.
+func esYSuffix(w string, pv int) (string, bool) { return esCutAfterU(w, pv, esYSuffixes) }
 
 var (
 	esGuVerbs = []string{"en", "es", "eis", "emos"}
@@ -227,7 +243,7 @@ func esVerbSuffix(w string, pv int) (string, bool) {
 		return w[:len(w)-cut], true
 	}
 	if n == 0 || len(w)-n >= pv {
-		return esCut(w, pv, esVerbs, "")
+		return esCut(w, pv, esVerbs)
 	}
 	return w, false
 }
@@ -237,10 +253,10 @@ var esResiduals = []string{"os", "a", "o", "i"}
 // esResidual takes the last suffix off in RV: os, a, o — and í, once folded i — or e — é once folded — with
 // the u of a gu before it when that u lies in RV.
 func esResidual(w string, pv int) string {
-	if s, ok := esCut(w, pv, esResiduals, ""); ok {
+	if s, ok := esCut(w, pv, esResiduals); ok {
 		return s
 	}
-	if s, ok := esCut(w, pv, []string{"e"}, ""); ok {
+	if s, ok := esCut(w, pv, []string{"e"}); ok {
 		if strings.HasSuffix(s, "gu") && len(s) > pv {
 			s = s[:len(s)-1]
 		}

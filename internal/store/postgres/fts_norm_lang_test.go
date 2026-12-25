@@ -40,6 +40,10 @@ var langPairs = []struct {
 	{"es", "días", "día", "dias", false, true},
 	{"es", "escuelas", "escuela", "", true, true},
 	{"es", "libros", "libro", "", true, true},
+	{"es", "organización", "organizaciones", "", true, true}, // the plural of -aciones
+	{"es", "páginas", "paginas", "", true, true},             // á is Spanish's alone: folded on both sides; the index keeps the English stem of a term of ASCII letters
+	{"es", "construyó", "construyo", "", true, true},         // the forms in y meet the verb's u
+	{"es", "construyó", "construyendo", "", true, true},
 }
 
 func TestLangOf(t *testing.T) {
@@ -53,6 +57,8 @@ func TestLangOf(t *testing.T) {
 		{"œil", wordFR},
 		{"français", wordFR},
 		{"país", wordES},      // í is Spanish's alone and decides over the é both share
+		{"páginas", wordES},   // á is Spanish's alone
+		{"paginas", wordEN},   // the same without its accent: a term of ASCII letters alone
 		{"payé", wordFR},      // é alone: both languages', the French stemmer's
 		{"vergüenza", wordFR}, // ü alone: both languages', the French stemmer's
 		{"niño", wordES},

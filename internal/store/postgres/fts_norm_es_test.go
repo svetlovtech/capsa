@@ -19,8 +19,9 @@ func TestStemES(t *testing.T) {
 		{"libros", "libr"}, {"libro", "libr"},
 		{"animales", "animal"}, {"animal", "animal"},
 		// Accented once, the same without the accents.
-		// The algorithm's own: a -ciones goes to the verb's es, a -cion in R2 goes whole.
-		{"organizaciones", "organizacion"}, {"organizacion", "organiz"}, //nolint:misspell // Spanish
+		// The algorithm's own: -aciones and -acion go in R2, a -cion in R2 goes whole.
+		{"organizaciones", "organiz"}, {"organizacion", "organiz"}, //nolint:misspell // Spanish
+		{"acciones", "accion"},                               // no -aciones here: the verb's es goes
 		{"decisiones", "decision"}, {"decision", "decision"}, //nolint:misspell // Spanish
 		{"paises", "pais"}, {"pais", "pais"},
 		// The algorithm's own: dias and dia keep their last letter, RV beginning after it.
@@ -36,7 +37,11 @@ func TestStemES(t *testing.T) {
 		{"idades", "idad"}, {"actividades", "activ"}, {"activas", "activ"}, {"activos", "activ"},
 		// A pronoun on a verb form, and the forms in y.
 		{"haciendola", "hac"}, {"haciendo", "hac"}, {"mostrandolo", "mostr"},
-		{"construyendo", "construu"}, {"construyeron", "construu"},
+		// The forms in y: the suffix goes where a u stands before it, nothing in its place; a y with no u before
+		// it stays, and the verb's suffix goes.
+		{"construyendo", "constru"}, {"construyeron", "constru"}, {"construyendolo", "constru"}, {"construyo", "constru"},
+		{"construir", "constru"}, {"huyamos", "huy"},
+		{"bueyes", "buey"}, {"buey", "buey"}, {"reyes", "rey"}, {"bueyendolo", "bueyendol"},
 		// An ending short of RV stands: guen, guo.
 		{"guen", "guen"}, {"ague", "agu"}, {"guo", "guo"},
 		// A word with no vowel, or nothing in RV, stands.

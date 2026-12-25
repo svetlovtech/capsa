@@ -22,7 +22,7 @@ const (
 
 const (
 	lettersFR   = "èêëàâîïôûùçœ"
-	lettersES   = "íóúñ"
+	lettersES   = "áíóúñ"
 	lettersBoth = "éü"
 )
 
