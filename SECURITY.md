@@ -22,10 +22,10 @@ the issue before disclosing it.
 
 ## What capsa protects, and what it does not
 
-capsa keeps its knowledge in one PostgreSQL database — the concepts, their chunks and
-vectors, the tokens' hashes and the two logs are the database's
-data — and anyone who can reach the database as capsa's role reads everything, so its
-protection is the database's and its host's. What the database's port answers is
+capsa keeps its knowledge in one PostgreSQL instance — the concepts, their chunks and
+vectors, the tokens' hashes and the two logs are the instance's
+data — and anyone who can reach the instance as capsa's role reads everything, so its
+protection is the instance's and its host's. What the instance's port answers is
 `pg_hba.conf`'s: a password, or `trust` on a host whose local users are trusted already
 ([`docker-compose.yml`](docker-compose.yml) publishes the port
 on loopback only), so the boundary is the network and the connection string:

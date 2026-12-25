@@ -4,7 +4,7 @@ capsa is a memory and knowledge base for AI agents. An agent searches it by mean
 
 Whoever reaches the database as capsa's role reads all, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
-The tables, search by meaning (pgvector) and by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
+The tables, search by meaning (pgvector) and by words (pg_textsearch's BM25) are in one PostgreSQL 17 instance, its home database named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
 
 ## Install
 
