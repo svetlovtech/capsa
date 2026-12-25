@@ -166,10 +166,14 @@ func lowConfidence(scores []float32) bool {
 	}
 }
 
-// lowConfidenceOf compares the original cosines of the hits that reached the page.
-// Their displayed order may differ after the lexical boost, fusion or a hybrid rerank.
-// A reranked vector answer and a word answer have no confidence signal.
+// lowConfidenceOf names the doubt of an answer by the leg that answered it. The word leg reads its best
+// BM25 score against the base's threshold (wordDoubt). A vector answer and a hybrid one compare the original
+// cosines of the hits that reached the page — their displayed order may differ after the lexical boost,
+// fusion or a hybrid rerank. A reranked vector answer has no confidence signal.
 func lowConfidenceOf(st *searchState) bool {
+	if wordAnswered(st) {
+		return wordDoubt(st)
+	}
 	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
 		return false
 	}

@@ -219,6 +219,9 @@ type searchState struct {
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool
+	// threshold is the base's line for a word answer — the fifth percentile of its history (wordThreshold) —
+	// and zero when the base has none: under it a best BM25 score is the answer's doubt.
+	threshold float32
 	// vectors and words are the legs' answers as they came from a store, before any fusion: read when one leg
 	// failed in one database and not in another (mergeStates).
 	vectors, words []store.Hit
