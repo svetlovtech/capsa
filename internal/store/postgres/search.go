@@ -248,8 +248,8 @@ func (s *Store) SearchFTSAsWritten(ctx context.Context, text string, f *store.Fi
 	if s.normErr != nil {
 		return nil, s.normErr
 	}
-	if !s.wordsReadText(ctx) {
-		return nil, nil
+	if s.wordsReadText(ctx) {
+		return nil, nil // the word search read the text as written: asked again, it would answer the same
 	}
 	hits, err := s.wordsStatement(`k.text`, wordsIndex, text, f, allowed, limit).hits(ctx, s.db, "word search as written")
 	if err != nil {
