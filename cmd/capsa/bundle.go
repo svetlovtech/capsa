@@ -510,6 +510,10 @@ type indexStep struct {
 	Normalised int `json:"normalised_words,omitempty"`
 	// Near is how many concepts got their near edges here: 0 when the vectors are not all made.
 	Near int `json:"near_edges,omitempty"`
+	// BlobsMoved is how many blobs' bytes went to the file store here; BlobsWaiting is how many still carry them
+	// in the column — every blob where no file store is set.
+	BlobsMoved   int `json:"blobs_moved,omitempty"`
+	BlobsWaiting int `json:"blobs_waiting,omitempty"`
 }
 
 // embedPending embeds the pending chunks in one pass, then makes the near edges
@@ -523,6 +527,12 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 	if err != nil {
 		// What the pass made stands and is the answer's, as below.
 		return step, fmt.Errorf("make the chunks' normalised words: %w", err)
+	}
+	blobs, err := svc.MoveBlobsPass(ctx, 256)
+	step.BlobsMoved, step.BlobsWaiting = blobs.Moved, blobs.Waiting
+	if err != nil {
+		// What the pass moved stands and is the answer's, as above.
+		return step, fmt.Errorf("move the blobs' bytes to the file store: %w", err)
 	}
 	if !svc.HasEmbeddings() {
 		pending := 0

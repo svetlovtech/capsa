@@ -19,6 +19,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The archive of `capsa backup`: every table of every database the configuration names and of every base's database
@@ -29,7 +31,8 @@ import (
 // the data, a database after the other as the manifest names them — a table's bytes under their length in eight
 // bytes, a sequence's state in nine. The manifest carries the digest of the bytes of every table and every sequence
 // after it (the length words aside: the walk checks each against the file's size), so it is written with the
-// digest's place held by zeros and patched when the data stands.
+// digest's place held by zeros and patched when the data stands. When blobs keep their bytes in the file store, a
+// part stands after the last database — their bytes, one file after the other —, named by the manifest.
 
 const (
 	// archiveMagic opens an archive: a file that does not start with it is not a backup of capsa.
@@ -50,6 +53,9 @@ const (
 	// baseDatabaseVersion is the migration that gave the registry its column naming a base's database of its own
 	// (0015_base_database.sql): a home whose ledger stops before it has no base outside it.
 	baseDatabaseVersion = 15
+	// blobsFileVersion is the migration that let a blob's column be empty — the bytes in the file store
+	// (0037_blobs_file_store.sql): a ledger that stops before it has no row without its bytes.
+	blobsFileVersion = 37
 )
 
 var (
@@ -118,6 +124,21 @@ type DatabaseBackup struct {
 	Base bool `json:"base,omitempty"`
 }
 
+// BlobFile is one file of an archive's part: the bytes of a blob that a database keeps in the file store, under
+// their sum. The file store knows a file by its sum alone, so one file is carried once, however many rows name it.
+type BlobFile struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// BlobsPart names the part of an archive where the bytes of the blobs the file store holds stand: after the last
+// database's sequences, one file after the other as they are named, each of its Size. An archive with no such
+// blob carries no part and its manifest has no key: a reader made before the part reads such an archive as it
+// always did, and one that meets a part stands against it as damaged — never a base restored without its files.
+type BlobsPart struct {
+	Files []BlobFile `json:"files"`
+}
+
 // Manifest is at the head of an archive: the capsa that made it, what it read of each database — the server's
 // version, the two extensions, the ledger, the count of every table — and the digest of the data. It names no
 // address and no text of the store.
@@ -127,6 +148,8 @@ type Manifest struct {
 	EmbeddingsModel string           `json:"embeddings_model,omitempty"`
 	EmbeddingsWidth int              `json:"embeddings_width,omitempty"`
 	Databases       []DatabaseBackup `json:"databases"`
+	// Blobs names the part of the blobs the file store holds; nil when no blob of the archive stands in one.
+	Blobs *BlobsPart `json:"blobs,omitempty"`
 	// Rows is the sum of every table's.
 	Rows int64 `json:"rows"`
 	// SHA256 is over the manifest with this place held by zeros, and all the data after it.
@@ -152,6 +175,8 @@ type Archive struct {
 	// Bytes is where each database's tables stand, in the manifest's order; Sequences is each one's, as read.
 	Bytes     [][]tableBytes
 	Sequences [][]sequence
+	// Blobs is where the part of the blobs stands: zero where the manifest names none.
+	Blobs tableBytes
 }
 
 // relation is what the catalog says of one table-like thing the database holds.
@@ -174,6 +199,8 @@ type snapshot struct {
 	// copies is the statement that reads a table, in the manifest's order; seqs the sequences' states.
 	copies []string
 	seqs   []sequence
+	// blobs are the rows whose bytes stand in the file store, by their sum: what the archive's part carries.
+	blobs []BlobFile
 }
 
 // baseRow is a row of the registry that names a database of its own: the base, and whether the server has it.
@@ -208,8 +235,11 @@ func (o *archiveOut) raw(p []byte) (int, error) {
 	return n, nil
 }
 
-// Backup writes the archive of every source to file — a new, empty file made by the caller — and answers its
-// manifest. Each database is read in one transaction at the REPEATABLE READ level, read only: one snapshot, and
+// BackupWith writes the archive of every source to file — a new, empty file made by the caller — with the
+// installation's file store, where the bytes of the blobs a pass moved stand, and answers its manifest. The part
+// of those blobs is read from it: a file the store lacks stops the backup before a byte is written, and so does a
+// moved blob where no store is set — an archive without their bytes would restore a base without its files. Each
+// database is read in one transaction at the REPEATABLE READ level, read only: one snapshot, and
 // nothing blocked for the reader. The tables are the schema's, read from the catalog and held against the ledger: a
 // table the archive does not carry ends the backup with an error naming it. Nothing is written before every
 // database is read; on an error what stands is the caller's to remove.
@@ -219,7 +249,7 @@ func (o *archiveOut) raw(p []byte) (int, error) {
 // the archive holds are those that one reading names. The setting CAPSA_DATABASE_PER_BASE decides nothing here. A
 // base whose row names a database the server does not have, or one whose name the configuration gives to another
 // database, ends the backup naming the base.
-func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
+func BackupWith(ctx context.Context, file *os.File, about About, sources []Source, files store.BlobFileStore) (Manifest, error) {
 	m := Manifest{Format: archiveFormat, Capsa: about.Build, EmbeddingsModel: about.Model, EmbeddingsWidth: about.Width}
 	if len(sources) == 0 {
 		return Manifest{}, errors.New("no database is named to back up")
@@ -277,6 +307,26 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 			}
 		}
 	}
+	part, err := blobsPartOf(snaps)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if len(part) > 0 {
+		if files == nil {
+			return Manifest{}, fmt.Errorf("%d blobs keep their bytes in a file store, and none is set: the archive would restore without their files",
+				len(part))
+		}
+		for _, f := range part {
+			size, err := files.Stat(ctx, f.SHA256)
+			if err != nil {
+				return Manifest{}, fmt.Errorf("the blob %s: the file store does not answer its bytes: %w", f.SHA256, err)
+			}
+			if size != f.Size {
+				return Manifest{}, fmt.Errorf("the blob %s: its row says %d bytes and the file store holds %d", f.SHA256, f.Size, size)
+			}
+		}
+		m.Blobs = &BlobsPart{Files: part}
+	}
 	out := &archiveOut{file: file, h: sha256.New()}
 	place, err := out.head(&m)
 	if err != nil {
@@ -287,6 +337,11 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 			return Manifest{}, fmt.Errorf("%s: %w", s.src.Name, err)
 		}
 	}
+	for _, f := range part {
+		if err := writeBlob(ctx, out, files, f); err != nil {
+			return Manifest{}, err
+		}
+	}
 	m.SHA256 = hex.EncodeToString(out.h.Sum(nil))
 	if _, err := file.WriteAt([]byte(m.SHA256), place); err != nil {
 		return Manifest{}, fmt.Errorf("writing the archive's digest: %w", err)
@@ -295,6 +350,51 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 		return Manifest{}, fmt.Errorf("writing the archive: %w", err)
 	}
 	return m, nil
+}
+
+// Backup is BackupWith with no file store: an archive of an installation where no blob stands in one.
+func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
+	return BackupWith(ctx, file, about, sources, nil)
+}
+
+// blobsPartOf is the part of the archive: every blob a database read at its snapshot keeps in the file store, one
+// file by its sum — a second row naming the same bytes adds nothing, and one naming another size for them is
+// refused.
+func blobsPartOf(snaps []*snapshot) ([]BlobFile, error) {
+	var part []BlobFile
+	at := make(map[string]int)
+	for _, s := range snaps {
+		for _, b := range s.blobs {
+			if i, ok := at[b.SHA256]; ok {
+				if part[i].Size != b.Size {
+					return nil, fmt.Errorf("the blob %s: one row says %d bytes and another %d", b.SHA256, part[i].Size, b.Size)
+				}
+				continue
+			}
+			at[b.SHA256] = len(part)
+			part = append(part, b)
+		}
+	}
+	return part, nil
+}
+
+// writeBlob copies a blob's bytes from the file store into the archive, under the digest of it all, and checks
+// them on the way — the length and the sum its row names: a file that is not what its row says ends the backup.
+func writeBlob(ctx context.Context, out *archiveOut, files store.BlobFileStore, f BlobFile) error {
+	r, err := files.Open(ctx, f.SHA256)
+	if err != nil {
+		return fmt.Errorf("the blob %s: %w", f.SHA256, err)
+	}
+	defer func() { _ = r.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(out, io.TeeReader(r, h))
+	if err != nil {
+		return fmt.Errorf("the blob %s: %w", f.SHA256, err)
+	}
+	if n != f.Size || hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
+		return fmt.Errorf("the blob %s: %w", f.SHA256, store.ErrBlobHash)
+	}
+	return nil
 }
 
 // openSnapshot opens a database and begins its transaction: everything read after stands at one instant.
@@ -392,7 +492,35 @@ func (s *snapshot) readCatalog(ctx context.Context) error {
 		s.info.Tables = append(s.info.Tables, TableCount{Name: name, Rows: rows})
 		s.copies = append(s.copies, `COPY `+q+` TO STDOUT (FORMAT BINARY)`)
 	}
-	return s.readSequences(ctx, schema)
+	if err := s.readSequences(ctx, schema); err != nil {
+		return err
+	}
+	return s.readMovedBlobs(ctx)
+}
+
+// readMovedBlobs reads, at the snapshot, the rows of the blobs whose bytes stand in the file store — their column
+// is NULL — for the part of the archive, by their sum. A ledger that stops before the migration that let the
+// column be empty has none: the column was NOT NULL.
+func (s *snapshot) readMovedBlobs(ctx context.Context) error {
+	if !hasMigration(s.info.Ledger, blobsFileVersion) {
+		return nil
+	}
+	rows, err := s.tx.QueryContext(ctx, `SELECT sha256, size FROM blobs WHERE content IS NULL ORDER BY sha256`)
+	if err != nil {
+		return fmt.Errorf("the table blobs: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var b BlobFile
+		if err := rows.Scan(&b.SHA256, &b.Size); err != nil {
+			return fmt.Errorf("the table blobs: %w", mapErr(err))
+		}
+		s.blobs = append(s.blobs, b)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("the table blobs: %w", mapErr(err))
+	}
+	return nil
 }
 
 // bases reads, in the home's own snapshot, every base whose row names a database of its own — in the registry's
@@ -426,7 +554,12 @@ func (s *snapshot) bases(ctx context.Context) ([]baseRow, error) {
 // hasBaseColumn says whether a ledger holds the migration that gave the registry its column naming a base's
 // database: a home whose ledger stops before it has no base outside it.
 func hasBaseColumn(ledger []LedgerRow) bool {
-	return slices.ContainsFunc(ledger, func(r LedgerRow) bool { return r.Version == baseDatabaseVersion })
+	return hasMigration(ledger, baseDatabaseVersion)
+}
+
+// hasMigration says whether a ledger holds a migration by its number.
+func hasMigration(ledger []LedgerRow, version int) bool {
+	return slices.ContainsFunc(ledger, func(r LedgerRow) bool { return r.Version == version })
 }
 
 // readSequences reads the state of every sequence of the schema: the identity columns' counters, which a copy of a
@@ -735,6 +868,16 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 		a.Bytes = append(a.Bytes, tables)
 		a.Sequences = append(a.Sequences, seqs)
 	}
+	if p := a.Manifest.Blobs; p != nil {
+		start := off
+		for _, f := range p.Files {
+			if f.Size < 0 || f.Size > size-off {
+				return fmt.Errorf("%w: cut short inside the part of the blobs", ErrDamaged)
+			}
+			off += f.Size
+		}
+		a.Blobs = tableBytes{Off: start, Len: off - start}
+	}
 	if off < size {
 		return fmt.Errorf("%w: %d bytes stand after its last table", ErrDamaged, size-off)
 	}
@@ -771,6 +914,13 @@ func (a *Archive) digest(file *os.File, body []byte, from, size int64, want []by
 			return fmt.Errorf("reading the archive: %w", err)
 		}
 		off += n
+	}
+	// The part of the blobs stands after the last database's sequences, where the manifest names it.
+	if a.Manifest.Blobs != nil {
+		if _, err := io.Copy(h, io.NewSectionReader(file, a.Blobs.Off, a.Blobs.Len)); err != nil {
+			return fmt.Errorf("reading the archive: %w", err)
+		}
+		off = a.Blobs.Off + a.Blobs.Len
 	}
 	if off != size {
 		return fmt.Errorf("%w: %d bytes stand after its last table", ErrDamaged, size-off)

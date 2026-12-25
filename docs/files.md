@@ -120,10 +120,14 @@ is, and `memory_get` reads it as any concept's. Its state is `read` at an
 upload, whatever the format: a picture is one chunk of an empty text, sent to
 no text model — its chunk pending, its vector a multimodal model's (§8's last
 row) — and a format no reader takes is stored with its facts alone and no
-chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
-`?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the
-sources and their connections and an image's vector. The console's page stands
-(§8). The S3 store stands (§2).
+chunk. The console's page stands (§8). The S3 store stands (§2). **Built since
+that reading (read on 2026-12-25):** `memory_file` (`internal/mcp/files.go`);
+the read door `GET /api/v1/bundles/{slug}/assets/{path…}` with `?content=1`,
+by the concept's path (`internal/api/assets.go`); `capsa stats`'
+`assets_unread` and `image_unembedded` (`internal/service/stats.go`); the
+sources and their connections (`internal/source`,
+`internal/service/connections.go`); a picture's vector
+(`internal/service/index_images.go`).
 
 ### 1. The asset
 
@@ -212,13 +216,17 @@ waits, one bound, a keyset cursor.
 
 ### 2. The file store
 
-**A blob to-day is the database's `bytea`**: `content bytea` in `blobs`
-(`internal/store/postgres/migrations/0019_blobs.sql:7-12`), read as a stream over the driver's binary
-COPY (`internal/store/postgres/blobs.go:263`), bounded by `CAPSA_FILE_MAX_MB`
-(50 by default, 1 to 1024 — `config.go:48-49`). No directory stands behind it.
-A Document's source stays there: the design moves nothing of it. An asset's
-bytes go to a store of their own — the database keeps a text and a vector well,
-and a base of many pictures would make its dump and its WAL theirs.
+**A blob's bytes stand in one of two places.** Where a file store is set
+(`CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET`), they go there first, by their hash,
+and the row holds NULL in `content` (`internal/store/postgres/migrations/0037_blobs_file_store.sql`);
+the worker's pass and `capsa index` move a row that still carries them. Where
+none is set, and until a row is moved, they are the database's `bytea`
+(`internal/store/postgres/migrations/0019_blobs.sql:7-12`), read as a stream
+over the driver's binary COPY. A read answers the same bytes from either place,
+and both are bounded by `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024 —
+`config.go`). An asset's bytes go to the same store: the database keeps a text
+and a vector well, and a base of many files would make its dump and its WAL
+theirs.
 
 **ONE interface, two implementations:**
 

@@ -51,6 +51,12 @@ type Store struct {
 	// fileMax is the bound of a blob's write in bytes (SetFileMax, CAPSA_FILE_MAX_MB). Zero stands for the store's
 	// default, DefaultFileMax: read by every write of a blob, so it is an atomic.
 	fileMax atomic.Int64
+	// files is the file store of the installation — where a blob's bytes go by their hash, as an asset's do, its row
+	// written with content NULL (SetFileStore, Options.FileStore). nil: no store is set, and a blob's bytes stay in
+	// the column as they always did. Set before the first write.
+	files store.BlobFileStore
+	// blobPass counts what the pass in progress moved and failed, from its first page to its last (MoveBlobs).
+	blobPass blobPass
 }
 
 // Options is what a store is opened with, beyond its width. The zero value is the store as it was.
@@ -59,6 +65,9 @@ type Options struct {
 	// size with its unit spelled — 64MB, 512MB, 1GB — as the configuration refuses any other. Empty: the server's
 	// own value stands.
 	IndexBuildMem string
+	// FileStore is the file store of the installation, where a blob's bytes go by their hash (SetFileStore). Nil:
+	// none is set, and a blob's bytes stay in the column.
+	FileStore store.BlobFileStore
 }
 
 // A *Store is a store.Store. A method added to the interface is given its port or its stub with it.
@@ -86,7 +95,7 @@ func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleStem, buildMem: opts.IndexBuildMem}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleStem, buildMem: opts.IndexBuildMem, files: opts.FileStore}
 	s.currentStatuses, s.neverCurrent = listsOf(store.TypeRules())
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.

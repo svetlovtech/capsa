@@ -1025,10 +1025,12 @@ nor one with `foo` alone.
 ### The normalised words
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
-stemmer makes them — it stems Russian alone — under `CAPSA_FTS_NORM`, on by
-default; the setting is the database's, alike on every process that writes
-into it. With the setting on, a write carries the column and the word search
-reads it, the query made by the same stemmer, once no chunk of the database
+stemmers make them — an English word by one, a Russian one by the other; a
+word of another language is left as it is, lower-cased — under
+`CAPSA_FTS_NORM`, on by default; the setting is the database's, alike on every
+process that writes into it. With the setting on, a write carries the column
+and the word search reads it, the query made by the same stemmer, once no
+chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. The store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
@@ -1094,6 +1096,25 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 - **The grep** reads every chunk's text, joins those carrying the needle to
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
+
+**By size.** Measured on 2026-12-25 on a server of the pinned image — one
+concept a chunk, a vector of 1024 of `random()` for each, the index built as
+the store builds it, the table analysed after every size, and the statement of
+the vector search read with `EXPLAIN` alone under the three settings above, at
+the width of a search of the default limit (32) and at the reranker's (100). At
+100 chunks the planner serves the search by the exact scan: every chunk read,
+sorted and cut to the limit. From 200 chunks on it goes through
+`chunks_by_vector`, at every size read — 200, 300, 600, 1,000, 3,000, 6,000,
+10,000, 30,000 and 50,000 — and the cost it gives the search grows slowly with
+the size: 21.52, 38.00, 54.45, 87.38, 251.99, 498.94, 541.41, 557.70 and 561.33
+at the width of 32, where the exact scan costs 21.21 at 100 chunks (at 50,000
+chunks the reranker's hundred is costed at 1,664.57). The bundle named moves
+nothing: behind one that keeps a tenth of the concepts, one that keeps nine
+tenths, and with none named, the plan and its cost are the same. What turns the
+planner is its estimate, not the count: `vector_dims(k.embedding) = 1024` is a
+comparison the statistics do not know, estimated at half a percent of the table
+— 50 candidates at 10,000 chunks — and against so few the walk of the index
+costs less than a scan from two hundred chunks on.
 
 **When the statistics are made fresh.** A big import or an indexing pass
 leaves the planner on the statistics of before, where the word search is
@@ -1953,10 +1974,12 @@ known only once every link is.
 A blob is a file of a bundle as it was written, found by its content. The table
 `blobs` (`0019_blobs.sql`) holds a base's rows by `bundle_id`, and the primary
 key is the base and the SHA-256 of the bytes; a row says its size, the media
-type the client gave it with, the time it was made, and carries the bytes — a
-`bytea` stored `EXTERNAL`, out of line. The store compresses nothing and
-changes nothing of them: a blob is stored as written, and the column's comment
-says so. A row goes when its base goes.
+type the client gave it with and the time it was made, and either carries the
+bytes — a `bytea` stored `EXTERNAL`, out of line — or holds NULL in `content`
+and names them by its `sha256`: they stand in the file store
+(`0037_blobs_file_store.sql`). The store compresses nothing and changes
+nothing of them: a blob is stored as written, and the column's comment says
+so. A row goes when its base goes.
 
 | Call (`internal/store/blobs.go`) | Input | Output |
 | --- | --- | --- |
@@ -1964,6 +1987,8 @@ says so. A row goes when its base goes.
 | `BlobMeta(ctx, bundle, sha256)` | A base and a hash. | The size, the type and the time — no byte is read. |
 | `GetBlob(ctx, bundle, sha256)` | A base and a hash. | The row and the bytes as a stream. |
 | `CountBlobs(ctx)` | — | How many blobs the database holds, and their bytes: `capsa stats` answers them as `blobs`. |
+| `MoveBlobs(ctx, after, limit, audit)` | A cursor and a page's size. | One page of the pass: the rows moved, the rows that wait, the rows that failed. |
+| `CountBlobsWaiting(ctx)` | — | How many blobs still carry their bytes in the column: `capsa stats` answers `blobs_waiting`. |
 
 - **One write, one transaction.** The bound is asked of the size before a byte
   is read. The bytes are hashed on their way in and copied into the table
@@ -1971,6 +1996,19 @@ says so. A row goes when its base goes.
   transaction's last entry, and names the hash, the size and the type — never
   a byte. The same bytes again answer the row that stands, and read nothing of
   the stream: content-addressing is the write's idempotence.
+- **The place of the bytes.** The file store is the assets' own
+  (`CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET`, `wiring.go`): set, the bytes go
+  there first — by their hash, the size and the hash checked as the file store
+  checks them — and the row is written with `content` NULL; with no store set
+  they go into the column, as every row's did before. A transaction that fails
+  after the file was written leaves an orphan file, as a refused write can
+  leave an orphan blob: nothing prunes either. The pass moves a row that still
+  carries its bytes — the worker's, beside the normalised words, and
+  `capsa index` (`blobs_moved`, `blobs_waiting`): a page behind a cursor, the
+  bytes read, `Put` to the file store by the hash, then one statement a row. A
+  row the store refuses stands as it was. Each database's pass writes one
+  audit row, `blob.move` — the count moved, the count left, `complete` false
+  where a row failed — when it moved a row.
 - **The bound** is `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024), handed to
   every store the configuration opens — the home, the template, a base's own
   (`openDatabase`, `wiring.go`). A blob over it is refused whole, by its count:
@@ -1981,14 +2019,22 @@ says so. A row goes when its base goes.
   at a time — 256 KB a tuple, through `COPY … TO STDOUT` — so a 50 MB blob
   takes the server's memory by a piece, never by the blob. The snapshot, a
   restore and a base's copy stream their rows as `COPY` does, and hold one row
-- **The WAL.** A base of blobs takes about as much again in the WAL while
-  it is written: 50 MB of WAL for a file of 50 MB. Leave the volume room
-  for the blobs twice.
+- **The WAL.** A base of blobs in the column takes about as much again in
+  the WAL while it is written: 50 MB of WAL for a file of 50 MB. Leave the
+  volume room for them twice. A blob whose bytes stand in the file store
+  writes no WAL but its row's.
   whole: a blob is held whole there, once.
 - **Carried.** The snapshot and the restore carry the table as the others:
   the tables come from the catalog, and a restore loads what the manifest
-  names. A base's copy carries it by `bundle_id`, and when a base moves into
-  a database of its own the home forgets its blobs with its concepts.
+  names. The bytes of the blobs the file store holds stand in a part after
+  the tables, which the manifest names — one file by its hash, read from the
+  file store at the snapshot; a file the store lacks stops the backup before
+  a byte is written. A restore writes the part into the file store before
+  any row is loaded, each file checked against its hash, and refuses an
+  archive with a part where no store is set; an archive without a part loads
+  as it always did. A base's copy carries the table by `bundle_id`, and when
+  a base moves into a database of its own the home forgets its blobs with its
+  concepts.
 - **Apart from the search.** No statement of a search names the table: it
   stands beside the chunks. A blob no concept cites stays — there is no prune
   of blobs.

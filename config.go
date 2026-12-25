@@ -237,7 +237,7 @@ type Config struct {
 	// FilesDir is the directory CAPSA_FILES_DIR names: the local file store, where the bytes of a bundle's
 	// assets live by their SHA-256 (docs/files.md). One store serves an installation: the bucket where
 	// S3Bucket is set, else this directory where one is named; neither, no store is set and an upload of bytes
-	// is refused by name. The Documents' sources are the database's, as they were.
+	// is refused by name. A Document's source goes there too, by its hash; with no store it stays in the database.
 	FilesDir string
 	// S3Bucket is CAPSA_S3_BUCKET: the one bucket the file store writes to — the second implementation of
 	// filestore.Store, the object under aa/bb/<sha256>. Its region and both credentials are required beside it.
@@ -692,6 +692,17 @@ func (c *Config) readS3() error {
 	c.S3AccessKeyID = strings.TrimSpace(os.Getenv("CAPSA_S3_ACCESS_KEY_ID"))
 	c.S3SecretAccessKey = os.Getenv("CAPSA_S3_SECRET_ACCESS_KEY")
 	return nil
+}
+
+// OpenFileStore answers the file store the settings name — a bucket or a directory, by fileStoreOptions — or
+// none (nil and no error) when they name neither. Each database's store and the service ask for it at their open:
+// one place an installation, a handle on it a caller.
+func (c *Config) OpenFileStore() (filestore.Store, error) {
+	fs, err := filestore.Open(c.fileStoreOptions())
+	if err != nil {
+		return nil, fmt.Errorf("the file store: %w", err)
+	}
+	return fs, nil
 }
 
 // fileStoreOptions is the choice of the file store as the settings made it, for filestore.Check and Open.
