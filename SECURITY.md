@@ -504,9 +504,10 @@ the name. Every sentence of this section is held by a test, in
 
 [docs/files.md](docs/files.md) designs an asset — a file whose facts, text
 chunks and vectors are in capsa and whose bytes are in a file store — and a
-connection that follows a folder at a provider. Nothing of it is built; the
-paragraphs bind the steps that build each piece, and each re-reads them the
-day it starts.
+connection that follows a folder at a provider. Both are built — the asset and
+its file stores, the sources and their connections; §8 of the page names each
+piece and its files — and the paragraphs below bind them: a change to a piece
+re-reads them the day it starts.
 
 - **SSRF.** A fetch follows the provider's API hosts alone: a source is built
   from the connection's provider, never from a URL a file carries, and a link
@@ -612,11 +613,10 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   it. The import that runs there is the one `capsa import` runs: the secret
   gate stands before the first write.
 
-The store moves to PostgreSQL ([design.md](docs/design.md), §7). After the move
-the database is PostgreSQL: capsa's tables in its home database, in an
-instance of the operator's or in the image capsa ships, and each content
-database that the table of named databases points to in the same instance or
-beside it. The boundary is the one this policy draws today
+The store is PostgreSQL ([design.md](docs/design.md), §7): capsa's tables in
+its home database, in an instance of the operator's or in the image capsa
+ships, and each content database that the table of named databases points to
+in the same instance or beside it. The boundary is the one this policy draws
 ([hardening.md](docs/hardening.md)): a server on loopback or behind the
 operator's proxy, an encrypted volume, encrypted backups — the operator's
 trade-off, promised as nothing. The backup of an installation is one file by

@@ -236,8 +236,18 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 		delete(pack.Properties, name)
 	}
 	require.Len(t, pack.Properties, len(search.Properties), "every choosing argument of the search is the pack's, and nothing more")
+	// The pack's entry is the search's — its bounds, never a second spelling — with its description a pointer:
+	// the full text stands in memory_search's alone, and the catalog does not carry it twice.
 	for name, property := range search.Properties {
-		assert.Equal(t, property, pack.Properties[name], "%s, as the search's schema spells it", name)
+		want := maps.Clone(property.(map[string]any))
+		got, ok := pack.Properties[name].(map[string]any)
+		require.True(t, ok, "%s is an object in the pack", name)
+		if _, described := want[keyDescription]; described {
+			assert.Equal(t, asSearchDesc, got[keyDescription], "%s points at memory_search's description", name)
+			delete(want, keyDescription)
+			delete(got, keyDescription)
+		}
+		assert.Equal(t, want, got, "%s, as the search's schema spells it", name)
 	}
 }
 

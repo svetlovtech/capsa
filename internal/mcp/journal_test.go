@@ -25,7 +25,7 @@ const journalBundle = "notes"
 
 // journalMarked is the text no row of the journal may hold: a query, a path, a content, a tool's name a client
 // made up, and a header carry it in the tests.
-const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
+const journalMarked = "MARK-7f3a9c-e5b2"
 
 // TestJournalHoldsIdentifiersAlone is the promise of the journal over MCP: every call is a row with the token,
 // the tool's name, the slug, the key of the one concept memory_get reads, the outcome and a wall time — and

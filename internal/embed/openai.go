@@ -276,6 +276,17 @@ func Retryable(err error) bool {
 	return cut
 }
 
+// IsDown reports whether a provider's failure is one time can change: an exchange that ran out of its time or did
+// not complete — a connection refused or dropped — or a server error, 5xx. A 4xx is not down: the same refusal
+// comes back as long as the configuration stands. A caller's cancellation is neither.
+func IsDown(err error) bool {
+	if se, ok := errors.AsType[*statusError](err); ok {
+		return se.status >= 500
+	}
+	_, cut := errors.AsType[*transportError](err)
+	return cut
+}
+
 // statusError is an HTTP failure; retryable marks 429 and 5xx. message is capsa's own sentence or none: no byte
 // of the answer, which may echo the texts or the key it was sent.
 type statusError struct {
