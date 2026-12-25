@@ -1,16 +1,25 @@
 package service
 
-import "net/url"
+import (
+	"net/url"
+	"strings"
+)
 
 // EmbeddingsNone is the note of an import's document when no embeddings endpoint is set.
 const EmbeddingsNone = "none set - search is by words alone; nothing left this host"
 
 // EmbeddingsReport is the `embeddings` object of an import's document: where the chunks' text went, and how
-// many. With an endpoint its five keys stand, a zero counted; with none, `endpoint` is null and `note` says why.
+// many. With an endpoint its five keys stand, a zero counted, and `fallback` where the fallback answered; with
+// none, `endpoint` is null and `note` says why.
 type EmbeddingsReport struct {
 	// Endpoint is the scheme and the host of the embeddings endpoint, "https://<host>": never its path, its
 	// query or its key — the userinfo, where the address carries one, is ***. null when none is set.
 	Endpoint *string `json:"endpoint"`
+	// Fallback is the fallback's host (CAPSA_EMBEDDINGS_FALLBACK_URL) — a host alone: never its scheme, its path, its
+	// query, its userinfo or its key. It stands when a fallback is set and this process counted its answer — a batch the
+	// first address did not answer in a way that can change went to it and came back: the import's pass, or the server's
+	// worker. Absent without a fallback, and until it answers one: asked and refused is asked, not answered.
+	Fallback *string `json:"fallback,omitempty"`
 	// Model is the embeddings model's name as the provider gives it (CAPSA_EMBEDDINGS_MODEL); absent without an endpoint.
 	Model string `json:"model,omitempty"`
 	// Sent is how many distinct chunks the run handed the provider — each once however many times a refused
@@ -58,5 +67,18 @@ func (s *Service) EmbeddingsOf(pass *IndexResult, pending int) EmbeddingsReport 
 		pass = &IndexResult{}
 	}
 	sent, failed := pass.Sent, pass.Failed
-	return EmbeddingsReport{Endpoint: &shown, Model: s.embedName(), Sent: &sent, Failed: &failed, Pending: &pending}
+	report := EmbeddingsReport{Endpoint: &shown, Model: s.embedName(), Sent: &sent, Failed: &failed, Pending: &pending}
+	// The fallback is named from its answers, as the import's line names it from its asks: what the object says went
+	// somewhere did go there. Its host is the provider's own, as the root built it.
+	if fo := failoverOf(s.embed); fo != nil && s.FallbackAnswered() && bareHost(fo.Host) {
+		host := fo.Host
+		report.Fallback = &host
+	}
+	return report
+}
+
+// bareHost says whether a name is a host alone — a port and the brackets of an IPv6 address may stand in it — and
+// never the rest of an address: no userinfo, no path, no query, no fragment.
+func bareHost(host string) bool {
+	return host != "" && !strings.ContainsAny(host, "@/?#")
 }
