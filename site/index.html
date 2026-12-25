@@ -201,7 +201,7 @@
         <dl class="three">
           <div><dt>Files</dt><dd>A bundle is a directory of OKF Markdown: typed concepts with YAML frontmatter and links. <code>capsa import</code> takes the directory in, and <code>capsa export</code> gives the same files back, byte for byte.</dd></div>
           <div><dt>No model in retrieval</dt><dd>A search costs one embeddings call and a sort. No model stands between a note and its store; capsa records the decision.</dd></div>
-          <div><dt>One binary, one instance</dt><dd>One PostgreSQL 17 instance, with pgvector and pg_textsearch in it, holds the concepts, the vectors and the words, each base in a database of its own by default. One token connects an agent.</dd></div>
+          <div><dt>One binary, one instance</dt><dd>One PostgreSQL 17 instance, with pgvector and pg_textsearch in it, holds the concepts, the vectors and the words: a base made from now on in a database of its own by default, and a base made before in the home database until <code>capsa migrate-bases</code> moves it. One token connects an agent.</dd></div>
         </dl>
       </section>
       <section id="meaning" class="wrap handoff">
