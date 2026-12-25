@@ -17,6 +17,8 @@ var (
 	ErrVersionConflict = store.ErrVersionConflict
 	// ErrLeaseHeld marks a task's write refused because another token held the lease when the write ran.
 	ErrLeaseHeld = store.ErrLeaseHeld
+	// ErrBadTaskAssign marks a Task whose file carries its addressee (x-capsa-assign) in another form than one login on one line: the write refuses it, as the linter warns.
+	ErrBadTaskAssign = store.ErrBadTaskAssign
 	// ErrBlobTooLarge marks a file refused whole because it is over the bound the setting names; the error says the size and the bound.
 	ErrBlobTooLarge = store.ErrBlobTooLarge
 	// ErrBlobHash marks a file's write refused whole: the bytes are not the ones their hash names, or the stream ended before its size.

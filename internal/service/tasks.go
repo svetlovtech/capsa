@@ -51,6 +51,9 @@ type TaskInput struct {
 	DependsOn []string `json:"depends_on"`
 	// Body is the work, as markdown.
 	Body string `json:"body"`
+	// Assign is the addressee: the login of an account of the installation, or empty for nobody — whoever asks
+	// may claim the task.
+	Assign string `json:"assign"`
 }
 
 // TaskFilter narrows ListTasks.
