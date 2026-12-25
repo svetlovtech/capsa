@@ -57,8 +57,10 @@ func TestTaskCreateNamesItsAddressee(t *testing.T) {
 			require.ErrorIs(t, err, ErrBadTaskAssign)
 		})
 	}
-	_, err = f.repo.GetConceptOf(t.Context(), &store.Bundle{ID: "00000000-0000-0000-0000-000000000000"}, "tasks/malformed")
-	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored")
+	// The lookup is by the key the write would have stored under — the bundle's slug and the path —, so the
+	// check reads that place and not another bundle's.
+	_, err = f.repo.GetConceptOf(t.Context(), &store.Bundle{Slug: f.slug}, "tasks/malformed")
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is stored under the key a malformed write would have used")
 
 	v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for bob", Assign: " Bob "})
 	require.NoError(t, err)
