@@ -27,7 +27,7 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
   `persist-credentials: false`: no workflow pushes with the checkout's token.
   Dependabot moves a pin. A new `uses:` is written pinned; the `Workflows`
   workflow (actionlint, zizmor) is red on one that is not.
-- Six facts about the model that code and docs must agree on:
+- Nine facts about the model that code and docs must agree on:
   1. **capsa calls no model** — not in retrieval, not on a write. An agent
      stores while the session lives — `memory_store`, a draft when its place is
      unsure, a task through `task_create` — and capsa records; nothing waits for

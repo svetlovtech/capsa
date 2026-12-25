@@ -396,7 +396,7 @@ The rows, in the order they were cut:
    literals of `internal/adminui/ui/src`: the rail's `SECTIONS`
    (`shell.jsx:52`; the tasks' row at `:63` names its plugin), the palette's
    groups (`:79`), the route's map `SCREENS` (`:100`) and a `*-data.js`
-   module (15 to-day). One module a plugin owns —
+   module (21 to-day). One module a plugin owns —
    `ui/src/plugins/<id>/index.jsx`, exporting its section, its screen and its
    data — and `shell.jsx` imports a list of them: the front-end's `All`. The
    build stays one bundle (`static/`, bound to `ui/` by its hash), so a plugin
