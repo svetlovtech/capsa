@@ -1098,7 +1098,9 @@ upgrade that changes the rule, until the worker of `capsa serve` has given the
 base its words page by page — the forms a stemmer joins are not found: `run`
 does not find `running`. `capsa index` makes them now — in the database: a server already
 running keeps its answer that a chunk waits until the worker's next tick, when
-its pass asks again, and reads the words from then; no restart is needed. The
+its pass asks again, and reads the words from then; no restart is needed — for a
+server on the new binary: the servers still on the one before are stopped or
+moved to it first, their pass making the words again under the rule before. The
 store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and
