@@ -220,7 +220,7 @@ func (b *baseStore) BundleDatabases(_ context.Context, ids []string, after strin
 
 func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
 
-func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *bool, ...store.SendOption) error {
+func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *store.QueryLogMarks, ...store.SendOption) error {
 	return nil
 }
 

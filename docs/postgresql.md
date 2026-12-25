@@ -1221,6 +1221,7 @@ search: the search is answered, and its row of the log is missing.
 | `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
 | `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
 | `QueryMisses` | `WHERE at >= $1 AND at < $2`, the bundle filter in the statement: the window's rows grouped by the query, the tool, the mode and the base — the lines whose newest ask found nothing or weakly — the searches behind them, their count and one page, in one statement | `query_log_by_at`, a bitmap |
+| `BestScores` | `WHERE at >= $1 AND mode = $2`, the rows that answered a row and not by the nearest words: their best scores by base, in one statement — read from the rows, never from the fold's counters, which keep sums and no score | `query_log_by_at`, a bitmap |
 
 A limit of zero or less answers no rows on every read.
 
@@ -1239,6 +1240,13 @@ window's oldest rows moves `since`, the oldest row the window holds; two tests
 of the suite pin both. A row keeps the search's own signal, `low_confidence`
 in its `data`: a line is weak by that key alone and by no threshold of the read,
 and a row logged before the key was kept is on the list by an empty ask alone.
+A row keeps a second mark, `similar`: the nearest words alone answered, so
+nothing was found — such a row is weak to the list, and no base's history.
+`BestScores` reads the rows of one mode over a window that answered a row and
+carry no such mark, by base — the history of what a base's words find. It is
+read from the rows and never from the fold's counters, which keep sums and no
+score: a fold changes no answer, and a prune that took the rows took their
+scores with them.
 
 `QueryStats` adds up two parts in one statement, so they are one snapshot:
 the counters the fold keeps — rows of `counters`, named `query_log:` and the

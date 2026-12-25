@@ -271,7 +271,12 @@ type Pulse interface {
 
 // QueryLog is the query log: a search written, read, folded and pruned. Its types: types.go (QueryLogEntry, QueryStats), querylog_misses.go, querylog_pages.go.
 type QueryLog interface {
-	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, opts ...SendOption) error
+	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, marks *QueryLogMarks, opts ...SendOption) error
+	// BestScores is, by base, the best scores of the logged searches of one mode over [since, the read): the
+	// rows that answered a row and not by the nearest words. A base is the key — "" the searches of every
+	// base, a base of its own — and the scores stand in no order of their own. The rows are read and never
+	// the fold's counters, which keep sums and no score: a folded row is still a row, until the prune takes it.
+	BestScores(ctx context.Context, since time.Time, mode string) (map[string][]float32, error)
 	// QueryMisses is the list of what the agents asked and did not find over the window [from, until), in the
 	// given bundles — none given, every bundle — after a cursor (the zero one: from the first row), at most
 	// limit rows: the empty lines first, then the most asked, the newest asked, by the query. Both ends bound

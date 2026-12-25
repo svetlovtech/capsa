@@ -378,9 +378,11 @@ func (s *search) logSearch(ctx context.Context, tok *store.Token, text, bundleID
 		top = &st.hits[0].Score
 	}
 	// The row keeps the search's own signal: low with a result, and never without one. A reader of what
-	// the agents did not find takes a line for weak from this key alone.
+	// the agents did not find takes a line for weak from this key alone. The nearest words are kept apart:
+	// an answer of them alone found nothing, and it is no base's history of what its words find.
 	weak := answered > 0 && low
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), &weak, store.Unawaited())
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits),
+		&store.QueryLogMarks{LowConfidence: weak, Similar: st.similar}, store.Unawaited())
 	// The token's last use is the journal's note (TokenUsed): once a minute for a token, never a write a search.
 }
 

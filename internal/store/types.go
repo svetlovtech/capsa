@@ -428,6 +428,15 @@ type Change struct {
 	Log string `json:"log,omitempty"`
 }
 
+// QueryLogMarks is what a logged search says of its own answer: LowConfidence,
+// the search's own signal — the word leg's doubt, or the nearest words alone —
+// and Similar, that the nearest words alone answered, so nothing was found.
+// A row logged without marks is neither weak nor similar to a reader.
+type QueryLogMarks struct {
+	LowConfidence bool
+	Similar       bool
+}
+
 // QueryLogEntry is one logged search. Hits are the keys (`slug/path`) of the
 // concepts it answered, in the answer's order — identifiers, never a text —
 // and are absent on a row that keeps none; TokenID and Bundle are absent
