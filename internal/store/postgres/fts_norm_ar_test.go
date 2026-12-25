@@ -50,13 +50,38 @@ func readARRows(t *testing.T, name string) [][2]string {
 	return rows
 }
 
+// arArticleRows reads testdata/ar_article.tsv: the second rule's set — every word with its article of the vocabulary
+// the rule was measured on whose stem the rule changed — in the order of its words, each with its stem under the rule
+// and the reference's. The table was made by a script from that measure and is never typed: a word the stemmer takes
+// outside it, a stem that moves, or a word of it the stemmer no longer takes, is read against it.
+func arArticleRows(t *testing.T) [][3]string {
+	t.Helper()
+	rows := readARRows(t, "testdata/ar_article.tsv")
+	require.Greater(t, len(rows), 2000)
+	out := make([][3]string, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		stem, ref, ok := strings.Cut(r[1], "\t")
+		require.True(t, ok, "a line of testdata/ar_article.tsv: %q", r[0])
+		require.False(t, seen[r[0]], "a word twice in testdata/ar_article.tsv: %q", r[0])
+		seen[r[0]] = true
+		out = append(out, [3]string{r[0], stem, ref})
+	}
+	return out
+}
+
 // TestStemARMatchesTheReference: the port equals the reference implementation of the definition — the stemmer
 // Snowball 3.2.1 generates from its source — on the vocabulary of testdata/ar_oracle.tsv, row for row, but the closed
 // table of departures. The vocabulary is random words under one seed, vocalised, shaped, with digits, with the
-// prefixes and the endings of the definition; the words the rule touches are kept apart (TestStemARTheRule).
+// prefixes and the endings of the definition; the words the rule touches are kept apart (TestStemARTheRule), and the
+// words the second rule takes are the table's (TestStemARTheArticleSet).
 func TestStemARMatchesTheReference(t *testing.T) {
 	rows := readARRows(t, "testdata/ar_oracle.tsv")
 	require.Greater(t, len(rows), 3000)
+	table := make(map[string]string)
+	for _, r := range arArticleRows(t) {
+		table[r[0]] = r[1]
+	}
 	var apart []string
 	apartTotal := 0
 	taken := 0
@@ -68,8 +93,11 @@ func TestStemARMatchesTheReference(t *testing.T) {
 			continue
 		}
 		if bare, ok := arBareOf(r[0]); ok && got != r[1] {
-			// the second rule: the article taken, the word stemmed as the word without it
+			// the second rule: the article taken, the word stemmed as the word without it — a word of the table, at its stem
 			taken++
+			stem, pinned := table[r[0]]
+			require.True(t, pinned, "the article taken of a word outside testdata/ar_article.tsv: %q", r[0])
+			require.Equal(t, stem, got, "the table's stem of %q", r[0])
 			require.Equal(t, stemAR(bare), got, "the article taken: %q is stemmed as %q", r[0], bare)
 			continue
 		}
@@ -181,6 +209,23 @@ func TestStemARTheArticleIsBounded(t *testing.T) {
 	}
 	require.Equal(t, strings.Repeat(ar, 35)+"مكتب", stemAR(strings.Repeat(ar, 40)+"مكتب"))
 	require.Equal(t, strings.Repeat(ar, 395)+"مكتب", stemAR(strings.Repeat(ar, 400)+"مكتب"))
+}
+
+// TestStemARTheArticleSet: the second rule's set is the table's and no other. The count of the words taken alone let a
+// change of membership through — a word taken that the definition refused, another refused that it took — because each
+// was checked against the stemmer's own stem of the bare word. Every word of testdata/ar_article.tsv has its article,
+// is taken — its stem stands apart from the reference's — and is stemmed as its line says, which is the stem of the
+// word without it.
+func TestStemARTheArticleSet(t *testing.T) {
+	for _, r := range arArticleRows(t) {
+		w, stem, ref := r[0], r[1], r[2]
+		bare, ok := arBareOf(w)
+		require.True(t, ok, "a word of the table without its article: %q", w)
+		got := stemAR(w)
+		require.NotEqual(t, ref, got, "a word of the table the stemmer no longer takes: %q", w)
+		require.Equal(t, stem, got, "the table's stem of %q", w)
+		require.Equal(t, stemAR(bare), got, "the article taken: %q is stemmed as %q", w, bare)
+	}
 }
 
 // TestTheArticleGoesUnderTheStoresRule: the join is made by the normaliser under the store's rule, on the index and on
