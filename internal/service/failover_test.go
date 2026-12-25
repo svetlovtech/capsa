@@ -65,8 +65,10 @@ func TestServiceLogsTheFallbackHostAtDebug(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	svc := New(f.repo, embed.NewCached(fo, 8), logger, Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	assert.False(t, svc.FallbackAnswered(), "until the fallback answers, no text reached it")
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\nthe harbour keeps its beacon\n")
 	require.NoError(t, err, "the write's documents were embedded by the fallback")
+	assert.True(t, svc.FallbackAnswered(), "the import's line names the second address from this")
 
 	res, err := svc.Search(t.Context(), writer, &Query{Text: "harbor beacon", Bundle: f.slug, Mode: ModeVector})
 	require.NoError(t, err)

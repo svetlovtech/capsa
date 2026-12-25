@@ -199,6 +199,12 @@ func TestImportRefreshesTheStatisticsWhenAVectorsStepFails(t *testing.T) {
 	assert.EqualValues(t, 1, got["created"])
 	assert.Equal(t, true, got["analyzed"], "the import's writes are made fresh whatever the later step did")
 	assert.NotEmpty(t, got["error"], "the step's error is in the document")
+	// The step that failed stored pages of the sidecar before it stopped, maybe: the document's two pending
+	// counts are read after it, and say one thing.
+	emb, ok := got["embeddings"].(map[string]any)
+	require.True(t, ok, "the document carries the object: %v", got)
+	assert.Contains(t, emb, "pending")
+	assert.Equal(t, got["pending_chunks"], emb["pending"], "pending_chunks and embeddings.pending are counted alike")
 	for _, table := range analyzeTables {
 		assert.True(t, analyzeStat(t, db, table).Valid, "last_analyze is set for %s", table)
 	}

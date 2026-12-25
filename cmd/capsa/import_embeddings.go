@@ -20,9 +20,12 @@ const embeddingsServerNote = "the chunks are the server's worker's to embed: the
 
 // noteEmbeddings says on stderr, at an import's end, where the chunks' text went. With no endpoint the chunks
 // wait — pending is how many — and `capsa stats` counts them: nothing left this host. With one away from the
-// loopback and the private addresses, the provider that took the chunks is named by its host. The host and the
-// counts alone: never a key, never a userinfo, never a text.
-func noteEmbeddings(w io.Writer, e service.EmbeddingsReport, raw string, pending int) {
+// loopback and the private addresses, the provider that took the chunks is named by its host. The fallback
+// (CAPSA_EMBEDDINGS_FALLBACK_URL) is asked for a batch the first address did not answer in a way that can
+// change: when it answered in this run and it is away too, its host stands beside the first's — alone, where
+// the first is local. The count is the pass's, of every bundle's chunks it took. The hosts and the counts
+// alone: never a key, never a userinfo, never a text.
+func noteEmbeddings(w io.Writer, e service.EmbeddingsReport, raw, fallback string, fallbackAnswered bool, pending int) {
 	if e.Endpoint == nil {
 		if e.Note == service.EmbeddingsNone {
 			_, _ = fmt.Fprintf(w, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks wait for a vector "+
@@ -30,15 +33,32 @@ func noteEmbeddings(w io.Writer, e service.EmbeddingsReport, raw string, pending
 		}
 		return
 	}
-	if e.Sent == nil || *e.Sent == 0 || endpointIsLocal(raw) {
+	if e.Sent == nil || *e.Sent == 0 {
 		return
 	}
-	host := raw
-	if u, err := url.Parse(raw); err == nil {
-		host = u.Host
+	first, second := endpointIsLocal(raw), endpointIsLocal(fallback)
+	switch {
+	case fallbackAnswered && !second && first:
+		_, _ = fmt.Fprintf(w, "the text of some of %d chunks was sent to the fallback %s (CAPSA_EMBEDDINGS_FALLBACK_URL): "+
+			"%s did not answer\n", *e.Sent, hostOf(fallback), hostOf(raw))
+	case !first:
+		_, _ = fmt.Fprintf(w, "the text of %d chunks was sent to %s (CAPSA_EMBEDDINGS_BASE_URL)", *e.Sent, hostOf(raw))
+		if fallbackAnswered && !second {
+			_, _ = fmt.Fprintf(w, ", some of them to its fallback %s (CAPSA_EMBEDDINGS_FALLBACK_URL) where %s did not answer",
+				hostOf(fallback), hostOf(raw))
+		}
+		_, _ = fmt.Fprintln(w)
 	}
-	_, _ = fmt.Fprintf(w, "the text of %d chunks was sent to %s (CAPSA_EMBEDDINGS_BASE_URL): "+
-		"every text of the bundle reached that provider\n", *e.Sent, host)
+}
+
+// hostOf is an address's host as a line names it: never its scheme, its path, its query or its userinfo, and
+// "" for an address that does not parse.
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // endpointIsLocal says whether an address is one nothing leaves the host by: a loopback or a private IP

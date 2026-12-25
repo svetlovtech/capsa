@@ -296,6 +296,32 @@ func TestTransferImportSendsTheScan(t *testing.T) {
 	assert.NotContains(t, out.stderr, trToken)
 }
 
+// The server's `embeddings` object is the document's: the endpoint and the model its worker will ask, or that
+// none is set, and how many chunks wait. A server whose answer carries no object — one of an earlier version —
+// gets the note: the chunks are its worker's, and the endpoint is the server's.
+func TestTransferImportPrintsTheServersEmbeddings(t *testing.T) {
+	dir := trDir(t, trFiles)
+	s := newTRServer(t, trAnswers(http.StatusOK, "application/json",
+		`{"created": 2, "pending_chunks": 9, "complete": true, "embeddings": {"endpoint": "https://***@api.example.com", "model": "m", "sent": 0, "failed": 0, "pending": 9}}`))
+	trClient(t, s)
+	code, out := runArgs(t, "import", "--dir", dir, "--slug", "own")
+	require.Equal(t, exitOK, code, out.stderr)
+	doc := trDoc(t, out.stdout)
+	assert.Equal(t, "server", doc["indexing"])
+	assert.Equal(t, map[string]any{"endpoint": "https://***@api.example.com", "model": "m", "sent": float64(0), "failed": float64(0),
+		"pending": float64(9)}, doc["embeddings"], "the server's object, as it answered it")
+
+	s = newTRServer(t, nil) // the stand-in's answer: the counts alone, no `embeddings`
+	trClient(t, s)
+	code, out = runArgs(t, "import", "--dir", dir, "--slug", "own")
+	require.Equal(t, exitOK, code, out.stderr)
+	doc = trDoc(t, out.stdout)
+	emb, ok := doc["embeddings"].(map[string]any)
+	require.True(t, ok, "the document carries the object: %v", doc)
+	assert.Equal(t, embeddingsServerNote, emb["note"], "an answer without the object keeps the note")
+	assert.NotContains(t, emb, "sent")
+}
+
 // A symbolic link refuses the import before any request: over HTTP an import carries files alone. A link
 // under a dot-path is not the bundle's.
 func TestTransferImportRefusesALinkFirst(t *testing.T) {

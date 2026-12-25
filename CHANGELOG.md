@@ -2,7 +2,7 @@
 
 ### Added
 
-- **import** — the import's document names where the chunks' text went: `embeddings` carries the embeddings endpoint's scheme and host (a userinfo `***`), the model, how many chunks the pass sent, how many the provider refused and how many wait; with no endpoint it says that search is by words alone and nothing left this host. After the document one line on stderr names the host that took the chunks where the endpoint is neither a loopback or a private address nor a single-label name. `capsa serve` says the endpoint and the model at its start, or that none is set. The HTTP API's import carries the object too.
+- **import** — the import's document names where the chunks' text went: `embeddings` carries the embeddings endpoint's scheme and host (a userinfo `***`), the model, how many chunks the pass sent, how many the provider refused and how many wait; with no endpoint it says that search is by words alone and nothing left this host. After the document one line on stderr names the host that took the chunks where the endpoint — or the fallback, when it answered in the run — is neither a loopback or a private address nor a single-label name; `sent` counts the chunks handed to the provider, stored or not, and an import against a server carries the server's object. `capsa serve` says the endpoint and the model at its start, or that none is set. The HTTP API's import carries the object too.
 
 ### Changed
 

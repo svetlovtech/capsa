@@ -170,39 +170,63 @@ func TestShowEndpoint(t *testing.T) {
 	}
 }
 
-// The line of an import's end names a provider away from this one by its host and counts the chunks; the
-// userinfo never reaches it. A local address gets no line.
+// The line of an import's end names a provider away from this one by its host and counts the chunks — the
+// pass's, never a claim that the whole bundle reached it; the userinfo never reaches the line. A local
+// address gets no line. The fallback is named when it answered in the run and is away too: beside the first
+// address, or alone where that one is local.
 func TestNoteEmbeddingsNamesAHostAwayFromThisOne(t *testing.T) {
 	shown, ok := service.ShowEndpoint("https://u:p@api.example.com/v1")
 	require.True(t, ok)
 	sent, failed, pending := 5, 1, 2
 	away := service.EmbeddingsReport{Endpoint: &shown, Model: "m", Sent: &sent, Failed: &failed, Pending: &pending}
+	const first, mirror = "https://u:p@api.example.com/v1", "https://u:p@mirror.example.com/v1"
 	var b bytes.Buffer
-	noteEmbeddings(&b, away, "https://u:p@api.example.com/v1", pending)
-	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL): "+
-		"every text of the bundle reached that provider\n", b.String())
+	noteEmbeddings(&b, away, first, "", false, pending)
+	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL)\n", b.String())
+
+	// The fallback is asked for a batch the first address did not answer in a way that can change.
+	b.Reset()
+	noteEmbeddings(&b, away, first, mirror, true, pending)
+	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL), "+
+		"some of them to its fallback mirror.example.com (CAPSA_EMBEDDINGS_FALLBACK_URL) where api.example.com did not answer\n",
+		b.String())
+	b.Reset()
+	noteEmbeddings(&b, away, first, mirror, false, pending)
+	assert.Equal(t, "the text of 5 chunks was sent to api.example.com (CAPSA_EMBEDDINGS_BASE_URL)\n", b.String(),
+		"a fallback that did not answer is not named: no text reached it")
+	b.Reset()
+	noteEmbeddings(&b, away, "http://127.0.0.1:11434/v1", mirror, true, pending)
+	assert.Equal(t, "the text of some of 5 chunks was sent to the fallback mirror.example.com "+
+		"(CAPSA_EMBEDDINGS_FALLBACK_URL): 127.0.0.1:11434 did not answer\n", b.String(),
+		"a local first address, and a fallback away from this one that answered")
+	b.Reset()
+	noteEmbeddings(&b, away, "http://127.0.0.1:11434/v1", mirror, false, pending)
+	assert.Empty(t, b.String(), "a local first address and a fallback that was never asked: nothing left this host")
+	b.Reset()
+	noteEmbeddings(&b, away, "http://127.0.0.1:11434/v1", "http://ollama:11434/v1", true, pending)
+	assert.Empty(t, b.String(), "both local: nothing left this host, whichever answered")
 
 	// A loopback or a private address, and a single-label service name: the doctor's rule of a local connection.
 	for _, raw := range []string{"http://127.0.0.1:11434/v1", "http://[::1]:11434/v1", "http://10.0.0.5:11434/v1",
 		"http://192.168.1.2:8080/v1", "http://ollama:11434/v1", "http://localhost:11434/v1"} {
 		b.Reset()
-		noteEmbeddings(&b, away, raw, pending)
+		noteEmbeddings(&b, away, raw, "", false, pending)
 		assert.Empty(t, b.String(), raw)
 	}
 
-	// Nothing sent: no line, wherever the provider is.
+	// Nothing sent: no line, wherever the provider is, and whatever answered.
 	zero := 0
 	b.Reset()
-	noteEmbeddings(&b, service.EmbeddingsReport{Endpoint: &shown, Sent: &zero}, "https://api.example.com/v1", pending)
+	noteEmbeddings(&b, service.EmbeddingsReport{Endpoint: &shown, Sent: &zero}, first, mirror, true, pending)
 	assert.Empty(t, b.String())
 
 	// No endpoint: the chunks wait, `capsa stats` counts them. An import that went to a server says nothing.
 	b.Reset()
-	noteEmbeddings(&b, service.EmbeddingsReport{Note: service.EmbeddingsNone}, "", 7)
+	noteEmbeddings(&b, service.EmbeddingsReport{Note: service.EmbeddingsNone}, "", "", false, 7)
 	assert.Equal(t, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): 7 chunks wait for a vector "+
 		"and `capsa stats` counts them (pending_chunks); nothing left this host\n", b.String())
 	b.Reset()
-	noteEmbeddings(&b, service.EmbeddingsReport{Note: embeddingsServerNote}, "", 7)
+	noteEmbeddings(&b, service.EmbeddingsReport{Note: embeddingsServerNote}, "", "", false, 7)
 	assert.Empty(t, b.String())
 }
 

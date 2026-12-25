@@ -158,6 +158,9 @@ type Service struct {
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
+	// fallbackAnswered counts the calls the fallback endpoint answered since the process started: the texts of
+	// each reached the second address, as the import's line names it (FallbackAnswered). A count, never a text.
+	fallbackAnswered atomic.Int64
 	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
 	baseStores *baseStores
 	// journal is the journal — journal.go: a call's row and a token's last use; *Service keeps the journal's six
@@ -211,14 +214,16 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// A failover endpoint says when it answered: by host, an identifier, at debug.
+	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
+		webhookClient: newWebhookClient()}
+	// A failover endpoint says when it answered: by host, an identifier, at debug — and the count stands by
+	// the import's line, which names the second address only when a text reached it.
 	if fo := failoverOf(provider); fo != nil {
 		fo.OnFallback = func(host string) {
+			svc.fallbackAnswered.Add(1)
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
-		webhookClient: newWebhookClient()}
 	svc.journal = newJournal(repo, logger)
 	svc.queryLog = newQueryLog(repo, logger, svc)
 	svc.console = newConsole(repo, repo, logger, cfg.EnvAdmin, svc)
@@ -326,6 +331,11 @@ func (s *Service) CloseBaseStores() error {
 }
 
 // failoverOf is the failover under a provider, if there is one: the provider itself, or the one its query cache wraps.
+// FallbackAnswered says whether the fallback endpoint answered a call since this process started: the texts
+// of that call reached the second address, where the first one did not answer in a way that can change. False
+// without a fallback, and until it answers.
+func (s *Service) FallbackAnswered() bool { return s.fallbackAnswered.Load() > 0 }
+
 func failoverOf(p embed.Provider) *embed.Failover {
 	switch v := p.(type) {
 	case *embed.Failover:

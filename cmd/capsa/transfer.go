@@ -167,8 +167,13 @@ func importRemote(cmd *cobra.Command, c *cli, plan door, dir, slug string, opts 
 	if err != nil {
 		return fmt.Errorf("import: %w", err)
 	}
-	printJSON(importReport{ImportStats: st, Indexing: serverIndexing,
-		Embeddings: service.EmbeddingsReport{Note: embeddingsServerNote}})
+	// The server's `embeddings` object is the document's. A server whose answer carries none keeps the note:
+	// the chunks are its worker's, and the endpoint is the server's.
+	emb := service.EmbeddingsReport{Note: embeddingsServerNote}
+	if st.Embeddings != nil {
+		emb = *st.Embeddings
+	}
+	printJSON(importReport{ImportStats: st.ImportStats, Indexing: serverIndexing, Embeddings: emb})
 	noteLint(cmd.ErrOrStderr(), st.Lint)
 	// A prune refused above the line is no failed import: the files are stored, the document is whole and the
 	// refusal is the command's error. The route's document carries the count, never a path.
@@ -199,11 +204,18 @@ func importQuery(opts service.ImportOptions) url.Values {
 	return q
 }
 
+// routeImport is the route's document as the client reads it: the import's counts and — from a server that
+// answers it — `embeddings`, where the chunks' text will go. A pointer: an older server's answer has no such key.
+type routeImport struct {
+	service.ImportStats
+	Embeddings *service.EmbeddingsReport `json:"embeddings"`
+}
+
 // postArchive sends the directory as the archive of an import and reads the route's document. The body is
 // the walk itself: the directory is packed as it is read, in a goroutine of its own, and the request's end
 // closes it. A walk that fails is the error, whoever answered first.
-func (r *remote) postArchive(cmd *cobra.Command, slug string, q url.Values, dir string) (service.ImportStats, error) {
-	var st service.ImportStats
+func (r *remote) postArchive(cmd *cobra.Command, slug string, q url.Values, dir string) (routeImport, error) {
+	var st routeImport
 	pr, pw := io.Pipe()
 	packed := make(chan error, 1)
 	go func() { packed <- packDir(pw, dir) }()

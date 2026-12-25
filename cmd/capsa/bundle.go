@@ -108,7 +108,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 					noteSecrets(cmd.ErrOrStderr(), gate)
 				}
 				if st != nil {
-					c.printImport(cmd, &importReport{ImportStats: *st,
+					c.printImport(cmd, svc, &importReport{ImportStats: *st,
 						Embeddings: svc.EmbeddingsOf(nil, st.Pending), Analyzed: refresh(), Error: err.Error()})
 				}
 				return fmt.Errorf("import: %w", err)
@@ -116,10 +116,13 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 			report := importReport{ImportStats: *st}
 			// The sidecar's vectors go in before the indexing step, so only what is left is embedded.
 			if report.Vectors, err = svc.ImportVectors(cmd.Context(), slug, dir); err != nil {
-				report.Embeddings = svc.EmbeddingsOf(nil, pendingOf(cmd.Context(), svc, slug))
+				// Pending is counted again: the sidecar's pages are stored one after another, and a run that stopped
+				// may have stored some — the document's two counts say the same thing.
+				report.Pending = pendingOf(cmd.Context(), svc, slug)
+				report.Embeddings = svc.EmbeddingsOf(nil, report.Pending)
 				report.Analyzed = refresh()
 				report.Error = err.Error()
-				c.printImport(cmd, &report)
+				c.printImport(cmd, svc, &report)
 				return fmt.Errorf("import: %w", err)
 			}
 			if report.Vectors.Note != "" {
@@ -132,7 +135,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 					report.Embeddings = svc.EmbeddingsOf(&report.IndexResult, report.Pending)
 					report.Analyzed = refresh()
 					report.Error = err.Error()
-					c.printImport(cmd, &report)
+					c.printImport(cmd, svc, &report)
 					return fmt.Errorf("import: %w", err)
 				}
 				report.Embeddings = svc.EmbeddingsOf(&report.IndexResult, report.Pending)
@@ -146,7 +149,7 @@ frontmatter, a note without a type is a Document. It converts once, at the door;
 			}
 			// Before the document goes out, so the next search is planned on what is stored now.
 			report.Analyzed = refresh()
-			c.printImport(cmd, &report)
+			c.printImport(cmd, svc, &report)
 			noteLint(cmd.ErrOrStderr(), st.Lint)
 			if aboveLine {
 				// err is the last step's by now: the refusal itself is the error, its paths after its line.
@@ -273,10 +276,12 @@ type importReport struct {
 	Embeddings service.EmbeddingsReport `json:"embeddings"`
 }
 
-// printImport writes an import's document and says on stderr where the chunks' text went.
-func (c *cli) printImport(cmd *cobra.Command, report *importReport) {
+// printImport writes an import's document and says on stderr where the chunks' text went — the first
+// address, and the fallback's when it answered in this run.
+func (c *cli) printImport(cmd *cobra.Command, svc *service.Service, report *importReport) {
 	printJSON(report)
-	noteEmbeddings(cmd.ErrOrStderr(), report.Embeddings, c.cfg.EmbeddingsBaseURL, report.Pending)
+	noteEmbeddings(cmd.ErrOrStderr(), report.Embeddings, c.cfg.EmbeddingsBaseURL, c.cfg.EmbeddingsFallbackURL,
+		svc.FallbackAnswered(), report.Pending)
 }
 
 // embedAfterImport is the indexing step of `capsa import`: a refused chunk is no failure of it. Why nothing
