@@ -184,7 +184,7 @@ var (
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
 		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version, or substitute one literal text inside it (find, replace_with); or set or clear one frontmatter key (set, clear). " +
-			"Does not edit a task (task_update). expected_version, when given, must be the current version.",
+			"Does not edit a task (task_update).",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
 	}

@@ -24,7 +24,18 @@ func TestDeprecateFilterSchemaIsTheSearchs(t *testing.T) {
 	for _, name := range deprecateChoosing {
 		require.Contains(t, search.Properties, name, "memory_search's argument")
 		require.Contains(t, deprecate.Properties, name, "memory_deprecate's argument")
-		assert.JSONEq(t, string(search.Properties[name]), string(deprecate.Properties[name]), name)
+		// The search's entry — its bounds whole, never a second spelling — with its description a pointer: the
+		// full text stands in memory_search's alone, and the catalog does not carry it twice.
+		var from, to map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(search.Properties[name], &from), name)
+		require.NoError(t, json.Unmarshal(deprecate.Properties[name], &to), name)
+		assert.Equal(t, `"`+asSearchDesc+`"`, string(to[keyDescription]), "%s points at memory_search's description", name)
+		delete(from, keyDescription)
+		delete(to, keyDescription)
+		assert.Len(t, to, len(from), "%s: the search's keys, and no other", name)
+		for key, bound := range from {
+			assert.JSONEq(t, string(bound), string(to[key]), "%s.%s, the search's bound", name, key)
+		}
 	}
 	for _, name := range []string{"query", "limit", "mode", "include_deprecated", "fields"} {
 		assert.NotContains(t, deprecate.Properties, name, "the search's own, never the filter's")
