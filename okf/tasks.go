@@ -69,6 +69,37 @@ func (c *Concept) TaskRank() *int64 {
 	return nil
 }
 
+// AssignKey holds a task's addressee: ONE login, as the accounts of the installation are named. A task that
+// carries none, or an empty value, is addressed to nobody: whoever asks may claim it.
+const AssignKey = "x-capsa-assign"
+
+// TaskAssign returns the addressee the file names by AssignKey, as written and trimmed: empty when the key is
+// absent, empty or blank, and when its value is not one login on one line (TaskAssignMalformed says so). Another
+// type carries none. Whether an installation has the account is the write's to judge: the linter reads a directory,
+// never a base.
+func (c *Concept) TaskAssign() string {
+	if c.Type != TaskType || c.TaskAssignMalformed() {
+		return ""
+	}
+	s, _ := c.Frontmatter[AssignKey].(string)
+	return strings.TrimSpace(s)
+}
+
+// TaskAssignMalformed reports whether the file carries AssignKey in a form that is not one login: a list, a
+// second line, a mapping or another type. The linter warns (CAPSA-W013) and a write refuses the file. An absent
+// key and an empty value are well formed.
+func (c *Concept) TaskAssignMalformed() bool {
+	if c.Type != TaskType {
+		return false
+	}
+	v, ok := c.Frontmatter[AssignKey]
+	if !ok || v == nil {
+		return false
+	}
+	s, isString := v.(string)
+	return !isString || strings.ContainsAny(s, "\n\r\u2028\u2029")
+}
+
 // DependsOn returns the dependencies as concept ids, normalized, in the order written and without
 // repeats; a scalar counts as a list of one (§11.2). An entry that does not normalize is dropped:
 // it cannot be a concept of the bundle.

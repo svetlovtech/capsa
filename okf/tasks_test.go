@@ -83,6 +83,37 @@ func TestDependsOn(t *testing.T) {
 	assert.Equal(t, []string{tasksB}, c.DependsOn())
 }
 
+// A task carries one addressee or none: an absent key, a null, an empty and a blank value are nobody, and a
+// value is read as written, trimmed. A list, a mapping, a number, a boolean and a second line are another form —
+// no addressee, and malformed; a concept of another type carries none, whatever its file says.
+func TestTaskAssign(t *testing.T) {
+	for name, tc := range map[string]struct {
+		frontmatter string
+		want        string
+		malformed   bool
+	}{
+		"absent":       {"type: Task\n", "", false},
+		"null":         {"type: Task\nx-capsa-assign:\n", "", false},
+		"empty string": {"type: Task\nx-capsa-assign: ''\n", "", false},
+		"blank":        {"type: Task\nx-capsa-assign: '  '\n", "", false},
+		"one login":    {"type: Task\nx-capsa-assign: alice\n", "alice", false},
+		"trimmed":      {"type: Task\nx-capsa-assign: ' alice '\n", "alice", false},
+		"list":         {"type: Task\nx-capsa-assign: [alice, bob]\n", "", true},
+		"list of one":  {"type: Task\nx-capsa-assign: [alice]\n", "", true},
+		"mapping":      {"type: Task\nx-capsa-assign: {a: b}\n", "", true},
+		"number":       {"type: Task\nx-capsa-assign: 7\n", "", true},
+		"boolean":      {"type: Task\nx-capsa-assign: true\n", "", true},
+		"second line":  {"type: Task\nx-capsa-assign: |\n  alice\n  bob\n", "", true},
+		"other type":   {"type: Playbook\nx-capsa-assign: [alice]\n", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := parse(t, "tasks/x", fmOpen+tc.frontmatter+"---\nbody\n")
+			assert.Equal(t, tc.want, c.TaskAssign())
+			assert.Equal(t, tc.malformed, c.TaskAssignMalformed())
+		})
+	}
+}
+
 func TestTaskStatus(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typ, status string

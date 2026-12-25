@@ -115,15 +115,18 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-W010` | warning | capsa: hygiene | An external URL of a concept — a `resource`, a source's `resource`, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (`capsa lint --dir --check-urls`): without it the linter asks nothing. A finding prints the URL without its query and without its fragment, and nothing of the answer. |  |
 | `CAPSA-W011` | warning | capsa: hygiene | A line, or a value of the frontmatter, looks like personal data: an email address, a phone number, a bank card number, a passport-like number. capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor — `sources[].author` (§5.1), `generated.by` and a `verified` event's `by` (§5.2) — is the bundle's own record and no finding. The message names the kind and the place — the key, or the line — and never the value; `--fix` offers nothing. |  |
 | `CAPSA-W012` | warning | capsa: hygiene | The bundle's manifest names, for the concept's type (x-capsa-required in the root index.md), a frontmatter field the concept does not carry. memory_store does not check it. |  |
+| `CAPSA-W013` | warning | capsa: Task | A Task's x-capsa-assign is not one login on one line: a list, a second line or another form. A write refuses the file. |  |
 | `CAPSA-I019` | info | capsa: hygiene | The body is over 400 words: the 90th percentile of the words of a document's body on the public corpus, rounded to the next hundred. Split it in concepts that each hold one thing, linked. |  |
 
-62 rules: 5 errors, 37 warnings, 20 infos. `capsa lint --rules` prints the same
+63 rules: 5 errors, 38 warnings, 20 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
 spec is silent about). The Task model is `type: Task` with
-`x-capsa-depends-on: [ids]` (concept ids, bundle-relative, without `.md`) and
-the statuses `open`, `in_progress`, `done`, `failed`, `cancelled`.
+`x-capsa-depends-on: [ids]` (concept ids, bundle-relative, without `.md`),
+`x-capsa-assign: <login>` (one addressee, an account of the installation; absent
+is nobody) and the statuses `open`, `in_progress`, `done`, `failed`,
+`cancelled`.
 
 A finding may quote a heading, a key, a link target, an actor string or a
 vocabulary value of the file it names — never body prose — and it goes back

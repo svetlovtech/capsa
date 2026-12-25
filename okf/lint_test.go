@@ -299,6 +299,16 @@ func TestLintRules(t *testing.T) {
 			want: nil, noWant: []string{ruleCapsaW004}},
 		{name: "task without a rank", files: map[string]string{tName: concept(strings.Replace(titled("A task without a rank"), "type: Playbook", "type: Task", 1), "# T\n")},
 			want: nil, noWant: []string{ruleCapsaW004}},
+		{name: "task addressee that is a list", files: map[string]string{tName: concept(strings.Replace(titled("A task with two addressees"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: [alice, bob]\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee on a second line", files: map[string]string{tName: concept(strings.Replace(titled("A task with a folded addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: |\n  alice\n  bob\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee that is one login", files: map[string]string{tName: concept(strings.Replace(titled("A task with an addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: alice\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW013}},
+		{name: "task addressee that is empty", files: map[string]string{tName: concept(strings.Replace(titled("A task with no addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign:\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW013}},
+		{name: "an addressee on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with addressees")+"x-capsa-assign: [alice, bob]\n", "# T\n")},
+			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW013}},
 		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a rank")+"x-capsa-rank: five\n", "# T\n")},
 			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW004}},
 
@@ -671,7 +681,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 62)
+	require.Len(t, rules, 63)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
