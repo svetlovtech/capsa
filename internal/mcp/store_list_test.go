@@ -238,7 +238,8 @@ func TestStoreListStoresAllInOneRequest(t *testing.T) {
 			assert.Len(t, n["related"], 2, "the other two of the list")
 			delete(a.Stored[i], "near")
 		}
-		assert.Equal(t, map[string]any{"path": path, "version": float64(1), "created": true, "changed": true, "status": "stable", "trust_tier": "unverified"},
+		// The list made the bundle: each item says so.
+		assert.Equal(t, map[string]any{"path": path, "version": float64(1), "created": true, "changed": true, "status": "stable", "trust_tier": "unverified", "bundle_created": true},
 			a.Stored[i], "item %d", i)
 		assert.Equal(t, 1, versionOf(t, e, path), "%s is stored at version 1", path)
 	}

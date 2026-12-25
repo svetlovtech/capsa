@@ -25,6 +25,7 @@ func theWriteCreatesItsBundle(t *testing.T, newStore Factory) {
 		store.WriteOptions{Audit: &store.AuditRow{Actor: actorAgent, Action: actionConceptPut}})
 	require.NoError(t, err)
 	assert.True(t, res.Created)
+	assert.True(t, res.BundleCreated, "the write's request made the bundle's row")
 	stored, err := r.GetBundle(ctx, "fresh")
 	require.NoError(t, err)
 	assert.Equal(t, draft.ID, stored.ID, "the draft's uuid")
@@ -35,6 +36,16 @@ func theWriteCreatesItsBundle(t *testing.T, newStore Factory) {
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+
+	// A draft under a slug that stands by now — the row another request made — is written into that one, and the
+	// write did not make the bundle.
+	again := store.DraftBundle("fresh", "Fresh", "", "0.3", nil)
+	adopted, err := r.UpsertConceptIn(ctx, coreConcept(again.ID, "b", typeOne), again, actorAgent, store.WriteOptions{})
+	require.NoError(t, err)
+	assert.False(t, adopted.BundleCreated, "the bundle stood: this write did not make it")
+	standing, err := r.GetBundle(ctx, "fresh")
+	require.NoError(t, err)
+	assert.Equal(t, draft.ID, standing.ID, "the row that stood is the one written into")
 
 	// A refused write — a version expected of a concept that is not there —
 	// writes nothing, not even the bundle.
