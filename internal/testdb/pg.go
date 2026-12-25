@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,8 +63,11 @@ var pgEphemeral = []string{"-c", "fsync=off", "-c", "max_wal_size=32MB"}
 const serverLogName = "server.log"
 
 // templateDatabase is the template: the database every test's database is a copy of, as a base of its own is a copy
-// of the product's. Its name is the stand's own, beside the product's, so the two never meet on one server.
-const templateDatabase = "capsa_test_template"
+// of the product's. Its name is the stand's own, beside the product's, so the two never meet on one server; and it
+// carries the binary's pid, as every test database's does, so on a server shared by test binaries each stands its
+// own and takes away its own alone — never one under another binary's test. A binary that ends before its stop
+// leaves its template on an adopted server, as it leaves the databases of its tests.
+var templateDatabase = fmt.Sprintf("capsa_test_template_%d", os.Getpid())
 
 // errNoPGServer: no way to get at a PostgreSQL server was found. The test that met it is skipped; anything else is fatal.
 var errNoPGServer = errors.New("no PostgreSQL server for the tests")
@@ -179,10 +183,13 @@ type pgServer struct {
 	template string
 	// volume is the Docker volume that holds the cluster, "" when there is none.
 	volume string
-	// next is the number of the last database made.
-	next int
-	mu   sync.Mutex
+	mu     sync.Mutex
 }
+
+// named counts the databases the binary has named, on each of its servers alike. A name is the binary's pid and
+// this number's, never a server handle's: two handles to one server — the binary's own, and one a test adopts
+// beside it — do not ask for one name while the first database of it may still stand, its drop on the background's way.
+var named atomic.Uint64
 
 var (
 	// pgMu guards the publication of the binary's two servers against their stop: a start holds it from its first
@@ -318,8 +325,9 @@ func (s *pgServer) makeTemplate(ctx context.Context) error {
 
 // ensureTemplate stands the template before a database is copied from it. A server of the binary's own has it
 // made once, at its first database, and brought to the head of the migrations by what OnTemplate named. An
-// adopted server is shared by test binaries, a test at a time under the testlock: the end of another binary takes
-// the template away between two tests, so it is asked for at every database, and one that stands is used as it is.
+// adopted server is shared by test binaries, a test at a time under the testlock: there the template is the
+// binary's own by its name, and no other binary stands it or takes it away. It is asked for at every database all
+// the same, and one that stands under the name is used as it is — one left by a binary that ended before its stop.
 func (s *pgServer) ensureTemplate(ctx context.Context) error {
 	s.mu.Lock()
 	own := s.template != "" && !s.shared
@@ -460,10 +468,7 @@ func (s *pgServer) name(tb testing.TB) string {
 	if s.shared {
 		testlock.Hold(tb, s.dsn)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.next++
-	return fmt.Sprintf("capsa_test_%d_%d", os.Getpid(), s.next)
+	return fmt.Sprintf("capsa_test_%d_%d", os.Getpid(), named.Add(1))
 }
 
 // handle is the test's database by its name: the drop is the cleanup's, and it is handed to the background.
@@ -480,8 +485,8 @@ func (s *pgServer) handle(tb testing.TB, name string) *PG {
 }
 
 // copyDatabase makes the test's database a copy of the template, as a base of its own is made from the product's.
-// On a server shared by test binaries the template may be taken away between the ask for it and this statement:
-// the copy is made once more after the template stands again.
+// On a server shared by test binaries a template may be gone between the ask for it and this statement — one left
+// there, taken away by hand: the copy is made once more after the template stands again.
 func (s *pgServer) copyDatabase(ctx context.Context, name string) error {
 	err := s.createDatabase(ctx, name)
 	if err == nil || !s.shared || !refusedAs(err, "3D000") {
@@ -896,8 +901,9 @@ func waitPGReady(ctx context.Context, srv *pgServer, ch *child) error {
 	}
 }
 
-// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running, without
-// the template that stands on it. A container and its anonymous volumes go in one command: nothing is left to docker run's --rm, which acts only
+// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running, without the
+// binary's template on it — its own by its name, so no other binary's goes, and none under another binary's test.
+// A container and its anonymous volumes go in one command: nothing is left to docker run's --rm, which acts only
 // when the container exits by itself.
 func (s *pgServer) stop(ctx context.Context) {
 	s.mu.Lock()

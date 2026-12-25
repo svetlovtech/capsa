@@ -54,6 +54,16 @@ func TestTwoHandlesAreTwoDatabases(t *testing.T) {
 	require.False(t, hasProbe(t.Context(), t, second.DB(t)))
 }
 
+// A name is the binary's, never a handle's: two handles to one server — the binary's own and one a test adopts
+// beside it — do not ask for one name, as each would counting from its own first. A database of a name handed to
+// the background may still stand while the second handle asks.
+func TestTwoHandlesToOneServerNeverNameAlike(t *testing.T) {
+	first := (&pgServer{}).name(t)
+	second := (&pgServer{}).name(t)
+	require.Equal(t, fmt.Sprintf("capsa_test_%d_1", os.Getpid()), first, "the binary's first database is the number one")
+	require.NotEqual(t, first, second, "a second handle's first is not the first handle's first")
+}
+
 // The database is dropped with the test: nothing of it is left on the server.
 func TestPGDatabaseIsDroppedWithTheTest(t *testing.T) {
 	srv, err := sharedPG()
