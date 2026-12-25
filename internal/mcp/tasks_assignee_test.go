@@ -17,8 +17,9 @@ import (
 // no account of the installation is refused, naming it; task_update assigns and clears; task_list by an
 // addressee and no bundle reads every bundle the token reads, the bundles in the order of their slugs, its
 // cursor bound to the addressee; mine is the login of the account a token was made for, and the empty
-// page from a token of the installation; task_claim by path of a task addressed to another account is
-// refused with the addressee named, and next passes over it.
+// page from a token of the installation — which issues no cursor and refuses one given; task_claim by
+// path of a task addressed to another account is refused with the addressee named, and next passes
+// over it.
 func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
@@ -118,6 +119,11 @@ func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	assert.Empty(t, last[keyTasks], "nothing waits after the last row")
 	assert.Empty(t, last["next_cursor"])
 	assert.Contains(t, bob.fails(toolTaskList, `{"assignee":"ada","limit":1,"cursor":`+js(next)+`}`), "another listing")
+	// That cursor, given beside the mine of a token of the installation, is refused the same way: the empty
+	// page issues no cursor, so one given is another listing's — over every bundle and in one bundle alike.
+	for _, args := range []string{`{"assignee":"mine","cursor":`, `{"assignee":"mine","bundle":"other","cursor":`} {
+		assert.Contains(t, e.fails(toolTaskList, args+js(next)+`}`), "another listing", args)
+	}
 
 	// A claim by path of a task addressed to another account is refused, the addressee named — a token of the
 	// installation has no account; next passes over it; the addressee's own claims are as any claim.

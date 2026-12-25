@@ -296,7 +296,11 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	assignee, asked := t.taskAssignee(&in, tok)
 	if asked && assignee == "" {
 		// mine from a token of the installation: the caller has no account, and no task is addressed to one — the
-		// empty page, a bundle named or none.
+		// empty page, a bundle named or none. The page issues no cursor, so one given is another listing's: refused
+		// here as on every other path, before the page is answered.
+		if in.Cursor != "" {
+			return t.door.Invalid("task_list", taskCursorAnother), out, nil
+		}
 		return nil, taskListOutput{Tasks: []service.TaskView{}}, nil
 	}
 	// An addressee and no bundle: every bundle the token reads, each by its own order.
@@ -361,10 +365,14 @@ func (t *tools) taskListAfter(in *taskListInput, assignee string) (bundle, after
 	}
 	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee), in.Prefix, in.Status)
 	if !ok || in.Bundle != "" && bundle != in.Bundle {
-		return "", "", t.door.Invalid("task_list", "the cursor belongs to another listing (another addressee, scope, status or prefix); start again without it")
+		return "", "", t.door.Invalid("task_list", taskCursorAnother)
 	}
 	return bundle, after, nil
 }
+
+// taskCursorAnother is the refusal of a cursor of another listing — another addressee, scope, status or prefix:
+// it is not continued. The listing that answers the empty page issues no cursor, and refuses one the same way.
+const taskCursorAnother = "the cursor belongs to another listing (another addressee, scope, status or prefix); start again without it"
 
 // taskListFitted is the page as answered: the service pages by the limit; the byte budget may cut the page
 // shorter, and the cursor follows the last row kept. A page with rows of which none fits is refused, naming the
