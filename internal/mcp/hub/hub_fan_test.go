@@ -406,7 +406,7 @@ func TestHubWhoamiAndHealthAskEveryServer(t *testing.T) {
 			require.NoError(t, s.end())
 		})
 	}
-	// Named, carried as HUB1 carries any call.
+	// Named: carried to the server the call names, as every call is.
 	work, home := newSpoke(t, workCatalog), newSpoke(t, homeCatalog)
 	work.answerCall = answeredWith(`{"name":"the work token"}`)
 	s := startHub(t, nil, work.server("work"), home.server("home"))

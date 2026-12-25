@@ -18,7 +18,7 @@ import (
 )
 
 // journalMarked is the text no row of the journal may hold: a concept's path and a search's query carry it.
-const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
+const journalMarked = "MARK-7f3a9c-e5b2"
 
 // TestJournalKeepsACallOfTheAPI: a call of /api/v1 and of /api/admin is a row with the method and the route's
 // pattern — never the raw path — the slug, the status and a wall time; the journal's own read is no row; and

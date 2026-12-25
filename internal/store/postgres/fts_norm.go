@@ -11,8 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The word search's normalisation (CAPSA_FTS_NORM, on by default). The word search indexes without stemming and
-// names no language, so a Russian question in another case than the document finds it by the luck of an exact form.
+// The word search's normalisation (CAPSA_FTS_NORM, on by default). The word search's plain index, over a chunk's
+// text as written, is without stemming and names no language, so a Russian question in another case than the
+// document finds it by the luck of an exact form.
 // With the setting on, a chunk's normalised heading and text stand in text_norm, under a BM25 index of its own, and
 // the word search asks of that column, the query made by the same normaliser — once no chunk of the database
 // waits for its column: a chunk written while the setting was off is found through its text until the pass has
