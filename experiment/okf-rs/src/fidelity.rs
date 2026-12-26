@@ -60,7 +60,7 @@ impl Dumper<'_> {
         self.facts(
             rel,
             "tags",
-            &c.tags.iter().map(|t| s(t)).collect::<Vec<_>>(),
+            &c.tags.iter().map(|t| s(t.as_str())).collect::<Vec<_>>(),
         );
         self.fact(rel, "status", &s(&c.status));
         self.fact(rel, "current", &bool_(c.is_current()));
@@ -71,7 +71,7 @@ impl Dumper<'_> {
         self.facts(
             rel,
             "links",
-            &c.links.iter().map(|t| s(t)).collect::<Vec<_>>(),
+            &c.links.iter().map(|t| s(t.as_str())).collect::<Vec<_>>(),
         );
         let stale_after = c
             .stale_after
