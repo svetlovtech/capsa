@@ -427,21 +427,22 @@ pub fn links_of(body: &str) -> Vec<String> {
     out
 }
 
-/// `[text](target)` and `[text](target "title")`; the first group is the `!` of an image.
+/// `[text](target)` and `[text](target "title")`; the first group is the `!` of an image. Go's `\s` is
+/// the five ASCII white-space characters, so the classes are written out.
+const INLINE_LINK: &str =
+    r#"(!?)\[[^\]]*\]\([ \t\n\f\r]*([^) \t\n\f\r]+)(?:[ \t\n\f\r]+(?:"[^"]*"|'[^']*'))?[ \t\n\f\r]*\)"#;
+
 fn inline_link() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"(!?)\[[^\]]*\]\([ \t\n\f\r]*([^) \t\n\f\r]+)(?:[ \t\n\f\r]+(?:"[^"]*"|'[^']*'))?[ \t\n\f\r]*\)"#)
-            .expect("a constant pattern")
-    })
+    RE.get_or_init(|| Regex::new(INLINE_LINK).expect("a constant pattern"))
 }
 
 /// A reference-style definition, `[id]: target`; a footnote definition (`[^id]: text`) is not one.
+const REF_DEF: &str = r#"(?m)^ {0,3}\[[^\]^][^\]]*\]:[ \t\n\f\r]*([^ \t\n\f\r]+)"#;
+
 fn ref_def() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?m)^ {0,3}\[[^\]^][^\]]*\]:[ \t\n\f\r]*([^ \t\n\f\r]+)").expect("a constant pattern")
-    })
+    RE.get_or_init(|| Regex::new(REF_DEF).expect("a constant pattern"))
 }
 
 /// Go's `filepath.ToSlash`: every backslash a slash.
@@ -453,15 +454,20 @@ fn filepath_slash(p: &str) -> String {
 mod tests {
     use super::*;
 
-    fn block(content: &str) -> (String, String, String, String) {
-        let (front, body) = split_frontmatter(content).expect("a concept");
-        (front.open.clone(), front.text(), front.close.clone(), body.to_string())
-    }
-
     #[test]
     fn frontmatter_as_the_file_holds_it() {
-        assert_eq!(block("---\ntype: Note\r\n---\r\nBody\r\n"), ("---\n".into(), "type: Note\n".into(), "---\r\n".into(), "Body\r\n".into()));
-        assert_eq!(block("\u{feff}---\ntype: Note\n---\n"), ("\u{feff}---\n".into(), "type: Note\n".into(), "---\n".into(), "".into()));
+        let (open, text, close, body) = block("---\ntype: Note\r\n---\r\nBody\r\n");
+        assert_eq!(open, "---\n");
+        assert_eq!(text, "type: Note\n");
+        assert_eq!(close, "---\r\n");
+        assert_eq!(body, "Body\r\n");
+
+        let (open, text, close, body) = block("\u{feff}---\ntype: Note\n---\n");
+        assert_eq!(open, "\u{feff}---\n");
+        assert_eq!(text, "type: Note\n");
+        assert_eq!(close, "---\n");
+        assert_eq!(body, "");
+
         assert_eq!(split_frontmatter("---\ntype: Note\nbody never closes\n"), None);
         assert_eq!(split_frontmatter("# Title\n"), None);
     }
@@ -491,19 +497,28 @@ mod tests {
             ("concepts", "%20joy.md", "concepts/ joy.md", true),
         ];
         for (dir, target, want, want_in) in cases {
-            assert_eq!(resolve_path(dir, target), (want.to_string(), want_in), "{dir} {target}");
+            assert_eq!(resolve_path(dir, target), (want.to_string(), want_in));
         }
     }
 
     #[test]
     fn the_first_line_of_prose() {
         assert_eq!(first_prose_line("# T\n\n> A quote.\n"), "A quote.");
-        assert_eq!(first_prose_line("```\nnot prose\n```\n| a | b |\n![x](y.png)\n- 1. item\n"), "item");
+        let body = "```\nnot prose\n```\n| a | b |\n![x](y.png)\n- 1. item\n";
+        assert_eq!(first_prose_line(body), "item");
         assert_eq!(first_prose_line("```\nno prose\n"), "");
     }
 
     #[test]
     fn the_links_of_a_body() {
-        assert_eq!(links_of("![img](x.png) [a](b.md) [a](b.md) [a][ref]\n[ref]: /root.md \"title\"\n[^fn]: no"), ["b.md", "/root.md"]);
+        let body = "![img](x.png) [a](b.md) [a](b.md) [a][ref]\n[ref]: /root.md \"t\"\n[^fn]: no";
+        assert_eq!(links_of(body), ["b.md", "/root.md"]);
+    }
+
+    /// The block of a concept file as four strings: the opening line, the text between the delimiters,
+    /// the closing line and the body.
+    fn block(content: &str) -> (String, String, String, String) {
+        let (front, body) = split_frontmatter(content).expect("a concept");
+        (front.open, front.text(), front.close, body.to_string())
     }
 }

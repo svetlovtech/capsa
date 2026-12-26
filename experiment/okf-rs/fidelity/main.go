@@ -95,13 +95,13 @@ func (d *dumper) fail(err error) {
 }
 
 // fact prints one line: the bundle, the path, the field and the value as show writes it.
-func (d *dumper) fact(path, field, value string) {
+func (d *dumper) fact(rel, field, value string) {
 	if d.err == nil {
-		_, d.err = fmt.Fprintf(d.w, "%s\t%s\t%s\t%s\n", d.bundle, path, field, value)
+		_, d.err = fmt.Fprintf(d.w, "%s\t%s\t%s\t%s\n", d.bundle, rel, field, value)
 	}
 }
 
-func (d *dumper) factv(path, field string, v any) { d.fact(path, field, show(v)) }
+func (d *dumper) factv(rel, field string, v any) { d.fact(rel, field, show(v)) }
 
 // ofBundle prints the facts of a bundle: the scan's lists, the root index's manifest, the edges, and of every
 // concept its fields, its frontmatter and its chunks; then the linter's rule ids with their lines.
@@ -161,49 +161,49 @@ func (d *dumper) ofBundle(dir string) {
 
 // concept prints the facts of one parsed concept: every field the product reads, every key of its
 // frontmatter in byte order, and its chunks.
-func (d *dumper) concept(path string, c *okf.Concept) {
-	d.factv(path, "type", c.Type)
-	d.factv(path, "dir", c.Dir)
-	d.factv(path, "title", c.Title)
-	d.factv(path, "description", c.Description)
-	d.factv(path, "tags", c.Tags)
-	d.factv(path, "status", c.Status)
-	d.factv(path, "current", c.IsCurrent())
-	d.factv(path, "stale", c.IsStale(d.now))
-	d.factv(path, "stale_malformed", c.StaleMalformed)
-	d.factv(path, "superseded_by", c.SupersededBy)
-	d.factv(path, "trust_tier", c.TrustTier())
-	d.factv(path, "links", c.Links)
+func (d *dumper) concept(rel string, c *okf.Concept) {
+	d.factv(rel, "type", c.Type)
+	d.factv(rel, "dir", c.Dir)
+	d.factv(rel, "title", c.Title)
+	d.factv(rel, "description", c.Description)
+	d.factv(rel, "tags", c.Tags)
+	d.factv(rel, "status", c.Status)
+	d.factv(rel, "current", c.IsCurrent())
+	d.factv(rel, "stale", c.IsStale(d.now))
+	d.factv(rel, "stale_malformed", c.StaleMalformed)
+	d.factv(rel, "superseded_by", c.SupersededBy)
+	d.factv(rel, "trust_tier", c.TrustTier())
+	d.factv(rel, "links", c.Links)
 	if c.StaleAfter == nil {
-		d.fact(path, "stale_after", "null")
+		d.fact(rel, "stale_after", "null")
 	} else {
-		d.factv(path, "stale_after", *c.StaleAfter)
+		d.factv(rel, "stale_after", *c.StaleAfter)
 	}
 	if c.Generated == nil {
-		d.fact(path, "generated", "null")
+		d.fact(rel, "generated", "null")
 	} else {
-		d.factv(path, "generated", event(*c.Generated))
+		d.factv(rel, "generated", event(*c.Generated))
 	}
 	verified := make([]string, len(c.Verified))
 	for i, e := range c.Verified {
 		verified[i] = event(e)
 	}
-	d.factv(path, "verified", verified)
+	d.factv(rel, "verified", verified)
 	sources := make([]string, len(c.Sources))
 	for i, s := range c.Sources {
 		sources[i] = show(map[string]string{"id": s.ID, "resource": s.Resource, "title": s.Title})
 	}
-	d.factv(path, "sources", sources)
-	d.factv(path, "body", c.Body)
+	d.factv(rel, "sources", sources)
+	d.factv(rel, "body", c.Body)
 	keys := make([]string, 0, len(c.Frontmatter))
 	for k := range c.Frontmatter {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		d.factv(path, "fm."+k, c.Frontmatter[k])
+		d.factv(rel, "fm."+k, c.Frontmatter[k])
 	}
-	d.chunks(path, okf.ChunkBody(c.Body, okf.DefaultChunkOptions()))
+	d.chunks(rel, okf.ChunkBody(c.Body, okf.DefaultChunkOptions()))
 }
 
 // event is a `generated` or `verified` entry as a mapping: `by`, `has_at`, and `at` when it has one.
@@ -215,11 +215,11 @@ func event(e okf.Event) string {
 	return show(m)
 }
 
-func (d *dumper) chunks(path string, cs []okf.Chunk) {
-	d.factv(path, "chunks", len(cs))
+func (d *dumper) chunks(rel string, cs []okf.Chunk) {
+	d.factv(rel, "chunks", len(cs))
 	for _, c := range cs {
-		d.factv(path, fmt.Sprintf("chunk.%d.heading", c.Ord), c.Heading)
-		d.factv(path, fmt.Sprintf("chunk.%d.text", c.Ord), c.Text)
+		d.factv(rel, fmt.Sprintf("chunk.%d.heading", c.Ord), c.Heading)
+		d.factv(rel, fmt.Sprintf("chunk.%d.text", c.Ord), c.Text)
 	}
 }
 
@@ -296,9 +296,9 @@ func (d *dumper) ofSeed(name, fam string, vals []corpusValue) {
 			d.fail(fmt.Errorf("%s: the arguments are a string and two integers", name))
 			return
 		}
-		min, _ := strconv.Atoi(vals[1].text)
-		max, _ := strconv.Atoi(vals[2].text)
-		d.chunks(name, okf.ChunkBody(vals[0].text, okf.ChunkOptions{Min: min, Max: max}))
+		minSize, _ := strconv.Atoi(vals[1].text)
+		maxSize, _ := strconv.Atoi(vals[2].text)
+		d.chunks(name, okf.ChunkBody(vals[0].text, okf.ChunkOptions{Min: minSize, Max: maxSize}))
 	case "FuzzResolvePath":
 		if len(vals) != 2 || vals[0].kind != "string" || vals[1].kind != "string" {
 			d.fail(fmt.Errorf("%s: the arguments are two strings", name))
@@ -321,7 +321,7 @@ type corpusValue struct {
 func corpus(file string) ([]corpusValue, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", filepath.Base(file), err)
 	}
 	var vals []corpusValue
 	for _, l := range strings.Split(string(data), "\n")[1:] {
@@ -550,9 +550,9 @@ func runCompare(goFile, rsFile string, complete bool) int {
 func readDump(file string) (map[factKey][]string, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	out := map[factKey][]string{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
@@ -561,12 +561,12 @@ func readDump(file string) (map[factKey][]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s: a line without a path", file)
 		}
-		path, rest, ok := strings.Cut(rest, "\t")
+		rel, rest, ok := strings.Cut(rest, "\t")
 		if !ok {
 			return nil, fmt.Errorf("%s: a line without a field", file)
 		}
 		field, value, _ := strings.Cut(rest, "\t")
-		k := factKey{bundle, path, field}
+		k := factKey{bundle, rel, field}
 		out[k] = append(out[k], value)
 	}
 	if err := sc.Err(); err != nil {

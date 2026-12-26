@@ -8,6 +8,8 @@
 !*.go
 !cmd/
 !cmd/**
+!experiment/
+!experiment/**
 !internal/
 !internal/**
 !okf/
