@@ -26,8 +26,10 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	const (
 		identifier = "memoryList"
 		byParts    = "memory list"
-		// otherCase is a word of the chunk in another form than it was written: found through the column alone.
+		// otherCase is a word of the chunk in another form than it was written: found through the column alone;
+		// asWritten, the form the chunk holds: found through the text.
 		otherCase = "копией"
+		asWritten = "копия"
 	)
 	s, db := wordsStore(t)
 	ctx := t.Context()
@@ -95,20 +97,24 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	assert.Zero(t, n)
 	pass(0)
 
-	// A store under the first rule — the setting turned off — finds the base made by another: its search reads the
-	// text, and its pass makes every chunk again, whole.
+	// A store on the first rule finds the base made by a newer rule: its search reads the text — a chunk of another
+	// rule waits, a newer one too — and its pass leaves every chunk as the newer rule made them: an older binary
+	// does not undo what a newer one wrote.
 	underRule(s, NormRuleWhole)
 	assert.Empty(t, paths(otherCase), "asked again under another rule: the text is read")
 	assert.True(t, s.normWaiting.Load())
-	pass(2)
-	assert.False(t, s.normWaiting.Load())
+	n, err = s.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "the search's count: a chunk of a newer rule waits too")
+	pass(0)
+	assert.True(t, s.normWaiting.Load(), "the pass made nothing: the chunks wait for the search as before")
 	for _, path := range []string{"notes/one", "notes/two"} {
 		rule, words = ruleAndWords(path)
-		assert.Equal(t, int16(NormRuleWhole), rule, path)
-		assert.Contains(t, words.String, "memorylist", path)
+		assert.Equal(t, int16(NormRuleDigit), rule, path)
+		assert.NotContains(t, words.String, "memorylist", path)
 	}
-	assert.Empty(t, paths(byParts))
-	assert.ElementsMatch(t, []string{"notes/one", "notes/two"}, paths(otherCase))
+	assert.Empty(t, paths(otherCase))
+	assert.ElementsMatch(t, []string{"notes/one", "notes/two"}, paths(asWritten))
 }
 
 // With the normalisation off the rule changes nothing: a write carries no normalised words, whatever the rule, and
@@ -129,4 +135,208 @@ func TestTheRuleIsNothingWithTheNormalisationOff(t *testing.T) {
 	hits, err := s.SearchFTS(ctx, "memorylist", &store.Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
 	assert.Len(t, hits, 1, "as written, through the text")
+}
+
+// The pass makes again a chunk without words and a chunk of an OLDER rule's, and leaves a chunk of a NEWER rule's as
+// it is: its column and its rule stand as they were. The search's gate is not the pass's: a chunk of another rule
+// waits — a newer one too — and while one stands the search reads the text as written, so a term is found as the
+// chunk holds it and a form the normaliser joins is not. Here every search asks again.
+func TestThePassMakesAgainAnOlderRulesChunkAndLeavesANewerRules(t *testing.T) {
+	const (
+		title = "Заголовок заметки"
+		// titleWord is in the title alone: among the words of the first chunk under the store's rule alone.
+		titleWord = "заметки"
+		// asWritten is a word of the text in the form the chunk holds it: found through the text.
+		asWritten = "единственной"
+	)
+	// after is a rule above the store's, as the next one will be: the words it makes are the store's here.
+	const after = NormRuleFirstTitle + 1
+	for _, tc := range []struct {
+		name string
+		rule NormRule
+		// made is what the pass makes again; count what waits for the search — another rule's chunk, a newer one too;
+		// waiting whether the search reads the text after the pass.
+		made    int
+		count   int
+		waiting bool
+	}{
+		{name: "the rule before", rule: NormRuleFirstTitle - 1, made: 1, count: 1},
+		{name: "the store's rule", rule: NormRuleFirstTitle},
+		{name: "a rule after the store's", rule: after, count: 1, waiting: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, db := wordsStore(t)
+			s.normRefresh = 0
+			s.SetNormalisedWords(true)
+			b, err := s.UpsertBundle(ctx, "kb", "Titled", "", "0.3", json.RawMessage(`{}`))
+			require.NoError(t, err)
+			in := &store.Filter{BundleID: b.ID}
+			titledWrite(t, s, b, "notes/one", title, "Заголовок", "Текст единственной секции.")
+			// The chunk as the case's rule made it: the words of the heading and the text alone before the store's rule
+			// — the title came with it —, and with the title from it on.
+			words := normChunkText("", "Заголовок", "Текст единственной секции.", firstChunkOrd, tc.rule)
+			if tc.rule >= NormRuleFirstTitle {
+				words = normChunkText(title, "Заголовок", "Текст единственной секции.", firstChunkOrd, tc.rule)
+			}
+			_, err = db.ExecContext(ctx, `UPDATE chunks k SET text_norm = $1, norm_rule = $2
+				FROM concepts c WHERE c.id = k.concept_id AND c.key = 'kb/notes/one'`, words, int16(tc.rule))
+			require.NoError(t, err)
+			// chunk is the row's rule and words.
+			chunk := func() (int16, string) {
+				t.Helper()
+				var rule int16
+				var w sql.NullString
+				require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
+					WHERE c.key = 'kb/notes/one' AND k.ord = 0`).Scan(&rule, &w))
+				return rule, w.String
+			}
+			// found is whether the search answers the concept to a term.
+			found := func(query string) bool {
+				t.Helper()
+				hits, err := s.SearchFTS(ctx, query, in, 10)
+				require.NoError(t, err)
+				return len(hits) == 1 && hits[0].Path == "notes/one"
+			}
+			wantRule, wantWords := int16(tc.rule), words
+			if tc.made > 0 {
+				wantRule, wantWords = int16(NormRuleFirstTitle), normChunkText(title, "Заголовок", "Текст единственной секции.", firstChunkOrd, NormRuleFirstTitle)
+			}
+
+			n, err := s.CountChunksWithoutNorm(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.count, n, "the search's count: a chunk of another rule waits, a newer one too")
+			made, _, more, err := s.FillTextNorm(ctx, "", 100)
+			require.NoError(t, err)
+			assert.Equal(t, tc.made, made, "the pass's count")
+			assert.False(t, more)
+			assert.Equal(t, tc.waiting, s.normWaiting.Load(), "the pass's end asked the search's question")
+			rule, w := chunk()
+			assert.Equal(t, wantRule, rule)
+			assert.Equal(t, wantWords, w)
+			assert.Equal(t, !tc.waiting, found(titleWord), "the title's word: through the column alone")
+			assert.True(t, found(asWritten), "as written: through the text, and through the column")
+			if tc.waiting {
+				n, err = s.CountChunksWithoutNorm(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, 1, n, "a newer rule's chunk is counted, and is never made again")
+			}
+		})
+	}
+}
+
+// Two binaries over one database — a rolling move from the rule before to the store's — no longer undo each other's
+// words. The newer's pass makes the older's chunks and the older's leaves the newer's as they are: the base converges
+// to the newer rule whichever pass runs first, and stays there while both run on — a write under the older binary
+// gives its chunk the older rule's words, and the newer's next pass takes them again. The older's count still says
+// the newer's chunks wait: it is the search's count, by which it reads their text, and its pass makes nothing.
+func TestTwoRulesOverOneDatabaseConvergeToTheNewer(t *testing.T) {
+	const (
+		heading = "Руководство"
+		text    = "Текст документа не повторяет название."
+		before  = NormRuleFirstTitle - 1
+	)
+	for _, tc := range []struct {
+		name       string
+		newerFirst bool
+	}{
+		{name: "the newer pass, then the older", newerFirst: true},
+		{name: "the older pass, then the newer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			newer, db := wordsStore(t)
+			older, err := New(ctx, db)
+			require.NoError(t, err)
+			underRule(older, before)
+			older.SetNormalisedWords(true)
+			newer.SetNormalisedWords(true)
+			b, err := older.UpsertBundle(ctx, "kb", "Titled", "", "0.3", json.RawMessage(`{}`))
+			require.NoError(t, err)
+			// rows is every chunk's rule and then its words, in the order of the concepts' keys.
+			rows := func() (rules []int16, words []string) {
+				t.Helper()
+				r, err := db.QueryContext(ctx, `SELECT k.norm_rule, COALESCE(k.text_norm, '') FROM chunks k
+					JOIN concepts c ON c.id = k.concept_id ORDER BY c.key, k.ord`)
+				require.NoError(t, err)
+				defer func() { _ = r.Close() }()
+				for r.Next() {
+					var rule int16
+					var w string
+					require.NoError(t, r.Scan(&rule, &w))
+					rules, words = append(rules, rule), append(words, w)
+				}
+				require.NoError(t, r.Err())
+				return rules, words
+			}
+			// base is the rule and the words of every concept's one chunk of the paths, in their order, as the rule
+			// given made them.
+			base := func(paths []string, rule NormRule) (rules []int16, words []string) {
+				rules, words = make([]int16, 0, len(paths)), make([]string, 0, len(paths))
+				for _, path := range paths {
+					rules = append(rules, int16(rule))
+					words = append(words, normChunkText("Название "+path, heading, text, firstChunkOrd, rule))
+				}
+				return rules, words
+			}
+			// pass runs a whole pass of the store given and answers what it made.
+			pass := func(s *Store) int {
+				t.Helper()
+				made, _, more, err := s.FillTextNorm(ctx, "", 100)
+				require.NoError(t, err)
+				assert.False(t, more)
+				return made
+			}
+			// both runs the two passes in the case's order; newerMade is what the newer's makes meanwhile.
+			both := func(newerMade int) {
+				t.Helper()
+				first, second := older, newer
+				if tc.newerFirst {
+					first, second = newer, older
+				}
+				for _, s := range []*Store{first, second} {
+					if s == newer {
+						assert.Equal(t, newerMade, pass(s), "the newer pass makes the older's chunks alone")
+						continue
+					}
+					assert.Zero(t, pass(s), "the older pass leaves the newer's as they are")
+				}
+			}
+			paths := []string{"notes/one", "notes/two"}
+			for _, path := range paths {
+				titledWrite(t, older, b, path, "Название "+path, heading, text)
+			}
+			wantRules, wantWords := base(paths, before)
+			rules, words := rows()
+			require.Equal(t, wantRules, rules, "the base is the older rule's")
+			require.Equal(t, wantWords, words)
+
+			// The newer's pass makes the base; the older's makes nothing, before it or after it; a second pass of each
+			// moves nothing.
+			both(2)
+			both(0)
+			wantRules, wantWords = base(paths, NormRuleFirstTitle)
+			rules, words = rows()
+			assert.Equal(t, wantRules, rules)
+			assert.Equal(t, wantWords, words)
+
+			// A write under the older binary: its chunk carries the older rule's words, and the newer's pass takes them
+			// again — the base converges to the newer rule and never flips back.
+			titledWrite(t, older, b, "notes/three", "Название notes/three", heading, text)
+			both(1)
+			both(0)
+			wantRules, wantWords = base([]string{"notes/one", "notes/three", "notes/two"}, NormRuleFirstTitle) // the order of the keys
+			rules, words = rows()
+			assert.Equal(t, wantRules, rules)
+			assert.Equal(t, wantWords, words)
+			n, err := newer.CountChunksWithoutNorm(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, n, "the newer's count")
+			assert.False(t, newer.normWaiting.Load())
+			n, err = older.CountChunksWithoutNorm(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 3, n, "the older's count is the search's: a chunk of a newer rule waits, and reads its text")
+			assert.True(t, older.normWaiting.Load())
+		})
+	}
 }
