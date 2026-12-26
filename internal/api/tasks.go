@@ -60,7 +60,7 @@ func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, taskCreatedView{
-		Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version,
+		Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version, Assign: v.Assignee,
 	})
 }
 
@@ -220,7 +220,7 @@ func (h *Handler) transition(w http.ResponseWriter, r *http.Request, run func(co
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
+	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee})
 }
 
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +244,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
+	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee})
 }
 
 // ReleaseTask gives a claimed task back; the body may carry a handoff — where the holder stopped and
@@ -273,7 +273,7 @@ func (h *Handler) ReleaseTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := taskReleaseView{Bundle: out.Bundle, Path: out.Path, Status: out.Status, Version: out.Version}
+	view := taskReleaseView{Bundle: out.Bundle, Path: out.Path, Status: out.Status, Version: out.Version, Assign: out.Assignee}
 	if out.Note != nil {
 		view.Note = &taskReleaseNote{ID: out.Note.ID, At: out.Note.At}
 	}
