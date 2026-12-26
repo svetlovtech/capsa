@@ -346,8 +346,8 @@ fn parse_host(scheme: &str, host: &str) -> Option<()> {
 fn parse_addr(s: &[u8]) -> Option<bool> {
     for &c in s {
         match c {
-            b'.' => return Some(parse_ipv4_fields(s)),
-            b':' => return Some(parse_ipv6(s)),
+            b'.' => return parse_ipv4_fields(s).then_some(true),
+            b':' => return parse_ipv6(s).then_some(false),
             b'%' => return None,
             _ => {}
         }
@@ -786,12 +786,12 @@ mod tests {
         }
     }
 
-    /// Go's answers (go1.27.5) for 76 targets: what `url.Parse` refuses is a local path, and what it
+    /// Go's answers (go1.27.5) for 78 targets: what `url.Parse` refuses is a local path, and what it
     /// takes with a scheme is not in the bundle.
     #[test]
     fn a_target_is_a_url_as_go_parses_it() {
         let d = "concepts";
-        let cases: [(&str, &str, &str, bool); 76] = [
+        let cases: [(&str, &str, &str, bool); 78] = [
             (d, ":joy.md", "concepts/:joy.md", true),
             (d, "http://[", "concepts/http:/[", true),
             (d, "http://a:8x/", "concepts/http:/a:8x", true),
@@ -903,6 +903,8 @@ mod tests {
             ),
             (d, "http://@/", "", false),
             (d, "http://jane:p@ssword@google.com", "", false),
+            (d, "http://u@[::1]/", "", false),
+            (d, "http://[1.2.3]/", "concepts/http:/[1.2.3]", true),
             (d, "http://[%25", "concepts/http:/[%", true),
             (d, "http://]", "", false),
             (d, "http://a]", "", false),
