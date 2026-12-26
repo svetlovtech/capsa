@@ -100,9 +100,13 @@ type ReviewFigure struct {
 	Findings int `json:"findings,omitempty"`
 }
 
-// ReviewFinding is one reason a candidate carries: the rule of the linter and its figures.
+// ReviewFinding is one reason a candidate carries: the rule of the linter, its name, and its figures.
 type ReviewFinding struct {
-	Rule    string       `json:"rule"`
+	Rule string `json:"rule"`
+	// Name is the rule's name in the linter's registry — broken-link, concept-island: the word that tells a
+	// rule from another of a like id (OKF-I015 and CAPSA-I015 are two), for a reader that has no table of the
+	// rules. Absent for the reason that no rule of the linter makes.
+	Name    string       `json:"name,omitempty"`
 	Figures ReviewFigure `json:"figures"`
 }
 
@@ -144,10 +148,11 @@ type ReviewPageFigure struct {
 	Digest  string               `json:"digest,omitempty"`
 }
 
-// ReviewPageFinding is one reason a candidate of a page carries: the rule, or the seventh's key, and its
-// figures.
+// ReviewPageFinding is one reason a candidate of a page carries: the rule, or the seventh's key, its name, and
+// its figures.
 type ReviewPageFinding struct {
 	Rule    string           `json:"rule"`
+	Name    string           `json:"name,omitempty"`
 	Figures ReviewPageFigure `json:"figures"`
 }
 
@@ -177,7 +182,7 @@ type ReviewPageOut struct {
 func pageCandidate(c *ReviewCandidate) ReviewPageCandidate {
 	out := ReviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version}
 	for _, f := range c.Reasons {
-		out.Reasons = append(out.Reasons, ReviewPageFinding{Rule: f.Rule, Figures: ReviewPageFigure{ReviewFigure: f.Figures}})
+		out.Reasons = append(out.Reasons, ReviewPageFinding{Rule: f.Rule, Name: f.Name, Figures: ReviewPageFigure{ReviewFigure: f.Figures}})
 	}
 	return out
 }
@@ -238,7 +243,7 @@ func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.Concept
 			if n := len(cand.Reasons); n > 0 && cand.Reasons[n-1].Rule == r.rule {
 				cand.Reasons[n-1].Figures.Findings = max(cand.Reasons[n-1].Figures.Findings, 1) + 1 // said from two on
 			} else {
-				cand.Reasons = append(cand.Reasons, ReviewFinding{Rule: r.rule, Figures: ReviewFigure{AgeDays: ageDays(row.UpdatedAt, now)}})
+				cand.Reasons = append(cand.Reasons, ReviewFinding{Rule: r.rule, Name: ruleName(r.rule), Figures: ReviewFigure{AgeDays: ageDays(row.UpdatedAt, now)}})
 			}
 		}
 	}
@@ -268,6 +273,14 @@ func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.Concept
 	}
 	rev.Total = len(rev.Candidates)
 	return rev
+}
+
+// ruleName is a rule's name in the linter's registry; "" for an id the registry does not hold.
+func ruleName(rule string) string {
+	if r, ok := okf.RuleByID(rule); ok {
+		return r.Name
+	}
+	return ""
 }
 
 // carriesReason tells whether a finding of the rule makes a candidate of the concept: the concept is not
