@@ -124,8 +124,9 @@ func journalHead(ctx context.Context, q querier, conceptID int64, limit int) ([]
 // freely; a lease of another token, ran out or not, refuses with ErrLeaseHeld and names the holder and the end. No
 // Task of that bundle stands at that path: ErrNotFound. The row's detail carries the task's id and what the audit
 // row adds, never the text. No version is written: a note is not a transition. A note by the holder of a live
-// lease renews it between the note and its row, by renewOne — the statement a renewal is made with — and the row
-// says renewed and the lease's end; a ran-out lease, and a writer that holds none, are left as they stand.
+// lease renews it between the note and its row, by renewNoted — a renewal's rule, the clock read as the statement
+// runs, so an end a renewal left meanwhile is not moved backwards — and the row says renewed and the lease's end;
+// a ran-out lease, and a writer that holds none, are left as they stand.
 func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, lease time.Duration, audit store.AuditRow, b *store.Bundle, path string) (store.TaskNote, store.TaskLease, bool, error) {
 	const op = "add task note"
 	text, err := noteText(text, b, path)
@@ -157,7 +158,7 @@ func (s *Store) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text 
 		}
 		note.At, note.Actor, note.Text = utc(at), tokenID, text
 		if lease > 0 {
-			err := tx.QueryRowContext(ctx, renewOne, conceptID, tokenID, lease.Milliseconds()).Scan(l.scan(&id)...)
+			err := tx.QueryRowContext(ctx, renewNoted, conceptID, tokenID, lease.Milliseconds()).Scan(l.scan(&id)...)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 			case err != nil:
