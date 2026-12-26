@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -51,15 +52,24 @@ const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(c.data->>'tit
 	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.text_norm IS NULL OR k.norm_rule <> $2)
 	ORDER BY c.key, k.ord`
 
-// setTextNormSQL is one statement of a fill: each chunk named takes its normalised words and the rule they were made
-// by, only while it has none or another rule's — and only while the row still holds the heading and the text the pass
-// read, sent back beside the words, and its concept the title the pass read: a chunk a write put another text at, or a
-// concept another title, between the read and this statement, is left as that write did — waiting — and the next pass
-// reads it again. The count is the chunks it set.
+// setTextNormSQL is one statement of a fill, the second of its transaction (holdConceptsSQL is the first): each chunk
+// named takes its normalised words and the rule they were made by, only while it has none or another rule's — and only
+// while the row still holds the heading and the text the pass read, sent back beside the words, and its concept the title
+// the pass read: a chunk a write put another text at, or a concept another title, between the read and this statement, is
+// left as that write did — waiting — and the next pass reads it again. The concept's row is held FOR SHARE first: a
+// statement's snapshot is its own, and a row re-read after a wait is re-checked alone, so without that hold the title
+// compared would be the snapshot's. The count is the chunks it set.
 const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $6
 	FROM concepts c, unnest($1::bigint[], $2::int[], $3::text[], $4::text[], $5::text[], $7::text[]) AS v(concept_id, ord, norm, heading, text, title)
 	WHERE c.id = k.concept_id AND COALESCE(c.data->>'title', '') = v.title AND k.concept_id = v.concept_id AND k.ord = v.ord
 		AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text AND (k.text_norm IS NULL OR k.norm_rule <> $6)`
+
+// holdConceptsSQL is the first statement of a fill's transaction: the rows of the batch's concepts, each once, in id
+// order, held FOR SHARE to the commit — the writer's order, a concept's row before its chunks (changeConcept). A write
+// that changed a title and holds its concept makes the fill wait, and the statement that follows takes its snapshot
+// after that commit; a write that comes after waits for the fill, and by its setting clears the words or makes the new
+// ones itself.
+const holdConceptsSQL = `SELECT id FROM concepts WHERE id = ANY($1::bigint[]) ORDER BY id FOR SHARE`
 
 // firstChunkOrd is the ordinal of a concept's first chunk: the chunker numbers a body's sections from 0.
 const firstChunkOrd = 0
@@ -476,9 +486,10 @@ func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk
 	return out, mapErr(rows.Err())
 }
 
-// setTextNorm is one statement of a fill on a batch of chunks: each takes the words of the title, the heading and the
-// text read, and only a row that still holds them (setTextNormSQL). The count is the chunks it set — a chunk rewritten
-// meanwhile is not in it.
+// setTextNorm is one transaction of a fill on a batch of chunks: the rows of the batch's concepts are held FOR SHARE
+// first (holdConceptsSQL), then each chunk takes the words of the title, the heading and the text read, and only a
+// row that still holds them (setTextNormSQL). The count is the chunks it set — a chunk rewritten meanwhile, or whose
+// concept took another title, is not in it.
 func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error) {
 	ids := make([]int64, len(batch))
 	ords := make([]int, len(batch))
@@ -486,14 +497,42 @@ func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error)
 	headings := make([]string, len(batch))
 	texts := make([]string, len(batch))
 	titles := make([]string, len(batch))
+	held, seen := make([]int64, 0, len(batch)), make(map[int64]bool, len(batch))
 	for i, c := range batch {
 		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.title, c.heading, c.text, c.ord, s.normRule)
 		headings[i], texts[i], titles[i] = c.heading, c.text, c.title
+		if !seen[c.conceptID] {
+			seen[c.conceptID] = true
+			held = append(held, c.conceptID)
+		}
 	}
-	res, err := s.db.ExecContext(ctx, setTextNormSQL, ids, ords, norms, headings, texts, int16(s.normRule), titles)
+	var set int64
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdConcepts(ctx, tx, held); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, setTextNormSQL, ids, ords, norms, headings, texts, int16(s.normRule), titles)
+		if err != nil {
+			return mapErr(err)
+		}
+		set, err = res.RowsAffected()
+		return mapErr(err)
+	})
 	if err != nil {
-		return 0, fmt.Errorf("fill normalised words: %w", mapErr(err))
+		return 0, fmt.Errorf("fill normalised words: %w", err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), mapErr(err)
+	return int(set), nil
+}
+
+// holdConcepts is the first statement of a fill's transaction: the rows of the concepts are taken FOR SHARE, each once
+// and in id order, and read to the statement's end — the share stands to the transaction's end, past the rows.
+func holdConcepts(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	rows, err := tx.QueryContext(ctx, holdConceptsSQL, ids)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+	}
+	return mapErr(rows.Err())
 }
