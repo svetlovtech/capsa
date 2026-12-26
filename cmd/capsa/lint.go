@@ -406,7 +406,15 @@ func wantedOf(ts []okf.MissingTarget) string {
 		if t.References == 1 {
 			refs = "reference"
 		}
-		parts[i] = fmt.Sprintf("%s (%d %s)", t.Target, t.References, refs)
+		parts[i] = fmt.Sprintf("%s (%d %s", t.Target, t.References, refs)
+		// The first link the target names, and how many more stand: a finding's place, as textOf prints one.
+		if len(t.From) > 0 {
+			parts[i] += fmt.Sprintf(", from %s:%d", t.From[0].Path+".md", t.From[0].Line)
+			if more := t.References - 1; more > 0 {
+				parts[i] += fmt.Sprintf(" and %d more", more)
+			}
+		}
+		parts[i] += ")"
 	}
 	return strings.Join(parts, ", ")
 }

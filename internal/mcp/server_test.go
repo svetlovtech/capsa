@@ -965,8 +965,10 @@ func TestLintTool(t *testing.T) {
 	// The missing targets are the bundle's demand, ranked by the links that point at them.
 	f.put(t, opsBundle, "howto/wants", "---\ntype: How-to\ntitle: What the bundle wants\ndescription: D.\n---\n# Wants\n\nSee [gone](/gone.md) and, [again](/gone.md), [pic](/pic.png).\n")
 	bundle = e.must(toolOKFLint, `{"bundle":"ops"}`)
-	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}, map[string]any{"target": "pic.png", "references": float64(1)}},
-		bundle["missing_targets"], "the report of the bundle carries them, ranked")
+	assert.Equal(t, []any{
+		map[string]any{"target": "gone.md", "references": float64(1), "from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}},
+		map[string]any{"target": "pic.png", "references": float64(1), "from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}},
+	}, bundle["missing_targets"], "the report of the bundle carries them, ranked, each with the concept and the line its link stands on")
 	one = e.must(toolOKFLint, `{"bundle":"ops","path":"howto/wants.md"}`)
 	assert.NotContains(t, one, "missing_targets", "the demand is the bundle's, not the concept's")
 
@@ -1042,7 +1044,8 @@ func TestHealthTool(t *testing.T) {
 	for k, want := range figures {
 		assert.EqualValues(t, want, hyg[k], k)
 	}
-	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}}, hyg["most_wanted"], "the missing targets, the most wanted first")
+	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1),
+		"from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}}}, hyg["most_wanted"], "the missing targets, the most wanted first, each with where its link stands")
 	assert.NotContains(t, hyg, "backlog", "no queue waits behind a bundle")
 	assert.Equal(t, map[string]any{"key": "howto", "concepts": float64(4), "islands": float64(0), "unknown_keys": float64(0), "giants": float64(0), "one_word_titles": float64(0), "no_description": float64(1)},
 		hyg["by_folder"].([]any)[0], "the rows by folder, the most concepts first")
