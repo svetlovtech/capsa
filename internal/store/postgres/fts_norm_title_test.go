@@ -175,3 +175,35 @@ func TestTheFillMakesABaseOfTheEighthRuleAgainWithTheTitle(t *testing.T) {
 	require.Len(t, hits, 1)
 	assert.Equal(t, "notes/three", hits[0].Path, "found by a term of the title alone")
 }
+
+// A first chunk whose words the rule before made — the eighth, of a heading and a text alone — and whose concept takes a
+// title without a word keeps its words byte for byte under the write's rule: the write records the rule that made them,
+// and the row waits for the pass no longer. Compared by the words alone the row kept the rule before, and the word search
+// read its text until a pass set the rule.
+func TestAFirstChunkWhoseWordsAreTheSameTakesTheWritesRule(t *testing.T) {
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	s.SetNormalisedWords(true)
+	b, err := s.UpsertBundle(ctx, "kb", "Titled", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	const heading, text = "Заголовок", "Текст единственной секции."
+	titledWrite(t, s, b, "notes/one", "Старое название", heading, text)
+	// The base as the eighth rule made it: the words of the heading and the text alone, under that rule.
+	_, err = db.ExecContext(ctx, `UPDATE chunks k SET text_norm = $1, norm_rule = $2
+		FROM concepts c WHERE c.id = k.concept_id AND c.key = 'kb/notes/one'`, normWordsBy(heading+"\n"+text, NormRuleArArticle), int16(NormRuleArArticle))
+	require.NoError(t, err)
+	before := wordsOf(t, db, "kb/notes/one")
+	waiting, err := s.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, waiting, "the chunk waits under the rule before")
+
+	// A title-only edit, to a title without a word: the first chunk stays, and its words are the same bytes.
+	titledWrite(t, s, b, "notes/one", "", heading, text)
+	assert.Equal(t, before, wordsOf(t, db, "kb/notes/one"), "the words are the same")
+	var rule int16
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.key = 'kb/notes/one'`).Scan(&rule))
+	assert.Equal(t, int16(NormRuleFirstTitle), rule, "the write records the rule that made the words")
+	waiting, err = s.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, waiting, "the row waits no longer")
+}

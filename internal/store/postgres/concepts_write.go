@@ -846,9 +846,11 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string,
 }
 
 // retitleFirst makes the normalised words of the chunks the title enters or leaves — a first chunk that stays and a
-// chunk taken to or from the first ordinal — as a new chunk's are made (normColumns): only a row whose words are
-// not already these, and nothing when no chunk of the write is one. Under the normalisation off a row that had words
-// loses them, as a chunk written with the setting off has none: the pass makes them again.
+// chunk taken to or from the first ordinal — as a new chunk's are made (normColumns): only a row whose words or rule
+// are not already these, and nothing when no chunk of the write is one. A row whose words are the same and whose rule is
+// another's — the rule before made the first chunk's words of a heading and a text, as a title without a word does —
+// takes the write's rule, and waits no longer. Under the normalisation off a row that had words loses them, as a chunk
+// written with the setting off has none: the pass makes them again.
 func retitleFirst(ctx context.Context, tx *sql.Tx, id int64, title string, rows []chunkRow, norm NormRule) error {
 	if len(rows) == 0 {
 		return nil
@@ -860,7 +862,8 @@ func retitleFirst(ctx context.Context, tx *sql.Tx, id int64, title string, rows 
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE chunks k SET text_norm = x.norm, norm_rule = x.rule
 		FROM unnest($2::int[], $3::text[], $4::int2[]) AS x(ord, norm, rule)
-		WHERE k.concept_id = $1 AND k.ord = x.ord AND k.text_norm IS DISTINCT FROM x.norm`, id, ords, norms, rules)
+		WHERE k.concept_id = $1 AND k.ord = x.ord AND (k.text_norm IS DISTINCT FROM x.norm OR k.norm_rule IS DISTINCT FROM x.rule)`,
+		id, ords, norms, rules)
 	return mapErr(err)
 }
 
