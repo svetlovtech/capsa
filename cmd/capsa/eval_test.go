@@ -628,10 +628,10 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 // `quoted`'s: `readme` holds the cell of design.md, `says` the benchmark row.
 // The figures are read from that row alone: a figure of another row fails.
 var designQuoted = []struct{ readme, says string }{
-	// The word search's row: the default since 2026-12-12, the rule of every
-	// base made before, and the search over the text with the normalisation off.
+	// The word search's row: the default since 2026-12-12, the rule before, an
+	// identifier whole, and the search over the text with the normalisation off.
 	{"60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem", "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |"},
-	{"58.6 % and 0.410 the rule of every base made before", "| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |"},
+	{"58.6 % and 0.410 under the rule before, an identifier whole", "| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |"},
 	{"52.9 % and 0.375 with `CAPSA_FTS_NORM=0`", "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
 	// The hybrid's row, on the part of SciFact the CI gate asks.
 	{"89.0 % R@5, above the vector leg and the word leg", "| The product's hybrid | 74.3 % | 85.7 % | 89.0 % | 92.0 % | 0.806 | 82.8 % | 88.3 % | 89.2 % |"},
