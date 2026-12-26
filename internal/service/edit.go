@@ -27,7 +27,10 @@ type Edit struct {
 	Section string `json:"section"`
 	// Content is the new text of the section, without the heading line.
 	Content string `json:"content"`
-	// Append adds the section at the end of the body instead of replacing an existing one.
+	// Append adds the section at the end of the body instead of replacing an existing one. The text may
+	// open with the section's own heading line: the heading is written once. An append sent again unchanged
+	// is a no-op, and so is one whose text is the first part of what landed under that heading: the stored
+	// body alone cannot tell the two apart.
 	Append bool `json:"append"`
 	// Delete removes the section with everything under it (its subsections). Content is ignored.
 	Delete bool `json:"delete"`
@@ -829,21 +832,65 @@ func fileBreak(text, nl string) string {
 
 // appendEdit is an edit that appends a section to the end of the body. The heading must be new, so that
 // a heading is never doubled — unless it has the very text: the append landed and its answer was lost, a no-op.
+// The text may open with the heading line of the section it is the text of: the line is the section's own, and
+// the heading is written once.
 func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
-	text := sectionText(e.Content, nl)
-	out, err := appendSection(body, o, e.Section, text, nl)
+	level, title, err := appendedHeading(e.Section, o)
 	if err != nil {
 		return "", editInfo{}, err
 	}
-	if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
-		existing := firstOf(bc, o)
-		if ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
+	text, own := withoutOwnHeading(sectionText(e.Content, nl), title, nl)
+	if own && text == "" {
+		return "", editInfo{}, fmt.Errorf("%w: an append needs the text under the heading", ErrInvalidSection)
+	}
+	// The retry is read by the title alone, at any level — a bare name takes the level the body gives it,
+	// and a leveled name is found where its first append landed: under the heading it had then, before a
+	// later append of a level above took it in, where the level of now would put a second one. Another text
+	// under that name is no retry, and goes on as it stands.
+	if i, landed := landedAppend(body, o, title, text, nl); landed {
+		return content, editInfo{op: "append", heading: headingPosition(o, i)}, nil
+	}
+	out := appendedBody(body, level, title, text, nl)
+	after := okf.SplitSections(out)
+	if bc, dup := newDuplicate(o, after); dup {
+		// The no-op of a retry is the appended section's own: the one of the very breadcrumb the append
+		// takes. A breadcrumb of another name is the appended text's collision with a heading the body
+		// shares — a body may hold a text twice — and is refused below, whatever stands under its first
+		// heading.
+		appended := strings.EqualFold(strings.Join(after.At(o.Len()).Breadcrumb, " > "), bc)
+		existing, found := firstOf(bc, o)
+		if found && appended && landedBlock(body, o, existing, text, nl) {
 			return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
 		}
 		heading, where := placeOf(bc)
-		return "", editInfo{}, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
+		if !found {
+			// Nothing under that name stood in the body: the appended text carries the heading twice.
+			if !strings.Contains(bc, " > ") {
+				where = "at the top level"
+			}
+			return "", editInfo{}, fmt.Errorf("%w: the text you append carries the heading %q twice %s; a heading is never doubled, as a section is found by its heading: give one another text", ErrInvalidSection, heading, where)
+		}
+		if appended {
+			return "", editInfo{}, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
+		}
+		return "", editInfo{}, fmt.Errorf("%w: the text you append carries the heading %q, which exists %s; a heading is never doubled, as a section is found by its heading: give it another text, or a level under the new heading", ErrInvalidSection, heading, where)
 	}
 	return front.String() + out, editInfo{op: "append"}, nil
+}
+
+// withoutOwnHeading drops the heading line a text opens with when it names title — the heading of the section
+// the text is the text of, at whatever level: the append writes the heading once. The blank lines after the
+// line go with it. own says whether a line went.
+func withoutOwnHeading(text, title, nl string) (string, bool) {
+	lines := strings.Split(text, nl)
+	if _, line, ok := okf.ATXHeading(lines[0]); !ok || !strings.EqualFold(line, title) {
+		return text, false
+	}
+	lines = lines[1:]
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	return strings.Join(lines, nl), true
 }
 
 // editSection is an edit that addresses a section by its heading: a replace of its text up to its first
@@ -931,18 +978,57 @@ func newDuplicate(before, after *okf.Outline) (string, bool) {
 	return "", false
 }
 
-func firstOf(bc string, o *okf.Outline) int {
+// firstOf is the section of the body whose breadcrumb is bc, and false when none is: 0 is then no place.
+func firstOf(bc string, o *okf.Outline) (int, bool) {
 	for i := range o.Len() {
 		if strings.EqualFold(strings.Join(o.At(i).Breadcrumb, " > "), bc) {
-			return i
+			return i, true
 		}
 	}
-	return 0
+	return 0, false
 }
 
-func ownText(body string, o *okf.Outline, i int) string {
+// landedBlock says whether section i is what an append of text under its heading left, so that the retry
+// of that append is its no-op. The body from past the heading line starts with the block the append
+// writes — a blank line, the text and a line break, byte for byte in the body's own line endings: the
+// indentation of the first content line is the text's, and the sections the text carries are inside the
+// block. What follows the block is the end of the body or, after blank lines, a later section's heading as
+// the outline reads it: a line that only looks like a heading, inside a fenced block of the stored text, is
+// no boundary. An append goes to the end, so a later append lands below the block and the retry of the
+// first is still read; a text line under the same heading is the block changed, and is no retry. The
+// stored text is changed by nothing here.
+func landedBlock(body string, o *okf.Outline, i int, text, nl string) bool {
 	sec := o.At(i)
-	return strings.ReplaceAll(strings.TrimSpace(body[sec.Start+sec.HeadingLen:o.End(i)]), "\r\n", "\n")
+	rest := body[sec.Start+sec.HeadingLen:]
+	if text != "" {
+		block := nl + text + nl
+		if !strings.HasPrefix(rest, block) {
+			return false
+		}
+		rest = rest[len(block):]
+	}
+	rest = strings.TrimLeft(rest, "\r\n")
+	if rest == "" {
+		return true
+	}
+	start := len(body) - len(rest)
+	for j := i + 1; j < o.Len(); j++ {
+		if s := o.At(j).Start; s >= start {
+			return s == start
+		}
+	}
+	return false
+}
+
+// landedAppend is the section an append of text under a heading of the title left — its heading's text is
+// the title, at any level, and the block the append wrote is under it —, and false when none did.
+func landedAppend(body string, o *okf.Outline, title, text, nl string) (int, bool) {
+	for i := range o.Len() {
+		if sec := o.At(i); sec.Level > 0 && strings.EqualFold(sec.Title, title) && landedBlock(body, o, i, text, nl) {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // placeOf says where a breadcrumb's heading sits: its text, and under the breadcrumb above it or at
