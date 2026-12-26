@@ -560,13 +560,15 @@ type taskCreateBody struct {
 	DependsOn []string `json:"depends_on"`
 }
 
-// taskCreatedView is the creation's answer.
+// taskCreatedView is the creation's answer; assign is the addressee the task stands with — absent when
+// the task is addressed to nobody.
 type taskCreatedView struct {
 	Bundle  string `json:"bundle"`
 	Path    string `json:"path"`
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	Assign  string `json:"assign,omitempty"`
 }
 
 // claimView is the answer of a claim, a claim-next and a renewal: the task
@@ -581,24 +583,28 @@ type taskListView struct {
 	NextCursor string             `json:"next_cursor"`
 }
 
-// taskTransitionView is the answer of a transition: what changed.
+// taskTransitionView is the answer of a transition: what changed, and the addressee the task stands with
+// after it — absent when the task is addressed to nobody.
 type taskTransitionView struct {
 	Bundle  string `json:"bundle"`
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	Assign  string `json:"assign,omitempty"`
 }
 
 // taskReleaseView is the answer of a release: what changed — the four
 // fields of every transition — and, when the body carried a handoff, the
 // note the release wrote, as the task_update tool names one. The text is
-// the caller's own; the answer does not echo it.
+// the caller's own; the answer does not echo it. assign is the addressee the
+// task stands with, as every transition's answer names it.
 type taskReleaseView struct {
 	Bundle  string           `json:"bundle"`
 	Path    string           `json:"path"`
 	Status  string           `json:"status"`
 	Version int              `json:"version"`
 	Note    *taskReleaseNote `json:"note,omitempty"`
+	Assign  string           `json:"assign,omitempty"`
 }
 
 // taskReleaseNote is where a handoff sits in the task's journal.

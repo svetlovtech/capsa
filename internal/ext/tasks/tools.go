@@ -105,6 +105,9 @@ type taskCreateOutput struct {
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	// Assign is the addressee the task stands with after the write — a login, as a row of task_list names it;
+	// absent when the task is addressed to nobody.
+	Assign string `json:"assign,omitempty"`
 }
 
 type taskListInput struct {
@@ -269,6 +272,9 @@ type taskUpdateOutput struct {
 	Version int    `json:"version"`
 	// Note is the handoff the release wrote; absent without one.
 	Note *noteRef `json:"note,omitempty"`
+	// Assign is the addressee the task stands with after the action — the one an assign stored, or the one every
+	// other action leaves as it was; absent when the task is addressed to nobody.
+	Assign string `json:"assign,omitempty"`
 }
 
 func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -283,7 +289,7 @@ func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in tas
 	if err != nil {
 		return t.door.Fail("task_create", err), out, nil
 	}
-	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version}
+	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version, Assign: v.Assignee}
 	return nil, out, nil
 }
 
@@ -516,7 +522,7 @@ func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *ta
 	if res != nil {
 		return res, out, nil
 	}
-	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note, Assign: v.Assignee}
 	return nil, out, nil
 }
 
