@@ -604,18 +604,9 @@ func (h *hub) saidRefused(p *peer) {
 	}
 }
 
-// unreached is the hub's error for a call the hub knows was not carried: nothing of it was sent,
-// or the server refused it at its door. It names the server and nothing of the transport.
-func unreached(s HubServer) json.RawMessage { return toolError(unreachedText(s)) }
-
 func unreachedText(s HubServer) string {
 	return fmt.Sprintf("the server %q did not answer: the call was not carried to it; the next call tries again", s.Name)
 }
-
-// endedCall is the hub's error for a call whose outcome it does not know: the connection ended
-// before its answer came, or its posting failed after the request left. The call reached the
-// server or did not, and the hub knows not which — it posts no call again.
-func endedCall(s HubServer) json.RawMessage { return toolError(endedCallText(s)) }
 
 func endedCallText(s HubServer) string {
 	return fmt.Sprintf("the server %q ended the connection before the answer of this call came: the call's outcome is unknown. A read may be sent again by the client; the outcome of a write stays unknown — the hub posts no call again", s.Name)

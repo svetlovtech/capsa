@@ -111,7 +111,7 @@ func TestTheFillOfNormalisedWordsWalksTheConceptsInKeyOrder(t *testing.T) {
 		var norm sql.NullString
 		require.NoError(t, rows.Scan(&h, &text, &norm))
 		require.True(t, norm.Valid, "a chunk was left without its normalised words")
-		assert.Equal(t, normChunkText(h, text, s.normRule), norm.String)
+		assert.Equal(t, normChunkText("", h, text, 0, s.normRule), norm.String)
 		seen++
 	}
 	require.NoError(t, rows.Err())
@@ -205,7 +205,7 @@ func TestTheFillWritesAChunkWordsOnlyOnTheTextItRead(t *testing.T) {
 				if tc.rule == 0 {
 					return sql.NullString{}
 				}
-				return sql.NullString{String: normChunkText(c.Heading, c.Text, tc.rule), Valid: true}
+				return sql.NullString{String: normChunkText("", c.Heading, c.Text, 0, tc.rule), Valid: true}
 			}
 
 			put(w, "one", first)
@@ -229,7 +229,7 @@ func TestTheFillWritesAChunkWordsOnlyOnTheTextItRead(t *testing.T) {
 				if !changed(c) {
 					assert.Equal(t, int16(s.normRule), rule, "ordinal %d: written as before", c.Ord)
 					require.True(t, words.Valid, "ordinal %d", c.Ord)
-					assert.Equal(t, normChunkText(c.Heading, c.Text, s.normRule), words.String, "ordinal %d", c.Ord)
+					assert.Equal(t, normChunkText("", c.Heading, c.Text, 0, s.normRule), words.String, "ordinal %d", c.Ord)
 					continue
 				}
 				rewritten++
@@ -250,7 +250,7 @@ func TestTheFillWritesAChunkWordsOnlyOnTheTextItRead(t *testing.T) {
 				_, rule, words := chunk(c.Ord)
 				assert.Equal(t, int16(s.normRule), rule, "ordinal %d", c.Ord)
 				require.True(t, words.Valid, "ordinal %d", c.Ord)
-				assert.Equal(t, normChunkText(c.Heading, c.Text, s.normRule), words.String, "ordinal %d", c.Ord)
+				assert.Equal(t, normChunkText("", c.Heading, c.Text, 0, s.normRule), words.String, "ordinal %d", c.Ord)
 			}
 		})
 	}

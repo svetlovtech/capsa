@@ -23,8 +23,9 @@ func wakePending(wakes <-chan struct{}) bool {
 }
 
 // A write that carries audit rows wakes the change feed's reader: the event streams read the feed when
-// there is something to read. A write the server refuses wakes it too — the ping says that something
-// may have changed and never what — and the feed then has nothing new.
+// there is something to read. A write the store refused wakes nobody — it wrote no row, and the feed
+// holds nothing new. A failure at the commit or after it wakes still: an outcome the store could not
+// know may have landed, and the readers then read the truth and the truth alone.
 func TestAWriteWakesTheChangeFeed(t *testing.T) {
 	st := teststore.Store(t)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
@@ -43,7 +44,7 @@ func TestAWriteWakesTheChangeFeed(t *testing.T) {
 
 	_, _, err = srv.svc.PutConcept(t.Context(), tok, "kb", "wakes/two", "---\ntype: Note\n---\nalpha beta\n", service.ExpectVersion(7))
 	require.ErrorIs(t, err, service.ErrVersionConflict)
-	require.True(t, wakePending(srv.feed.Wake()), "a refused write pings too: the ping never says what changed")
+	require.False(t, wakePending(srv.feed.Wake()), "a refused write wakes nobody: it wrote no row, and the feed holds nothing new")
 	page, err := srv.svc.Changes(t.Context(), tok, &head, "", 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1, "the feed holds the first write alone: the refused one wrote no row")

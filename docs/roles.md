@@ -18,6 +18,10 @@ A grant made before levels were recorded is at `write`: nobody loses what the gr
 `user` is given at least one base; a user whose last base is deleted is closed out at the next request of
 a live session of theirs.
 
+A task is addressed to an account that holds a grant on its base, at any level, or to an administrator:
+`task_create` and `task_update` with `action: assign` refuse another, naming the login and the base
+([tasks.md](tasks.md)).
+
 ## Tokens beside them
 
 A token carries scopes — `read`, `write`, `admin` — and, optionally, a restriction to some bases. A scope

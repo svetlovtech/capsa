@@ -1057,14 +1057,18 @@ the word is sent to a stemmer by the letters it is written with and its
 accents are folded first (`fts_norm_lang.go`: `langOf`, `foldAccent`); a word
 of another language is left as it is, lower-cased — under
 `CAPSA_FTS_NORM`, on by default; the setting is the database's, alike on every
-process that writes into it. With the setting on, a write carries the column
+process that writes into it. A concept's title is among the words of its first
+chunk alone — the chunk of the least ordinal — before its heading and its text,
+so a title that stands in the frontmatter alone is found by the word search;
+the write and the pass make a chunk's words by one function, and the two give
+one `text_norm`. With the setting on, a write carries the column
 and the word search reads it, the query made by the same stemmer, once no
 chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
-rule its words were made by (`norm_rule`); the store's rule is the eighth, the
-first with the article of an Arabic word taken before its stemmer runs, and a
-base made under the one before is made again by the pass. An Arabic word is
+rule its words were made by (`norm_rule`); the store's rule is the ninth, the
+eighth with a concept's title among the words of its first chunk, and a base
+made under the one before is made again by the pass. An Arabic word is
 stemmed by `stemAR`, ported by hand from the Snowball definition (read on
 2026-12-25): the letters normalised, the suffixes in backward mode, then the
 prefixes, the definite article among them. Two rules stand beside the
