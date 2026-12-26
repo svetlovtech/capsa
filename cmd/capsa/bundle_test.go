@@ -489,10 +489,10 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	worker, err := svc.Authenticate(t.Context(), plain)
+	worker, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
@@ -824,4 +824,37 @@ func TestImportPruneAsksYesAboveATenth(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
 	assert.Equal(t, map[string]any{"of": float64(89), "deleted": float64(89)}, got["prune"])
+}
+
+// `capsa stats` carries the two counts of the assets over every database: an asset at read with no chunk — a
+// format no reader took — is counted unread, and one whose chunk is a picture's, of an empty text, unembedded;
+// a text with its chunks is in neither.
+func TestStatsCountsTheAssets(t *testing.T) {
+	clearSettings(t)
+	st, _, dsn := teststore.StoreOnDB(t)
+	t.Setenv(envDatabaseURL, dsn)
+	ctx := t.Context()
+	b, err := st.UpsertBundle(ctx, "kb", "kb", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	none, text, picture := []store.ChunkInput{}, []store.ChunkInput{{Text: "a text"}}, []store.ChunkInput{{Text: ""}}
+	const body = "a text"
+	asset := func(path string) *store.Concept {
+		return &store.Concept{BundleID: b.ID, Path: path, Type: okf.AssetType, Title: path, Status: "stable",
+			Body: body, Content: "---\ntype: Asset\n---\n" + body, ContentHash: fmt.Sprintf("%064x", 9)}
+	}
+	for i, c := range []struct {
+		*store.Concept
+		chunks []store.ChunkInput
+	}{{asset("files/none"), none}, {asset("shots/one"), picture}, {asset("notes/text"), text}} {
+		row := &store.AssetInput{Kind: store.AssetUpload, ExternalID: c.Path, Name: c.Path, Path: c.Path, MediaType: "text/plain",
+			Size: 1, SHA256: fmt.Sprintf("%064x", i+1), State: store.AssetRead}
+		_, err := st.UpsertConceptIn(ctx, c.Concept, b, "seeder", store.WriteOptions{Chunks: c.chunks, Asset: row})
+		require.NoError(t, err)
+	}
+
+	code, out := runArgs(t, "stats")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.EqualValues(t, 1, got["assets_unread"], "the format no reader took alone")
+	assert.EqualValues(t, 1, got["image_unembedded"], "the picture alone")
 }

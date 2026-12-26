@@ -24,6 +24,22 @@ export const SKY_BOUNDS = {
 export const SKY_GRADIENTS = 3 // the most a paint makes: the two nebulae, and room for one
 export const SKY_SIZE = [768, 384] // the texture the sky is made into for the 3D view, stretched to its stage
 
+// The dome's turn. In the 3D view the sky is a dome, and while frames are
+// drawn it turns by a degree a minute: the texture slides along the dome with
+// its own mirror beside it, so no seam is ever seen — a turn of the dome is
+// the texture and its mirror, two of its widths. The turn is the frames' own:
+// only the time between two drawn frames counts, and two far apart count as
+// the most below. Under reduced motion the dome never turns.
+export const SKY_TURN_MS = 60000 // a degree a minute
+export const SKY_TURN_MAX_MS = 100 // the most two drawn frames may be apart for the dome to turn between them
+// skyTurn is how far the dome has turned, in degrees, after `ms` between two drawn frames.
+export const skyTurn = (degrees, ms, motion = true) => (motion ? degrees + Math.max(0, Math.min(ms, SKY_TURN_MAX_MS)) / SKY_TURN_MS : degrees)
+// skyOffset is where that turn puts the texture along the dome: the offset of a mirrored repeat, whole every two widths.
+export function skyOffset(degrees) {
+  const at = (degrees / 180) % 2
+  return at < 0 ? at + 2 : at
+}
+
 // fnv is FNV-1a over the code units of a text: a 32-bit word.
 const fnv = (text) => {
   let h = 0x811c9dc5

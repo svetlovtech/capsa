@@ -237,10 +237,35 @@ has the same five.
 | Run | Right when | When it is not |
 | --- | --- | --- |
 | `docker compose ps`, then `ss -ltn \| grep '127.0.0.1'` | Every published address is `127.0.0.1`: capsa's, the database's, and under the profile the embeddings' | A local address of `0.0.0.0` or `[::]` is a port every machine reaches: stop it and bind it to loopback, or put the TLS proxy in front. |
-| `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one knowledge base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
+| `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply` | A `read,write` token for the client, with `--bundles <slug>` for one base; the `admin` token for administration alone | A token with more than it needs: `capsa token revoke --name <name>`, then create it again with the least scopes. |
 | `capsa user list` | The console's login is there | `capsa user add --login NAME`; `--password-stdin` where there is no terminal. |
 | `capsa doctor`: its `storage` row | No `warn`: the database's storage answers `fsync` | `fsync` off: the server may lose acknowledged writes at a crash or a power cut. The row names the setting; a server of the operator's own is the operator's to set. |
 | `capsa doctor` | `"ready": true`, and no `warn` row | Read the row's `fix`; [docs/troubleshooting.md](troubleshooting.md) has the rest. |
+
+## The file store's bucket
+
+A bundle's assets are bytes in a file store ([docs/files.md](files.md) §2): a
+directory on the host, whose protection is the volume's and the permissions',
+or one bucket on S3, whose protection is the bucket's policy. The hash in a
+key proves the bytes, never who may read them.
+
+- **The policy** gives the bucket to capsa's two credentials alone, for the
+  three calls it makes — read, write and delete under the keys — and to
+  nobody else: no anonymous access, no public read, no other account. On a
+  stand-in of the S3 API the same rule is its own to write. One permission
+  more stands on the bucket itself, `s3:ListBucket`: without it the service
+  answers the `HEAD` of a missing object with 403 and not 404, and the
+  store — which takes a 403 for the refusal it is — ends a new hash's write
+  there.
+- **The credentials' home** is the env file `capsa init` writes, `0600`, as
+  every setting's: `CAPSA_S3_ACCESS_KEY_ID` and `CAPSA_S3_SECRET_ACCESS_KEY`
+  beside `CAPSA_S3_BUCKET`. capsa masks both wherever it quotes a setting,
+  asks no chain of the SDK's — no profile, no role, no metadata service — and
+  carries neither into a log line, an error or an answer. An endpoint
+  (`CAPSA_S3_ENDPOINT`) carries no user info: capsa refuses it at the load.
+- **A backup** of the bucket is the operator's, with the database's: a row of
+  the assets without its object answers 404 at the read door, and nothing in
+  capsa notices it before that.
 
 ## The database's volume on an encrypted directory
 
@@ -317,8 +342,8 @@ as the home's is; the next run makes it from the template again.
 
 `pg_dump` is the engine's own way, and stays beside the two commands. It makes a consistent
 dump while capsa serves: nothing stops, nothing blocks, nothing is lost (read on 2026-12-10).
-What a dump carries is the whole store — the concepts, the
-users, the tokens' hashes and the two logs — as sensitive as the database itself. The plain
+What a dump carries is the whole store where no file store is set — the concepts, the
+users, the tokens' hashes, the two logs and the reviewed set's cases — as sensitive as the database itself. Where a file store is set (`CAPSA_FILES_DIR`, `CAPSA_S3_BUCKET`), the bytes of the assets and of the Document sources stand outside the database, and `capsa backup` — not a dump alone — carries them. The plain
 format is SQL text; the custom and directory formats are compressed, and compression is not
 encryption. A dump is kept encrypted, like the database's own disk.
 

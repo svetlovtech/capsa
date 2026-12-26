@@ -56,6 +56,11 @@ func (r *callRecorder) GetConceptOf(ctx context.Context, b *store.Bundle, path s
 	return r.Store.GetConceptOf(ctx, b, path)
 }
 
+func (r *callRecorder) StoredConceptOf(ctx context.Context, b *store.Bundle, path string) (*store.Concept, error) {
+	r.record("StoredConceptOf")
+	return r.Store.StoredConceptOf(ctx, b, path)
+}
+
 func (r *callRecorder) UpsertConceptIn(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's signature
 	r.record("UpsertConceptIn")
 	return r.Store.UpsertConceptIn(ctx, c, b, actor, o)
@@ -76,9 +81,9 @@ func (r *callRecorder) ListDependsOn(ctx context.Context, conceptIDs []int64) ([
 	return r.Store.ListDependsOn(ctx, conceptIDs)
 }
 
-func (r *callRecorder) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+func (r *callRecorder) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, account, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
 	r.record("ClaimNextReadyTaskIn")
-	return r.Store.ClaimNextReadyTaskIn(ctx, b, prefix, tokenID, who, lease, opts...)
+	return r.Store.ClaimNextReadyTaskIn(ctx, b, prefix, account, tokenID, who, lease, opts...)
 }
 
 // lines is the list as the test words a mismatch: one a call.
@@ -122,7 +127,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("memory_store: %d calls%s", len(got), lines(got))
 		require.Equal(t, []string{
 			"GetBundle",       // bundleForWrite: the bundle exists, the token may write it
-			"GetConceptOf",    // the pre-read: the path is missing
+			"StoredConceptOf", // the pre-read, one request: the path is missing, in the trash or live
 			"UpsertConceptIn", // the concept, its chunks and its concept.put row, one write
 			"RelinkBundle",    // the created path is linked into
 			"ListNeighbors",   // the view

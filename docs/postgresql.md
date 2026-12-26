@@ -310,12 +310,41 @@ service's decision.
   three of its identity. They are empty while nobody holds the task.
 - A concept's tags are in its `data` as its file names them, a name twice kept
   twice. `concept_tags` holds each name once: a filter by a tag reads it.
+- **The trash (`0025_trash.sql`).** `concepts.deleted_at` is the instant a
+  delete put a concept in the trash, NULL for a live one. A delete takes
+  nothing: the row, the versions, the chunks and the links stay, and a restore
+  clears the column alone. Every read of the store stands under one predicate,
+  `deleted_at IS NULL`, and a concept in the trash answers `ErrNotFound`, as an
+  unknown one; only a write reads the stored row in the trash or live. No index
+  was added: no read of the step needed one by its measure. Two doors trash a
+  concept, each in one transaction with its audit row `concept.delete` last —
+  a refused row takes the delete back with it: the import's prune
+  (`DeleteConceptsNotIn`: one transaction a concept, under the version its read
+  saw) and a door's delete (`TrashConcept`: `UPDATE concepts SET deleted_at =
+  now()` under the version the read saw, the expected version when the caller
+  sent one, and a live lease that refuses whoever holds it). The concept's
+  review marks go with it, in the same transaction. In the statements an index
+  orders — the vector search, the word search and the similar words — the
+  chunk leads and its concept is read by its key behind it, through a
+  subquery the planner keeps as one (`rankedFrom`): `deleted_at` is a column
+  the statistics do not know until the table is analysed again, a live
+  concept is estimated as one row, and the planner would begin from the
+  concepts, read the chunks through their key and sort them — the index
+  serving nothing of the order.
+- **The restore's request.** `RestoreConcept` brings a concept back in one
+  transaction: `UPDATE concepts SET deleted_at = NULL, version = version + 1`
+  under the version the read saw, with the audit row `concept.restore` last. A
+  path that is not in the trash — an unknown one, or one in the trash no
+  longer — is `ErrNotFound`; a path that is live again is the write's
+  `VersionConflictError`; a live lease on it, `ErrLeaseHeld`. A write of a path
+  in the trash makes it live as it writes. Nothing purges the trash: the purge
+  by days is not built.
 
 | Table | What a statement filters, orders or guards by | Indexes |
 | --- | --- | --- |
 | `bundles` | `id`, `slug` | `bundles_by_slug` (unique) |
-| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
-| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model` |
+| `concepts` | `id`, `bundle_id`, `key`, `type`, `status`, `version`, `rank`, `near_queued`, `deleted_at`, the lease columns | `concepts_by_key` (unique), `concepts_of_bundle`, `concepts_of_type`, `concepts_in_status`, `tasks_in_board_order`, `tasks_by_lease_end`, `tasks_without_lease` (the three of `0005`, §9), `concepts_waiting_for_near` |
+| `chunks` | `concept_id` with `ord`, `embedding`, `embedding_model`, `pending`, `queued` | the primary key, `chunks_waiting_for_vectors`, `chunks_pending`, `chunks_by_vector_model`, `chunks_pictures` |
 | `versions` | `concept_id` with `version`, `imported` | the primary key, `versions_imported` |
 | `tags`, `concept_tags` | `name`; `tag_id`, `concept_id`, `position` | `tags_by_name` (unique), `concept_tags_of_tag` |
 | `links` | `src_id`, `kind`, `dst_id` | the primary key, `links_to_concept` |
@@ -331,6 +360,20 @@ service's decision.
 | `sessions` | `id`, `user_id`, `hash`, `expires_at` | the primary key, `sessions_by_hash`, `sessions_of_user`, `sessions_that_ran_out` |
 
 A column's comment in the migration names the query its index serves.
+
+### The versions' retention
+
+`PruneVersions` is one statement, and the only one that deletes a row of
+`versions` while its concept stands — a concept's or a bundle's own going takes
+them by the foreign key, and a base's move into a database of its own carries
+them over. Of every concept the versions under `version − N + 1` go, the oldest
+first by concept, cut at a page of a thousand: `CAPSA_VERSIONS_KEEP` names N,
+and unset or 0 deletes nothing. Three stay wherever they stand under that
+line — the newest version an import wrote of its concept, which the next import
+decides by; the version a review mark was left on; a version a mark's sources
+name. No audit row and no counter is written: a deleted version was not a
+change. The worker runs the statement in every database, the home's first and
+then every base's own.
 
 ### A base in a database of its own
 
@@ -456,6 +499,16 @@ read as before.
   `CREATEDB`; a template that is missing is stood first as a start stands it.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
+- **The archive's format.** The manifest's `format` is 2: every table's bytes
+  stand in the file in gzip, of the standard library, and the table's entry
+  names it (`compression: "gzip"`) with the bytes' length as they stand there.
+  The manifest is written after the data, in a head's region as wide as it can
+  be — the copy alone knows a length —, and the digest of the archive is over
+  the manifest and the bytes as the copy wrote them, a restore decompressing
+  before it verifies: a byte changed or a stream cut short is refused. The
+  backup takes the digest from the file it wrote, as a restore reads it. An
+  archive of the format before (1) carries no compression and is restored as
+  it always was; a capsa made before this one refuses the format 2 as newer.
 - **The move of a base out of the home.** `capsa migrate-bases` moves the
   bases an older installation keeps in the home into a database each — once:
   the setting is on by default, and a base made before it stood on for an
@@ -474,14 +527,17 @@ read as before.
   the first moved it names as one that has a database, and it drops no
   database under another run's hands. A base's move is one
   request. In the home's transaction the base's row in the registry is taken
-  `FOR UPDATE` first and the ten tables that hold the base's rows in `SHARE`
-  mode after it, so every write in flight has ended before a row is read and
-  none begins: the rows are one snapshot. Every row of the base moves — its own
-  row, the concepts with their chunks, vectors and words, the versions, the
-  tags, the links, the near edges, the notes, the leases and the ranks, the
-  reads and the audit rows — under the ids they had, written into the new
-  database in one transaction of its own. There the identity sequences
-  (`concepts`, `tags`, `task_notes`) start one past the greatest id moved. The
+  `FOR UPDATE` first and every table that holds the base's rows but the audit
+  log in `SHARE` mode after it, so every write in flight has ended before a row
+  is read and none begins: the rows are one snapshot. Every row of the base
+  moves — its own row, the concepts with their chunks, vectors and words, the
+  versions, the tags, the links, the near edges, the notes, the leases and the
+  ranks, the reads, the blobs, the review's marks, the connections with their
+  secrets, the assets and the audit rows — under the ids they had, written into
+  the new database in one transaction of its own. There the sequences of the
+  numbered tables start one past the greatest id moved: the identity ones
+  (`concepts`, `tags`, `task_notes`) and the serial ones, of the assets and the
+  connections. The
   audit log has no sequence: its next number is read under a lock, so the
   move's row, `bundle.migrate`, stands in both logs under one number — the
   home's next. The base's counter starts above the home's head at the move, no
@@ -546,9 +602,13 @@ union is cut once into one page. The vectors compare, since one model, one
 recipe and one width are the installation's. **BM25's figure is each database's
 own**: its statistics are its index's, so the words' scores are honest only
 where two databases are alike. The nearest words (`SearchSimilar`) answer
-in a database whose legs found no row and merge by their similarity; the
-union keeps their mark while no database found a row, and a row found
-anywhere sends them back to nothing. The figures of a base — its concepts, its
+in a database whose legs found no row and merge by their similarity, and the
+words as written (`SearchFTSAsWritten`) so, before them; the union keeps
+their mark while no database found a row, and a row found anywhere sends
+them back to nothing. Neither sets its database's mode: the mode names the
+legs that answered there, and by it the databases are one union — another
+database's vectors stand, and the answer's mode is the word search's alone
+where the words as written are what answered. The figures of a base — its concepts, its
 chunks, what a row carries — are read in its own database, and the pulse sums
 the ticks of one day over them and over the home's, whose feed holds what the
 home wrote of a base. The merge is the service's, in the process: a
@@ -632,8 +692,15 @@ judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
 3. The audit row, last.
 
 A refused write writes no row, and a row that cannot be written takes the write
-back with it. A write of unchanged content writes no version and changes no row;
-its audit row alone is written, when there is one. A write whose statement found
+back with it. A write of unchanged content writes no version and changes no row of
+the concept; its audit row alone is written, when there is one — with two
+exceptions. A task's addressee: where the row's column differs from its file's
+key, the write sets the column, under the version it read and the lease rule — a
+lease of another token refuses it as it refuses a changed write. A file of a
+connection: where the write carries one, the file's row is
+set anew where its facts ask for it (the source hash alone moved, or the row was
+gone and the file is back), and the audit row is written only where that row moved
+or its mark did. A write whose statement found
 the concept moved on since its read is read again and sent again, four times at
 most, and answers the conflict then. A write that was the victim of a cycle of
 locks — with an adoption, with a bundle's deletion — is sent again the same way:
@@ -747,7 +814,7 @@ is missing. Nothing of the migration is left, and the same start stands once
 `store.Filter` is written once (`filter.go`), and the two searches and the
 grep read a chunk through it. It stands on the concept's row before the
 ranking or the order, so the limit is never spent on a concept the filter
-excludes: the token's bundle restriction, the type, the statuses (draft and
+excludes: the token's restriction by base, the type, the statuses (draft and
 stable unless the rest is asked for), the path prefix, the created range, the
 updated range and the tags. Both bounds of either range are inclusive; a lower
 bound with a fraction of a millisecond goes up to the next one. A filter that
@@ -770,7 +837,9 @@ A chunk is ranked only when the configured model made its vector. At the
 first width (1024) a vector of no recorded model is ranked too: it was made
 before the model was kept. The statement joins the chunk to its concept and
 its bundle, keeps the concepts the filter keeps, and orders by the distance of
-the same expression the index is over:
+the same expression the index is over. The join's order is the statement's:
+the chunk leads and its concept is read by its key behind it (§4, the trash),
+so the index serves the order whatever the statistics say of a concept:
 
 ```sql
 ORDER BY k.embedding::vector(n) <=> $1::vector LIMIT $2
@@ -782,8 +851,48 @@ Its transaction sets three settings, for its statements alone:
 candidates until the filter is satisfied, in the exact order of the distance)
 and `hnsw.max_scan_tuples = 20000` (where that scan ends, so a filter that
 keeps nothing does not walk the whole index). The score is `1 −` the cosine
-distance. The order among equal scores is set in Go: the nearest first, among
-equals the older concept, then the chunk's place.
+distance. The order among equal scores is the row's key — the bundle's slug,
+the concept's path, the chunk's place: the statement's second key, sorted in
+step with the index's scan (an incremental sort above it, the distance its
+presorted key, so no row beyond a tie at the page's edge is read for it), and
+the last comparator of every ranking made in Go. When the index answers fewer
+rows than the limit asks, a count decides what the short answer is: one
+statement asks how many chunks the filter keeps — the search's own `WHERE`,
+the distance and the order left out. The count keeps no more than were
+answered: the answer is complete and nothing more runs, as it always is under a
+type, a tag or a `where` that keeps few. It keeps more: the store asks the same
+question once more as an exact scan — the distance of the column as it
+stands, an expression the index does not hold, so the chunks the filter keeps
+are read and sorted — and answers that. A full answer is one statement, a
+short answer by the filter is two, and a completion is three. The index can be
+short with nothing to filter out: its graph over near-identical vectors is not
+always whole from its entry point, and over sixty such chunks its scan answered
+33 to 36 where two hundred were asked, whatever the width of its candidates
+(2026-12-17).
+
+The count reads plain columns alone — that a vector stands, the model, the
+filter — and asks the width of no vector: a vector stands outside its row and
+is read whole for its width, and a count that asked it of every chunk walked
+the base. It may count one chunk more than a search ranks — a vector of
+another width, which the search's predicate keeps out — never one less: the
+exact statement, which keeps its whole predicate, answers without that chunk.
+Measured by the store's benchmarks — `go test ./internal/store/postgres/
+-run '^$' -bench 'BenchmarkAShortAnswerByTheFilter2000$' -benchtime 100x`, and
+the same with `50000` at `-benchtime 30x`, without `-race` and by no suite —
+with a fake's vectors (2026-12-17), p50: over two thousand chunks the count
+took 1 to 5 ms, by the filter — 9 to 17 ms while it read the width — and over
+fifty thousand, 11 ms under a type and 29 ms under a `where` that keep a
+thousand each, 45 ms under no filter — 364 to 474 ms before. A search the
+filter keeps short is the index scan and that. The exact statement begins from
+the chunks: it reads every vector of the bundles allowed whole, for its width,
+then for its distance — 0.95 s over fifty thousand chunks under no filter,
+0.49 to 0.50 s under a filter that keeps a thousand. Read from the concepts
+instead — the concepts the filter keeps, as a materialized CTE, then their
+chunks — it took 0.39 to 0.42 s under a filter that keeps a thousand, better
+by a sixth to a fifth, and 1.15 s under no filter: worse by a fifth where the
+filter keeps everything, since every concept is looked up by its key where one
+sequential scan reads the same rows in passing. The store keeps the statement
+from the chunks. A full answer pays none of this.
 
 The bound is of the tuples the scan visits, and the filter stands behind the
 index in the plan: when the tuples nearest the query belong to other bundles —
@@ -791,8 +900,9 @@ a token restricted to a small bundle — the statement answers fewer rows than
 the limit asks, or none. How a restriction and this bound behave together is
 measured at one scale, 5,758 chunks; nothing is claimed at a greater one.
 
-The plan is the planner's. On a small installation it may choose an exact scan
-with a sort over the index; nothing is forced either way.
+The scan of the chunks is the planner's. On a small installation it may
+choose an exact scan with a sort over the index; forced is the join's order
+alone, never the scan.
 
 ### The index of the vector search: its build's memory
 
@@ -893,7 +1003,10 @@ restricted search moved by one question at most, and beside a corpus of
 another text its figures rose; the same words in another distribution were
 not measured ([the benchmark](benchmark.md), "The words beside another
 bundle"). The order among
-equal scores is set in Go: the path, the concept, the chunk's place.
+equal scores is the row's key — the bundle's slug, the concept's path, the
+chunk's place: the statement's second key, sorted in step with the index's
+ordered scan (a tie at the top of the ranking is read whole before its first
+row), and the last comparator of every ranking made in Go.
 
 The column is `text` under `CAPSA_FTS_NORM=0`, and under the default while a
 chunk of the database waits for its normalised words. Once none does, the
@@ -926,15 +1039,76 @@ A query is cut the same way as a chunk: `foo/bar` asked of the word search is
 one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
 nor one with `foo` alone.
 
+A run of Han characters — Chinese — is one term to `simple` too (probed on
+2026-12-25: `to_bm25query('公共图书馆')` is that one term), and a word inside it
+is no term of the engine's. The index over the text as written keeps it so.
+Under the normalisation the run is cut into its overlapping pairs before the
+index ([below](#the-normalised-words)), so that a word of two characters or more
+inside a run is found by a term, and one of one character only where it stands as
+a run of its own.
+
 ### The normalised words
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
-stemmer makes them — it stems Russian alone — under `CAPSA_FTS_NORM`, on by
-default; the setting is the database's, alike on every process that writes
-into it. With the setting on, a write carries the column and the word search
-reads it, the query made by the same stemmer, once no chunk of the database
+stemmers make them — an English word by one, a Russian one by another, a
+French one, a Spanish one and an Arabic one by their own (`fts_norm_fr.go`, `fts_norm_es.go`,
+`fts_norm_ar.go`):
+the word is sent to a stemmer by the letters it is written with and its
+accents are folded first (`fts_norm_lang.go`: `langOf`, `foldAccent`); a word
+of another language is left as it is, lower-cased — under
+`CAPSA_FTS_NORM`, on by default; the setting is the database's, alike on every
+process that writes into it. A concept's title is among the words of its first
+chunk alone — the chunk of the least ordinal — before its heading and its text,
+so a title that stands in the frontmatter alone is found by the word search;
+the write and the pass make a chunk's words by one function, and the two give
+one `text_norm`. With the setting on, a write carries the column
+and the word search reads it, the query made by the same stemmer, once no
+chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
-chunk's text as written and finds it as it did before. The store asks whether a
+chunk's text as written and finds it as it did before. Every chunk carries the
+rule its words were made by (`norm_rule`); the store's rule is the ninth, the
+eighth with a concept's title among the words of its first chunk, and a base
+made under the one before is made again by the pass; a chunk made by a newer
+rule is left as it is — an older binary does not undo what a newer one wrote —
+and while one stands the search reads a chunk's text. An Arabic word is
+stemmed by `stemAR`, ported by hand from the Snowball definition (read on
+2026-12-25): the letters normalised, the suffixes in backward mode, then the
+prefixes, the definite article among them. Two rules stand beside the
+definition. The first: the final ت does not go where an alif stands before it
+and the word is five letters or more, so the ات of a sound plural without the
+article is the noun's and is cut whole — by the definition alone قرارات gave
+قرارا and never met قرار. The second: where ال stands at the word's start and
+the definition's prefixes' step would take it, the article goes before the
+definition runs and the remainder is stemmed as the bare word — a word with its
+article is stemmed as the same word without it (الحيوان is حيوان, as حيوانات is;
+by the definition alone it was حيو). Where the definition refuses the article
+the stem is its (الذي is الذ). A broken plural is not joined to its singular
+(الخيول is not حصان), and بلد does not find البلدان: the bare word loses its ب
+to the verb's path (لدان), and the word with its article is stemmed as that bare
+word — by the definition alone the two met, the article's letters counted in the
+noun's Step 1b. Measured on 2026-12-25 through the product in the word mode, on
+ten documents and thirty questions: R@5 66.7, R@10 66.7 and MRR@10 0.667 with
+the port as published and with the first rule; 60.0, 60.0 and 0.600 with both —
+الحيوانات asked by الحيوان is a term's now and was the nearest words', and
+البلدان asked by بلد is no term's now. SciFact's 300 do not move by the word
+leg: R@5 86.3, R@10 90, MRR@10 0.783 before and after. A run of Han
+characters is cut into its overlapping pairs (`fts_norm.go`: `isHan`,
+`termStep`), on both sides of a search alike — `公共图书馆` is
+`公共 共图 图书 书馆`, and a query's `图书馆` is asked as `图书 书馆`, which
+the document's run holds — with no dictionary and no dependency: a word of
+three characters is found by its two pairs. A run of one character stands as
+itself, and a run beside another script's letter or a digit is cut from it,
+the Latin rules changing nowhere. Until the pass has reached a chunk of such a
+base the search reads its text as written, and in that window — after an
+upgrade that changes the rule, until the worker of `capsa serve` has given the
+base its words page by page — the forms a stemmer joins are not found: `run`
+does not find `running`. `capsa index` makes them now — in the database: a server already
+running keeps its answer that a chunk waits until the worker's next tick, when
+its pass asks again, and reads the words from then; no restart is needed — for a
+server on the new binary; a server still on the one before leaves the new words
+as they are — its pass makes again an older rule's chunks alone — and reads a
+chunk's text while a newer rule's stands. The
+store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and
 thirty seconds have passed since it was given; a stale answer costs the
@@ -945,18 +1119,34 @@ has made its words; every process finds what it writes itself from the write.
 An answer that a chunk waits stands until this process asks again: a pass does,
 first and last, and so does the count. A process that runs no pass and serves
 no statistics (`capsa mcp`) reads the text until it restarts, and loses no hit.
-`FillTextNorm` makes the column for the chunks that have none — the worker of
-`capsa serve` and `capsa index` run it: a page of concepts in key order behind a
-cursor, 200 chunks a statement, no audit row. `CountChunksWithoutNorm` is how
-many wait — a pass begins with it — and `capsa stats` answers it as
-`words_waiting`. With the setting off, a write leaves the column empty and
+`FillTextNorm` makes the column for the chunks that have none and for those an
+older rule made — the worker of `capsa serve` and `capsa index` run it: a page of concepts in key order behind a
+cursor, 200 chunks a statement, no audit row. The pass writes a chunk's words
+only on the heading and the text it read, so a chunk rewritten meanwhile waits
+for the next pass. `CountChunksWithoutNorm` is how
+many wait for the search — a pass begins with it — and `capsa stats` answers it
+as `words_waiting`; a chunk of a newer rule is counted there, and read through
+its text, and is never made again. With the setting off, a write leaves the column empty and
 the search reads a chunk's text. A chunk a later write takes over keeps the
 column as it had it, empty or not.
 
 ### The nearest words
 
 When the word search answers no row — in the hybrid, when neither leg does —
-`SearchSimilar` answers the chunks nearest to the query:
+the plain index is asked first, and the nearest words after it.
+`SearchFTSAsWritten` is the word search's standby: the statement of the word
+search under the setting off — `-COALESCE(k.text <@> to_bm25query($1,
+'chunks_by_words'), 0)` through `chunks_by_words` — with the text as written,
+on the same filter and the candidate width. It sends no statement when its
+answer would be the one the word search gave: the normalisation off, or a
+chunk waiting for its normalised words, the text being read then. A word the
+normaliser cannot cut is found here alone: `memoryList` is `memory list` in the
+normalised words and one term, `memorylist`, in the plain index. Its score is
+the plain index's own and is merged with no normalised one: the two BM25
+indexes are not one measure, each counted over the statistics of its own
+terms; the service judges it by no line of a base and keeps it in no history.
+Where it answers no row too, `SearchSimilar` answers the chunks nearest to the
+query:
 `word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
 similar first, on the filter the two searches share. The threshold holds for its
 statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index
@@ -978,7 +1168,9 @@ of the concepts the filter keeps, and no search of the product calls it:
 
 ### The plans
 
-The plan is the planner's on every statement, and nothing is forced. On the
+The plan is the planner's on every statement, and one thing is forced: the
+join's order of the searches an index orders, where the chunk leads (The
+vector search). On the
 suite's data — a few dozen chunks of 1024 dimensions, read with
 `EXPLAIN (ANALYZE, BUFFERS)` on 2026-12-10 — each statement takes this shape:
 
@@ -996,6 +1188,25 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 - **The grep** reads every chunk's text, joins those carrying the needle to
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
+
+**By size.** Measured on 2026-12-25 on a server of the pinned image — one
+concept a chunk, a vector of 1024 of `random()` for each, the index built as
+the store builds it, the table analysed after every size, and the statement of
+the vector search read with `EXPLAIN` alone under the three settings above, at
+the width of a search of the default limit (32) and at the reranker's (100). At
+100 chunks the planner serves the search by the exact scan: every chunk read,
+sorted and cut to the limit. From 200 chunks on it goes through
+`chunks_by_vector`, at every size read — 200, 300, 600, 1,000, 3,000, 6,000,
+10,000, 30,000 and 50,000 — and the cost it gives the search grows slowly with
+the size: 21.52, 38.00, 54.45, 87.38, 251.99, 498.94, 541.41, 557.70 and 561.33
+at the width of 32, where the exact scan costs 21.21 at 100 chunks (at 50,000
+chunks the reranker's hundred is costed at 1,664.57). The bundle named moves
+nothing: behind one that keeps a tenth of the concepts, one that keeps nine
+tenths, and with none named, the plan and its cost are the same. What turns the
+planner is its estimate, not the count: `vector_dims(k.embedding) = 1024` is a
+comparison the statistics do not know, estimated at half a percent of the table
+— 50 candidates at 10,000 chunks — and against so few the walk of the index
+costs less than a scan from two hundred chunks on.
 
 **When the statistics are made fresh.** A big import or an indexing pass
 leaves the planner on the statistics of before, where the word search is
@@ -1102,6 +1313,7 @@ search: the search is answered, and its row of the log is missing.
 | `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
 | `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
 | `QueryMisses` | `WHERE at >= $1 AND at < $2`, the bundle filter in the statement: the window's rows grouped by the query, the tool, the mode and the base — the lines whose newest ask found nothing or weakly — the searches behind them, their count and one page, in one statement | `query_log_by_at`, a bitmap |
+| `BestScores` | `WHERE at >= $1 AND mode = $2`, the rows that answered a row and not by the nearest words: their best scores by base, in one statement — read from the rows, never from the fold's counters, which keep sums and no score | `query_log_by_at`, a bitmap |
 
 A limit of zero or less answers no rows on every read.
 
@@ -1120,6 +1332,13 @@ window's oldest rows moves `since`, the oldest row the window holds; two tests
 of the suite pin both. A row keeps the search's own signal, `low_confidence`
 in its `data`: a line is weak by that key alone and by no threshold of the read,
 and a row logged before the key was kept is on the list by an empty ask alone.
+A row keeps a second mark, `similar`: the nearest words alone answered, so
+nothing was found — such a row is weak to the list, and no base's history.
+`BestScores` reads the rows of one mode over a window that answered a row and
+carry no such mark, by base — the history of what a base's words find. It is
+read from the rows and never from the fold's counters, which keep sums and no
+score: a fold changes no answer, and a prune that took the rows took their
+scores with them.
 
 `QueryStats` adds up two parts in one statement, so they are one snapshot:
 the counters the fold keeps — rows of `counters`, named `query_log:` and the
@@ -1156,7 +1375,7 @@ deleted.
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
 its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
-bundle restriction, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
+restriction by base, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
 when the token has one) and `called`. No `bundle_ids` is every
 bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
@@ -1176,9 +1395,11 @@ the account the read below brings with the token.
 | --- | --- | --- |
 | `CreateTokenWithGroups`, `CreateTokenWithExpiry`, `CreateTokenFor` | one transaction: `INSERT … RETURNING`, then the audit row; the last writes `user_id`, NULL for the other two | `token.name`, `token.hash`, `users_pkey` (the reference) |
 | `GetTokenByHash` | one statement: `FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.hash = $1`, and a subselect over `user_bundles` for the account's grants as they stand | `token.hash`, `users_pkey`, `user_bundles_pkey` |
-| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1` | `tokens_pkey`, `token.name` |
-| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1` | `tokens_newest_first`, `users_pkey` |
+| `GetToken`, `GetTokenByName` | `WHERE id = $1`, `WHERE name = $1`; then `ChangesPending` once, on a token that names a webhook with a cursor, and its cursors' rows once (`token_webhook_cursors`, the primary key) | `tokens_pkey`, `token.name` |
+| `ListTokens` | `LEFT JOIN users` for the login of each token's account, `ORDER BY created_at DESC, id DESC LIMIT $1`; the rows are closed before `ChangesPending` and the cursors' rows are asked, once a token that names a webhook | `tokens_newest_first`, `users_pkey` |
 | `RevokeToken` | one transaction: `SELECT … FOR UPDATE`, one guarded `UPDATE`, then the audit row | `tokens_pkey` |
+| `SetTokenWebhook` | one transaction: `UPDATE … WHERE id = $1 AND revoked_at IS NULL RETURNING`, then the audit row (`token.webhook`) | `tokens_pkey` |
+| `ClearTokenWebhook` | one transaction: `SELECT webhook_url IS NOT NULL … FOR UPDATE`, the `UPDATE` alone where a webhook stands, then the audit row (`token.webhook`) | `tokens_pkey` |
 | `ReleaseTokenName` | one guarded `UPDATE` | `tokens_pkey` |
 | `TouchToken` | `UPDATE … WHERE id = $1` | `tokens_pkey` |
 
@@ -1227,7 +1448,7 @@ page is empty: the head alone. A limit of zero or less is no rows, and the
 head still.
 
 The page's filters are the statement's own: the feed's kinds, `changed`, the
-token's bundles and — `ChangesOf` alone — the path. A row of another bundle,
+token's bases and — `ChangesOf` alone — the path. A row of another bundle,
 or of none, is never read for a restricted token. A row answers identifiers
 and a version alone: of the detail, two keys are read where the row stands,
 the slug of a bundle that is gone and the version, and the rest never leaves
@@ -1275,7 +1496,7 @@ to a number of rows.
 | `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_by_at (at, seq)`, then a sort |
 | `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_by_at (at, id)` by a bitmap, then a sort |
 
-The bundle restriction is a filter of each statement. On the query log the
+The restriction by base is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
 `cut` is true only when the rows kept reached the number asked for.
 `QueryTicks` never names the query's text: of a row's `data` it reads the
@@ -1305,15 +1526,46 @@ one row of `journal` (`0013_journal.sql`): `seq` an identity — the page's
 cursor; `at`; `token_id`, the row's id and never a value; `actor`, the token's
 name as the audit log carries it; `kind`, `tool` or `api` under a check; `name`,
 a tool's name, or the method and the route's pattern with a space between;
-`bundle`, the slug the call names, NULL when it names none; `status` — a tool's
-`answered`, `is_error` or `refused`, a route's three digits; and `ms`. It
-records use, not knowledge: no counter grows, no audit row is written and no
-feed carries it. No column can hold what a call carried — an argument, a query,
-a body, a concept's path or a token's value: the recorder of each door makes a
-row of identifiers it names itself, and reads one argument, the `bundle` — of a
-tool whose schema defines it, of a route that reads it from its query — and
-keeps it only when it is a slug by the one grammar; a value that is not one is
-a client's text, and the path's `{slug}` is read the same way.
+`bundle`, the slug the call names, NULL when it names none; `target`
+(`0024_journal_target.sql`), the key of a concept a call reads, NULL when it
+reads none; `targets` (`0031_journal_targets.sql`), the keys of the documents a
+read of several answers, in their order, `{}` when there are none; `status` —
+a tool's `answered`, `is_error` or `refused`, a route's three digits; and `ms`. It records use, not knowledge: no counter
+grows, no audit row is written and no feed carries it. No column can hold what
+a call carried — a query, a body or an argument's free text — and no
+credential: the journal takes none from a call, not the bearer, not an
+argument's text, not a request's raw path. The recorder of each door makes a
+row of identifiers it names itself, and keeps what a call gave only when it
+is one. The `bundle` is read from one argument — of a tool whose schema
+defines it, of a route that reads it from its query — and kept only when it
+is a slug by the one grammar; a value that is not one is a client's text, and
+the path's `{slug}` is read the same way.
+The `target` is kept by the two calls that read one concept alone —
+`memory_get`, and the GET of one concept's file on either door of the API —
+and is an identifier, as the query log's hit keys are: `slug/path`, the
+bundle's slug and the concept's path as they are stored. It is written for a
+concept the read found alone: a concept that is not stored, a path that is
+refused and a bundle the token may not read leave the column empty, whatever
+the client sent — never an argument's text is read for it, and never a
+request's raw path. The key is the concept's name as the store holds it, and
+no rule of a key judges a name by what it spells: a concept stored under a
+name that spells a token is found under it, and the column keeps that key as
+any other — the one way a key can hold a token's value: as the name of a
+concept the store already holds under it, the store's own name and not the
+journal's doing. Every other call keeps none — a search is the query log's, a
+write the change feed's. No index is the column's: no read filters or orders
+by it.
+
+The `targets` are kept by a read of several documents — `memory_get` with
+`paths` or `sections` — in the order the documents were answered, and `target`
+is then the first of them, so that a reader of `target` alone finds the first
+document and what it found before the column stood. Only the documents the
+answer holds are kept: an entry that stands with an error and one the byte
+budget dropped write none, and a read of one document by `memory_get` keeps
+one key in both. The column is never NULL and has no index of its own. A row
+with a `target` and an empty `targets` — one written before the column, or by
+a route of the API, which reads one concept per route — answers one `targets`
+of a page: the page makes the list of the one key, and writes nothing.
 
 | Method | The statement | The index it reads |
 | --- | --- | --- |
@@ -1337,7 +1589,7 @@ once no expired row stands.
 
 The console's login: fourteen methods on `users`, `sessions` and
 `user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
-adds a user's role and the table of the bundles a user is given, and
+adds a user's role and the table of the bases a user is given, and
 `0010_member_levels.sql` the level of a grant. A session's
 foreign key to its user and the indexes below serve every statement.
 
@@ -1356,7 +1608,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no base: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -1382,7 +1634,7 @@ error and no audit row carries either. An audit row names the user by its id.
   never written outside the two: the check refuses it.
 - `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
   and counts them where they stand, so two admins demoting themselves at once
-  leave one (`ErrLastAdmin`); a user is made only where a bundle is given
+  leave one (`ErrLastAdmin`); a user is made only where a base is given
   (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
 - `SetUserBundles` is one statement in three parts: a grant outside the list
   goes, one of the list that stands not comes in, and a grant whose level moved
@@ -1414,7 +1666,8 @@ over every bundle at once — and makes the three indexes the last column names.
 | The claim by the id (`ClaimTaskRowBy`) | `UPDATE concepts SET lease_token = $2, lease_holder = $3, lease_claimed_at = now(), lease_until = now() + $4 * interval '1 millisecond', … WHERE id = $1 AND type = 'Task' AND status IN ('open', 'stable', 'in_progress') AND (lease_token IS NULL OR lease_until <= now()) RETURNING …` | The primary key: one row. |
 | The queue (`ClaimNextReadyTaskIn`) | A CTE takes the bundle's open tasks under the path prefix whose lease is free and whose every `depends_on` target is `done`, in the order of the board (`rank`, then `path`): `LIMIT 1 FOR UPDATE SKIP LOCKED`. The `UPDATE` claims that row under the claim's rule again. | `tasks_in_board_order (bundle_id, rank, path) WHERE type = 'Task'`. |
 | The janitor (`ExpireTaskLeases`) | One transaction. Three lists, lowest id first and at most `limit` each: `in_progress` with a lease that ran out, `in_progress` with none, another status with a lease that ran out. One statement clears a row of the first or the third where it still holds the token that was read, the lease has run out and the status is the one read. A task of the second list is returned and not written. | The first and the third: `tasks_by_lease_end (lease_until) WHERE lease_token IS NOT NULL`. The second: `tasks_without_lease (id) INCLUDE (bundle_id, path, lease_holder, lease_token) WHERE type = 'Task' AND status = 'in_progress' AND lease_token IS NULL`. |
-| Renew and release | `RenewTaskLease` moves `lease_until` alone, where the token is the holder's and the lease is live. `ReleaseTaskLease` empties the seven columns where the token is the holder's, a lease that ran out included. | The primary key. |
+| The announcement (`AnnounceTaskLeases`) | One transaction. One page of `limit` live leases of `in_progress` tasks inside their last third and with no stamp, lowest end first — the third is the one the service passes, a third of `CAPSA_TASK_LEASE_SECONDS` (the length a claim and a renewal are made under), capped by `(lease_until - lease_claimed_at) / 3`, what a never-renewed row shows of its own length: a renewal moves the lease's end and keeps its start, so the third is never computed of the row alone; the page's clock is the server's, read once in the transaction before the page and bound beside the third, so the index serves its range — a process clock ahead of the server's excludes nothing. Before the page the base of every candidate is held `FOR SHARE` (`holdBase`), a base moved since the read or gone is left out of the pass, and the table's own lock is taken (`ROW EXCLUSIVE`): a base's row, then the table, then a row — the order of a move, which holds the base's row `FOR UPDATE` and the tables under `SHARE` before it deletes the base's rows, and never waits for a row the page holds. Then the page locks the rows it answers (`FOR UPDATE OF c SKIP LOCKED`): a lease another transaction holds is skipped this pass and taken the next; then one guarded statement a lease, on a row the page holds — the task still `in_progress`, holding the lease the page read: the token, and the end and the start as the page read them, so a lease released and taken again by the same token is another lease — not announced, inside its last third — sets `lease_announced_at` and answers the seconds left and the third crossed, all on `clock_timestamp()`, the moment of the write, and the audit row `task.lease_soon` is the request's last entry under the task's bundle. The stamp and the rows stand in one transaction: a row that cannot be written leaves every stamp of the call unset, and the next pass announces again. No version is written and no lease is taken. | `tasks_by_lease_end (lease_until) WHERE lease_token IS NOT NULL`: the page is the range above the clock to the third's bound, both parameters, in the index's own order. |
+| Renew and release | `RenewTaskLease` moves `lease_until` alone, where the token is the holder's and the lease is live, and clears `lease_announced_at`. `ReleaseTaskLease` empties the seven columns where the token is the holder's, a lease that ran out included. | The primary key. |
 | The leases' reads (`GetTaskLease`, `ListTaskLeases`) | One statement each, with `Live` on the database's clock: the lease of one task, live or ran out; every lease of a bundle's tasks, in the order of their ids. The second has no bound: the board and the task list read a bundle's leases whole. | The primary key for the one. |
 
 Under `READ COMMITTED` a second caller's claim waits on the row, then judges
@@ -1450,6 +1703,296 @@ guarded statements, one a task, each checked against the rank that was read.
 | `ErrInvalidTaskNote` | A note's text is empty after trimming or longer than `MaxTaskNoteText` characters; a handoff on a creation, on a concept of another type, or on a write without its audit row or its token's id. |
 
 ## 10. The rest
+
+### The assets (`0028_assets.sql`)
+
+Three tables carry a bundle's files beyond a Document's source
+([docs/files.md](files.md)): `assets`, `connections` and
+`connection_secrets`. The last two are made with their family and written by
+no code — a connection is built by its own step over the provider's own page;
+their columns are the design's, and the secret stands in the database whose
+protection is the host's ([hardening.md](hardening.md)), read by the one
+method that calls the provider and in no answer.
+
+- **`assets` hangs facts under a concept of the type Asset.** `concept_id`
+  references `concepts` with `ON DELETE CASCADE`: the concept goes, and its
+  row with it — the trash takes nothing of it, a purge takes both.
+  `assets_concept` is UNIQUE on `concept_id`: one row for one concept.
+  `connection_id` references `connections` with `ON DELETE SET NULL`, and
+  `(connection_id, external_id)` is UNIQUE — the key a source knows a file by.
+  The bytes are never in the table: `sha256` names them in the file store
+  (`internal/filestore`). The stamps are `timestamptz(3)`, as the tree's are.
+- **The row rides the concept's own write.** `store.WriteOptions.Asset` carries
+  an `AssetInput`; `assetOf` refuses, before anything is sent, one on a concept
+  of another type and one ill-formed (`store.ErrInvalidAsset`). In
+  `concepts_write.go`'s `writeIn` the create lane runs `insertAsset` — one
+  `INSERT … RETURNING id`; a row that stands for the concept is a unique
+  violation, the store's error by its SQLSTATE — and the changed lane runs
+  `upsertAsset`, the same statement with `ON CONFLICT (concept_id) DO UPDATE`:
+  the facts set anew, `fetched_at` moved where the hash changed, the attempts
+  and the read's stamps cleared. Both stand last of the lanes and before
+  `auditRow`, under the concept's guards: **a refused write leaves no half an
+  asset**, and a write that changes nothing writes no row — the row stands as
+  it was. In a list (`UpsertConceptsIn`) one refused item stores none.
+- **The waiting page.** `assets_waiting` is a partial index on
+  `(state, next_attempt_at) WHERE state IN ('pending', 'failed')` — the two
+  states an attempt waits in. `AssetsWaiting` asks of it with one statement, a
+  keyset page after a cursor `(next_attempt_at, id)` in that order; the write
+  sets `next_attempt_at` with a waiting state, so a waiting row always has it.
+  An `EXPLAIN` test pins that the index serves the page.
+- **A picture without a vector.** `0033` adds `assets.unembedded`: why a picture's asset stands at `embedded` with no
+  vector, as the indexing pass judged it (`store.AssetUnembeddedReasons`: `no_capability`, `type`, `large`,
+  `no_bytes`, `refused`); NULL for every other asset. `ListPendingImagesAfter` is the pictures' page: it asks
+  `adoptModel` first, as the texts' page does, and lists a picture by the chunks' rule or the adoption's flag.
+  The page reads the chunks of an empty text in `(concept_id, ord)` order, and `chunks_pictures` is a
+  partial index on `(concept_id, ord) WHERE text = ''` — the pictures' chunks alone, not the texts'; an
+  `EXPLAIN` test pins that it serves the page.
+  `SetImageVector` is the pass's one write: the chunk takes its vector under the concept's version, as
+  `SetChunkEmbeddings` stores a text's, and in the same transaction the asset is stamped embedded — only
+  where the chunk took it, so a page's count is never under what was committed and a stamp never names a
+  replacement. `MarkImagesUnembedded` and `SetAssetUnembedded` write the reason with no audit row (the
+  pass's fact, not a person's write), the latter under the version the pass read and only while the picture is
+  still pending for the model — a judgement that comes after the model's own vector writes nothing —, and beside it
+  `assets.unembedded_model` — the identity of the model whose pass judged it. A picture the model asked
+  of judged by itself `refused`, `type` or `no_bytes` is in no page, no statement and no count of that
+  model: its bytes go to the provider once, not every tick. One judged `no_capability`, or by another
+  model, is listed again. A vector another model
+  made stays — never ranked, pending until it is made again. A changed write of the concept clears the
+  reason and its model. The stamp and the judgement take the concept's row `FOR SHARE` before they read its version and
+  hold it to the commit: a write of the concept takes the row first and the asset's row last, so under the
+  hold the pass's statement finds the row as the version's. A guard by a subquery on the version alone
+  does not — under read committed an `UPDATE` that waits for a write holding the asset's row re-checks the
+  version from the snapshot of its start, the one the write replaced, and stamps the replacement.
+  `CountImagesUnembeddedBy` is the count `capsa stats` names: the pictures pending for the
+  configured model, by the rule of the chunks beside the adoption's flag, as their page lists them — a
+  status read that writes nothing.
+- **The read.** `GetAsset` is one statement — the row joined to its concept
+  under `deleted_at IS NULL`, by the bundle and the path — and a concept in the
+  trash, an unknown path and a concept with no row answer `ErrNotFound` alike.
+  `scanAsset` reads the nullable columns into the row's pointers and nothing
+  of a file: the row is names, a hash and stamps — never a text.
+
+### The connections (`0028_assets.sql`, `0030_connections.sql`, `0034_connections_listing.sql`, `0035_connections_reconcile_after.sql`, `0036_connections_listing_max.sql`)
+
+The tables are `0028`'s: `connections` — a bundle's row, `UNIQUE (bundle_id, title)`, its settings as the
+design's columns and the pass's `cursor`, `next_pass_at`, `backoff` and `state` — and `connection_secrets`, one
+JSON a connection under `ON DELETE CASCADE`. `0030` adds `cursor_at` — when the cursor last moved, NULL until a
+pass kept one; the age alone is in a view, never the value — and the partial index `connections_due` on
+`(next_pass_at, id) WHERE state = 'active'`, the page of the due.
+
+- **The doors' writes.** `CreateConnection`, `UpdateConnection` and `DeleteConnection` take their audit row
+  (`connection.create`, `connection.update`, `connection.delete` — the identifier alone) and write it last, in
+  the write's own transaction: the secret is written with the row — the make's, and a change's where one is
+  given — and a refusal writes nothing. A title the bundle's another connection's is `store.ErrExists`, as
+  `TakenTitleError`. A drop leaves the assets: `connection_id` becomes NULL by `ON DELETE SET NULL`.
+- **The one read of the secret.** `ConnectionSecret` answers the JSON to the service's `sourceOf` alone;
+  `ListConnections`, `GetConnection` and `ConnectionsDue` never touch `connection_secrets`.
+- **The pass.** `ConnectionsDue` is one statement over `connections_due`, at most `ConnectionPageLimit` rows by
+  `next_pass_at` and `id`. `ConnectionSynced` moves the cursor under the cursor the pass read — `WHERE id = $1
+  AND cursor = $4`, one statement, as a claim is: a second replica's write of the same page changes nothing and
+  answers false — and a listing's page lands only where the connection stands at the root the pass read
+  (`ListingPage.Root`): a root changed between the listing and the landing keeps the page not — and the audit row of a pass that changed something (`connection.sync`, the id and its counts)
+  is written only where it landed. `ConnectionFailed` grows `backoff` and moves `next_pass_at` by the service's
+  doubled delay; `ConnectionRefused` sets the state; `ConnectionDue` is «sync now»; `WakeConnections` is a
+  provider's notification — `UPDATE … SET next_pass_at = now() WHERE id = ANY($1::bigint[]) AND state =
+  'active'`, the active ones among the ids named due at once, no cursor, no `updated_at` and no audit row: a
+  wake says that something changed and is no change of its own; `ConnectionsOfProvider` answers the active
+  connections of one provider by id — the candidates a notification verifies before it names any.
+  `AssetByExternal` finds the
+  asset a change names by `(connection_id, external_id)`, with its concept's path and version.
+- **A listing's stamp** (`0034`). `connections.listing` is the number of the listing a pass reads — 0 where
+  none is — and `assets.listed` the mark of the listing that named the file: bookkeeping columns, in no view.
+  `ConnectionSynced` takes a page of a listing: where the page is the listing's first the number is one above
+  the greatest mark on the connection's assets and above `connections.listing_max` (`0036`), the greatest number
+  a listing of the connection ever took — the first page stands it at the number too — never a number an old mark
+  holds nor one a listing took, so no mark is cleared; a listing that named no file leaves no mark, and the
+  replacement listing another root begins under a pass of it takes another number — and
+  the files the page names are marked with the number — in
+  the cursor's transaction, only where it landed. `ConnectionAbsent` is one bounded statement — the
+  connection's assets, taken by a pass, not gone and their mark not the number's, or gone with their concept
+  still live whatever their mark (the write that set the row gone landed and the trash after it did not, or the
+  write-back that follows did not land: the deletion is asked again until it is whole), where the number is
+  not 0 — at most `ConnectionPageLimit` rows by `id`; `ConnectionReconciled`
+  asks the same predicate, the concept joined. `ConnectionReconciled` ends the turn: where an asset is absent
+  still the number stands and `next_pass_at` is now, where none is the number is 0; the pass's
+  `connection.sync` row is written there, last. `connections.reconcile_after` (`0035`) is where the next pass
+  asks the absent from: the id of the last asset a turn looked at, kept by `ConnectionReconciled` where one is
+  absent still, 0 where the number is cleared — the next round asks from the head. A listing's first page
+  stands it at 0 beside its number, and `UpdateConnection` with another root stands the cursor empty, the
+  number and `reconcile_after` at 0, and the next pass now.
+- **A gone-write under the number.** `AssetInput.UnderListing`, when positive, is the number of the connection's
+  listing the write was decided under: before the write's lane is chosen the request holds the connection's row to
+  it (`FOR SHARE`, so a page that would move the number waits for the write), another number answers
+  `ErrListingMoved` and nothing of the write lands — the concept with it; a write that would send no row — the
+  content the concept's already — answers the guard alike. Then the asset's own row, in the same transaction:
+  one marked with the number was named by a live change under the listing since the selection, and the write
+  answers `ErrAssetNamed` and lands nothing either — the listing stands where it did. The reconciliation's
+  gone-writes carry the number; a page's own deletions carry none.
+- **The write-back's guard.** `AssetInput.BringBack` is set by the reconciliation's write-back alone: the change
+  was built from a row read gone with the write's source hash, and in every lane — under the concept's row,
+  before the asset's is read: in the changed lane after the mark is read again, before the upsert; in the
+  unchanged lane and the revival, before the renewal — the asset's row is read for share and the write lands
+  only where it is still `gone` with that hash; another state, another hash or no row of the connection under
+  the concept answers `ErrAssetMoved` and nothing lands, so the hash read before another write is never written
+  over it, and a concept in the trash is not revived over such a row.
+- **The mark in the write.** `AssetInput.Listed`, when positive, is the number of the connection's listing the
+  change that wrote the row was read under: the row is marked with it in the write itself — with the row in the
+  create and the changed lane; in the unchanged one the mark alone, or the row too where its facts ask for it
+  (the source hash alone moved, or the row was gone and the file is back) — so a file a live
+  change names under a listing is never absent from it, from the write on and not from the page's landing. A
+  write that carries none leaves the mark as it stands.
+- **A fetch on demand.** `AssetFetched` writes `sha256`, the state `read` and `fetched_at` under the source
+  hash the asker read, the hash the asker read, the size and the modified time the asker read and the state
+  `pending` — `sha256 IS NOT DISTINCT FROM NULLIF($5, '') AND state = $6 AND source_hash IS NOT DISTINCT FROM
+  NULLIF($7, '') AND size = $8 AND modified_at IS NOT DISTINCT FROM $9` — and answers false where the row is
+  no longer as it was read: another ask stored the bytes first, or a write set the row anew under the ask with
+  another source hash — still with no hash and pending —, or, where the source gives none, with another size or
+  modified time, whose bytes the ask's are not. The
+  audit row `file.fetch` (the asset's id and the hash) is written only where it landed; an unknown path is
+  `ErrNotFound`.
+
+### The announcement of a lease (`0029_lease_announced.sql`)
+
+`lease_announced_at` is one column of `concepts`: when the janitor announced
+that the lease is about to run out, once a lease. NULL is a lease not announced
+— a claim makes one so, a renewal clears it, and a release, a completion, a
+failure and the janitor's write-back clear it with the lease's other columns. The
+stamp and the feed's row `task.lease_soon` are one request in the store (§9, the
+announcement). A task written before this file has none.
+
+### The token's webhook (`0027_token_webhook.sql`)
+
+A token's webhook is eight columns of its row: the address (`webhook_url`), the
+secret (`webhook_secret`), the cursor (`webhook_cursor`) and the delivery's
+state — `webhook_attempts`, `webhook_next_attempt_at`, `webhook_last_status`,
+`webhook_failing_since` and `webhook_given_up`. Nothing is backfilled: a token
+made before the migration has them NULL or at their default, and names no
+webhook. The address and the secret are read and written here alone; every
+answer carries the host of the address and whether a secret stands, never the
+secret itself.
+
+- **The set and the clear.** `SetTokenWebhook` writes the address and a new
+  secret on a live token, in one transaction with its audit row (`token.webhook`);
+  the delivery starts over. `ClearTokenWebhook` reads the row under `FOR
+  UPDATE`, as the revoke does: of two clears at once the second reads what the
+  first left and writes no row, and a token with no webhook is left as it is.
+  Neither is a change of the feed.
+- **The cursor** is the number of the last change posted or given up. NULL is a
+  webhook not placed: the worker's pass puts it at the head of the feed before
+  the first post (`WebhookPlaced`), and nothing is pending it until then.
+- **The delivery's state** is the worker's pass's alone to write. `WebhookDue`
+  lists the live tokens whose webhook is due, the oldest first. `WebhookDelivered`
+  moves the cursor and clears the failure. `WebhookFailed` keeps the cursor,
+  counts the attempt and sets the next; a next attempt NULL gives the change up
+  — the cursor moves to it, and the count of the given up grows once: a
+  repeated call for the same change finds the cursor there and counts it no
+  more. Each stands on a token that still names a webhook; one cleared or gone
+  under the post answers `ErrNotFound`.
+- **The changes pending.** `ChangesPending` counts the feed's rows after a
+  cursor, in the token's bases — a count, never a page. The reads that answer
+  a listing and one token make it, one statement a token that names a webhook
+  with a cursor, and never the gate's read of a request. `ListTokens` closes its
+  rows before it asks: a count asked while the rows were open held one
+  connection of the pool waiting for another, and as many listings at once as
+  the pool holds connections waited for each other.
+
+### The webhook's cursors (`0032_token_webhook_cursors.sql`)
+
+`token_webhook_cursors` is the delivery's state of a token's webhook on a log
+beside the home's: with `CAPSA_DATABASE_PER_BASE=on` the audit log of a base
+lives in the database of its own (§4), and the worker's pass reads every base
+the token may read — the home's log first, as it always did, then each base's
+through the store of its database. The columns of `tokens` (the section above)
+stay the home's feed's alone; a base's log keeps its cursor and its per-change
+state in a row of its own, in the home, where the tokens stand: `(token_id,
+database)` is the key, and `cursor`, `attempts`, `next_attempt_at`,
+`last_status`, `failing_since` and `given_up` mean what the token's columns do,
+for that log alone. No row is a cursor not yet placed: the pass makes the row at
+a base's first turn and puts the cursor at the head of that base's feed, and
+nothing is posted from that log before. A placed cursor is not placed again:
+two servers' passes that saw one log unplaced each read a head, and the second
+moves the first's cursor nowhere — the changes between the two heads are
+neither skipped nor posted twice. A set stands the cursors unplaced — the row
+stays, its cursor NULL — and an unplaced one is placed.
+
+- **The walk and the bounds.** The order is each feed's own: the delivery is
+  at least once and ordered within a base, never across — across bases it is
+  the registry's. A repeat is told by the bundle and the cursor together, as
+  the event carries both: a base's log is numbered on its own, and the same
+  number stands on another change of another log. The bounds are the pass's in
+  all — 50 changes over the home's log and every base's, 10 seconds a post,
+  five attempts and the backoff of 1, 5, 15 and 60 minutes. A backoff on one
+  log holds no other: a token is due when any of its logs is, and a log whose
+  next attempt stands is not asked. A database that cannot be opened is skipped
+  with a line at debug, its cursor left where it is. With the setting off no
+  row is made and the home's log alone is read, as before.
+- **The writes.** `WebhookCursorPlaced` makes the row where none stands and puts
+  the cursor there where none is placed — on a token that names a webhook
+  alone, else nothing is written and it is no error; where a cursor is placed
+  already, nothing is written either. `WebhookCursorDelivered` moves the cursor and
+  clears the failure; `WebhookCursorFailed` keeps the cursor, counts the attempt
+  and sets the next, and a next attempt NULL gives the change up — the cursor
+  moves to it and the count of the given up grows once, as on the home's. Each
+  stands on a token that still names a webhook and a cursor placed on that log;
+  else `ErrNotFound`.
+- **The set and the clear.** `SetTokenWebhook` starts the delivery over on every
+  log in the same transaction — the cursors stand unplaced, and the count of the
+  given up stays, as the token's column does. `ClearTokenWebhook` takes the rows
+  away with the address.
+- **The view** answers what it always did from the token's columns, and over
+  every log what is counted: `given_up` is summed and `failing_since` is the
+  earliest moment any log began to fail — the reads that answer a listing and
+  one token ask the cursors' rows once more. `pending` and `last_status` name the
+  home's log alone.
+- **`WebhookDue`** lists a token when the home's next attempt is due or any
+  cursor's is, and answers each token with its cursors (`Token.WebhookCursors`),
+  read in one statement for the tokens listed.
+
+### The record of the weeks (`0026_reads_weekly.sql`)
+
+`concept_reads_weekly` is a record of a week: a concept's reads in that week —
+the four counters of `concept_reads`: `shown_vector`, `shown_word`, `shown_w`,
+`opened` —, the week named by its Monday at midnight UTC (`week`). The key is
+`(concept_id, week)`; a concept's delete takes its rows with it, as the
+counters' own; an index on the week alone serves every statement that names
+one. The table is a base's: a move copies its rows with the base's.
+
+- **The write.** Each read writes its own week's row. `GrowReads`, in the same
+  transaction and under the same guard as the counters — the guard of a write
+  of a base's rows —, adds the same deltas to the row of the concept and of
+  the week the caller names, `store.WeekStart` of the service's clock: grown
+  where it stands, made where it does not. A delta of nothing makes no row, and
+  a move in flight grows neither statement's row; two writers of one row leave
+  the sum of their deltas. No snapshot is taken and no week is half written.
+- **The pass.** The worker prunes the record at the start and not more often
+  than once an hour: in every database the rows of a week older than eight,
+  the last closed week among them. It writes no row. The prune is idempotent,
+  and one that failed is the next pass's.
+- **The growth.** `ReadsGrowth` reads two weeks: the last closed and the one
+  before it. A document's reads in the last closed week are its own row of
+  that week, as the service's `use` weighs them — `opened * 1000 + shown_w`, in
+  thousandths —; the week before's reads are its own row of that week where one
+  stands, and none where it does not or it stands at nothing: the document is
+   new, and no ratio is taken against nothing. A document whose reads in the
+   last closed week stand at or under the week before's is in no row — the
+   list is of documents read more; the statement filters so before it is cut.
+   The record's first
+  week in a database — `min(week)`, with whether a row stands — is answered
+  beside the rows, and a week before it is not measured. The readiness is the
+  coverage of the record, never a row in each of the two weeks: a week with no
+  read leaves no row, so a database is ready whose record began at or before
+  the week before the last closed one, and its last closed week with no read
+  answers ready and no row; one whose record began in the last closed week or
+  later is left out of the list. The order — the new by their reads, then the
+  ratios, the greatest first, then the not measured by their reads, by the
+  bundle's slug and the path among equals, in bytes — never by the id — is
+  taken by the statement before it is cut to five
+  hundred rows, so a document the order puts first is never removed by the
+  bound; the service writes the same rule again over the pages of several
+  databases, so a page cut there is cut in the same place. A Task and a concept in the trash are in no row, and the token's
+  restriction is the statement's filter.
+- **No audit row.** The record is use, not knowledge: a read writes no row of
+  the feed and grows no counter, as the counters do not.
 
 ### The near edges
 
@@ -1528,13 +2071,15 @@ known only once every link is.
 
 ### The blobs
 
-A blob is a file of a base as it was written, found by its content. The table
+A blob is a file of a bundle as it was written, found by its content. The table
 `blobs` (`0019_blobs.sql`) holds a base's rows by `bundle_id`, and the primary
 key is the base and the SHA-256 of the bytes; a row says its size, the media
-type the client gave it with, the time it was made, and carries the bytes — a
-`bytea` stored `EXTERNAL`, out of line. The store compresses nothing and
-changes nothing of them: a blob is stored as written, and the column's comment
-says so. A row goes when its base goes.
+type the client gave it with and the time it was made, and either carries the
+bytes — a `bytea` stored `EXTERNAL`, out of line — or holds NULL in `content`
+and names them by its `sha256`: they stand in the file store
+(`0037_blobs_file_store.sql`). The store compresses nothing and changes
+nothing of them: a blob is stored as written, and the column's comment says
+so. A row goes when its base goes.
 
 | Call (`internal/store/blobs.go`) | Input | Output |
 | --- | --- | --- |
@@ -1542,6 +2087,8 @@ says so. A row goes when its base goes.
 | `BlobMeta(ctx, bundle, sha256)` | A base and a hash. | The size, the type and the time — no byte is read. |
 | `GetBlob(ctx, bundle, sha256)` | A base and a hash. | The row and the bytes as a stream. |
 | `CountBlobs(ctx)` | — | How many blobs the database holds, and their bytes: `capsa stats` answers them as `blobs`. |
+| `MoveBlobs(ctx, after, limit, audit)` | A cursor and a page's size. | One page of the pass: the rows moved, the rows that wait, the rows that failed. |
+| `CountBlobsWaiting(ctx)` | — | How many blobs still carry their bytes in the column: `capsa stats` answers `blobs_waiting`. |
 
 - **One write, one transaction.** The bound is asked of the size before a byte
   is read. The bytes are hashed on their way in and copied into the table
@@ -1549,9 +2096,22 @@ says so. A row goes when its base goes.
   transaction's last entry, and names the hash, the size and the type — never
   a byte. The same bytes again answer the row that stands, and read nothing of
   the stream: content-addressing is the write's idempotence.
+- **The place of the bytes.** The file store is the assets' own
+  (`CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET`, `wiring.go`): set, the bytes go
+  there first — by their hash, the size and the hash checked as the file store
+  checks them — and the row is written with `content` NULL; with no store set
+  they go into the column, as every row's did before. A transaction that fails
+  after the file was written leaves an orphan file, as a refused write can
+  leave an orphan blob: nothing prunes either. The pass moves a row that still
+  carries its bytes — the worker's, beside the normalised words, and
+  `capsa index` (`blobs_moved`, `blobs_waiting`): a page behind a cursor, the
+  bytes read, `Put` to the file store by the hash, then one statement a row. A
+  row the store refuses stands as it was. Each database's pass writes one
+  audit row, `blob.move` — the count moved, the count left, `complete` false
+  where a row failed — when it moved a row.
 - **The bound** is `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024), handed to
   every store the configuration opens — the home, the template, a base's own
-  (`openDatabase`, `config.go`). A blob over it is refused whole, by its count:
+  (`openDatabase`, `wiring.go`). A blob over it is refused whole, by its count:
   `store.ErrBlobTooLarge` says the size and the bound. Nothing is cut. Bytes
   that are not the ones their hash names are refused whole too
   (`store.ErrBlobHash`).
@@ -1559,14 +2119,22 @@ says so. A row goes when its base goes.
   at a time — 256 KB a tuple, through `COPY … TO STDOUT` — so a 50 MB blob
   takes the server's memory by a piece, never by the blob. The snapshot, a
   restore and a base's copy stream their rows as `COPY` does, and hold one row
-- **The WAL.** A base of blobs takes about as much again in the WAL while
-  it is written: 50 MB of WAL for a file of 50 MB. Leave the volume room
-  for the blobs twice.
+- **The WAL.** A base of blobs in the column takes about as much again in
+  the WAL while it is written: 50 MB of WAL for a file of 50 MB. Leave the
+  volume room for them twice. A blob whose bytes stand in the file store
+  writes no WAL but its row's.
   whole: a blob is held whole there, once.
 - **Carried.** The snapshot and the restore carry the table as the others:
   the tables come from the catalog, and a restore loads what the manifest
-  names. A base's copy carries it by `bundle_id`, and when a base moves into
-  a database of its own the home forgets its blobs with its concepts.
+  names. The bytes of the blobs the file store holds stand in a part after
+  the tables, which the manifest names — one file by its hash, read from the
+  file store at the snapshot; a file the store lacks stops the backup before
+  a byte is written. A restore writes the part into the file store before
+  any row is loaded, each file checked against its hash, and refuses an
+  archive with a part where no store is set; an archive without a part loads
+  as it always did. A base's copy carries the table by `bundle_id`, and when
+  a base moves into a database of its own the home forgets its blobs with its
+  concepts.
 - **Apart from the search.** No statement of a search names the table: it
   stands beside the chunks. A blob no concept cites stays — there is no prune
   of blobs.
@@ -1596,6 +2164,52 @@ table of the public schema.
   refuse: the store writes what it is given.
 - **The store knows no registry.** An id no plugin has is the service's to
   refuse before the store is asked.
+
+### The reviewed set
+
+A case of the reviewed set is a search miss an editor kept as a regression
+case of its base, asked again by `capsa eval run --cases <base>` before an
+index or a ranking change. The table `eval_cases` (`0021_eval_cases.sql`)
+holds one row for each: the base, the question as the logged search asked
+it, the tool and the mode, the intended file and its section (empty when
+the whole file is the answer), the id of the logged search the case was
+kept from, who kept it and when, and the last run's result with its time
+and whether the case regressed there. The question is the log's: a keep
+sends the entry's id, the file and the section alone, and the service
+reads the rest off that row. `from_entry` is a reference by number alone —
+the log prunes its rows and the case stands. The database keeps a case as it
+keeps every table, and a dump of the database carries the cases with their
+questions: the dump is its owner's to keep ([hardening.md](hardening.md)).
+
+One row is one case. The unique index `eval_cases_one` is the base, the
+tool, the mode, the file, `md5(section)` and `md5(query)`
+(`0022_eval_cases_keys.sql`): the question's and the section's digests are
+the index's key, so a question and a heading of any length are within the
+index's bound on a row — the row keeps the section as the file writes it.
+A second save of the same case answers the row that stands and writes
+nothing — no audit row either. A case stands under a foreign key to its
+base, `ON DELETE CASCADE`: a base deleted takes its cases with it.
+
+| Call (`internal/store/eval_cases.go`) | Input | Output |
+| --- | --- | --- |
+| `EvalCases(ctx, bundleIDs)` | The bases; none given, every base's. | The cases, oldest first; never a nil list. |
+| `EvalCase(ctx, bundleIDs, id)` | The bases and the id. | The case; `ErrNotFound` outside them, as for an id no case has. |
+| `KeepEvalCase(ctx, c, audit)` | The case and its audit row. | The case standing, and whether it was created. |
+| `DropEvalCase(ctx, c, audit)` | The case as it was read, and its audit row. | — |
+| `SetEvalCaseResults(ctx, bundleID, results, at)` | One run's result on each case of the base. | The ids of the cases that regressed at that run. |
+
+- **One write, one transaction.** A keep writes the row first and its audit
+  row last, by `auditRow`: its path is the case's file, its action is
+  `eval.case.keep`, and its detail is the case's id, the entry's id and the
+  section — `{"case": <id>, "entry": <id>, "section": "<heading or empty>"}`
+  — never a question. A drop deletes the case as it was read and writes
+  `eval.case.drop` the same way; a case gone meanwhile is `ErrNotFound` and
+  writes no row. A row that cannot be written takes the case back with it.
+- **A result is a count of use.** A run over the reviewed set writes each
+  case's result on its row in one transaction — `solved`, `not_solved` or
+  `target_missing` — without an audit row and in no change feed: it says
+  how the last run found the base, not what a hand changed. A case of
+  another base, or one standing in no row, is left out.
 
 ### The doctor
 

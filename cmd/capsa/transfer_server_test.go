@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -65,7 +64,7 @@ func trCursor(t *testing.T, stdout string) string {
 // both. What the commands store and give did not move when their door was made the bridge's.
 func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 	st := teststore.Store(t) // skips without a server
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
 	h := api.NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -75,7 +74,7 @@ func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	plain, _, err := svc.CreateToken(t.Context(), "test", "cli", []string{"read", "write"}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "cli", []string{"read", "write"}, nil)
 	require.NoError(t, err)
 	for _, slug := range []string{"local", "remote"} {
 		_, err := svc.CreateBundle(t.Context(), "test", slug, "", "")

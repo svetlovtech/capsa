@@ -9,10 +9,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The import's prune. One read names the candidates; then each is deleted in a transaction of its own, under the
-// version the read saw and with its lease judged on the server's clock: a concept rewritten meanwhile is left
-// alone, and so is one a live lease holds. Its audit row, when there is one, is written in the same transaction:
-// a deleted concept is never without its row.
+// The import's prune: the one door that puts a concept in the trash. One read names the candidates among the live
+// concepts; then each is trashed in a transaction of its own, under the version the read saw and with its lease
+// judged on the server's clock: a concept rewritten meanwhile is left alone, and so is one a live lease holds. Its
+// audit row, when there is one, is written in the same transaction: a trashed concept is never without its row. The
+// row, its versions, its chunks and its links stay in place; every read skips them.
 
 // pruneOp is the operation every error of the prune carries.
 const pruneOp = "delete missing concepts"
@@ -25,11 +26,11 @@ type pruneCandidate struct {
 	version int
 }
 
-// DeleteConceptsNotIn removes the concepts of the bundle whose path is not among paths: the import's prune, which
-// takes back only what an import gave. A concept a live lease sits on is kept, whoever holds it; a lease that ran
-// out does not keep it. With an audit row, each deleted concept gets one: the action, the bundle, its path and
-// the version it had. gone counts what this call deleted, kept what stands: held by a live lease, or moved since
-// the read. An unknown bundle has none to delete.
+// DeleteConceptsNotIn puts in the trash the concepts of the bundle whose path is not among paths: the import's
+// prune, which takes back only what an import gave. A concept a live lease sits on is kept, whoever holds it; a
+// lease that ran out does not keep it. With an audit row, each trashed concept gets one: the action, the bundle,
+// its path and the version it had. gone counts what this call trashed, kept what stands live: held by a live lease,
+// or moved since the read; a concept already in the trash is neither. An unknown bundle has none.
 func (s *Store) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *store.AuditRow) (gone, kept int64, err error) {
 	candidates, _, _, err := s.pruneCandidates(ctx, bundleID, paths)
 	if err != nil {
@@ -61,7 +62,8 @@ func (s *Store) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths 
 // MissingConcepts is what a prune would do, read before anything is written: missing, the paths of the bundle's
 // concepts that are not among paths and that an import gave; native, the paths of the others the directory does
 // not hold, which the prune leaves; and total, how many concepts of the bundle an import gave. No lease is judged
-// here: the delete alone keeps a held task. An unknown bundle has none.
+// here: the delete alone keeps a held task. A concept in the trash is of neither list and of no count. An
+// unknown bundle has none.
 func (s *Store) MissingConcepts(ctx context.Context, bundleID string, paths []string) (missing, native []string, total int, err error) {
 	candidates, native, total, err := s.pruneCandidates(ctx, bundleID, paths)
 	if err != nil {
@@ -76,14 +78,14 @@ func (s *Store) MissingConcepts(ctx context.Context, bundleID string, paths []st
 
 // pruneCandidates is the read that names what the prune deletes: every concept of the bundle whose path is not among
 // paths and whose newest version an import wrote, at the version the read saw; the paths of the others the directory
-// does not hold; and how many concepts of the bundle an import gave, the number a prune's tenth is taken of. The
-// concepts are read in the order of their creation.
+// does not hold; and how many concepts of the bundle an import gave, the number a prune's tenth is taken of. A
+// concept in the trash is not among them. The concepts are read in the order of their creation.
 func (s *Store) pruneCandidates(ctx context.Context, bundleID string, paths []string) (candidates []pruneCandidate, native []string, total int, err error) {
 	keep := make(map[string]bool, len(paths))
 	for _, path := range paths {
 		keep[path] = true
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, version FROM concepts WHERE bundle_id = $1 ORDER BY id`, bundleID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, path, version FROM concepts WHERE bundle_id = $1 AND deleted_at IS NULL ORDER BY id`, bundleID)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("%s: %w", pruneOp, mapErr(err))
 	}
@@ -122,16 +124,16 @@ func (s *Store) pruneCandidates(ctx context.Context, bundleID string, paths []st
 	return candidates, native, total, nil
 }
 
-// pruneOne deletes one candidate in a transaction of its own and answers what it came to: 1 deleted by this call,
-// or 1 kept: a live lease on it, or another's write moved it since the read. Neither when another's delete took it
-// meanwhile.
+// pruneOne puts one candidate in the trash in a transaction of its own and answers what it came to: 1 trashed by
+// this call, or 1 kept: a live lease on it, or another's write moved it since the read. Neither when it is in the
+// trash already. The concept's marks go with it; its row, versions, chunks and links stay.
 func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCandidate, audit *store.AuditRow) (deleted, kept int64, err error) {
 	err = s.transact(ctx, func(tx *sql.Tx) error {
 		// The write's side of a base's move: a base moved since the candidates were read refuses the prune.
 		if err := holdBase(ctx, tx, bundleID); err != nil {
 			return fmt.Errorf("%s: %w", pruneOp, err)
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM concepts WHERE id = $1 AND version = $2
+		res, err := tx.ExecContext(ctx, `UPDATE concepts SET deleted_at = now() WHERE id = $1 AND version = $2 AND deleted_at IS NULL
 			AND (lease_token IS NULL OR lease_until <= now())`, c.id, c.version)
 		if err != nil {
 			return fmt.Errorf("%s: %w", pruneOp, mapErr(err))
@@ -141,16 +143,20 @@ func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCand
 			return fmt.Errorf("%s: %w", pruneOp, mapErr(err))
 		}
 		if n == 0 {
-			// Not deleted: the concept stands — a live lease on it, or moved since the read — or another's delete
-			// took it meanwhile.
+			// Not trashed: the concept stands live — a live lease on it, or moved since the read — or it is in the
+			// trash already.
 			var there bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM concepts WHERE id = $1)`, c.id).Scan(&there); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM concepts WHERE id = $1 AND deleted_at IS NULL)`, c.id).Scan(&there); err != nil {
 				return fmt.Errorf("%s: %w", pruneOp, mapErr(err))
 			}
 			if there {
 				kept = 1
 			}
 			return nil
+		}
+		// The trashed concept's marks go with it, in the same transaction: a restored concept is reviewed anew.
+		if err := clearReviewMarksOf(ctx, tx, bundleID, c.path); err != nil {
+			return err
 		}
 		if audit == nil {
 			deleted = 1
@@ -164,7 +170,7 @@ func (s *Store) pruneOne(ctx context.Context, bundleID, slug string, c pruneCand
 		if err := auditRow(ctx, tx, *audit, &store.Bundle{ID: bundleID, Slug: slug}, c.path, detail); err != nil {
 			return err
 		}
-		// Counted once its row stands too: a refused row takes the deletion back, and the count with it.
+		// Counted once its row stands too: a refused row takes the trash back, and the count with it.
 		deleted = 1
 		return nil
 	})

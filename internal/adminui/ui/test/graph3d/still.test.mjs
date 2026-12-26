@@ -3,7 +3,9 @@
 // star before the camera, and the lines are stroked once a band.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { AZIMUTH, FINE, FLOOR, HIGH, LINE_ALPHA, LINE_ALPHA_FAR, LOW, REST, STAR, angleOf, frameOf, paintStill, sizesOf, stillOf } from '../../src/graph3d/still.js'
+import { AZIMUTH, FINE, FLOOR, HIGH, LINE_ALPHA, LINE_ALPHA_FAR, LOW, REACH, REST, STAR, angleOf, frameOf, paintStill, sizesOf, stillOf } from '../../src/graph3d/still.js'
+import { COVER_HEAD, COVER_WAY, TAIL_ALPHA, coverOf } from '../../src/replay-field.js'
+import { skyOf } from '../../src/graph3d/sky.js'
 import { FOV, VIEW_ELEVATION, ballOf, scaleOf } from '../../src/graph3d/view.js'
 import { radiusOf } from '../../src/stars.js'
 
@@ -94,7 +96,7 @@ test('the middle of the card is the rest view, the edges are the bounds and the 
 function counter() {
   const counts = {}
   const ctx = { canvas: {}, fillStyle: '', strokeStyle: '', lineWidth: 0, globalAlpha: 1 }
-  for (const name of ['setTransform', 'fillRect', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'arc', 'fill', 'createRadialGradient', 'addColorStop']) {
+  for (const name of ['setTransform', 'fillRect', 'beginPath', 'moveTo', 'lineTo', 'stroke', 'arc', 'fill', 'createRadialGradient', 'createLinearGradient', 'addColorStop']) {
     ctx[name] = () => {
       counts[name] = (counts[name] || 0) + 1
       return { addColorStop: ctx.addColorStop }
@@ -216,4 +218,182 @@ test('a line is the poster\'s ink, a pixel wide near the centre and fainter beyo
   ])
   assert.equal(counts.stroke, 2)
   assert.equal(ctx.globalAlpha, 1, 'the alpha is left at one')
+})
+
+// A stub that keeps what a paint asks: every arc's place and radius, every
+// gradient's two radii and its stops, every fill's colour.
+function keeper() {
+  const kept = { arcs: [], gradients: [], fills: [], strokes: 0, grounds: 0, rects: 0, moves: [], lines: [] }
+  const ctx = { canvas: {}, fillStyle: '', strokeStyle: '', lineWidth: 0, globalAlpha: 1, lineCap: 'butt' }
+  const said = () => (typeof ctx.fillStyle === 'string' ? ctx.fillStyle : ctx.fillStyle.r0 === undefined ? `line to ${ctx.fillStyle.x1}` : `halo to ${ctx.fillStyle.r1}`)
+  ctx.setTransform = () => {}
+  ctx.fillRect = () => kept.rects++
+  ctx.drawImage = () => kept.grounds++
+  ctx.beginPath = () => {}
+  ctx.moveTo = (x, y) => kept.moves.push([x, y])
+  ctx.lineTo = (x, y) => kept.lines.push([x, y])
+  ctx.stroke = () => kept.strokes++
+  ctx.arc = (x, y, r) => kept.arcs.push({ x, y, r, alpha: ctx.globalAlpha, fill: said(), stroke: ctx.strokeStyle, width: ctx.lineWidth })
+  ctx.fill = () => kept.fills.push(said())
+  ctx.createRadialGradient = (x0, y0, r0, x1, y1, r1) => {
+    const gradient = { x0, y0, r0, r1, stops: [], addColorStop: (at, colour) => gradient.stops.push([at, colour]) }
+    kept.gradients.push(gradient)
+    return gradient
+  }
+  ctx.createLinearGradient = (x0, y0, x1, y1) => {
+    const gradient = { x0, y0, x1, y1, stops: [], addColorStop: (at, colour) => gradient.stops.push([at, colour]) }
+    kept.gradients.push(gradient)
+    return gradient
+  }
+  return { ctx, kept }
+}
+const alphaOf = (colour) => Number(colour.slice(colour.lastIndexOf('/') + 1, -1))
+const radiusOn = (g, i) => Math.max(FLOOR, g.screen[i * 4 + 2])
+// A star's halo and its disc, in that order: the two arcs at its place.
+const partsOf = (kept, g, i) => kept.arcs.filter((arc) => arc.x === g.screen[i * 4] && arc.y === g.screen[i * 4 + 1])
+
+// Six stars on the spiral, a ring of lines among them, every one before the
+// camera: a place for each of the four arrays.
+function six() {
+  const { positions, nodes } = graph(6, 0)
+  const SW = 300
+  const SH = 200
+  const radii = sizesOf(nodes, positions, null, SW, SH)
+  const screen = stillOf(positions, null, radii, SW, SH)
+  return { nodes, ends: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0]], screen, fit: frameOf(positions, null, SW, SH).fit, width: SW, height: SH }
+}
+
+test('without a state the paint is the same, to the count, and a ground given is drawn in place of the poster', () => {
+  const g = six()
+  const plain = keeper()
+  paintStill(plain.ctx, g)
+  assert.equal(plain.kept.rects, 1)
+  assert.equal(plain.kept.grounds, 0)
+  assert.equal(plain.kept.gradients.length, 6, 'a halo a star')
+  assert.equal(plain.kept.arcs.length, 12, 'a halo and a disc a star')
+  assert.equal(plain.kept.moves.length, 6, 'the six lines')
+  const empty = keeper()
+  paintStill(empty.ctx, { ...g, seen: new Uint8Array(6).fill(1), hollow: new Uint8Array(6), grow: new Float32Array(6).fill(1), glow: new Float32Array(6).fill(1) })
+  assert.equal(JSON.stringify(empty.kept), JSON.stringify(plain.kept), 'arrays at their default are no state')
+  const on = keeper()
+  paintStill(on.ctx, { ...g, ground: {} })
+  assert.equal(on.kept.grounds, 1)
+  assert.equal(on.kept.rects, 0, 'the poster is not filled over the ground')
+  assert.equal(on.kept.arcs.length, 12)
+})
+
+test('a star unseen has no star, no halo and no line of it', () => {
+  const g = six()
+  const seen = new Uint8Array(6).fill(1)
+  seen[2] = 0
+  const { ctx, kept } = keeper()
+  paintStill(ctx, { ...g, seen })
+  assert.equal(kept.gradients.length, 5, 'no halo')
+  assert.equal(kept.arcs.length, 10, 'and no disc')
+  assert.deepEqual(partsOf(kept, g, 2), [])
+  assert.equal(kept.moves.length, 4, 'the two lines of star 2 are not stroked: 1–2 and 2–3')
+})
+
+test('hollow draws a deleted star as drawStar does: the ground shows through its ring', () => {
+  const g = six()
+  const hollow = new Uint8Array(6)
+  hollow[4] = 1
+  const { ctx, kept } = keeper()
+  paintStill(ctx, { ...g, hollow })
+  const parts = partsOf(kept, g, 4)
+  assert.equal(parts.length, 2, 'its halo, and the ring where its disc was')
+  near(parts[1].r, Math.max(0.5, radiusOn(g, 4) - 0.6), 'the ring a little inside the radius')
+  assert.equal(parts[1].width, 1.25, 'an outline, not a disc')
+  assert.match(parts[1].stroke, /^(oklch\(0\.66|hsl\()/, 'in the lightness of what is gone')
+  const solid = partsOf(keeper().kept, g, 0)
+  assert.deepEqual(solid, [], 'a keeper that painted nothing keeps nothing')
+})
+
+test('grow scales a star\'s radius and its halo\'s reach, and glow scales its halo\'s alpha', () => {
+  const g = six()
+  const grow = new Float32Array(6).fill(1)
+  const glow = new Float32Array(6).fill(1)
+  grow[1] = 1.5
+  glow[3] = 3
+  const plain = keeper()
+  paintStill(plain.ctx, g)
+  const { ctx, kept } = keeper()
+  paintStill(ctx, { ...g, grow, glow })
+  const [halo1, disc1] = partsOf(kept, g, 1)
+  near(halo1.r, radiusOn(g, 1) * REACH * 1.5, 'the halo reaches a half more')
+  near(disc1.r, radiusOn(g, 1) * 1.5, 'and the disc is a half larger')
+  const halo3 = kept.gradients.find((gradient) => gradient.r1 === radiusOn(g, 3) * REACH)
+  const was3 = plain.kept.gradients.find((gradient) => gradient.r1 === radiusOn(g, 3) * REACH)
+  near(alphaOf(halo3.stops[0][1]), 3 * alphaOf(was3.stops[0][1]), 'three times the alpha')
+  assert.equal(alphaOf(halo3.stops[1][1]), 0, 'and nothing at the reach')
+  for (const i of [0, 2, 4, 5]) assert.deepEqual(partsOf(kept, g, i), partsOf(plain.kept, g, i), `star ${i} is as it was`)
+  // A star grown to nothing is not painted at all.
+  grow[0] = 0
+  const { ctx: none, kept: noneKept } = keeper()
+  paintStill(none, { ...g, grow })
+  assert.equal(noneKept.gradients.length, 5)
+  assert.equal(noneKept.arcs.length, 10)
+})
+
+// A cover: the base's sky under the stars and three comets over them. The
+// lines a comet strokes are kept apart from the graph's: every stroke after
+// the stars' own is a comet's.
+const cometsOf = (kept) => kept.gradients.filter((gradient) => gradient.x1 !== undefined)
+
+test('with the cover\'s flag a paint draws the base\'s sky under the stars and three comets over them; without it the paint is the same, to the count', () => {
+  const g = six()
+  const plain = keeper()
+  paintStill(plain.ctx, g)
+  const { ctx, kept } = keeper()
+  paintStill(ctx, { ...g, cover: 'notes' })
+  // The sky is skyPaint's: the poster, then the two nebulae of the base.
+  const sky = skyOf('notes')
+  assert.equal(kept.rects, 3, 'the poster and the two nebulae')
+  const nebulae = kept.gradients.filter((gradient) => gradient.r0 === 0)
+  assert.equal(nebulae.length, 2, 'a gradient a nebula')
+  nebulae.forEach((gradient, j) => {
+    near(gradient.x0, sky.nebulae[j].x * g.width)
+    near(gradient.y0, sky.nebulae[j].y * g.height)
+    assert.deepEqual(gradient.stops.map(([at]) => at), [0, 0.5, 1])
+  })
+  assert.equal(kept.gradients.length, plain.kept.gradients.length + 5, 'a halo a star, as before, the two nebulae and a line a comet')
+  // Three comets: a line fading toward its head, and the head.
+  const comets = cometsOf(kept)
+  assert.equal(comets.length, 3)
+  comets.forEach((line) => assert.deepEqual(line.stops.map(([at, colour]) => [at, Number(colour.slice(colour.lastIndexOf('/') + 1, -1))]), [[0, 0], [1, TAIL_ALPHA]], 'nothing where it left, a tail\'s alpha at the head'))
+  assert.equal(kept.strokes, plain.kept.strokes + 3, 'the lines\' bands and the three comets')
+  assert.equal(kept.arcs.length, plain.kept.arcs.length + 3, 'the stars\' halos and discs, and the three heads')
+  kept.arcs.slice(plain.kept.arcs.length).forEach((head, j) => {
+    near(head.r, COVER_HEAD)
+    assert.equal(head.fill, comets[j].stops[1][1].replace(/\/ [\d.]+\)$/, '/ 1)'), 'the head in its line\'s colour, whole')
+    assert.equal(head.alpha, 1)
+  })
+  // Each comet is on its way from above to a star of the still, and stops short of it.
+  const strokes = coverOf(g.screen, g.nodes.length, g.width, g.height, sky.hue)
+  comets.forEach((line, j) => {
+    near(line.x0, strokes.from[2 * j])
+    near(line.y0, strokes.from[2 * j + 1])
+    near(line.x1, strokes.from[2 * j] + (strokes.to[2 * j] - strokes.from[2 * j]) * COVER_WAY)
+    near(line.y1, strokes.from[2 * j + 1] + (strokes.to[2 * j + 1] - strokes.from[2 * j + 1]) * COVER_WAY)
+  })
+  assert.equal(ctx.lineCap, 'butt', 'the cap is left as it was')
+  assert.equal(ctx.globalAlpha, 1)
+  // The stars are as they were: a cover changes nothing of the field.
+  for (let i = 0; i < 6; i++) assert.deepEqual(partsOf(kept, g, i), partsOf(plain.kept, g, i), `star ${i}`)
+  // A ground given stands in place of the sky; `true` draws the strokes alone.
+  const on = keeper()
+  paintStill(on.ctx, { ...g, cover: 'notes', ground: {} })
+  assert.equal(on.kept.grounds, 1)
+  assert.equal(on.kept.rects, 0)
+  assert.equal(on.kept.gradients.length, plain.kept.gradients.length + 3, 'no sky: the halos and a line a comet')
+  const bare = keeper()
+  paintStill(bare.ctx, { ...g, cover: true })
+  assert.equal(bare.kept.rects, 1, 'the poster alone')
+  assert.equal(bare.kept.gradients.length, plain.kept.gradients.length + 3, 'no sky: the halos and a line a comet')
+  assert.deepEqual(bare.kept.lines.slice(-6), kept.lines.slice(-6), 'the same strokes, another sky')
+  // Another base, another sky and other colours: the strokes are the stars\'.
+  const other = keeper()
+  paintStill(other.ctx, { ...g, cover: 'journal' })
+  assert.notDeepEqual(other.kept.gradients.filter((gradient) => gradient.r0 === 0).map((gradient) => [gradient.x0, gradient.y0]), nebulae.map((gradient) => [gradient.x0, gradient.y0]))
+  assert.deepEqual(other.kept.lines.slice(-6), kept.lines.slice(-6))
 })

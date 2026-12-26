@@ -6,6 +6,8 @@
 // The layout is the house's own, in the module worker; a still only projects.
 import { TAU, clamp, drawStar, hueOf, radiusOf, starPaint } from '../stars.js'
 import { FOV, VIEW_ELEVATION, ballOf, framedDistance, limitsOf, project, scaleOf } from './view.js'
+import { skyOf, skyPaint } from './sky.js'
+import { COVER, COVER_HEAD, COVER_LINE, COVER_WAY, TAIL_ALPHA, coverOf } from '../replay-field.js'
 
 export const STAR = 1.2 // a star's radius on the canvas, as a multiple of the flat Map's: the engine's own figure
 export const FINE = 0.6 // a still is a miniature: its stars are finer than the view's are on a canvas of the same height
@@ -108,24 +110,41 @@ export function stillOf(positions, islands, radii, width, height, angle = REST, 
 
 const tokenOf = (canvas, name) => getComputedStyle(canvas).getPropertyValue(name).trim()
 
-// paintStill paints the still: the poster as its ground; the lines — the
-// poster's ink, as the stage's are, a pixel wide, in two bands by depth, the
-// farther thinner and fainter, a stroke a band; then the stars far to near,
-// each with one soft halo and as drawStar draws it — the lightness by status,
-// the hue by type, the ring of a human-reviewed or verified star. A star
-// behind the camera is nowhere and is not painted, and a line with an end
-// behind it is not stroked. The canvas's tokens are read once a paint.
+// paintStill paints the still: the poster as its ground — or the ground the
+// caller gives, a canvas of the canvas's own size, drawn as it is, with no
+// gradient here; then the lines — the poster's ink, as the stage's are, a
+// pixel wide, in two bands by depth, the farther thinner and fainter, a stroke
+// a band; then the stars far to near, each with one soft halo and as drawStar
+// draws it — the lightness by status, the hue by type, the ring of a
+// human-reviewed or verified star. A star behind the camera is nowhere and is
+// not painted, and a line with an end behind it is not stroked. The canvas's
+// tokens are read once a paint.
+//
+// A star can carry a state, four arrays of `g`, every one optional and by the
+// star's index: `seen` (0 — the star, its halo and every line of it are not
+// painted), `hollow` (a deleted star, as drawStar draws it), `grow` (the
+// radius's multiplier; the halo's reach follows it) and `glow` (the halo's
+// alpha's multiplier). Without them the paint is the same, to the count.
+//
+// `cover` is a cover's mark, the Replay's own on a card of its gallery: the
+// base's name — its sky is painted under the stars where no ground is given,
+// and three comets' strokes are drawn over them (replay-field.js, coverOf) —
+// or `true`, the strokes alone. Without it nothing of a cover is drawn.
 export function paintStill(ctx, g) {
   const { nodes, ends, screen, fit, width, height } = g
   if (!(width > 0) || !(height > 0)) return
   const dpr = g.dpr || 1
+  const { seen, hollow, grow, glow, cover } = g
   const paint = starPaint(ctx)
   const ink = tokenOf(ctx.canvas, '--poster-ink')
-  const stage = tokenOf(ctx.canvas, '--poster')
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.globalAlpha = 1
-  ctx.fillStyle = stage
-  ctx.fillRect(0, 0, width, height)
+  if (g.ground) ctx.drawImage(g.ground, 0, 0, width, height)
+  else if (cover && cover !== true) skyPaint(ctx, width, height, skyOf(cover), tokenOf(ctx.canvas, '--poster'), parseFloat(tokenOf(ctx.canvas, '--sky-light-l')) || 0)
+  else {
+    ctx.fillStyle = tokenOf(ctx.canvas, '--poster')
+    ctx.fillRect(0, 0, width, height)
+  }
 
   ctx.strokeStyle = ink
   for (const near of [false, true]) {
@@ -135,6 +154,7 @@ export function paintStill(ctx, g) {
       const wa = screen[a * 4 + 3]
       const wb = screen[b * 4 + 3]
       if (!(wa > 0 && wb > 0)) continue
+      if ((seen && !seen[a]) || (seen && !seen[b])) continue
       if ((wa < fit && wb < fit) !== near) continue
       ctx.moveTo(screen[a * 4], screen[a * 4 + 1])
       ctx.lineTo(screen[b * 4], screen[b * 4 + 1])
@@ -147,19 +167,20 @@ export function paintStill(ctx, g) {
   }
 
   const order = []
-  for (let i = 0; i < nodes.length; i++) if (screen[i * 4 + 3] > 0) order.push(i)
+  for (let i = 0; i < nodes.length; i++) if (screen[i * 4 + 3] > 0 && !(seen && !seen[i])) order.push(i)
   order.sort((p, q) => screen[q * 4 + 3] - screen[p * 4 + 3])
   // A star far from the camera is dimmer: the graph reads as a volume.
   const dimOf = (w) => Math.min(1, 0.55 + (0.45 * fit) / w)
   const haloOf = (light, hue, alpha) => `${paint.colour(light, paint.chroma, hue).slice(0, -1)} / ${alpha})`
   for (const i of order) {
     const o = i * 4
-    const r = Math.max(FLOOR, screen[o + 2])
+    const r = Math.max(FLOOR, screen[o + 2]) * (grow ? grow[i] : 1)
     const node = nodes[i]
+    if (!(r > 0)) continue
     const light = node.status === 'deprecated' ? paint.light.gone : node.status === 'draft' ? paint.light.draft : paint.light.stable
     const reach = r * REACH
     const halo = ctx.createRadialGradient(screen[o], screen[o + 1], r / 2, screen[o], screen[o + 1], reach)
-    halo.addColorStop(0, haloOf(light, hueOf(node.type), HALO * dimOf(screen[o + 3])))
+    halo.addColorStop(0, haloOf(light, hueOf(node.type), HALO * dimOf(screen[o + 3]) * (glow ? glow[i] : 1)))
     halo.addColorStop(1, haloOf(light, hueOf(node.type), 0))
     ctx.globalAlpha = 1
     ctx.fillStyle = halo
@@ -169,8 +190,41 @@ export function paintStill(ctx, g) {
   }
   for (const i of order) {
     const o = i * 4
+    const r = Math.max(FLOOR, screen[o + 2]) * (grow ? grow[i] : 1)
+    if (!(r > 0)) continue
     ctx.globalAlpha = dimOf(screen[o + 3])
-    drawStar(ctx, nodes[i], screen[o], screen[o + 1], Math.max(FLOOR, screen[o + 2]), paint)
+    drawStar(ctx, nodes[i], screen[o], screen[o + 1], r, paint, Boolean(hollow && hollow[i]))
+  }
+  // A cover's comets, over the stars: each a line from where it left fading
+  // toward its head, and the head — on its way to its star, which stays seen.
+  if (cover && nodes.length) {
+    const strokes = coverOf(screen, nodes.length, width, height, skyOf(cover === true ? '' : cover).hue)
+    ctx.lineCap = 'round'
+    ctx.lineWidth = COVER_LINE
+    ctx.globalAlpha = 1
+    for (let j = 0; j < COVER; j++) {
+      const tx = strokes.to[2 * j]
+      const ty = strokes.to[2 * j + 1]
+      if (tx < 0) continue
+      const fx = strokes.from[2 * j]
+      const fy = strokes.from[2 * j + 1]
+      const hx = fx + (tx - fx) * COVER_WAY
+      const hy = fy + (ty - fy) * COVER_WAY
+      const colour = paint.colour(paint.light.stable, paint.chroma, strokes.hue[j]).slice(0, -1)
+      const line = ctx.createLinearGradient(fx, fy, hx, hy)
+      line.addColorStop(0, `${colour} / 0)`)
+      line.addColorStop(1, `${colour} / ${TAIL_ALPHA})`)
+      ctx.strokeStyle = line
+      ctx.beginPath()
+      ctx.moveTo(fx, fy)
+      ctx.lineTo(hx, hy)
+      ctx.stroke()
+      ctx.fillStyle = `${colour} / 1)`
+      ctx.beginPath()
+      ctx.arc(hx, hy, COVER_HEAD, 0, TAU)
+      ctx.fill()
+    }
+    ctx.lineCap = 'butt'
   }
   ctx.globalAlpha = 1
 }

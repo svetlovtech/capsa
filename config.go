@@ -5,11 +5,8 @@
 package capsa
 
 import (
-	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/url"
 	"os"
@@ -23,6 +20,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -43,6 +41,8 @@ const (
 	defaultQueryLogRetentionDays = 30
 	maxQueryLogRetentionDays     = 3650
 	defaultJournalRetentionDays  = 90
+	defaultTrashDays             = 30
+	maxVersionsKeep              = 1000
 	defaultFileMaxMB             = 50
 	maxFileMaxMB                 = 1024
 	qwenQueryInstruction         = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
@@ -106,6 +106,10 @@ const envDatabaseURL = "CAPSA_DATABASE_URL"
 // bridge from stdio to its /mcp, and no database is opened. It is no secret: it may not carry user information.
 const envServerURL = "CAPSA_SERVER_URL"
 
+// envServersFile names the hub's file (CAPSA_SERVERS_FILE): the capsa servers `capsa hub` carries a client's stdio to,
+// each with the name of the variable its token is read from. The token is never in the file.
+const envServersFile = "CAPSA_SERVERS_FILE"
+
 // The first administrator is a setting: CAPSA_ADMIN_LOGIN (admin by default) names the account and
 // CAPSA_ADMIN_PASSWORD its password; at every start the server asserts the account against them. The
 // password unset names no account, and nothing is asserted.
@@ -150,6 +154,9 @@ type Config struct {
 	// ServerURL is the capsa server this binary is the client of (CAPSA_SERVER_URL): a base address — a scheme,
 	// a host and a port at most. Set alone, no database is opened and `capsa mcp` is the bridge to its /mcp.
 	ServerURL string
+	// ServersFile is the hub's file (CAPSA_SERVERS_FILE): the servers `capsa hub` carries stdio to. It names a path of
+	// this machine: an export to another machine does not carry it.
+	ServersFile string
 	// Databases are the other PostgreSQL databases of the installation (CAPSA_DATABASES), in the order named: each
 	// meant for content — nothing is stored in or read from one yet — at the connection string that is its own
 	// credentials. The home — the database CAPSA_DATABASE_URL names, which holds the installation — is not among
@@ -227,6 +234,24 @@ type Config struct {
 	// FileRoots are the absolute paths CAPSA_FILE_ROOTS names, the directories memory_attach may read a file from by
 	// its path. Empty, a file goes in by its URL alone.
 	FileRoots []string
+	// FilesDir is the directory CAPSA_FILES_DIR names: the local file store, where the bytes of a bundle's
+	// assets live by their SHA-256 (docs/files.md). One store serves an installation: the bucket where
+	// S3Bucket is set, else this directory where one is named; neither, no store is set and an upload of bytes
+	// is refused by name. A Document's source goes there too, by its hash; with no store it stays in the database.
+	FilesDir string
+	// S3Bucket is CAPSA_S3_BUCKET: the one bucket the file store writes to — the second implementation of
+	// filestore.Store, the object under aa/bb/<sha256>. Its region and both credentials are required beside it.
+	S3Bucket string
+	// S3Endpoint is CAPSA_S3_ENDPOINT: unset, the service's own; set, a stand-in or another host of the S3 API,
+	// the bucket in the path.
+	S3Endpoint string
+	// S3Region is CAPSA_S3_REGION: the region the signature names.
+	S3Region string
+	// S3AccessKeyID and S3SecretAccessKey are CAPSA_S3_ACCESS_KEY_ID and CAPSA_S3_SECRET_ACCESS_KEY: the
+	// credentials of the bucket, both or neither — masked wherever capsa quotes them, in no listing's clear,
+	// log line, error or answer.
+	S3AccessKeyID     string
+	S3SecretAccessKey string
 	// IndexBuildMem is the memory the build of the vector index takes for itself alone
 	// (CAPSA_INDEX_BUILD_MEM): a size with its unit spelled — 64MB, 512mb, 1GB — read in
 	// any case and sent as the server spells it. Unset, the server's own value stands.
@@ -245,6 +270,13 @@ type Config struct {
 	// JournalRetentionDays is how many days the journal keeps a call: the worker deletes the rows older
 	// than this. 0 keeps every row.
 	JournalRetentionDays int
+	// TrashDays is how many days a deleted concept stays in the trash (CAPSA_TRASH_DAYS; 30 by default, 1 to
+	// 3650): the worker purges what is older — its chunks, its links and its versions go with it, for good. A
+	// hand-built Config's 0 runs no purge.
+	TrashDays int
+	// VersionsKeep is how many versions of a concept are kept, the current one among them
+	// (CAPSA_VERSIONS_KEEP): the worker deletes the older ones. 0 keeps every version — the default.
+	VersionsKeep int
 	// RerankBaseURL is the base of a rerank endpoint: OpenRouter, Voyage, Cohere,
 	// Jina, or a local vLLM or TEI. Empty: no reranker. RerankModel is the
 	// provider's model name; RerankAPI selects the request shape, inferred from the host when empty.
@@ -265,6 +297,8 @@ type Config struct {
 	RerankTimeout time.Duration
 	// RerankCandidates is how many concepts the reranker sees, the best chunk of each (0 = 20).
 	RerankCandidates int
+	// ConnectionPage is the most changes one pass of a connection reads from its provider (0 = 100; 1 to 1000).
+	ConnectionPage int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
 	// EmbeddingsUSDPerMTok is the price the embeddings' tokens are estimated at, in USD per million
@@ -440,8 +474,11 @@ func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 		(*Config).readTextPDF,
 		(*Config).readFetchAllow,
 		(*Config).readFileRoots,
+		(*Config).readFilesDir,
+		(*Config).readS3,
 		(*Config).readWorker,
 		(*Config).readRerank,
+		(*Config).readConnections,
 		(*Config).readUpdateCheck,
 		(*Config).readTrustedProxies,
 	} {
@@ -461,6 +498,7 @@ func defaultConfig() Config {
 	return Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv(envDatabaseURL)),
 		ServerURL:                  strings.TrimSpace(os.Getenv(envServerURL)),
+		ServersFile:                strings.TrimSpace(os.Getenv(envServersFile)),
 		AdminLogin:                 envOr(envAdminLogin, defaultAdminLogin),
 		AdminPassword:              os.Getenv(envAdminPassword),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
@@ -481,6 +519,7 @@ func defaultConfig() Config {
 		TaskLease:                  defaultTaskLease,
 		QueryLogRetentionDays:      defaultQueryLogRetentionDays,
 		JournalRetentionDays:       defaultJournalRetentionDays,
+		TrashDays:                  defaultTrashDays,
 		FileMaxMB:                  defaultFileMaxMB,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
@@ -489,6 +528,7 @@ func defaultConfig() Config {
 		RerankWords:                true,
 		RerankTimeout:              rerank.DefaultTimeout,
 		RerankCandidates:           defaultRerankCandidates,
+		ConnectionPage:             defaultConnectionPage,
 		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
 	}
@@ -500,7 +540,7 @@ func (c *Config) readMCP() error {
 	if c.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
 		return err
 	}
-	if c.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
+	if c.Tools, err = plugin.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	if c.Plugins, err = plugin.Parse(os.Getenv("CAPSA_PLUGINS")); err != nil {
@@ -625,6 +665,54 @@ func (c *Config) readFileRoots() error {
 	return nil
 }
 
+// readFilesDir reads CAPSA_FILES_DIR: the absolute path of the file store. Unset or empty: none is set and an
+// upload of bytes is refused by name. A path that is not absolute is refused at the load; the directory is
+// made where it stands not, by the store when the server opens it.
+func (c *Config) readFilesDir() error {
+	dir := strings.TrimSpace(os.Getenv("CAPSA_FILES_DIR"))
+	if dir == "" {
+		c.FilesDir = ""
+		return nil
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("CAPSA_FILES_DIR: %q is not an absolute path", dir)
+	}
+	c.FilesDir = filepath.Clean(dir)
+	return nil
+}
+
+// readS3 reads the bucket's five settings as written: the bucket, the endpoint and the region trimmed, the
+// two credentials as the environment carries them — a value that is never quoted. The rule of the five —
+// a region and both credentials beside a bucket, and one store an installation — is Validate's, through
+// filestore.Check.
+func (c *Config) readS3() error {
+	c.S3Bucket = strings.TrimSpace(os.Getenv("CAPSA_S3_BUCKET"))
+	c.S3Endpoint = strings.TrimSpace(os.Getenv("CAPSA_S3_ENDPOINT"))
+	c.S3Region = strings.TrimSpace(os.Getenv("CAPSA_S3_REGION"))
+	c.S3AccessKeyID = strings.TrimSpace(os.Getenv("CAPSA_S3_ACCESS_KEY_ID"))
+	c.S3SecretAccessKey = os.Getenv("CAPSA_S3_SECRET_ACCESS_KEY")
+	return nil
+}
+
+// OpenFileStore answers the file store the settings name — a bucket or a directory, by fileStoreOptions — or
+// none (nil and no error) when they name neither. Each database's store and the service ask for it at their open:
+// one place an installation, a handle on it a caller.
+func (c *Config) OpenFileStore() (filestore.Store, error) {
+	fs, err := filestore.Open(c.fileStoreOptions())
+	if err != nil {
+		return nil, fmt.Errorf("the file store: %w", err)
+	}
+	return fs, nil
+}
+
+// fileStoreOptions is the choice of the file store as the settings made it, for filestore.Check and Open.
+func (c *Config) fileStoreOptions() *filestore.Options {
+	o := &filestore.Options{Dir: c.FilesDir, Max: c.FileMaxBytes()}
+	o.S3Options = filestore.S3Options{Bucket: c.S3Bucket, Endpoint: c.S3Endpoint, Region: c.S3Region,
+		AccessKeyID: c.S3AccessKeyID, SecretAccessKey: c.S3SecretAccessKey}
+	return o
+}
+
 // parseFileRoots reads the list of the roots: paths apart by commas, the spaces around an entry ignored, each
 // cleaned. A path that is not absolute is refused.
 func parseFileRoots(raw string) ([]string, error) {
@@ -670,7 +758,43 @@ func (c *Config) readWorker() error {
 		return err
 	}
 	c.JournalRetentionDays = journalDays
-	return c.validateRetention()
+	// The trash keeps a deleted concept at least a day: a purge on the day of the delete is not offered.
+	trashDays, err := intEnv("CAPSA_TRASH_DAYS", defaultTrashDays)
+	if err != nil {
+		return err
+	}
+	if trashDays < 1 || trashDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_TRASH_DAYS must be from 1 to %d, got %d", maxQueryLogRetentionDays, trashDays)
+	}
+	c.TrashDays = trashDays
+	keep, err := intEnv("CAPSA_VERSIONS_KEEP", 0)
+	if err != nil {
+		return err
+	}
+	c.VersionsKeep = keep
+	return c.validateVersionsKeep()
+}
+
+// defaultConnectionPage is the most changes one pass of a connection reads unless CAPSA_CONNECTION_PAGE names
+// another; maxConnectionPage is the most the setting takes.
+const (
+	defaultConnectionPage = 100
+	maxConnectionPage     = 1000
+)
+
+// readConnections reads the connections' page: a number from 1 to a thousand; 0 keeps the default.
+func (c *Config) readConnections() error {
+	page, err := intEnv("CAPSA_CONNECTION_PAGE", defaultConnectionPage)
+	if err != nil {
+		return err
+	}
+	if page > maxConnectionPage {
+		return fmt.Errorf("CAPSA_CONNECTION_PAGE: at most %d, got %d", maxConnectionPage, page)
+	}
+	if page > 0 {
+		c.ConnectionPage = page
+	}
+	return nil
 }
 
 func (c *Config) readRerank() error {
@@ -907,6 +1031,9 @@ func (c *Config) Validate() error {
 	if err := c.validateRetention(); err != nil {
 		return err
 	}
+	if err := c.validateVersionsKeep(); err != nil {
+		return err
+	}
 	// Zero is the default: a Config built by hand names no bound. The setting's own zero is refused at its read.
 	if c.FileMaxMB < 0 || c.FileMaxMB > maxFileMaxMB {
 		return fmt.Errorf("CAPSA_FILE_MAX_MB must be from 1 to %d, got %d", maxFileMaxMB, c.FileMaxMB)
@@ -926,8 +1053,15 @@ func (c *Config) Validate() error {
 	if err := c.validatePrices(); err != nil {
 		return err
 	}
-	_, err := c.NewReranker()
-	return err
+	if _, err := c.NewReranker(); err != nil {
+		return err
+	}
+	// One file store an installation: both named is refused here, and a bucket asks for its region and both
+	// credentials — a refusal that names the settings, never a value.
+	if err := filestore.Check(c.fileStoreOptions()); err != nil {
+		return fmt.Errorf("the file store: %w", err)
+	}
+	return nil
 }
 
 // validatePrices: a price is a finite number of at least zero, as at load. A Config built by hand is held to it too.
@@ -952,8 +1086,8 @@ func (c *Config) validateDoor() error {
 			return fmt.Errorf("%s was removed: capsa stores on PostgreSQL; name %s (a postgres:// address)", name, envDatabaseURL)
 		}
 	}
-	if c.DatabaseURL == "" && c.ServerURL == "" {
-		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server this binary is the client of")
+	if c.DatabaseURL == "" && c.ServerURL == "" && c.ServersFile == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/database) unless " + envServerURL + " names a server, or " + envServersFile + " names the servers, this binary is the client of")
 	}
 	if c.DatabaseURL != "" {
 		if err := postgres.CheckURL(c.DatabaseURL); err != nil {
@@ -971,11 +1105,11 @@ func (c *Config) validateServerURL() error {
 	}
 	u, err := url.Parse(c.ServerURL)
 	switch {
-	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Host == "":
+	case err != nil, (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "":
 		return fmt.Errorf("%s must be a base address with the scheme http or https and a host (http://127.0.0.1:8116, https://capsa.example.com)", envServerURL)
 	case u.User != nil:
 		return fmt.Errorf("%s must not carry user information: the token is set apart, in CAPSA_TOKEN", envServerURL)
-	case u.Path != "" || u.RawQuery != "" || u.Fragment != "":
+	case u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(c.ServerURL, "?#"):
 		return fmt.Errorf("%s must name the server alone: no path, no query, no fragment", envServerURL)
 	}
 	return nil
@@ -1032,16 +1166,15 @@ func (c *Config) validateEmbeddings() error {
 }
 
 // validateEmbeddingsEndpoint: the endpoint is an http(s) URL, a key asks for a model, a request's time is a length.
+// The endpoint's rules are the provider's (embed.OpenAIConfig.Validate); the sentences are the settings' names.
 func (c *Config) validateEmbeddingsEndpoint() error {
-	if c.EmbeddingsBaseURL != "" {
-		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
-			return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
-		}
-		if c.EmbeddingsAPIKey != "" && strings.TrimSpace(c.EmbeddingsModel) == "" {
-			return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
-		}
-	}
-	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
+	err := (&embed.OpenAIConfig{BaseURL: c.EmbeddingsBaseURL, APIKey: c.EmbeddingsAPIKey, Model: c.EmbeddingsModel, DataCollection: c.EmbeddingsDataCollection}).Validate()
+	switch {
+	case errors.Is(err, embed.ErrBaseURLShape):
+		return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", maskURL(c.EmbeddingsBaseURL))
+	case c.EmbeddingsAPIKey != "" && errors.Is(err, embed.ErrModelRequired):
+		return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
+	case errors.Is(err, embed.ErrDataCollection):
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
 	}
 	// Zero is the default: a Config built by hand needs no timeout.
@@ -1070,7 +1203,8 @@ func (c *Config) validateFallback() error {
 	if c.EmbeddingsFallbackURL == "" {
 		return errors.New("CAPSA_EMBEDDINGS_FALLBACK_API_KEY is set but CAPSA_EMBEDDINGS_FALLBACK_URL is not")
 	}
-	if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
+	err := (&embed.OpenAIConfig{BaseURL: c.EmbeddingsFallbackURL, APIKey: c.EmbeddingsFallbackAPIKey, Model: c.EmbeddingsModel, DataCollection: c.EmbeddingsDataCollection}).Validate()
+	if errors.Is(err, embed.ErrBaseURLShape) {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", maskURL(c.EmbeddingsFallbackURL))
 	}
 	return nil
@@ -1097,6 +1231,16 @@ func (c *Config) validateLogFormat() error {
 }
 
 // validateLease: a lease is a length; zero is the default a Config built by hand needs.
+// validateVersionsKeep: the versions kept of a concept are a number from 0 — every version, the default — to a
+// thousand, the most one page of a concept's versions answers (MaxPartLimit): a concept's kept history is read
+// whole in one page.
+func (c *Config) validateVersionsKeep() error {
+	if c.VersionsKeep < 0 || c.VersionsKeep > maxVersionsKeep {
+		return fmt.Errorf("CAPSA_VERSIONS_KEEP must be from 0 to %d, got %d", maxVersionsKeep, c.VersionsKeep)
+	}
+	return nil
+}
+
 func (c *Config) validateLease() error {
 	if c.TaskLease < 0 {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))
@@ -1113,6 +1257,10 @@ func (c *Config) validateRetention() error {
 	if c.JournalRetentionDays < 0 || c.JournalRetentionDays > maxQueryLogRetentionDays {
 		return fmt.Errorf("CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.JournalRetentionDays)
 	}
+	// The trash's days have the same ten years for their bound; a hand-built Config's 0 runs no purge.
+	if c.TrashDays < 0 || c.TrashDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_TRASH_DAYS must be from 1 to %d, got %d", maxQueryLogRetentionDays, c.TrashDays)
+	}
 	return nil
 }
 
@@ -1125,7 +1273,7 @@ func (c *Config) validateMCP() error {
 	if _, err := c.InstructionsText(); err != nil {
 		return err
 	}
-	if _, err := mcp.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
+	if _, err := plugin.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
 		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	if _, err := plugin.Parse(strings.Join(c.Plugins, ",")); err != nil {
@@ -1153,289 +1301,6 @@ func (c *Config) InstructionsText() (string, error) {
 
 // defaultRerankCandidates is what the benchmark settled on.
 const defaultRerankCandidates = 20
-
-// reporter is what the provider clients report their calls to: the process's meter, nobody without one.
-func (c *Config) reporter() usage.Reporter {
-	if c.Meter == nil {
-		return nil
-	}
-	return c.Meter
-}
-
-// NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
-func (c *Config) NewReranker() (rerank.Provider, error) {
-	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Timeout: c.RerankTimeout, Report: c.reporter()})
-	if err != nil {
-		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
-	}
-	return p, nil
-}
-
-// reachTimeout is how long the door waits for the database to answer at a start.
-const reachTimeout = 30 * time.Second
-
-// startTimeout is how long the door waits for the database to come to the schema this binary carries: the
-// ledger, and the index of the vector search at the provider's width. A start that ran out ends with that word;
-// the next one goes on from what was committed.
-const startTimeout = 2 * time.Minute
-
-// NewStore is how every process reaches the home database. It opens the one CAPSA_DATABASE_URL names, asks of it
-// what a start needs — the two extensions and pg_textsearch's library, which capsa verifies and never installs —
-// brings it to the schema this binary carries (the ledger) and the index of the vector search at the configured
-// width, and answers the store on it, as a store.Store. Beside the store it answers what the start already read
-// of the database (the facts) and how its ledger is read live (ReadLedger), for the status view; a caller that
-// needs neither drops both. The caller closes the store at its end. What is missing is capsa's own error under
-// the setting's name, and no error carries the address: the server's message is left at the store, and its code
-// alone stands in its place.
-func (c *Config) NewStore(ctx context.Context) (store.Store, postgres.Facts, ReadLedger, error) {
-	return c.openDatabase(ctx, c.DatabaseURL, envDatabaseURL)
-}
-
-// openDatabase is the sequence every database of an installation runs at its open — reach, the ledger, the index
-// of the vector search at the configured width — on the database a connection string names: the home, which
-// NewStore opens, and the template a base is made from and a base's own. named is how an error names the database
-// — the setting's name for the home, a database's name for another — and never the address.
-func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Store, postgres.Facts, ReadLedger, error) {
-	db, err := postgres.OpenWithNotices(dsn)
-	if err != nil {
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s %w", named, err)
-	}
-	// A Config built by hand may carry a unit in any case: the build is given the server's spelling.
-	buildMem, _ := indexBuildMem(c.IndexBuildMem)
-	st, facts, err := openStore(ctx, db, c.VectorWidth(), postgres.Options{IndexBuildMem: buildMem})
-	if err != nil {
-		_ = db.Close()
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, doorWord(err))
-	}
-	// The normalisation is read by a write and by a search alike: set here, before the first statement.
-	st.SetNormalisedWords(c.FTSNorm)
-	// The bound of a blob's write is asked of the size before a byte is written: set here, before the first write.
-	st.SetFileMax(c.FileMaxBytes())
-	schema, err := postgres.Schema()
-	if err != nil {
-		_ = st.Close()
-		return nil, postgres.Facts{}, nil, fmt.Errorf("%s: %w", named, err)
-	}
-	// The ledger read live on the pool the store serves from: what the next start would apply.
-	read := func(ctx context.Context) ([]int, []int, error) {
-		state, err := postgres.ReadState(ctx, db, schema)
-		if err != nil {
-			return nil, nil, err //nolint:wrapcheck // the store's own error: the code alone, and the ledger's words name what it read
-		}
-		return state.Applied, state.Pending, nil
-	}
-	return st, facts, read, nil
-}
-
-// errTemplateRefused: the role capsa serves as may not make the template database.
-var errTemplateRefused = errors.New("the role may not make a database")
-
-// EnsureTemplate stands the template database — the one a base's own is made from — at the head of the migrations when
-// a base may live in a database of its own (CAPSA_DATABASE_PER_BASE); with the setting off nothing is asked. Missing, it is
-// made from template0 with both extensions, by the role capsa serves as when that role may — one that may not, a role capsa
-// init made before it gave CREATEDB or one an administrator withheld the right from, leaves it missing, and the making of a
-// base is refused then with store.TemplateStatements. A command of the CLI that makes a base stands the template first
-// through the door NewService gives the service (templateDoor), the same work on the store it serves from. Whatever stands
-// is opened once, as every database of an installation is, and closed at once: the server refuses a copy from a template
-// another session holds. Nothing here fails a start: what could not be done is one line with no address, and a template
-// made half-way is dropped.
-func (c *Config) EnsureTemplate(ctx context.Context, home store.Store, logger *slog.Logger) {
-	if !c.DatabasePerBase {
-		return
-	}
-	if err := c.StandTemplate(ctx, home, ""); err != nil {
-		logger.Warn("capsa: the template database stands not at the head of the migrations; a base is refused its making until it does",
-			"template", store.TemplateDatabase, "error", err)
-	}
-}
-
-// StandTemplate is the one standing of the template for the three that stand it — a start (EnsureTemplate), the making
-// of a base (templateDoor) and capsa init — and EnsureTemplate's work: its error says what stood in the way and never an
-// address. admin is the address of a superuser, given by capsa init alone and empty elsewhere: a template made here takes
-// its two extensions there, for a role that may make a database is refused them where neither is trusted; with nothing
-// given they are the role's, as they are in every database of an installation.
-func (c *Config) StandTemplate(ctx context.Context, home store.Store, admin string) error {
-	stands, err := home.HasDatabase(ctx, store.TemplateDatabase)
-	if err != nil {
-		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
-	}
-	if !stands {
-		if err := c.makeTemplate(ctx, home, admin); err != nil {
-			return err
-		}
-	}
-	dsn, err := postgres.InDatabase(c.DatabaseURL, store.TemplateDatabase)
-	if err != nil {
-		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
-	}
-	st, _, _, err := c.openDatabase(ctx, dsn, store.TemplateDatabase)
-	if err != nil {
-		return err
-	}
-	if err := st.Close(); err != nil {
-		return fmt.Errorf("close the template %s: %w", store.TemplateDatabase, err)
-	}
-	return nil
-}
-
-// The door's waits: how many times it reads the template again when another process is making it, and the pause
-// between two reads. A template its maker has not finished in them is the error, with the cause.
-const (
-	templateWaits = 20
-	templateWait  = 100 * time.Millisecond
-)
-
-// templateDoor is the door of the template's standing that NewService gives the service: a making of a base that finds
-// the template missing stands it as a start does — StandTemplate, on the store the service serves from. With the
-// setting off it is nil, and nothing asks for a template. A second process that finds the template made meanwhile —
-// another making's, a start's — goes on: after an error the name is read again, and a template that stands is stood
-// once more, which opens it and brings it to the head; one its maker has not finished is waited for, briefly. A
-// template that does not stand after an error is the refusal as it is: the role may not make it. The error says what
-// stood in the way and never an address.
-func (c *Config) templateDoor(home store.Store) func(context.Context) error {
-	if !c.DatabasePerBase {
-		return nil
-	}
-	return func(ctx context.Context) error {
-		err := c.StandTemplate(ctx, home, "")
-		for waits := 0; err != nil && waits < templateWaits; waits++ {
-			stands, askErr := home.HasDatabase(ctx, store.TemplateDatabase)
-			if askErr != nil || !stands {
-				return err
-			}
-			if waits > 0 {
-				select {
-				case <-ctx.Done():
-					return errors.Join(err, ctx.Err())
-				case <-time.After(templateWait):
-				}
-			}
-			err = c.StandTemplate(ctx, home, "")
-		}
-		return err
-	}
-}
-
-// makeTemplate makes the template from template0, as the role, which owns it then and copies it when a base is made, and
-// with both extensions: at admin's address when a superuser's is given, else the role's. What was made when the extensions
-// failed is dropped, best-effort, and both are named.
-func (c *Config) makeTemplate(ctx context.Context, home store.Store, admin string) error {
-	role, may, err := home.CreateDatabaseRight(ctx)
-	if err != nil {
-		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
-	}
-	if !may {
-		return fmt.Errorf("%w (%s); an administrator runs ALTER ROLE %s CREATEDB, then %s — %s", errTemplateRefused, role, role, store.TemplateStatements, store.TemplateOwnership)
-	}
-	if err := home.CreateDatabase(ctx, store.TemplateDatabase, "template0"); err != nil {
-		return fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
-	}
-	at := c.DatabaseURL
-	if admin != "" {
-		at = admin
-	}
-	dsn, err := postgres.InDatabase(at, store.TemplateDatabase)
-	if err == nil {
-		err = postgres.CreateExtensions(ctx, dsn)
-	}
-	if err == nil {
-		return nil
-	}
-	what := fmt.Errorf("the template %s: %w", store.TemplateDatabase, err)
-	if dropErr := home.DropDatabase(ctx, store.TemplateDatabase); dropErr != nil {
-		return errors.Join(what, fmt.Errorf("its drop after that: %w", dropErr))
-	}
-	return what
-}
-
-// ReadLedger reads the schema ledger of the database the door opened: the versions applied, and the ones this
-// binary applies at its next start. The status view asks it live; a start reads it once itself.
-type ReadLedger func(ctx context.Context) (applied, pending []int, err error)
-
-// openStore is NewStore on an open database: what a start asks of it, then the ledger and the index of the
-// vector search at the width given — none built with no width, as without an embeddings provider.
-func openStore(ctx context.Context, db *sql.DB, width uint, opts postgres.Options) (store.Store, postgres.Facts, error) {
-	facts, err := reachDatabase(ctx, db)
-	if err != nil {
-		return nil, postgres.Facts{}, err
-	}
-	st, err := toSchemaWith(ctx, db, width, opts)
-	if err != nil {
-		return nil, postgres.Facts{}, err
-	}
-	return st, facts, nil
-}
-
-// reachDatabase asks of the database what a start needs, each question in its own time: a server that stops
-// answering ends a start instead of holding it. The facts it read are the start's answer too: a second read
-// would ask the same of the server again.
-func reachDatabase(ctx context.Context, db *sql.DB) (postgres.Facts, error) {
-	reach, cancel := context.WithTimeout(ctx, reachTimeout)
-	defer cancel()
-	facts, err := postgres.Inspect(reach, db)
-	if err != nil {
-		return postgres.Facts{}, err //nolint:wrapcheck // capsa's own error; NewStore words it under the setting's name
-	}
-	if err := facts.Require(); err != nil {
-		return postgres.Facts{}, err //nolint:wrapcheck // as Inspect's
-	}
-	return facts, nil
-}
-
-// toSchema brings the database to the schema this binary carries and builds the index of the vector search at
-// the width given, under one bound: a statement left half-way by its end is taken back with its transaction.
-func toSchema(ctx context.Context, db *sql.DB, width uint) (store.Store, error) {
-	return toSchemaWith(ctx, db, width, postgres.Options{})
-}
-
-// toSchemaWith is toSchema with what a store is opened with: the memory of the vector index's build.
-func toSchemaWith(ctx context.Context, db *sql.DB, width uint, opts postgres.Options) (store.Store, error) {
-	start, cancel := context.WithTimeout(ctx, startTimeout)
-	defer cancel()
-	st, err := postgres.NewDimWith(start, db, width, opts)
-	if err != nil {
-		return nil, err //nolint:wrapcheck // as reachDatabase's
-	}
-	return st, nil
-}
-
-// databaseAbsent tells an error of a database's open that says the database is not on the server — dropped by hand —
-// or that the server did not answer in its time: two of the classes doorWord words for a person. The rest refuses a
-// start, as the home's does.
-func databaseAbsent(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	refused, ok := errors.AsType[*postgres.Error](err)
-	return ok && (refused.SQLState == "3D000" || refused.SQLState == "unknown")
-}
-
-// doorWord is the server's refusal in a person's words where a start meets the class: what to look at, never
-// what the server said. The error is wrapped, so its class is still told apart. A call that ran out of time
-// wraps the context's error alone: the driver's says where it dialled — the role, the database, the address.
-func doorWord(err error) error {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("the database did not answer in %s: check the address and that the server runs (%w)", reachTimeout, context.DeadlineExceeded)
-	case errors.Is(err, context.Canceled):
-		return context.Canceled
-	}
-	refused, ok := errors.AsType[*postgres.Error](err)
-	if !ok {
-		return err
-	}
-	switch refused.SQLState {
-	case "unknown":
-		return fmt.Errorf("the database does not answer, or its address is wrong; the server sent no code (%w)", err)
-	case "28P01", "28000":
-		return fmt.Errorf("the server refused the role or its password (%w)", err)
-	case "3D000":
-		return fmt.Errorf("the database is not on this server (%w)", err)
-	case "42501":
-		return fmt.Errorf("the role may not make the schema's tables in this database: give it the right, or name the owner's (%w)", err)
-	}
-	return err
-}
 
 // VectorWidth is the width the vector indexes are built at: the configured provider's, none without a provider.
 func (c *Config) VectorWidth() uint {
@@ -1475,112 +1340,6 @@ func maskURL(raw string) string {
 	// A percent-encoded password: the masked form is written as a URL encodes it.
 	u.User = url.UserPassword(u.User.Username(), "***")
 	return u.String()
-}
-
-// NewLogger builds the process logger from the configured level and format.
-func (c *Config) NewLogger() *slog.Logger {
-	var level slog.Level
-	if err := level.UnmarshalText([]byte(c.LogLevel)); err != nil {
-		level = slog.LevelInfo
-	}
-	opts := &slog.HandlerOptions{Level: level}
-	if c.LogFormat == "json" {
-		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
-	}
-	return slog.New(slog.NewTextHandler(os.Stderr, opts))
-}
-
-// httpURL says whether a string is an http or https URL with a host.
-func httpURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("not an http(s) URL")
-	}
-	return nil
-}
-
-// NewService builds the service the server and the CLI share, so that a search
-// or a claim over stdio is what it is over HTTP. It holds the store as the interface: whatever door it came by.
-// With CAPSA_ADMIN_PASSWORD set the service protects the account of CAPSA_ADMIN_LOGIN from every
-// hand's change; with it unset no account is named and none is protected.
-func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
-	reranker, err := c.NewReranker()
-	if err != nil {
-		return nil, err
-	}
-	svcCfg := service.Config{
-		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
-		RerankWords: c.RerankWords, RerankVector: c.RerankVector,
-		Tools: c.Tools, Plugins: c.Plugins,
-		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
-		NormalisedWords:      c.FTSNorm,
-		EmbeddingsUSDPerMTok: c.EmbeddingsUSDPerMTok, RerankUSDPerMTok: c.RerankUSDPerMTok,
-		DatabasePerBase: c.DatabasePerBase, OpenDatabase: c.openBaseDatabase, HomeURL: c.DatabaseURL,
-		StandTemplate:  c.templateDoor(st),
-		TextPDFCommand: c.TextPDFCommand,
-	}
-	if c.AdminPassword != "" {
-		svcCfg.EnvAdmin = c.EnvAdminLogin()
-	}
-	return service.New(st, provider, logger, svcCfg), nil
-}
-
-// openBaseDatabase opens a database of the registry as the store a base's requests run on: the home's address with
-// the database's name in the path, and the sequence of every open. Its error names the database, never the address.
-// It answers the store on PostgreSQL, with no wrapper over it: a wrapper put over a base's store implements
-// store.Unwrapper, which the store follows where a statement needs its own type.
-func (c *Config) openBaseDatabase(ctx context.Context, database string) (store.Store, error) {
-	dsn, err := postgres.InDatabase(c.DatabaseURL, database)
-	if err != nil {
-		return nil, fmt.Errorf("the database %s: %w", database, err)
-	}
-	st, _, _, err := c.openDatabase(ctx, dsn, database)
-	return st, err
-}
-
-// NewProvider builds the embeddings provider: nil (no vector search) when no
-// base URL is configured. Its vectors are the configured width (width).
-func (c *Config) NewProvider() (embed.Provider, error) {
-	if c.EmbeddingsBaseURL == "" {
-		return nil, nil
-	}
-	cfg := &embed.OpenAIConfig{
-		BaseURL:     c.EmbeddingsBaseURL,
-		APIKey:      c.EmbeddingsAPIKey,
-		Model:       c.EmbeddingsModel,
-		Dim:         c.width(),
-		QueryPrefix: c.EmbeddingsQueryInstruction,
-		DocPrefix:   c.EmbeddingsDocPrefix,
-		InputType:   c.EmbeddingsInputType,
-		// Set only when asked for: the field is not sent at all otherwise.
-		DataCollection: c.EmbeddingsDataCollection,
-		// Zero is the client's default (embed.DefaultTimeout).
-		Timeout: c.EmbeddingsTimeout,
-		Report:  c.reporter(),
-	}
-	openai, err := embed.NewOpenAI(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("embeddings provider: %w", err)
-	}
-	var p embed.Provider = openai
-	if c.EmbeddingsFallbackURL != "" {
-		// The same model, dimensions and prefixes from this one configuration, only the
-		// endpoint and its key differing, and one attempt: the fallback is the one more try.
-		second := *cfg
-		second.BaseURL, second.APIKey, second.Attempts = c.EmbeddingsFallbackURL, c.EmbeddingsFallbackAPIKey, 1
-		backup, err := embed.NewOpenAI(&second)
-		if err != nil {
-			return nil, fmt.Errorf("embeddings fallback: %w", err)
-		}
-		host := c.EmbeddingsFallbackURL
-		if u, err := url.Parse(c.EmbeddingsFallbackURL); err == nil {
-			host = u.Host
-		}
-		p = embed.NewFailover(p, backup, host)
-	}
-	// Queries are cached, documents pass through: the cache holds vectors, never
-	// answers, and names the wrapped provider's model.
-	return embed.NewCached(p, embed.DefaultQueryCacheEntries), nil
 }
 
 func envOr(name, fallback string) string {

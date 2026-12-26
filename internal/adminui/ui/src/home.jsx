@@ -6,42 +6,35 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import Misses from './misses.jsx'
 import { targetOf } from './logs.jsx'
+import { inspecting, withInspect } from './inspect.js'
 import { PAGE, countsLine, leftOut, rowsOf, totalsOf, workOf } from './open-work.js'
 import { conceptsOf, edgesOf, lineOf } from './home-data.js'
 import { Failure, View, When } from './ui.jsx'
+import { ExpiredLeases, NewDocuments, Stale, Trend, useGet } from './home-widgets.jsx'
+import { pairOf, trendsUrl } from './home-trends.js'
 import './home.css'
 
 // All reads happen on mount or manual refresh. The board reads can fail independently.
 // Beside the changes stands what the agents asked and did not find: the memory's
-// gaps, each a way to read the answer.
+// gaps, each a way to read the answer. Under the open work stand the cards of
+// `home-widgets.jsx`: the week's new documents, the leases that ran out and
+// the stale concepts. Every read of the page carries `inspect` as the
+// console's switch stands (`home-widgets.jsx`). Each number the trends' route
+// answers with a pair — the bundles and the concepts, the new documents, the
+// searches that found nothing — stands beside last week's: one small line
+// under it, the arrow and the difference (`home-trends.js`); a number the
+// store cannot answer for last week stands alone.
 const CHANGES = 8
 
 const enc = encodeURIComponent
 const count = (n) => n.toLocaleString()
 
-// useGet reads one route: the answer, its error, when it came; `again` re-reads.
-// No url — a route the session is not answered — is never asked: the answer
-// stays empty and no error comes of it.
-function useGet(url) {
-  const [state, setState] = useState({ data: null, error: null, at: 0 })
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    if (!url) return undefined
-    let live = true
-    api.get(url).then(
-      (d) => live && setState({ data: d, error: null, at: Date.now() }),
-      (e) => live && setState((s) => ({ ...s, error: e })),
-    )
-    return () => {
-      live = false
-    }
-  }, [url, tick])
-  return { ...state, again: () => setTick((n) => n + 1) }
-}
-
 // Show totals only after the appropriate route for this session answers.
-// An unavailable index and an empty one have different remedies.
-function Overview({ status, live, rows }) {
+// An unavailable index and an empty one have different remedies. Under the
+// bundles and the concepts stands the trend of each where the trends answered
+// a pair (`trends`, the numbers of their answer); the edges and the indexed
+// chunks have none to stand.
+export function Overview({ status, live, rows, trends }) {
   const s = status.data
   const concepts = conceptsOf(rows)
   // The edges are summed over the rows shown, never kept by the page.
@@ -59,11 +52,17 @@ function Overview({ status, live, rows }) {
           <dl>
             <div>
               <dt><Link to="/browse">{icon('folder')}Bundles</Link></dt>
-              <dd>{count(rows.length)}</dd>
+              <dd>
+                {count(rows.length)}
+                <Trend pair={pairOf(trends, 'bundles')} />
+              </dd>
             </div>
             <div>
               <dt><Link to="/browse">{icon('stack')}Concepts</Link></dt>
-              <dd>{count(concepts)}</dd>
+              <dd>
+                {count(concepts)}
+                <Trend pair={pairOf(trends, 'concepts')} />
+              </dd>
             </div>
             <div>
               <dt><Link to="/map">{icon('edges')}Edges</Link></dt>
@@ -179,13 +178,14 @@ function useOpenWork() {
     setBundles(null)
     setError(null)
     setAnswers(new Map())
-    api.get('/api/admin/bundles').then(
+    const inspect = inspecting()
+    api.get(withInspect('/api/admin/bundles', inspect)).then(
       (rows) => {
         if (!on) return
         setBundles(rows)
         if (!Array.isArray(rows)) return
         for (const b of rows) {
-          api.get(`/api/admin/bundles/${enc(b.slug)}/tasks/board?limit=${PAGE}`).then(
+          api.get(withInspect(`/api/admin/bundles/${enc(b.slug)}/tasks/board?limit=${PAGE}`, inspect)).then(
             (d) => on && setAnswers((m) => new Map(m).set(b.slug, { work: workOf(d) })),
             (e) => on && setAnswers((m) => new Map(m).set(b.slug, { error: e })),
           )
@@ -375,9 +375,15 @@ function Snapshot({ sections, me }) {
   const own = useGet(admin ? null : '/api/admin/bundles')
   const status = admin ? whole : { data: memberStatus(own.data), error: own.error, again: own.again }
   const rows = status.data?.bundles || []
+  // The trends are the whole installation's too: one read of the page, asked of an administrator alone. A
+  // read that failed leaves every number as it stands — nothing is compared.
+  const trend = useGet(admin ? trendsUrl(inspecting()) : null)
+  const trends = trend.data?.numbers
+  // The trend of the misses stands under the counts of its card, as every line of Home stands under its number.
+  const misses = pairOf(trends, 'misses')
   return (
     <>
-      <Overview status={status} live={live} rows={rows} />
+      <Overview status={status} live={live} rows={rows} trends={trends} />
       <div className="today today-trio">
         {status.data ? <Bundles rows={rows} admin={admin} /> : <p className="muted" role="status">{status.error ? 'Bundle totals unavailable' : 'Loading bundles…'}</p>}
         <Changes />
@@ -386,6 +392,7 @@ function Snapshot({ sections, me }) {
           id="today-misses"
           limit={5}
           paged={false}
+          underCounts={misses ? <Trend pair={misses} /> : undefined}
           foot={
             <Link to="/search" className="text-action">
               Every one{icon('arrow')}
@@ -395,6 +402,11 @@ function Snapshot({ sections, me }) {
       </div>
       <div className="today today-wide">
         <OpenWork admin={admin} />
+      </div>
+      <div className="today today-trio">
+        <NewDocuments admin={admin} trends={trends} />
+        <ExpiredLeases />
+        <Stale />
       </div>
       <Sections sections={sections.filter((section) => section.path !== '/')} />
     </>

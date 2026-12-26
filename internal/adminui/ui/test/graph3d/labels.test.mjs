@@ -261,3 +261,36 @@ test(
     console.log(`stand: ${n} stars, ${pairs.length / 2} lines, ${c.groups.length} communities; of the six biggest, named at rest on ${W} × ${H}: ${before} at the centre of its stars, ${after} beside its outermost star`)
   },
 )
+
+test('a star drawn dim is named by no label, a constellation’s hub among them', () => {
+  // The hops of an opened star dim what stands outside its neighbourhood: the
+  // dim mask marks what is drawn under a half.
+  const hubs = [3, 4, 5, 6, 7, 8, 9, 10, 11]
+  const dim = new Uint8Array(N)
+  for (const i of [5, 6, 7, 8]) dim[i] = 1
+  const out = placeLabels({ ...wide(1400), hubs, dim })
+  assert.deepEqual(out.labels.map((l) => l.i), [3, 4, 9, 10, 11], 'the dimmed hubs give way')
+  assert.ok(out.labels.every((l) => !dim[l.i]))
+  // A lit star and its neighbours keep their names whatever the mask.
+  const kin = placeLabels({ ...wide(1400), hubs, dim, selected: 2, kin: [3, 9] })
+  assert.deepEqual(kin.labels.map((l) => l.i), [2, 3, 9])
+  // A constellation whose hub is dimmed is not named.
+  const seen = [{ hub: 5, id: 5, size: 9, x: 500, y: 200, r: 10, cx: 0, cy: 200, rad: 80, d: 50, w: 120 }]
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen }).labels.length, 1)
+  assert.equal(placeLabels({ ...wide(1400), constellations: seen, dim }).labels.length, 0)
+  assert.equal(placeLabels({ ...wide(1400), hubs, dim: null }).labels.length, HUB_LABELS, 'no mask: as before')
+})
+
+test('an opened star is named whatever dims it: by a search whose query stands, as after a walk of the trail', () => {
+  // After a pick of the finder the query stands: the star opened before it is
+  // dimmed by the search, and Back opens it again — it is named all the same.
+  const hubs = [3, 4, 5]
+  const match = new Array(N).fill(false)
+  match[2] = true
+  const dim = new Uint8Array(N).fill(1)
+  dim[2] = 0
+  const asked = { ...wide(1400), hubs, selected: 9, kin: [2], match, dim }
+  assert.deepEqual(placeLabels(asked).labels.map((l) => l.i), [2], 'a star opened at no hop is named as any other: the search names its match alone')
+  assert.deepEqual(placeLabels({ ...asked, pinned: 9 }).labels.map((l) => l.i), [9, 2], 'at one hop or two the opened star is named, the first')
+  assert.equal(placeLabels({ ...asked, pinned: 9 }).labels[0].kind, 'kin')
+})

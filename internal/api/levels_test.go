@@ -16,7 +16,7 @@ import (
 func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	svc, h, jwt := adminAPI(t)
 	add(t, svc, userAlice)
-	tok, err := svc.Authenticate(t.Context(), jwt)
+	tok, err := svc.Tokens().Authenticate(t.Context(), jwt)
 	require.NoError(t, err)
 	for _, slug := range []string{"own", "wri", "rea", "out"} {
 		r := get(t, h, from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"`+slug+`"}`, "Authorization", "Bearer "+jwt))
@@ -26,7 +26,7 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	}
 	const peer = "127.0.0.2:4000"
 	give := func(login string, grants ...string) string {
-		_, err := svc.AddUserAs(t.Context(), "cli", login, alicePassword, service.RoleUser, grants)
+		_, err := svc.Console().AddUserAs(t.Context(), "cli", login, alicePassword, service.RoleUser, grants)
 		require.NoError(t, err)
 		return signIn(t, h, login, peer)
 	}
@@ -47,9 +47,9 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, as(reader, http.MethodGet, concepts("out"), "").status)
 
 	// A level changed is seen at the next request of the same session, and back again.
-	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", "reader", []string{"rea:write"}))
+	require.NoError(t, svc.Console().SetUserBundles(t.Context(), "cli", "reader", []string{"rea:write"}))
 	assert.Equal(t, http.StatusCreated, as(reader, http.MethodPut, writePath("rea"), bodyOfAHowTo).status)
-	require.NoError(t, svc.SetUserBundles(t.Context(), "cli", "reader", []string{"rea:read"}))
+	require.NoError(t, svc.Console().SetUserBundles(t.Context(), "cli", "reader", []string{"rea:read"}))
 	assert.Equal(t, http.StatusForbidden, as(reader, http.MethodPut, concepts("rea")+"/howto/z", bodyOfAHowTo).status)
 	assert.Equal(t, http.StatusOK, as(reader, http.MethodGet, concepts("rea"), "").status)
 
@@ -115,7 +115,7 @@ func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
 		_, err := svc.CreateBundle(t.Context(), "cli:test", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:lint", "plain:read"})
+	_, err := svc.Console().AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:lint", "plain:read"})
 	require.NoError(t, err)
 	cookie := signIn(t, h, "gated", "127.0.0.2:4000")
 	as := func(method, path, body string) resp { return get(t, h, carrying(from(t, method, path, body), cookie)) }

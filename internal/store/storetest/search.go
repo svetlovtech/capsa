@@ -71,6 +71,7 @@ func Search(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		require.Len(t, hits, 4, "every chunk of the model's; pending and another model's are left out")
 		assert.Equal(t, []string{textSecondChunk, textJoyChunk, textChatChunk, textLabChunk}, texts(hits))
+		// The whole hit. The seed stores its chunks and no body, so the head the hit carries is empty.
 		assert.Equal(t, store.Hit{ConceptID: chat.ID, BundleID: kb.ID, BundleSlug: "kb", Path: "services/chat", Type: typePlaybook, Title: chatName,
 			Description: "the bridge", Status: okf.StatusStable, Ord: 1, Heading: chatName, Text: textSecondChunk, Version: 1, Score: 1, EmbeddingModel: "m"}, hits[0])
 		assert.InDelta(t, 0.0, hits[2].Score, 1e-6, "orthogonal: a cosine of zero")
@@ -93,6 +94,7 @@ func Search(t *testing.T, newStore Factory) {
 		hits, err = r.SearchVector(ctx, q, &store.Filter{BundleID: ops.ID, EmbeddingModel: "m"}, 10)
 		require.NoError(t, err)
 		require.Len(t, hits, 1)
+		// The whole hit, with no body behind it: its head is empty, as the seed left it.
 		assert.Equal(t, store.Hit{ConceptID: lab.ID, BundleID: ops.ID, BundleSlug: slugOps, Path: "hosts/dev-lab", Type: "", Status: okf.StatusStable,
 			Text: textLabChunk, Version: 1, EmbeddingModel: "m"}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
 		hits, err = r.SearchVector(ctx, q, &store.Filter{EmbeddingModel: "m"}, 2)
@@ -192,6 +194,59 @@ func Search(t *testing.T, newStore Factory) {
 	// litter at one score, and a limit that cuts the tie leaves the rows to the
 	// plan — the planner's on each statement, and not one for the statement with
 	// the prefix and the one without.
+	// A Task is never a hit, whatever status it stands at: the filter asks the type and not the status
+	// alone — a Task stored at stable is an open task to the vocabulary, and the clause of the current
+	// statuses let it through. The twin of the Tasks — a concept of another type, with the same words
+	// and the same vector — is found, so an answer without a Task is the type's doing. The grep of capsa
+	// eval asks the same filter.
+	t.Run("a Task is never a hit, whatever its status", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		for _, c := range []*concept{
+			{path: "tasks/stable", typ: okf.TaskType, status: okf.StatusStable},
+			{path: "tasks/open", typ: okf.TaskType, status: okf.TaskOpen},
+		} {
+			c.chunks = []store.ChunkInput{{Text: "velmoraquin"}}
+			seedVectors(t, r, seedConcept(t, r, kb, c), "m", unitAt(5))
+		}
+		note := seedConcept(t, r, kb, &concept{path: "notes/twin", typ: typeNote, chunks: []store.ChunkInput{{Text: "velmoraquin"}}})
+		seedVectors(t, r, note, "m", unitAt(5))
+		modes := []struct {
+			name string
+			run  func(f *store.Filter, limit int) ([]store.Hit, error)
+		}{
+			{modeVector, func(f *store.Filter, limit int) ([]store.Hit, error) {
+				f.EmbeddingModel = "m"
+				return r.SearchVector(ctx, unitAt(5), f, limit)
+			}},
+			{"words", func(f *store.Filter, limit int) ([]store.Hit, error) {
+				return r.SearchFTS(ctx, "velmoraquin", f, limit)
+			}},
+			{"grep", func(f *store.Filter, limit int) ([]store.Hit, error) {
+				return r.SearchGrep(ctx, "velmoraquin", f, limit)
+			}},
+		}
+		cases := []struct {
+			name   string
+			filter store.Filter
+			want   []string
+		}{
+			{"the default", store.Filter{}, []string{"notes/twin"}},
+			{"the not-current", store.Filter{IncludeNotCurrent: true}, []string{"notes/twin"}},
+			{"the Task's own type", store.Filter{Type: okf.TaskType}, nil},
+			{"the Task's own type, the not-current", store.Filter{Type: okf.TaskType, IncludeNotCurrent: true}, nil},
+		}
+		for i := range cases {
+			tc := &cases[i]
+			for _, mode := range modes {
+				hits, err := mode.run(&tc.filter, 10)
+				require.NoError(t, err, "%s: %s", mode.name, tc.name)
+				assert.Equal(t, tc.want, sortedPaths(hits), "%s: %s", mode.name, tc.name)
+			}
+		}
+	})
+
 	t.Run("a prefix that keeps every concept changes no hit", func(t *testing.T) {
 		r := newStore(t)
 		ctx := t.Context()
@@ -323,6 +378,39 @@ func Search(t *testing.T, newStore Factory) {
 		}
 	})
 
+	// A combining mark is measured against the engine, never presumed: the console marks a term where it stands
+	// whole — a run of letters and digits — and its rule is the word search's. Measured (2026-12-20): with the words as
+	// written, the engine keeps the mark in the term — `कि` and `की` are two words, and `cafe` with its decomposed
+	// accent is not `cafe`. Under the normalisation, the default, the terms are the product's own — runs of letters and
+	// digits, as the console's are — and the mark separates: `की` and `क` find the chunk of `कि`, and `cafe` the chunk
+	// of `cafe` with its accent.
+	t.Run("a combining mark against the engine", func(t *testing.T) {
+		for _, c := range []struct {
+			norm      bool
+			query     string
+			foundPath string
+		}{
+			{false, "कि", "hindi"}, {false, "की", ""}, {false, "क", ""},
+			{false, "cafe\u0301", "cafe"}, {false, "cafe", ""},
+			{true, "कि", "hindi"}, {true, "की", "hindi"}, {true, "क", "hindi"},
+			{true, "cafe\u0301", "cafe"}, {true, "cafe", "cafe"},
+		} {
+			r := newStore(t)
+			r.SetNormalisedWords(c.norm)
+			ctx := t.Context()
+			kb := seedBundle(t, r, "kb")
+			seedConcept(t, r, kb, &concept{path: "hindi", chunks: []store.ChunkInput{{Text: "यह कि एक नोट है"}}})
+			seedConcept(t, r, kb, &concept{path: "cafe", chunks: []store.ChunkInput{{Text: "le cafe\u0301 est ouvert"}}})
+			hits, err := r.SearchFTS(ctx, c.query, &store.Filter{}, 10)
+			require.NoError(t, err, c.query)
+			if c.foundPath == "" {
+				assert.Empty(t, hits, "norm=%v: %q finds no chunk", c.norm, c.query)
+				continue
+			}
+			assert.Equal(t, []string{c.foundPath}, hitPaths(hits), "norm=%v: %q", c.norm, c.query)
+		}
+	})
+
 	// The ranking is BM25: a chunk carrying a query's word twice outranks one
 	// carrying it once, and a chunk carrying both of the query's words outranks
 	// one carrying one of them. The match is a disjunction. The limit is the
@@ -425,4 +513,6 @@ func Search(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Empty(t, hits)
 	})
+
+	t.Run("a hit of every search carries the body's head", func(t *testing.T) { searchesCarryTheBodyHead(t, newStore) })
 }

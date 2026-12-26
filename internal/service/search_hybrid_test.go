@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -99,7 +98,7 @@ func TestSearchRefusesAnUnknownMode(t *testing.T) {
 func TestSearchHybridLegFallbacks(t *testing.T) {
 	fake := embedtest.NewFake(store.VectorDim)
 	up := teststore.Store(t)
-	svc := New(wordless{up}, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(wordless{up}, fake, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", fixtureDeploy, "---\ntype: Playbook\n---\nДеплой идёт через ansible\n")
 	require.NoError(t, err)
@@ -114,7 +113,7 @@ func TestSearchHybridLegFallbacks(t *testing.T) {
 	// Both legs failing is the error, and no answer stands in for it.
 	down := embedtest.NewFake(store.VectorDim)
 	down.Err = errors.New("provider down")
-	_, err = New(wordless{up}, down, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).
+	_, err = New(wordless{up}, down, slog.New(slog.DiscardHandler), Config{}).
 		Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "word search down")
@@ -125,7 +124,7 @@ func TestSearchHybridLegFallbacks(t *testing.T) {
 func TestSearchHybridReranksTheFusedOrder(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
 	fake := embedtest.NewFake(store.VectorDim)
-	svc := New(teststore.Store(t), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(teststore.Store(t), fake, slog.New(slog.DiscardHandler),
 		Config{Reranker: rr, RerankCandidates: 20, RerankVector: true})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	for _, path := range []string{fixtureDeploy, "restore", "triage"} {
@@ -142,6 +141,9 @@ func TestSearchHybridReranksTheFusedOrder(t *testing.T) {
 	for i := 1; i < len(res.Hits); i++ {
 		assert.GreaterOrEqual(t, res.Hits[i-1].Score, res.Hits[i].Score, "the reranker's scores descend")
 	}
+	for _, h := range res.Hits {
+		assert.Nil(t, h.Cosine, "%s: a reranked answer carries no cosine, as it carries no confidence", h.Path)
+	}
 }
 
 // vectorless is a store whose vector search is down, for the other leg's failure alone.
@@ -157,7 +159,7 @@ func (s vectorless) SearchVector(_ context.Context, _ []float32, _ *store.Filter
 // provider's failure is the words' to stand in for, the store's is the error.
 func TestSearchNamesTheFailureOfTheVectorLeg(t *testing.T) {
 	up := teststore.Store(t)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	seed := New(up, embedtest.NewFake(store.VectorDim), log, Config{})
 	writer := token(t, seed, store.ScopeRead, store.ScopeWrite)
 	_, _, err := seed.PutConcept(t.Context(), writer, "kb", "deploy", "---\ntype: Playbook\n---\nThe deploy goes through ansible\n")

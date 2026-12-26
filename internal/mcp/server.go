@@ -1,7 +1,8 @@
-// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp,
-// and the bridge (`capsa mcp`) that carries a client's stdio to it. One SDK
-// server per scope set: a token's tools/list holds only the tools its scopes
-// allow, in a fixed order. docs/mcp.md is the contract.
+// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp;
+// the stdio bindings (`capsa mcp`, `capsa hub`) are `internal/mcp/hub/`, their
+// names kept in `stdio.go`. One SDK server per scope set: a token's tools/list
+// holds only the tools its scopes allow, in a fixed order. docs/mcp.md is the
+// contract.
 package mcp
 
 import (
@@ -26,8 +27,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/fetch"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // Options tunes the server.
@@ -57,7 +61,7 @@ type Options struct {
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
 const (
-	DefaultMaxResultBytes = 32 << 10
+	DefaultMaxResultBytes = hub.DefaultMaxResultBytes
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
 	// cacheScopePrivate: the result depends on the token that asked.
@@ -73,36 +77,41 @@ const maxInstructionsChars = 2400
 // their obligations are the contract; the words may be set in order to the house's grammar.
 const (
 	agreementOpening     = "capsa is the memory of this workspace. Work with it by %s rules, whatever the task."
-	ruleSearch           = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about, and read what it finds (`memory_get`) before you plan: what was hard to win once is written here."
-	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file."
-	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass."
+	ruleSearch           = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about: it answers a listing — titles, ids and where it matched — and `memory_get` reads the one you need before you plan: what was hard to win once is written here; `memory_links` shows what is linked to it. fields naming text brings the passage into the search's answer."
+	ruleReadWhole        = "**Read whole what matters.** A document a decision rests on is read whole (`memory_get`) before the decision, never judged by its line in a listing."
+	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Before you plan, ask what is addressed to you: `task_list` with `assignee: mine` and no bundle. Never another tracker, never a file."
+	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure; a link in its body is read from the concept's own folder, and one that starts with `/` from the bundle's root — from `coffee/a.md`, `x.md` is `coffee/x.md`, and `/tea/x.md` is `tea/x.md` from anywhere. Nothing waits for a later pass."
+	ruleOneFact          = "**One fact to one document.** A fact lives in one document, the one it belongs to: a search before a write finds it; never a second copy of it."
+	ruleSource           = "**Name the source.** A concept carries where its fact comes from: the `sources:` entries of its frontmatter, which a search filters by."
 	ruleTheStore         = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
 	ruleNothingSensitive = "**No secrets.** A key, a token, a password never enters capsa: name the variable or the account, not its value."
 	agreementClosing     = "`memory_whoami` says which bundles this token reaches. Each tool's description says what it does not do."
 )
 
 // ruleCountWords names a count of rules in the opening line.
-var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five"}
+var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five", "six", "seven", "eight"}
 
 // DefaultInstructions is the agreement as a scope set with the task tools and the store receives
-// it: five rules. A rule that names a tool goes only to a scope set whose catalog has it — the
-// task's needs task_create, the store's memory_store — and the rest are numbered as they stand:
-// the instructions name no tool the token does not have. The house's own text
-// (CAPSA_INSTRUCTIONS_FILE) stands after them all. TestCatalogRatchet holds the ceiling.
+// it: eight rules. A rule that names a tool goes only to a scope set whose catalog has it — the
+// task's needs task_create, the store's memory_store, read whole what matters needs memory_get,
+// which every set has — and the rest name no tool; the rules are numbered as they stand, and the
+// instructions name no tool the token does not have. The house's own text (CAPSA_INSTRUCTIONS_FILE)
+// stands after them all. TestCatalogRatchet holds the ceiling.
 var DefaultInstructions = agreement(true, true)
 
 // agreement is the built-in instructions of a scope set: its rules in their order, each
-// numbered in its place. The task's rule stands second and the store's after it, each only
-// when the set's catalog lists the tool it names.
+// numbered in its place. The task's rule and the store's stand in their places, each only when
+// the set's catalog lists the tool it names; the two rules of a fact — one document, the source
+// named — follow the store's in every set, for they name no tool a read token lacks.
 func agreement(tasks, writing bool) string {
-	rules := []string{ruleSearch}
+	rules := []string{ruleSearch, ruleReadWhole}
 	if tasks {
 		rules = append(rules, ruleTask)
 	}
 	if writing {
 		rules = append(rules, ruleStore)
 	}
-	rules = append(rules, ruleTheStore, ruleNothingSensitive)
+	rules = append(rules, ruleOneFact, ruleSource, ruleTheStore, ruleNothingSensitive)
 	var b strings.Builder
 	fmt.Fprintf(&b, agreementOpening, ruleCountWords[len(rules)])
 	for i, rule := range rules {
@@ -203,7 +212,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
 	}))
-	return bearer.Wrap(s.svc, "", gate)
+	return bearer.Wrap(s.svc.Tokens(), "", gate)
 }
 
 // Serve runs the tools over t as tok until the stream ends or ctx does: a
@@ -259,7 +268,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order, skipped, bounds := s.registerTools(sdk, set, eff)
+	order, skipped, bounds := s.registerTools(sdk, set, eff, s.extensionLines(eff))
 	s.registerEvents(sdk)
 	sdk.AddReceivingMiddleware(orderTools(order))
 	if len(skipped) > 0 {
@@ -275,73 +284,38 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 
 // The tool groups (CAPSA_TOOLS): the configuration decides what an agent sees, and a token's
 // scopes decide what it may call. A token's catalog is the installation's groups met with its
-// own (docs/mcp.md §3).
+// own (docs/mcp.md §3). The names, the default list and the parser of a group list are the
+// registry's — a plugin owns a group by its name — and are re-declared here under the names the
+// door has always read.
 const (
-	GroupMemory = "memory"
-	GroupTasks  = "tasks"
-	GroupLint   = "lint"
-	// GroupLiteral is the literal search (memory_grep), off by default: an empty CAPSA_TOOLS is every
-	// group but this one, and a list names it to turn it on. A token may carry it as its own group.
-	GroupLiteral = "literal"
-	// GroupCore is the core profile, within memory: the tools every agent needs. A list holding
-	// both is memory.
-	GroupCore = "core"
+	GroupMemory  = plugin.GroupMemory
+	GroupTasks   = plugin.GroupTasks
+	GroupLint    = plugin.GroupLint
+	GroupLiteral = plugin.GroupLiteral
+	GroupCore    = plugin.GroupCore
 )
 
-// AllGroups is every group that is on by default, in the order they are documented; the literal
-// group is not among them.
-var AllGroups = []string{GroupMemory, GroupTasks, GroupLint}
+// AllGroups is every built-in group that is on by default, in the order they are documented; the
+// literal group is not among them. The default selection as the registry stands is the registry's
+// (plugin.DefaultGroups): a registered plugin's group joins it when the plugin's Default says so.
+var AllGroups = plugin.AllGroups
 
 // groupNames is every name a group list may hold: the groups and core.
 var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
-
-// A tool group that left capsa is an unknown group like any other, and the message says it
-// was removed — never silently.
-const (
-	removedGroupSkills      = "skills"
-	removedGroupConsolidate = "consolidate"
-)
 
 // groups is an enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off, only narrowed to core.
 type groups []string
 
-// ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): a comma-separated
-// allow-list of the groups and of core. An unknown name is refused, the order does not matter,
-// a duplicate is dropped, and an empty value means every group that is on by default. Memory is
-// always on unless the list narrows it to core.
-func ParseGroups(s string) ([]string, error) {
-	seen := map[string]bool{}
-	for name := range strings.SplitSeq(s, ",") {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		switch name {
-		case removedGroupSkills:
-			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
-		case removedGroupConsolidate:
-			return nil, fmt.Errorf("unknown tool group %q (the consolidate group was removed: memory is stored while the session lives — memory_store, a draft when its place is unsure, or task_create; %s)", name, strings.Join(groupNames, ", "))
-		}
-		if !slices.Contains(groupNames, name) {
-			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))
-		}
-		seen[name] = true
-	}
-	if len(seen) == 0 {
-		return slices.Clone(AllGroups), nil
-	}
-	if !seen[GroupCore] {
-		seen[GroupMemory] = true // memory is always on, unless the list narrows it to core
-	}
-	return slices.Sorted(maps.Keys(seen)), nil
-}
+// ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): the registry's parser,
+// re-exported.
+func ParseGroups(s string) ([]string, error) { return plugin.ParseGroups(s) } //nolint:wrapcheck // a re-export: the refusal is the registry's, text for text
 
 // normalizeGroups is ParseGroups' rule for a hand-built Options, without its refusal: the
 // configuration was validated before it got here.
 func normalizeGroups(list []string) groups {
 	if len(list) == 0 {
-		return AllGroups
+		return plugin.DefaultGroups()
 	}
 	set, _ := ParseGroups(strings.Join(list, ","))
 	return set
@@ -360,8 +334,9 @@ func (g groups) has(name string) bool {
 }
 
 // met is the catalog's group set of a token with tool groups of its own: the installation's
-// met with the token's; nil is the installation's. A group is listed when both hold it. A
-// list that names nothing both hold leaves the core tools: the least a token is shown.
+// met with the token's; nil is the installation's. A group is listed when both hold it — every
+// registered group, a plugin's as a built-in's, for the installation's set holds registered names
+// alone. A list that names nothing both hold leaves the core tools: the least a token is shown.
 func (g groups) met(tokGroups []string) groups {
 	if len(tokGroups) == 0 {
 		return g
@@ -373,8 +348,11 @@ func (g groups) met(tokGroups []string) groups {
 	} else if g.has(GroupCore) && t.has(GroupCore) {
 		out = append(out, GroupCore)
 	}
-	for _, name := range []string{GroupTasks, GroupLint, GroupLiteral} {
-		if slices.Contains(g, name) && slices.Contains(t, name) {
+	for _, name := range g {
+		if name == GroupMemory || name == GroupCore {
+			continue // met above: memory and core stand to each other
+		}
+		if slices.Contains(t, name) {
 			out = append(out, name)
 		}
 	}
@@ -402,53 +380,73 @@ const (
 	scWrite
 )
 
+// name is the scope's string — the one a token without it is refused with. The table carries the
+// bit alone: this is the one place a bit and its string meet.
+func (s scopes) name() string {
+	switch s {
+	case scRead:
+		return store.ScopeRead
+	case scWrite:
+		return store.ScopeWrite
+	}
+	return ""
+}
+
 func scopesOf(tok *store.Token) scopes {
 	var set scopes
-	for sc, bit := range map[string]scopes{store.ScopeRead: scRead, store.ScopeWrite: scWrite} {
-		if tok != nil && tok.HasScope(sc) {
+	for _, bit := range []scopes{scRead, scWrite} {
+		if tok != nil && tok.HasScope(bit.name()) {
 			set |= bit
 		}
 	}
 	return set
 }
 
-// registerTools adds the tools the group set and the scopes both allow and returns them in the
-// order tools/list answers them, with the tools the scopes leave out and the scope each needs.
-// A tool of a group the set does not hold is an unknown tool on this server.
-func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order []string, skipped map[string]string, bounds argumentBounds) {
+// registerTools walks the table — the built-in groups' rows, then the extensions' (ext) — and
+// adds the tools the group set and the scopes both allow, returning them in the order
+// tools/list answers them, with the tools the scopes leave out and the scope each needs. A tool
+// of a group the set does not hold — a plugin off, or a group CAPSA_TOOLS leaves out — is an
+// unknown tool on this server.
+func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups, ext []toolLine) (order []string, skipped map[string]string, bounds argumentBounds) {
 	skipped = map[string]string{}
 	bounds = newArgumentBounds()
-	listed := func(core bool, group string) bool { return eff.has(group) || (core && eff.has(GroupCore)) }
-	add := func(core bool, bit scopes, scope, group, name string, t *gomcp.Tool, register func()) {
-		if !listed(core, group) {
-			return
+	for _, line := range append(s.toolLines(), ext...) {
+		if !inGroups(eff, line) {
+			continue
 		}
-		if set&bit == 0 {
-			skipped[name] = scope
-			bounds.read(t) // its call is a row too: the row names the bundle the tool's schema defines
-			return
+		if set&line.scope == 0 {
+			skipped[line.tool.Name] = line.scope.name()
+			bounds.read(line.tool) // its call is a row too: the row names the bundle the tool's schema defines
+			continue
 		}
-		register()
+		line.register(&order, bounds, sdk)
 	}
-	add(true, scRead, store.ScopeRead, GroupMemory, searchTool.Name, searchTool, func() { addTool(&order, bounds, sdk, searchTool, s.search) })
-	add(true, scRead, store.ScopeRead, GroupMemory, getTool.Name, getTool, func() { addTool(&order, bounds, sdk, getTool, s.get) })
-	add(false, scRead, store.ScopeRead, GroupMemory, listTool.Name, listTool, func() { addTool(&order, bounds, sdk, listTool, s.list) })
-	add(false, scRead, store.ScopeRead, GroupMemory, changesTool.Name, changesTool, func() { addTool(&order, bounds, sdk, changesTool, s.changes) })
-	add(true, scWrite, store.ScopeWrite, GroupMemory, editTool.Name, editTool, func() { addTool(&order, bounds, sdk, editTool, s.edit) })
-	add(true, scWrite, store.ScopeWrite, GroupMemory, putTool.Name, putTool, func() { addTool(&order, bounds, sdk, putTool, s.put) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, attachTool.Name, attachTool, func() { addTool(&order, bounds, sdk, attachTool, s.attach) })
-	add(false, scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, deprecateTool, func() { addTool(&order, bounds, sdk, deprecateTool, s.deprecate) })
-	add(false, scRead, store.ScopeRead, GroupLiteral, grepTool.Name, grepTool, func() { addTool(&order, bounds, sdk, grepTool, s.grep) })
-	add(false, scRead, store.ScopeRead, GroupLint, lintTool.Name, lintTool, func() { addTool(&order, bounds, sdk, lintTool, s.lint) })
-	add(false, scRead, store.ScopeRead, GroupLint, healthTool.Name, healthTool, func() { addTool(&order, bounds, sdk, healthTool, s.health) })
-	add(false, scRead, store.ScopeRead, GroupTasks, taskListTool.Name, taskListTool, func() { addTool(&order, bounds, sdk, taskListTool, s.taskList) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, taskClaimTool, func() { addTool(&order, bounds, sdk, taskClaimTool, s.taskClaim) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, taskCreateTool, func() { addTool(&order, bounds, sdk, taskCreateTool, s.taskCreate) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, taskUpdateTool, func() { addTool(&order, bounds, sdk, taskUpdateTool, s.taskUpdate) })
-	add(false, scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, taskNoteTool, func() { addTool(&order, bounds, sdk, taskNoteTool, s.taskNote) })
-	// memory_whoami is not gated: it is every valid token's, whatever the groups.
+	// memory_whoami is not gated: it is every valid token's, whatever the groups — after the table.
 	addTool(&order, bounds, sdk, whoamiTool, s.whoami)
 	return order, skipped, bounds
+}
+
+// extensionLines is the extensions' rows of the table: the Tools of every registered extension that gives
+// a group (ToolGroup) whose group the effective set holds — the same set the catalog's key is made of, read
+// once. A second read of the plugins' state here could find a plugin turned off after the key was made,
+// and cache a catalog without its tools under the key that names its group. Their gating is registerTools':
+// by the scope, as a built-in's.
+func (s *Server) extensionLines(eff groups) []toolLine {
+	var lines []toolLine
+	for _, entry := range plugin.All {
+		ext, ok := entry.Ext.(ToolGroup)
+		if !ok || !eff.has(entry.Group) {
+			continue
+		}
+		lines = append(lines, ext.Tools(s)...)
+	}
+	return lines
+}
+
+// inGroups says whether the group set holds the row's tool: its own group, or the core group
+// for a core tool.
+func inGroups(eff groups, line toolLine) bool {
+	return eff.has(line.group) || (line.core && eff.has(GroupCore))
 }
 
 // addTool registers one tool under its handler and records its place. Its output schema is the
@@ -470,6 +468,13 @@ func addTool[In, Out any](order *[]string, bounds argumentBounds, sdk *gomcp.Ser
 // own: feedNext, memory_changes' next_cursor, a log's number over one log or a position's text over several.
 var outputSchemas = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[feedNext](): {AnyOf: []*jsonschema.Schema{{Type: "integer"}, {Type: "string"}}},
+	// A document of memory_get's list carries the keys of the answer itself, as one call answers them: the
+	// schema names that and the one key of its own, instead of carrying every key a second time.
+	reflect.TypeFor[documentOutput](): {
+		Type:        "object",
+		Description: "A document with the keys of this answer, as one call with path answers it; one that could not be read: bundle, path, section when one was asked, and error",
+		Properties:  map[string]*jsonschema.Schema{"error": {Type: "string", Description: "The refusal's text, as one call with path answers it"}},
+	},
 }}
 
 // slimOutput drops the validation-only keys of a derived output schema,
@@ -505,7 +510,7 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 					if tok == nil {
 						return fail("", errNoToken), nil
 					}
-					return fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope)), nil
+					return fail("", errNoScope(tok, scope)), nil
 				}
 			}
 			return next(ctx, method, req)

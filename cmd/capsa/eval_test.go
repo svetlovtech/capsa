@@ -80,12 +80,25 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{cmdEval, cmdEvalRun, flagQuestions, fileQuestions, flagBaseline, baselineNoMemory, flagLimit, "5"},
 		{cmdEval, cmdEvalRun, flagQuestions, fileQuestions, flagBaseline, baselineNoMemory, "--rerank", "a-model"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagBaseline, baselineFullContext, flagContextTokens, "8000", flagArm, priorRRF60},
+		// The reviewed set is asked in place of a question file, each case in the mode it was kept in,
+		// over the product's own arm; it names the base.
+		{cmdEval, cmdEvalRun, "--cases", "x", flagQuestions, fileQuestions},
+		{cmdEval, cmdEvalRun, "--cases", "x", flagMode, modeFTS},
+		{cmdEval, cmdEvalRun, "--cases", "x", "--slug", "y"},
+		{cmdEval, cmdEvalRun, "--cases", "x", flagArm, "w-06"},
+		{cmdEval, cmdEvalRun, "--cases", "x", "--prior", priorRRF60},
+		{cmdEval, cmdEvalRun, "--cases", "x", flagBaseline, baselineNoMemory},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
 	}
+	// The reviewed set with no question file passes the usage: it fails on what is stored, not on a flag.
+	code, out := runArgs(t, cmdEval, cmdEvalRun, "--cases", "nope")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, "--questions")
+	assert.NotContains(t, out.stderr, flagMode)
 	// A fusion with everything as it should be fails on the configuration, not on the flag; a list too.
-	code, out := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05")
+	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05")
 	assert.Equal(t, 1, code, "%s", out.stderr)
 	assert.NotContains(t, out.stderr, flagArm)
 	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60,w-06+cut-05", "--gate", ",")
@@ -378,7 +391,8 @@ func TestEvalScoreAndCompare(t *testing.T) {
 }
 
 // The help of `capsa eval` and of its three commands is each under 60 lines, and the four
-// together under 61: a flag costs a line, and `--restrict` took the one that was left.
+// together under 62: a flag costs a line — `--restrict` took the one that was left, and `--cases`
+// took one more.
 func TestEvalHelpIsShort(t *testing.T) {
 	total := 0
 	for _, args := range [][]string{{cmdEval}, {cmdEval, cmdEvalRun}, {cmdEval, cmdEvalScore}, {cmdEval, cmdEvalCompare}} {
@@ -388,7 +402,7 @@ func TestEvalHelpIsShort(t *testing.T) {
 		assert.Less(t, n, 60, "eval %s:\n%s", strings.Join(args, " "), out.stdout)
 		total += n
 	}
-	assert.Less(t, total, 61, "the four helps together")
+	assert.Less(t, total, 62, "the four helps together")
 }
 
 // With --split a document carries three columns, and the gate of a comparison
@@ -533,9 +547,15 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
 }
 
+// quotedPair is one quotation a document takes from the benchmark: how the
+// quoting document writes it, and how the benchmark's row does.
+type quotedPair struct {
+	readme, says string
+}
+
 // quoted is a figure the README takes from the benchmark document: how the
 // README writes it, and how the document does.
-var quoted = []struct{ readme, says string }{
+var quoted = []quotedPair{
 	// The word search through the product: its two rows, as the benchmark writes them.
 	{"| 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |", "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
 	{"| 30.0 % | 52.9 % | 60.0 % | 64.3 % | 0.427 |", "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |"},
@@ -552,7 +572,7 @@ var decimalFigure = regexp.MustCompile(`\d+(?:[ ,]\d{3})*\.\d+`)
 // decimalsAgree holds, for one quoted figure, that every decimal of the
 // README's form is the benchmark's, found in order: the document may carry
 // decimals the README does not quote.
-func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
+func decimalsAgree(t *testing.T, q quotedPair) {
 	t.Helper()
 	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
 	next := 0
@@ -566,6 +586,26 @@ func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
 		}
 		assert.True(t, found, "the benchmark: the README prints %s, the document's string holds %v", form, b)
 	}
+}
+
+// decimalsAreEqual holds, for one quoted figure, that every decimal of the
+// design's form is, as a number, the benchmark's next one in order: 0.42 is
+// 0.420, and 60.0 is not 60.04 — the cell is never rounded anew. It answers
+// whether the pair agrees; the quoting test and TestDecimalsAreEqual assert.
+func decimalsAreEqual(t *testing.T, q quotedPair) bool {
+	t.Helper()
+	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
+	next := 0
+	for _, form := range a {
+		found := false
+		for ; next < len(b) && !found; next++ {
+			found = figure(t, form) == figure(t, b[next])
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // figure is a decimal as a number, its thousands' separators aside.
@@ -589,58 +629,158 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 	}
 }
 
-// rowNumber is a number as a document prints it: digits, with a thousands'
-// separator and a decimal part or without one.
-var rowNumber = regexp.MustCompile(`\d+(?:[ ,]\d{3})*(?:\.\d+)?`)
-
-// rowName is a day or a version of three parts: a name, not a figure.
-var rowName = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d+\.\d+\.\d+`)
-
-// rowFigures is every number a text carries, a day and a version aside.
-func rowFigures(s string) []string {
-	out := rowNumber.FindAllString(rowName.ReplaceAllString(s, " "), -1)
-	for i, f := range out {
-		out[i] = strings.NewReplacer(" ", "", ",", "").Replace(f)
-	}
-	return out
+// designQuoted is a figure design.md §7 quotes from the benchmark document:
+// `in` is the decision's words that name its row of §7, and `pair` is the
+// quotation — the cell as the row's reason writes it, and the benchmark's
+// row. The quotation is read from that row's reason cell alone: a figure of
+// another row, or of the named row's other cells, fails, and a quotation §7
+// carries in another row is not the row's.
+var designQuoted = []struct {
+	in   string
+	pair quotedPair
+}{
+	// The word search's row: the default since 2026-12-12, an earlier rule, an
+	// identifier whole, and the search over the text with the normalisation off.
+	{
+		in: "Word search is BM25",
+		pair: quotedPair{
+			readme: "60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem",
+			says:   "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |",
+		},
+	},
+	{
+		in: "Word search is BM25",
+		pair: quotedPair{
+			readme: "58.6 % and 0.410 under an earlier rule, an identifier whole",
+			says:   "| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |",
+		},
+	},
+	{
+		in: "Word search is BM25",
+		pair: quotedPair{
+			readme: "52.9 % and 0.375 with `CAPSA_FTS_NORM=0`",
+			says:   "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |",
+		},
+	},
+	// The hybrid's row, on the part of SciFact the CI gate asks.
+	{
+		in: "The hybrid of the vectors and the words is",
+		pair: quotedPair{
+			readme: "89.0 % R@5, above the vector leg and the word leg",
+			says:   "| The product's hybrid | 74.3 % | 85.7 % | 89.0 % | 92.0 % | 0.806 | 82.8 % | 88.3 % | 89.2 % |",
+		},
+	},
 }
 
-// docSection is a document from one of its headings to the next heading of
-// the same level.
-func docSection(t *testing.T, doc, heading string) string {
-	t.Helper()
-	_, rest, found := strings.Cut(doc, heading+"\n")
-	require.True(t, found, "the heading %q", heading)
-	section, _, found := strings.Cut(rest, "\n## ")
-	require.True(t, found, "a heading follows %q", heading)
-	return section
-}
-
-// The decision's row quotes the benchmark's own figures: every number its
-// reason carries is in the benchmark's rows of the words through the product,
-// written as it is there and never rounded anew. The decision's own cell is
-// not read: it carries names, BM25 among them, and no figure. Files alone: no
-// server, no configuration.
+// design.md §7 quotes the benchmark's rows: a figure its reasons carry is in
+// the reason cell of the row its decision names, written as it is there and
+// never rounded anew, and read from that row alone — a quotation §7 carries
+// in another row satisfies nothing. §7 is read alone — the active rows of the
+// section, with the document's HTML comments out — so a quotation kept as a
+// comment fails the test. Files alone: no server, no configuration.
 func TestDesignQuotesTheBenchmark(t *testing.T) {
-	design := readmeBytes(t, "../../docs/design.md")
-	var row string
-	for line := range strings.SplitSeq(design, "\n") {
-		if strings.HasPrefix(line, "| 2026-12-04 | Word search is BM25") {
-			row = line
-		}
+	section := designDecisions(readmeBytes(t, "../../docs/design.md"))
+	benchmark := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "benchmark.md")))
+	for _, q := range designQuoted {
+		row := designRow(section, q.in)
+		require.NotEmpty(t, row, "docs/design.md, §7: the decision %q names no row alone", q.in)
+		assert.Contains(t, squashed(designReasonCell(row)), squashed(q.pair.readme), "docs/design.md, §7, the reason cell of %s, against docs/benchmark.md", q.in)
+		assert.Contains(t, benchmark, squashed(q.pair.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.pair.readme)
+		assert.True(t, decimalsAreEqual(t, q.pair), "docs/design.md §7, a figure of the row it names, never rounded anew: %s", q.pair.readme)
 	}
-	cells := strings.Split(row, "|")
-	require.Len(t, cells, 6, "docs/design.md, §7: the row of the word search — a day, a decision, a reason, a rejected")
-	quoted := rowFigures(cells[3])
-	require.NotEmpty(t, quoted, "docs/design.md, §7: the row of the word search quotes figures")
-	words := docSection(t, readmeBytes(t, "../../docs/benchmark.md"),
-		"**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:")
-	held := map[string]bool{}
-	for _, f := range rowFigures(words) {
-		held[f] = true
+}
+
+// designDecisions' table: the section it cuts holds the four rows design.md
+// quotes, and a quotation the document keeps in an HTML comment or carries
+// after the section's end is not read. Files alone: no server, no
+// configuration.
+func TestDesignDecisions(t *testing.T) {
+	design := squashed(designDecisions(readmeBytes(t, "../../docs/design.md")))
+	require.NotEmpty(t, design)
+	for _, q := range designQuoted {
+		assert.Contains(t, design, squashed(q.pair.readme), "docs/design.md, §7: %s", q.pair.readme)
 	}
-	for _, f := range quoted {
-		assert.True(t, held[f], "docs/design.md, §7 prints %s: docs/benchmark.md, «The words through the product», does not", f)
+	const row = "| 2026-12-12 | the row | 60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 |"
+	tests := []struct {
+		name  string
+		text  string
+		found bool
+	}{
+		{"the active row of §7 is read", "## 7. Decisions\n\n" + row + "\n\n## 8. Phases\n\n", true},
+		{"a quotation in an HTML comment is not read", "## 7. Decisions\n\n<!-- " + row + " -->\n\n## 8. Phases\n\n", false},
+		{"a quotation after §7 is not read", "## 7. Decisions\n\n## 8. Phases\n\n" + row + "\n", false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.found, strings.Contains(squashed(designDecisions(tt.text)), squashed(row)), tt.name)
+	}
+}
+
+// designRow's table: the decision's words name the one row that carries
+// them, a name no row carries names nothing, and a name two rows carry names
+// nothing either. Files alone: no server, no configuration.
+func TestDesignRow(t *testing.T) {
+	named := "| 2026-12-04 | Word search is BM25 on the store's own index | its cell | rejected |"
+	other := "| 2026-12-10 | The hybrid of the vectors and the words is the default | its cell | rejected |"
+	section := designDecisions("## 7. Decisions\n\n" + named + "\n\n" + other + "\n\n## 8. Phases\n\n")
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"the row the decision names", "Word search is BM25", named},
+		{"the other row by its own words", "The hybrid of the vectors and the words is", other},
+		{"a name no row carries", "Word search over the normalised words", ""},
+		{"a name two rows carry", "its cell", ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, designRow(section, tt.in), tt.name)
+	}
+}
+
+// A quotation §7 carries in another row is not the row the decision names:
+// the check reads the named row's own cell, so a figure moved to another row
+// of the section fails the quoting test while the text stands in §7.
+func TestDesignRowHoldsAQuotationToItsRow(t *testing.T) {
+	named := "| 2026-12-04 | Word search is BM25 on the store's own index | 58.6 % and 0.410 under an earlier rule, an identifier whole | rejected |"
+	other := "| 2026-12-10 | The hybrid of the vectors and the words is the default | 60.0 % R@5 and MRR@10 0.427 under the default | rejected |"
+	section := designDecisions("## 7. Decisions\n\n" + named + "\n\n" + other + "\n\n## 8. Phases\n\n")
+	row := squashed(designRow(section, "Word search is BM25"))
+	require.NotEmpty(t, row)
+	assert.Contains(t, row, squashed("58.6 % and 0.410 under an earlier rule, an identifier whole"))
+	assert.NotContains(t, row, squashed("60.0 % R@5 and MRR@10 0.427 under the default"))
+}
+
+// A quotation the named row carries in another cell is not its reason cell's:
+// the check reads the reason cell alone, so a figure moved to the row's
+// rejected cell fails the quoting test while the text stands in the row.
+func TestDesignRowHoldsAQuotationToItsReasonCell(t *testing.T) {
+	named := "| 2026-12-04 | Word search is BM25 on the store's own index | its reason | 58.6 % and 0.410 under an earlier rule, an identifier whole |"
+	section := designDecisions("## 7. Decisions\n\n" + named + "\n\n## 8. Phases\n\n")
+	row := designRow(section, "Word search is BM25")
+	require.NotEmpty(t, row)
+	assert.NotContains(t, squashed(designReasonCell(row)), squashed("58.6 % and 0.410 under an earlier rule, an identifier whole"))
+}
+
+// decimalsAreEqual's table: the four rows design.md quotes agree figure for
+// figure, and a benchmark figure carried to another decimal is not the cell's
+// — 60.0 is not 60.04.
+func TestDecimalsAreEqual(t *testing.T) {
+	tests := []struct {
+		name string
+		q    quotedPair
+		want bool
+	}{
+		{"the default's row", designQuoted[0].pair, true},
+		{"an earlier rule, an identifier whole", designQuoted[1].pair, true},
+		{"the search over the text", designQuoted[2].pair, true},
+		{"the hybrid's row", designQuoted[3].pair, true},
+		{"60.0 is not 60.04", quotedPair{
+			readme: "60.0 % R@5 and MRR@10 0.427",
+			says:   "| the word search, the default | 30.0 % | 52.9 % | 60.04 % | 64.3 % | 0.427 |",
+		}, false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, decimalsAreEqual(t, tt.q), tt.name)
 	}
 }
 
@@ -656,9 +796,96 @@ func readmeBytes(t *testing.T, path string) string {
 func squashed(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsSpace(r), r == '*', r == ' ':
+		case unicode.IsSpace(r), r == '*', r == ' ':
 			return -1
 		}
 		return r
 	}, s)
+}
+
+// designDecisions cuts §7 out of design.md: from the heading "## 7. Decisions"
+// to the next line that begins a section, with every HTML comment taken out —
+// the test reads the active rows of the section, never a quotation the
+// document keeps as a comment or carries in a section after.
+func designDecisions(text string) string {
+	const section = "## 7. Decisions"
+	start := strings.Index(text, section)
+	if start < 0 {
+		return ""
+	}
+	seven := text[start:]
+	if end := strings.Index(seven[len(section):], "\n## "); end >= 0 {
+		seven = seven[:len(section)+end]
+	}
+	var kept strings.Builder
+	for {
+		open := strings.Index(seven, "<!--")
+		if open < 0 {
+			kept.WriteString(seven)
+			return kept.String()
+		}
+		kept.WriteString(seven[:open])
+		shut := strings.Index(seven[open:], "-->")
+		if shut < 0 {
+			return kept.String()
+		}
+		seven = seven[open+shut+len("-->"):]
+	}
+}
+
+// designRow is the row of §7 that a decision names: the one line of the
+// section that carries the decision's words as a row of its own. Empty when
+// no line carries them, or when more than one does — a name two rows hold
+// names no row.
+func designRow(section, in string) string {
+	var row string
+	for line := range strings.SplitSeq(section, "\n") {
+		if !strings.Contains(line, in) {
+			continue
+		}
+		if row != "" {
+			return ""
+		}
+		row = line
+	}
+	return row
+}
+
+// designReasonCell is the reason cell of one row of §7: the third cell of the
+// table line, the one a row's reasons are written in. Empty on a line that is
+// not a row of the section's four cells.
+func designReasonCell(row string) string {
+	cells := strings.Split(row, "|")
+	if len(cells) < 5 {
+		return ""
+	}
+	return cells[3]
+}
+
+// A question set whose examples name their passage: `capsa eval run` judges every hit at run time —
+// the report carries the figures by passage with their count, beside the figures by file — and the raw
+// file carries a flag a hit, never a text of the fixture.
+func TestEvalRunJudgesAPassage(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	fixture, err := filepath.Abs("../../internal/eval/testdata/passage/headings")
+	require.NoError(t, err)
+	out, raw := filepath.Join(t.TempDir(), "out"), filepath.Join(t.TempDir(), "answers.json")
+	code, printed := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, filepath.Join(fixture, "bundle"), "--slug", "passage-headings",
+		flagQuestions, filepath.Join(fixture, "questions.json"), flagMode, modeFTS, "--out", out, "--raw", raw)
+	require.Equal(t, 0, code, printed.stderr)
+	doc := mustJSON(t, printed)
+	passage, ok := doc["passage"].(map[string]any)
+	require.True(t, ok, "the figures by passage")
+	assert.EqualValues(t, 2, passage["judged"])
+	assert.Contains(t, passage, "R@5")
+	assert.Len(t, passage["rank"], 2)
+	answers, err := os.ReadFile(raw)
+	require.NoError(t, err)
+	assert.Contains(t, string(answers), `"passage": [`, "a flag a hit")
+	// The fixture's sentences reach neither the report nor the raw file.
+	for _, text := range []string{"The desk closes by Friday", "Bring a photo ID", "Refunds reach the card", "when do I get my refund"} {
+		assert.NotContains(t, printed.stdout, text)
+		assert.NotContains(t, string(answers), text)
+	}
 }

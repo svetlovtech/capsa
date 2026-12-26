@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // homeBaseID is the id of the base twoLogs stands in the home.
@@ -243,14 +243,14 @@ func TestADatabaseLeftOutOfTheFeedKeepsItsEntryAndMakesMoreFollow(t *testing.T) 
 	require.NoError(t, svc.CloseBaseStores())
 	ctx := t.Context()
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
-	open, shut := baseOpener(t, dsn), true
+	open, shut := teststore.BaseOpener(t, dsn), true
 	gated := func(ctx context.Context, database string) (store.Store, error) {
 		if shut && database == own.Database {
 			return nil, errors.New("the database was dropped by hand")
 		}
 		return open(ctx, database)
 	}
-	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: gated})
+	dark := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: gated})
 	t.Cleanup(func() { _ = dark.CloseBaseStores() })
 
 	from := int64(0)

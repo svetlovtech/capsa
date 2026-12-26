@@ -3,7 +3,7 @@ info:
   title: capsa — the HTTP API for automations
   version: v1
   description: >-
-    The routes of /api/v1, each behind the least scope that fits it: read for a read, write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on every route, like an unknown one. GET /api/v1 answers the routes the calling token may call. An error is {"detail": …}. Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, webhooks, and the console's session cookie. A route marked planned is in this document and on no server yet.
+    The routes of /api/v1, each behind the least scope that fits it: read for a read, write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on every route, like an unknown one. GET /api/v1 answers the routes the calling token may call. An error is {"detail": …}. A provider's webhook is the exception: it carries no token — its credential is the signature under a connection's secret. Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, a token's webhook (the admin API's alone), and the console's session cookie. A route marked planned is in this document and on no server yet.
 security:
   - bearerAuth: []
 tags:
@@ -12,6 +12,7 @@ tags:
   - name: search
   - name: lint
   - name: tasks
+  - name: hooks
   - name: queries
   - name: changes
 paths:
@@ -234,6 +235,33 @@ paths:
                     type: integer
                   sources_missing:
                     type: integer
+                  embeddings:
+                    type: object
+                    properties:
+                      endpoint:
+                        type:
+                          - "null"
+                          - string
+                      fallback:
+                        type:
+                          - "null"
+                          - string
+                      model:
+                        type: string
+                      sent:
+                        type:
+                          - "null"
+                          - integer
+                      failed:
+                        type:
+                          - "null"
+                          - integer
+                      pending:
+                        type:
+                          - "null"
+                          - integer
+                      note:
+                        type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -454,6 +482,13 @@ paths:
             the concept's path under the bundle
           schema:
             type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the concept with its reads as they stand, no opening counted and no row in the journal; false or absent: the opening is counted. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
@@ -505,6 +540,10 @@ paths:
                       type: object
                       properties:
                         path:
+                          type: string
+                        title:
+                          type: string
+                        type:
                           type: string
                         kind:
                           type: string
@@ -704,7 +743,8 @@ paths:
                     type: string
     delete:
       operationId: delete-bundles-slug-concepts-path
-      summary: A concept deprecated, kept and readable (memory_deprecate)
+      summary: >-
+        A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)
       tags:
         - concepts
       security:
@@ -729,7 +769,7 @@ paths:
           in: query
           required: false
           description: >-
-            the replacement's path; empty: none
+            the replacement's path — the concept is deprecated, kept and readable, with none when the value is empty; without the parameter the concept goes to the trash, and the answer has no body
           schema:
             type: string
         - name: expected_version
@@ -740,7 +780,8 @@ paths:
             type: integer
       responses:
         "200":
-          description: A concept deprecated, kept and readable (memory_deprecate)
+          description: >-
+            A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)
           content:
             application/json:
               schema:
@@ -789,6 +830,10 @@ paths:
                       properties:
                         path:
                           type: string
+                        title:
+                          type: string
+                        type:
+                          type: string
                         kind:
                           type: string
                         out:
@@ -829,6 +874,8 @@ paths:
                         type: number
                   changed:
                     type: boolean
+        "204":
+          description: 'No content: the operation answered and carries no body'
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -913,6 +960,128 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/files:
+    post:
+      operationId: post-bundles-slug-files
+      summary: >-
+        A file uploaded as an asset: its bytes in the file store by their SHA-256, its text read without a model and stored as a concept of the type Asset
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: string
+              format: binary
+              description: >-
+                multipart/form-data: the first part that names a file is the file — its filename the file's name under the bundle, its Content-Type the media type (absent: application/octet-stream) — and the parts after it are not read. The whole body is under CAPSA_FILE_MAX_MB (50 MiB by default), the envelope with the bytes: over it is 413, refused whole, and nothing stays in the store. X-Capsa-Title names the asset's title; absent, the file's name is. The format is read from the bytes before a reader is chosen.
+      responses:
+        "201":
+          description: >-
+            A file uploaded as an asset: its bytes in the file store by their SHA-256, its text read without a model and stored as a concept of the type Asset
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  path:
+                    type: string
+                  version:
+                    type: integer
+                  text:
+                    type: object
+                    properties:
+                      characters:
+                        type: integer
+                      reader:
+                        type: string
+                      ms:
+                        type: integer
+                  chunks:
+                    type: integer
+                  asset:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      concept_id:
+                        type: integer
+                      connection_id:
+                        type:
+                          - "null"
+                          - integer
+                      external_id:
+                        type: string
+                      kind:
+                        type: string
+                      name:
+                        type: string
+                      path:
+                        type: string
+                      media_type:
+                        type: string
+                      size:
+                        type: integer
+                      source_hash:
+                        type: string
+                      sha256:
+                        type: string
+                      modified_at:
+                        type:
+                          - "null"
+                          - string
+                      link:
+                        type: string
+                      state:
+                        type: string
+                      attempts:
+                        type: integer
+                      next_attempt_at:
+                        type:
+                          - "null"
+                          - string
+                      created_at:
+                        type: string
+                      updated_at:
+                        type: string
+                      fetched_at:
+                        type:
+                          - "null"
+                          - string
+                      read_at:
+                        type:
+                          - "null"
+                          - string
+                      embedded_at:
+                        type:
+                          - "null"
+                          - string
+                      unembedded:
+                        type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 413 the body over CAPSA_FILE_MAX_MB, nothing stored; 415 a body that is not multipart; 503 no file store set (CAPSA_FILES_DIR), 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/files/{sha256}:
     get:
       operationId: get-bundles-slug-files-sha256
@@ -959,11 +1128,341 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/assets/{path}:
+    get:
+      operationId: get-bundles-slug-assets-path
+      summary: >-
+        An asset's row by its concept's path; with content=1 its bytes
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+        - name: content
+          in: query
+          required: false
+          description: >-
+            1: the asset's bytes as the file store holds them; absent: the asset's row. Any other value is refused
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: >-
+            An asset's row by its concept's path; with content=1 its bytes
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  id:
+                    type: integer
+                  concept_id:
+                    type: integer
+                  connection_id:
+                    type:
+                      - "null"
+                      - integer
+                  external_id:
+                    type: string
+                  kind:
+                    type: string
+                  name:
+                    type: string
+                  path:
+                    type: string
+                  media_type:
+                    type: string
+                  size:
+                    type: integer
+                  source_hash:
+                    type: string
+                  sha256:
+                    type: string
+                  modified_at:
+                    type:
+                      - "null"
+                      - string
+                  link:
+                    type: string
+                  state:
+                    type: string
+                  attempts:
+                    type: integer
+                  next_attempt_at:
+                    type:
+                      - "null"
+                      - string
+                  created_at:
+                    type: string
+                  updated_at:
+                    type: string
+                  fetched_at:
+                    type:
+                      - "null"
+                      - string
+                  read_at:
+                    type:
+                      - "null"
+                      - string
+                  embedded_at:
+                    type:
+                      - "null"
+                      - string
+                  unembedded:
+                    type: string
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+                description: >-
+                  With content=1 the asset's bytes as the file store holds them, under the mime type the row names; Content-Length is absent — the size is the row's. X-Content-Type-Options: nosniff stands on the answer, the console's own Content-Security-Policy, and Content-Disposition goes by the rule of a Document's source: inline for a PDF, a PNG, a JPEG, a GIF, a WebP and a plain text alone, an attachment named by the sha256 for every other type — an HTML and an SVG always. An asset of a connection whose bytes were never fetched is fetched from the source on that ask — counted under the connection's bound and CAPSA_FILE_MAX_MB, stored by its hash, its sha256 written, the audit row file.fetch — and answered; a source that refuses is 503, a file it has no longer 404, a file over the bound 413. A row with no hash otherwise, or a blob the store holds not, is 404 naming it; no file store set is 503 naming CAPSA_FILES_DIR.
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a content that is neither absent nor 1, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/restore/{path}:
+    post:
+      operationId: post-bundles-slug-restore-path
+      summary: >-
+        A concept brought back from the trash: live and readable again, its version grown by one
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A concept brought back from the trash: live and readable again, its version grown by one
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  type:
+                    type: string
+                  title:
+                    type: string
+                  description:
+                    type: string
+                  tags:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  status:
+                    type: string
+                  trust_tier:
+                    type: string
+                  stale:
+                    type: boolean
+                  stale_after:
+                    type:
+                      - "null"
+                      - string
+                  superseded_by:
+                    type: string
+                  version:
+                    type: integer
+                  content:
+                    type: string
+                  neighbors:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        title:
+                          type: string
+                        type:
+                          type: string
+                        kind:
+                          type: string
+                        out:
+                          type: boolean
+                  source:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      sha256:
+                        type: string
+                      reader:
+                        type: string
+                  reads:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      shown_vector:
+                        type: integer
+                      shown_word:
+                        type: integer
+                      shown_w:
+                        type: integer
+                      opened:
+                        type: integer
+                      last_shown_at:
+                        type:
+                          - "null"
+                          - string
+                      last_opened_at:
+                        type:
+                          - "null"
+                          - string
+                      rank_weight:
+                        type: number
+                      use:
+                        type: number
+                  changed:
+                    type: boolean
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/trash:
+    get:
+      operationId: get-bundles-slug-trash
+      summary: >-
+        A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default page'
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            where the last page stopped, next_cursor's value; one of another base is refused
+          schema:
+            type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — no row in the journal; false or absent: the call is journaled. Any other value is refused
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: >-
+            A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  concepts:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        type:
+                          type: string
+                        title:
+                          type: string
+                        version:
+                          type: integer
+                        deleted_at:
+                          type: string
+                        days_left:
+                          type: integer
+                        restorable:
+                          type: boolean
+                        reason:
+                          type: string
+                  days:
+                    type: integer
+                  next_cursor:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 an unknown base, and one outside a restricted token's list, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/versions/{path}:
     get:
       operationId: get-bundles-slug-versions-path
       summary: >-
-        A concept's versions, newest first
+        A concept's versions, newest first; while CAPSA_VERSIONS_KEEP is set an old version may be gone
       tags:
         - concepts
       security:
@@ -996,10 +1495,17 @@ paths:
           description: '0: the default page'
           schema:
             type: integer
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
-            A concept's versions, newest first
+            A concept's versions, newest first; while CAPSA_VERSIONS_KEEP is set an old version may be gone
           content:
             application/json:
               schema:
@@ -1039,7 +1545,8 @@ paths:
   /api/v1/bundles/{slug}/version/{n}/{path}:
     get:
       operationId: get-bundles-slug-version-n-path
-      summary: One version of a concept, as it was written
+      summary: >-
+        One version of a concept, as it was written; a version the retention deleted answers 404
       tags:
         - concepts
       security:
@@ -1067,9 +1574,17 @@ paths:
             the concept's path under the bundle
           schema:
             type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
-          description: One version of a concept, as it was written
+          description: >-
+            One version of a concept, as it was written; a version the retention deleted answers 404
           content:
             application/json:
               schema:
@@ -1087,6 +1602,101 @@ paths:
                     type: string
                   created_at:
                     type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/succession/{path}:
+    get:
+      operationId: get-bundles-slug-succession-path
+      summary: >-
+        A concept's succession: the walk over superseded_by to what replaces it, or the stop that ended it
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A concept's succession: the walk over superseded_by to what replaces it, or the stop that ended it
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+                  steps:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        status:
+                          type: string
+                        version:
+                          type: integer
+                        to:
+                          type: string
+                  successor:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      path:
+                        type: string
+                      status:
+                        type: string
+                      version:
+                        type: integer
+                  stop:
+                    type: string
+                  ways:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        status:
+                          type: string
+                        version:
+                          type: integer
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -1134,6 +1744,13 @@ paths:
           description: '0: the default page'
           schema:
             type: integer
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: >-
@@ -1258,6 +1875,40 @@ paths:
             the same two shapes: last changed in the store at or before it; any other value is refused
           schema:
             type: string
+        - name: exclude_path_prefixes
+          in: query
+          required: false
+          description: >-
+            given once a prefix, at most 16 of 256 characters: never the concepts whose path starts with any of them; with path_prefix both hold; any other value is refused
+          schema:
+            type: string
+        - name: source
+          in: query
+          required: false
+          description: >-
+            1 to 256 characters: only the concepts with a sources entry whose resource starts with it, as path_prefix stands to a path; absent is every source; any other value is refused
+          schema:
+            type: string
+        - name: generated_after
+          in: query
+          required: false
+          description: >-
+            the same two shapes: the document's own date, generated.at in its frontmatter, at or after it — a concept without the stamp is left out; any other value is refused
+          schema:
+            type: string
+        - name: generated_before
+          in: query
+          required: false
+          description: 'the same two shapes: generated.at at or before it; any other value is refused'
+          schema:
+            type: string
+        - name: inspect
+          in: query
+          required: false
+          description: >-
+            true: a look, not a use — the search is not logged and counts no show, and no row is written in the journal; false or absent: as any search. Any other value is refused
+          schema:
+            type: boolean
       responses:
         "200":
           description: A search, the answer memory_search gives
@@ -1301,6 +1952,18 @@ paths:
                           type: number
                         version:
                           type: integer
+                        snippet:
+                          type: string
+                        links:
+                          type: integer
+                        tags:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        updated:
+                          type: string
                   low_confidence:
                     type: boolean
                   fallback_reason:
@@ -1665,6 +2328,89 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/bundles/{slug}/hygiene/duplicates:
+    get:
+      operationId: get-bundles-slug-hygiene-duplicates
+      summary: >-
+        A page of a stored bundle's duplicates: the pairs of near documents, the heaviest first — identifiers and figures only
+      tags:
+        - lint
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 1 to 100; absent, anything at or under 0 and anything above 100 answer 100
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          required: false
+          description: >-
+            where the last page stopped, next_cursor's value; one of another bundle, or one another route made, is refused
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            A page of a stored bundle's duplicates: the pairs of near documents, the heaviest first — identifiers and figures only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  identity:
+                    type: boolean
+                  pairs:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        a:
+                          type: string
+                        b:
+                          type: string
+                        score:
+                          type: number
+                        both:
+                          type: boolean
+                        a_version:
+                          type: integer
+                        a_status:
+                          type: string
+                        b_version:
+                          type: integer
+                        b_status:
+                          type: string
+                  total:
+                    type: integer
+                  mutual:
+                    type: integer
+                  next_cursor:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, a cursor of another bundle, one another route made, or one naming no place in the page, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/review:
     get:
       operationId: get-bundles-slug-review
@@ -1687,7 +2433,14 @@ paths:
           in: query
           required: false
           description: >-
-            one reason of the review — stale, shared_title, superseded_loop, links_to_deprecated, island, dangling_link — or all; absent is all
+            one reason of the review — stale, shared_title, superseded_loop, links_to_deprecated, island, dangling_link, or source_changed, a note whose source was written after it, placed after them — or all; absent is all
+          schema:
+            type: string
+        - name: list
+          in: query
+          required: false
+          description: >-
+            reviewed: the marks of source_changed that still stand, in place of its open candidates; of source_changed alone
           schema:
             type: string
         - name: limit
@@ -1700,7 +2453,7 @@ paths:
           in: query
           required: false
           description: >-
-            where the last page stopped, next_cursor's value; one of another bundle or reason is refused
+            where the last page stopped, next_cursor's value; one of another bundle, reason or list is refused
           schema:
             type: string
       responses:
@@ -1740,6 +2493,8 @@ paths:
                             properties:
                               rule:
                                 type: string
+                              name:
+                                type: string
                               figures:
                                 type: object
                                 properties:
@@ -1747,11 +2502,40 @@ paths:
                                     type: integer
                                   findings:
                                     type: integer
+                                  sources_changed:
+                                    type: integer
+                                  oldest_change_days:
+                                    type: integer
+                                  certain:
+                                    type:
+                                      - "null"
+                                      - boolean
+                                  sources:
+                                    type:
+                                      - "null"
+                                      - array
+                                    items:
+                                      type: object
+                                      properties:
+                                        path:
+                                          type: string
+                                        version:
+                                          type: integer
+                                  digest:
+                                    type: string
+                        mark:
+                          type: string
+                        marked_by:
+                          type: string
+                        marked_at:
+                          type:
+                            - "null"
+                            - string
                   next_cursor:
                     type: string
         default:
           description: >-
-            An error with {"detail": …}: 400 an invalid argument or body, a reason that is none of the review's, a limit outside 1 to 100, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+            An error with {"detail": …}: 400 an invalid argument or body, a reason that is none of the review's, a limit outside 1 to 100, the reviewed list of another reason, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:
@@ -1856,10 +2640,16 @@ paths:
                               type: string
                             expires_at:
                               type: string
+                            warned:
+                              type: boolean
                         notes:
                           type: integer
                         rank:
                           type: integer
+                        assign:
+                          type: string
+                        bundle:
+                          type: string
                   next_cursor:
                     type: string
         default:
@@ -1903,6 +2693,8 @@ paths:
                   type: string
                 body:
                   type: string
+                assign:
+                  type: string
                 depends_on:
                   type:
                     - "null"
@@ -1927,6 +2719,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2022,6 +2816,10 @@ paths:
                           type: object
                           properties:
                             path:
+                              type: string
+                            title:
+                              type: string
+                            type:
                               type: string
                             kind:
                               type: string
@@ -2181,6 +2979,10 @@ paths:
                           type: object
                           properties:
                             path:
+                              type: string
+                            title:
+                              type: string
+                            type:
                               type: string
                             kind:
                               type: string
@@ -2345,6 +3147,10 @@ paths:
                           properties:
                             path:
                               type: string
+                            title:
+                              type: string
+                            type:
+                              type: string
                             kind:
                               type: string
                             out:
@@ -2470,6 +3276,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2528,6 +3336,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2591,6 +3401,8 @@ paths:
                         type: integer
                       at:
                         type: string
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2649,6 +3461,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2707,6 +3521,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2856,11 +3672,99 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/v1/hooks/dropbox:
+    get:
+      operationId: get-hooks-dropbox
+      summary: >-
+        Dropbox's verification of its webhook: the challenge of the query echoed as text/plain; no token — the route is the provider's
+      tags:
+        - hooks
+      security: []
+      parameters:
+        - name: challenge
+          in: query
+          required: false
+          description: >-
+            the provider's challenge, echoed as the body
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            Dropbox's verification of its webhook: the challenge of the query echoed as text/plain; no token — the route is the provider's
+          content:
+            text/plain:
+              schema:
+                type: string
+                format: binary
+                description: >-
+                  The challenge of the query as it came: the body is the challenge alone, under text/plain, with X-Content-Type-Options: nosniff
+        default:
+          description: 'An error with {"detail": …}, 400 a challenge over 512 bytes.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+    post:
+      operationId: post-hooks-dropbox
+      summary: >-
+        Dropbox's notification: a body naming accounts alone, signed under the application's secret of a connection; the connections of the accounts named are made due at once and their pass follows at its tick — no token, the signature is the credential
+      tags:
+        - hooks
+      security: []
+      parameters:
+        - name: X-Dropbox-Signature
+          in: header
+          required: true
+          description: >-
+            Required: the hex HMAC-SHA256 of the raw body under the application's secret of a connection — the signature is made of the bytes as they came, before any reading of them
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                list_folder:
+                  type: object
+                  properties:
+                    accounts:
+                      type:
+                        - "null"
+                        - array
+                      items:
+                        type: string
+      responses:
+        "200":
+          description: >-
+            Dropbox's notification: a body naming accounts alone, signed under the application's secret of a connection; the connections of the accounts named are made due at once and their pass follows at its tick — no token, the signature is the credential
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  woken:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}, 403 a signature no connection's secret made, or a body naming no connection's account; 413 a body over 4 KiB.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/queries/misses:
     get:
       operationId: get-queries-misses
       summary: >-
-        What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
+        What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance
       tags:
         - queries
       security:
@@ -2895,7 +3799,7 @@ paths:
       responses:
         "200":
           description: >-
-            What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches
+            What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance
           content:
             application/json:
               schema:
@@ -2921,6 +3825,23 @@ paths:
                     type: integer
                   words:
                     type: integer
+                  attempts:
+                    type: object
+                    properties:
+                      searches:
+                        type: integer
+                      empty:
+                        type: integer
+                      weak:
+                        type: integer
+                      empty_rate:
+                        type: number
+                      weak_rate:
+                        type: number
+                      recovered:
+                        type: integer
+                      weak_by:
+                        type: string
                   rows:
                     type:
                       - "null"
@@ -2954,6 +3875,8 @@ paths:
                           type: string
                         last_at:
                           type: string
+                        entry:
+                          type: integer
                   next_cursor:
                     type: string
         default:

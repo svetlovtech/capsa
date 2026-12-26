@@ -344,7 +344,7 @@ func TestARevokedTokenEndsItsStream(t *testing.T) {
 	e := f.endpoint(t, f.plain[tokenReader])
 	s := openStream(t, e, `{"name":"memory.changed"}`)
 	active := s.next(t)
-	require.NoError(t, f.svc.RevokeToken(t.Context(), testCompany, f.token(t, tokenReader).ID))
+	require.NoError(t, f.svc.Tokens().RevokeToken(t.Context(), testCompany, f.token(t, tokenReader).ID))
 	terminated := s.until(t, notifyTerminated)
 	assert.Equal(t, &errorDetail{Code: codeForbidden, Message: "Forbidden", Data: map[string]string{"reason": reasonRevoked}}, terminated.Params.Error)
 	assert.Equal(t, active.Params.Meta, terminated.Params.Meta)
@@ -391,7 +391,7 @@ func TestEventsStreamHoldsTheTokensRestriction(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.put(t, "ops", "stream/before", note) // the bundle stands before a token is restricted to it
-			restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{"ops"})
+			restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{"ops"})
 			require.NoError(t, err)
 			f.plain["ops-only"] = restricted
 			f.srv = New(f.svc, &Options{Version: testVersion}) // no wake: the test runs the reader's passes
@@ -400,9 +400,9 @@ func TestEventsStreamHoldsTheTokensRestriction(t *testing.T) {
 			f.put(t, "ops", "stream/ops", note)
 			f.put(t, "kb", "stream/kb", note)
 			f.srv.reader.pass(t.Context())
-			tok, err := f.svc.Authenticate(t.Context(), e.token)
+			tok, err := f.svc.Tokens().Authenticate(t.Context(), e.token)
 			require.NoError(t, err)
-			require.NoError(t, f.svc.RevokeToken(t.Context(), testCompany, tok.ID))
+			require.NoError(t, f.svc.Tokens().RevokeToken(t.Context(), testCompany, tok.ID))
 			f.srv.reader.pass(t.Context())
 
 			frames := s.all(t)
@@ -420,7 +420,7 @@ func TestEventsStreamHoldsTheTokensRestriction(t *testing.T) {
 // gives events/poll's.
 func TestEventsStreamRefusesAsTheExtensionSays(t *testing.T) {
 	f := newFixture(t)
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "writer-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "writer-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	type answer struct {
 		Error *errorDetail `json:"error"`
@@ -493,9 +493,9 @@ func TestAConnectionServesAfterAStream(t *testing.T) {
 	e := f.endpoint(t, f.plain[tokenReader])
 	s := openStream(t, e, `{"name":"memory.changed"}`)
 	s.next(t)
-	require.NoError(t, f.svc.RevokeToken(t.Context(), testCompany, f.token(t, tokenReader).ID))
-	s.ended(t) // the handler returned on the connection the next request takes
-	time.Sleep(10 * testDeadline)
+	require.NoError(t, f.svc.Tokens().RevokeToken(t.Context(), testCompany, f.token(t, tokenReader).ID))
+	s.ended(t)                    // the handler returned on the connection the next request takes
+	time.Sleep(10 * testDeadline) // the wait is the test's subject: a deadline left set must have run out before the next request
 	e.token = f.plain[tokenWriter]
 	status, list := e.rpc("events/list", "{}")
 	assert.Equal(t, http.StatusOK, status)

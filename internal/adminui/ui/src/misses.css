@@ -9,6 +9,22 @@
   color: var(--color-muted);
 }
 
+/* The window counted by ask: a line over the list's own counts, its figures as numbers, and under it — when
+   the counts hold a recovery — the sentence that says what a recovery does not prove. */
+.miss-attempts {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.miss-attempts p {
+  margin: 0;
+}
+
+.miss-attempts .miss-caveat {
+  margin-top: var(--space-1);
+  font-size: var(--type-note);
+}
+
 .misses {
   display: grid;
   margin: 0;
@@ -139,6 +155,128 @@ a.miss-bundle:focus-visible {
 
 .miss-more {
   margin-top: var(--space-3);
+}
+
+/* The way to a case: a quiet small button under the row's facts. */
+.miss-keep {
+  justify-self: start;
+}
+
+/* The reviewed set under the list: its head — a base's cases, the base chosen
+   among the session's — and a line a case: the question, how the last run
+   found it, the file, the drop. A case that regressed says so in the warning
+   ink; the words carry it, never the colour alone. */
+.cases {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.cases-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.cases-head h3 {
+  margin: 0;
+  font-size: var(--type-body);
+}
+
+.cases-base {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  font-size: var(--type-control);
+  color: var(--color-muted);
+}
+
+.case-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.case {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.case-list .case:first-child {
+  border-top: 0;
+}
+
+.case-words {
+  min-width: 0;
+  font-family: var(--font-body);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.case-flag {
+  color: var(--color-warning);
+}
+
+.case-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--type-control);
+  color: var(--color-muted);
+}
+
+/* The dialog's picker and its preview: a file among many, a heading among the
+   file's, then what will be kept — a label and its text, two columns. */
+.case-picker {
+  width: 100%;
+  min-height: calc(8 * 2.25em);
+}
+
+/* A native select is as wide as its longest option: a long heading would widen the dialog. */
+.case-section {
+  width: 100%;
+}
+
+.case-picker,
+.case-section {
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  font-size: var(--type-control);
+}
+
+.case-preview {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.case-preview dt {
+  font-family: var(--font-mono);
+  font-size: var(--type-data);
+  color: var(--color-muted);
+}
+
+.case-preview dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* On Today the card is one of two abreast over 960px: the words take the

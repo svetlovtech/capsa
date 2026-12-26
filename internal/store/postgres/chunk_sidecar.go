@@ -24,8 +24,8 @@ const (
 // The page's part of the statement: the concepts named by their keys, or — by a range — the bundle's after a path
 // in the byte order of the keys, a row past the limit.
 const (
-	sidecarByKeys  = `SELECT %s FROM concepts c WHERE c.key = ANY($1::text[])`
-	sidecarByRange = `SELECT %s FROM concepts c WHERE c.key > $1 AND c.key < $2 ORDER BY c.key LIMIT $3`
+	sidecarByKeys  = `SELECT %s FROM concepts c WHERE c.key = ANY($1::text[]) AND c.deleted_at IS NULL`
+	sidecarByRange = `SELECT %s FROM concepts c WHERE c.key > $1 AND c.key < $2 AND c.deleted_at IS NULL ORDER BY c.key LIMIT $3`
 )
 
 // sidecarSelect is the statement of a page: a concept's columns, a chunk's place, heading and text, and — the last
@@ -141,7 +141,7 @@ func (s *Store) ConceptFilesByKeys(ctx context.Context, keys []string) ([]store.
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.key, c.path, COALESCE(c.data->>'content', ''), c.rank
-		FROM concepts c WHERE c.key = ANY($1::text[]) ORDER BY c.key`, keys)
+		FROM concepts c WHERE c.key = ANY($1::text[]) AND c.deleted_at IS NULL ORDER BY c.key`, keys)
 	if err != nil {
 		return nil, fmt.Errorf("list concept files: %w", mapErr(err))
 	}

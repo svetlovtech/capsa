@@ -106,7 +106,17 @@ func (h *Handler) importBundle(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, stats)
+	// Nothing was sent here: the server's worker embeds the chunks, and the object names where they will go.
+	httpx.WriteJSON(w, http.StatusOK, importAnswer{ImportStats: *stats, Embeddings: h.svc.EmbeddingsOf(nil, stats.Pending)})
+}
+
+// importAnswer is an import's answer over HTTP: the import's counts, and `embeddings` — where the chunks' text
+// goes. The worker embeds them, so `sent` and `failed` stand at zero: the object names the endpoint and the model
+// the worker will ask, or that none is set, and how many chunks wait — and, in `fallback`, the fallback's host
+// where the worker has had it answer in this server.
+type importAnswer struct {
+	service.ImportStats
+	Embeddings service.EmbeddingsReport `json:"embeddings"`
 }
 
 // importOptions reads an import's query: the command's flags. A boolean is true as true or 1, false
@@ -294,6 +304,9 @@ func writeError(err error) error {
 // once, each handed to the archive as it is read. The first entry names the cursor of the next export.
 func (h *Handler) exportBundle(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
+	// The door's read stays: ExportBundleTo takes no token — the CLI's export shares it — so on this route the
+	// restriction is asked here, and before the cursor is read: an unknown base answers 404 whatever the
+	// cursor says.
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
 		return

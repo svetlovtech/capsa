@@ -1107,14 +1107,14 @@ func (in *initOptions) resolveDatabase(cmd *cobra.Command, mode string, parsed [
 func (c *cli) initWrites(cmd *cobra.Command, in *initOptions, svc *service.Service, doc *initDoc, stop func(string, error) error) error {
 	ctx, stopGuard := applyContext(cmd.Context())
 	defer stopGuard()
-	users, err := svc.ListUsers(ctx)
+	users, err := svc.Console().ListUsers(ctx)
 	if err != nil {
 		return stop("login", err)
 	}
 	if err := initLogin(ctx, svc, in, users, doc); err != nil {
 		return stop("login", err)
 	}
-	tokens, err := svc.ListTokens(ctx)
+	tokens, err := svc.Tokens().ListTokens(ctx)
 	if err != nil {
 		return stop("tokens", err)
 	}
@@ -1237,7 +1237,7 @@ func initLogin(ctx context.Context, svc *service.Service, in *initOptions, users
 	if err != nil {
 		return err
 	}
-	u, err := svc.AddUserAs(ctx, cliUser, login, password, service.RoleAdmin, nil)
+	u, err := svc.Console().AddUserAs(ctx, cliUser, login, password, service.RoleAdmin, nil)
 	if err != nil {
 		return fmt.Errorf("user add: %w", err)
 	}
@@ -1259,7 +1259,7 @@ func initTokens(ctx context.Context, svc *service.Service, tokens []store.Token,
 			doc.Tokens = append(doc.Tokens, initTokenView{Name: tokens[i].Name, Scopes: tokens[i].Scopes, Kept: true})
 			continue
 		}
-		plaintext, tok, err := svc.CreateTokenWithExpiry(ctx, initActor, t.name, splitCommas(t.scopes), nil, nil, nil)
+		plaintext, tok, err := svc.Tokens().CreateTokenWithExpiry(ctx, initActor, t.name, splitCommas(t.scopes), nil, nil, nil)
 		if err != nil {
 			return "", fmt.Errorf("token create %s: %w", t.name, err)
 		}

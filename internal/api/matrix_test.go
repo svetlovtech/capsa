@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -61,82 +61,120 @@ const (
 	// console's search and pulse are of it: the answer is scoped by the session's bases. The journal is of it
 	// too — a session reads the rows it may —, and a bearer reaches it by the admin scope alone (adminBearer).
 	theUnion = "200 200 200 200 200 401"
+	// anAdminOnABase: a route of the admin API alone that names a base — the review's mark, a document confirmed
+	// current, two documents merged. An administrator's
+	// session reaches it; a member at any level is refused by the gate; the session the base is not given is
+	// answered as an unknown one; no credential is 401.
+	anAdminOnABase = "200 403 403 403 404 401"
 	// theTokens: a token route — reached by the session of every account, a reader's too, for who makes,
 	// sees and revokes what is the service's to rule (TestTheTokensRowsOfTheMatrix); a session whose
 	// grants are gone is closed out.
 	theTokens = "200 200 200 200 200 401"
+	// anOpenRoute: a line a provider calls — Dropbox's webhook, on /api/v1 alone: no bearer, no session's scope,
+	// not loopback-only. Every session, every token and a caller with no credential are answered; the credential
+	// is the signature the handler asks the service to verify, which the stub does not (TestDropboxWebhook).
+	anOpenRoute = "200 200 200 200 200 200"
 )
 
 // matrixOf is the matrix as the test reads it: a route as the table has it — the method and the pattern — and
 // its class. The two lines of /search share a key: /api/v1's reads no cookie, and its tokens are the gate's.
 var matrixOf = map[string]string{
-	"GET /bundles":                              theUnion,
-	"POST /bundles":                             theInstallation,
-	"DELETE /bundles/{slug}":                    anOwnersLine,
-	"PATCH /bundles/{slug}":                     anOwnersLine,
-	"GET /bundles/{slug}/members":               anOwnersLine,
-	"PUT /bundles/{slug}/members/{login}":       anOwnersLine,
-	"DELETE /bundles/{slug}/members/{login}":    anOwnersLine,
-	"GET /bundles/{slug}/tokens":                anOwnersLine,
-	"POST /bundles/{slug}/import":               aBaseAtWrite,
-	"GET /bundles/{slug}/export":                aBaseAtRead,
-	"GET /bundles/{slug}/concepts":              aBaseAtRead,
-	"GET /bundles/{slug}/concepts/{path...}":    aBaseAtRead,
-	"PUT /bundles/{slug}/concepts/{path...}":    aBaseAtWrite,
-	"PUT /bundles/{slug}/files/{path...}":       aBaseAtWrite,
-	"GET /bundles/{slug}/files/{sha256}":        aBaseAtRead,
-	"GET /bundles/{slug}/versions/{path...}":    aBaseAtRead,
-	"GET /bundles/{slug}/version/{n}/{path...}": aBaseAtRead,
-	"GET /bundles/{slug}/chunks/{path...}":      aBaseAtRead,
-	"GET /bundles/{slug}/lease/{path...}":       aConsoleRead,
-	"GET /bundles/{slug}/graph":                 aConsoleRead,
-	"GET /pulse":                                theUnion,
-	"GET /search":                               theUnion,
-	"GET /status":                               theInstallation,
-	"GET /usage":                                theInstallation,
-	"GET /update":                               theInstallation,
-	"POST /update/check":                        theInstallation,
-	"GET /bundles/{slug}/lint":                  aBaseAtRead,
-	"POST /bundles/{slug}/lint/fix":             aBaseAtWrite,
-	"GET /bundles/{slug}/hygiene":               aBaseAtRead,
-	"GET /bundles/{slug}/review":                aBaseAtRead,
-	"GET /bundles/{slug}/tasks":                 aBaseAtRead,
-	"GET /bundles/{slug}/tasks/board":           aConsoleRead,
-	"POST /bundles/{slug}/tasks/move":           aConsoleWrite,
-	"GET /bundles/{slug}/tasks/edit":            aConsoleRead,
-	"POST /bundles/{slug}/tasks/edit":           aConsoleWrite,
-	"POST /bundles/{slug}/tasks":                aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/claim":          aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/claim-next":     aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/renew":          aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/complete":       aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/fail":           aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/release":        aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/cancel":         aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/reopen":         aBaseAtWrite,
-	"POST /bundles/{slug}/tasks/reorder":        aConsoleWrite,
-	"GET /bundles/{slug}/tasks/notes":           aBaseAtRead,
-	"POST /bundles/{slug}/tasks/notes":          aBaseAtWrite,
-	"GET /tokens":                               theTokens,
-	"POST /tokens":                              theTokens,
-	"DELETE /tokens/{id}":                       theTokens,
-	"GET /users":                                theInstallation,
-	"POST /users":                               theInstallation,
-	"PUT /users/{login}/password":               theInstallation,
-	"PUT /users/{login}/role":                   theInstallation,
-	"PUT /users/{login}/bundles":                theInstallation,
-	"PUT /users/{login}/disabled":               theInstallation,
-	"GET /plugins":                              theInstallation,
-	"PUT /plugins/{id}":                         theInstallation,
-	"GET /stats":                                theInstallation,
-	"GET /queries":                              theInstallation,
-	"GET /queries/{id}":                         theInstallation,
-	"GET /queries/misses":                       theUnion,
-	"GET /changes":                              theUnion,
-	"GET /audit":                                theInstallation,
-	"GET /journal":                              theUnion,
-	"PATCH /bundles/{slug}/concepts/{path...}":  aBaseAtWrite,
-	"DELETE /bundles/{slug}/concepts/{path...}": aBaseAtWrite,
+	"GET /bundles":                               theUnion,
+	"POST /bundles":                              theInstallation,
+	"DELETE /bundles/{slug}":                     anOwnersLine,
+	"PATCH /bundles/{slug}":                      anOwnersLine,
+	"GET /bundles/{slug}/members":                anOwnersLine,
+	"PUT /bundles/{slug}/members/{login}":        anOwnersLine,
+	"DELETE /bundles/{slug}/members/{login}":     anOwnersLine,
+	"GET /bundles/{slug}/tokens":                 anOwnersLine,
+	"POST /bundles/{slug}/import":                aBaseAtWrite,
+	"GET /bundles/{slug}/export":                 aBaseAtRead,
+	"GET /bundles/{slug}/concepts":               aBaseAtRead,
+	"GET /bundles/{slug}/concepts/{path...}":     aBaseAtRead,
+	"PUT /bundles/{slug}/concepts/{path...}":     aBaseAtWrite,
+	"POST /bundles/{slug}/restore/{path...}":     aBaseAtWrite,
+	"POST /bundles/{slug}/verify/{path...}":      anAdminOnABase,
+	"POST /bundles/{slug}/merge/{path...}":       anAdminOnABase,
+	"GET /bundles/{slug}/assets":                 anAdminOnABase,
+	"GET /bundles/{slug}/tree":                   anAdminOnABase,
+	"GET /bundles/{slug}/reads":                  anAdminOnABase,
+	"GET /bundles/{slug}/eval":                   anAdminOnABase,
+	"GET /bundles/{slug}/connections":            anAdminOnABase,
+	"POST /bundles/{slug}/connections":           anAdminOnABase,
+	"PATCH /bundles/{slug}/connections/{id}":     anAdminOnABase,
+	"DELETE /bundles/{slug}/connections/{id}":    anAdminOnABase,
+	"POST /bundles/{slug}/connections/{id}/sync": anAdminOnABase,
+	"GET /hooks/dropbox":                         anOpenRoute,
+	"POST /hooks/dropbox":                        anOpenRoute,
+	"GET /bundles/{slug}/trash":                  aBaseAtRead,
+	"PUT /bundles/{slug}/files/{path...}":        aBaseAtWrite,
+	"POST /bundles/{slug}/files":                 aBaseAtWrite,
+	"GET /bundles/{slug}/files/{sha256}":         aBaseAtRead,
+	"GET /bundles/{slug}/assets/{path...}":       aBaseAtRead,
+	"GET /bundles/{slug}/versions/{path...}":     aBaseAtRead,
+	"GET /bundles/{slug}/version/{n}/{path...}":  aBaseAtRead,
+	"GET /bundles/{slug}/succession/{path...}":   aBaseAtRead,
+	"GET /bundles/{slug}/chunks/{path...}":       aBaseAtRead,
+	"GET /bundles/{slug}/lease/{path...}":        aConsoleRead,
+	"GET /bundles/{slug}/graph":                  aConsoleRead,
+	"GET /pulse":                                 theUnion,
+	"GET /pulse/freshness":                       theUnion,
+	"GET /pulse/growth":                          theUnion,
+	"GET /search":                                theUnion,
+	"GET /status":                                theInstallation,
+	"GET /usage":                                 theInstallation,
+	"GET /update":                                theInstallation,
+	"POST /update/check":                         theInstallation,
+	"GET /bundles/{slug}/lint":                   aBaseAtRead,
+	"POST /bundles/{slug}/lint/fix":              aBaseAtWrite,
+	"GET /bundles/{slug}/hygiene":                aBaseAtRead,
+	"GET /bundles/{slug}/hygiene/duplicates":     aBaseAtRead,
+	"GET /bundles/{slug}/review":                 aBaseAtRead,
+	"POST /bundles/{slug}/review/seen":           anAdminOnABase,
+	"DELETE /bundles/{slug}/review/seen":         anAdminOnABase,
+	"GET /bundles/{slug}/tasks":                  aBaseAtRead,
+	"GET /bundles/{slug}/tasks/board":            aConsoleRead,
+	"POST /bundles/{slug}/tasks/move":            aConsoleWrite,
+	"GET /bundles/{slug}/tasks/edit":             aConsoleRead,
+	"POST /bundles/{slug}/tasks/edit":            aConsoleWrite,
+	"POST /bundles/{slug}/tasks":                 aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/claim":           aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/claim-next":      aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/renew":           aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/complete":        aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/fail":            aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/release":         aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/cancel":          aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/reopen":          aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/reorder":         aConsoleWrite,
+	"GET /bundles/{slug}/tasks/notes":            aBaseAtRead,
+	"POST /bundles/{slug}/tasks/notes":           aBaseAtWrite,
+	"GET /tokens":                                theTokens,
+	"POST /tokens":                               theTokens,
+	"DELETE /tokens/{id}":                        theTokens,
+	"PUT /tokens/{id}/webhook":                   theInstallation,
+	"GET /users":                                 theInstallation,
+	"POST /users":                                theInstallation,
+	"PUT /users/{login}/password":                theInstallation,
+	"PUT /users/{login}/role":                    theInstallation,
+	"PUT /users/{login}/bundles":                 theInstallation,
+	"PUT /users/{login}/disabled":                theInstallation,
+	"GET /plugins":                               theInstallation,
+	"PUT /plugins/{id}":                          theInstallation,
+	"GET /stats":                                 theInstallation,
+	"GET /recent":                                theInstallation,
+	"GET /trends":                                theInstallation,
+	"GET /queries":                               theInstallation,
+	"GET /queries/{id}":                          theInstallation,
+	"GET /queries/misses":                        theUnion,
+	"GET /eval/cases":                            theInstallation,
+	"POST /eval/cases":                           theInstallation,
+	"DELETE /eval/cases/{id}":                    theInstallation,
+	"GET /changes":                               theUnion,
+	"GET /audit":                                 theInstallation,
+	"GET /journal":                               theUnion,
+	"PATCH /bundles/{slug}/concepts/{path...}":   aBaseAtWrite,
+	"DELETE /bundles/{slug}/concepts/{path...}":  aBaseAtWrite,
 }
 
 // matrixCaller is one who asks: a session's cookie or a token, and the base a route's {slug} is to them.
@@ -157,7 +195,7 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 		require.NoError(t, err)
 	}
 	member := func(login, slug, level string) string {
-		_, err := svc.AddUserAs(t.Context(), actor, login, alicePassword, service.RoleUser, []string{slug + ":" + level})
+		_, err := svc.Console().AddUserAs(t.Context(), actor, login, alicePassword, service.RoleUser, []string{slug + ":" + level})
 		require.NoError(t, err)
 		return signIn(t, h, login, peer)
 	}
@@ -169,7 +207,7 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 
 	// A live token's name is its own, and the fixture's admin token is named admin.
 	token := func(name string, scopes ...string) string {
-		plaintext, _, err := svc.CreateToken(t.Context(), "test", "matrix-"+name, scopes, nil)
+		plaintext, _, err := svc.Tokens().CreateToken(t.Context(), "test", "matrix-"+name, scopes, nil)
 		require.NoError(t, err)
 		return plaintext
 	}
@@ -293,7 +331,9 @@ func TestTheMatrixOfRights(t *testing.T) {
 			}
 			status := write(mux, req).Code
 			expected := http.StatusUnauthorized
-			if i >= len(matrixCallers) && c.name != "none" {
+			if rt.open {
+				expected = http.StatusOK // a line a provider calls: no gate stands, the stub answers every caller
+			} else if i >= len(matrixCallers) && c.name != "none" {
 				expected = http.StatusForbidden
 				if rt.scope == c.name {
 					expected = http.StatusOK
@@ -322,11 +362,11 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		require.NoError(t, err)
 	}
 	// A member at write whose grant names the lint group alone on one base and every group on another.
-	_, err := svc.AddUserAs(t.Context(), actor, "notasks", alicePassword, service.RoleUser, []string{"door:write:lint", "free:write"})
+	_, err := svc.Console().AddUserAs(t.Context(), actor, "notasks", alicePassword, service.RoleUser, []string{"door:write:lint", "free:write"})
 	require.NoError(t, err)
 	session := signIn(t, server, "notasks", peer)
 	// A token with every scope that names the lint group alone: the same door, for a bearer.
-	plaintext, _, err := svc.CreateTokenWithGroups(t.Context(), actor, "door-lint",
+	plaintext, _, err := svc.Tokens().CreateTokenWithGroups(t.Context(), actor, "door-lint",
 		[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil, []string{"lint"})
 	require.NoError(t, err)
 
@@ -358,13 +398,13 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 			continue
 		}
 		key := rt.method + " " + rt.pattern
-		require.Contains(t, service.TokenGroups, rt.group, "%s names a tool group of the five", key)
+		require.Contains(t, service.TokenGroups(), rt.group, "%s names a tool group the registry names", key)
 		onDoor, onFree := matrixPath(rt.pattern, "door"), matrixPath(rt.pattern, "free")
 		if rt.admin {
 			line := aWriter(key)
 			status, detail := ask(rt.method, Prefix+onDoor, session, "")
 			switch {
-			case rt.group == mcp.GroupTasks:
+			case rt.group == plugin.GroupTasks:
 				// A route of the group the grant leaves out: 403 — naming the group where the level lets them in.
 				assert.Equal(t, http.StatusForbidden, status, "the session on %s, a route of the group left out: %s", key, detail)
 				if line == allowed {
@@ -384,7 +424,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 			}
 			// The token: the admin scope stands, and the door answers for the group.
 			status, detail = ask(rt.method, Prefix+onDoor, "", plaintext)
-			if rt.group == mcp.GroupTasks {
+			if rt.group == plugin.GroupTasks {
 				assert.Equal(t, http.StatusForbidden, status, "the token on %s: %s", key, detail)
 				assert.Contains(t, detail, `"tasks"`, "the token on %s: the refusal names the group", key)
 			} else {
@@ -393,7 +433,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		}
 		if rt.v1 {
 			status, detail := ask(rt.method, V1Prefix+onDoor, "", plaintext)
-			if rt.group == mcp.GroupTasks {
+			if rt.group == plugin.GroupTasks {
 				assert.Equal(t, http.StatusForbidden, status, "the token on /api/v1 %s: %s", key, detail)
 				assert.Contains(t, detail, `"tasks"`, "the token on /api/v1 %s: the refusal names the group", key)
 			} else {

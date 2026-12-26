@@ -51,6 +51,10 @@ var (
 // putBlobSQL writes one tuple into blobs, its fields in the order of the list.
 const putBlobSQL = `COPY blobs (bundle_id, sha256, size, media_type, content) FROM STDIN (FORMAT BINARY)`
 
+// putBlobRowSQL writes a blob's row whose bytes stand in the file store: content is NULL, and the file is found by
+// the sum.
+const putBlobRowSQL = `INSERT INTO blobs (bundle_id, sha256, size, media_type, content) VALUES ($1, $2, $3, $4, NULL)`
+
 // blobPut is the audit action of a blob's write. Its row carries the hash, the size and the type: identifiers and
 // counts, never a byte of the file.
 const blobPut = "blob.put"
@@ -58,7 +62,17 @@ const blobPut = "blob.put"
 var (
 	errBlobFrame  = errors.New("the blob's stream is not the driver's binary form")
 	errBlobClosed = errors.New("the blob's stream was closed")
+	errBlobNoFile = errors.New("the blob's bytes stand in the file store, and none is set")
 )
+
+// SetFileStore is the file store of the installation: with one set, a blob's bytes go there by their sum — as an
+// asset's do — and its row is written with content NULL; a read of a row so written answers the file. Without one
+// a blob's bytes stay in the column, as they always did, and a row written so by another process is read from
+// the column still. Called before the first write.
+func (s *Store) SetFileStore(fs store.BlobFileStore) { s.files = fs }
+
+// fileStoreOf answers the file store when one is set.
+func (s *Store) fileStoreOf() store.BlobFileStore { return s.files }
 
 // SetFileMax is the bound of a blob's write, in bytes. Zero or below is the store's default.
 func (s *Store) SetFileMax(n int64) {
@@ -131,6 +145,16 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 	if bound := s.fileMaxOf(); size > bound {
 		return nil, res, &store.BlobTooLargeError{Size: size, Max: bound}
 	}
+	// With a file store set the bytes go there first, by their sum: the store asks the bound and the hash of the
+	// stream as it flows and refuses the file whole, nothing of it staying. A sum it holds is no write, and the
+	// stream is not read. The row follows in the transaction below with content NULL; a transaction that fails
+	// after this leaves the file, as a refused write can leave a blob — nothing prunes either.
+	fs := s.fileStoreOf()
+	if fs != nil {
+		if err := fs.Put(ctx, sum, size, r); err != nil {
+			return nil, res, fmt.Errorf("put blob: the file store: %w", err)
+		}
+	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return nil, res, fmt.Errorf("put blob: %w", mapErr(err))
@@ -160,7 +184,15 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 		return nil, res, err
 	}
 	made, audited := standing, audit != nil
-	if standing == nil {
+	switch {
+	case standing == nil && fs != nil:
+		if _, err := tx.ExecContext(ctx, putBlobRowSQL, b.ID, sum, size, mediaType); err != nil {
+			return nil, res, fmt.Errorf("put blob: %w", mapErr(err))
+		}
+		if made, err = blobMetaIn(ctx, tx, b.ID, sum); err != nil {
+			return nil, res, err
+		}
+	case standing == nil:
 		pr, pw := io.Pipe()
 		sent := make(chan error, 1)
 		go func() { sent <- sendBlob(pw, b.ID, sum, size, mediaType, r) }()
@@ -194,15 +226,18 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 				return nil, res, err
 			}
 		}
-	} else if w == nil {
-		return made, res, nil
+	default:
+		if w == nil {
+			return made, res, nil
+		}
 	}
+	var revived bool
 	if w != nil {
 		// The bundle is the transaction's to make when it is a draft: a copy of the pointer keeps the caller's.
 		target := b
 		var read int
 		var werr error
-		res, read, werr = s.writeIn(ctx, tx, w.Concept, &target, b.CreatedAt.IsZero(), actor, w.Options, handoff)
+		res, read, revived, werr = s.writeIn(ctx, tx, w.Concept, &target, b.CreatedAt.IsZero(), actor, w.Options, handoff)
 		if errors.Is(werr, errWriteAgain) {
 			werr = &store.VersionConflictError{Path: w.Concept.Path, Stored: read, Expected: w.Options.ExpectedVersion}
 		}
@@ -217,6 +252,9 @@ func (s *Store) putBlobWith(ctx context.Context, b *store.Bundle, sum string, si
 	}
 	if audited {
 		s.wakeFeed()
+	}
+	if revived {
+		s.broughtBack()
 	}
 	return made, res, nil
 }
@@ -238,32 +276,75 @@ func (s *Store) BlobMeta(ctx context.Context, b *store.Bundle, sum string) (*sto
 
 // blobMetaIn reads a blob's row, and no byte of it. A blob that does not stand answers nil.
 func blobMetaIn(ctx context.Context, q querier, bundleID, sum string) (*store.BlobMeta, error) {
+	row, err := blobRowIn(ctx, q, bundleID, sum)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	return &row.BlobMeta, nil
+}
+
+// blobRow is a blob's row and no byte of it, beside the place its bytes stand: the column, or — moved — the file
+// store, by the sum.
+type blobRow struct {
+	store.BlobMeta
+	moved bool
+}
+
+// blobRowIn reads a blob's row, and no byte of it. A blob that does not stand answers nil.
+func blobRowIn(ctx context.Context, q querier, bundleID, sum string) (*blobRow, error) {
 	var (
 		size      int64
 		mediaType string
 		createdAt time.Time
+		moved     bool
 	)
-	err := q.QueryRowContext(ctx, `SELECT size, media_type, created_at FROM blobs WHERE bundle_id = $1 AND sha256 = $2`, bundleID, sum).
-		Scan(&size, &mediaType, &createdAt)
+	err := q.QueryRowContext(ctx, `SELECT size, media_type, created_at, content IS NULL FROM blobs WHERE bundle_id = $1 AND sha256 = $2`, bundleID, sum).
+		Scan(&size, &mediaType, &createdAt, &moved)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the blob's row: %w", mapErr(err))
 	}
-	return &store.BlobMeta{SHA256: sum, Size: size, MediaType: mediaType, CreatedAt: utc(createdAt)}, nil
+	return &blobRow{store.BlobMeta{SHA256: sum, Size: size, MediaType: mediaType, CreatedAt: utc(createdAt)}, moved}, nil
 }
 
 // GetBlob is Store.GetBlob. The copy runs on a connection of its own until the stream is closed: the goroutine
 // gives the connection back when the copy ends, however it ends.
 func (s *Store) GetBlob(ctx context.Context, b *store.Bundle, sum string) (*store.BlobMeta, io.ReadCloser, error) {
-	m, err := s.BlobMeta(ctx, b, sum)
+	if !blobHashForm.MatchString(sum) {
+		return nil, nil, store.ErrBlobInvalid
+	}
+	row, err := blobRowIn(ctx, s.db, b.ID, sum)
 	if err != nil {
 		return nil, nil, err
 	}
+	if row == nil {
+		return nil, nil, store.ErrNotFound
+	}
+	m := &row.BlobMeta
+	// A row that was moved: its bytes are the file store's, by the sum — the same bytes from the other place.
+	if row.moved {
+		rc, err := s.openStored(ctx, sum)
+		if err != nil {
+			return nil, nil, err
+		}
+		return m, rc, nil
+	}
+	rc, err := s.copyColumn(ctx, b.ID, sum, m.Size)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, rc, nil
+}
+
+// copyColumn answers a blob's bytes from the column: a stream over the driver's binary COPY of the row, piece by
+// piece — never the bytes held whole. The copy runs on a connection of its own until the stream is closed: the
+// goroutine gives the connection back when the copy ends, however it ends.
+func (s *Store) copyColumn(ctx context.Context, bundleID, sum string, size int64) (io.ReadCloser, error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("get blob: %w", mapErr(err))
+		return nil, fmt.Errorf("get blob: %w", mapErr(err))
 	}
 	pr, pw := io.Pipe()
 	go func() {
@@ -272,7 +353,7 @@ func (s *Store) GetBlob(ctx context.Context, b *store.Bundle, sum string) (*stor
 			if !ok {
 				return errors.New("the driver's connection is not pgx's")
 			}
-			if _, err := c.Conn().PgConn().CopyTo(ctx, pw, getBlobSQL(b.ID, sum, m.Size)); err != nil {
+			if _, err := c.Conn().PgConn().CopyTo(ctx, pw, getBlobSQL(bundleID, sum, size)); err != nil {
 				return mapErr(err)
 			}
 			return nil
@@ -284,7 +365,22 @@ func (s *Store) GetBlob(ctx context.Context, b *store.Bundle, sum string) (*stor
 		}
 		_ = conn.Close()
 	}()
-	return m, &blobStream{pr: pr, left: m.Size}, nil
+	return &blobStream{pr: pr, left: size}, nil
+}
+
+// openStored answers a blob's bytes from the file store, by the sum, for a row whose column is NULL. A store that
+// is not set, or a file it lacks, is an error and never a quiet end: the row promises the bytes. The caller closes
+// the stream.
+func (s *Store) openStored(ctx context.Context, sum string) (io.ReadCloser, error) {
+	fs := s.fileStoreOf()
+	if fs == nil {
+		return nil, fmt.Errorf("get blob %s: %w", sum, errBlobNoFile)
+	}
+	rc, err := fs.Open(ctx, sum)
+	if err != nil {
+		return nil, fmt.Errorf("get blob %s: the file store: %w", sum, err)
+	}
+	return rc, nil
 }
 
 // blobLiteral is a value written into a statement that takes no parameter: between quotes, every quote doubled.

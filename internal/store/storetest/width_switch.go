@@ -193,6 +193,58 @@ func WidthUnderTheBareName(t *testing.T, database ADatabase) {
 	assert.Empty(t, hits, "no vector stands at the width the store left")
 }
 
+// APictureUnderTheBareName runs the suite of a change of the width under the bare name of a model for a picture. The
+// pictures' page adopts the model as the text's page does and reads the adoption's flag beside the rule by identity:
+// a picture's vector at another width under the model's own identity waits for the model — the rule by identity
+// alone would leave it out for good — a model that takes no pictures judges it by the same rule, it is made again
+// at the store's width, and it waits again at a store that opens at the width it was made at first.
+func APictureUnderTheBareName(t *testing.T, database ADatabase) {
+	t.Helper()
+	doors := database(t)
+	wide := doors(256, 128)
+	first, then := wide[0], wide[1]
+	ctx := t.Context()
+	const bare = "m" // the model's name alone: a vector made before the width was a setting
+	kb := seedBundle(t, first, "kb")
+	shot, err := first.UpsertConceptIn(ctx, assetConcept(kb.ID, "shots/one", ""), kb, "tok",
+		store.WriteOptions{Chunks: []store.ChunkInput{{Text: ""}}, Asset: upload("shots/one", assetSum(1), 12, store.AssetRead)})
+	require.NoError(t, err)
+	n, err := first.SetChunkEmbeddings(ctx, shot.ID, shot.Version, bare, []int{0}, [][]float32{unitAs(256, 0)})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	page, err := first.ListPendingImagesAfter(ctx, 0, bare, store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Empty(t, page, "at the width it was made at, a picture with its vector waits for nothing")
+
+	// The width changes under the bare name, and no text's page is read: the pictures' page adopts the model itself.
+	page, err = then.ListPendingImagesAfter(ctx, 0, bare, store.ChunkKey{})
+	require.NoError(t, err)
+	require.Len(t, page, 1, "a picture's vector at another width under the model's own identity waits for the model")
+	assert.Equal(t, shot.ID, page[0].ConceptID)
+	pending, err := then.CountPendingChunks(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pending, "counted as a text's is")
+	changed, err := then.MarkImagesUnembedded(ctx, bare, store.AssetUnembeddedNoCapability)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), changed, "a model that takes no pictures judges it by the same rule")
+
+	// A model that takes pictures makes the vector again at the store's width: nothing waits, the reason is cleared.
+	stamped, err := then.SetImageVector(ctx, shot.ID, shot.Version, bare, 0, unitAs(128, 0))
+	require.NoError(t, err)
+	assert.True(t, stamped, "the vector and the stamp in one transaction")
+	page, err = then.ListPendingImagesAfter(ctx, 0, bare, store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Empty(t, page, "nothing waits at the width the store opened at")
+	pending, err = then.CountPendingChunks(ctx, "", bare)
+	require.NoError(t, err)
+	assert.Zero(t, pending)
+
+	// A store that opens at the width the vector was made at first adopts that width again: the picture waits there.
+	page, err = doors(256)[0].ListPendingImagesAfter(ctx, 0, bare, store.ChunkKey{})
+	require.NoError(t, err)
+	assert.Len(t, page, 1, "the width changed on it: it is listed again at the width it was made at first")
+}
+
 // WidthLeftAtTheOldWidth runs the suite of a store that kept the old width while another made every vector at the
 // new one — a server that was not restarted. A store judges by the width it opened at: its pass adopts the old width
 // again, lists every chunk and makes its vector at the old width, and no vector of the new one is left to rank. So

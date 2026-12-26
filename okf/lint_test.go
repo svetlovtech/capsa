@@ -3,13 +3,18 @@ package okf
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -294,6 +299,22 @@ func TestLintRules(t *testing.T) {
 			want: nil, noWant: []string{ruleCapsaW004}},
 		{name: "task without a rank", files: map[string]string{tName: concept(strings.Replace(titled("A task without a rank"), "type: Playbook", "type: Task", 1), "# T\n")},
 			want: nil, noWant: []string{ruleCapsaW004}},
+		{name: "task addressee that is a list", files: map[string]string{tName: concept(strings.Replace(titled("A task with two addressees"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: [alice, bob]\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee on a second line", files: map[string]string{tName: concept(strings.Replace(titled("A task with a folded addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: |\n  alice\n  bob\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee with an upper-case letter", files: map[string]string{tName: concept(strings.Replace(titled("A task with an addressee in upper case"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: Alice\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee with a space", files: map[string]string{tName: concept(strings.Replace(titled("A task with two addressees on one line"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: alice bob\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee past the grammar's length", files: map[string]string{tName: concept(strings.Replace(titled("A task with a long addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: "+strings.Repeat("a", 65)+"\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee that is one login", files: map[string]string{tName: concept(strings.Replace(titled("A task with an addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: alice\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW013}},
+		{name: "task addressee that is empty", files: map[string]string{tName: concept(strings.Replace(titled("A task with no addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign:\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW013}},
+		{name: "an addressee on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with addressees")+"x-capsa-assign: [alice, bob]\n", "# T\n")},
+			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW013}},
 		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a rank")+"x-capsa-rank: five\n", "# T\n")},
 			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW004}},
 
@@ -371,6 +392,18 @@ func TestLintRules(t *testing.T) {
 			want: []string{"index.md:5:CAPSA-W008"}},
 		{name: "a manifest key capsa does not know", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-vectors: dense\n"))},
 			want: []string{"index.md:3:CAPSA-I018"}, noWant: []string{"CAPSA-W008"}},
+		{name: "a concept lacks a field its type requires", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-required: { x: [owner] }\n")),
+			cName:     concept("type: x\n", "# T\n")},
+			want: bare("c", "c.md:2:CAPSA-W012")},
+		{name: "a concept carries the field its type requires", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-required: { x: [owner] }\n")),
+			cName:     concept("type: x\nowner: refs/hub\n", "# T\n")},
+			want: bare("c", "c.md:3:CAPSA-W005"), noWant: []string{"CAPSA-W012"}},
+		{name: "a manifest of the wrong shape requires nothing", files: map[string]string{
+			indexName: string(index("okf_version: \"0.3\"\nx-capsa-required: { x: owner }\n")),
+			cName:     concept("type: x\n", "# T\n")},
+			want: append(bare("c"), "index.md:3:CAPSA-W008"), noWant: []string{"CAPSA-W012"}},
 
 		// ---- a field the manifest maps: an edge, or a warning ----
 		{name: "the manifest maps the dependency key", files: map[string]string{indexName: string(index("okf_version: \"0.3\"\nx-capsa-links: { x-capsa-depends-on: waits_for }\n"))},
@@ -618,6 +651,50 @@ func TestLintMissingTargets(t *testing.T) {
 	assert.NotContains(t, string(raw), "missing_targets", "absent, never null, when there is none")
 }
 
+// A broken link's finding says where the link resolves from and to — the path the missing targets name — and,
+// when the link as written names a file of the bundle read from its root, the link from the root to write
+// instead: a link is read from the concept's own folder, and one that starts with / from the root. A concept at
+// the root keeps the short wording.
+func TestLintBrokenLinkSaysWhereItResolves(t *testing.T) {
+	const root = "---\nokf_version: \"0.3\"\n---\n# KB\n"
+	files := map[string]string{
+		indexName:            root,
+		"readme.md":          concept(titled("Read me"), "# Read me\n\nSee [gone](gone.md).\n"),
+		"coffee/roasting.md": concept(titled("Roasting coffee"), "# Roasting\n\n Beans.\n"),
+		"tea/cup.md":         concept(titled("A cup of tea"), "# Cup\n\n Tea.\n"),
+		"coffee/brew.md": concept(titled("Brewing coffee"), "# Brew\n\n"+
+			"See [a](coffee/roasting.md), [b](../gone/deep.md), [c](grind.md), [d](coffee/), [e](tea/cup.md) and [f](roasting.md).\n"),
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	messages := func(p string) []string {
+		var out []string
+		for _, f := range rep.Findings {
+			if f.Path == p && f.Rule == "OKF-I007" {
+				out = append(out, f.Message)
+			}
+		}
+		return out
+	}
+	assert.Equal(t, []string{`the link target "gone.md" is not in the bundle: knowledge that nobody has written yet (§6.1)`}, messages("readme.md"),
+		"a concept at the root: the link is the path")
+	assert.Equal(t, []string{
+		`the link target "coffee/roasting.md" resolves from coffee/ to "coffee/coffee/roasting.md", which is not in the bundle: knowledge that nobody has written yet (§6.1); ` +
+			`"coffee/roasting.md" is in the bundle: a link is read from the concept's own folder, so write "/coffee/roasting.md" — one that starts with / is read from the bundle's root`,
+		`the link target "../gone/deep.md" resolves from coffee/ to "gone/deep.md", which is not in the bundle: knowledge that nobody has written yet (§6.1)`,
+		`the link target "grind.md" resolves from coffee/ to "coffee/grind.md", which is not in the bundle: knowledge that nobody has written yet (§6.1)`,
+		`the link target "coffee/" resolves from coffee/ to "coffee/coffee", which is not in the bundle: knowledge that nobody has written yet (§6.1); ` +
+			`"coffee/" is in the bundle: a link is read from the concept's own folder, so write "/coffee/" — one that starts with / is read from the bundle's root`,
+		`the link target "tea/cup.md" resolves from coffee/ to "coffee/tea/cup.md", which is not in the bundle: knowledge that nobody has written yet (§6.1); ` +
+			`"tea/cup.md" is in the bundle: a link is read from the concept's own folder, so write "/tea/cup.md" — one that starts with / is read from the bundle's root`,
+	}, messages("coffee/brew.md"), "in the order of the links: each with the path it resolves to, and the link from the root to write where the one written names a file of the bundle")
+	targets := make([]string, 0, len(rep.MissingTargets))
+	for _, m := range rep.MissingTargets {
+		targets = append(targets, m.Target)
+	}
+	assert.Equal(t, []string{"coffee/coffee", "coffee/coffee/roasting.md", "coffee/grind.md", "coffee/tea/cup.md", "gone.md", "gone/deep.md"}, targets,
+		"the paths the findings name are the targets the report ranks")
+}
+
 // Hygiene is never an error: a bundle may be a mess and still conformant.
 func TestLintHygieneIsNeverAnError(t *testing.T) {
 	rep := lintFiles(t, map[string]string{
@@ -654,7 +731,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 56)
+	require.Len(t, rules, 63)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)
@@ -750,4 +827,407 @@ func requireCaseSensitive(t *testing.T) {
 	if string(text) == "upper" {
 		t.Skip("two files cannot differ by case alone on this filesystem: the second replaced the first")
 	}
+}
+
+// lintOne lints one file through LintContent and lists the findings of one rule, as "line: message".
+func lintOne(t *testing.T, content, rule string) []string {
+	t.Helper()
+	var out []string
+	for _, f := range LintContent("concepts/one", "concepts", []byte(content), LintOptions{Now: lintNow}) {
+		if f.Rule == rule {
+			out = append(out, strconv.Itoa(f.Line)+": "+f.Message)
+		}
+	}
+	return out
+}
+
+// laterSays is the end of a date's message.
+const laterSays = ", later than now (2026-12-02): a clock ahead, a year mistyped, or a record that was not made (§5.2)"
+
+// datedFM is a concept whose generated and verified events share one `at`: generated on line 5, verified on line 6.
+func datedFM(at string) string {
+	return "type: Fact\ntitle: A dated fact\ndescription: When it was made.\n" +
+		"generated: { by: human:alice, at: " + at + " }\nverified: { by: human:bob, at: " + at + " }\n"
+}
+
+// A date of record in the future (OKF-W025) is read against Now, never against the wall clock.
+func TestLintDateInTheFuture(t *testing.T) {
+	cases := []struct {
+		name string
+		fm   string
+		want []string
+	}{
+		{name: "dated now", fm: datedFM(`"2026-12-02T12:00:00Z"`)},
+		{name: "a second before now", fm: datedFM(`"2026-12-02T11:59:59Z"`)},
+		{name: "a second after now", fm: datedFM(`"2026-12-02T12:00:01Z"`),
+			want: []string{"5: generated.at is 2026-12-02T12:00:01Z" + laterSays, "6: verified[0].at is 2026-12-02T12:00:01Z" + laterSays}},
+		{name: "the day of now, a full-date", fm: datedFM(`2026-12-02`)},
+		{name: "tomorrow, a full-date: a day is given its whole length", fm: datedFM(`2026-12-03`)},
+		{name: "two days ahead, a full-date", fm: datedFM(`2026-12-04`),
+			want: []string{"5: generated.at is 2026-12-04" + laterSays, "6: verified[0].at is 2026-12-04" + laterSays}},
+		{name: "another offset, the same instant as now", fm: datedFM(`"2026-12-02T15:00:00+03:00"`)},
+		{name: "of another form: OKF-W002's alone", fm: datedFM(`June the first`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, lintOne(t, concept(tc.fm, "# A dated fact\n\nWhen it was made.\n"), "OKF-W025"))
+		})
+	}
+	t.Run("of another form is OKF-W002's", func(t *testing.T) {
+		assert.Len(t, lintOne(t, concept(datedFM(`June the first`), "# A dated fact\n\nWhen it was made.\n"), "OKF-W002"), 2)
+	})
+}
+
+// stale_after is a bound, not a record: one ahead is a fresh concept, and neither OKF-W025 nor OKF-I005 speaks of it.
+func TestLintStaleAfterAheadIsNoRecord(t *testing.T) {
+	content := concept(cleanFM+"stale_after: 2999-01-01\n", "# Deploy\n\nRun the playbook.\n")
+	assert.Empty(t, lintOne(t, content, "OKF-W025"))
+	assert.Empty(t, lintOne(t, content, "OKF-I005"))
+}
+
+// A source's last_modified is a date of record too, reported on its own line.
+func TestLintDateInTheFutureSource(t *testing.T) {
+	content := concept("type: Fact\ntitle: A sourced fact\ndescription: Where it came from.\nsources:\n  - id: s1\n    resource: https://example.com/a\n    last_modified: 2030-01-05\n", "# A sourced fact\n\nA claim.\n")
+	assert.Equal(t, []string{"8: sources[0].last_modified is 2030-01-05" + strings.Replace(laterSays, "§5.2", "§5.1", 1)}, lintOne(t, content, "OKF-W025"))
+}
+
+// A date of record reached through a YAML alias (OKF-W025) gives the finding the form written in place gives — the
+// event, the list and the date itself —, on the line of the alias, where the reader meets it. The anchors stand under
+// an extension key, which the consumer keeps as it is. Now is 2026-12-02.
+func TestLintDateInTheFutureThroughAlias(t *testing.T) {
+	const head = "type: Fact\ntitle: A dated fact\ndescription: When it was made.\n"
+	const first, second = "2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z"
+	const source = "sources:\n  - id: s1\n    resource: https://example.com/a\n    last_modified: "
+	// sourceSays is the source's finding: the same message, under the section of sources.
+	var sourceSays = "sources[0].last_modified is " + first + strings.Replace(laterSays, "§5.2", "§5.1", 1)
+	body := "# A dated fact\n\nWhen it was made.\n"
+	said := [][]string{
+		{"5: generated.at is " + first + laterSays, "7: verified[0].at is " + second + laterSays, "8: verified[1].at is " + first + laterSays, "12: " + sourceSays},
+		{"10: generated.at is " + first + laterSays, "11: verified[0].at is " + second + laterSays, "11: verified[1].at is " + first + laterSays, "15: " + sourceSays},
+	}
+	cases := []struct {
+		name string
+		fm   string
+		want []string
+	}{
+		{name: "written in place", fm: head +
+			"generated: { by: human:bob, at: " + first + " }\n" +
+			"verified:\n  - { by: human:bob, at: " + second + " }\n  - { by: human:bob, at: " + first + " }\n" +
+			source + first + "\n", want: said[0]},
+		{name: "an event, a list and a date, each through an alias", fm: head +
+			"x-capsa-shape:\n" +
+			"  event: &event { by: human:bob, at: &when " + first + " }\n" +
+			"  events: &events\n" +
+			"    - { by: human:bob, at: " + second + " }\n" +
+			"    - { by: human:bob, at: *when }\n" +
+			"generated: *event\n" +
+			"verified: *events\n" +
+			source + "*when\n", want: said[1]},
+	}
+	var messages [][]string
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := lintOne(t, concept(tc.fm, body), "OKF-W025")
+			assert.Equal(t, tc.want, got)
+			messages = append(messages, withoutLine(got))
+		})
+	}
+	// The two forms say the same; only the lines differ.
+	assert.Equal(t, messages[0], messages[1])
+
+	t.Run("a list of aliases: each finding on its own alias, not on the anchor", func(t *testing.T) {
+		fm := head + "generated: &a { by: human:bob, at: " + first + " }\nverified:\n  - *a\n  - *a\n"
+		assert.Equal(t, []string{"5: generated.at is " + first + laterSays, "7: verified[0].at is " + first + laterSays, "8: verified[1].at is " + first + laterSays}, lintOne(t, concept(fm, body), "OKF-W025"))
+	})
+	t.Run("an alias to a date in the past", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  event: &event { by: human:bob, at: &when 2020-01-01T00:00:00Z }\n  events: &events\n    - { by: human:bob, at: *when }\n" +
+			"generated: *event\nverified: *events\n" + source + "*when\n"
+		assert.Empty(t, lintOne(t, concept(fm, body), "OKF-W025"))
+	})
+	t.Run("an alias to an event with no date", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  event: &event { by: human:bob }\n  events: &events\n    - { by: human:bob }\ngenerated: *event\nverified: *events\n"
+		assert.Empty(t, lintOne(t, concept(fm, body), "OKF-W025"))
+	})
+}
+
+// withoutLine is a list of lintOne without the line of each finding.
+func withoutLine(findings []string) []string {
+	out := make([]string, len(findings))
+	for i, f := range findings {
+		_, out[i], _ = strings.Cut(f, ": ")
+	}
+	return out
+}
+
+// Two headings of one body with the same text (OKF-W026): the second and every one after are reported, the first stands,
+// and a code fence hides its lines. The body starts on line 6.
+func TestLintHeadingsAlike(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "unique", body: "# Parts\n\n## Steps\n\nDo it.\n\n## Checks\n\nLook.\n"},
+		{name: "alike inside a code fence", body: "# Parts\n\n```text\n## Same\n## Same\n```\n\n## Real\n\nText.\n"},
+		{name: "alike, one case apart, with more spaces", body: "# Parts\n\n## Steps\n\nDo it.\n\n##   steps\n\nAgain.\n\n## Steps\n\nOnce more.\n",
+			want: []string{"12: the heading \"steps\" is already on line 8: a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)",
+				"16: the heading \"Steps\" is already on line 8: a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, lintOne(t, concept("type: Fact\ntitle: Parts of a fact\ndescription: The parts.\n", tc.body), "OKF-W026"))
+		})
+	}
+}
+
+// Two headings alike that look like a secret (OKF-W026) are never quoted: the finding names the two lines and the
+// heading's length, and neither the key nor a part of it reaches the message. The body starts on line 6.
+func TestLintHeadingsAlikeSecretIsNotQuoted(t *testing.T) {
+	const fm = "type: Fact\ntitle: Two keys\ndescription: The keys.\n"
+	key := "ghp_" + fakeTail
+	heading := "## Sign in with " + key
+	got := lintOne(t, concept(fm, heading+"\n\nText.\n\n"+heading+"\n\nAgain.\n"), "OKF-W026")
+	assert.Equal(t, []string{"10: a heading that looks like a secret, " + strconv.Itoa(utf8.RuneCountInString("Sign in with "+key)) +
+		" characters, on line 10 is already on line 6" + alikeSays}, got)
+	assert.NotContains(t, got[0], key)
+	for i := 0; i+4 <= len(key); i++ {
+		assert.NotContains(t, got[0], key[i:i+4], "no part of the key reaches the message")
+	}
+
+	t.Run("a plain heading is quoted as before", func(t *testing.T) {
+		assert.Equal(t, []string{"10: the heading \"Sign in\" is already on line 6" + alikeSays},
+			lintOne(t, concept(fm, "## Sign in\n\nText.\n\n## Sign in\n\nAgain.\n"), "OKF-W026"))
+	})
+}
+
+// A document too long (CAPSA-I019) is over the bound, never at it. The heading is four words of the body.
+func TestLintDocumentLong(t *testing.T) {
+	const heading = "# A long fact\n\n"
+	words := func(n int) string { return strings.TrimSpace(strings.Repeat("word ", n)) }
+	cases := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "one word under the bound", body: words(longDocumentWords - 5)},
+		{name: "at the bound", body: words(longDocumentWords - 4)},
+		{name: "one word over the bound", body: words(longDocumentWords - 3),
+			want: []string{"6: the body is 401 words, over the 400 a document is given: split it in concepts that each hold one thing, linked"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, lintOne(t, concept("type: Fact\ntitle: A long fact\ndescription: Long.\n", heading+tc.body+"\n"), "CAPSA-I019"))
+		})
+	}
+}
+
+// A conformant bundle lints to zero errors with every rule on: the smoke fixtures.
+func TestLintSmokeFixturesAreConformant(t *testing.T) {
+	b, err := ScanBundle(filepath.Join("..", "testdata", "smoke"))
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	assert.Zero(t, rep.Errors, "conformant")
+}
+
+// The public corpus (svetlovtech/capsa-eval) lints to zero errors with every rule on; OKF_EVAL_CORPUS names its bundle,
+// and without it the test skips on purpose: the material is not in the tree.
+func TestLintPublicCorpusConformant(t *testing.T) {
+	root := os.Getenv("OKF_EVAL_CORPUS")
+	if root == "" {
+		t.Skip("OKF_EVAL_CORPUS names no bundle")
+	}
+	b, err := ScanBundleWith(root, ScanBundleOptions{Lenient: true})
+	require.NoError(t, err)
+	rep, err := LintBundle(b, LintOptions{Now: lintNow})
+	require.NoError(t, err)
+	assert.Zero(t, rep.Errors, "conformant")
+}
+
+// OKF-W002 reads a timestamp through a YAML alias as OKF-W025 does: the value the alias stands for is judged, and
+// the finding is on the alias-use line — the list's for an entry of a list reached through one.
+func TestLintTimestampThroughAlias(t *testing.T) {
+	const head = "type: Fact\ntitle: A dated fact\ndescription: When it was made.\n"
+	const bad, good = "June the first", "2020-01-01T00:00:00Z"
+	const said = " is not an RFC 3339 date-time with an offset (2026-06-30T14:00:00Z), nor a full-date (2026-06-30); capsa reads it as absent (§5)"
+	body := "# A dated fact\n\nWhen it was made.\n"
+	t.Run("an event through an alias: on the alias's line", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  shape: &shape { by: human:bob, at: " + bad + " }\ngenerated: *shape\n"
+		assert.Equal(t, []string{"7: generated.at" + said}, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+	t.Run("a list through an alias: each entry on the list's alias line", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  events: &events\n    - { by: human:bob, at: " + bad + " }\n    - { by: human:bob, at: " + good + " }\n" +
+			"  list: &list\n    - { id: s1, resource: /a.md, last_modified: " + bad + " }\nverified: *events\nsources: *list\n"
+		assert.Equal(t, []string{"11: verified[0].at" + said, "12: sources[0].last_modified" + said}, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+	t.Run("an alias to a well-formed one is not reported", func(t *testing.T) {
+		fm := head + "x-capsa-shape:\n  shape: &shape { by: human:bob, at: &when " + good + " }\ngenerated: *shape\n" +
+			"verified:\n  - { by: human:bob, at: *when }\nsources:\n  - { id: s1, resource: /a.md, last_modified: *when }\n"
+		assert.Empty(t, lintOne(t, concept(fm, body), "OKF-W002"))
+	})
+}
+
+// A concept written with bare returns lints as its twin of line feeds: the linter reads a line end as the parser
+// does, in one pass.
+func TestLintBareReturns(t *testing.T) {
+	cr := "---\rtype: Note\rtitle: A note\rdescription: What it says.\rgenerated: { by: human:bob, at: June the first }\r---\r\r# A note\r\rText.\r"
+	var a, b []string
+	for content, out := range map[string]*[]string{cr: &a, strings.ReplaceAll(cr, "\r", "\n"): &b} {
+		for _, f := range LintContent("concepts/one", "concepts", []byte(content), LintOptions{Now: lintNow}) {
+			*out = append(*out, strconv.Itoa(f.Line)+":"+f.Rule)
+		}
+	}
+	assert.Equal(t, []string{"5:OKF-W002"}, b)
+	assert.Equal(t, b, a)
+}
+
+// A urlServer answers as its routes say and counts its hits; one of them is slow, one answers a HEAD with 405.
+type urlServer struct {
+	*httptest.Server
+	hits   atomic.Int32
+	method atomic.Int32 // the GETs /method had
+}
+
+func newURLServer(t *testing.T) *urlServer {
+	t.Helper()
+	s := &urlServer{}
+	status := map[string]int{"/ok": http.StatusOK, "/gone": http.StatusNotFound, "/moved": http.StatusGone, "/down": http.StatusInternalServerError,
+		"/q": http.StatusNotFound, "/closed": http.StatusForbidden, "/teapot": http.StatusTeapot}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		if r.URL.Path == "/slow" {
+			time.Sleep(300 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.URL.Path == "/method" {
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			s.method.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(status[r.URL.Path])
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// urlDoc is a concept carrying external URLs, as a bundle in memory.
+func urlDoc(t *testing.T, id, body string) *Concept {
+	t.Helper()
+	c, err := ParseConcept(id, "concepts", []byte("---\ntype: Note\ntitle: A note\ndescription: What it says.\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n"+body))
+	require.NoError(t, err)
+	return c
+}
+
+func urlFindings(t *testing.T, b *Bundle, client *http.Client) []string {
+	t.Helper()
+	rep, err := LintBundle(b, LintOptions{URLClient: client})
+	require.NoError(t, err)
+	var out []string
+	for _, f := range rep.Findings {
+		if f.Rule == RuleURL {
+			assert.Equal(t, SeverityWarning, f.Severity)
+			out = append(out, f.Path+":"+strconv.Itoa(f.Line)+": "+f.Message)
+		}
+	}
+	return out
+}
+
+// CAPSA-W010 asks an external URL once, by HEAD and by GET on 405, and reports one that does not answer or
+// answers 404, 410 or a 5xx — without the query and the fragment of the URL, and with nothing of the answer.
+func TestLintURLUnreachable(t *testing.T) {
+	srv := newURLServer(t)
+	base := srv.URL
+	b := &Bundle{Concepts: []*Concept{
+		urlDoc(t, "concepts/one", "# One\n\nSee [a]( "+base+"/ok) and [b]("+base+"/gone) and [c]("+base+"/moved).\n\n[d]("+base+"/down)\n"),
+		urlDoc(t, "concepts/two", "# Two\n\n[e]("+base+"/closed) [f]("+base+"/teapot) [g]("+base+"/method) [h](mailto:a@example.com) [i](ftp://example.com/x).\n"),
+	}}
+	got := urlFindings(t, b, srv.Client())
+	assert.Equal(t, []string{
+		"concepts/one.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+		"concepts/one.md:9: the link " + base + "/moved answers 410: a reader following it finds nothing",
+		"concepts/one.md:11: the link " + base + "/down answers 500: a reader following it finds nothing",
+		"concepts/two.md:9: the link " + base + "/method answers 404: a reader following it finds nothing",
+	}, got, "a 200, a 403, a 418 and a URL of another scheme are answers")
+	assert.Equal(t, int32(1), srv.method.Load(), "the HEAD refused with 405 was asked again, by GET alone")
+
+	t.Run("the same URL in two concepts is one ask, a finding on each line", func(t *testing.T) {
+		hits := srv.hits.Load()
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{
+			urlDoc(t, "concepts/a", "# A\n\n[x]("+base+"/gone) and [y]("+base+"/gone#top).\n"),
+			urlDoc(t, "concepts/b", "# B\n\n[z]("+base+"/gone).\n"),
+		}}, srv.Client())
+		assert.Equal(t, []string{
+			"concepts/a.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+			"concepts/a.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+			"concepts/b.md:9: the link " + base + "/gone answers 404: a reader following it finds nothing",
+		}, got)
+		assert.Equal(t, int32(1), srv.hits.Load()-hits, "a fragment is no part of a URL's ask")
+	})
+
+	t.Run("a URL with a query is printed without it", func(t *testing.T) {
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{urlDoc(t, "concepts/q", "# Q\n\n[x]("+base+"/q?token=abc123#frag).\n")}}, srv.Client())
+		assert.Equal(t, []string{"concepts/q.md:9: the link " + base + "/q answers 404: a reader following it finds nothing"}, got)
+	})
+
+	t.Run("a timeout is unreachable, by the client's own clock", func(t *testing.T) {
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{urlDoc(t, "concepts/slow", "# Slow\n\n[x]("+base+"/slow).\n")}}, &http.Client{Timeout: 50 * time.Millisecond})
+		assert.Equal(t, []string{"concepts/slow.md:9: the link " + base + "/slow did not answer in ten seconds: a reader following it finds nothing"}, got)
+	})
+
+	t.Run("the frontmatter's URLs are read as the body's", func(t *testing.T) {
+		c, err := ParseConcept("concepts/fm", "concepts", []byte("---\ntype: Note\ntitle: A note\ndescription: What it says.\nresource: "+base+"/gone\nsources:\n  - id: s1\n    resource: "+base+"/moved\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n# A note\n\nSee [it]("+base+"/down).\n"))
+		require.NoError(t, err)
+		got := urlFindings(t, &Bundle{Concepts: []*Concept{c}}, srv.Client())
+		assert.Equal(t, []string{
+			"concepts/fm.md:5: `resource` " + base + "/gone answers 404: a reader following it finds nothing",
+			"concepts/fm.md:8: `sources[0].resource` " + base + "/moved answers 410: a reader following it finds nothing",
+			"concepts/fm.md:13: the link " + base + "/down answers 500: a reader following it finds nothing",
+		}, got)
+	})
+
+	t.Run("without a client the server is never asked", func(t *testing.T) {
+		hits := srv.hits.Load()
+		assert.Empty(t, urlFindings(t, b, nil))
+		rep, err := LintBundle(b, LintOptions{})
+		require.NoError(t, err)
+		var asked int
+		for _, f := range rep.Findings {
+			if f.Rule == RuleURL {
+				asked++
+			}
+		}
+		assert.Zero(t, asked, "no URL was asked, so no warning of one")
+		assert.Equal(t, hits, srv.hits.Load())
+	})
+}
+
+// At most eight URLs are asked at a time.
+func TestLintURLsEightAtATime(t *testing.T) {
+	var mu sync.Mutex
+	live, most := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		live++
+		most = max(most, live)
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		live--
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	links := make([]string, 0, 20)
+	for i := range 20 {
+		links = append(links, fmt.Sprintf("[x%d](%s/%d)", i, srv.URL, i))
+	}
+	assert.Empty(t, urlFindings(t, &Bundle{Concepts: []*Concept{urlDoc(t, "concepts/many", "# Many\n\n"+strings.Join(links, " ")+"\n")}}, srv.Client()))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.LessOrEqual(t, most, 8)
 }

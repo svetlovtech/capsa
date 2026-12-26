@@ -1,6 +1,8 @@
 package storetest
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -9,7 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
+
+// weekOfReads is the week the tests of the counters name for their reads: a Monday. They read the counters alone;
+// the record of the weeks has its own suite.
+var weekOfReads = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 
 // readsOf is a concept's reads, by its id: the zero when it has no row.
 func readsOf(t *testing.T, r store.Store, id int64) store.Reads {
@@ -70,14 +77,14 @@ func Reads(t *testing.T, newStore Factory) {
 		ctx := t.Context()
 		b := seedBundle(t, r, "reads")
 		a := seedFull(t, r, b, &conceptSpec{path: "a", typ: typeNote, content: "the body of a"})
-		require.NoError(t, r.GrowReads(ctx, nil, store.Unawaited()))
-		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: 1 << 40}}, store.Unawaited()), "a delta of nothing is no write")
+		require.NoError(t, r.GrowReads(ctx, nil, weekOfReads, store.Unawaited()))
+		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: 1 << 40}}, weekOfReads, store.Unawaited()), "a delta of nothing is no write")
 		assert.Equal(t, store.Reads{}, readsOf(t, r, a), "no row before the first read")
 		head, err := r.AuditHead(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, head)
 
-		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownW: 1000}}, store.Unawaited()))
+		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownW: 1000}}, weekOfReads, store.Unawaited()))
 		first := readsOf(t, r, a)
 		assert.Equal(t, int64(1), first.ShownVector)
 		assert.Zero(t, first.ShownWord)
@@ -90,7 +97,7 @@ func Reads(t *testing.T, newStore Factory) {
 			{ConceptID: a, ShownVector: 1, ShownW: 500},
 			{ConceptID: a, Opened: 1},
 			{ConceptID: 1 << 40, Opened: 3},
-		}, store.Unawaited()))
+		}, weekOfReads, store.Unawaited()))
 		second := readsOf(t, r, a)
 		assert.Equal(t, int64(2), second.ShownVector)
 		assert.Equal(t, int64(1500), second.ShownW)
@@ -101,6 +108,26 @@ func Reads(t *testing.T, newStore Factory) {
 		head, err = r.AuditHead(ctx)
 		require.NoError(t, err)
 		assert.Zero(t, head, "the row grows no counter: the change feed never shows it")
+	})
+
+	// A type whose concepts are never current knowledge is left out of the default of a listing by reads, whatever
+	// status one stands at — memory_list's door: a Task stored at stable is not current knowledge, and the
+	// listing's statuses alone let it through. The twin of the Tasks is listed; asked for the not-current, the
+	// page names every type as the listing by path does — a deprecated concept and the two Tasks are back.
+	t.Run("a Task is left out of the default of a listing by reads, whatever its status", func(t *testing.T) {
+		r := newStore(t)
+		b := seedBundle(t, r, "tasks")
+		specs := []conceptSpec{
+			{path: "tasks/open", typ: okf.TaskType, status: okf.TaskOpen},
+			{path: "tasks/stable", typ: okf.TaskType, status: okf.StatusStable},
+			{path: "notes/twin", typ: typeNote, status: okf.StatusStable},
+			{path: "notes/old", typ: typeNote, status: okf.StatusDeprecated},
+		}
+		for i := range specs {
+			seedFull(t, r, b, &specs[i])
+		}
+		assert.Equal(t, []string{"notes/twin"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{}, 2)), "the default")
+		assert.Equal(t, []string{"notes/old", "notes/twin", "tasks/open", "tasks/stable"}, readPathsOf(walk(t, r, "tasks", store.ReadQuery{IncludeNotCurrent: true}, 2)), "the not-current asked")
 	})
 
 	t.Run("two writers growing one concept leave the sum", func(t *testing.T) {
@@ -114,7 +141,7 @@ func Reads(t *testing.T, newStore Factory) {
 			for range writers {
 				go func() {
 					<-start
-					done <- r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownWord: 2, ShownW: 3000, Opened: 3}}, store.Unawaited())
+					done <- r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: a, ShownVector: 1, ShownWord: 2, ShownW: 3000, Opened: 3}}, weekOfReads, store.Unawaited())
 				}()
 			}
 			close(start)
@@ -140,7 +167,7 @@ func Reads(t *testing.T, newStore Factory) {
 			return res.ID
 		}
 		a, other := imported("a", "the first body"), imported("b", "another body")
-		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownWord: 4, ShownW: 2000}, {ConceptID: other, Opened: 1}}, store.Unawaited()))
+		require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: a, ShownWord: 4, ShownW: 2000}, {ConceptID: other, Opened: 1}}, weekOfReads, store.Unawaited()))
 		stood := readsOf(t, r, a)
 
 		// The edit: a changed file is a new version, the row the same.
@@ -151,12 +178,12 @@ func Reads(t *testing.T, newStore Factory) {
 		assert.Equal(t, int(2), stored.Version, "the write stored a version")
 		assert.Equal(t, stood, readsOf(t, r, a), "an edit leaves the row as it stood")
 
-		// The prune's delete takes the row with the concept.
+		// A concept in the trash answers no reads of its own; the row of the other stands.
 		gone, kept, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"b"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), gone)
 		assert.Zero(t, kept)
-		assert.Equal(t, store.Reads{}, readsOf(t, r, a), "a deleted concept has no row")
+		assert.Equal(t, store.Reads{}, readsOf(t, r, a), "a concept in the trash has no reads to show")
 		assert.Equal(t, int64(1), readsOf(t, r, other).Opened, "the other's row stands")
 	})
 
@@ -180,7 +207,7 @@ func Reads(t *testing.T, newStore Factory) {
 			{"e", store.ReadDelta{Opened: 1}},
 		} {
 			d.grow.ConceptID = ids[d.path]
-			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{d.grow}, store.Unawaited()))
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{d.grow}, weekOfReads, store.Unawaited()))
 			// A slow machine widens the pauses and breaks nothing: the stamps only grow further apart.
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -238,12 +265,70 @@ func Reads(t *testing.T, newStore Factory) {
 			}
 		})
 
+		t.Run("the reads of a bundle's paths: a row for a path that has one, none for the rest", func(t *testing.T) {
+			r := newStore(t)
+			ctx := t.Context()
+			b := seedBundle(t, r, "paths")
+			other := seedBundle(t, r, "paths-other")
+			read := seedFull(t, r, b, &conceptSpec{path: "read", typ: typeNote})
+			gone := seedFull(t, r, b, &conceptSpec{path: "gone", typ: typeNote})
+			theirs := seedFull(t, r, other, &conceptSpec{path: "theirs", typ: typeNote})
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: read, ShownWord: 2, ShownW: 750, Opened: 1}}, weekOfReads, store.Unawaited()))
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: theirs, Opened: 5}}, weekOfReads, store.Unawaited()))
+			_, err := r.TrashConcept(ctx, b.ID, "gone", store.WriteOptions{}, store.AuditRow{Actor: actorAnn, Action: store.ActionConceptDelete})
+			require.NoError(t, err)
+			require.NoError(t, r.GrowReads(ctx, []store.ReadDelta{{ConceptID: gone, Opened: 1}}, weekOfReads, store.Unawaited()))
+
+			empty, err := r.PathReads(ctx, b.ID, nil)
+			require.NoError(t, err)
+			assert.Empty(t, empty, "no path asked is no row")
+
+			rows, err := r.PathReads(ctx, b.ID, []string{"read", "quiet", "gone", "theirs", "not-there", "read"})
+			require.NoError(t, err)
+			assert.Len(t, rows, 1, "one path has a row: never read, in the trash, of another bundle and not there answer none")
+			assert.Equal(t, readsOf(t, r, read), rows["read"], "the same counts and stamps as by the id")
+			assert.Equal(t, int64(2), rows["read"].ShownWord)
+			assert.Equal(t, int64(750), rows["read"].ShownW)
+			assert.Equal(t, int64(1), rows["read"].Opened)
+			require.NotNil(t, rows["read"].LastOpenedAt)
+
+			theirRows, err := r.PathReads(ctx, other.ID, []string{"theirs", "read"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"theirs"}, slices.Sorted(maps.Keys(theirRows)), "the bundle's alone: the other bundle's read path is not its")
+			assert.Equal(t, int64(5), theirRows["theirs"].Opened)
+
+			// Fifty paths are one call's answer: the rows of all that were read, and no page to follow.
+			ids := make([]int64, 0, 50)
+			paths := make([]string, 0, 50)
+			for i := range 50 {
+				paths = append(paths, fmt.Sprintf("many/%02d", i))
+				ids = append(ids, seedFull(t, r, b, &conceptSpec{path: paths[i], typ: typeNote}))
+			}
+			deltas := make([]store.ReadDelta, 0, 50)
+			for i, id := range ids {
+				if i%2 == 0 {
+					deltas = append(deltas, store.ReadDelta{ConceptID: id, ShownVector: 1, ShownW: 1000})
+				}
+			}
+			require.NoError(t, r.GrowReads(ctx, deltas, weekOfReads, store.Unawaited()))
+			many, err := r.PathReads(ctx, b.ID, paths)
+			require.NoError(t, err)
+			assert.Len(t, many, 25, "every other one was read, and the answer is whole")
+			for i := range 50 {
+				if i%2 == 0 {
+					assert.Contains(t, many, paths[i])
+				} else {
+					assert.NotContains(t, many, paths[i])
+				}
+			}
+		})
+
 		t.Run("under a prefix, the concept of the prefix itself is on whatever page is its own", func(t *testing.T) {
 			nested := seedBundle(t, r, "nested")
 			seedFull(t, r, nested, &conceptSpec{path: "dir", typ: typeNote})
 			in := seedFull(t, r, nested, &conceptSpec{path: "dir/in", typ: typeNote})
 			seedFull(t, r, nested, &conceptSpec{path: "other", typ: typeNote})
-			require.NoError(t, r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: in, Opened: 1}}, store.Unawaited()))
+			require.NoError(t, r.GrowReads(t.Context(), []store.ReadDelta{{ConceptID: in, Opened: 1}}, weekOfReads, store.Unawaited()))
 			q := store.ReadQuery{Prefix: "dir", Sort: store.ReadByUse, Desc: true}
 			whole, err := r.ListConceptsByReads(t.Context(), "nested", q, store.ReadCursor{}, 0)
 			require.NoError(t, err)

@@ -34,6 +34,10 @@ type tokenView struct {
 	// request and answered by memory_whoami.
 	UserID    string `json:"user_id,omitempty"`
 	UserLogin string `json:"user_login,omitempty"`
+	// Webhook is the token's webhook as every answer shows it — the host of its address alone, whether a secret
+	// stands and the delivery's state; absent on a token that names none. The secret is never here: the mint's
+	// answer and a change's carry it the once (createToken, setTokenWebhook).
+	Webhook *store.TokenWebhook `json:"webhook,omitempty"`
 }
 
 func tokenViews(tokens []store.Token) []tokenView {
@@ -44,7 +48,7 @@ func tokenViews(tokens []store.Token) []tokenView {
 			ID: t.ID, Name: t.DisplayName(), Called: t.Called, Prefix: t.Prefix, Scopes: t.Scopes,
 			BundleIDs: t.BundleIDs, AllBundles: t.AllBundles, ToolGroups: t.ToolGroups,
 			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
-			UserID: t.UserID, UserLogin: t.UserLogin,
+			UserID: t.UserID, UserLogin: t.UserLogin, Webhook: t.Webhook,
 		}
 	}
 	return out
@@ -68,7 +72,7 @@ func (h *Handler) listTokens(w http.ResponseWriter, r *http.Request) {
 	if !sessionOrInstallation(w, r) {
 		return
 	}
-	tokens, err := h.svc.ListTokensAs(r.Context(), bearer.SessionOf(r.Context()))
+	tokens, err := h.svc.Tokens().ListTokensAs(r.Context(), bearer.SessionOf(r.Context()))
 	respond(w, map[string]any{"tokens": tokenViews(tokens)}, err)
 }
 
@@ -86,6 +90,9 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		// For is the login of the account the token is made for. Absent: the session's own account, and the
 		// installation's for an administrator's session.
 		For string `json:"for"`
+		// Webhook is the address a change the token may read is posted to — https, a public host, 443 or no
+		// port. Absent: none. Its secret is answered once, beside the value.
+		Webhook string `json:"webhook"`
 	}
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
@@ -96,8 +103,9 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	plaintext, tok, err := h.svc.MintToken(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), &service.MintRequest{
+	plaintext, tok, err := h.svc.Tokens().MintToken(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), &service.MintRequest{
 		For: req.For, Name: req.Name, Scopes: req.Scopes, Bundles: req.Bundles, Tools: req.Tools, ExpiresAt: expiresAt,
+		Webhook: req.Webhook,
 	})
 	if err != nil {
 		respond(w, nil, err)
@@ -116,7 +124,43 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 	if tok.ExpiresAt != nil {
 		out["expires_at"] = tok.ExpiresAt // absent: the token lives until it is revoked
 	}
+	if tok.WebhookSecret != "" {
+		out["webhook"], out["webhook_secret"] = tok.Webhook, tok.WebhookSecret // the secret beside the value, the once
+	}
 	httpx.WriteJSON(w, http.StatusCreated, out)
+}
+
+// tokenWebhookAnswer is PUT /tokens/{id}/webhook's answer: the token as the listing shows it, and the new
+// secret the once.
+type tokenWebhookAnswer struct {
+	tokenView
+	WebhookSecret string `json:"webhook_secret"`
+	Note          string `json:"note"`
+}
+
+// setTokenWebhook sets or changes a token's webhook — an administrator's alone, as the service rules it. The
+// body is {"url": …}; an absent or empty url clears the webhook. The secret is answered here the once.
+func (h *Handler) setTokenWebhook(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	id := r.PathValue("id")
+	if strings.TrimSpace(req.URL) == "" {
+		respond(w, map[string]bool{"cleared": true},
+			h.svc.Tokens().ClearTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id))
+		return
+	}
+	tok, err := h.svc.Tokens().SetTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id, req.URL)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := tokenViews([]store.Token{*tok})[0]
+	httpx.WriteJSON(w, http.StatusOK, tokenWebhookAnswer{tokenView: view, WebhookSecret: tok.WebhookSecret, Note: "shown once; store it now"})
 }
 
 func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
@@ -124,7 +168,7 @@ func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, map[string]string{"revoked": r.PathValue("id")},
-		h.svc.RevokeTokenAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), r.PathValue("id")))
+		h.svc.Tokens().RevokeTokenAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), r.PathValue("id")))
 }
 
 // parseExpiry reads a token's expires_at: absent or blank is no expiry, and any other form than RFC 3339 is

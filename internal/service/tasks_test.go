@@ -3,7 +3,6 @@ package service
 import (
 	"database/sql"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -38,7 +37,7 @@ func newServiceFixture(t *testing.T) serviceFixture {
 func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
 	t.Helper()
 	st, db, _ := teststore.StoreOnDB(t)
-	return serviceFixture{svc: New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: st, db: db, slug: slug}
+	return serviceFixture{svc: New(st, nil, slog.New(slog.DiscardHandler), cfg), repo: st, db: db, slug: slug}
 }
 
 func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {
@@ -215,8 +214,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Empty(t, res.Hits, "not current knowledge is not searched")
 	res, err = svc.Search(t.Context(), reader, &Query{Text: "playbook", Bundle: "kb", IncludeNotCurrent: true})
 	require.NoError(t, err)
-	require.Len(t, res.Hits, 1)
-	assert.Equal(t, taskPathDeployThing, res.Hits[0].Path, "unless asked for")
+	assert.Empty(t, res.Hits, "never a hit: the filter asks the type, the not-current asked for or not")
 
 	tasks, next, err := svc.ListTasks(t.Context(), reader, "kb", TaskFilter{})
 	require.NoError(t, err)
@@ -269,13 +267,18 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{taskPathC, taskPathDep, taskPathDeployThing, workPathB}, pages, "path order, two per page, the cursor continues after the last one")
 
 	// The listing: depends_on one way, blocks the other — computed, never stored.
+	// A neighbour carries the title and the type of the concept it leads to.
+	nbOf := func(path, kind string, out bool) store.Neighbor {
+		v := mustGet(t, svc, reader, "kb", path)
+		return store.Neighbor{Path: path, Type: v.Type, Title: v.Title, Kind: kind, Out: out}
+	}
 	assert.ElementsMatch(t, []store.Neighbor{
-		{Path: taskPathDeployThing, Kind: okf.EdgeDependsOn, Out: true}, // b waits for a
-		{Path: taskPathC, Kind: okf.EdgeDependsOn, Out: false},          // c waits for b: b blocks c
+		nbOf(taskPathDeployThing, okf.EdgeDependsOn, true), // b waits for a
+		nbOf(taskPathC, okf.EdgeDependsOn, false),          // c waits for b: b blocks c
 	}, mustGet(t, svc, reader, "kb", workPathB).Neighbors)
 	assert.ElementsMatch(t, []store.Neighbor{
-		{Path: taskPathDep, Kind: okf.EdgeDependsOn, Out: true},
-		{Path: workPathB, Kind: okf.EdgeDependsOn, Out: false},
+		nbOf(taskPathDep, okf.EdgeDependsOn, true),
+		nbOf(workPathB, okf.EdgeDependsOn, false),
 	}, mustGet(t, svc, reader, "kb", taskPathDeployThing).Neighbors)
 }
 
@@ -413,7 +416,17 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.False(t, has, "the lease is released")
 	failure := mustAudit(t, repo, auditTaskFail, taskPathA)
 	assert.EqualValues(t, 3, mustKey(t, failure.Detail, "version"))
-	assert.NotContains(t, string(failure.Detail), "503", "a reason is content: it never reaches the audit log")
+	// The row carries the lease's identifiers alone: its keys are named - never a reason's, a title's or a body's - and its
+	// values are asked for the reason's words. (The reason's digits are not: the holder's name may hold the same digits.)
+	var failureDetail map[string]any
+	require.NoError(t, json.Unmarshal(failure.Detail, &failureDetail))
+	failureKeys := make([]string, 0, len(failureDetail))
+	for key := range failureDetail {
+		failureKeys = append(failureKeys, key)
+	}
+	assert.ElementsMatch(t, []string{"hash", "holder", "changed", "created", "version", "expected_version"}, failureKeys,
+		"the audit row of a failed task carries identifiers alone")
+	assert.NotContains(t, string(failure.Detail), "The API answered", "a reason is content: it never reaches the audit log")
 	// A closed task is not claimable; only done satisfies a dependency.
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", taskPathA, "")
 	require.ErrorIs(t, err, ErrTaskNotReady)
@@ -615,7 +628,7 @@ func TestTaskBundleRestriction(t *testing.T) {
 		_, err := svc.TaskCreate(t.Context(), writer, slug, TaskInput{Title: "one"})
 		require.NoError(t, err)
 	}
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureAlpha})
 	require.NoError(t, err)
 
 	for name, tc := range map[string]struct {
@@ -797,7 +810,7 @@ func TestTaskFileYAML(t *testing.T) {
 			if title == "multiline description" {
 				desc = "line one\nline two"
 			}
-			content := taskFile(title, desc, []string{taskPathA}, "do it")
+			content := taskFile(title, desc, []string{taskPathA}, "do it", "")
 			c, err := okf.ParseConcept("tasks/x", "tasks", []byte(content))
 			require.NoError(t, err, content)
 			assert.Equal(t, strings.TrimSpace(title), c.Title, "the parser trims, as for any frontmatter value")
@@ -809,7 +822,7 @@ func TestTaskFileYAML(t *testing.T) {
 		})
 	}
 	// No body, no dependencies, no description.
-	content := taskFile("t", "", nil, "  ")
+	content := taskFile("t", "", nil, "  ", "")
 	c, err := okf.ParseConcept("tasks/x", "", []byte(content))
 	require.NoError(t, err)
 	assert.Empty(t, c.Body)
@@ -873,7 +886,7 @@ func TestTwoOutcomeSectionsAreRefusedAlike(t *testing.T) {
 // lines for one list, and an edit keeps its file's line break.
 func TestDependenciesBlockBytes(t *testing.T) {
 	deps := []string{"tasks/a", "tasks/b: c", "tasks/d e"}
-	file := taskFile("t", "", deps, "")
+	file := taskFile("t", "", deps, "", "")
 	i := strings.Index(file, okf.DependsOnKey+":")
 	require.Positive(t, i)
 	block := strings.TrimSuffix(file[i:], "---\n")

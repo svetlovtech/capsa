@@ -18,7 +18,8 @@ import (
 
 // The two searches. Each is one statement over the chunks of the concepts the filter keeps, and the ranking is the
 // index's: the vector search asks the index of the configured width, the word search the BM25 index. Neither calls
-// a model. The order among equal scores is Go's: the engine's tie is not an answer.
+// a model. Every statement orders by its score and then by theRowKey, and the Go orderings end with the same key
+// (byPath): the order of equals is the path's — the bundle's slug, the concept's path, the chunk's place.
 
 // wordsIndex is the word search's index, over a chunk's text: the migration 0002 builds it with the schema.
 const wordsIndex = "chunks_by_words"
@@ -55,7 +56,10 @@ func (s *Store) SearchVector(ctx context.Context, query []float32, f *store.Filt
 // What the vector search's transaction sets: how wide the index's list of candidates is, the scan that goes on past
 // the first candidates until the filter is satisfied — in the exact order of the distance — and where that scan
 // ends, so a filter that keeps nothing does not walk the whole index. The end is of tuples visited: a filter that
-// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own.
+// keeps a small part of the chunks can answer fewer rows than the limit, when the nearest ones are not its own —
+// and so can the index itself, whose graph is not always whole from its entry point. An answer shorter than the
+// limit is completed by the exact statement (vectorExactStatement) when a count says the filter keeps more chunks
+// than were answered — in that case alone.
 const (
 	vectorEFSearch       = `SET LOCAL hnsw.ef_search = 100`
 	vectorIterativeScan  = `SET LOCAL hnsw.iterative_scan = strict_order`
@@ -78,6 +82,36 @@ func (s *Store) searchVectors(ctx context.Context, query []float32, f *store.Fil
 	if err != nil {
 		return nil, err
 	}
+	if len(hits) >= limit {
+		return hits, mapErr(tx.Commit())
+	}
+	// The index answered fewer rows than were asked for. Two things make an answer short: the filter keeps fewer
+	// chunks than the limit — a type, a tag, a where — or the index's graph does not reach all it keeps: over sixty
+	// near-identical vectors its scan answers 33 to 36 of them where two hundred are asked, whatever the width of
+	// its candidate list (2026-12-17; the tests beside). A count decides between the two before anything dearer runs:
+	// it keeps no more than were answered, the answer is complete and nothing more runs — a search whose filter keeps
+	// few stays one index scan and one count; it keeps more, the exact statement runs, certain, in that case alone.
+	//
+	// The count reads plain columns alone and asks the width of no vector: a vector is read whole for its width, and
+	// a count that asked it of every chunk walked the base. So it may count one chunk more than a search ranks — one
+	// of another width, which the search's predicate keeps out — never one less; the exact statement keeps its whole
+	// predicate and answers without that chunk. By the store's benchmarks, with the fake's vectors (2026-12-17),
+	// p50: over two thousand chunks the count took 1 to 5 ms by the filter — 9 to 17 ms while it read the width —
+	// and over fifty thousand, 11 to 29 ms under a type and a where that keep a thousand, 45 ms under no filter —
+	// 364 to 474 ms before. A full answer pays none of it. The exact statement begins from the chunks: read from
+	// the concepts the filter keeps, it is better by a sixth to a fifth under a filter that keeps a thousand and
+	// worse by a fifth under none, over fifty thousand (docs/postgresql.md) — not taken.
+	count := s.vectorCountStatement(f, allowed)
+	var kept int64
+	if err = tx.QueryRowContext(ctx, count.sql, count.args...).Scan(&kept); err != nil {
+		return nil, fmt.Errorf("vector search: %w", mapErr(err))
+	}
+	if kept <= int64(len(hits)) {
+		return hits, mapErr(tx.Commit())
+	}
+	if hits, err = s.vectorExactStatement(query, f, allowed, limit).hits(ctx, tx, "vector search"); err != nil {
+		return nil, err
+	}
 	return hits, mapErr(tx.Commit())
 }
 
@@ -91,24 +125,65 @@ func setVectorSettings(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// vectorStatement is the statement of the vector search, on the store's width. The index is over the expression the
-// order names, under the predicate the WHERE repeats: a vector stands, is as wide, and was made by the configured
-// model — or, at the first width, by no recorded model. The filter stands before the order, and the score is
-// 1 − the cosine distance.
+// vectorStatement is the statement of the vector search: the index serves its order.
 func (s *Store) vectorStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	return s.vectorQuery(false, query, f, allowed, limit)
+}
+
+// vectorExactStatement is the statement that completes a short answer: the same question, read as an exact scan.
+// Its distance is asked of the column as it stands against a query of the store's width — not of the column cast
+// to the width, the expression the index holds — so no plan serves the order from the index: the chunks the
+// filter keeps are read and sorted, and the nearest of them answer. The predicate keeps every vector as wide as
+// the query, so the distance is the index statement's, to the digit.
+func (s *Store) vectorExactStatement(query []float32, f *store.Filter, allowed []string, limit int) *stmt {
+	return s.vectorQuery(true, query, f, allowed, limit)
+}
+
+// vectorQuery is the statement of the vector search, on the store's width: by the index (exact false), or as an
+// exact scan (exact true). The index is over the expression the order names, under the predicate the WHERE
+// repeats: a vector stands, is as wide, and was made by the configured model — or, at the first width, by no
+// recorded model. The filter stands before the order, and the score is 1 − the cosine distance.
+func (s *Store) vectorQuery(exact bool, query []float32, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
-	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, q.param(pgvector.NewVector(query).String()))
-	score := `1 - ` + distance
+	vector := q.param(pgvector.NewVector(query).String())
+	distance := fmt.Sprintf(`(`+vectorCastExpression+` <=> %s::vector)`, s.dim, vector)
+	if exact {
+		distance = `(k.embedding <=> ` + vector + fmt.Sprintf(`::vector(%d))`, s.dim)
+	}
+	q.sql = hitColumns + `1 - ` + distance + rankedFrom
+	s.vectorPredicate(q, f, allowed, true)
+	q.add(` ORDER BY ` + distance + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
+	return q
+}
+
+// vectorPredicate appends the WHERE of the vector search, shared by its three statements: a vector stands, was
+// made by the configured model — or, at the first width, by no recorded model — and the filter stands before any
+// order. With the width, a vector is as wide as the store's; the count alone leaves it out.
+func (s *Store) vectorPredicate(q *stmt, f *store.Filter, allowed []string, width bool) {
 	model := q.param(f.EmbeddingModel)
-	q.sql = hitColumns + score + hitFrom + ` WHERE k.embedding IS NOT NULL AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim) +
-		` AND (k.embedding_model = ` + model
+	q.add(` WHERE k.embedding IS NOT NULL`)
+	if width {
+		q.add(` AND vector_dims(k.embedding) = ` + strconv.Itoa(s.dim))
+	}
+	q.add(` AND (k.embedding_model = ` + model)
 	if s.dim == store.FirstVectorDim {
 		// A vector of the time before the model was kept is ranked at the first width alone.
 		q.add(` OR k.embedding_model IS NULL`)
 	}
 	q.add(`)`)
-	q.filter(f, allowed)
-	q.add(` ORDER BY ` + distance + ` LIMIT ` + q.param(limit))
+	s.filter(q, f, allowed)
+}
+
+// vectorCountStatement is the count that decides whether a short answer is completed: how many chunks the filter
+// keeps under count(*) — the WHERE of the vector search with the distance and the order left out, and the width
+// left out alone: the width of a vector is read with the vector whole, and a count that asks it of every chunk
+// walks the base. So the count reads plain columns — a vector stands, the model, the filter — and may count one
+// chunk more than a search ranks: a vector of another width, which the search's predicate keeps out. It
+// overcounts only upwards, never under: the exact statement, which keeps its whole predicate, answers without
+// that chunk. Its join is the one the planner orders as it will.
+func (s *Store) vectorCountStatement(f *store.Filter, allowed []string) *stmt {
+	q := &stmt{sql: `SELECT count(*)` + hitFrom}
+	s.vectorPredicate(q, f, allowed, false)
 	return q
 }
 
@@ -140,14 +215,47 @@ func (s *Store) SearchFTS(ctx context.Context, text string, f *store.Filter, lim
 	if err != nil {
 		return nil, err
 	}
-	// The ordered scan of the index answers the matches alone. A plan that scores every row — the planner may
-	// prefer it on a small table — answers the rest at a score of zero, last: they are not hits.
+	return scored(hits), nil
+}
+
+// scored keeps the rows a match answered — a score over zero — in the index's order. The ordered scan of the index
+// answers the matches alone; a plan that scores every row — the planner may prefer it on a small table — answers the
+// rest at a score of zero, last: they are not hits. No row is nil.
+func scored(hits []store.Hit) []store.Hit {
 	hits = slices.DeleteFunc(hits, func(h store.Hit) bool { return h.Score <= 0 })
 	if len(hits) == 0 {
+		return nil
+	}
+	orderHits(hits)
+	return hits
+}
+
+// SearchFTSAsWritten is the word search's standby, asked when SearchFTS answers no row: the plain index — BM25 over
+// a chunk's text as written — with the text as written, over the same filter. The normaliser cuts a term where a
+// capital stands or a digit meets a letter, so an identifier glued in lower case (memorylist) is one term here and
+// the stem of nothing in the normalised words: the plain index finds it. No statement is sent when the answer would
+// be the one the word search gave — the normalisation off, or a chunk waiting for its normalised words, the text
+// being read then — nor when the text names no term or the filter keeps nothing allowed. Its score is the plain
+// index's own, never merged with the normalised words': the two are not one measure. No row is nil, not an error.
+func (s *Store) SearchFTSAsWritten(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+	if !s.norm || !hasTerm(text) {
 		return nil, nil
 	}
-	orderWords(hits)
-	return hits, nil
+	allowed, ok := allowedBundles(f)
+	if !ok || limit <= 0 {
+		return nil, nil
+	}
+	if s.normErr != nil {
+		return nil, s.normErr
+	}
+	if s.wordsReadText(ctx) {
+		return nil, nil // the word search read the text as written: asked again, it would answer the same
+	}
+	hits, err := s.wordsStatement(`k.text`, wordsIndex, text, f, allowed, limit).hits(ctx, s.db, "word search as written")
+	if err != nil {
+		return nil, err
+	}
+	return scored(hits), nil
 }
 
 // The similar-words fallback: the chunks nearest to the query by trigram similarity, over the normalised words and
@@ -164,10 +272,12 @@ const (
 
 // SearchSimilar answers the chunks nearest to the text by trigram similarity, most similar first, over the
 // normalised words and the filter the two searches share. It runs when the word search answers no row: a query
-// one letter off a word. The query is made by the normaliser of the column it is read against, and the index the
-// migration 0017 builds over that column answers the <% operator. The normalisation off, the column stands empty
-// and nothing is answered: the fallback reads no chunk's text and no index of it. A chunk that waits for its
-// normalised words is not among the answers. The score is the similarity, 0 to 1.
+// one letter off a word. The query is made by the normaliser of the column it is read against, by the term's own
+// form alone (normWordsOfTerm): the stems a term would gain beside its own in the word search are not
+// alternatives here, and the index the migration 0017 builds over that column answers the <% operator. The
+// normalisation off, the column stands empty and nothing is answered: the fallback reads no chunk's text and no
+// index of it. A chunk that waits for its normalised words is not among the answers. The score is the
+// similarity, 0 to 1.
 func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter) ([]store.Hit, error) {
 	if !s.norm || !hasTerm(text) {
 		return nil, nil
@@ -180,11 +290,11 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 		return nil, s.normErr
 	}
 	q := &stmt{}
-	query := q.param(s.normWords(text))
+	query := q.param(s.normWordsOfTerm(text))
 	similarity := `word_similarity(` + query + `, k.text_norm)`
-	q.sql = hitColumns + similarity + hitFrom + ` WHERE ` + query + ` <% k.text_norm`
-	q.filter(f, allowed)
-	q.add(` ORDER BY ` + similarity + ` DESC LIMIT ` + strconv.Itoa(similarLimit))
+	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm`
+	s.filter(q, f, allowed)
+	q.add(` ORDER BY ` + similarity + ` DESC, ` + theRowKey + ` LIMIT ` + strconv.Itoa(similarLimit))
 	hits, err := s.similarStatement(ctx, q)
 	if err != nil {
 		return nil, err
@@ -192,7 +302,7 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 	if len(hits) == 0 {
 		return nil, nil
 	}
-	orderWords(hits)
+	orderHits(hits)
 	return hits, nil
 }
 
@@ -219,21 +329,36 @@ func (s *Store) similarStatement(ctx context.Context, q *stmt) ([]store.Hit, err
 
 // wordsStatement is the statement of the word search over one column, text or text_norm, through the index over it.
 // The score is the negative BM25, so the best rows come first; a row without the column scores NULL, not zero.
-func (*Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
+func (s *Store) wordsStatement(column, indexName, asked string, f *store.Filter, allowed []string, limit int) *stmt {
 	q := &stmt{}
 	query, index := q.param(asked), q.param(indexName)
 	rank := column + ` <@> to_bm25query(` + query + `, ` + index + `)`
-	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + hitFrom + ` WHERE true`
-	q.filter(f, allowed)
-	q.add(` ORDER BY ` + rank + ` LIMIT ` + q.param(limit))
+	q.sql = hitColumns + `-COALESCE(` + rank + `, 0)` + rankedFrom + ` WHERE true`
+	s.filter(q, f, allowed)
+	q.add(` ORDER BY ` + rank + `, ` + theRowKey + ` LIMIT ` + q.param(limit))
 	return q
 }
 
-// hitColumns and hitFrom are what each search reads of a hit: the chunk's, its concept's and its bundle's slug.
+// theRowKey is the second key of every search's statement: among rows at one score — one distance, one rank, one
+// similarity — the bundle's slug, then the concept's path, then the chunk's place, in bytes whatever the database's
+// collation, as Go compares them (byPath). So a statement's page is the same rows whatever plan answered it, and the
+// order Go reads from it is the statement's own.
+const theRowKey = `b.slug COLLATE "C", c.path COLLATE "C", k.ord`
+
+// hitColumns, hitFrom and rankedFrom are what a search reads of a hit — the chunk's, its concept's and its bundle's slug, the
+// concept's body head and the join
+// that gives it: a chunk, its concept (one in the trash is not joined) and its bundle. hitFrom is a join the planner orders as it will: the
+// grep's, whose order no index serves. rankedFrom is for the searches an index orders — the vector search, the word search and the similar
+// words: the chunk leads and its concept is read by its key behind it. Its subquery stands as one — OFFSET 0 keeps the planner from
+// flattening it into a join it may turn around — because `deleted_at` is a column the statistics do not know until the table is analysed
+// again: a live concept is estimated as one row, and the planner would begin from the concepts, read the chunks through their key and sort
+// them, the index serving nothing of the order. The plan tests pin the vector search's walk of its index.
 const (
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
-	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, `
-	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id`
+	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, ` + bodyHead + `,`
+	hitFrom    = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
+	rankedFrom = ` FROM chunks k JOIN LATERAL (SELECT ` + conceptColumns + ` FROM concepts c
+		WHERE c.id = k.concept_id AND c.deleted_at IS NULL OFFSET 0) c ON true JOIN bundles b ON b.id = c.bundle_id`
 )
 
 // hits runs the statement, whose last column is the score, and reads one hit a row.
@@ -251,7 +376,7 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 			raw   []byte
 		)
 		if err := rows.Scan(&h.Ord, &h.Heading, &h.Text, &h.EmbeddingModel,
-			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &score); err != nil {
+			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &h.BodyHead, &score); err != nil {
 			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		var d conceptData
@@ -271,20 +396,19 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 	return hits, nil
 }
 
-// orderHits puts a vector search's hits in the promised order: the nearest first, among equal scores the older
-// concept first, then the chunk's place. The index returns equal distances in its own order.
+// orderHits puts a search's hits in the promised order: the best score first — the nearest for the vectors, the
+// best rank for the words — and among equal scores theRowKey's order. The index returns equal scores in its own
+// order, and the score Go reads is rounded to float32 where the statement's was wider.
 func orderHits(hits []store.Hit) {
 	slices.SortStableFunc(hits, func(a, b store.Hit) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
+		return cmp.Or(cmp.Compare(b.Score, a.Score), byPath(&a, &b))
 	})
 }
 
-// orderWords puts a word search's hits in the promised order: the best score first, among equal scores the path,
-// the concept, the chunk's place.
-func orderWords(hits []store.Hit) {
-	slices.SortStableFunc(hits, func(a, b store.Hit) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
-	})
+// byPath is the row's stable key: the bundle's slug, the concept's path, the chunk's place — the statements' second
+// key, in bytes. Every Go ranking of a search ends with it.
+func byPath(a, b *store.Hit) int {
+	return cmp.Or(cmp.Compare(a.BundleSlug, b.BundleSlug), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Ord, b.Ord))
 }
 
 // hasTerm reports whether the text has a letter or a digit: a query of anything else names no term.

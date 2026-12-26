@@ -291,7 +291,7 @@ func (s *Service) writeFile(ctx context.Context, tok *store.Token, b *store.Bund
 	var row, stored *store.Concept
 	for attempts := 0; attempts < writeAttempts; {
 		attempts++
-		next, met, stored, err := s.decideConcept(ctx, tok, repo, b, p, c, nil, false)
+		next, met, stored, err := s.decideConcept(ctx, tok, repo, b, p, c, nil, false, false)
 		row = met
 		if err == nil {
 			so := storeWrite(tok, &o, next, stored, bundleManifest(b))
@@ -331,7 +331,7 @@ func (s *Service) writeFile(ctx context.Context, tok *store.Token, b *store.Bund
 
 // sendFile sends the one request of a file — the blob and the concept under the options of its write — and
 // answers what came of it: the concept's path and version, the file's row and the text's figures.
-func (s *Service) sendFile(ctx context.Context, repo store.Store, tok *store.Token, b *store.Bundle, src *spooled, row *store.Concept, so *store.WriteOptions, text FileText) (*File, error) {
+func (s *Service) sendFile(ctx context.Context, repo store.Files, tok *store.Token, b *store.Bundle, src *spooled, row *store.Concept, so *store.WriteOptions, text FileText) (*File, error) {
 	if err := src.rewind(); err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (s *Service) sendFile(ctx context.Context, repo store.Store, tok *store.Tok
 	if err != nil {
 		return nil, fmt.Errorf("put file: %w", err)
 	}
-	if _, _, err := s.written(ctx, b, row, res); err != nil {
+	if _, _, err := s.written(ctx, b, row, res, false); err != nil {
 		return nil, err
 	}
 	return &File{Path: row.Path, Version: res.Version, SHA256: m.SHA256, Bytes: m.Size, Text: text, Chunks: len(so.Chunks)}, nil

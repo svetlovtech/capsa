@@ -45,7 +45,7 @@ go vet ./...
 
 ## Tests
 
-Four kinds — unit, with the test server, live, over private material — each
+The kinds — unit, with the test server, over private material — each
 said by what it calls: [AGENTS.md](AGENTS.md) §5, rule 8.
 
 ```bash
@@ -104,7 +104,7 @@ bug even when the tests pass. The two a contributor meets first:
 1. **Never log content, query text or secrets.** Log lines carry identifiers
    (bundle slug, concept path, token name) and counts.
 2. **All content reads and writes go through `internal/store`.** It is the only
-   package that reads or writes a node's content; the service asks it and never
+   package that reads or writes a concept's content; the service asks it and never
    speaks to the database itself.
 
 ## Commit style
@@ -112,27 +112,67 @@ bug even when the tests pass. The two a contributor meets first:
 [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`.
 Types in use: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`.
 The scope is the package or the command: `feat(mcp): add a limit to memory_list`.
-The subject is imperative, 50 characters or fewer; the body says why. Reference
-an issue with a closing keyword (`closes #12`) so it closes on merge.
+The subject names one change in a line, imperative, at most 120 characters; the
+body says why. Reference an issue with a closing keyword (`closes #12`) so it
+closes on merge.
 
 ## Pull requests
 
 1. Fork, branch from `main` (`feat/short-name`), commit, push.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the
    user, not what the diff contains.
-3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences
-   of the bundled modules, `go test -race -shuffle=on` with a test database,
-   the coverage gate, govulncheck, the GoReleaser config, a build of every
-   release target, the packages that need no server on Windows, macOS and
-   Linux (`cli-platforms`, built as the release builds them; what needs a
-   server, or what cannot stand on that system's filesystem, skips there and
-   is counted, never passed), the smoke test. The title
-   is a Conventional Commit, and a
-   change under `.github/` passes actionlint and zizmor too (the `Workflows`
+3. CI (`.github/workflows/ci.yml`) must be green. It runs fourteen jobs; when
+   one is red, this is what it ran and what to do:
+
+   - `lint` — `go mod tidy` leaves no diff, `go vet`, `gofmt` and `goimports`
+     through `golangci-lint fmt`, then the linter: run `make lint` and fix what
+     it names.
+   - `test` — the whole suite with `-race -shuffle=on` against the database
+     image built from the tree, no test of the stores skipped, and the coverage
+     gate at 70 %: run the test it names with a server configured, and add a
+     test when the total fell.
+   - `thirdparty` — the licence of every bundled module and its NOTICE file: a
+     new dependency gets its signature in `scripts/thirdparty.sh` and its NOTICE
+     under `docs/licenses/notices/`.
+   - `govulncheck` — the vulnerabilities in the code paths the module calls:
+     raise the module the finding names.
+   - `release-config` — `goreleaser check`: repair `.goreleaser.yml`.
+   - `build` — a build of every release target, linux, darwin and windows on
+     amd64 and arm64: build again with that `GOOS` and `GOARCH`.
+   - `cli-platforms` — the packages that need no server, tested on Windows,
+     macOS and Linux as the release builds them (what needs a server, or what
+     cannot stand on that system's filesystem, skips there and is counted,
+     never passed): the runner names the test — make it skip by what it calls,
+     or move it to a package that needs a server.
+   - `smoke` — the binary built and run end to end against a throwaway
+     container (`scripts/smoke.sh`): run `make smoke`.
+   - `scripts` — shellcheck over `scripts/*.sh` at every severity: fix the
+     finding; a suppression names the code and the reason on its line, and
+     `scripts/install.sh` takes none.
+   - `pr-hygiene` — the title is a Conventional Commit, and a change to a
+     `.go` file or `go.mod` changes `CHANGELOG.md` too or carries the label of
+     point 5: retitle, or add the line or the label.
+   - `links` — every relative link of the documents is a file of the tree
+     (`scripts/doc-links.py`; the external links are a report, never a red
+     build): point the link at the file.
+   - `registry-entry` — `server.json` against the official MCP Registry schema,
+     and the unit tests of the scripts the workflows run: repair the entry or
+     the script.
+   - `fuzz` — twenty seconds a target of `okf/` when the pull request touches
+     it: commit the failing input from the job's artifact under
+     `okf/testdata/fuzz/` with the fix, and never disable a target.
+   - `next-go` — the build and `go vet` on the newest stable Go, whatever
+     `go.mod` names: fix what the newer toolchain found; `go.mod` keeps its
+     version.
+
+   A change under `.github/` passes actionlint and zizmor too (the `Workflows`
    workflow). A red test step is the failing test itself; read its output.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice,
-   and the README when a flag, a variable or a tool changes.
+   or give the pull request the label `no-changelog` when no user would notice
+   — given at the creation (`gh pr create … --label no-changelog`): the job
+   reads the label from the event that opened the pull request. Update the
+   README when a flag, a variable or a tool changes.
 
 ## Security reports
 

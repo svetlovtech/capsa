@@ -60,7 +60,7 @@ func (s *Store) SearchLiteral(ctx context.Context, slug string, q store.LiteralQ
 func (s *Store) literalConcepts(ctx context.Context, slug string, allowed []string, pos store.LiteralPos, f *store.Filter) ([]store.LiteralConcept, error) {
 	query := `SELECT c.key, c.path, COALESCE(c.data->>'content', ''), (c.data->>'stale_after')::bigint,
 			COALESCE((c.data->>'stale_malformed')::boolean, false)
-		FROM concepts c WHERE c.key >= $1 AND c.key < $2`
+		FROM concepts c WHERE c.key >= $1 AND c.key < $2 AND c.deleted_at IS NULL`
 	args := []any{max(pos.Key, slug+"/"+f.PathPrefix), bundleEnd(slug)}
 	if len(allowed) > 0 {
 		args = append(args, allowed)

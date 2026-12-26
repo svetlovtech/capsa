@@ -7,8 +7,11 @@ import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
 import Misses from './misses.jsx'
-import { MISS_DAYS, askOf, takeAsk } from './misses-data.js'
+import { MISS_DAYS, askOf, onAsk, takeAsk } from './misses-data.js'
 import * as walker from './walker.js'
+import { InspectSwitch, useInspect } from './inspect.jsx'
+import { withInspect } from './inspect.js'
+import { piecesOf, readWords } from './search-mark.js'
 
 // The search playground: the query an agent sent, run leg by leg — the
 // vectors and the words — with every hit's score, its source and the search's
@@ -39,7 +42,14 @@ const LIMITS = [1, 5, 10, 20, 50]
 
 const number = (n, digits = 3) => (typeof n === 'number' ? n.toFixed(digits) : '—')
 
-function Hit({ hit, place, onMore }) {
+// Hit is one hit of a leg: its place, the scores, the chip of its leg — and its snippet with the query's
+// terms marked (search-mark.js), the whole passage under «More» where the snippet is a part of it, and the
+// document's counters of use beside its path — «never opened» where none stand, and «Counters unavailable»
+// where the answer says the read failed (unavailable: the answer's reads_unavailable). Exported for the render
+// test.
+export function Hit({ hit, place, onMore, query, unavailable }) {
+  // The snippet is marked as React children, never as an HTML string: a mark is the term as the snippet holds it.
+  const snippet = piecesOf(hit.snippet, query)
   return (
     <li className="hit">
       <div className="hit-margin">
@@ -54,11 +64,18 @@ function Hit({ hit, place, onMore }) {
       </div>
       <div className="hit-body">
         {hit.heading && <p className="hit-heading">{hit.heading}</p>}
-        <p className="hit-text">{hit.text}</p>
+        <p className="hit-text">{snippet.map((piece, i) => (typeof piece === 'string' ? piece : <mark key={i}>{piece.mark}</mark>))}</p>
+        {hit.snippet && hit.snippet !== hit.text && (
+          <details className="hit-more">
+            <summary>More</summary>
+            <p className="hit-text">{hit.text}</p>
+          </details>
+        )}
         <p className="hit-meta">
           <span className="hit-path">
             {hit.bundle}/{hit.path}
           </span>
+          <span className="hit-reads">{readWords(hit.reads, unavailable)}</span>
           <span>
             {hit.type} · {hit.status} · {hit.trust_tier} · v{hit.version} · chunk {hit.ord}
           </span>
@@ -112,7 +129,14 @@ function Leg({ leg, state, onMore, onOpen }) {
           ) : (
             <ol className="hits" onClick={onOpen}>
               {res.hits.map((hit, i) => (
-                <Hit key={`${hit.bundle}/${hit.path}/${hit.ord}`} hit={hit} place={i + 1} onMore={onMore} />
+                <Hit
+                  key={`${hit.bundle}/${hit.path}/${hit.ord}`}
+                  hit={hit}
+                  place={i + 1}
+                  onMore={onMore}
+                  query={state.query}
+                  unavailable={res.reads_unavailable}
+                />
               ))}
             </ol>
           )}
@@ -198,6 +222,8 @@ export default function SearchScreen({ me }) {
   const [replayError, setReplayError] = useState(null)
   // denied: a row was asked of a session that is not answered the query log.
   const [denied, setDenied] = useState(false)
+  // Inspect is the console's one switch (inspect.js): read at the render the search runs in.
+  const inspect = useInspect()
 
   // base is the base the search is of: the picker's for a search of the
   // user's own, and a row's own for a row of the list under the hits — never
@@ -212,9 +238,11 @@ export default function SearchScreen({ me }) {
     await Promise.all(
       chosen.map(async (id) => {
         try {
-          const result = await api.get(`/api/admin/search?${params}&mode=${id}`)
+          // Inspect: not logged and counted as no show while the switch is on.
+          const result = await api.get(withInspect(`/api/admin/search?${params}&mode=${id}`, inspect))
           if (request !== replay.current) return
-          setAnswers((a) => ({ ...a, [id]: { status: 'done', result } }))
+          // The query stays with the answer: the hits' snippets are marked by the words that ran, never by the field's.
+          setAnswers((a) => ({ ...a, [id]: { status: 'done', result, query } }))
         } catch (err) {
           if (request !== replay.current) return
           setAnswers((a) => ({ ...a, [id]: { status: 'failed', error: err } }))
@@ -268,6 +296,29 @@ export default function SearchScreen({ me }) {
   useEffect(() => {
     if (ask) run(ask.text, ask.legs)
   }, [])
+
+  // An ask handed while this screen stands mounted — from the bell's panel,
+  // open over the screen it leads to — runs as the first mount's does: the
+  // words, the legs logged and the base go to the fields and the search is
+  // asked at once, over a result the screen restores from the way back as over
+  // none. The listener stands whatever the screen restored: the ref keeps the
+  // latest `run`, with the reranker and the limit as they stand now, and a
+  // search in flight is ended by it as by a request of the user's own.
+  const latestRun = useRef(null)
+  latestRun.current = run
+  useEffect(
+    () =>
+      onAsk((handed) => {
+        setText(handed.text)
+        setLegs(handed.legs)
+        setBundle(handed.bundle)
+        // The ask replaces whatever a lookup of the log left: its failure and its retry, or its refusal.
+        setReplayError(null)
+        setDenied(false)
+        latestRun.current(handed.text, handed.legs, undefined, handed.bundle)
+      }),
+    [],
+  )
 
   // A row of the block under the hits: its words run here, in the legs its
   // search was logged with and in its own base — the picker then shows the
@@ -350,6 +401,7 @@ export default function SearchScreen({ me }) {
             </select>
           </label>
           <BundlePicker value={bundle} onChange={setBundle} bundles={bundles} />
+          <InspectSwitch />
           <button type="submit" className="btn btn-primary" disabled={!text.trim() || !legs.length}>
             {icon('search')}Search
           </button>
@@ -368,6 +420,7 @@ export default function SearchScreen({ me }) {
         heading="What they asked and did not find"
         id="search-misses"
         onAsk={askRow}
+        admin={admin}
         head={
           <div className="miss-window" role="group" aria-label="The window of the list">
             {MISS_DAYS.map((d) => (

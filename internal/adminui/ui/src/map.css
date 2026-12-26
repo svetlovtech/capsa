@@ -56,6 +56,7 @@
 }
 
 .map-search {
+  position: relative; /* the finder's list stands under the box */
   display: flex;
   flex: 1 1 16rem;
   align-items: center;
@@ -87,6 +88,142 @@
   gap: var(--space-1);
 }
 
+/* The finder's list: under the box, the choice marked; the box keeps the focus. */
+.map-matches {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  left: 0;
+  z-index: 2;
+  max-height: 19rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-dialog);
+}
+.map-match {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+.map-match-title {
+  color: var(--color-fg);
+  font: 600 var(--type-control) var(--font-body);
+}
+.map-match-path {
+  color: var(--color-muted);
+  font-size: var(--type-control);
+}
+.map-match:is(.is-chosen, :hover) {
+  background: var(--color-accent-soft);
+}
+.map-match.is-none {
+  color: var(--color-muted);
+  cursor: default;
+  font: var(--type-control) var(--font-body);
+}
+/* The path between two stars: a caption under the canvas, each of its stars a
+   link that opens it; the second end is the finder's box again. */
+.map-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--color-fg);
+  font: var(--type-control) var(--font-body);
+}
+/* A path's caption is never wider than the page. Its hops are one run of text
+   that may be narrower than what it says, and a title wraps where it must. A
+   star without a title is its path: each segment a box that cannot break
+   inside (.map-path-seg), so the break stands after a slash alone, and a
+   segment wider than the caption scrolls inside its own hop, whose ring
+   nothing clips: the caption is no scroll container. The hop is the top of
+   its line, so a path of several lines is read from its first. */
+.map-path > span {
+  min-width: 0;
+  max-width: 100%;
+}
+.map-path-hop {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.15em;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.map-path-hop.is-path {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* A segment of a path is a box that cannot break inside: a hyphen or a dot in
+   it is no break, whatever the browser's rule says, and the path breaks after
+   its slashes alone. A segment wider than the hop overflows its box and
+   scrolls with the hop; its underline is the hop's own. */
+.map-path-seg {
+  display: inline-block;
+  white-space: nowrap;
+  text-decoration: inherit;
+}
+.map-path-hop:disabled {
+  color: var(--color-muted);
+  cursor: default;
+}
+/* Back and Forward: the trail of the stars opened in turn. */
+.map-trail {
+  display: flex;
+  gap: var(--space-1);
+}
+/* A constellation of the legend's list is a button: it frames and lights its
+   stars. A kind is a button too: pressed, the stars of the other kinds are
+   dimmed, as a search leaves them — several stand pressed at once. */
+/* A swatch of the legend and of its two lists is a named target of 24px at
+   least, as the console's small buttons are: a single-line one is 21px by its
+   text alone. */
+.map-constellation,
+.map-kind {
+  padding: 0 var(--space-1);
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.map-constellation:is(:hover, :focus-visible, [aria-pressed='true']) {
+  background: var(--color-accent-soft);
+}
+/* A kind shows its state as the segmented controls beside the legend do: a
+   hover lifts it onto the surface; pressed — «All kinds» when no kind is — it
+   sits on the accent wash in the accent's colour, and its dot keeps its own; a
+   keyboard focus is the console's ring on a button. */
+.map-kind:hover {
+  background: var(--color-surface);
+}
+.map-kind[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+.map-kind:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 /* The legend under the search. */
 .map-legend {
   display: flex;
@@ -109,15 +246,16 @@
   vertical-align: -1px;
 }
 
+/* The path between two stars, as the flat Map lights it: the accent's dot.
+   The rule stands after .map-key, whose ink won when it stood before. */
+.map-key-path {
+  background: var(--color-accent);
+}
+
 /* A constellation: a haze at the sky's hue on the canvas, named in the legend
    by its hub and its count of stars. */
 .map-key-haze {
   background: var(--haze-key);
-}
-/* The line of the constellations begins on its own row, so the keys before it
-   keep theirs and the legend keeps its height: three names are written. */
-.map-constellations {
-  flex-basis: 100%;
 }
 .map-key-draft {
   opacity: 0.45;
@@ -153,6 +291,45 @@
 
 .map-key-type {
   background: oklch(var(--star-key-l) var(--star-chroma) var(--star-hue));
+}
+
+/* Two lists under the legend — the constellations and the hubs — each a way
+   into the galaxy: one row until its summary opens it, then a row of buttons
+   that wraps, never a scroll of its own on a page that scrolls. A page wide
+   enough sets them beside one another. */
+.map-indexes {
+  display: grid;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-2);
+}
+
+@media (min-width: 960px) {
+  .map-indexes {
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  }
+}
+
+.map-index summary {
+  padding: var(--space-2) 0;
+  color: var(--color-muted);
+  font-size: var(--type-body);
+  cursor: pointer;
+}
+
+.map-index-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A hub's title is cut by no edge: a long one wraps inside its button. */
+.map-index-list .map-constellation {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 /* The map and, when a click opened one, the concept beside it. */
@@ -261,6 +438,12 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
+}
+/* A title without a break wraps in the reader's head: the heading may be
+   narrower than what it says, and the page is not widened by it. */
+.map-reader-head > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .map-reader-path {
@@ -439,9 +622,16 @@
   cursor: pointer;
 }
 .graph-picker:is(:hover, :focus-visible),
-.graph-controls button:is(:hover, :focus-visible) {
+.graph-controls button:not(:disabled):is(:hover, :focus-visible) {
   border-color: var(--signal-soft);
   color: var(--signal-soft);
+}
+/* «Turn» where the galaxy would not turn — a search, a star opened, a
+   constellation chosen — as a disabled .btn stands: faded, its pointer
+   not-allowed, and no colour on hover. */
+.graph-controls button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .map-split:fullscreen {
   overflow: auto;
@@ -490,6 +680,32 @@
 .graph-label.is-constellation {
   background: color-mix(in oklab, var(--poster) 62%, transparent);
   color: var(--poster-ink);
+  font-weight: 600;
+}
+/* The tour's caption: over the canvas, at its foot on the left, in the
+   poster's ink — the stop's title heavier, on a row of its own and cut with
+   an ellipsis, and its counts under it, whole and wrapping: a long title
+   never covers them. It catches no pointer. */
+.graph-caption {
+  position: absolute;
+  inset: auto auto var(--space-3) var(--space-3);
+  max-width: calc(100% - 12rem);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--poster-track);
+  border-radius: var(--radius-sm);
+  background: var(--poster);
+  color: var(--poster-ink);
+  font-size: var(--type-control);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.graph-caption strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
 }
 .graph-card {

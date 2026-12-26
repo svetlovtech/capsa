@@ -53,6 +53,9 @@ type OpenAI struct {
 	host string
 	// backoff is the base wait between retries.
 	backoff time.Duration
+	// after is the timer the wait between two attempts goes by, time.After; a test of the package replaces it with a
+	// clock of its own, as it does backoff.
+	after func(time.Duration) <-chan time.Time
 	// attempts is OpenAIConfig.Attempts, the default applied.
 	attempts int
 }
@@ -70,17 +73,20 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // NewOpenAI validates the configuration and returns the provider.
 func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
+	// The predicates read the address and the model as written - each trims once; the two lines after are that same trim,
+	// kept on every path as it stood.
+	base, model := cfg.BaseURL, cfg.Model
 	cfg.BaseURL = strings.TrimSuffix(strings.TrimSpace(cfg.BaseURL), "/")
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	switch {
-	case cfg.BaseURL == "":
-		return nil, errors.New("embed: embeddings base URL is required")
-	case cfg.Model == "":
-		return nil, errors.New("embed: embeddings model is required")
+	case requireBaseURL(base) != nil:
+		return nil, fmt.Errorf("embed: %w", ErrBaseURLRequired)
+	case requireModel(model) != nil:
+		return nil, fmt.Errorf("embed: %w", ErrModelRequired)
 	case cfg.Dim <= 0:
 		return nil, errors.New("embed: embeddings dimension must be positive")
-	case cfg.DataCollection != "" && cfg.DataCollection != DenyDataCollection:
-		return nil, fmt.Errorf("embed: embeddings data collection must be %q or empty, got %q", DenyDataCollection, cfg.DataCollection)
+	case requireDataCollection(cfg.DataCollection) != nil:
+		return nil, fmt.Errorf("embed: %w, got %q", ErrDataCollection, cfg.DataCollection)
 	}
 	if cfg.Batch <= 0 {
 		cfg.Batch = defaultBatch
@@ -97,7 +103,7 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	if attempts <= 0 {
 		attempts = maxAttempts
 	}
-	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second, attempts: attempts, host: usage.HostOf(cfg.BaseURL)}, nil
+	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second, after: time.After, attempts: attempts, host: usage.HostOf(cfg.BaseURL)}, nil
 }
 
 // Name identifies the provider by its model.
@@ -209,7 +215,7 @@ func (p *OpenAI) request(ctx context.Context, batch []string, kind Kind) ([][]fl
 	if err != nil {
 		return nil, err
 	}
-	return p.withRetries(ctx, body, len(batch), kind)
+	return p.withRetries(ctx, len(batch), func() ([][]float32, error) { return p.post(ctx, body, len(batch), kind) })
 }
 
 func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
@@ -227,7 +233,9 @@ func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
 	return body, nil
 }
 
-func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int, kind Kind) ([][]float32, error) {
+// withRetries is the attempts of one request of either path: ask is the exchange — the text's or the pictures' —
+// and want how many vectors it asked for.
+func (p *OpenAI) withRetries(ctx context.Context, want int, ask func() ([][]float32, error)) ([][]float32, error) {
 	var lastErr error
 	for attempt := range p.attempts {
 		if attempt > 0 {
@@ -235,10 +243,10 @@ func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int, kind Ki
 			select {
 			case <-ctx.Done():
 				return nil, fmt.Errorf("embeddings cancelled: %w", ctx.Err())
-			case <-time.After(wait):
+			case <-p.after(wait):
 			}
 		}
-		vecs, err := p.post(ctx, body, want, kind)
+		vecs, err := ask()
 		if err == nil {
 			return vecs, nil
 		}
@@ -266,6 +274,17 @@ func retryWait(lastErr error, backoff time.Duration, attempt int) time.Duration 
 func Retryable(err error) bool {
 	if se, ok := errors.AsType[*statusError](err); ok {
 		return se.retryable
+	}
+	_, cut := errors.AsType[*transportError](err)
+	return cut
+}
+
+// IsDown reports whether a provider's failure is one time can change: an exchange that ran out of its time or did
+// not complete — a connection refused or dropped — or a server error, 5xx. A 4xx is not down: the same refusal
+// comes back as long as the configuration stands. A caller's cancellation is neither.
+func IsDown(err error) bool {
+	if se, ok := errors.AsType[*statusError](err); ok {
+		return se.status >= 500
 	}
 	_, cut := errors.AsType[*transportError](err)
 	return cut

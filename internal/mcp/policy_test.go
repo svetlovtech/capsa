@@ -40,6 +40,7 @@ func TestAReadOnlyBundleRefusesEveryToolThatWrites(t *testing.T) {
 	calls := []struct{ tool, args string }{
 		{toolMemoryStore, `{"bundle":"kb","path":"notes/new","content":"---\ntype: Note\ntitle: New\ndescription: A note.\n---\n# New\n\nText.\n"}`},
 		{toolMemoryEdit, `{"bundle":"kb","path":"notes/kept","section":"Kept","content":"Changed."}`},
+		{toolMemoryRestore, `{"bundle":"kb","path":"notes/kept"}`},
 		{toolTaskCreate, `{"bundle":"kb","title":"made"}`},
 		{toolTaskClaim, `{"bundle":"kb","path":"tasks/t"}`},
 		{toolTaskNote, `{"bundle":"kb","path":"tasks/t","text":"a note"}`},

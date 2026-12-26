@@ -15,7 +15,7 @@ No model is called and nothing is written.
 
 The brief, in this order:
 
-1. The token: its name, and the bundles it may read.
+1. The token: its name, and the bases it may read.
 2. The open and the in-progress tasks of the bundle named: a path, a status, and the time of the last change or of the claim.
 3. The last changes of the token's reach, newest first: an age, a kind, a path and the actor.
 4. What the agents asked in the last seven days and did not find — when there is one: the counts of the window and the first words of the list, each with how often it was asked. With `--format json` it is the object `unanswered`; nothing when every search found something.

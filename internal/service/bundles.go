@@ -54,6 +54,23 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	return out, nil
 }
 
+// ListBundlesFor is ListBundles under the token's restriction: a bundle the token may not touch is left out,
+// as every read of it answers that it is not there (visible). The listing route's one draw of the restriction.
+func (s *Service) ListBundlesFor(ctx context.Context, tok *store.Token) ([]BundleInfo, error) {
+	out, err := s.ListBundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept := out[:0]
+	for i := range out {
+		b := store.Bundle{ID: out[i].ID, Slug: out[i].Slug}
+		if visible(tok, &b) == nil {
+			kept = append(kept, out[i])
+		}
+	}
+	return kept, nil
+}
+
 // countsOfOwnBases reads the counts of the bases that live in a database of their own in that database: one
 // request a database, in the registry's order. With the setting off none does, and nothing is asked. A database
 // that cannot be opened leaves its bases' counts as the home's row of them — zeros — and the log names the base;
@@ -139,9 +156,15 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
 	// A base in a database of its own is made before the concept's request — never inside it: its database stands
-	// when the request is sent to it. A write refused after this leaves the base, empty.
-	b, _, err = s.makeIfOwn(ctx, tok.Name, s.draftBundle(slug, "", ""))
-	return b, err
+	// when the request is sent to it. A write refused after this leaves the base, empty. Only that making is the
+	// service's to say: in the home the draft's flag stays off, and the store's write answers whether its own
+	// request made the bundle's row.
+	b, made, err := s.makeIfOwn(ctx, tok.Name, s.draftBundle(slug, "", ""))
+	if err != nil {
+		return nil, err
+	}
+	b.Made = made
+	return b, nil
 }
 
 // draftBundle is a bundle no request has stored yet: at the version capsa consumes, with this server's settings.
@@ -189,9 +212,9 @@ func recordOf(b *store.Bundle) bundleRecord {
 // importTarget is the bundle an import writes into: a stored one, or a draft that its first stored concept creates
 // — in a database of its own when bases have one, made before the first request. A stored bundle's record is
 // refreshed when the directory says something else, by one request of its own, sent unawaited: the sequence's one
-// awaited write is the audit row that ends it (store/doc.go). The answer is the stored bundle, and it says whether a
-// record was written — the bundle changed then. A record that already says what the import would write is not sent
-// — not in the home, and not in the database of a base of its own.
+// awaited write is the audit row that ends it (internal/store/postgres/audit_write.go). The answer is the stored
+// bundle, and it says whether a record was written — the bundle changed then. A record that already says what the
+// import would write is not sent — not in the home, and not in the database of a base of its own.
 //
 // manifest is what the imported index.md states. Nil is a file that stated none readably (CAPSA-W008): a stored
 // bundle then keeps the manifest it had. The defaults take the bundle's away — the store says what the last

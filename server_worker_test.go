@@ -1,13 +1,15 @@
 package capsa
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed/embedtest"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -67,7 +71,7 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
-	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	_, tok, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	// A claim stores `lease_until`; the fixture moves it into the past with the server's own clock.
 	expire := func(conceptPath string) {
@@ -113,9 +117,9 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 	const password = "a password long enough"
-	u, err := srv.svc.AddUser(t.Context(), "cli:user", "alice", password)
+	u, err := srv.svc.Console().AddUser(t.Context(), "cli:user", "alice", password)
 	require.NoError(t, err)
-	live, _, err := srv.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	live, _, err := srv.svc.Console().Login(t.Context(), "alice", password, "127.0.0.1")
 	require.NoError(t, err)
 	// A session that ended before it was made, behind the service: the server's clock has it ran out.
 	sum := sha256.Sum256([]byte("ran-out"))
@@ -128,7 +132,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
 	const line = "sessions removed whose end passed"
 	logs.waitLog(t, line)
-	n, err := srv.svc.ExpireSessions(t.Context())
+	n, err := srv.svc.Console().ExpireSessions(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, n, "the worker's pass took it at start")
 
@@ -136,14 +140,14 @@ func TestWorkerExpiresSessions(t *testing.T) {
 	_, err = st.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
 	require.NoError(t, err)
 	logs.waitLog(t, line)
-	n, err = srv.svc.ExpireSessions(t.Context())
+	n, err = srv.svc.Console().ExpireSessions(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, n, "the next pass took it")
 
 	cancel()
 	<-done
 	// The live one stands.
-	tok, err := srv.svc.SessionToken(t.Context(), live)
+	tok, err := srv.svc.Console().SessionToken(t.Context(), live)
 	require.NoError(t, err)
 	assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
 }
@@ -366,7 +370,7 @@ func TestWorkerPrunesTheJournal(t *testing.T) {
 			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
 			for _, s := range tt.seeded {
 				for range s.n {
-					srv.svc.Journal(t.Context(), store.JournalEntry{At: time.Now().Add(-s.ago), TokenID: "tok_prune", Actor: "worker",
+					srv.svc.Journal(t.Context(), &store.JournalEntry{At: time.Now().Add(-s.ago), TokenID: "tok_prune", Actor: "worker",
 						Kind: store.JournalTool, Name: "memory_search", Status: store.JournalAnswered})
 				}
 			}
@@ -394,10 +398,10 @@ func TestWorkerPrunesTheJournal(t *testing.T) {
 // the same, and the chunks wait as they were written.
 func TestWorkerMakesTheNormalisedWordsOfTheChunksThatWait(t *testing.T) {
 	st, _, _ := teststore.StoreOnDB(t)
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	discard := slog.New(slog.DiscardHandler)
 	off := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
 	require.NoError(t, off.Start(context.Background(), st, discard))
-	_, tok, err := off.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	_, tok, err := off.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	const content = "---\ntype: Note\n---\nРезервная копия настраивается файлом.\n"
 	for _, path := range []string{"off/one", "off/two", "off/three"} {
@@ -427,4 +431,203 @@ func TestWorkerMakesTheNormalisedWordsOfTheChunksThatWait(t *testing.T) {
 	stats, err = on.svc.Stats(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, stats.WordsWaiting, "after the pass")
+}
+
+// The worker purges the trash as it keeps the logs: with CAPSA_TRASH_DAYS naming thirty days, the concept in
+// the trash whose delete is thirty-one days old goes for good — its audit row stands under the pass's actor —
+// and the one deleted a moment ago stays; the line says a count and a base, never a path. A Config that names
+// no day — built by hand — purges nothing.
+func TestWorkerPurgesTheTrash(t *testing.T) {
+	const passed = "capsa: no user can sign in to the console" // the first pass's line, written after the purge
+	for _, tt := range []struct {
+		name   string
+		days   int
+		purged bool
+	}{{"thirty days: the older goes, the younger stays", 30, true}, {"no day named: nothing is purged", 0, false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, db, _ := teststore.StoreOnDB(t)
+			srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, TrashDays: tt.days}, nil)
+			logs := logSignal(make(chan string, 64))
+			require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+			ctx := t.Context()
+			b, err := st.UpsertBundle(ctx, "kb", "Knowledge", "what we know", "0.3", nil)
+			require.NoError(t, err)
+			for _, path := range []string{"old/gone", "old/stays"} {
+				sum := sha256.Sum256([]byte(path))
+				in := &store.Concept{BundleID: b.ID, Path: path, Type: "Note", Title: "A note", Status: okf.StatusStable,
+					Content: path, ContentHash: hex.EncodeToString(sum[:])}
+				_, err := st.UpsertConceptIn(ctx, in, b, "seeder", store.WriteOptions{})
+				require.NoError(t, err)
+				_, err = st.TrashConcept(ctx, b.ID, path, store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+				require.NoError(t, err)
+			}
+			_, err = db.ExecContext(ctx, `UPDATE concepts SET deleted_at = now() - interval '31 days' WHERE path = 'old/gone'`)
+			require.NoError(t, err)
+
+			run, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); _ = srv.RunWorker(run) }()
+			logs.waitLog(t, passed)
+			cancel()
+			<-done
+			for {
+				select { // drain: no line carries a path
+				case msg := <-logs:
+					assert.NotContains(t, msg, "old/", "no log line carries a path")
+				default:
+					goto drained
+				}
+			}
+		drained:
+			rows := func(query string) int {
+				var n int
+				require.NoError(t, db.QueryRowContext(ctx, query).Scan(&n))
+				return n
+			}
+			gone := rows(`SELECT count(*) FROM concepts WHERE path = 'old/gone'`)
+			if tt.purged {
+				assert.Zero(t, gone, "the concept older than the setting's days is purged")
+				assert.Equal(t, 1, rows(`SELECT count(*) FROM audit_log WHERE action = 'concept.purge' AND data->>'actor' = 'process:trash-purge'`), "one row, under the pass's actor")
+			} else {
+				assert.Equal(t, 1, gone, "no day named: nothing is purged")
+				assert.Zero(t, rows(`SELECT count(*) FROM audit_log WHERE action = 'concept.purge'`))
+			}
+			assert.Equal(t, 1, rows(`SELECT count(*) FROM concepts WHERE path = 'old/stays'`), "the concept deleted a moment ago stays")
+		})
+	}
+}
+
+// passNames answers the names of a list in their order.
+func passNames(list []workerPass) []string {
+	names := make([]string, 0, len(list))
+	for _, p := range list {
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// passNamed answers the pass of a name in a list.
+func passNamed(t *testing.T, list []workerPass, name string) workerPass {
+	t.Helper()
+	for _, p := range list {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("no pass %q in the list", name)
+	return workerPass{}
+}
+
+// The worker's passes are a list: a pass a row, in the order the worker runs them — the lease janitor first, the
+// plugin's two at their places — the start's passes at the first tick alone, the indexing with a provider alone.
+// The hour's five carry a stamp of their own, a field of the stamps, and run by it. A unit test: the list is built
+// from a Server that started nothing.
+func TestTheWorkersPassesAreAList(t *testing.T) {
+	every := []string{"release-expired-tasks", "expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
+		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins"}
+	start := []string{"relink-at-start", "fill-task-ranks", "note-no-user"}
+	for _, tt := range []struct {
+		name     string
+		provider bool
+		first    bool
+		want     []string
+	}{
+		{"the first tick, with a provider", true, true, slices.Concat(every, start, []string{"make-normalised-words", "move-blobs", "index"})},
+		{"a later tick, with a provider", true, false, slices.Concat(every, []string{"make-normalised-words", "move-blobs", "index"})},
+		{"the first tick, no provider", false, true, slices.Concat(every, start, []string{"make-normalised-words", "move-blobs"})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Server{}
+			if tt.provider {
+				s.embed = embedtest.NewFake(store.VectorDim)
+			}
+			all := s.allPasses(tt.first)
+			assert.Equal(t, tt.want, passNames(all))
+			assert.Len(t, slices.Compact(slices.Sorted(slices.Values(passNames(all)))), len(all), "a pass a row")
+			for _, p := range all {
+				assert.NotNil(t, p.Run, p.Name)
+				assert.Positive(t, p.Bound, "%s: bounded", p.Name)
+			}
+		})
+	}
+
+	s := &Server{}
+	all := s.allPasses(true)
+	inOrder := passNames(all)
+	hourly := map[*time.Time]string{&s.stamps.queryLog: "prune-query-log", &s.stamps.journal: "prune-journal",
+		&s.stamps.versions: "prune-versions", &s.stamps.trash: "purge-trash", &s.stamps.readsWeek: "prune-reads-weekly"}
+	for _, p := range all {
+		if name, ok := hourly[p.Stamp]; ok {
+			assert.Equal(t, name, p.Name, "an hour's pass notes its run in its own field of the stamps")
+		} else {
+			assert.Nil(t, p.Stamp, "%s: a pass of every tick carries no stamp", p.Name)
+		}
+	}
+	// The cadence by the Stamp: never ran or an hour over — due; a moment ago — not.
+	now := time.Now()
+	at := time.Time{}
+	p := workerPass{Name: "hour's", Stamp: &at}
+	assert.True(t, p.Due(now), "never ran")
+	at = now.Add(-queryLogPruneInterval)
+	assert.True(t, p.Due(now), "the hour over")
+	at = now
+	assert.False(t, p.Due(now), "ran a moment ago")
+	assert.True(t, (workerPass{Name: "every tick"}).Due(now))
+
+	// The plugin's two carry their plugin; the registry decides once, where the list is built.
+	for _, p := range all {
+		want := ""
+		if p.Name == "release-expired-tasks" || p.Name == "fill-task-ranks" {
+			want = plugin.Tasks.ID
+		}
+		assert.Equal(t, want, p.Plugin, p.Name)
+	}
+	asked := map[string]int{}
+	on := withoutOff(all, func(id string) bool { asked[id]++; return true })
+	off := withoutOff(all, func(string) bool { return false })
+	assert.Equal(t, map[string]int{plugin.Tasks.ID: 2}, asked, "asked of the plugin's passes alone")
+	assert.Equal(t, inOrder, passNames(on))
+	assert.Equal(t, inOrder[0], "release-expired-tasks", "the janitor first while the plugin is on")
+	assert.Equal(t, passNames(off), slices.DeleteFunc(slices.Clone(inOrder), func(n string) bool { return n == "release-expired-tasks" || n == "fill-task-ranks" }),
+		"off: the plugin's two leave the list and the others stand in their order")
+}
+
+// A pass runs under its Bound: one that waits past it is cut — named once, by its name — and the walk goes on to
+// the next. A failure of a pass's own is not the bound's, and the walk says nothing of it. A unit test: the bound
+// is wide and the wait longer, so no machine's speed is in what is asserted.
+func TestAPassRunsUnderItsBoundAndTheNextRuns(t *testing.T) {
+	var logs bytes.Buffer
+	s := &Server{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	never := make(chan struct{})
+	var ran []string
+	slow := workerPass{Name: "slow", Bound: time.Second, Run: func(ctx context.Context) error {
+		ran = append(ran, "slow")
+		select {
+		case <-never:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	next := workerPass{Name: "next", Bound: time.Second, Run: func(context.Context) error { ran = append(ran, "next"); return nil }}
+	own := workerPass{Name: "own", Bound: time.Second, Run: func(context.Context) error {
+		ran = append(ran, "own")
+		return errors.New("a failure of its own")
+	}}
+	for _, p := range []workerPass{slow, next, own} {
+		s.runPass(t.Context(), p)
+	}
+	assert.Equal(t, []string{"slow", "next", "own"}, ran, "the walk goes on past a cut pass")
+	assert.Contains(t, logs.String(), "capsa: a pass of the worker ran out of its bound; the loop goes on")
+	assert.Contains(t, logs.String(), "pass=slow")
+	assert.NotContains(t, logs.String(), "pass=next")
+	assert.NotContains(t, logs.String(), "pass=own", "a failure of the pass's own is not named by the walk")
+	assert.NotContains(t, logs.String(), "a failure of its own")
+
+	// A pass whose cadence says not yet does not run at all.
+	at := time.Now()
+	lateRuns := 0
+	late := workerPass{Name: "late", Stamp: &at, Bound: time.Second, Run: func(context.Context) error { lateRuns++; return nil }}
+	s.runPass(t.Context(), late)
+	assert.Zero(t, lateRuns, "not due: never run")
 }

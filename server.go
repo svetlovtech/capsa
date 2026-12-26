@@ -2,7 +2,6 @@ package capsa
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -23,7 +22,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/metrics"
-	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/store/postgres"
@@ -78,7 +76,7 @@ type Server struct {
 	providerOverride embed.Provider
 	embed            embed.Provider
 	svc              *service.Service
-	// store is the store of the door CAPSA_DATABASE_URL names, set by StartStore.
+	// store is the store of the door CAPSA_DATABASE_URL names, set by Start.
 	store  store.Store
 	logger *slog.Logger
 	mux    *http.ServeMux
@@ -91,10 +89,8 @@ type Server struct {
 	checker *updatecheck.Checker
 	// instructions is the house's own text, sent after the MCP server's agreement: the file named by CAPSA_INSTRUCTIONS_FILE, or "" for the agreement alone.
 	instructions string
-	// prunedAt: when the worker last ran the query log's retention; the worker's goroutine alone touches it.
-	prunedAt time.Time
-	// prunedJournalAt: when the worker last ran the journal's retention; the worker's goroutine alone touches it.
-	prunedJournalAt time.Time
+	// stamps are when the worker's hour's passes last ran; the worker's goroutine alone touches them (worker.go).
+	stamps workerStamps
 	// feed is the change feed's wake: the repository pings it after a write that carried audit rows,
 	// and the event streams (docs/mcp.md §6a) read the feed on it.
 	feed *feedsignal.Signal
@@ -169,14 +165,14 @@ func (s *Server) assertEnvAdmin(ctx context.Context) error {
 	if s.cfg.AdminPassword == "" {
 		return nil
 	}
-	if err := s.svc.AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
+	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
 		return fmt.Errorf("capsa: assert the administrator of the environment: %w", err)
 	}
 	return nil
 }
 
 // DatabaseFrom tells the server what the door read of the store's database at the start, and how its ledger is
-// read live, for the status view to name both. It is set before StartStore.
+// read live, for the status view to name both. It is set before Start.
 func (s *Server) DatabaseFrom(facts postgres.Facts, read ReadLedger) *Server {
 	s.database = &api.DatabaseFacts{Version: facts.Version, Extensions: facts.Extensions}
 	s.readLedger = read
@@ -446,256 +442,4 @@ func (s *Server) CloseBaseStores() error {
 		return fmt.Errorf("the stores of the bases: %w", err)
 	}
 	return nil
-}
-
-// RunWorker does the server's periodic work every IndexInterval until ctx is
-// done: the janitors always — the lease one only while the tasks plugin is on
-// —, the plugins' rows read again, the normalised words of the chunks that
-// wait for them, the pending chunks and the near edges when there is a
-// provider, and the query log's fold and retention. The first pass runs at start, so a
-// restart releases what ran out while the server was down. The
-// release check runs beside it on a schedule of its own — a minute after the
-// start, then once a day — in a goroutine that ends with the same ctx.
-func (s *Server) RunWorker(ctx context.Context) error {
-	go s.checker.Run(ctx)
-	// A hand-built Config may leave the interval at zero: then the start pass is the only one.
-	var ticks <-chan time.Time
-	if s.cfg.IndexInterval > 0 {
-		ticker := time.NewTicker(s.cfg.IndexInterval)
-		defer ticker.Stop()
-		ticks = ticker.C
-	}
-	for first := true; ; first = false {
-		s.releaseExpiredTasks(ctx)
-		s.expireSessions(ctx)
-		s.svc.CloseIdleBaseStores()
-		s.foldQueryLog(ctx)
-		s.pruneQueryLog(ctx)
-		s.pruneJournal(ctx)
-		s.reloadPlugins(ctx)
-		if first {
-			s.relinkOnce(ctx)
-			s.fillRanksOnce(ctx)
-			s.noteNoUser(ctx)
-		}
-		s.normOnce(ctx)
-		if s.embed != nil {
-			s.indexOnce(ctx)
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticks:
-		}
-	}
-}
-
-// queryLogPruneInterval is how often the worker runs the query log's retention:
-// on the first pass, then not more than once an hour. A delete's page costs
-// more than a read's, and once the log is kept there is little to delete.
-const queryLogPruneInterval = time.Hour
-
-// foldQueryLog is one pass of the query log's fold: a page of rows goes into
-// the statistics' counters, whatever the retention. A failure is one line and
-// never stops the worker: the next pass folds.
-func (s *Server) foldQueryLog(ctx context.Context) {
-	n, err := s.svc.FoldQueryLog(ctx, store.QueryLogFoldPage)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: folding the query log", "error", err)
-		}
-		return
-	}
-	if n > 0 {
-		s.logger.Info("capsa: query log rows folded", "count", n)
-	}
-}
-
-// pruneQueryLog is the retention's pass, after the fold: at most ten pages a
-// run, and at 0 nothing is deleted. A failure is one line and never stops the
-// worker.
-func (s *Server) pruneQueryLog(ctx context.Context) {
-	days := s.cfg.QueryLogRetentionDays
-	if days <= 0 || (!s.prunedAt.IsZero() && time.Since(s.prunedAt) < queryLogPruneInterval) {
-		return
-	}
-	now := time.Now()
-	s.prunedAt = now
-	n, err := s.svc.PruneQueryLog(ctx, now.Add(-time.Duration(days)*24*time.Hour))
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: pruning the query log", "error", err)
-		}
-		return
-	}
-	if n > 0 {
-		s.logger.Info("capsa: query log rows pruned", "count", n)
-	}
-}
-
-// pruneJournal is the journal's retention, the query log's twin: at most ten pages a run, at 0 nothing is
-// deleted, and never more often than once an hour after a pass — unless the pass stopped at its cap with
-// a page still full: the worker's next pass goes on, and the hour's wait begins once no expired row stands.
-// A failure is one line and never stops the worker.
-func (s *Server) pruneJournal(ctx context.Context) {
-	days := s.cfg.JournalRetentionDays
-	if days <= 0 || (!s.prunedJournalAt.IsZero() && time.Since(s.prunedJournalAt) < queryLogPruneInterval) {
-		return
-	}
-	now := time.Now()
-	s.prunedJournalAt = now
-	n, more, err := s.svc.PruneJournal(ctx, now.Add(-time.Duration(days)*24*time.Hour))
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: pruning the journal", "error", err)
-		}
-		return
-	}
-	if n > 0 {
-		s.logger.Info("capsa: journal rows pruned", "count", n)
-	}
-	if more {
-		s.prunedJournalAt = time.Time{} // expired rows still stand: the next pass of the worker goes on
-	}
-}
-
-// noteNoUser says at start, once, when nobody can sign in to the console. A
-// store that fails here says nothing: the doctor names it.
-func (s *Server) noteNoUser(ctx context.Context) {
-	users, err := s.svc.ListUsers(ctx)
-	if err != nil || len(users) > 0 {
-		return
-	}
-	s.logger.Warn("capsa: no user can sign in to the console; make the first with `capsa user add --login NAME`")
-}
-
-// relinkOnce is the relink pass at start, for a write that stopped between its
-// two steps. Once a run, never on a timer: a write keeps the links current. A
-// failure is logged and left for the next start.
-func (s *Server) relinkOnce(ctx context.Context) {
-	bundles, edges, err := s.svc.RelinkAll(ctx)
-	switch {
-	case errors.Is(err, context.Canceled):
-	case err != nil:
-		s.logger.Warn("capsa: relinking at start; the next start tries again", "error", err, "bundles", bundles, "edges", edges)
-	case edges > 0:
-		s.logger.Info("capsa: relinked at start", "bundles", bundles, "edges", edges)
-	}
-}
-
-// fillRanksOnce gives every task written before the rank existed `created_at` as
-// its rank, so the queue sees it. Once a run, and only while the tasks plugin
-// is on; a failure waits for the next start.
-func (s *Server) fillRanksOnce(ctx context.Context) {
-	if !s.svc.PluginOn(plugin.Tasks.ID) { //nolint:contextcheck // the plugins' state is held in memory: no table is read for a pass
-		return
-	}
-	filled, err := s.svc.FillTaskRanks(ctx)
-	switch {
-	case errors.Is(err, context.Canceled):
-	case err != nil:
-		s.logger.Warn("capsa: giving tasks their rank at start; the next start tries again", "error", err, "tasks", filled)
-	case filled > 0:
-		s.logger.Info("capsa: tasks ranked at start", "tasks", filled)
-	}
-}
-
-// releaseExpiredTasks is one pass of the lease janitor; it needs no provider. It
-// runs only while the tasks plugin is on: a lease that ran out is kept until the
-// plugin is on again, and the next pass takes it.
-func (s *Server) releaseExpiredTasks(ctx context.Context) {
-	if !s.svc.PluginOn(plugin.Tasks.ID) { //nolint:contextcheck // the plugins' state is held in memory: no table is read for a pass
-		return
-	}
-	n, err := s.svc.ReleaseExpiredTasks(ctx)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: releasing expired task leases", "error", err)
-		}
-		return
-	}
-	if n > 0 {
-		s.logger.Info("capsa: tasks released whose lease ran out", "count", n)
-	}
-}
-
-// reloadPlugins reads the plugins' rows again, once a tick: another process's
-// word. A failed read is the service's one line, and every plugin stands in its
-// default until the next ask.
-func (s *Server) reloadPlugins(ctx context.Context) {
-	if ctx.Err() != nil {
-		return
-	}
-	_ = s.svc.ReloadPlugins(ctx)
-}
-
-// expireSessions is one pass of the session janitor; it needs no provider.
-func (s *Server) expireSessions(ctx context.Context) {
-	n, err := s.svc.ExpireSessions(ctx)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			s.logger.Warn("capsa: expiring sessions", "error", err)
-		}
-		return
-	}
-	if n > 0 {
-		s.logger.Info("capsa: sessions removed whose end passed", "count", n)
-	}
-}
-
-// normOnce makes the normalised words of the chunks that wait for them — written while CAPSA_FTS_NORM was off —
-// page by awaited page. With the setting off nothing is sent. A failure is one line and is left to the next tick:
-// meanwhile the word search finds those chunks through their text.
-func (s *Server) normOnce(ctx context.Context) {
-	n, err := s.svc.NormalisedWordsPass(ctx, 256)
-	switch {
-	case errors.Is(err, context.Canceled):
-	case err != nil:
-		s.logger.Warn("capsa: making the chunks' normalised words", "error", err)
-	case n > 0:
-		s.logger.Info("capsa: normalised words made", "count", n)
-	}
-}
-
-// indexOnce embeds the pending chunks. A failure is logged and left for the
-// next tick: the worker outlives a provider outage.
-func (s *Server) indexOnce(ctx context.Context) {
-	pass, err := s.svc.IndexPass(ctx, 256)
-	switch {
-	case errors.Is(err, context.Canceled):
-	case err != nil:
-		// Identifiers, as everywhere in this log.
-		attrs := []any{"error", err, "embedded", pass.Embedded, "failed", pass.Failed}
-		if len(pass.FailedPaths) > 0 {
-			attrs = append(attrs, "paths", pass.FailedPaths)
-		}
-		s.logger.Warn("capsa: indexing pending chunks", attrs...)
-	case pass.Failed > 0:
-		// Identifiers only; the chunks stay pending, and the next pass tries again.
-		s.logger.Warn("capsa: chunks the provider did not embed stay pending; the next pass tries them again",
-			"failed", pass.Failed, "paths", pass.FailedPaths, "error", pass.First)
-	}
-	if s.embed != nil {
-		s.nearOnce(ctx)
-	}
-}
-
-// nearOnce makes the near edges of one page of the concepts that wait for
-// them, behind a cursor — one a database, in every database: a page of one
-// database moves no other's. A full page takes about forty seconds on the measured
-// server, so one page a tick. A page that failed makes
-// the next start of its database from the beginning: what it skipped waits still.
-func (s *Server) nearOnce(ctx context.Context) {
-	if s.near == nil {
-		s.near = service.NearCursors{} // a Server built by hand
-	}
-	made, err := s.svc.NearPassEvery(ctx, s.near, store.NearPage)
-	switch {
-	case errors.Is(err, context.Canceled):
-	case err != nil:
-		s.logger.Warn("capsa: making the near edges", "error", err, "concepts", made)
-	}
-	if made > 0 {
-		s.logger.Info("capsa: near edges made", "concepts", made)
-	}
 }

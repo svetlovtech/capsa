@@ -1,16 +1,15 @@
 package store
 
-// The types the service and the transports exchange with the store, frozen:
-// the names and fields the service already
-// used. The `db` tags are inert here — a node's properties are read
-// through decode.go — and go when nothing needs them to remember it.
+// The types the service and the transports exchange with the store.
 // A time is a time.Time at millisecond precision, UTC: the store keeps
-// an instant as an i64 of milliseconds since the epoch (decode.go).
+// an instant as an i64 of milliseconds since the epoch.
 
 import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // VectorDim is the shipped width of an embedding vector — 1024, the default
@@ -53,6 +52,10 @@ type Bundle struct {
 	// from a slug at a request (store.DatabaseName makes the one a base is given at its making). No answer carries
 	// it: a transport names a base by its slug and its id.
 	Database string `json:"-"`
+	// Made is true of a bundle the service itself made before the concept's request — a base in a database of its
+	// own. Set by the service on the bundle it hands a write. In the home the service makes none, and the store's
+	// answer says whether the write's request did (UpsertConceptResult.BundleCreated).
+	Made bool `json:"-"`
 }
 
 // BundleWithCount is a bundle with its counts: the concepts under it, the
@@ -103,13 +106,24 @@ type Concept struct {
 	CreatedBy      string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// Trashed says the concept stands in the trash. Only a write's own read of
+	// the stored row sees it: every read skips a concept in the trash, which
+	// answers ErrNotFound as an unknown one. A write of its path makes it live
+	// again.
+	Trashed bool
 	// Rank is a Task's place in the board's order — the file's
 	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
 	// it carries none: the write then gives a new task its `created_at` and
-	// leaves a stored one as it is (task_rank.go, taskRankProps). The queue
+	// leaves a stored one as it is (task_rank.go). The queue
 	// hands out the lowest rank first. A concept of another type
 	// carries none.
 	Rank *int64
+	// Assignee is a Task's addressee: the login of an account of the installation, as its file's `x-capsa-assign`
+	// names it (okf.AssignKey), and empty when the task is addressed to nobody — whoever asks may claim it. A
+	// concept of another type carries none. AssigneeBad says the file carries the key in another form than one
+	// login as the accounts are named: the one write refuses it (ErrBadTaskAssign), as the linter warns.
+	Assignee    string
+	AssigneeBad bool
 }
 
 // UpsertConceptResult tells what a concept write did.
@@ -119,6 +133,10 @@ type UpsertConceptResult struct {
 	Version int   `json:"version"`
 	// Created is true when the concept did not exist before the write.
 	Created bool `json:"created"`
+	// BundleCreated is true when this request made the bundle's row: the bundle came as a draft — one no request
+	// had stored — and the write, not another request meanwhile, inserted it. False when the bundle stood, and
+	// under a standing bundle whatever the write did. A list is one request: its answer is on every item.
+	BundleCreated bool `json:"bundle_created,omitempty"`
 	// Note is the handoff the write left in the task's journal
 	// (WriteOptions.Handoff), as its own request wrote it. nil when the
 	// write carried none — and when it changed nothing, which writes no
@@ -166,8 +184,7 @@ type WriteOptions struct {
 	// concept, whoever holds it: the janitor's rule, and the rule the service
 	// gives a writer that carries no token of its own — such a writer holds
 	// no lease, so no lease is its own. A lease that ran out does not refuse
-	// it: the task is free, as it is to a claim. The two rules are journal
-	// 021's pair (lease.go).
+	// it: the task is free, as it is to a claim. The two rules are a pair.
 	AnyLeaseRefuses bool
 	// Imported marks the version the write makes as an import's. The content
 	// of the newest marked version is the base the next import decides by
@@ -186,6 +203,11 @@ type WriteOptions struct {
 	// request: a change the feed shows is never without its row, and a row
 	// that cannot be written takes the write back with it.
 	Audit *AuditRow
+	// Asset, when set, is the row of the assets the write stores beside the concept in the same
+	// request — the concept must be of the type Asset, and the facts well-formed (AssetInput), or
+	// nothing is sent. A creation and a changed write set every fact anew; a write that changes
+	// nothing writes no row of it, and the row stands as it was.
+	Asset *AssetInput
 	// Handoff, when set, is a note written to the task's journal in the same
 	// request as the write — a release that says where it stopped, for the
 	// next holder. It rides the lane that changed the concept, under its
@@ -260,11 +282,32 @@ type ChunkKey struct {
 	Ord       int
 }
 
-// Neighbor is a concept one edge away.
+// Neighbor is a concept one edge away: its path, its title and its type as the store holds them, the kind
+// of the link and whether the link leaves the concept (Out) or reaches it.
 type Neighbor struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-	Out  bool   `json:"out"`
+	Path  string `json:"path"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Kind  string `json:"kind"`
+	Out   bool   `json:"out"`
+}
+
+// LinkDirection names which of a concept's links a page holds: those that leave it, those that reach
+// it, or both.
+type LinkDirection string
+
+const (
+	LinksOut  LinkDirection = "out"
+	LinksIn   LinkDirection = "in"
+	LinksBoth LinkDirection = "both"
+)
+
+// LinkPos is where a page of a concept's links stopped: the way, the kind and the path of its last
+// link. The next page starts after it, in the order of the links.
+type LinkPos struct {
+	Out  bool
+	Kind string
+	Path string
 }
 
 // ConceptContent is a concept's identity plus its whole file, what the
@@ -283,78 +326,26 @@ type ConceptContent struct {
 }
 
 // Filter narrows a search.
-type Filter struct {
-	// BundleID limits to one bundle ("" = every bundle).
-	BundleID string
-	// Type limits to one concept type ("" = any).
-	Type string
-	// Tags limits to concepts carrying at least one of the tags.
-	Tags []string
-	// TagsAll makes Tags keep only the concepts that carry every tag of the
-	// list; false (the zero) keeps those that carry any one of them. With no
-	// tag named, neither way filters.
-	TagsAll bool
-	// IncludeNotCurrent also returns deprecated concepts and concepts of an
-	// unknown status; current knowledge is draft and stable (OKF §5.4).
-	IncludeNotCurrent bool
-	// BundleIDs limits to these bundles regardless of BundleID: the bundle
-	// restriction of the calling token, which must hold in every search mode
-	// whether or not the request names a bundle. nil means no restriction.
-	BundleIDs []string
-	// EmbeddingModel is the model the query vector was made with: a chunk
-	// whose vector another model made is never mixed into the ranking. A
-	// vector of no recorded model — made before the identity was kept — is a
-	// candidate for every model: the mixing this prevents is a vector of
-	// another known model, and in the common case an unrecorded one is the
-	// very model still configured. It is ranked, and pending: the worker and
-	// `capsa index` make it again with the model recorded. The vector search
-	// requires a model; the full-text search leaves it empty (no
-	// restriction: a chunk waiting for its vector is still found by its words).
-	EmbeddingModel string
-	// PathPrefix limits to the concepts whose path starts with it ("" — any).
-	PathPrefix string
-	// Stale keeps the stale concepts (StaleOnly), the rest (StaleExclude) or
-	// both (StaleAny, the zero). Staleness is under no index: a read applies
-	// it to the candidates it has, by Hit.StaleAt.
-	Stale StaleFilter
-	// CreatedAfter and CreatedBefore keep the concepts whose first write in
-	// the store (`created_at`) is at or after the one and at or before the
-	// other; the zero leaves that side open. A concept outside is never a
-	// candidate: both searches compare the time before the ranking.
-	CreatedAfter  time.Time
-	CreatedBefore time.Time
-	// UpdatedAfter and UpdatedBefore keep the concepts whose last write in
-	// the store (`updated_at`) is at or after the one and at or before the
-	// other; the zero leaves that side open. The same two shapes of time and
-	// the same bounds as the created range: a last change is not a document's
-	// own date, and a concept outside is never a candidate.
-	UpdatedAfter  time.Time
-	UpdatedBefore time.Time
-	// Where keeps the concepts whose frontmatter carries every named key with
-	// the value as its scalar text — a string, a number or a boolean: a key
-	// that is absent, or whose stored value is an array, an object or a null,
-	// never equals. An empty map is no filter.
-	Where map[string]string
+// PathRow is a concept the listing by a filter names: its path, the version it stands at, its status and its type.
+type PathRow struct {
+	Path    string
+	Version int
+	Status  string
+	Type    string
 }
 
-// StaleFilter is what a read keeps of the stale concepts.
-type StaleFilter string
+// Filter and StaleFilter are the sdk's: a search's filter is what a plugin narrows too, so the type is defined
+// once, in the contract's package, and re-exported here — no caller is edited.
+type Filter = sdk.Filter
 
+// StaleFilter is what a read keeps of the stale concepts; the sdk's (Filter).
+type StaleFilter = sdk.StaleFilter
+
+// The stale filters' names, the sdk's.
 const (
-	StaleAny     StaleFilter = ""
-	StaleOnly    StaleFilter = "only"
-	StaleExclude StaleFilter = "exclude"
-	// StaleNamedAny is StaleAny as a client writes it.
-	StaleNamedAny StaleFilter = "any"
+	StaleOnly    = sdk.StaleOnly
+	StaleExclude = sdk.StaleExclude
 )
-
-// None says the filter keeps every concept, stale or not.
-func (s StaleFilter) None() bool { return s == StaleAny || s == StaleNamedAny }
-
-// Valid says the filter is one of the three.
-func (s StaleFilter) Valid() bool {
-	return s.None() || s == StaleOnly || s == StaleExclude
-}
 
 // Hit is one chunk a search returned.
 type Hit struct {
@@ -380,6 +371,10 @@ type Hit struct {
 	// a chunk with no vector and for one made before the model was kept.
 	// The vector itself is never read here.
 	EmbeddingModel string
+	// BodyHead is the body's first BodyHeadRunes runes as the row keeps it: what the service shows in place of a
+	// description the frontmatter has none of. It is content — never answered, never written, never a line of a
+	// log — and the service clears it before the row leaves.
+	BodyHead string `json:"-"`
 }
 
 // StaleAt says the hit's concept is stale at now: its `stale_after` is
@@ -415,8 +410,9 @@ type Change struct {
 	// At is when the change was written.
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
-	// concept.delete, task.create, task.claim, task.complete, task.fail,
-	// task.release, bundle.import, bundle.delete, bundle.migrate,
+	// concept.delete, concept.restore, file.put, asset.upsert, file.fetch, connection.create, connection.update,
+	// connection.delete, connection.sync, task.create, task.claim, task.complete, task.fail,
+	// task.release, task.lease_soon, bundle.import, bundle.delete, bundle.migrate,
 	// plugin.enable, plugin.disable —
 	// and, for a row of a past build only, skill.put, skill.replace_files
 	// and bundle.import_skills (names no write records any more).
@@ -442,6 +438,15 @@ type Change struct {
 	// "" the home's log. A page over several logs alone writes it, so over
 	// one log a row is as it always was.
 	Log string `json:"log,omitempty"`
+}
+
+// QueryLogMarks is what a logged search says of its own answer: LowConfidence,
+// the search's own signal — the word leg's doubt, or the nearest words alone —
+// and Similar, that the nearest words alone answered, so nothing was found.
+// A row logged without marks is neither weak nor similar to a reader.
+type QueryLogMarks struct {
+	LowConfidence bool
+	Similar       bool
 }
 
 // QueryLogEntry is one logged search. Hits are the keys (`slug/path`) of the
@@ -526,7 +531,56 @@ type Token struct {
 	// it with the row, and the service cuts the token's rights by it. Nil on the installation's token and on
 	// every read but that one. Never serialized: a transport answers what it is admitted to, never this.
 	Account *TokenAccount `json:"-"`
+	// Webhook is the token's webhook as every answer shows it — nil, the property absent as on every token made
+	// before it was recorded, when the token names none. The address's host alone and the delivery's state: never
+	// the address whole, never the secret.
+	Webhook *TokenWebhook `json:"webhook,omitempty"`
+	// The webhook's own columns, as the row holds them. Never serialized: a transport answers Webhook alone, and
+	// the secret is the service's to show once.
+	WebhookURL           string     `json:"-"`
+	WebhookSecret        string     `json:"-"`
+	WebhookCursor        *int64     `json:"-"`
+	WebhookAttempts      int        `json:"-"`
+	WebhookNextAttemptAt *time.Time `json:"-"`
+	WebhookLastStatus    *int       `json:"-"`
+	WebhookFailingSince  *time.Time `json:"-"`
+	WebhookGivenUp       int64      `json:"-"`
+	// WebhookCursors is the token's webhook on every log beside the home's — the cursor and the per-change state of
+	// each base that lives in a database of its own. Read by WebhookDue alone, for the worker's pass: the home's feed is
+	// never among them, its state is the columns above. Never serialized.
+	WebhookCursors []WebhookCursor `json:"-"`
 }
+
+// WebhookCursor is a token's webhook on one log beside the home's: the delivery's cursor and its per-change state on
+// the log of a base that lives in a database of its own (CAPSA_DATABASE_PER_BASE=on), in a row of the home's. Database
+// is the log's name, as the registry gives it. The columns mean what the token's own do, for that log alone: a
+// backoff on one log holds no other.
+type WebhookCursor struct {
+	TokenID       string     `json:"-"`
+	Database      string     `json:"-"`
+	Cursor        *int64     `json:"-"`
+	Attempts      int        `json:"-"`
+	NextAttemptAt *time.Time `json:"-"`
+	LastStatus    *int       `json:"-"`
+	FailingSince  *time.Time `json:"-"`
+	GivenUp       int64      `json:"-"`
+}
+
+// TokenWebhook is a token's webhook as every answer shows it: the host of its address alone, whether a signing
+// secret stands beside it, and the delivery's state — the changes waiting after the cursor, the last status the
+// receiver answered, since when the delivery fails and how many changes were given up. A view never answers more
+// of a webhook than this.
+type TokenWebhook struct {
+	Host         string     `json:"host"`
+	Secret       bool       `json:"secret"`
+	Pending      int64      `json:"pending"`
+	LastStatus   *int       `json:"last_status,omitempty"`
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+	GivenUp      int64      `json:"given_up"`
+}
+
+// HasWebhook says whether the token names a webhook: an address stands on its row.
+func (t *Token) HasWebhook() bool { return t.WebhookURL != "" }
 
 // TokenAccount is the account a token is made for, as the one read of a request finds it: the role, whether it
 // is disabled, and the grants as they stand there — each with the base's id and slug, the level and the tool
@@ -580,6 +634,9 @@ type TaskLease struct {
 	LeaseUntil time.Time
 	// Live reports whether the lease had not run out when it was read.
 	Live bool
+	// Announced says the janitor announced this lease as about to run out (task.lease_soon): the stamp on the
+	// row. A renewal clears it; the page words it, never its own clock.
+	Announced bool
 }
 
 // ClaimedTaskRow is a lease with what the claim's status write is made
@@ -590,7 +647,7 @@ type ClaimedTaskRow struct {
 	// Version is the task's version when the lease was taken.
 	Version int
 	// Notes is the head of the task's journal as the claim's own request
-	// read it back: the newest notes, at most ClaimNotes, newest first —
+	// read it back: the newest notes first, as many as that request asked for —
 	// nil when the task has none (the task journal, task_notes.go).
 	Notes []TaskNote
 }
@@ -608,6 +665,22 @@ type StaleTask struct {
 	Holder string
 }
 
+// AnnouncedLease is a live lease the janitor announced — a third of its length or less left, once: what the
+// feed's row task.lease_soon carries, identifiers alone. The stamp and the row are one request in the store.
+type AnnouncedLease struct {
+	ConceptID int64
+	BundleID  string
+	Slug      string
+	Path      string
+	Holder    string
+	// LeaseUntil is when the lease runs out; SecondsLeft what stood of it at the announcement; Third the
+	// bound it crossed — a third of the lease's length, in seconds: the one the service passed, or the less
+	// the row showed of a lease made under a shorter setting.
+	LeaseUntil  time.Time
+	SecondsLeft int64
+	Third       int64
+}
+
 // TypedQuery selects the concepts of one type for the task listing, in
 // path order.
 type TypedQuery struct {
@@ -617,6 +690,9 @@ type TypedQuery struct {
 	Statuses []string
 	// After lists the paths after it: the cursor of a previous page.
 	After string
+	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
+	// named; empty asks for every task, whatever its addressee.
+	Assignee string
 	// Limit caps the page (0 and less: 50).
 	Limit int
 }
@@ -639,6 +715,8 @@ type TypedConcept struct {
 	// Rank is a Task's place in the board's order; nil for a concept
 	// of another type and for a task written before the rank existed.
 	Rank *int64
+	// Assignee is the task's addressee — a login — and empty when the task is addressed to nobody or is not a task.
+	Assignee string
 }
 
 // DependencyEdge is one depends_on edge with the status of its target: what

@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"testing"
@@ -33,7 +33,7 @@ func pulseFixture(t *testing.T, svc *Service) {
 // log's hours alike — and no count carries a body or a query's text. A restricted token's query
 // count names its bundles' searches alone: a search of every bundle is in none of them.
 func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
-	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), Config{})
 	pulseFixture(t, svc)
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
@@ -230,7 +230,7 @@ func (c cutStore) QueryTicks(ctx context.Context, since time.Time, bundleIDs []s
 // with its count of bundles; the tokens at most PulseActors, and their row of others after. A window cut at its
 // bound is counted on its newest rows alone and says cut.
 func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
-	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), Config{})
 	ctx := t.Context()
 	const bundles = 12 // two more than the ten the list names
 	ids := map[string]string{}
@@ -278,7 +278,7 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 	// lists say nothing of the rest. Which day's row holds them, and the oldest row the window names, follow
 	// the clock that stamped the rows: a run across UTC midnight reads them on another day. Both are pinned
 	// over no server, with fixed ticks and a fixed now, by the test of a cut window that follows.
-	cut, err := New(cutStore{Store: svc.repo}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).QueriesByHour(ctx, free, 7, time.Now())
+	cut, err := New(cutStore{Store: svc.repo}, nil, slog.New(slog.DiscardHandler), Config{}).QueriesByHour(ctx, free, 7, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, 3, cut.Rows)
 	assert.True(t, cut.Cut, "the window says it was cut")
@@ -314,7 +314,7 @@ func TestPulseCutWindowCountsTheNewestRowsOnTheirDays(t *testing.T) {
 		{At: time.Date(2026, 11, 5, 0, 10, 0, 0, time.UTC), LatencyMs: 5, Results: 1, BundleID: "b", TokenID: "u"},
 		{At: time.Date(2026, 11, 4, 23, 50, 0, 0, time.UTC), LatencyMs: 9, Results: 0, BundleID: "a", TokenID: "u"},
 	}}
-	svc := New(walk, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(walk, nil, slog.New(slog.DiscardHandler), Config{})
 
 	hours, err := svc.QueriesByHour(t.Context(), &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}, 7, now)
 	require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestPulseCutWindowCountsTheNewestRowsOnTheirDays(t *testing.T) {
 // — the newest of them quick, the oldest slow — and its p50 and p95 are the nearest rank over all of
 // them, as the hours hold them together, where the listing's page alone would have said otherwise.
 func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
-	svc := New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), Config{})
 	const slow, quick, page = 900, 10, 1000
 	const older = 53 // 5 % of the window past the page's 1,000: the p95's tail
 	for i := range older + page {
@@ -474,7 +474,7 @@ func TestPulseWindowIsClampedInBothCounts(t *testing.T) {
 	tok := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeAdmin}}
 	for _, c := range []struct{ asked, days int }{{MaxPulseDays + 1, MaxPulseDays}, {-5, 1}} {
 		walk := &bothWalksStore{since: map[string]time.Time{}}
-		svc := New(walk, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+		svc := New(walk, nil, slog.New(slog.DiscardHandler), Config{})
 
 		days, err := svc.ChangesByDay(t.Context(), tok, c.asked, now)
 		require.NoError(t, err, "%d days asked: the change feed", c.asked)
@@ -487,6 +487,55 @@ func TestPulseWindowIsClampedInBothCounts(t *testing.T) {
 		assert.Equal(t, first, hours.From)
 		assert.Equal(t, first, walk.since["changes"].Format(pulseDay), "the feed's walk is asked from the window's first day")
 		assert.Equal(t, first, walk.since["queries"].Format(pulseDay), "and the query log's")
+	}
+}
+
+// clampDays is a window's width inside the pulse's bounds: one day below one, MaxPulseDays above it, and what
+// it was at both edges and between them.
+func TestClampDays(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		days, want int
+	}{
+		{"the least int is one day", math.MinInt, 1},
+		{"below one is one day", -5, 1},
+		{"no day is one day", 0, 1},
+		{"one day stands", 1, 1},
+		{"inside, the width stands", DefaultPulseDays, DefaultPulseDays},
+		{"the most days stand", MaxPulseDays, MaxPulseDays},
+		{"one day more is the most", MaxPulseDays + 1, MaxPulseDays},
+		{"the most int is the most days", math.MaxInt, MaxPulseDays},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, clampDays(c.days))
+		})
+	}
+}
+
+// The counts clamp a width at their own allocations, whatever a caller passes: one no caller should pass draws
+// the bound's days and nothing panics, and a negative one is one day. With no tick, a day is an empty row; the
+// first is since and the last is the window's last day.
+func TestPulseCountsClampTheirWidthAtTheirAllocations(t *testing.T) {
+	since := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		n, days int
+	}{
+		{"one more than the most", MaxPulseDays + 1, MaxPulseDays},
+		{"the most int", math.MaxInt, MaxPulseDays},
+		{"negative", -5, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lastDay := since.AddDate(0, 0, c.days-1).Format(pulseDay)
+			changes := countChanges(nil, since, c.n, false)
+			require.Len(t, changes.Days, c.days)
+			assert.Equal(t, since.Format(pulseDay), changes.From)
+			assert.Equal(t, lastDay, last(changes.Days).Day)
+			queries := countQueries(nil, since, c.n, false)
+			require.Len(t, queries.Days, c.days)
+			assert.Equal(t, since.Format(pulseDay), queries.From)
+			assert.Equal(t, lastDay, last(queries.Days).Day)
+		})
 	}
 }
 

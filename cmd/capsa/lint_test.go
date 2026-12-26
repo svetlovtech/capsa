@@ -7,9 +7,12 @@ import (
 	"flag"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -136,6 +139,9 @@ func TestLintFormats(t *testing.T) {
 						ShortDescription struct {
 							Text string `json:"text"`
 						} `json:"shortDescription"`
+						FullDescription struct {
+							Text string `json:"text"`
+						} `json:"fullDescription"`
 						DefaultConfiguration struct {
 							Level string `json:"level"`
 						} `json:"defaultConfiguration"`
@@ -170,9 +176,24 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 56)
+	require.Len(t, driver.Rules, lintRules)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
+	// A rule of the driver is the registry's entry: its name, its description and the level of its severity.
+	byID := map[string]int{}
+	for i, r := range driver.Rules {
+		byID[r.ID] = i
+	}
+	for _, id := range lintRulesRead {
+		r := registryRule(t, id)
+		i, ok := byID[id]
+		require.True(t, ok, "%s is a rule of the driver", id)
+		sr := driver.Rules[i]
+		assert.Equal(t, r.Name, sr.Name, id)
+		assert.Equal(t, r.Description, sr.ShortDescription.Text, id)
+		assert.Equal(t, r.Description+" ("+r.Section+")", sr.FullDescription.Text, id)
+		assert.Equal(t, sarifLevelOf(r.Severity), sr.DefaultConfiguration.Level, id)
+	}
 	require.Len(t, log.Runs[0].Results, 19)
 	levels := map[string]string{severityError: severityError, "warning": "warning", "note": "note"}
 	for _, r := range log.Runs[0].Results {
@@ -271,19 +292,54 @@ func TestLintUsage(t *testing.T) {
 	assert.ErrorContains(t, err, cmdLint)
 }
 
+// lintRules is the count of the linter's registry, as its documents name it.
+const lintRules = 63
+
+// lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike, a
+// document too long and personal data in a line — that every format is read for beside the count: an entry is
+// compared with the registry's own.
+var lintRulesRead = []string{"OKF-W025", "OKF-W026", "CAPSA-I019", "CAPSA-W011"}
+
+func registryRule(t *testing.T, id string) okf.Rule {
+	t.Helper()
+	r, ok := okf.RuleByID(id)
+	require.True(t, ok, "%s is in the registry", id)
+	return r
+}
+
+// sarifLevelOf is the level SARIF gives a severity.
+func sarifLevelOf(s okf.Severity) string {
+	return map[okf.Severity]string{okf.SeverityError: "error", okf.SeverityWarning: "warning", okf.SeverityInfo: "note"}[s]
+}
+
 func TestLintRulesFlag(t *testing.T) {
 	out, err := cliRun(t, cmdLint, "--rules")
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 56, strings.Count(out, "\n"))
+	assert.Equal(t, lintRules, strings.Count(out, "\n"), "one line a rule")
+	// The text: id, severity, section and description, as the registry says them.
+	lines := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			lines[f[0]] = strings.Join(f, " ")
+		}
+	}
+	for _, id := range lintRulesRead {
+		r := registryRule(t, id)
+		require.Contains(t, lines, id)
+		assert.Equal(t, strings.Join([]string{r.ID, string(r.Severity), r.Section, r.Description}, " "), lines[id])
+	}
 
 	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
-	var rules []map[string]any
+	var rules []okf.Rule
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 56)
-	assert.Equal(t, "OKF-W006", rules[10]["ID"])
+	require.Len(t, rules, lintRules)
+	assert.Equal(t, "OKF-W006", rules[10].ID)
+	for _, id := range lintRulesRead {
+		assert.Contains(t, rules, registryRule(t, id), "%s as the registry says it", id)
+	}
 }
 
 // --fix is a dry run unless --yes: it says what would change and exits 1.
@@ -566,16 +622,16 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 
 	// A worker claims the task through the service the CLI runs on.
 	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	worker, err := svc.Authenticate(t.Context(), plain)
+	worker, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
 
 	_, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	assert.Equal(t, 1, exitCode(err), "the run stops at the claimed task")
-	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	require.ErrorIs(t, err, service.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), "lint: fix tasks/held: capsa: the task is held by another token: tasks/held is held by worker until ", "the command, the task, the holder and until when")
 	// The task is as its holder left it; the fix before it stands.
 	held, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")
@@ -650,4 +706,77 @@ func requireCaseSensitive(t *testing.T) {
 	if string(text) == "upper" {
 		t.Skip("two files cannot differ by case alone on this filesystem: the second replaced the first")
 	}
+}
+
+// --check-urls turns on CAPSA-W010 for a directory alone: without it the linter asks nothing, and a stored
+// bundle's lint never does.
+func TestLintCheckURLs(t *testing.T) {
+	_, err := cliRun(t, cmdLint, flagSlug, "kb", "--check-urls")
+	assert.Equal(t, 2, exitCode(err))
+	assert.ErrorContains(t, err, "--check-urls is read against --dir")
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	doc := "---\ntype: Note\ntitle: A note\ndescription: What it says.\ngenerated: { by: human:bob, at: \"2026-06-20T00:00:00Z\" }\n---\n# A note\n\nSee [it](" + srv.URL + "/x?token=abc).\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte(doc), 0o644))
+
+	out, err := cliRun(t, cmdLint, flagDir, dir)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, "CAPSA-W010")
+	assert.Zero(t, hits.Load(), "without the flag the server is never asked")
+
+	out, err = cliRun(t, cmdLint, flagDir, dir, "--check-urls")
+	require.NoError(t, err, out, "a warning is not a failure")
+	assert.Contains(t, out, "CAPSA-W010")
+	assert.Contains(t, out, srv.URL+"/x answers 404")
+	assert.NotContains(t, out, "token", "the query is never printed")
+	assert.Equal(t, int32(1), hits.Load())
+
+	_, err = cliRun(t, cmdLint, flagDir, dir, "--check-urls", "--strict")
+	assert.Equal(t, 1, exitCode(err), "under --strict the warning fails the command")
+
+	out, _ = cliRun(t, cmdLint, "--help")
+	assert.Contains(t, out, "--check-urls")
+}
+
+// `x-capsa-required` in the root index.md: `--dir` reads it through the scan, `--slug` through the
+// manifest an import kept in the bundle's settings. The finding is a warning on the line of `type`,
+// in the three formats, and --rules names the rule.
+func TestLintRequiredFields(t *testing.T) {
+	clearSettings(t)
+	t.Setenv(envDatabaseURL, scratch(t))
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	root := hygieneRoot(t)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"),
+		[]byte("---\nokf_version: \"0.3\"\nx-capsa-required: { How-to: [priority] }\n---\n# KB\n"), 0o644))
+
+	// The directory door: run/deploy carries priority, run/notes does not; the Services are not named.
+	out, err := cliRun(t, cmdLint, flagDir, root)
+	require.NoError(t, err, "a warning alone does not fail")
+	assert.Contains(t, out, "run/notes.md:2: warning [CAPSA-W012] ")
+	assert.Equal(t, 1, strings.Count(out, "CAPSA-W012"))
+	assert.NotContains(t, out, "high", "the finding carries no value")
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\"rule\": \"CAPSA-W012\"")
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "sarif")
+	require.NoError(t, err)
+	assert.Contains(t, out, "CAPSA-W012")
+
+	// The stored door: the import keeps the key with the bundle, and the export writes it back.
+	_, err = cliRun(t, "import", flagDir, root, flagSlug, "kb", "--index=false")
+	require.NoError(t, err)
+	out, err = cliRun(t, cmdLint, flagSlug, "kb")
+	require.NoError(t, err)
+	assert.Contains(t, out, "run/notes.md:2: warning [CAPSA-W012] ")
+	assert.Equal(t, 1, strings.Count(out, "CAPSA-W012"))
+	out, err = cliRun(t, cmdLint, "--rules")
+	require.NoError(t, err)
+	assert.Contains(t, out, "CAPSA-W012 ")
 }

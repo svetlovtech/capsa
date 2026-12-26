@@ -2,8 +2,10 @@ package mcp
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,11 +68,12 @@ func TestFitSearchUnderOneHit(t *testing.T) {
 }
 
 // TestSearchUnderOneHitOverMCP is the same through the product: a concept
-// whose title, description and heading are over the floor is found — and the
-// answer a budget of the floor gives holds no hit, and says so.
+// whose title and heading are over the floor is found — and the answer a
+// budget of the floor gives holds no hit, and says so. The two are among the
+// default's five keys; the description, not among them, is left whole.
 func TestSearchUnderOneHitOverMCP(t *testing.T) {
 	f := newFixture(t)
-	long := strings.Repeat("x", 400)
+	long := strings.Repeat("x", 600)
 	f.put(t, opsBundle, "notes/heavy", "---\ntype: Note\ntitle: "+long+"\ndescription: "+long+"\n---\n# "+long+"\n\nThe answer is forty-two.\n")
 
 	// With the default budget the hit is there, and its metadata alone is
@@ -134,4 +137,63 @@ func TestConceptWindowIsMadeAgainAfterACut(t *testing.T) {
 		assert.Less(t, out.NextOffset, len(content), "%s: content is left for the next window", name)
 		assert.Equal(t, len(content), out.ContentBytes, name)
 	}
+}
+
+// A value that does not encode fits nothing — under the largest budget a configuration permits too. The
+// measure is sdk.JSONBytes, the one definition: never a placeholder's size, which a big budget would take
+// for an answer that fits.
+func TestAFitThatCannotEncodeFitsNothingUnderEveryBudget(t *testing.T) {
+	huge := New(nil, &Options{MaxResultBytes: 1 << 30})
+	assert.Greater(t, jsonBytes(make(chan int)), 1<<30, "the measure is over every budget")
+	assert.False(t, huge.fits(math.NaN()), "the budget is large and the answer still does not fit")
+	assert.Equal(t, []int{}, FitRowsTo(1<<30, []int{1}, func([]int) any { return math.NaN() }), "a page of answers that do not encode keeps no row")
+	assert.True(t, huge.fits("fits"), "an answer that encodes is measured as before")
+	// The largest budget a configuration permits: no size is over it, and the refusal is the encoding's own.
+	largest := New(nil, &Options{MaxResultBytes: math.MaxInt})
+	assert.False(t, largest.fits(make(chan int)), "under a budget of math.MaxInt the answer still does not fit")
+	assert.False(t, largest.fits(math.NaN()))
+	assert.Equal(t, []int{}, FitRowsTo(math.MaxInt, []int{1}, func([]int) any { return math.NaN() }), "and a page of such answers keeps no row")
+	assert.True(t, largest.fits("fits"), "an answer that encodes stands under it")
+	assert.Equal(t, jsonBytes(map[string]string{"a": "<"}), jsonBytes(map[string]string{"a": "<"}), "the size is the JSON's: < is six bytes")
+}
+
+// The budget's cut validates the start of a window as its end: an offset a
+// client made by hand may stand inside a character (the schemas take any
+// integer, the tools refuse one only past the end), and the cut moves it back
+// to that character's start — the part begins with the whole character, never
+// with U+FFFD, and next stands on a boundary, as the END of the window is
+// held to (TestByteBudget, "a window never splits a character").
+func TestCutValidatesTheStartOfAWindowAsItsEnd(t *testing.T) {
+	s := New(nil, &Options{MaxResultBytes: 1 << 20})
+	for name, tc := range map[string]struct {
+		text  string
+		limit int
+		first rune
+	}{
+		"inside a two-byte character":  {strings.Repeat("é", 10), 8, 'é'},
+		"inside a four-byte character": {strings.Repeat("\U0001F600", 10), 8, '\U0001F600'},
+	} {
+		text, offset := tc.text, 3
+		require.False(t, utf8.RuneStart(text[offset]), "%s: the offset stands inside the character", name)
+
+		c := s.cut(text, offset, tc.limit, s.opts.MaxResultBytes)
+		r, _ := utf8.DecodeRuneInString(c.part)
+		assert.Equal(t, tc.first, r, "%s: the part begins with the whole character, never U+FFFD", name)
+		assert.True(t, utf8.ValidString(c.part), "%s: the part holds whole characters alone", name)
+		assert.LessOrEqual(t, len(c.part), tc.limit, "%s: the part fits the limit", name)
+		assert.True(t, c.more, "%s: the text continues after the part", name)
+		assert.True(t, utf8.RuneStart(text[c.next]), "%s: next stands on a boundary of the text", name)
+	}
+
+	// A window that needs no cut behaves as to-day: the whole rest, no more,
+	// next 0 — and its start is held as its end is: an offset inside a
+	// character moves back before the part is taken, an offset on a boundary
+	// stands.
+	c := s.cut("héllo", 2, 0, s.opts.MaxResultBytes)
+	r, _ := utf8.DecodeRuneInString(c.part)
+	assert.Equal(t, 'é', r, "the window that fits begins with the whole character too")
+	assert.Equal(t, "éllo", c.part)
+	assert.False(t, c.more)
+	assert.Equal(t, 0, c.next)
+	assert.Equal(t, "llo", s.cut("héllo", 3, 0, s.opts.MaxResultBytes).part, "an offset on a boundary stands")
 }

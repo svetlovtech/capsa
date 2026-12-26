@@ -62,7 +62,7 @@ func graphNodesOf(ctx context.Context, q querier, bundleID string, opts store.Gr
 		query += `, c.near_queued IS NOT NULL OR c.near_model IS DISTINCT FROM $2`
 		args = append(args, opts.Model)
 	}
-	query += ` FROM concepts c WHERE c.bundle_id = $1 ORDER BY c.path`
+	query += ` FROM concepts c WHERE c.bundle_id = $1 AND c.deleted_at IS NULL ORDER BY c.path`
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapErr(err)
@@ -84,11 +84,13 @@ func graphNodesOf(ctx context.Context, q querier, bundleID string, opts store.Gr
 	return nodes, mapErr(rows.Err())
 }
 
-// graphLinksOf is the links that leave the bundle's concepts. The table's key makes a link of one kind between two
+// graphLinksOf is the links that leave the bundle's concepts and reach a concept that is not in the trash: an
+// edge to a hidden one is stored still and is drawn by none. The table's key makes a link of one kind between two
 // concepts unique, so each is answered once; the order is nobody's — a view puts its lines in its own.
 func graphLinksOf(ctx context.Context, q querier, bundleID string) ([]store.GraphLink, error) {
 	rows, err := q.QueryContext(ctx, `SELECT l.src_id, l.dst_id, l.kind FROM links l
-		JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = $1 ORDER BY l.src_id, l.kind, l.dst_id`, bundleID)
+		JOIN concepts c ON c.id = l.src_id JOIN concepts d ON d.id = l.dst_id AND d.deleted_at IS NULL
+		WHERE c.bundle_id = $1 AND c.deleted_at IS NULL ORDER BY l.src_id, l.kind, l.dst_id`, bundleID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -104,11 +106,13 @@ func graphLinksOf(ctx context.Context, q querier, bundleID string) ([]store.Grap
 	return links, mapErr(rows.Err())
 }
 
-// graphNearOf is the near edges that leave the bundle's concepts and that the identity made. One of another
-// identity is never answered, as such a vector is never ranked; without an identity none is.
+// graphNearOf is the near edges that leave the bundle's concepts and that the identity made, to a concept that is
+// not in the trash. One of another identity is never answered, as such a vector is never ranked; without an
+// identity none is.
 func graphNearOf(ctx context.Context, q querier, bundleID, model string) ([]store.GraphNearEdge, error) {
 	rows, err := q.QueryContext(ctx, `SELECT e.src_id, e.dst_id, e.score, e.embedding_model FROM near_edges e
-		JOIN concepts c ON c.id = e.src_id WHERE c.bundle_id = $1 AND e.embedding_model = $2
+		JOIN concepts c ON c.id = e.src_id JOIN concepts d ON d.id = e.dst_id AND d.deleted_at IS NULL
+		WHERE c.bundle_id = $1 AND c.deleted_at IS NULL AND e.embedding_model = $2
 		ORDER BY e.src_id, e.dst_id`, bundleID, model)
 	if err != nil {
 		return nil, mapErr(err)

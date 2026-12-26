@@ -1,7 +1,6 @@
 package service
 
 import (
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -29,7 +28,7 @@ func writeFile(root, rel, content string) error {
 // request whose body carries one concept's marker word is refused before it leaves.
 func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	svc, repo, db := faultService(t)
-	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc.logger = slog.New(slog.DiscardHandler)
 	reader := token(t, svc, store.ScopeRead)
 	const stop = "STOP-IMPORT-7c1"
 	root := writeFiles(t, map[string]string{

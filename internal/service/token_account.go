@@ -72,7 +72,7 @@ func groupsMet(own, shared []string) []string {
 		return shared
 	}
 	var out []string
-	for _, name := range TokenGroups {
+	for _, name := range TokenGroups() {
 		if holdsGroup(own, name) && holdsGroup(shared, name) {
 			out = append(out, name)
 		}

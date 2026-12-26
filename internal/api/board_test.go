@@ -184,7 +184,7 @@ func TestAdminTaskMove(t *testing.T) {
 
 	// An agent claims the third through its own token while the page is
 	// open: its card does not move for the session — it comes back.
-	_, agent, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
+	_, agent, err := svc.Tokens().CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), agent, slugOps, pathTaskC, "")
 	require.NoError(t, err)
@@ -284,7 +284,7 @@ func TestAdminTaskBoardBundleRestriction(t *testing.T) {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug)).status)
 	}
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", admin, bodyTaskA).status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks/board", restricted, "").status)
@@ -389,7 +389,7 @@ func TestAdminTaskEdit(t *testing.T) {
 
 	// An agent holds the first task: the session's edit is refused, the holder
 	// named, and nothing is written.
-	_, agent, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
+	_, agent, err := svc.Tokens().CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), agent, slugOps, pathTaskA, "")
 	require.NoError(t, err)

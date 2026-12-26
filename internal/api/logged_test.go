@@ -23,7 +23,7 @@ func loggedAPI(t *testing.T) (*service.Service, http.Handler, string, *bytes.Buf
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	plaintext, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	plaintext, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	return svc, mux, plaintext, logs
 }

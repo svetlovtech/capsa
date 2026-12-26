@@ -4,7 +4,8 @@ A plugin is a feature the process can run without. Tasks is the first.
 
 ## 1. What a plugin is
 
-A plugin is compiled in: no code moves between packages, and the registry
+A plugin is compiled in: nothing is loaded at run time; its package is
+`internal/ext/<id>`, compiled with the binary, and the registry
 (`internal/plugin`) is the index. An entry names a plugin by a stable,
 lower-case `id` — the setting, the console and the store use it — and says
 what the plugin owns: a **tool group**, whose tools and routes are the
@@ -25,6 +26,11 @@ screen over what stood.
 A tool group no plugin owns — `memory`, `lint`, `literal` and `core` — is not
 a plugin and is never turned off by one. `CAPSA_TOOLS` narrows the groups a
 token is shown; a plugin that is off removes its group from every token.
+
+How a plugin is written against the core — its one interface, what the core
+offers it, the rule that keeps a capsa update from breaking it and the suite
+that proves it — is the builder's page,
+[plugins-contract.md](plugins-contract.md).
 
 ## 2. The catalogue
 
@@ -76,12 +82,13 @@ plugin is off, and is at the next tick after it is on.
 
 `CAPSA_PLUGINS` is a comma list of the ids on. Empty: the console decides.
 `none`: no plugin. An unknown name is refused at start. With a list the two
-routes below answer `409`.
+routes below answer `409`. `capsa doctor` names the plugins on in its
+`plugins` row.
 
 ## 6. The two routes
 
 Both are of the admin API alone, behind the `admin` scope, and answer `403`
-to a token restricted to bundles: a plugin is the installation's.
+to a token restricted to bases: a plugin is the installation's.
 
 | Route | The body | The answer |
 | --- | --- | --- |

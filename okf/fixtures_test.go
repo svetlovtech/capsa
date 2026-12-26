@@ -47,6 +47,7 @@ const (
 	ruleI001      = "OKF-I001"
 	ruleI002      = "OKF-I002"
 	ruleCapsaW004 = "CAPSA-W004"
+	ruleCapsaW013 = "CAPSA-W013"
 	findIndexI008 = "index.md:0:OKF-I008"
 	findIndexW020 = "index.md:2:OKF-W020"
 	findUE001     = "u.md:2:OKF-E001"

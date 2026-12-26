@@ -1,8 +1,11 @@
 package mcp
 
 import (
-	"encoding/json"
 	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/sdk"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // The byte budget: no tool answer is larger than MaxResultBytes once encoded as JSON. What reaches the
@@ -12,19 +15,13 @@ import (
 // The measure is the encoded size, because encoding grows a text: a newline is two bytes as JSON, a
 // quote two, and <, > and & become six.
 
-// jsonBytes is the size of v as the JSON an answer carries.
-func jsonBytes(v any) int {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		// Every output type encodes. Should one fail, the largest possible
-		// size is the safe answer: nothing fits, so everything is cut.
-		return 1 << 30
-	}
-	return len(raw)
-}
+// jsonBytes is the size of v as the JSON an answer carries — sdk.JSONBytes, the one definition: a value
+// that does not encode fits nothing, under every budget a configuration permits.
+func jsonBytes(v any) int { return sdk.JSONBytes(v) }
 
-// fits reports whether the answer is within the byte budget.
-func (s *Server) fits(v any) bool { return jsonBytes(v) <= s.opts.MaxResultBytes }
+// fits reports whether the answer is within the byte budget. A value that does not encode fits nothing,
+// whatever the budget: sdk.FitsBudget refuses it by the encoding, never by a size compared.
+func (s *Server) fits(v any) bool { return sdk.FitsBudget(v, s.opts.MaxResultBytes) }
 
 // cut returns the part of text from offset that an answer may hold: at most
 // limit bytes (the budget when limit is 0) and at most avail encoded bytes,
@@ -41,6 +38,13 @@ func (s *Server) cut(text string, offset, limit, avail int) cutResult {
 	c := cutResult{size: len(text)}
 	if limit <= 0 || limit > s.opts.MaxResultBytes {
 		limit = s.opts.MaxResultBytes
+	}
+	// The window begins whole: an offset handed in may stand inside a
+	// character, and a part taken there would open with U+FFFD — the split
+	// the cut never makes at its end, below. The offset moves back to that
+	// character's start; an offset at the text's end takes no step.
+	for offset > 0 && offset < len(text) && !utf8.RuneStart(text[offset]) {
+		offset--
 	}
 	rest := text[offset:]
 	c.part = rest
@@ -88,17 +92,11 @@ func fitInto[T any](s *Server, build func() any, rows *[]T) bool {
 // not fit loses rows from its end, and the caller's cursor sends the client
 // after the last row kept.
 func fitRows[T any](s *Server, rows []T, build func([]T) any) []T {
-	if s.fits(build(rows)) {
-		return rows
-	}
-	lo, hi := 0, len(rows) // the answer only grows with the row count
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if s.fits(build(rows[:mid])) {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	return rows[:lo]
+	return FitRowsTo(s.opts.MaxResultBytes, rows, build)
+}
+
+// FitRowsTo is the fitting of rows under a byte budget given, as internal/mcp/hub declares it: a
+// plugin's handler has the budget through the Door and no server.
+func FitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
+	return hub.FitRowsTo(maxBytes, rows, build)
 }

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -161,7 +160,7 @@ func TestAnImportThatMakesALostEdgeAgainWritesARow(t *testing.T) {
 func TestAnImportThatFailsBeforeAnyWriteWritesNoRow(t *testing.T) {
 	_, repo, _ := faultService(t)
 	lr := &linkRefuser{Store: repo}
-	svc := New(lr, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(lr, nil, slog.New(slog.DiscardHandler), Config{})
 	root := writeFiles(t, map[string]string{
 		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nA.\n",
 		fileNameB: "---\ntype: Note\ntitle: B\n---\n# B\n\nB.\n",

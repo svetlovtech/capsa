@@ -5,15 +5,17 @@
 // mode and the counts. The words are content: they reach Search through the
 // page's memory alone — never an address, a link or a history row.
 
+import { inspecting, withInspect } from './inspect.js'
+
 // The windows of Search's block: seven days, as the card and the hook read
 // them, and thirty.
 export const MISS_DAYS = [7, 30]
 
-// missUrl is the list's one read: the window, the page's bound and the cursor.
+// missUrl is the list's one read: the window, the page's bound and the cursor — inspected as the console's switch stands, like every read of Today and of Search.
 export function missUrl(days, limit, cursor) {
   const params = new URLSearchParams({ days: String(days), limit: String(limit) })
   if (cursor) params.set('cursor', cursor)
-  return `/api/admin/queries/misses?${params}`
+  return withInspect(`/api/admin/queries/misses?${params}`, inspecting())
 }
 
 // legsOf is where the playground runs a row's words again: the leg the search
@@ -45,16 +47,181 @@ export function joined(pages) {
   return { ...first, next_cursor: pages[pages.length - 1].next_cursor, rows: pages.flatMap((p) => p.rows) }
 }
 
-// The way from Today's card to Search: the words wait in the page's memory
-// until the screen mounts and takes them.
+// attemptLine is the counts by attempt of the answer — its `attempts` — as one line: how many of the
+// window's searches found nothing and how many weakly, their shares of the searches, and the recoveries, a
+// search with hits after an empty ask of the same words, base, tool and mode. Each ask is a search of its
+// own, whatever line its words are a word of: the list's own counts are of the lines. It comes back as
+// parts, a figure and the words after it, so the screen draws each figure as a number and every word of the
+// API as text. A window without a search — and an answer without the counts — has no line.
+export function attemptLine(attempts, days) {
+  if (!attempts || attempts.searches === 0) return []
+  const figure = (n) => n.toLocaleString()
+  const share = (rate) => `${(rate * 100).toFixed(1)} %`
+  const window = attempts.searches === 1 ? ` search in the last ${days} days · ` : ` searches in the last ${days} days · `
+  return [
+    { figure: figure(attempts.searches), words: window },
+    { figure: figure(attempts.empty), words: ` found nothing (${share(attempts.empty_rate)}) · ` },
+    { figure: figure(attempts.weak), words: ` answered weakly (${share(attempts.weak_rate)}) · ` },
+    { figure: figure(attempts.recovered), words: ' answered again with hits after an empty ask' },
+  ]
+}
+
+// sentence is a line of parts as one reads it.
+export function sentence(parts) {
+  return parts.map((part) => part.figure + part.words).join('')
+}
+
+// MISS_CAVEAT is what a recovery does not prove: the sentence the screen carries under the counts when
+// they hold one.
+export const MISS_CAVEAT = 'A later result can reflect changed filters and does not prove relevance.'
+
+// The way from Today's card — and the bell — to Search: the words wait in the
+// page's memory until the screen mounts and takes them, and are run there. A
+// screen that stands mounted already takes them as they arrive and runs them:
+// it listens (onAsk), and then nothing waits for a later mount.
 let waiting = null
+let told = null
 
 export function handOff(row) {
-  waiting = askOf(row)
+  const ask = askOf(row)
+  if (told) told(ask)
+  else waiting = ask
 }
 
 export function takeAsk() {
   const ask = waiting
   waiting = null
   return ask
+}
+
+// onAsk is the mounted Search screen's ear: called with an ask as it is
+// handed, until the function it returns ends the listening.
+export function onAsk(fn) {
+  told = fn
+  return () => {
+    if (told === fn) told = null
+  }
+}
+
+// The reviewed set: the cases an editor kept from the misses of a base, asked again by
+// `capsa eval run --cases <slug>` before a retrieval change. A case is kept from a logged
+// search — the service reads the question, the base, the tool and the mode from the log — so
+// a keep sends the entry's id, the intended file and, when one is chosen, its section alone.
+
+// casesUrl is the reviewed set's one read: the cases of the base, oldest first.
+export function casesUrl(slug) {
+  return `/api/admin/eval/cases?bundle=${encodeURIComponent(slug)}`
+}
+
+// caseKeep is what a save sends. The question's text is never in it.
+export function caseKeep(entry, path, section) {
+  const body = { entry, path }
+  if (section) body.section = section
+  return body
+}
+
+// canKeep says whether a row of the misses offers the way: the session holds the admin scope, and the
+// search was of one base that stands — a search of every base keeps no case, and neither does one of a
+// base that is gone.
+export function canKeep(row, admin) {
+  return !!admin && !!row.bundle && !row.bundle_gone
+}
+
+// previewOf is what the dialog shows before Save — exactly what will be kept: the question, the bundle,
+// the tool, the mode, the file and, when one is chosen, the section. A part is a label and a text: the
+// words of the log are drawn as text nodes, never as markup.
+export function previewOf(row, path, section) {
+  const parts = [
+    { label: 'Question', value: row.query },
+    { label: 'Bundle', value: row.bundle },
+    { label: 'Tool', value: row.tool },
+    { label: 'Mode', value: row.mode },
+    { label: 'File', value: path },
+  ]
+  if (section) parts.push({ label: 'Section', value: section })
+  return parts
+}
+
+// The keep's reads, the identifiers alone in every address: the base's concepts (the listing route that
+// stands), one concept's file — its headings are read of its body — and a case by its id. A miss's row
+// carries `entry`, the id of its newest ask: the dialog sends it to the keep and reads no page of the log.
+// The question's text is never in an address.
+export function conceptsUrl(slug) {
+  return `/api/admin/bundles/${encodeURIComponent(slug)}/concepts`
+}
+
+export function conceptUrl(slug, path) {
+  return `${conceptsUrl(slug)}/${String(path).split('/').map(encodeURIComponent).join('/')}`
+}
+
+export function caseUrl(id) {
+  return `/api/admin/eval/cases/${id}`
+}
+
+// ATX is a heading line as the file writes it: one to six hashes, a space or a tab, then the title.
+const ATX = /^(#{1,6})([ \t].*)$/
+const CLOSING = /[ \t]+#+$/
+
+// headingsOf is a file's ATX headings, in order, as a keep accepts a section: the leading frontmatter is left
+// out — the service judges the body alone —, a code fence keeps its `#` lines and is closed by its own marker
+// alone, as the service reads it, and a closing run of hashes is not the title's.
+export function headingsOf(content) {
+  const lines = String(content || '').split(/\r\n|\n|\r/)
+  const out = []
+  let fence = ''
+  // A file that opens with a delimiter carries frontmatter: it ends at the next delimiter line, and the
+  // headings are read after it.
+  let frontmatter = lines[0] === '---'
+  for (const [i, line] of lines.entries()) {
+    if (frontmatter) {
+      if (i > 0 && line === '---') frontmatter = false
+      continue
+    }
+    const trimmed = line.replace(/^[ ]+/, '')
+    if (/^(```|~~~)/.test(trimmed)) {
+      if (!fence) fence = trimmed.slice(0, 3)
+      else if (trimmed.startsWith(fence)) fence = ''
+      continue
+    }
+    const m = !fence && ATX.exec(line)
+    if (!m) continue
+    const title = line.slice(m[1].length).trim().replace(CLOSING, '').trim()
+    if (title) out.push(title)
+  }
+  return out
+}
+
+// FILES_SHOWN bounds the picker's list: the base's concepts are many, and the words narrow them.
+export const FILES_SHOWN = 50
+
+// filesOf is the picker's list: the base's concepts whose path or title carries the words — in any case —
+// and, with none, the first of them.
+export function filesOf(concepts, words) {
+  const w = String(words || '').trim().toLowerCase()
+  const all = (concepts || []).filter((c) => c && c.path)
+  const hit = w ? all.filter((c) => c.path.toLowerCase().includes(w) || String(c.title || '').toLowerCase().includes(w)) : all
+  return hit.slice(0, FILES_SHOWN)
+}
+
+// fileLine is a concept as the picker writes it: its path, and the title after it when the file has one
+// of its own.
+export function fileLine(c) {
+  return c.title && c.title !== c.path ? `${c.path} — ${c.title}` : c.path
+}
+
+// RESULT_WORDS is how the last run found a case, by its result as the route writes it; a case no run
+// answered has the empty result.
+const RESULT_WORDS = {
+  '': 'Not run yet',
+  solved: 'Solved at the last run',
+  not_solved: 'Not solved at the last run',
+  target_missing: 'Target missing from the base',
+}
+
+// caseLine is how a case stands after the last run over the reviewed set: a case that regressed — solved
+// at the run before and not now — says so before anything else; a target gone from the base is named
+// apart from a miss.
+export function caseLine(c) {
+  if (c.regressed) return 'Regressed at the last run'
+  return RESULT_WORDS[c.result] ?? RESULT_WORDS['']
 }

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
-import { isAdmin, isScreen, landsOn, roleInWords, screensOf, sectionsFor } from './access.js'
+import { isAdmin, isScreen, landsOn, roleInWords, screensOf, sectionsFor, seesNotifications } from './access.js'
 import { icon } from './icons.jsx'
 import { Link, NavContext, replaceRoute } from './router.jsx'
 import { Dialog, Failure, View } from './ui.jsx'
@@ -10,8 +10,13 @@ import BrowseScreen from './browse.jsx'
 import StateScreen from './state.jsx'
 import BoardScreen from './board.jsx'
 import MapScreen from './map.jsx'
+import TreeScreen from './tree.jsx'
 import HygieneScreen from './hygiene.jsx'
 import ReviewScreen from './review.jsx'
+import TrashScreen from './trash.jsx'
+import FilesScreen from './files.jsx'
+import ReadsScreen from './reads.jsx'
+import EvalScreen from './eval.jsx'
 import PulseScreen from './pulse.jsx'
 import ReplayScreen from './replay.jsx'
 import LogsScreen from './logs.jsx'
@@ -24,6 +29,7 @@ import ApiScreen from './api.jsx'
 import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 import { Palette } from './palette.jsx'
 import { BarNews, FootRelease, useRelease } from './release.jsx'
+import { Bell } from './notifications.jsx'
 
 // The navigation is by the users' tasks, not by the API: seven sections in the
 // rail — the tasks of DESIGN.md's table, Today first — where nine listings
@@ -95,7 +101,7 @@ function railGroups(sections) {
 }
 
 // SCREENS maps every screen's path to its component: a section's second and third screens have one of their own.
-const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/hygiene': HygieneScreen, '/review': ReviewScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/plugins': PluginsScreen, '/api': ApiScreen }
+const SCREENS = { '/search': SearchScreen, '/base': BasesScreen, '/browse': BrowseScreen, '/map': MapScreen, '/tree': TreeScreen, '/hygiene': HygieneScreen, '/review': ReviewScreen, '/trash': TrashScreen, '/files': FilesScreen, '/board': BoardScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/replay': ReplayScreen, '/journal': JournalScreen, '/state': StateScreen, '/tokens': TokensScreen, '/users': UsersScreen, '/plugins': PluginsScreen, '/api': ApiScreen, '/reads': ReadsScreen, '/eval': EvalScreen }
 
 function NotFound({ route }) {
   return (
@@ -287,6 +293,8 @@ export function Shell({ me, onSignOut, route }) {
           </p>
           <BarNews release={release} />
           <p className="instance">{icon('system')}{window.location.host}</p>
+          {/* The bell stands where the session's rail names its three screens (access.js). */}
+          {seesNotifications(me, SECTIONS, GROUPS) && <Bell me={me} />}
           <button type="button" className="btn quick-find" aria-label="Find a concept or screen" onClick={() => {
             setMenuOpen(false)
             setPalette(true)

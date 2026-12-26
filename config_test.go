@@ -3,6 +3,7 @@ package capsa
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -21,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -36,6 +38,8 @@ const (
 	envTaskLeaseSeconds         = "CAPSA_TASK_LEASE_SECONDS"
 	envQueryLogRetentionDays    = "CAPSA_QUERYLOG_RETENTION_DAYS"
 	envJournalRetentionDays     = "CAPSA_JOURNAL_RETENTION_DAYS"
+	envTrashDays                = "CAPSA_TRASH_DAYS"
+	envVersionsKeep             = "CAPSA_VERSIONS_KEEP"
 	envRerankBaseURL            = "CAPSA_RERANK_BASE_URL"
 	envRerankAPI                = "CAPSA_RERANK_API"
 	envMCPMaxResultBytes        = "CAPSA_MCP_MAX_RESULT_BYTES"
@@ -78,15 +82,15 @@ const (
 )
 
 // settings are every variable LoadConfig reads.
-var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envAdminLogin, envAdminPassword,
+var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envServerURL, envServersFile, envAdminLogin, envAdminPassword,
 	"CAPSA_HTTP_ADDR", envLogLevel, envLogFormat, bearer.EnvTrustedProxies,
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_INDEX_BUILD_MEM",
-	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays,
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
+	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
-	"CAPSA_RERANK_CANDIDATES", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
 // The release check is on until it is turned off; on and off are the only words it takes.
 func TestUpdateCheckConfig(t *testing.T) {
@@ -208,6 +212,33 @@ func TestFileMaxConfig(t *testing.T) {
 	}
 }
 
+// The bound is the service's too: the door's refusal by a declared length and its count of a stream are the
+// store's bound, one setting — CAPSA_FILE_MAX_MB as the configuration read it, and the service's own default
+// (service.DefaultFileMaxBytes) when the Config was built by hand and names none.
+func TestTheFileBoundIsTheServices(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envDatabaseURL, "postgres://nobody@127.0.0.1:1/capsa")
+	for _, c := range []struct {
+		mb   string
+		want int64
+	}{
+		{"", 50 << 20},
+		{"100", 100 << 20},
+	} {
+		t.Setenv("CAPSA_FILE_MAX_MB", c.mb)
+		cfg, _, err := LoadConfigFrom("")
+		require.NoError(t, err, "CAPSA_FILE_MAX_MB=%q", c.mb)
+		cfg.DatabasePerBase = false // the service asks a store for the bases it stands; this one is nil
+		svc, err := cfg.NewService(nil, nil, slog.New(slog.DiscardHandler))
+		require.NoError(t, err, "CAPSA_FILE_MAX_MB=%q", c.mb)
+		assert.EqualValues(t, c.want, svc.FileMaxBytes(), "CAPSA_FILE_MAX_MB=%q", c.mb)
+	}
+
+	svc, err := (&Config{}).NewService(nil, nil, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	assert.EqualValues(t, 50<<20, svc.FileMaxBytes(), "a Config built by hand names no bound: the service's default")
+}
+
 // CAPSA_TEXT_PDF_COMMAND names the program that reads a PDF's text: its words apart. Unset and blank are no
 // reader — a PDF is stored as written.
 func TestTextPDFCommandConfig(t *testing.T) {
@@ -315,6 +346,23 @@ func TestServerURLConfig(t *testing.T) {
 	assert.NoError(t, cfg.OneDoor(), "a database alone is one door")
 }
 
+// The hub's file alone loads: a third door, the hub's — `capsa hub` reads it and opens no database.
+// Beside a server the configuration loads alike; the two together are `capsa hub`'s to refuse.
+func TestServersFileConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envServersFile, "/srv/capsa/servers.json")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err, "the hub's file alone loads")
+	assert.Equal(t, "/srv/capsa/servers.json", cfg.ServersFile)
+	assert.Empty(t, cfg.DatabaseURL)
+	assert.Empty(t, cfg.ServerURL)
+	t.Setenv(envServerURL, "http://127.0.0.1:8116")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:8116", cfg.ServerURL)
+	assert.Equal(t, "/srv/capsa/servers.json", cfg.ServersFile)
+}
+
 // wordOfMouth is the password of the one address of a test that carries user information.
 const wordOfMouth = "word-of-mouth"
 
@@ -326,11 +374,17 @@ func TestServerURLShape(t *testing.T) {
 		{"a path", "http://127.0.0.1:8116/mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		{"a trailing slash", "https://capsa.example.com/", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		{"a query", "https://capsa.example.com?x=1", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		// A delimiter alone leaves no query and no fragment to see: the /mcp the client appends
+		// would land in the one or in the other. It is refused wherever it stands.
+		{"an empty query", "https://capsa.example.com?", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"an empty fragment", "https://capsa.example.com#", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
+		{"a fragment", "https://capsa.example.com#mcp", "CAPSA_SERVER_URL must name the server alone: no path, no query, no fragment"},
 		// The address is made of pieces: a fixture must not read as a credential.
 		{"user information", "https://agent:" + wordOfMouth + "@capsa.example.com", "CAPSA_SERVER_URL must not carry user information: the token is set apart, in CAPSA_TOKEN"},
 		{"no scheme", "capsa.example.com/mcp", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"another scheme", "ftp://capsa.example.com", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"no host", "https://?x=1", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
+		{"a port and no host", "http://:8116", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 		{"not a port", "http://127.0.0.1:eight", "CAPSA_SERVER_URL must be a base address with the scheme http or https and a host"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -406,6 +460,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Nil(t, cfg.RerankUSDPerMTok)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
 	assert.Equal(t, 30, cfg.QueryLogRetentionDays, "the default: the number the documents proposed")
+	assert.Equal(t, 30, cfg.TrashDays, "the trash's default: thirty days")
 	assert.Equal(t, embed.DefaultTimeout, cfg.EmbeddingsTimeout, "the default: 30 s a request")
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
@@ -484,6 +539,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a journal retention that is not a number", map[string]string{envJournalRetentionDays: "x"}, msgNotAnInteger},
 		{"a journal retention that is negative", map[string]string{envJournalRetentionDays: "-1"}, "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650"},
 		{"a journal retention over ten years", map[string]string{envJournalRetentionDays: "3651"}, "CAPSA_JOURNAL_RETENTION_DAYS must be from 0 to 3650"},
+		{"a trash of no day", map[string]string{envTrashDays: "0"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
+		{"a trash of negative days", map[string]string{envTrashDays: "-1"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
+		{"a trash over ten years", map[string]string{envTrashDays: "3651"}, "CAPSA_TRASH_DAYS must be from 1 to 3650"},
 		{"a retention that is negative", map[string]string{envQueryLogRetentionDays: "-1"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a retention over ten years", map[string]string{envQueryLogRetentionDays: "3651"}, "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650"},
 		{"a recipe that is neither v1 nor v2", map[string]string{envEmbeddingsRecipe: "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
@@ -574,6 +632,21 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, defaultQueryLogRetentionDays, cfg.QueryLogRetentionDays, "the default")
 	assert.Equal(t, defaultJournalRetentionDays, cfg.JournalRetentionDays, "the journal's default: ninety days")
+	assert.Equal(t, defaultTrashDays, cfg.TrashDays, "the trash's default: thirty days")
+	// The trash keeps a concept at least a day: 0 is refused at load, and a hand-built 0 runs no purge.
+	for _, tt := range []struct {
+		env  string
+		want int
+	}{{"1", 1}, {"45", 45}, {"3650", maxQueryLogRetentionDays}} {
+		t.Setenv(envTrashDays, tt.env)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, cfg.TrashDays, "CAPSA_TRASH_DAYS=%s", tt.env)
+	}
+	for _, days := range []string{"0", "-1", "3651"} {
+		assert.Contains(t, refusal(t, map[string]string{envTrashDays: days}), "CAPSA_TRASH_DAYS must be from 1 to 3650")
+	}
+	t.Setenv(envTrashDays, "30")
 
 	for _, tt := range []struct {
 		env  string
@@ -607,6 +680,38 @@ func TestQueryLogRetentionConfig(t *testing.T) {
 	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: maxQueryLogRetentionDays}).Validate())
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: -1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
 	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, QueryLogRetentionDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to 3650")
+	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate(), "the trash: a hand-built 0 runs no purge")
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, TrashDays: -1}).Validate(), "CAPSA_TRASH_DAYS must be from 1 to 3650")
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, TrashDays: maxQueryLogRetentionDays + 1}).Validate(), "CAPSA_TRASH_DAYS must be from 1 to 3650")
+}
+
+// The versions kept of a concept are a number: unset or 0 keeps every version — the default, a pass that never
+// runs —, a thousand is the most, and outside or a word is refused.
+func TestVersionsKeepConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv(envDatabaseURL, urlLocalDatabase)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Zero(t, cfg.VersionsKeep, "unset keeps every version: the default")
+	for _, tt := range []struct {
+		env  string
+		want int
+	}{{"0", 0}, {"3", 3}, {"1000", maxVersionsKeep}} {
+		t.Setenv(envVersionsKeep, tt.env)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, cfg.VersionsKeep, "CAPSA_VERSIONS_KEEP=%s", tt.env)
+	}
+	for _, keep := range []string{"-1", "1001"} {
+		assert.Contains(t, refusal(t, map[string]string{envVersionsKeep: keep}), "CAPSA_VERSIONS_KEEP must be from 0 to 1000")
+	}
+	assert.Contains(t, refusal(t, map[string]string{envVersionsKeep: "x"}), msgNotAnInteger)
+
+	// A Config built by hand: zero keeps every version, and outside is refused.
+	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate(), "the zero value keeps every version")
+	require.NoError(t, (&Config{DatabaseURL: urlLocalDatabase, VersionsKeep: maxVersionsKeep}).Validate())
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, VersionsKeep: -1}).Validate(), "CAPSA_VERSIONS_KEEP must be from 0 to 1000")
+	require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, VersionsKeep: maxVersionsKeep + 1}).Validate(), "CAPSA_VERSIONS_KEEP must be from 0 to 1000")
 }
 
 // An embeddings request's time is a length too: zero or a negative one is refused, and both endpoints get the value.
@@ -787,7 +892,7 @@ func TestToolGroupsConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
-	assert.Equal(t, mcp.AllGroups, cfg.Tools, "the default is every group")
+	assert.Equal(t, plugin.AllGroups, cfg.Tools, "the default is every group")
 
 	for name, c := range map[string]struct {
 		env  string
@@ -798,7 +903,7 @@ func TestToolGroupsConfig(t *testing.T) {
 		"duplicate":  {"lint,lint", []string{groupLint, groupMemory}},
 		"two groups": {"tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		"all three":  {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
-		"empty":      {",", mcp.AllGroups},
+		"empty":      {",", plugin.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(envTools, c.env)
@@ -994,8 +1099,8 @@ func TestPrices(t *testing.T) {
 }
 
 // Validate is what the server and the commands run first: a hand-built configuration needs neither the defaults nor the env file.
-// An address capsa quotes in a refusal is masked, the fallback's and the reranker's as the server's is: a key
-// may sit in its user info. maskMarker stands for the password in the fixture.
+// An address capsa quotes in a refusal is masked, as the server's is: a key may sit in its user info — the endpoint's,
+// the fallback's and the reranker's. maskMarker stands for the password in the fixture.
 const maskMarker = "MARKER-what-was-sent"
 
 func TestARefusedAddressIsQuotedMasked(t *testing.T) {
@@ -1011,6 +1116,12 @@ func TestARefusedAddressIsQuotedMasked(t *testing.T) {
 	_, err = reranker.NewReranker()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_RERANK_BASE_URL")
+	assert.NotContains(t, err.Error(), maskMarker)
+
+	endpoint := Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: refused}
+	err = endpoint.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_EMBEDDINGS_BASE_URL")
 	assert.NotContains(t, err.Error(), maskMarker)
 }
 
@@ -1043,6 +1154,68 @@ func TestValidate(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+// The endpoint's rules are the provider's: what the root says of them is read off embed.OpenAIConfig.Validate's
+// findings, each under its setting's name and in the root's order — the model's only when a key is set. A Config
+// whose provider reports no finding the root names passes.
+func TestTheEndpointsRefusalIsReadOffTheProvider(t *testing.T) {
+	rules := []struct {
+		finding     error
+		onlyWithKey bool
+		said        func(Config) string
+	}{
+		{finding: embed.ErrBaseURLShape, said: func(c Config) string {
+			return fmt.Sprintf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", maskURL(c.EmbeddingsBaseURL))
+		}},
+		{finding: embed.ErrModelRequired, onlyWithKey: true, said: func(Config) string {
+			return "CAPSA_EMBEDDINGS_MODEL is required when an API key is set"
+		}},
+		{finding: embed.ErrDataCollection, said: func(c Config) string {
+			return fmt.Sprintf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
+		}},
+	}
+	tests := []struct {
+		name string
+		cfg  Config
+	}{
+		{"no endpoint", Config{}},
+		{"an endpoint", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "m"}},
+		{"an address that is not http(s)", Config{EmbeddingsBaseURL: hostTei}},
+		{"an address without a host", Config{EmbeddingsBaseURL: "http://"}},
+		{"an address of space alone", Config{EmbeddingsBaseURL: "  "}},
+		{"an address padded", Config{EmbeddingsBaseURL: " " + urlXV1 + " "}},
+		{"no model", Config{EmbeddingsBaseURL: urlXV1}},
+		{"a model of space alone", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "  "}},
+		{"a key without a model", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsAPIKey: "k"}},
+		{"a key and a model of space alone", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsAPIKey: "k", EmbeddingsModel: " "}},
+		{"a data collection that is not deny", Config{EmbeddingsDataCollection: "allow"}},
+		{"the data collection denied, no address", Config{EmbeddingsDataCollection: embed.DenyDataCollection}},
+		{"the data collection denied", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "m", EmbeddingsDataCollection: embed.DenyDataCollection}},
+		{"a bad form and a bad data collection", Config{EmbeddingsBaseURL: hostTei, EmbeddingsDataCollection: "allow"}},
+		{"a key without a model and a bad data collection", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsAPIKey: "k", EmbeddingsDataCollection: "allow"}},
+		{"everything refused", Config{EmbeddingsBaseURL: hostTei, EmbeddingsAPIKey: "k", EmbeddingsDataCollection: "allow"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cfg.DatabaseURL = urlLocalDatabase
+			err := tt.cfg.Validate()
+			provider := (&embed.OpenAIConfig{BaseURL: tt.cfg.EmbeddingsBaseURL, APIKey: tt.cfg.EmbeddingsAPIKey, Model: tt.cfg.EmbeddingsModel, DataCollection: tt.cfg.EmbeddingsDataCollection}).Validate()
+			var want string
+			for _, rule := range rules {
+				if errors.Is(provider, rule.finding) && (!rule.onlyWithKey || tt.cfg.EmbeddingsAPIKey != "") {
+					want = rule.said(tt.cfg)
+					break
+				}
+			}
+			if want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.EqualError(t, err, want, "the first finding the root names, in its order, by its sentence")
 		})
 	}
 }
@@ -1293,11 +1466,11 @@ func TestNewServiceCarriesTheToolGroups(t *testing.T) {
 		{"core", []string{"core"}},
 		{"memory,literal", []string{"memory", "literal"}},
 	} {
-		groups, err := mcp.ParseGroups(c.variable)
+		groups, err := plugin.ParseGroups(c.variable)
 		require.NoError(t, err)
 		svc, err := (&Config{Tools: groups}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
-		assert.Equal(t, c.want, svc.ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
+		assert.Equal(t, c.want, svc.Tokens().ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
 	}
 }
 

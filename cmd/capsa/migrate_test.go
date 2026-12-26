@@ -120,7 +120,7 @@ func TestMigrateBasesCommand(t *testing.T) {
 	assert.Equal(t, bases[0]["database"], b.Database, "the registry names the database")
 	// The base's database is dropped when the test ends, by a context of its own: the test's is cancelled before
 	// its cleanups run, and a DROP it sent would never reach the server.
-	dropDatabases(t, db, b.Database)
+	teststore.DropDatabases(t, db, b.Database)
 	assert.Equal(t, before, export("after"), "the export is the same bytes after the move")
 	contents, err := home.ListConceptContents(t.Context(), "older")
 	require.NoError(t, err)

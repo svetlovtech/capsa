@@ -226,9 +226,9 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	// The restriction holds: a token of another bundle reads the bundle as
 	// not found; one of this bundle finds the line.
 	var err error
-	f.plain["other-only"], _, err = f.svc.CreateToken(t.Context(), testCompany, "other-only", []string{store.ScopeRead}, []string{"other"})
+	f.plain["other-only"], _, err = f.svc.Tokens().CreateToken(t.Context(), testCompany, "other-only", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
-	f.plain["ops-only"], _, err = f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	f.plain["ops-only"], _, err = f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	assert.Contains(t, f.grepServer(t, f.plain["other-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "bundle not found")
 	assert.Contains(t, f.grepServer(t, f.plain["ops-only"]).fails("memory_grep", `{"bundle":"other","needle":"8115"}`), "bundle not found")
@@ -236,7 +236,7 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	require.Len(t, matchesOf(t, own.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)), 1, "the line of the token's own bundle, alone: no match of the other bundle's file")
 
 	// A token without the read scope is refused with the scope it needs.
-	f.plain["write-only"], _, err = f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	f.plain["write-only"], _, err = f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.grepServer(t, f.plain["write-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), `"read"`)
 
@@ -260,7 +260,7 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 	assert.Equal(t, toolMemoryChanges, names[at-1], "a reader's catalog: after the memory tools")
 	assert.Equal(t, toolMemoryWhoami, names[at+1], "and before the last")
 	writer := mustNames(t, f.grepServer(t, f.plain[tokenWriter]))
-	assert.Equal(t, toolMemoryDeprecate, writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
+	assert.Equal(t, toolMemoryRestore, writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
 }
 
 func indexOf(names []string, name string) int {

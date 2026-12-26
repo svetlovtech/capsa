@@ -9,6 +9,8 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // A lease names who holds a task beside the holder: a session, a harness and
@@ -23,9 +25,9 @@ const (
 	// by the bridge, from CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE.
 	// A static value is the same for every session of that client: one per
 	// session is the harness's own to send.
-	HeaderSession = "X-Capsa-Session"
-	HeaderHarness = "X-Capsa-Harness"
-	HeaderMachine = "X-Capsa-Machine"
+	HeaderSession = hub.HeaderSession
+	HeaderHarness = hub.HeaderHarness
+	HeaderMachine = hub.HeaderMachine
 )
 
 // headerCaller is the three headers of a request: a remote client's, or the
@@ -61,7 +63,7 @@ func namedHarness(req *gomcp.CallToolRequest) string {
 // then the client's own name), and what the call names of what the transport
 // left empty. Only a parameter's own value is refused: one outside the grammar is invalid,
 // for the caller chose it.
-func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, in *taskClaimInput) (context.Context, error) {
+func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, session, harness, machine string) (context.Context, error) {
 	c := service.CallerOf(ctx)
 	if c.Harness == "" {
 		c.Harness = namedHarness(req)
@@ -70,9 +72,9 @@ func (s *Server) caller(ctx context.Context, req *gomcp.CallToolRequest, in *tas
 		name, value string
 		dst         *string
 	}{
-		{"session", in.Session, &c.Session},
-		{"harness", in.Harness, &c.Harness},
-		{"machine", in.Machine, &c.Machine},
+		{"session", session, &c.Session},
+		{"harness", harness, &c.Harness},
+		{"machine", machine, &c.Machine},
 	} {
 		if id.value == "" {
 			continue

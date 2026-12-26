@@ -469,3 +469,108 @@ circle.pulse-dot {
     visibility: hidden;
   }
 }
+
+/* «Days that stand out»: the ring on the cell of a day whose writes stand out in the timeline, and the tick
+   on the point of a day whose empty answers do in the day lines — a surface's muted ink, no colour of good or
+   bad. The marks are the eye's alone (aria-hidden): the block's lines are their text. */
+.pulse-ring {
+  position: absolute;
+  inset: 0 1px;
+  border: 1px solid var(--color-muted);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.pulse-mark {
+  stroke: var(--color-muted);
+  stroke-width: 2;
+}
+
+/* «Freshness»: a bar of two inks — the stale part of a document's stale_after in a surface's muted ink over the
+   track, no colour of good or bad — and under it the bases, a row a base: its name over its slug, both a link to
+   its Browse. The bar is the share of the words beside it, and is drawn only with a document to measure. */
+.pulse-bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.pulse-bar-stale {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--stale, 0%);
+  background: var(--color-muted);
+}
+.pulse-freshness .table-wrap {
+  margin-top: var(--space-3);
+}
+.pulse-base {
+  display: flex;
+  flex-direction: column;
+  color: var(--color-fg);
+}
+.pulse-base-slug {
+  color: var(--color-muted);
+  font-size: var(--type-data);
+}
+/* «Growing fastest»: a row a document — its name over its path, a link to the document in Browse, the base's slug
+   under them — and its reads at the row's end, whole at every width. The name's column gives way: a path breaks
+   between its segments and a segment wider than the column inside it, so the page widens by nothing at 390. */
+.pulse-growing-list {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pulse-growing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
+}
+.pulse-growing-row:first-child {
+  border-top: 0;
+}
+.pulse-doc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--color-fg);
+}
+.pulse-doc-name {
+  overflow-wrap: break-word;
+}
+/* The path under the name — and the name where it is the path — breaks between its
+   segments alone, as every path does (DESIGN.md): a segment is a box of its own
+   (`.pulse-doc-seg`) and is never cut inside. A segment wider than the row is
+   contained: it scrolls inside its box. The base's slug never breaks: wider than the
+   row, it scrolls inside its box. */
+.pulse-doc-path,
+.pulse-doc-base {
+  color: var(--color-muted);
+  font-size: var(--type-data);
+}
+.pulse-doc-path {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.pulse-doc-seg {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  text-decoration: inherit;
+  vertical-align: bottom;
+}
+.pulse-doc-base {
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.pulse-doc-reads {
+  white-space: nowrap;
+  color: var(--color-fg);
+}

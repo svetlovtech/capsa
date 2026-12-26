@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,7 +53,7 @@ func TestReviewHygieneOfAStoredBundle(t *testing.T) {
 	// The token's restriction: a foreign bundle is not found, and an unknown review is refused.
 	_, _, err = svc.PutConcept(t.Context(), writer, "other", "notes/jotted", "---\ntype: Note\ntitle: jotted\n---\n# jotted\n")
 	require.NoError(t, err)
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
 	_, _, err = svc.ReviewHygiene(t.Context(), restricted, "kb", ReviewAll)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")
@@ -110,7 +111,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fresh.Candidates, 4)
 	deployed := ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I007"}}}
+		Reasons: []ReviewFinding{{Rule: "OKF-I007", Name: "broken-link"}}}
 	assert.Equal(t, deployed, fresh.Candidates[3], "the premise: one dangling link at version 1, and no count under two findings")
 	assert.Equal(t, 1, moved.listings, "one listing")
 	assert.Zero(t, moved.candidates, "and no read by candidate: the versions are the listing's")
@@ -138,7 +139,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, after.Candidates, 4)
 	assert.Equal(t, ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 2,
-		Reasons: []ReviewFinding{{Rule: "OKF-I007", Figures: ReviewFigure{Findings: 3}}}}, after.Candidates[3],
+		Reasons: []ReviewFinding{{Rule: "OKF-I007", Name: "broken-link", Figures: ReviewFigure{Findings: 3}}}}, after.Candidates[3],
 		"three dangling links at version 2: a finding of version 1 is never labelled 2")
 	assert.Equal(t, 3, moved.listings, "a lint under the new number")
 	_, once, err := again.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
@@ -178,7 +179,7 @@ func TestAReviewIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	_, rev, err := svc.ReviewHygiene(t.Context(), reader, "fresh-review", ReviewAll)
 	require.NoError(t, err)
 	assert.Equal(t, []ReviewCandidate{{Path: "services/joy", Type: "Service", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I005", Figures: ReviewFigure{AgeDays: rev.Candidates[0].Reasons[0].Figures.AgeDays}}}}},
+		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: ReviewFigure{AgeDays: rev.Candidates[0].Reasons[0].Figures.AgeDays}}}}},
 		rev.Candidates, "the base's stale concept alone: the other base's island stands in another database")
 	assert.Equal(t, map[ReviewReason]int{"stale": 1, "shared_title": 0, "superseded_loop": 0, "links_to_deprecated": 0, "island": 0, "dangling_link": 0}, rev.ByReason)
 	_, other, err := svc.ReviewHygiene(t.Context(), reader, "other-review", ReviewAll)
@@ -186,4 +187,60 @@ func TestAReviewIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	require.Len(t, other.Candidates, 1)
 	assert.Equal(t, "notes/jotted", other.Candidates[0].Path, "each base is reviewed in its own database")
 	assert.Equal(t, "CAPSA-I015", other.Candidates[0].Reasons[0].Rule)
+}
+
+// replacingStore is the store of a page read while its bundle is replaced: once the lint has read the bundle's
+// number, and before it lists the files, replace runs — once — and the read goes on.
+type replacingStore struct {
+	store.Store
+	replace func()
+}
+
+func (r *replacingStore) BundleAuditHead(ctx context.Context, bundleID string) (int64, error) {
+	head, err := r.Store.BundleAuditHead(ctx, bundleID)
+	if f := r.replace; f != nil {
+		r.replace = nil
+		f()
+	}
+	return head, err
+}
+
+// Unwrap answers the store wrapped: the store on PostgreSQL follows a wrapper where a statement needs its own type.
+func (r *replacingStore) Unwrap() store.Store { return r.Store }
+
+// A bundle deleted after a page resolved it — its slug taken by another before the lint listed its files — is
+// never answered as a mix, the other's lint beside the first's counts. That lint is nobody's: the page is read
+// again under the bundle that stands, with its candidates and its counts alone.
+func TestReviewPageIsReadAgainWhenTheSlugIsTaken(t *testing.T) {
+	plain, admin, reader := aReviewBase(t)
+	replaced := &replacingStore{Store: plain.repo}
+	paged := New(replaced, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	paged.now = plain.now
+	// Between the reading of the first's number and the listing: the bundle is deleted, and another is made
+	// under its slug — a rule, a note that links to it, and the rule written again after the note.
+	replaced.replace = func() {
+		require.NoError(t, plain.DeleteBundle(t.Context(), "admin", "kb"))
+		for _, f := range [][2]string{{"policy/rule", reviewPolicy}, {"notes/after", reviewNote("../policy/rule.md")}} {
+			_, _, err := plain.PutConcept(t.Context(), admin, "kb", f[0], f[1])
+			require.NoError(t, err, f[0])
+		}
+		time.Sleep(2 * time.Millisecond)
+		_, _, err := plain.PutConcept(t.Context(), admin, "kb", "policy/rule", reviewPolicy+"Changed after the note.\n")
+		require.NoError(t, err)
+	}
+	rev, _, err := paged.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, nil, 50)
+	require.NoError(t, err)
+	require.Len(t, rev.Candidates, 1, "the seventh's count is the bundle's that stands under the slug")
+	c := rev.Candidates[0]
+	assert.Equal(t, "notes/after", c.Path)
+	require.Len(t, c.Reasons, 1)
+	assert.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: 2}}, c.Reasons[0].Figures.Sources)
+	assert.Equal(t, 1, rev.ByReason[ReviewSourceChanged])
+
+	all, _, err := paged.ReviewPage(t.Context(), reader, "kb", ReviewAll, ReviewOpen, nil, 50)
+	require.NoError(t, err)
+	for _, c := range all.Candidates {
+		assert.Equal(t, "notes/after", c.Path, "no candidate of the deleted bundle stands in the page of the one under its slug")
+	}
+	assert.Equal(t, 1, all.ByReason[ReviewSourceChanged])
 }

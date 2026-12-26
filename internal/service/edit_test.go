@@ -2,6 +2,8 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -589,6 +591,769 @@ func TestEditConceptUnchanged(t *testing.T) {
 	assert.False(t, changed, "surrounding space is trimmed: the same text")
 }
 
+// A substitute changes one literal text inside a section and every other byte of the body stands: the heading line,
+// the subsection, the other sections and the frontmatter. Without all the text must stand exactly once; a refusal
+// names the section and the count, never a text, and writes nothing.
+func TestEditConceptSubstitutes(t *testing.T) {
+	const file = "---\ntype: Note\ntitle: Sub\n---\n# Sub\n\n## Setup\n\nInstall the CLI first.\nThen run it once.\n\n### Prerequisites\n\nA terminal.\n\n## Notes\n\nThe CLI again.\n"
+	const listed = "---\ntype: Note\n---\n# List\n\n## Items\n\nax bx ax bx\nax\n\n### Under\n\nzz\n"
+	with := func(s string) *string { return &s }
+	edited := strings.Replace
+	for _, c := range []struct {
+		name     string
+		stored   string
+		edit     *Edit
+		opts     []WriteOption
+		want     string // the whole file after the edit; empty when refused
+		replaced int
+		version  int
+		refused  error
+		inErr    string
+	}{
+		{"once", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, nil,
+			edited(file, "Install the CLI first.", "Install capsa first.", 1), 1, 2, nil, ""},
+		{"three with all", listed, &Edit{Section: "Items", Find: "ax", ReplaceWith: with("c"), All: true}, nil,
+			edited(listed, "ax bx ax bx\nax", "c bx c bx\nc", 1), 3, 2, nil, ""},
+		{"twice without all", listed, &Edit{Section: "Items", Find: "x b", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrInvalidSection, `the text stands 2 times in the section "Items"; name all: true to replace every one`},
+		{"nowhere", file, &Edit{Section: fixtureSetup, Find: "ghost", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
+		{"the same text under another heading is not counted", file, &Edit{Section: fixtureSetup, Find: "CLI again", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+		{"case-sensitive", file, &Edit{Section: fixtureSetup, Find: "INSTALL", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+		{"the heading line is not searched", file, &Edit{Section: fixtureSetup, Find: "Setup", ReplaceWith: with("x")}, nil,
+			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+		{"across a line break", file, &Edit{Section: fixtureSetup, Find: "first.\nThen", ReplaceWith: with("FIRST.\nTHEN")}, nil,
+			edited(file, "Install the CLI first.\nThen run it once.", "Install the CLI FIRST.\nTHEN run it once.", 1), 1, 2, nil, ""},
+		{"an empty replacement removes", file, &Edit{Section: fixtureSetup, Find: "first.\n", ReplaceWith: with("")}, nil,
+			edited(file, "Install the CLI first.\nThen run it once.", "Install the CLI Then run it once.", 1), 1, 2, nil, ""},
+		{"find beside content", file, &Edit{Section: fixtureSetup, Content: "x", Find: "a", ReplaceWith: with("b")}, nil,
+			"", 0, 0, ErrInvalidSection, "find replaces a text inside the section: it takes replace_with, not content, append, delete or rename"},
+		{"find beside append", file, &Edit{Section: "New", Append: true, Find: "a", ReplaceWith: with("b")}, nil,
+			"", 0, 0, ErrInvalidSection, "it takes replace_with, not content, append, delete or rename"},
+		{"find without replace_with", file, &Edit{Section: fixtureSetup, Find: "the CLI"}, nil,
+			"", 0, 0, ErrInvalidSection, "find needs replace_with"},
+		{"the replacement is the text itself", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("the CLI")}, nil,
+			"", 0, 0, ErrInvalidSection, "the replacement is the text itself"},
+		{"all without find", file, &Edit{Section: fixtureSetup, Content: "x", All: true}, nil,
+			"", 0, 0, ErrInvalidSection, "all replaces every occurrence of a text: name it in find"},
+		{"the expected version honoured", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, []WriteOption{ExpectVersion(1)},
+			edited(file, "Install the CLI first.", "Install capsa first.", 1), 1, 2, nil, ""},
+		{"a stale expected version", file, &Edit{Section: fixtureSetup, Find: "the CLI", ReplaceWith: with("capsa")}, []WriteOption{ExpectVersion(7)},
+			"", 0, 0, ErrVersionConflict, "is at version 1, not 7"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "sub/" + strings.ReplaceAll(c.name, " ", "-")
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, c.stored)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit, c.opts...)
+			if c.refused != nil {
+				require.ErrorIs(t, err, c.refused)
+				assert.ErrorContains(t, err, c.inErr)
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, c.stored, after.Content, "a refusal writes nothing")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, changed, "a substitute always changes the text")
+			assert.Equal(t, c.want, v.Content, "the whole file, byte for byte")
+			assert.Equal(t, c.version, v.Version)
+			assert.Equal(t, c.replaced, c.edit.Replaced)
+			row := mustAudit(t, repo, "concept.edit", path)
+			assert.Equal(t, "substitute", mustKey(t, row.Detail, "op"))
+			assert.EqualValues(t, c.replaced, mustKey(t, row.Detail, "replaced"))
+			assert.EqualValues(t, 2, mustKey(t, row.Detail, "heading"), "Setup and Items are the second heading of their body")
+			assert.Equal(t, true, mustKey(t, row.Detail, "changed"))
+			assert.EqualValues(t, c.version, mustKey(t, row.Detail, "version"))
+			assert.NotContains(t, string(row.Detail), "CLI", "the row carries a count, never a text")
+		})
+	}
+}
+
+// In a body written with CRLF a line break of find or replace_with takes the body's own: the file stays whole CRLF.
+func TestEditConceptSubstituteCRLF(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const file = "---\ntype: Note\n---\n# T\n\n## Setup\n\nInstall first.\nThen run.\n"
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "win", crlf(file))
+	require.NoError(t, err)
+	replacement := "FIRST.\nTHEN"
+	e := &Edit{Section: fixtureSetup, Find: "first.\nThen", ReplaceWith: &replacement}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 1, e.Replaced, "the count reaches the caller through the edit")
+	assert.Equal(t, crlf(strings.Replace(file, "Install first.\nThen run.", "Install FIRST.\nTHEN run.", 1)), v.Content)
+	assert.True(t, onlyCRLF(v.Content))
+}
+
+// A Task's body is its holder's: a substitute is refused as every section edit is, before anything is read of it.
+func TestEditConceptSubstituteRefusesATask(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	with := "x"
+	_, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded"})
+	require.NoError(t, err)
+	rows := len(auditEntries(t, repo))
+	e := &Edit{Section: "Work", Find: "a", ReplaceWith: &with}
+	v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded", e)
+	require.ErrorIs(t, err, ErrTaskBody)
+	assert.Nil(t, v)
+	assert.Zero(t, e.Replaced)
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
+}
+
+// One key of the frontmatter is set or cleared as a line edit: the key's line where it stands, a new key as the
+// block's last line, a block value's lines with its key; every other line of the frontmatter and the whole body
+// byte for byte. A refusal names the key or the reason — never a value — and writes nothing.
+func TestEditConceptFrontmatter(t *testing.T) {
+	const file = "---\ntype: Note\ntitle: Sub\nstale_after: 2026-03-01\ntags:\n  - a\n  - b\nsources:\n  - resource: https://example.test/x\n    note: first\nx-owner: team\n---\n# Sub\n\n## Setup\n\nInstall the CLI first.\n"
+	const takes = "set or clear changes one key of the frontmatter: it takes no section"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	with := func(s string) *string { return &s }
+	type tc struct {
+		name    string
+		edit    *Edit
+		opts    []WriteOption
+		want    string // the whole file after the edit; empty when refused
+		changed bool
+		version int
+		key     string // the key the audit row names
+		refused error
+		inErr   string
+	}
+	edited := strings.Replace
+	cases := []tc{
+		{"an existing key in place", &Edit{Set: one("stale_after", "2027-01-01")}, nil,
+			edited(file, "stale_after: 2026-03-01\n", "stale_after: 2027-01-01\n", 1), true, 2, "stale_after", nil, ""},
+		{"a quoted value as the caller wrote it", &Edit{Set: one("title", `"Sub: revised"`)}, nil,
+			edited(file, "title: Sub\n", "title: \"Sub: revised\"\n", 1), true, 2, "title", nil, ""},
+		{"a flow list takes the block's lines", &Edit{Set: one("tags", "[a, b]")}, nil,
+			edited(file, "tags:\n  - a\n  - b\n", "tags: [a, b]\n", 1), true, 2, "tags", nil, ""},
+		{"a new key as the last line", &Edit{Set: one("x-reviewer", "zz-quiet-value")}, nil,
+			edited(file, "x-owner: team\n---", "x-owner: team\nx-reviewer: zz-quiet-value\n---", 1), true, 2, "x-reviewer", nil, ""},
+		{"a scalar cleared", &Edit{Clear: "stale_after"}, nil,
+			edited(file, "stale_after: 2026-03-01\n", "", 1), true, 2, "stale_after", nil, ""},
+		{"a block value cleared with its lines", &Edit{Clear: "sources"}, nil,
+			edited(file, "sources:\n  - resource: https://example.test/x\n    note: first\n", "", 1), true, 2, "sources", nil, ""},
+		{"a retried set changes nothing", &Edit{Set: one("stale_after", "2026-03-01")}, nil,
+			file, false, 1, "stale_after", nil, ""},
+		{"the expected version honoured", &Edit{Set: one("x-owner", "crew")}, []WriteOption{ExpectVersion(1)},
+			edited(file, "x-owner: team", "x-owner: crew", 1), true, 2, "x-owner", nil, ""},
+		{"a stale expected version", &Edit{Set: one("x-owner", "crew")}, []WriteOption{ExpectVersion(7)},
+			"", false, 0, "", ErrVersionConflict, "is at version 1, not 7"},
+		{"a clear of a key the frontmatter lacks", &Edit{Clear: "ghost"}, nil,
+			"", false, 0, "", ErrInvalidSection, `the frontmatter has no key "ghost" to clear`},
+		{"the model's verified, cleared", &Edit{Clear: "verified"}, nil,
+			"", false, 0, "", ErrInvalidSection, "verified is the administrator's: a person confirms a document"},
+		{"a value that breaks the YAML", &Edit{Set: one("x-broken", "[unterminated")}, nil,
+			"", false, 0, "", ErrMalformedFrontmatter, `capsa: frontmatter does not parse after setting "x-broken"`},
+		{"a value of two lines", &Edit{Set: one("title", "a\nb")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of title is one line"},
+		{"an empty key", &Edit{Set: one("", "x")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a key of two lines", &Edit{Set: one("a\nb", "x")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		// A key is a plain name: the model's key under another spelling, a space, a colon, a long key.
+		{"a quoted model key", &Edit{Set: one("\"status\"", "deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "\"status\"" is not one`},
+		{"a space before the colon", &Edit{Set: one("status ", "deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "status " is not one`},
+		{"two names and a colon", &Edit{Set: one("x:y", "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "x:y" is not one`},
+		{"a hyphen first", &Edit{Set: one("-x", "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a key outside ASCII", &Edit{Set: one("ключ", "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a key of 257 characters", &Edit{Set: one(strings.Repeat("k", 257), "1")}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule},
+		{"a clear whose key is not a plain name", &Edit{Clear: "tags "}, nil,
+			"", false, 0, "", ErrInvalidSection, plainKeyRule + ` — "tags " is not one`},
+		// Every line break YAML reads is refused in a value: a status behind one never reaches the file.
+		{"a value with NEL", &Edit{Set: one("x-note", "one\u0085status: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a value with LS", &Edit{Set: one("x-note", "one\u2028status: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a value with PS", &Edit{Set: one("x-note", "one\u2029status: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a value with CR", &Edit{Set: one("x-note", "one\rstatus: deprecated")}, nil,
+			"", false, 0, "", ErrInvalidSection, "the value of x-note is one line"},
+		{"a key of 256 characters", &Edit{Set: one(strings.Repeat("k", 256), "v")}, nil,
+			edited(file, "x-owner: team\n---", "x-owner: team\n"+strings.Repeat("k", 256)+": v\n---", 1), true, 2, strings.Repeat("k", 256), nil, ""},
+		{"set beside section", &Edit{Section: fixtureSetup, Set: one("title", "x")}, nil,
+			"", false, 0, "", ErrInvalidSection, takes},
+		{"clear beside append", &Edit{Section: "New", Append: true, Clear: "tags"}, nil,
+			"", false, 0, "", ErrInvalidSection, takes},
+		{"clear beside find", &Edit{Section: fixtureSetup, Find: "a", ReplaceWith: with("b"), Clear: "tags"}, nil,
+			"", false, 0, "", ErrInvalidSection, takes},
+		{"set and clear together", &Edit{Set: one("title", "x"), Clear: "tags"}, nil,
+			"", false, 0, "", ErrInvalidSection, "set and clear take one key each, not both"},
+		{"set with no key", &Edit{Set: map[string]string{}}, nil,
+			"", false, 0, "", ErrInvalidSection, "set takes exactly one key of the frontmatter"},
+		{"set with two keys", &Edit{Set: map[string]string{"title": "x", "tags": "y"}}, nil,
+			"", false, 0, "", ErrInvalidSection, "set takes exactly one key of the frontmatter"},
+	}
+	// Every key of the model's is refused by name, with its reason.
+	models := make([]tc, 0, 15)
+	for _, m := range []struct{ key, why string }{
+		{"type", "type is the model's: memory_store writes a concept's type"},
+		{"status", "status is the model's: memory_deprecate retires a concept, and the task tools write a task's status"},
+		{"trust_tier", "trust_tier is the model's: memory_store writes a concept's trust tier"},
+		{"superseded_by", "superseded_by is the model's: memory_deprecate retires a concept"},
+		{"verified", "verified is the administrator's: a person confirms a document"},
+		{"generated", "generated is the record of a document's making: memory_store stores it as the author wrote it, and capsa renews it under a badge"},
+		{"x-capsa-depends-on", "x-capsa-depends-on is a task's field: the task tools write a task's fields"},
+		{"x-capsa-rank", "x-capsa-rank is a task's field: the task tools write a task's fields"},
+		{"lease_token", "lease_token is a task's lease: the task tools write a task's fields"},
+		{"lease_holder", "lease_holder is a task's lease: the task tools write a task's fields"},
+		{"lease_claimed_at", "lease_claimed_at is a task's lease: the task tools write a task's fields"},
+		{"lease_until", "lease_until is a task's lease: the task tools write a task's fields"},
+		{"lease_session", "lease_session is a task's lease: the task tools write a task's fields"},
+		{"lease_harness", "lease_harness is a task's lease: the task tools write a task's fields"},
+		{"lease_machine", "lease_machine is a task's lease: the task tools write a task's fields"},
+	} {
+		models = append(models, tc{"the model's " + m.key, &Edit{Set: one(m.key, "x")}, nil, "", false, 0, "", ErrInvalidSection, m.why})
+	}
+	for i, c := range slices.Concat(cases, models) {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "fm/" + strconv.Itoa(i)
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit, c.opts...)
+			if c.refused != nil {
+				require.ErrorIs(t, err, c.refused)
+				assert.ErrorContains(t, err, c.inErr)
+				assert.NotContains(t, err.Error(), "[unterminated", "a refusal never carries the value")
+				assert.Less(t, len(err.Error()), 512, "a refusal is short: inside the byte budget of every answer")
+				assert.NotContains(t, err.Error(), "kkkk", "a key past the bound is not named")
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, file, after.Content, "a refusal writes nothing")
+				assert.NotContains(t, after.Content, "status: deprecated", "a status behind a line break never reaches the file")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, c.changed, changed)
+			assert.Equal(t, c.want, v.Content, "the whole file, byte for byte")
+			assert.Equal(t, c.version, v.Version)
+			assert.Equal(t, c.key, c.edit.Key, "the key reaches the caller through the edit")
+			row := mustAudit(t, repo, "concept.edit", path)
+			assert.Equal(t, "frontmatter", mustKey(t, row.Detail, "op"))
+			assert.Equal(t, c.key, mustKey(t, row.Detail, "key"))
+			assert.Equal(t, c.changed, mustKey(t, row.Detail, "changed"))
+			assert.EqualValues(t, c.version, mustKey(t, row.Detail, "version"))
+			assert.NotContains(t, string(row.Detail), "zz-quiet-value", "the row carries the key, never the value")
+			assert.NotContains(t, string(row.Detail), "2027-01-01", "the row carries the key, never the value")
+		})
+	}
+}
+
+// In a file written with CRLF a key set in place and a key added keep the file's own line endings, and the
+// body comes back as it was.
+func TestEditConceptFrontmatterCRLF(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const file = "---\ntype: Note\ntitle: T\n---\n# T\n\nText.\n"
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "win", crlf(file))
+	require.NoError(t, err)
+	e := &Edit{Set: map[string]string{"title": "U"}}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, "title", e.Key)
+	assert.Equal(t, crlf(strings.Replace(file, "title: T\n", "title: U\n", 1)), v.Content, "a line set in place keeps its own break")
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "win", &Edit{Set: map[string]string{"x-new": "1"}})
+	require.NoError(t, err)
+	assert.Equal(t, crlf(strings.Replace(file, "title: T\n", "title: U\nx-new: 1\n", 1)), v.Content, "a line added takes the file's")
+	assert.True(t, onlyCRLF(v.Content))
+}
+
+// A key's line is the whole key, and an indentless sequence is the key's value. `x:y` beside `x` is another key's
+// line — a clear of x takes x's line alone and a set of x leaves x:y standing —; a frontmatter whose `tags:`
+// carries its items at the key's own indentation, after a blank line too, is editable: a set replaces the line and
+// takes the items with it, a clear takes both, and a sibling key at the same indentation ends the span.
+func TestEditConceptFrontmatterWholeKeyAndIndentless(t *testing.T) {
+	const file = "---\ntype: Note\nx: 1\nx:y: keep\ntags:\n- a\n- b\n\n- c\nowner: team\n---\n# T\n\nText.\n"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	cases := []struct {
+		name string
+		edit *Edit
+		want string
+		key  string
+	}{
+		{"a set of x leaves x:y standing", &Edit{Set: one("x", "2")},
+			strings.Replace(file, "x: 1\n", "x: 2\n", 1), "x"},
+		{"a clear of x takes x's line alone", &Edit{Clear: "x"},
+			strings.Replace(file, "x: 1\n", "", 1), "x"},
+		{"a set of tags takes the items with the line", &Edit{Set: one("tags", "[a, b, c]")},
+			strings.Replace(file, "tags:\n- a\n- b\n\n- c\n", "tags: [a, b, c]\n", 1), "tags"},
+		{"a clear of tags takes the line and the items", &Edit{Clear: "tags"},
+			strings.Replace(file, "tags:\n- a\n- b\n\n- c\n", "", 1), "tags"},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "span/" + strconv.Itoa(i)
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, c.want, v.Content, "the whole file, byte for byte")
+			assert.Equal(t, c.key, c.edit.Key)
+			after, err := repo.GetConcept(t.Context(), b.ID, path)
+			require.NoError(t, err)
+			assert.Equal(t, "Note", after.Type)
+			assert.Len(t, auditEntries(t, repo), rows+1, "one audit row")
+			assert.Equal(t, c.key, mustKey(t, mustAudit(t, repo, "concept.edit", path).Detail, "key"))
+		})
+	}
+}
+
+// A key's line is the line the YAML parser gives its key node, never a line that looks like a key. The frontmatter
+// of the review — `title: secret` inside the scalar of another key — is set and cleared on its keys alone: a
+// set of `title` adds it as the block's last line and a clear is refused, and the scalar stands byte for byte.
+// A block scalar's lines, the comments between a sequence's items, an anchor on the key's line and a block
+// mapping's blank lines are the key's; a comment before the next key stays with it; a quoted twin is left alone.
+func TestEditConceptFrontmatterKeysOfTheParser(t *testing.T) {
+	const body = "---\n# T\n\nText.\n"
+	bot := "type: Note\nx-quoted: \"hello\ntitle: secret\nend\"\nowner: team\n"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	type tc struct {
+		name  string
+		front string // the lines between the delimiters
+		edit  *Edit
+		want  string // the whole file after the edit; empty when refused
+		key   string
+		refus string
+		crlf  bool // the whole file written with CRLF
+	}
+	cases := []tc{
+		{"a key that is a line inside a quoted scalar: a set adds it", bot, &Edit{Set: one("title", "changed")},
+			"---\n" + bot + "title: changed\n" + body, "title", "", false},
+		{"a key that is a line inside a quoted scalar: a clear is refused", bot, &Edit{Clear: "title"},
+			"", "", `the frontmatter has no key "title" to clear`, false},
+		{"the quoted scalar's key is set with all its lines", bot, &Edit{Set: one("x-quoted", "plain")},
+			"---\ntype: Note\nx-quoted: plain\nowner: team\n" + body, "x-quoted", "", false},
+		{"the quoted scalar's key is cleared with all its lines", bot, &Edit{Clear: "x-quoted"},
+			"---\ntype: Note\nowner: team\n" + body, "x-quoted", "", false},
+		{"a line inside a block scalar is no key", "type: Note\ntext: |\n  title: secret\n  owner: no\nowner: team\n", &Edit{Clear: "title"},
+			"", "", `the frontmatter has no key "title" to clear`, false},
+		{"a block scalar's key is set", "type: Note\ntext: |\n  title: secret\n  owner: no\nowner: team\n", &Edit{Set: one("text", "flat")},
+			"---\ntype: Note\ntext: flat\nowner: team\n" + body, "text", "", false},
+		{"a block scalar's key is cleared", "type: Note\ntext: |\n  title: secret\n  owner: no\nowner: team\n", &Edit{Clear: "text"},
+			"---\ntype: Note\nowner: team\n" + body, "text", "", false},
+		{"a line inside a block scalar is no key's twin", "type: Note\ntext: |\n  title: secret\nowner: team\n", &Edit{Set: one("owner", "crew")},
+			"---\ntype: Note\ntext: |\n  title: secret\nowner: crew\n" + body, "owner", "", false},
+		{"a comment between a sequence's items is the key's", "type: Note\ntags:\n- a\n# between\n- b\n# about owner\nowner: team\n",
+			&Edit{Set: one("tags", "[a, b]")}, "---\ntype: Note\ntags: [a, b]\n# about owner\nowner: team\n" + body, "tags", "", false},
+		{"a comment before the next key stays with it", "type: Note\ntags:\n- a\n# between\n- b\n# about owner\nowner: team\n",
+			&Edit{Clear: "tags"}, "---\ntype: Note\n# about owner\nowner: team\n" + body, "tags", "", false},
+		{"an anchor on the key's line, then the items: a set", "type: Note\ntags: &anchor\n- a\n- b\nowner: team\n",
+			&Edit{Set: one("tags", "[a]")}, "---\ntype: Note\ntags: [a]\nowner: team\n" + body, "tags", "", false},
+		{"an anchor on the key's line, then the items: a clear", "type: Note\ntags: &anchor\n- a\n- b\nowner: team\n",
+			&Edit{Clear: "tags"}, "---\ntype: Note\nowner: team\n" + body, "tags", "", false},
+		{"a block mapping with blank lines inside: a set", "type: Note\nmeta:\n  a: 1\n\n  b: 2\n\nowner: team\n",
+			&Edit{Set: one("meta", "none")}, "---\ntype: Note\nmeta: none\n\nowner: team\n" + body, "meta", "", false},
+		{"a block mapping with blank lines inside: a clear", "type: Note\nmeta:\n  a: 1\n\n  b: 2\n\nowner: team\n",
+			&Edit{Clear: "meta"}, "---\ntype: Note\n\nowner: team\n" + body, "meta", "", false},
+		{name: "the same in CRLF: a set adds the key", front: bot, edit: &Edit{Set: one("title", "changed")},
+			want: "---\n" + bot + "title: changed\n" + body, key: "title", crlf: true},
+		{name: "the same in CRLF: the scalar's key is set", front: bot, edit: &Edit{Set: one("x-quoted", "plain")},
+			want: "---\ntype: Note\nx-quoted: plain\nowner: team\n" + body, key: "x-quoted", crlf: true},
+		{"a quoted twin is left alone: the duplicate is refused", "type: Note\n\"title\": Sub\nx: 1\n", &Edit{Set: one("title", "changed")},
+			"", "", `capsa: frontmatter does not parse after setting "title"`, false},
+		{"a quoted twin is no line of the key: a clear is refused", "type: Note\n\"title\": Sub\nx: 1\n", &Edit{Clear: "title"},
+			"", "", `the frontmatter has no key "title" to clear`, false},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "parser/" + strconv.Itoa(i)
+			file, want := "---\n"+c.front+body, c.want
+			if c.crlf {
+				file, want = crlf(file), crlf(want)
+			}
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+			if c.refus != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), c.refus)
+				assert.Less(t, len(err.Error()), 512, "a refusal is short: inside the byte budget of every answer")
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, file, after.Content, "a refusal writes nothing")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, want, v.Content, "the whole file, byte for byte")
+			if c.crlf {
+				assert.True(t, onlyCRLF(v.Content), "a file written with CRLF keeps its line endings")
+			}
+			assert.Equal(t, c.key, c.edit.Key)
+			assert.Equal(t, c.key, mustKey(t, mustAudit(t, repo, "concept.edit", path).Detail, "key"))
+			assert.Len(t, auditEntries(t, repo), rows+1, "one audit row")
+		})
+	}
+}
+
+// The guard: after the splice every other root value is what it was, and the edited key reads as the caller
+// wrote it — or the edit is refused, nothing written and no audit row. The lines a set or a clear must leave
+// stand are made true rather than left to the final parse: a blank line a `|+` neighbour swallows, an anchor a
+// value redefines, a `...` that ends the document, the next pair's `?`, a comment under a plain scalar; a
+// NaN is equal to itself, and a quoted scalar of more lines is one value — its last line though it reads like
+// a comment, and a `...` inside it.
+func TestEditConceptFrontmatterGuard(t *testing.T) {
+	const body = "---\n# T\n\nText.\n"
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	type tc struct {
+		name  string
+		front string
+		edit  *Edit
+		want  string // the whole file after the edit; empty when refused
+		refus string
+	}
+	const keep = "type: Note\ndescription: |+\n  Keep\nx: old\n\nowner: team\n"
+	const anchor = "type: Note\nowner: &g team\nx: old\ntitle: *g\n"
+	const anchorNan = "type: Note\nowner: &g .nan\nx: old\ntitle: *g\n"
+	const quotedComment = "type: Note\nx: \"hello\n  #end\"\n"
+	const quotedDots = "  type: Note\n  x: \"hello\n  ...\n  end\"\n"
+	const quotedKeep = "type: Note\nx: \"hello\nworld\"\n  # keep\nowner: team\n"
+	const botNanKeys = "type: Note\nowner: &g {.nan: A, .NaN: A}\nx: old\ntitle: *g\n"
+	cases := []tc{
+		{"a blank line a |+ neighbour swallows: the clear is refused", keep, &Edit{Clear: "x"},
+			"", `clearing "x" would change another key of the frontmatter`},
+		{"a blank line a |+ neighbour swallows: the set stands", keep, &Edit{Set: one("x", "new")},
+			"---\ntype: Note\ndescription: |+\n  Keep\nx: new\n\nowner: team\n" + body, ""},
+		{"an anchor a value redefines: refused", anchor, &Edit{Set: one("x", "&g revised")},
+			"", `setting "x" would change another key of the frontmatter`},
+		{"an anchor nobody redefines: the set stands, the alias reads as before", anchor, &Edit{Set: one("x", "plain")},
+			"---\ntype: Note\nowner: &g team\nx: plain\ntitle: *g\n" + body, ""},
+		{"a key is added above the document's end", "type: Note\n...\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n" + body, ""},
+		{"the last key's clear leaves the document's end", "type: Note\nx: old\n...\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n...\n" + body, ""},
+		{"the next pair's ? stays: a set", "type: Note\nx: old\n?\n  owner\n: team\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n?\n  owner\n: team\n" + body, ""},
+		{"the next pair's ? stays: a clear", "type: Note\nx: old\n?\n  owner\n: team\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n?\n  owner\n: team\n" + body, ""},
+		{"a comment under a plain scalar stays: a set", "type: Note\na: one\n  # keep me\nb: two\n", &Edit{Set: one("a", "new")},
+			"---\ntype: Note\na: new\n  # keep me\nb: two\n" + body, ""},
+		{"a comment under a plain scalar stays: a clear", "type: Note\na: one\n  # keep me\nb: two\n", &Edit{Clear: "a"},
+			"---\ntype: Note\n  # keep me\nb: two\n" + body, ""},
+		{"a value that is an alias does not read alone", "type: Note\nowner: &g team\nx: old\n", &Edit{Set: one("x", "*g")},
+			"", `setting "x" would not read as written`},
+		{"the document's end with a deeper comment after it: a set", "type: Note\nx: |\n  old\n...\n  # keep\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n  # keep\n" + body, ""},
+		{"the document's end with a deeper comment after it: a clear", "type: Note\nx: |\n  old\n...\n  # keep\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n...\n  # keep\n" + body, ""},
+		// A NaN is equal to itself: it is set, and it blocks no edit beside it — alone, under a collection, through an alias.
+		{"a NaN is set", "type: Note\nx: old\n", &Edit{Set: one("x", ".nan")},
+			"---\ntype: Note\nx: .nan\n" + body, ""},
+		{"an unchanged NaN in another key blocks nothing: a key is added", "type: Note\nx: .nan\n", &Edit{Set: one("y", "new")},
+			"---\ntype: Note\nx: .nan\ny: new\n" + body, ""},
+		{"a NaN under a collection in another key blocks nothing", "type: Note\nx:\n  a: [.nan]\n", &Edit{Set: one("y", "new")},
+			"---\ntype: Note\nx:\n  a: [.nan]\ny: new\n" + body, ""},
+		{"a NaN an alias reads is the same NaN: the set beside it stands", anchorNan, &Edit{Set: one("x", "plain")},
+			"---\ntype: Note\nowner: &g .nan\nx: plain\ntitle: *g\n" + body, ""},
+		{"an anchor a NaN is aliased by is not redefined", anchorNan, &Edit{Set: one("x", "&g 1")},
+			"", `setting "x" would change another key of the frontmatter`},
+		// A quoted scalar of more lines is one value: its last line is taken though it reads like a comment,
+		// and a `...` inside it is content, never the document's end — a block at the first column is no file
+		// of capsa's: the parser reads the marker there and refuses the block.
+		{"a quoted scalar's last line reads like a comment: a set takes it whole", quotedComment, &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n" + body, ""},
+		{"a quoted scalar's last line reads like a comment: a clear takes it whole", quotedComment, &Edit{Clear: "x"},
+			"---\ntype: Note\n" + body, ""},
+		{"a quoted scalar's last line reads like a comment, the next pair after it: a clear", "type: Note\nx: \"hello\n  #end\"\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\ny: 2\n" + body, ""},
+		{"a ... inside a quoted scalar is content: a set takes it whole", quotedDots, &Edit{Set: one("x", "new")},
+			"---\n  type: Note\n  x: new\n" + body, ""},
+		{"a ... inside a quoted scalar is content: a clear takes it whole", quotedDots, &Edit{Clear: "x"},
+			"---\n  type: Note\n" + body, ""},
+		{"a ... inside a single-quoted scalar is content: a clear", "  type: Note\n  x: 'hello\n  ...\n  end'\n", &Edit{Clear: "x"},
+			"---\n  type: Note\n" + body, ""},
+		{"a key is added after a quoted scalar that holds ...", quotedDots, &Edit{Set: one("y", "new")},
+			"---\n  type: Note\n  x: \"hello\n  ...\n  end\"\n  y: new\n" + body, ""},
+		{"a real ... after a quoted scalar of two lines: a set leaves it", "type: Note\nx: \"hello\nworld\"\n...\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n" + body, ""},
+		{"a real ... after a quoted scalar of two lines: a clear leaves it", "type: Note\nx: \"hello\nworld\"\n...\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n...\n" + body, ""},
+		{"a real ... after a quoted scalar whose last line reads like a comment", quotedComment + "...\n# keep\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n...\n# keep\n" + body, ""},
+		// The second review: a value's last line is found through the parser — a comment after a closed quoted
+		// scalar stays, as the base kept it; a closing quote that reads like a comment, at the block's own
+		// indentation, is the value's.
+		{"a comment after a closed quoted scalar: a set leaves it", quotedKeep, &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n  # keep\nowner: team\n" + body, ""},
+		{"a comment after a closed quoted scalar: a clear leaves it", quotedKeep, &Edit{Clear: "x"},
+			"---\ntype: Note\n  # keep\nowner: team\n" + body, ""},
+		{"a closing quote at the block's own indentation, reading like a comment: a set takes it whole", "type: Note\nx: \"hello\n#end\"\ny: 2\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\ny: 2\n" + body, ""},
+		{"a closing quote at the block's own indentation, reading like a comment: a clear takes it whole", "type: Note\nx: \"hello\n#end\"\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\ny: 2\n" + body, ""},
+		{"a comment-like line inside the quotes, a comment after them: a clear", "type: Note\nx: \"hello\n  # in\"\n  # keep\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n  # keep\ny: 2\n" + body, ""},
+		{"a block scalar's deeper comment is content, one after it at the block's indentation stays: a clear", "type: Note\nx: |\n  old\n  # in\n# after\ny: 2\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n# after\ny: 2\n" + body, ""},
+		{"an indentless sequence: a comment after its last item stays under a clear", "type: Note\nx:\n- a\n- b\n  # keep\n\nowner: team\n", &Edit{Clear: "x"},
+			"---\ntype: Note\n  # keep\n\nowner: team\n" + body, ""},
+		{"an indentless sequence: a comment after its last item stays under a set", "type: Note\nx:\n- a\n- b\n  # keep\n\nowner: team\n", &Edit{Set: one("x", "new")},
+			"---\ntype: Note\nx: new\n  # keep\n\nowner: team\n" + body, ""},
+		// A NaN key is never marked: two of them read as two keys, and a mapping that has one cannot be compared —
+		// the edit beside it is refused, as a change of another key is, and nothing is written.
+		{"a NaN key is not marked: a set that would fold another key's mapping is refused", botNanKeys, &Edit{Set: one("x", "&g {.nan: A}")},
+			"", `setting "x" would change another key of the frontmatter`},
+		{"a mapping with a NaN key cannot be compared: a plain set beside it is refused", botNanKeys, &Edit{Set: one("x", "plain")},
+			"", `setting "x" would change another key of the frontmatter`},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, writer, repo, f := newEditor(t)
+			path := "guard/" + strconv.Itoa(i)
+			file, want := "---\n"+c.front+body, c.want
+			_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+			require.NoError(t, err)
+			b, err := svc.bundle(t.Context(), f.slug)
+			require.NoError(t, err)
+			rows := len(auditEntries(t, repo))
+			v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+			if c.refus != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), c.refus)
+				assert.Less(t, len(err.Error()), 512, "a refusal is short: inside the byte budget of every answer")
+				assert.Nil(t, v)
+				after, err := repo.GetConcept(t.Context(), b.ID, path)
+				require.NoError(t, err)
+				assert.Equal(t, file, after.Content, "a refusal writes nothing")
+				assert.Len(t, auditEntries(t, repo), rows, "and leaves no audit row")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, want, v.Content, "the whole file, byte for byte")
+			front, _, ok := okf.SplitFrontmatter(v.Content)
+			require.True(t, ok)
+			read, err := fmValues(front.Text())
+			require.NoError(t, err)
+			if len(c.edit.Set) == 1 {
+				for k, val := range c.edit.Set {
+					alone, err := fmValues(k + ": " + val + "\n")
+					require.NoError(t, err)
+					assert.True(t, equalValues(read[k], alone[k]), "the key reads as the value reads alone")
+				}
+			}
+			assert.Len(t, auditEntries(t, repo), rows+1, "one audit row")
+		})
+	}
+}
+
+// The second review's corners in a file written with CRLF: a comment after a closed quoted scalar of more
+// lines stays, and a closing quote at the block's own indentation — reading like a comment — is the value's;
+// every break of the file stays the file's own.
+func TestEditConceptFrontmatterGuardCRLF(t *testing.T) {
+	const body = "---\n# T\n\nText.\n"
+	const keep = "---\ntype: Note\nx: \"hello\nworld\"\n  # keep\nowner: team\n" + body
+	const end = "---\ntype: Note\nx: \"hello\n#end\"\ny: 2\n" + body
+	one := func(key, value string) map[string]string { return map[string]string{key: value} }
+	for i, c := range []struct {
+		edit       *Edit
+		file, want string
+	}{
+		{&Edit{Set: one("x", "new")}, keep, "---\ntype: Note\nx: new\n  # keep\nowner: team\n" + body},
+		{&Edit{Clear: "x"}, keep, "---\ntype: Note\n  # keep\nowner: team\n" + body},
+		{&Edit{Clear: "x"}, end, "---\ntype: Note\ny: 2\n" + body},
+	} {
+		svc, writer, _, f := newEditor(t)
+		path := "guard-crlf/" + strconv.Itoa(i)
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, crlf(c.file))
+		require.NoError(t, err)
+		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, c.edit)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, crlf(c.want), v.Content, "the whole file, byte for byte")
+		assert.True(t, onlyCRLF(v.Content))
+	}
+}
+
+// Two decoded values read the same as reflect.DeepEqual reads them, but a NaN is equal to another NaN — under
+// a map and under a slice too — and to nothing else. A NaN key is never marked: it is equal to nothing.
+func TestEqualValues(t *testing.T) {
+	type tc struct {
+		name string
+		a, b string // two blocks, decoded
+		same bool
+	}
+	for _, c := range []tc{
+		{"two NaNs", "x: .nan\n", "x: .nan\n", true},
+		{"a NaN under a map", "x:\n  a: .nan\n", "x:\n  a: .nan\n", true},
+		{"a NaN under a slice", "x: [1, .nan, 2]\n", "x: [1, .nan, 2]\n", true},
+		{"a NaN against a number", "x: .nan\n", "x: 1\n", false},
+		{"a NaN under a map against a number", "x:\n  a: .nan\n", "x:\n  a: 1\n", false},
+		{"a NaN against the word", "x: .nan\n", "x: nan\n", false},
+		{"a NaN against an infinity", "x: .nan\n", "x: .inf\n", false},
+		{"a NaN against nothing", "x: .nan\n", "y: .nan\n", false},
+		{"two maps of another order", "x: 1\ny: two\n", "y: two\nx: 1\n", true},
+		{"a key more", "x: 1\n", "x: 1\ny: 2\n", false},
+		{"a number changed under a map", "x:\n  a: 1\n", "x:\n  a: 2\n", false},
+		{"a text and a number of the same digits", "x: 1\n", "x: \"1\"\n", false},
+		{"a list shorter", "x: [1, 2]\n", "x: [1]\n", false},
+		{"two empty blocks", "", "", true},
+		{"two mappings with a NaN key, read twice", "x: {.nan: A}\n", "x: {.nan: A}\n", false},
+		{"two mappings of two NaN keys", "x: {.nan: A, .NaN: A}\n", "x: {.nan: A}\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, err := fmValues(c.a)
+			require.NoError(t, err)
+			b, err := fmValues(c.b)
+			require.NoError(t, err)
+			assert.Equal(t, c.same, equalValues(a, b))
+		})
+	}
+}
+
+// A key of the frontmatter is a plain name — the bound and the alphabet, as both doors name them; a refusal
+// names a key inside the bound and never one past it.
+func TestPlainKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"a": true, "_a": true, "9": true, "x-capsa-rank": true, "a.b": true, "A1_.-": true,
+		strings.Repeat("k", 256): true,
+		"":                       false, strings.Repeat("k", 257): false, "-a": false, ".a": false, "a b": false, "a:b": false,
+		`"a"`: false, "ключ": false, "a\nb": false, "a\u0085b": false, "a/b": false,
+	} {
+		assert.Equal(t, want, isPlainKey(key), "%q", key)
+	}
+	assert.NoError(t, refusePlainKey("x-owner"))
+	assert.EqualError(t, refusePlainKey("\"status\""), "capsa: invalid section: "+plainKeyRule+` — "\"status\"" is not one`)
+	assert.EqualError(t, refusePlainKey(""), "capsa: invalid section: "+plainKeyRule)
+	err := refusePlainKey(strings.Repeat("k", 40000))
+	assert.ErrorIs(t, err, ErrInvalidSection)
+	assert.Less(t, len(err.Error()), 256, "the answer stays inside the byte budget")
+	assert.NotContains(t, err.Error(), "kkkk", "a key past the bound is not named")
+	err = refusePlainKey(strings.Repeat("\x00", 256))
+	assert.ErrorIs(t, err, ErrInvalidSection)
+	assert.NotContains(t, err.Error(), "x00", "a key whose quoted form is past the bound is not named")
+	assert.Less(t, len(err.Error()), 512, "the answer stays inside the byte budget")
+}
+
+// keyLine is read on the parser's nodes: a key's line is where the parser starts its key node, and what is
+// under it ends at the next pair's — without the blank lines and the comments that precede the next key. A line
+// that looks like a key inside a quoted scalar is no key's; an anchor on the key's line, a comment between a
+// sequence's items and a blank line inside a block are inside the span. A block that does not decode as a
+// mapping is an error.
+func TestKeyLine(t *testing.T) {
+	got := func(lines []string, key string) [3]any {
+		at, end, indent, err := keyLine(okf.Frontmatter{Lines: lines}, key)
+		require.NoError(t, err)
+		return [3]any{at, end, indent}
+	}
+	assert.Equal(t, [3]any{2, 7, ""}, got([]string{"# lead\n", "a: 1\n", "tags: # a comment\n", "- x\n", "  - y\n", "\n", "- z\n", "b: 2\n"}, "tags"),
+		"the items, after a blank line too, are the key's; the sibling ends the span")
+	assert.Equal(t, [3]any{1, 5, ""}, got([]string{"a: 1\n", "tags:\n", "- x\n", "# between\n", "- b\n", "owner: team\n"}, "tags"),
+		"a comment between a sequence's items is the key's")
+	assert.Equal(t, [3]any{0, 2, ""}, got([]string{"tags:\n", "- x\n", "# about owner\n", "owner: team\n"}, "tags"),
+		"a comment that precedes the next sibling stays with it")
+	assert.Equal(t, [3]any{0, 3, ""}, got([]string{"tags: &anchor\n", "- a\n", "- b\n", "owner: team\n"}, "tags"),
+		"an anchor on the key's line, then the items")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: 1\n", "x:y: keep\n"}, "x"), "the colon is the separator: x:y is another key")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: 1\r\n", "x:y: keep\r\n"}, "x"), "the same in a file written with CRLF")
+
+	// The second review's frontmatter: the value's last line is found through the parser, never assumed at the
+	// key's line — a comment after a closed quoted scalar stays, a closing quote that reads like a comment at
+	// the block's own indentation is the value's, and a `...` inside the quotes is content.
+	assert.Equal(t, [3]any{1, 2, ""}, got([]string{"type: Note\n", "x: \"hello\nworld\"\n", "  # keep\n", "owner: team\n"}, "x"),
+		"a comment after a closed quoted scalar of two lines is outside the span")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "#end\"\n", "y: 2\n"}, "x"),
+		"a closing quote at the block's own indentation, reading like a comment, ends the value")
+	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: Note\n", "x: \"hello\n", "?\n", "  end\"\n", "  # keep\n", "y: 2\n"}, "x"),
+		"a ? inside the quotes is content; the comment after the value stays")
+	assert.Equal(t, [3]any{1, 5, ""}, got([]string{"type: Note\n", "x: |+\n", "  a\n", "\n", "\n", "y: 2\n"}, "x"),
+		"the blank lines a |+ keeps are the value's")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: |\n", "  a\n", "# after\n", "y: 2\n"}, "x"),
+		"a comment at the block's own indentation after a block scalar stays")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: [a,\n", " b]\n", "  # keep\n", "y: 2\n"}, "x"),
+		"a flow collection of two lines is the value's, and the comment after it is not")
+
+	// The bot's frontmatter: `title: secret` is a line inside the scalar of x, not a key.
+	bot := []string{"type: Note\n", "x: \"hello\n", "title: secret\n", "end\"\n"}
+	assert.Equal(t, -1, got(bot, "title")[0], "a line inside a quoted scalar is no key's")
+	assert.Equal(t, [3]any{1, 4, ""}, got(bot, "x"), "the quoted scalar's lines are x's")
+	assert.Equal(t, -1, got([]string{"type: Note\n", "text: |\n", "  title: secret\n", "owner: team\n"}, "title")[0],
+		"a line inside a block scalar is no key's")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "text: |\n", "  title: secret\n", "owner: team\n"}, "text"))
+	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: Note\n", "x: \"hello\n", "x: 1\n", "end\"\n"}, "x"),
+		"the second line is inside the scalar, whatever it reads like")
+	assert.Equal(t, [3]any{1, 4, ""}, got([]string{"type: \"a\u2028b\"\n", "x: \"hello\n", "x: 1\n", "end\"\n", "z: 1\n"}, "x"),
+		"a line break of another kind inside a line is a line to the scanner, and the nodes stay on their lines")
+	_, _, _, err := keyLine(okf.Frontmatter{Lines: []string{"\"title\": a\n", "title: b\n", "x: 1\n"}}, "title")
+	require.ErrorIs(t, err, errNotAMapping, "a quoted twin beside its plain one is one key read twice: no mapping the guard reads")
+	assert.Equal(t, -1, got([]string{"\"title\": a\n", "x: 1\n"}, "title")[0], "a quoted key is left where it stands")
+	assert.Equal(t, -1, got([]string{"title : a\n", "x: 1\n"}, "title")[0], "a space before the colon is not the plain form")
+	assert.Equal(t, -1, got([]string{"x:y: keep\n"}, "x")[0], "no line of the key")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: 1\n", "...\n"}, "a"), "the document's end is no line of the key's value")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: |\n", "  old\n", "...\n", "  # keep\n"}, "x"),
+		"the document's end ends the span of a block scalar too: a comment indented deeper after it is no line of the key's")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"x: old\n", "?\n", "  owner\n", ": team\n"}, "x"), "the next pair's ? is the next pair's")
+	assert.Equal(t, [3]any{0, 1, ""}, got([]string{"a: one\n", "  # keep me\n", "b: two\n"}, "a"), "a comment under a plain scalar ends the span wherever it is indented")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a: |\n", "  # keep me\n", "b: two\n"}, "a"), "a block scalar's deeper lines are its own")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "a:\n", "- x\n", "  # keep me\n", "b: two\n"}, "a"),
+		"a comment after a sequence's last item is no line of the value's, wherever it is indented")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "  #end\"\n", "y: 2\n"}, "x"),
+		"a quoted scalar of two lines keeps its last line, though it reads like a comment")
+	assert.Equal(t, [3]any{1, 3, ""}, got([]string{"type: Note\n", "x: \"hello\n", "  #end\"\n"}, "x"), "and as the last pair, without the document's end")
+	assert.Equal(t, [3]any{1, 4, "  "}, got([]string{"  type: Note\n", "  x: \"hello\n", "  ...\n", "  end\"\n"}, "x"),
+		"a ... inside a quoted scalar is content: the document does not end there")
+	assert.Equal(t, [3]any{0, 2, ""}, got([]string{"x: \"hello\n", "world\"\n", "...\n", "# after\n"}, "x"),
+		"a real ... after a quoted scalar of two lines ends the span, a comment after it too")
+	assert.Equal(t, [3]any{0, 2, ""}, got([]string{"x: \"hello\n", "  #end\"\n", "...\n"}, "x"),
+		"and after one whose last line reads like a comment")
+	_, end, _, err := keyLine(okf.Frontmatter{Lines: []string{"a: 1\n", "b:\n", "- x\n", "# about\n", "...\n"}}, "x")
+	require.NoError(t, err)
+	assert.Equal(t, 3, end, "an absent key ends at the last pair's end: the document's end is looked for after it")
+
+	for _, block := range [][]string{{"- a\n", "- b\n"}, nil, {"~\n"}, {"x: [\n"}, {"a: 1\n", "b: 2\n", "- late\n"}} {
+		_, _, _, err := keyLine(okf.Frontmatter{Lines: block}, "x")
+		require.Error(t, err, "a block that is no mapping the parser reads: %q", block)
+		assert.NotContains(t, err.Error(), "late", "the error names nothing of the block")
+	}
+}
+
+// A Task's document is the task tools': its frontmatter is refused as its body is, before anything of it is read.
+func TestEditConceptFrontmatterRefusesATask(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	_, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded key"})
+	require.NoError(t, err)
+	rows := len(auditEntries(t, repo))
+	for _, e := range []*Edit{{Set: map[string]string{"x-owner": "team"}}, {Clear: "x-capsa-rank"}} {
+		v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded-key", e)
+		require.ErrorIs(t, err, ErrTaskBody)
+		assert.Nil(t, v)
+		assert.Empty(t, e.Key)
+	}
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
+}
+
 // The scope and the bundle rule hold on an edit: a read token edits nothing,
 // and a foreign bundle answers an edit as an unknown one does. A stored
 // Skill is a concept like any other: `write` stores it and edits it.
@@ -598,7 +1363,7 @@ func TestEditConceptScopeAndBundle(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "skills/deploy", "---\ntype: Skill\nname: deploy\ndescription: d\n---\n## Steps\n\nbody\n")
 	require.NoError(t, err, "a Skill is a concept like any other")
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "editor", []string{store.ScopeRead, store.ScopeWrite}, []string{f.slug})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "editor", []string{store.ScopeRead, store.ScopeWrite}, []string{f.slug})
 	require.NoError(t, err)
 	editor := func(tok *store.Token, slug, path string) error {
 		_, _, err := svc.EditConcept(t.Context(), tok, slug, path, &Edit{Section: fixtureOne, Content: "x", Append: true})
@@ -809,10 +1574,310 @@ func TestListConceptsPage(t *testing.T) {
 	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, true)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 1)
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "elsewhere-only", []string{store.ScopeRead}, []string{"elsewhere"})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "elsewhere-only", []string{store.ScopeRead}, []string{"elsewhere"})
 	require.NoError(t, err)
 	_, err = svc.ListConceptsPage(t.Context(), restricted, "kb", "", "", nil, 10, false)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found")
 	_, err = svc.ListConceptsPage(t.Context(), writer, "ghost", "", "", nil, 10, false)
 	assert.ErrorIs(t, err, ErrNoBundle)
+}
+
+// moveLines is a runbook that gives a move every shape: text under the top heading, two siblings under
+// it, a subsection of the second, and a last block.
+var moveLines = []string{
+	"# Restore", "", "Intro text.", "",
+	"## Backup", "", "b1", "",
+	"## Verify", "", "v1", "", "### Deep", "", "d1", "",
+	"## Cleanup", "", "c1",
+}
+
+const moveFront = "---\ntype: Playbook\n---\n"
+
+// moveDoc is the runbook as a file: a line feed or a CRLF between its lines, and end after the last one.
+func moveDoc(nl, end string) string {
+	return moveFront + strings.Join(moveLines, nl) + end
+}
+
+// TestApplyEditMoves is a move of a section's block — up, down or under a parent — as applyEdit makes it
+// on a file: the bytes of a block on up and down, the headings' levels under a parent, the paths the answer
+// names, and every refusal's text.
+func TestApplyEditMoves(t *testing.T) {
+	const lf = "\n"
+	text := func(lines ...string) string { return strings.Join(lines, lf) + lf }
+	file := moveDoc(lf, lf)
+	traded := text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1")
+	doubled := moveFront + text("# P", "", "## Kid", "", "k", "", "# Q", "", "## Kid", "", "k2")
+	twoKids := moveFront + text("# P", "", "## Kid", "", "k", "", "## Kid", "", "k2", "", "# Q", "", "## Other", "", "o")
+	cases := map[string]struct {
+		content string
+		edit    *Edit
+		want    string
+		renamed []RenamedPath
+		refused string
+		heading int
+	}{
+		"down trades the block with its sibling, the subsection going with it": {
+			content: file, edit: &Edit{Section: "Backup", Move: "down"}, want: moveFront + traded, heading: 2,
+		},
+		"up trades the block with the sibling above it": {
+			content: file, edit: &Edit{Section: "Verify", Move: "up"}, want: moveFront + traded, heading: 3,
+		},
+		"under a CRLF the bytes are traded as they stand": {
+			content: moveDoc("\r\n", "\r\n"), edit: &Edit{Section: "Backup", Move: "down"},
+			want:    moveFront + strings.Join([]string{"# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1"}, "\r\n") + "\r\n",
+			heading: 2,
+		},
+		"two blank lines between blocks stay between them": {
+			content: moveFront + "# Restore\n\n\n## Backup\n\n\nb1\n\n\n## Verify\n\n\nv1\n", edit: &Edit{Section: "Backup", Move: "down"}, heading: 2,
+			want: moveFront + "# Restore\n\n\n## Verify\n\n\nv1\n\n\n## Backup\n\n\nb1\n", // the file ended with one line break, and still does
+		},
+		"the last block's end is kept": {
+			content: moveDoc(lf, lf+lf), edit: &Edit{Section: "Verify", Move: "down"}, heading: 3,
+			want: moveFront + strings.Join([]string{"# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "## Verify", "", "v1", "", "### Deep", "", "d1"}, lf) + lf + lf,
+		},
+		"under a sibling: one level deeper, its path renamed": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Cleanup"}, heading: 2,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "### Backup", "", "b1"),
+			renamed: []RenamedPath{{From: "Restore > Backup", To: "Restore > Cleanup > Backup"}},
+		},
+		"under a parent with its subsections, shifted with it and renamed in order": {
+			content: file, edit: &Edit{Section: "Verify", Move: "under", Under: "Cleanup"}, heading: 3,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "### Verify", "", "v1", "", "#### Deep", "", "d1"),
+			renamed: []RenamedPath{{From: "Restore > Verify", To: "Restore > Cleanup > Verify"}, {From: "Restore > Verify > Deep", To: "Restore > Cleanup > Verify > Deep"}},
+		},
+		"one level shallower: the path renamed": {
+			content: file, edit: &Edit{Section: "Deep", Move: "under", Under: "Restore"}, heading: 4,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Verify", "", "v1", "", "## Cleanup", "", "c1", "", "## Deep", "", "d1"),
+			renamed: []RenamedPath{{From: "Restore > Verify > Deep", To: "Restore > Deep"}},
+		},
+		"under its own parent, not its last child: to the end, no path changed": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Restore"}, heading: 2,
+			want: moveFront + text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1"),
+		},
+		"under the parent it is already the last child of: nothing changes": {
+			content: file, edit: &Edit{Section: "Cleanup", Move: "under", Under: "Restore"}, want: file, heading: 5,
+		},
+		"a heading that is a sibling below becomes a child: the block lands where it stood": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Restore > Verify > Deep"}, heading: 2,
+			want:    moveFront + text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "#### Backup", "", "b1", "", "## Cleanup", "", "c1"),
+			renamed: []RenamedPath{{From: "Restore > Backup", To: "Restore > Verify > Deep > Backup"}},
+		},
+		"a path that would double a heading is refused with the rename's wording": {
+			content: doubled, edit: &Edit{Section: "Q > Kid", Move: "under", Under: "P"},
+			refused: `capsa: invalid section: moving it would make a second heading "Kid" under "P"; name another parent`,
+		},
+		"a parent at the sixth level": {
+			content: moveFront + text("# R", "", "##### Five", "", "5", "", "###### Six", "", "6", "", "## M", "", "m"),
+			edit:    &Edit{Section: "M", Move: "under", Under: "Six"},
+			refused: `capsa: invalid section: "Six" is at the sixth level: a section under it would be the seventh`,
+		},
+		"a subsection that would pass the sixth level": {
+			content: moveFront + text("# R", "", "## S", "", "###### X", "", "x", "", "## T", "", "t"),
+			edit:    &Edit{Section: "S", Move: "under", Under: "T"},
+			refused: `capsa: invalid section: moving "S" would put a heading under it past the sixth level`,
+		},
+		"under itself": {
+			content: file, edit: &Edit{Section: "Verify", Move: "under", Under: "Verify"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
+		"under its own subsection": {
+			content: file, edit: &Edit{Section: "Verify", Move: "under", Under: "Deep"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
+		"under names none": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under", Under: "Nowhere"},
+			refused: `capsa: section not found: "Nowhere"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`,
+		},
+		"under names several": {
+			content: twoKids, edit: &Edit{Section: "Q > Other", Move: "under", Under: "Kid"},
+			refused: `capsa: invalid section: "Kid" names 2 sections; name it as "Parent > Child"`,
+		},
+		"none above at its level": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"a subsection has none above it at its own level": {
+			content: file, edit: &Edit{Section: "Deep", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"none below at its level": {
+			content: file, edit: &Edit{Section: "Cleanup", Move: "down"},
+			refused: "capsa: invalid section: the section has none below it at its level",
+		},
+		"a body of one heading, up": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "up"},
+			refused: "capsa: invalid section: the section has none above it at its level",
+		},
+		"a body of one heading, down": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "down"},
+			refused: "capsa: invalid section: the section has none below it at its level",
+		},
+		"a body of one heading, under itself": {
+			content: moveFront + text("# Only", "", "text"), edit: &Edit{Section: "Only", Move: "under", Under: "Only"},
+			refused: "capsa: invalid section: a section does not go under itself or under its own subsection",
+		},
+		"a move without a section": {
+			content: file, edit: &Edit{Move: "up"},
+			refused: "capsa: invalid section: a move needs the section's heading in section",
+		},
+		"a move that is not one of the three": {
+			content: file, edit: &Edit{Section: "Backup", Move: "sideways"},
+			refused: "capsa: invalid section: move is up, down or under",
+		},
+		"a parent beside up": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up", Under: "Cleanup"},
+			refused: `capsa: invalid section: up and down take no under — it names the parent of move "under"`,
+		},
+		"a parent without the move that takes one": {
+			content: file, edit: &Edit{Section: "Backup", Under: "Cleanup"},
+			refused: `capsa: invalid section: under names the parent of move "under": name move`,
+		},
+		"under without a parent": {
+			content: file, edit: &Edit{Section: "Backup", Move: "under"},
+			refused: `capsa: invalid section: move "under" needs the new parent's heading in under`,
+		},
+		"a move beside content": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up", Content: "x"},
+			refused: "capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		},
+		"a move beside a set": {
+			content: file, edit: &Edit{Section: "Backup", Move: "up", Set: map[string]string{"owner": "ops"}},
+			refused: "capsa: invalid section: a move takes no content, append, delete, rename, find, replace_with, set or clear",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got, info, err := applyEdit(tc.content, tc.edit)
+			if tc.refused != "" {
+				require.EqualError(t, err, tc.refused)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, "move", info.op)
+			assert.Equal(t, tc.heading, info.heading)
+			assert.Equal(t, tc.renamed, info.renamed)
+			assert.Equal(t, map[string]any{"op": "move", "heading": tc.heading, "renamed": len(tc.renamed)}, editDetail(info), "the audit row: a count, never a path")
+		})
+	}
+}
+
+// TestEditConceptMoves is a move through the service, on a stored concept: the audit row read through the
+// store — the operation, the heading's position before the move and a count of the paths renamed, never a
+// path or a text; a move that changes nothing writes no version; up twice moves twice and the third is
+// refused; the expected version is honoured, the same call again moves again and with the first's expected
+// version is a conflict; a Task's body is refused; a refusal writes nothing.
+func TestEditConceptMoves(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	text := func(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
+	file := moveDoc("\n", "\n")
+	put := func(path string) {
+		t.Helper()
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, file)
+		require.NoError(t, err)
+	}
+
+	// Down: the block lands below its sibling, byte for byte; the row names the operation, the position of
+	// the heading before the move and no path renamed.
+	put("runbooks/down")
+	e := &Edit{Section: "Backup", Move: "down"}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "runbooks/down", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, 2, v.Version)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1"), v.Content)
+	assert.Empty(t, e.Renamed)
+	row := mustAudit(t, repo, "concept.edit", "runbooks/down")
+	assert.Equal(t, "move", mustKey(t, row.Detail, "op"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "heading"), "the second heading of the body before the move")
+	assert.EqualValues(t, 0, mustKey(t, row.Detail, "renamed"))
+	assert.Equal(t, true, mustKey(t, row.Detail, "changed"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "version"))
+	assert.Equal(t, writer.Name, row.Actor)
+
+	// Up twice moves twice — a move is relative — and the third has nothing above to trade with: refused,
+	// and nothing is written.
+	put("runbooks/up")
+	e = &Edit{Section: "Cleanup", Move: "up"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1", "", "## Verify", "", "v1", "", "### Deep", "", "d1"), v.Content)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/up")
+	assert.EqualValues(t, 3, mustKey(t, row.Detail, "heading"), "the third heading before the second move")
+	rows := len(auditEntries(t, repo))
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/up", e)
+	require.EqualError(t, err, "capsa: invalid section: the section has none above it at its level")
+	assert.Nil(t, v)
+	assert.Len(t, auditEntries(t, repo), rows, "a refusal writes no audit row")
+
+	// Under a parent: the paths renamed are the answer's, the moved section first; the row carries their
+	// count and no path, no text.
+	put("runbooks/under")
+	e = &Edit{Section: "Verify", Move: "under", Under: "Cleanup"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/under", e)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Backup", "", "b1", "", "## Cleanup", "", "c1", "", "### Verify", "", "v1", "", "#### Deep", "", "d1"), v.Content)
+	assert.Equal(t, []RenamedPath{{From: "Restore > Verify", To: "Restore > Cleanup > Verify"}, {From: "Restore > Verify > Deep", To: "Restore > Cleanup > Verify > Deep"}}, e.Renamed)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/under")
+	assert.Equal(t, "move", mustKey(t, row.Detail, "op"))
+	assert.EqualValues(t, 3, mustKey(t, row.Detail, "heading"))
+	assert.EqualValues(t, 2, mustKey(t, row.Detail, "renamed"))
+	for _, word := range []string{"Restore", "Verify", "Cleanup", "Deep", "v1", "c1"} {
+		assert.NotContains(t, string(row.Detail), word, "the row carries a count, never a path or a text")
+	}
+
+	// The expected version is honoured; the same call again with the version it was sent with is a conflict
+	// — nothing moves twice by accident — and without one it moves again: a move is relative.
+	put("runbooks/retry")
+	e = &Edit{Section: "Backup", Move: "down"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e, ExpectVersion(1))
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	rows = len(auditEntries(t, repo))
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e, ExpectVersion(1))
+	require.ErrorIs(t, err, ErrVersionConflict)
+	stored, expected, ok := StoredVersion(err)
+	assert.True(t, ok)
+	assert.Equal(t, 2, stored)
+	assert.Equal(t, 1, expected)
+	assert.Len(t, auditEntries(t, repo), rows, "the retry wrote nothing")
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/retry", e)
+	require.NoError(t, err)
+	assert.Equal(t, 3, v.Version, "the same call again moves again")
+	assert.Equal(t, moveFront+text("# Restore", "", "Intro text.", "", "## Verify", "", "v1", "", "### Deep", "", "d1", "", "## Cleanup", "", "c1", "", "## Backup", "", "b1"), v.Content)
+	b, err := svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	after, err := repo.GetConcept(t.Context(), b.ID, "runbooks/retry")
+	require.NoError(t, err)
+	assert.Equal(t, v.Content, after.Content)
+
+	// Under the parent it is already the last child of: nothing changes — no version, and the row says so.
+	put("runbooks/last")
+	e = &Edit{Section: "Cleanup", Move: "under", Under: "Restore"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "runbooks/last", e)
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, file, v.Content)
+	assert.Empty(t, e.Renamed)
+	row = mustAudit(t, repo, "concept.edit", "runbooks/last")
+	assert.Equal(t, false, mustKey(t, row.Detail, "changed"))
+	assert.EqualValues(t, 0, mustKey(t, row.Detail, "renamed"))
+
+	// A Task's body is its holder's: a move is refused as every section edit is, before anything is read of it.
+	_, err = svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "guarded"})
+	require.NoError(t, err)
+	rows = len(auditEntries(t, repo))
+	e = &Edit{Section: "Work", Move: "down"}
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "tasks/guarded", e)
+	require.ErrorIs(t, err, ErrTaskBody)
+	assert.Nil(t, v)
+	assert.Empty(t, e.Renamed)
+	assert.Len(t, auditEntries(t, repo), rows, "no audit row")
 }

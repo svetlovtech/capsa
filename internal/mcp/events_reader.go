@@ -142,12 +142,12 @@ func (r *feedReader) recheck(ctx context.Context, open []*stream) (groups map[fe
 	s := r.s
 	groups = map[feedFilter][]*stream{}
 	for _, st := range open {
-		tok, err := s.svc.Authenticate(ctx, st.secret)
+		tok, err := s.svc.Tokens().Authenticate(ctx, st.secret)
 		switch {
 		case err == nil && tok.HasScope(store.ScopeRead):
 			key := filterOf(tok, st.bundle)
 			groups[key] = append(groups[key], st)
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrForbidden):
+		case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrForbidden):
 			gone = append(gone, st)
 		case ctx.Err() == nil:
 			failed++ // the store fails: the stream stays and is handed nothing now

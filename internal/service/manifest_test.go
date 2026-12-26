@@ -127,7 +127,7 @@ func TestImportOfAMalformedManifestStoresNothing(t *testing.T) {
 // A bundle made through a write was never imported: it has no manifest and answers the defaults.
 func TestABundleMadeThroughAWriteHasNoManifest(t *testing.T) {
 	svc, _ := manifestSvc(t)
-	_, writer, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
+	_, writer, err := svc.tokens.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "made", "Made", "Through a write")
 	require.NoError(t, err)
@@ -139,4 +139,69 @@ func TestABundleMadeThroughAWriteHasNoManifest(t *testing.T) {
 	assert.True(t, m.IsDefault(), "no mapping, writable")
 	assert.False(t, m.ReadOnly())
 	assert.Empty(t, m.Frontmatter(), "the defaults add no line to a generated index.md")
+}
+
+// The required fields travel with the files: an import keeps them, an export writes them, and a third import
+// reads what the first stored. Over the stored bundle the linter checks them. A value of the wrong shape
+// stores nothing, and a bundle that names none exports the index.md it exported before the key existed.
+func TestRequiredFieldsTravelThroughImport(t *testing.T) {
+	svc, root := manifestSvc(t)
+	const required = "x-capsa-required:\n  Note:\n    - owner\n"
+	_, err := svc.ImportBundleWith(t.Context(), "import", withIndex(t, root, required), "kb", ImportOptions{})
+	require.NoError(t, err)
+	want := okf.Manifest{Required: map[string][]string{"Note": {"owner"}}}
+	m, err := svc.Manifest(t.Context(), "kb")
+	require.NoError(t, err)
+	assert.Equal(t, want, m, "the key as the file states it")
+	assert.False(t, m.IsDefault())
+
+	out := filepath.Join(t.TempDir(), "out")
+	_, err = svc.ExportBundle(t.Context(), "kb", out, false)
+	require.NoError(t, err)
+	raw, err := os.ReadFile(filepath.Join(out, fileNameIndex))
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(raw), required), "the export writes the key: the type, then its fields, a line each")
+
+	_, err = svc.ImportBundleWith(t.Context(), "import", out, "kb", ImportOptions{})
+	require.NoError(t, err)
+	m, err = svc.Manifest(t.Context(), "kb")
+	require.NoError(t, err)
+	assert.Equal(t, want, m, "the third import reads what the first stored")
+
+	// notes/kept is a Note without `owner`: one warning, on the line of `type`.
+	rep, err := svc.LintBundleAs(t.Context(), "kb", okf.LintOptions{})
+	require.NoError(t, err)
+	var found []okf.Finding
+	for _, f := range rep.Findings {
+		if f.Rule == "CAPSA-W012" {
+			found = append(found, f)
+		}
+	}
+	require.Len(t, found, 1, "one concept, one field: %v", rep.Findings)
+	assert.Equal(t, "notes/kept.md", found[0].Path)
+	assert.Equal(t, 2, found[0].Line)
+	assert.Equal(t, okf.SeverityWarning, found[0].Severity)
+	assert.Zero(t, rep.Errors)
+
+	// A value of the wrong shape stores nothing: the bundle keeps what it had.
+	_, err = svc.ImportBundleWith(t.Context(), "import", withIndex(t, root, "x-capsa-required: owner\n"), "kb", ImportOptions{})
+	require.NoError(t, err, "a warning does not block the import")
+	m, err = svc.Manifest(t.Context(), "kb")
+	require.NoError(t, err)
+	assert.Equal(t, want, m, "the bundle keeps what it had")
+
+	// A bundle that names none exports the index.md it exported before the key existed: no key of the prefix.
+	_, err = svc.ImportBundleWith(t.Context(), "import", withIndex(t, root, ""), "kb", ImportOptions{})
+	require.NoError(t, err)
+	m, err = svc.Manifest(t.Context(), "kb")
+	require.NoError(t, err)
+	assert.True(t, m.IsDefault())
+	plain := filepath.Join(t.TempDir(), "plain")
+	_, err = svc.ExportBundle(t.Context(), "kb", plain, false)
+	require.NoError(t, err)
+	raw, err = os.ReadFile(filepath.Join(plain, fileNameIndex))
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(raw), "---\nokf_version: \"0.3\"\ntitle: \"KB\"\ndescription: \"The knowledge base\"\n---\n"),
+		"the frontmatter as it was written before the key existed")
+	assert.NotContains(t, string(raw), okf.ManifestPrefix)
 }

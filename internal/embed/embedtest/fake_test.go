@@ -61,3 +61,32 @@ func TestFakeAnswersAClass(t *testing.T) {
 	_, err := f.Embed(t.Context(), []string{text}, embed.Document)
 	require.ErrorIs(t, err, f.Err)
 }
+
+func TestFakeImageDeclaresTheCapabilityAndHashesTheBytes(t *testing.T) {
+	ctx := context.Background()
+	text, image := NewFake(8), NewFakeImage(8)
+	assert.Equal(t, embed.ModalityText, text.Modalities())
+	assert.Equal(t, embed.ModalityText|embed.ModalityImage, image.Modalities())
+	_, ok := embed.ImageEmbedderOf(text)
+	assert.False(t, ok)
+	_, err := text.EmbedImage(ctx, []embed.Image{{MediaType: "image/png", Data: []byte("abc")}})
+	assert.ErrorIs(t, err, embed.ErrNoImage)
+	ie, ok := embed.ImageEmbedderOf(image)
+	require.True(t, ok)
+	vectors, err := ie.EmbedImage(ctx, []embed.Image{{MediaType: "image/png", Data: []byte("abc")}, {MediaType: "image/webp", Data: []byte("abc")}})
+	require.NoError(t, err)
+	require.Len(t, vectors, 2)
+	assert.Equal(t, vectors[0], vectors[1], "the media type is no part of a vector: the bytes are")
+	var norm float64
+	for _, x := range vectors[0] {
+		norm += float64(x) * float64(x)
+	}
+	assert.InDelta(t, 1, norm, 1e-6)
+	assert.Len(t, vectors[0], 8)
+	// The capability stands on the embedder the service is given, however it is wrapped.
+	inner := embed.NewCached(image, 4)
+	_, ok = embed.ImageEmbedderOf(inner)
+	assert.True(t, ok)
+	_, ok = embed.ImageEmbedderOf(embed.NewCached(text, 4))
+	assert.False(t, ok)
+}

@@ -1,6 +1,7 @@
 // The journal screen's arithmetic (/journal): the window's bound, the one
 // request of a read, the merge of a poll's fresh rows, the figures of the
-// rows shown and the class of an outcome. Pure functions over the answer of
+// rows shown, the class of an outcome and the key of the concept a call
+// read. Pure functions over the answer of
 // /api/admin/journal, so that the page writes none of their numbers itself
 // and the node tests hold them.
 
@@ -52,6 +53,29 @@ export function mergeFresh(fresh, shown) {
 export function nextCursor(page, before) {
   const n = page?.next
   return typeof n === 'number' ? n : before
+}
+
+// targetOf reads a row's key — `target`, `slug/path`, the one concept a call
+// read — as the browser's route wants it: the bundle and the path. A row that
+// keeps none, or a key that is not one, is null: the page links nothing it
+// cannot read.
+export function targetOf(target) {
+  if (typeof target !== 'string') return null
+  const cut = target.indexOf('/')
+  if (cut < 1) return null
+  const slug = target.slice(0, cut)
+  const path = target.slice(cut + 1)
+  return path ? { slug, path } : null
+}
+
+// targetsOf reads a row's keys — `targets`, every document a call read, in
+// the order answered, the first of them `target`; a row of the shape before the
+// list keeps the one key alone — as the page and the Replay link them: the
+// strings alone, in their order, and none for a row that read no concept.
+export function targetsOf(row) {
+  const own = Array.isArray(row?.targets) ? row.targets.filter((k) => typeof k === 'string' && k) : []
+  if (own.length) return own
+  return typeof row?.target === 'string' && row.target ? [row.target] : []
 }
 
 // outcomeOf is a row's outcome: the word a tool's row carries, or the class

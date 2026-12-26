@@ -181,11 +181,12 @@ whoami_scopes() { # whoami_scopes <token>
 }
 
 # search_query runs memory_search for QUERY in the bundle smoke with the given
-# token, prints the HTTP status and leaves the parsed result (the text of the
-# tool answer, as JSON) in RESULT.
+# token — the passage asked for by fields: a search answers a listing without it —,
+# prints the HTTP status and leaves the parsed result (the text of the tool
+# answer, as JSON) in RESULT.
 search_query() { # search_query <token|"">
   local status
-  status="$(mcp "$1" tools/call "$(jq -cn --arg q "$QUERY" '{name:"memory_search",arguments:{query:$q,bundle:"smoke"}}')")" \
+  status="$(mcp "$1" tools/call "$(jq -cn --arg q "$QUERY" '{name:"memory_search",arguments:{query:$q,bundle:"smoke",fields:["path","bundle","text"]}}')")" \
     || die "the request to $BASE/mcp failed"
   [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "memory_search answered HTTP $status, want 200"; }
   RESULT="$(rpc_result | jq -r 'if .error then error(.error | tostring) else .result.content[0].text end')" \

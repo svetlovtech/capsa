@@ -3,6 +3,7 @@ package okf
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -124,6 +126,10 @@ var registry = []Rule{
 		Description: "An Attested Computation has neither a computation path nor a fenced block in its Computation section."},
 	{ID: "OKF-W024", Name: "superseded-by-loop", Severity: SeverityWarning, Section: sectionStatus,
 		Description: "superseded_by names the concept itself, or a chain of superseded_by that closes on itself: a consumer that follows it finds no replacement."},
+	{ID: "OKF-W025", Name: "date-in-the-future", Severity: SeverityWarning, Section: "§5.1, §5.2",
+		Description: "generated.at, a verified event's at or a source's last_modified is later than now. stale_after, a bound, is never reported."},
+	{ID: "OKF-W026", Name: "heading-duplicate", Severity: SeverityWarning, Section: sectionBody,
+		Description: "Two headings of one body have the same text: a link's anchor and memory_get's section cannot tell them apart."},
 	{ID: "OKF-I001", Name: "title-missing", Severity: SeverityInfo, Section: "§4.1",
 		Description: "No title: capsa shows the filename. Fixable from the first heading, else the filename."},
 	{ID: "OKF-I002", Name: "description-missing", Severity: SeverityInfo, Section: "§4.1",
@@ -167,9 +173,17 @@ var registry = []Rule{
 	{ID: "CAPSA-W007", Name: "looks-like-a-secret", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A line looks like a secret (a private key, a token by its prefix, a JWT, a value assigned to a secret's name): capsa stores it as written and sends it to the embeddings provider; the import refuses it unless told."},
 	{ID: "CAPSA-W008", Name: "manifest-value", Severity: SeverityWarning, Section: sectionHygiene,
-		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
+		Description: "A value of the bundle's manifest (x-capsa-links, x-capsa-write, x-capsa-required in the root index.md) has the wrong shape: the import stores no manifest and the bundle keeps what it had."},
 	{ID: "CAPSA-W009", Name: "mapped-target-missing", Severity: SeverityWarning, Section: sectionHygiene,
 		Description: "A field the manifest maps (x-capsa-links) names a value that is not a concept of the bundle: no edge is made."},
+	{ID: "CAPSA-W010", Name: "url-unreachable", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "An external URL of a concept — a resource, a source's resource, a link of the body — does not answer in ten seconds or answers 404, 410 or a 5xx. It runs by the flag alone (capsa lint --check-urls): without it the linter asks nothing."},
+	{ID: "CAPSA-W011", Name: "personal-data", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "A line, or a value of the frontmatter, looks like personal data — an email address, a phone number, a bank card number, a passport-like number: capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor is the bundle's own record."},
+	{ID: "CAPSA-W012", Name: "type-field-missing", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "The bundle's manifest names, for the concept's type (x-capsa-required in the root index.md), a frontmatter field the concept does not carry. memory_store does not check it."},
+	{ID: "CAPSA-W013", Name: "task-assign", Severity: SeverityWarning, Section: sectionTask,
+		Description: "A Task's x-capsa-assign is not one login as the accounts of an installation are named — lower-case letters, digits, '.', '_', '@' and '-', at most 64 bytes: a list, a second line, an upper-case letter, a space or another form. A write refuses the file."},
 	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
 	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
@@ -178,6 +192,8 @@ var registry = []Rule{
 		Description: "Two current concepts share a title once case and whitespace are normalised."},
 	{ID: "CAPSA-I018", Name: "manifest-unknown-key", Severity: SeverityInfo, Section: sectionHygiene,
 		Description: "A key under x-capsa- in the bundle root's index.md is not one capsa knows: it is not kept at an import."},
+	{ID: "CAPSA-I019", Name: "document-long", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "The body is over 400 words: a reader meets it in parts. Split it in concepts that each hold one thing, linked."},
 }
 
 // Rules lists the registry in id order; the copy is the caller's.
@@ -202,6 +218,9 @@ type LintOptions struct {
 	Now time.Time
 	// OKFVersion is the version the bundle declares (§12); "" takes the one the scan read from the root index.md.
 	OKFVersion string
+	// URLClient turns on CAPSA-W010 and is how a URL is asked; nil — the zero value — the rule does not run and
+	// the linter makes no network call. One ask is bounded by ten seconds whatever the client's own timeout.
+	URLClient *http.Client
 }
 
 // LintReport is the result of LintBundle.
@@ -260,6 +279,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	}
 	l := newLinter(opts, b.Version)
 	l.mapped = b.Manifest.Links
+	l.required = b.Manifest.Required
 	l.bom = make(map[string]bool, len(b.ByteOrderMark))
 	for _, rel := range b.ByteOrderMark {
 		l.bom[rel] = true
@@ -294,6 +314,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	l.sharedTitles()
 	l.caseCollisions()
 	l.versionRules()
+	l.checkURLs()
 	return l.report(), nil
 }
 
@@ -303,6 +324,140 @@ func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	l := newLinter(opts, "")
 	l.file(id, dir, content, nil)
 	return l.sortFindings()
+}
+
+// longDocumentWords is the bound of a document's words over which CAPSA-I019 is reported. OKF v0.3 names no bound. It is
+// the 90th percentile of the words of a document's body on the public corpus (svetlovtech/capsa-eval, tag v0.1.0, its
+// bundle of 5184 Markdown files), rounded to the next hundred: the median is 205 and the 90th percentile 310 by the
+// nearest rank, whitespace-separated words of the body (2026-12-16).
+const longDocumentWords = 400
+
+// whole lints the rules that read one concept as a whole once its frontmatter and its body are linted: a date of record
+// later than now, two headings of one body alike and the length of a document. It reads the document and the body scan
+// the first pass made — a file is opened, parsed and walked once by a lint, never twice —, so file calls it last with its
+// own; a file that did not read as a concept is never brought here.
+func (f *fileLint) whole() {
+	l, d := f.l, f.d
+	l.datedRecords(d)
+	l.alikeHeadings(d, f.sc)
+	if n := len(strings.Fields(d.body())); n > longDocumentWords {
+		l.emitf("CAPSA-I019", d.path, d.bodyLine(), "the body is %d words, over the %d a document is given: split it in concepts that each hold one thing, linked", n, longDocumentWords)
+	}
+}
+
+// datedRecords reports a date of record that is later than now (OKF-W025): the `at` of the `generated` event and of a
+// `verified` event (§5.2), and a source's last_modified (§5.1). stale_after is a bound and not a record: a future one is a
+// fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone. An alias is read as the
+// consumer reads it — the event, the list or the date it stands for —, and the finding is on the alias-use line.
+func (l *linter) datedRecords(d *fileDoc) {
+	_, gv := d.key("generated")
+	l.recordDate(d, "generated.at", "§5.2", datedValue(gv).field("at"))
+	_, vv := d.key("verified")
+	for i, item := range datedValue(vv).entries() {
+		l.recordDate(d, fmt.Sprintf("verified[%d].at", i), "§5.2", item.field("at"))
+	}
+	_, sv := d.key("sources")
+	for i, item := range datedValue(sv).entries() {
+		l.recordDate(d, fmt.Sprintf("sources[%d].last_modified", i), "§5.1", item.field("last_modified"))
+	}
+}
+
+// dated is a value on the way to a date of record: node is the value as the consumer reads it — an alias is the
+// node it stands for —, and alias is the file line of the first alias met on the way, 0 when the value is written
+// in place.
+type dated struct {
+	node  *yaml.Node
+	alias int
+}
+
+// datedValue makes a node of the frontmatter a dated one: an alias is followed to the node it stands for.
+func datedValue(n *yaml.Node) dated {
+	v := dated{node: n}
+	for v.node != nil && v.node.Kind == yaml.AliasNode {
+		if v.alias == 0 {
+			v.alias = v.node.Line + 1 // the file line of the block's node (fileLine)
+		}
+		v.node = v.node.Alias
+	}
+	return v
+}
+
+// under is n below v: the first alias on the way is v's own when v came through one, else n's.
+func (v dated) under(n *yaml.Node) dated {
+	w := datedValue(n)
+	if v.alias != 0 {
+		w.alias = v.alias
+	}
+	return w
+}
+
+// field is the value of key k under a mapping.
+func (v dated) field(k string) dated { return v.under(sub(v.node, k)) }
+
+// line is the file line a value is read on: the first alias met on the way to it, else the node's own; fallback
+// when there is neither.
+func (v dated) line(d *fileDoc, fallback int) int {
+	if v.alias != 0 {
+		return v.alias
+	}
+	return nodeLine(d, v.node, fallback)
+}
+
+// entries lists the entries of a list value, each under v.
+func (v dated) entries() []dated {
+	ns := items(v.node)
+	out := make([]dated, len(ns))
+	for i, n := range ns {
+		out[i] = v.under(n)
+	}
+	return out
+}
+
+// recordDate reports one date of record that is later than now, on the line it is written on — the line of the
+// alias when the date is reached through one; section is the part of the spec the field comes from.
+func (l *linter) recordDate(d *fileDoc, field, section string, v dated) {
+	n := v.node
+	if n == nil || !timestampOK(n) {
+		return
+	}
+	t, ok := parseTime(n.Value)
+	if !ok || !laterThanNow(t, n.Value, l.now) {
+		return
+	}
+	l.emitf("OKF-W025", d.path, v.line(d, 0), "%s is %s, later than now (%s): a clock ahead, a year mistyped, or a record that was not made (%s)", field, n.Value, l.now.Format("2006-01-02"), section)
+}
+
+// laterThanNow tells whether a date of record is later than now. A date-time is an instant. A full-date is a day that the
+// reader takes at its start in UTC: it is later only when now is a whole day before it, so a day written where it already
+// is tomorrow is not reported.
+func laterThanNow(t time.Time, asWritten string, now time.Time) bool {
+	if timestampDateRe.MatchString(strings.TrimSpace(asWritten)) {
+		now = now.Add(24 * time.Hour)
+	}
+	return t.After(now)
+}
+
+// alikeSays is what two headings alike cost a reader; it ends every message of OKF-W026.
+const alikeSays = ": a link's anchor and memory_get's section cannot tell the two apart; name each section once (§4.2)"
+
+// alikeHeadings reports every heading whose text a heading before it in the body already has (OKF-W026): the first of
+// alike headings stands, and a link's anchor and memory_get's section read the others ambiguously. A heading that
+// looks like a secret is never quoted — a message that copied it would carry a key into a report (CAPSA-W007 names
+// the line and the kind alone) —: the finding names the two lines and the heading's length.
+func (l *linter) alikeHeadings(d *fileDoc, sc *bodyScan) {
+	first := map[string]int{}
+	for _, h := range sc.headings {
+		k := strings.ToLower(strings.Join(strings.Fields(h.text), " "))
+		if line, ok := first[k]; ok {
+			if secretAt(h.text) != "" {
+				l.emitf("OKF-W026", d.path, h.line, "a heading that looks like a secret, %d characters, on line %d is already on line %d"+alikeSays, utf8.RuneCountInString(h.text), h.line, line)
+			} else {
+				l.emitf("OKF-W026", d.path, h.line, "the heading %q is already on line %d"+alikeSays, h.text, line)
+			}
+			continue
+		}
+		first[k] = h.line
+	}
 }
 
 // The key a Task's dependencies live under: concept ids, bundle-relative, without ".md".
@@ -360,6 +515,12 @@ type linter struct {
 	missing map[string]int
 	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
 	mapped map[string]string
+	// required is the manifest's mapping of a type's name to the frontmatter fields its concepts carry; nil lints no
+	// required field — CAPSA-W012 runs by LintBundle alone.
+	required map[string][]string
+	// urlClient is how CAPSA-W010 asks a URL, nil when the rule does not run; urls are the places the concepts carry one.
+	urlClient *http.Client
+	urls      []urlPlace
 	// steps counts the successors the supersession walk follows. A test asserts the count over a bundle that is
 	// walked once through; nothing else reads it.
 	steps int
@@ -375,7 +536,7 @@ func newLinter(opts LintOptions, version string) *linter {
 	}
 	return &linter{now: now, version: version, counted: map[string]bool{},
 		files: map[string]bool{}, dirs: map[string]bool{}, concepts: map[string]*conceptSummary{},
-		linked: map[string]map[string]bool{}, missing: map[string]int{}}
+		linked: map[string]map[string]bool{}, missing: map[string]int{}, urlClient: opts.URLClient}
 }
 
 func (l *linter) emit(id, p string, line int, msg, fix string) {
@@ -827,12 +988,49 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 		}
 	case !l.exists(resolved) && !l.dirs[resolved]:
 		l.missing[resolved]++
-		l.emitf("OKF-I007", file, t.line, "the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
+		l.emitf("OKF-I007", file, t.line, "%s", l.brokenLinkMessage(c, t, resolved))
 	case t.key == "" && l.isConcept(resolved):
 		to := strings.TrimSuffix(resolved, ".md")
 		l.link(c.id, to)
 		l.toDeprecated(c, to, t.line, "a body link points at")
 	}
+}
+
+// brokenLinkMessage words OKF-I007 for a link that resolves to no file of the bundle (§6.1). A concept in a
+// folder says where the link resolves from and to — the path missing_targets names —; and when the link as
+// written names a file of the bundle read from the root, the message says so and gives the link from the
+// bundle's root to write: a link is read from the concept's own folder, and one that starts with / from the
+// root (ResolvePath), as on a file system.
+func (l *linter) brokenLinkMessage(c *conceptSummary, t pendingTarget, resolved string) string {
+	if c.dir == "" {
+		return fmt.Sprintf("the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
+	}
+	msg := fmt.Sprintf("the link target %q resolves from %s/ to %q, which is not in the bundle: knowledge that nobody has written yet (§6.1)",
+		t.target, c.dir, resolved)
+	if root, isDir, ok := l.readFromRoot(t.target); ok && root != resolved {
+		if isDir {
+			root += "/"
+		}
+		msg += fmt.Sprintf("; %q is in the bundle: a link is read from the concept's own folder, so write %q — one that starts with / is read from the bundle's root",
+			root, "/"+root)
+	}
+	return msg
+}
+
+// readFromRoot is the file or the directory of the bundle a target names when it is read from the bundle's
+// root — the way a path is written that is not a link; ok is false when it names none.
+func (l *linter) readFromRoot(target string) (p string, isDir, ok bool) {
+	p, in := ResolvePath("", target)
+	switch {
+	case !in:
+	case l.files[p]:
+		ok = true
+	case l.dirs[p]:
+		isDir, ok = true, true
+	case l.files[p+".md"]:
+		p, ok = p+".md", true
+	}
+	return p, isDir, ok
 }
 
 // toDeprecated reports a current concept's link or mapped field that resolves to a deprecated concept (OKF-I015).

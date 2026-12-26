@@ -32,6 +32,9 @@ type queryLogData struct {
 	Hits      []string `json:"hits,omitempty"`
 	// LowConfidence is the search's own signal; absent on a row logged without it.
 	LowConfidence *bool `json:"low_confidence,omitempty"`
+	// Similar says the nearest words alone answered; absent on a row that answered by its terms and on one
+	// logged without marks.
+	Similar *bool `json:"similar,omitempty"`
 }
 
 // queryLogColumns is what a read of one row selects, in scanQuery's order.
@@ -96,22 +99,65 @@ func (s *Store) queries(ctx context.Context, from string, args ...any) ([]store.
 
 // QueryLog records one search in a transaction of its own: the row alone, with no counter and no audit row, so
 // a search never waits for the change feed's number. The send options change nothing: a transaction is always
-// awaited. lowConfidence is the search's own signal, kept as written: nil keeps no key, and such a row is
-// neither weak nor not weak to a reader of the list.
-func (s *Store) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, _ ...store.SendOption) error {
+// awaited. marks is the search's own, kept as written: nil keeps neither key, and such a row is neither
+// weak nor similar to a reader of the list.
+func (s *Store) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, marks *store.QueryLogMarks, _ ...store.SendOption) error {
+	var low, similar *bool
+	if marks != nil {
+		low, similar = &marks.LowConfidence, &marks.Similar
+	}
 	raw, err := json.Marshal(queryLogData{
 		TokenID: tokenID, Query: query, Bundle: bundleID, LatencyMs: latency.Milliseconds(),
-		Results: results, TopScore: topScore, LowConfidence: lowConfidence, Hits: keptHits(hits),
+		Results: results, TopScore: topScore, LowConfidence: low, Similar: similar, Hits: keptHits(hits),
 	})
 	if err != nil {
 		return fmt.Errorf("query log: %w", err)
 	}
 	// The id is the row's own: unique where the time ties at a millisecond, and the newest-first listing's key.
+	// The time is the server's clock at the start of its millisecond, the column's own scale. Stored as the
+	// server rounds it, a record named the half-millisecond after the search: a window ending between the two
+	// — the trends', at the clock of the process that asked it — left the row in neither of its weeks.
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO query_log (at, tool, mode, data)
-		VALUES (clock_timestamp(), $1, $2, $3::jsonb)`, tool, mode, raw); err != nil {
+		VALUES (date_trunc('milliseconds', clock_timestamp()), $1, $2, $3::jsonb)`, tool, mode, raw); err != nil {
 		return fmt.Errorf("query log: %w", mapErr(err))
 	}
 	return nil
+}
+
+// bestScoresSQL is the read of a base's history: the best scores of one mode's searches over a window, a row
+// that answered a row and not by the nearest words. The window bounds it on the index of at; the rest is a
+// filter on the rows it names. The base is read as the misses read it, an empty one for the searches of every
+// base. A score that is not a number is not a row's.
+const bestScoresSQL = `SELECT COALESCE(data->>'bundle', ''), (data->>'top_score')::real
+FROM query_log
+WHERE at >= $1 AND mode = $2 AND COALESCE((data->>'results')::integer, 0) > 0
+	AND COALESCE((data->>'similar')::boolean, false) IS NOT TRUE AND data->>'top_score' IS NOT NULL`
+
+// BestScores is, by base, the best scores of the logged searches of one mode over [since, the read): the rows
+// that answered a row and not by the nearest words. Read from the rows by the index of at — never from the
+// fold's counters, which keep sums and no score — so a folded row still counts as one search, and a row the
+// prune took counts no more. An empty log is an empty map.
+func (s *Store) BestScores(ctx context.Context, since time.Time, mode string) (map[string][]float32, error) {
+	rows, err := s.db.QueryContext(ctx, bestScoresSQL, since, mode)
+	if err != nil {
+		return nil, fmt.Errorf("best scores: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string][]float32{}
+	for rows.Next() {
+		var (
+			bundle string
+			score  float32
+		)
+		if err := rows.Scan(&bundle, &score); err != nil {
+			return nil, fmt.Errorf("best scores: %w", mapErr(err))
+		}
+		out[bundle] = append(out[bundle], score)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("best scores: %w", mapErr(err))
+	}
+	return out, nil
 }
 
 // RecentQueries returns the newest logged searches by their id. A limit of zero or less is no rows.

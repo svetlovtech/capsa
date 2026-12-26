@@ -65,7 +65,7 @@ func (s *Store) countChunksWhere(ctx context.Context, op, bundleID, model string
 	if bundleID == "" {
 		q.add(`SELECT count(*) FROM chunks k WHERE `)
 	} else {
-		q.add(`SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = ` + q.param(bundleID) + ` AND `)
+		q.add(`SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = ` + q.param(bundleID) + ` AND c.deleted_at IS NULL AND `)
 	}
 	var rule string
 	rule, q.args = pendingRule(model, q.args, stale)

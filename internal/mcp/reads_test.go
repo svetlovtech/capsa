@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -171,7 +170,7 @@ func TestListByReadsHoldsTheBundleRestriction(t *testing.T) {
 		f.put(t, opsBundle, "notes/"+p, "---\ntype: Note\ntitle: ops "+p+"\n---\nNote quuxbow "+p+".\n")
 		f.put(t, "beta", "notes/"+p, "---\ntype: Note\ntitle: beta "+p+"\n---\nNote quuxbow "+p+".\n")
 	}
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	e := f.endpoint(t, restricted)
 	e.must(toolMemorySearch, `{"query":"quuxbow","mode":"word"}`)
@@ -253,10 +252,10 @@ func (noNear) NearOf(context.Context, int64, string, int) ([]store.NearEdge, boo
 // file or of a section — and a near pass that fails are refused calls, and a refused request counts
 // nothing. The call that follows sees none of them.
 func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
-	svc := service.New(noNear{teststore.Store(t)}, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
+	svc := service.New(noNear{teststore.Store(t)}, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, tokenWriter, []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), plain)
+	tok, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n")
 	require.NoError(t, err)
@@ -277,6 +276,77 @@ func TestGetCountsAnOpeningAfterItsChecks(t *testing.T) {
 		assert.Contains(t, e.fails(toolMemoryGet, refused.args), refused.text, refused.args)
 	}
 	assert.Equal(t, float64(2), opened(), "the refused calls counted nothing: one call of the test's own since the first")
+}
+
+// memory_get with inspect: true is a look, not a use: the concept is answered with its reads as they
+// stand — no opening counted, no stamp moved — and the journal keeps no row of the call, a section
+// and a version alike and a read that finds nothing alike. Without the argument a call counts one
+// opening and is a row; another tool's row is as before. A token without the read scope is refused
+// with the scope it needs, an inspected call alike — and the gate's refusal is a row, as any.
+func TestGetInspectedCountsNoOpeningAndLeavesNoRow(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\n## One\n\nFirst.\n")
+	reads := func(m map[string]any) map[string]any {
+		r, ok := m["reads"].(map[string]any)
+		require.True(t, ok, "memory_get answers reads: %v", m["reads"])
+		return r
+	}
+	rows := func() []store.JournalEntry {
+		page, err := f.svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		return page.Journal
+	}
+	before := reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))
+	require.Contains(t, before, "last_opened_at")
+	require.Equal(t, float64(1), before["opened"])
+	had := len(rows())
+
+	for _, args := range []string{``, `,"section":"One"`, `,"version":1`, `,"near":true`} {
+		assert.Equal(t, before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true`+args+`}`)), args)
+	}
+	assert.Len(t, rows(), had, "an inspected call leaves no row")
+
+	// A read that finds nothing is refused as on any call, and inspected it leaves no row either.
+	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/ghost","inspect":true}`), "not found")
+	assert.Len(t, rows(), had)
+	assert.Equal(t, before, reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)), "nothing moved")
+
+	// inspect: false and an absent argument are to-day's: one opening, one row.
+	after := reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":false}`))
+	assert.Equal(t, float64(2), after["opened"])
+	assert.Equal(t, float64(3), reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a"}`))["opened"])
+	kept := rows()
+	require.Len(t, kept, had+2, "two calls of to-day's are two rows")
+	assert.Equal(t, store.JournalAnswered, kept[len(kept)-1].Status)
+	assert.Equal(t, opsBundle+"/notes/a", kept[len(kept)-1].Target, "the row keeps the key of the concept the read found")
+	assert.Equal(t, []string{opsBundle + "/notes/a"}, kept[len(kept)-1].Targets, "and one key alone in its list")
+
+	// Another tool's row is as before.
+	e.must(toolMemoryList, `{"bundle":"ops"}`)
+	require.Len(t, rows(), had+3, "memory_list's call is a row")
+
+	// The scope it needs, an inspected call alike.
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`), `this token (write-only) has no "read" scope`)
+	all := rows()
+	require.Len(t, all, had+4, "the gate's refusal is a row, as any")
+	assert.Equal(t, store.JournalRefused, all[len(all)-1].Status)
+	assert.Equal(t, toolMemoryGet, all[len(all)-1].Name)
+	assert.Equal(t, float64(3), reads(e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`))["opened"], "no call since moved a count")
+}
+
+// memory_list leaves a Task out of its default: a Task stored at stable — which an absent status reads as — is
+// not current knowledge, and the listing's statuses alone let it through. Asked for the not-current, the tool
+// lists it: that page names every type, as every listing's does.
+func TestListLeavesATaskOut(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "notes/a", "---\ntype: Note\ntitle: a\n---\nNote a.\n")
+	f.put(t, opsBundle, "tasks/stable", "---\ntype: Task\ntitle: A task\n---\nA task.\n")
+	assert.Equal(t, []string{"notes/a"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops"}`)), "a Task is left out by default")
+	assert.Equal(t, []string{"notes/a", "tasks/stable"}, paths(t, e.must(toolMemoryList, `{"bundle":"ops","include_deprecated":true}`)), "and listed with the not-current asked")
 }
 
 // A cursor made before the sort was carried names no sort: it is the path listing's, the listing's

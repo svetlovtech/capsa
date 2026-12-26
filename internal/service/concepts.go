@@ -52,6 +52,18 @@ type ConceptView struct {
 	// an update and of a write that changed nothing. Never answered — a tool's answer says it where
 	// it belongs.
 	Created bool `json:"-"`
+	// BundleCreated says whether the write that returns this view made the bundle too: it stood nowhere before
+	// the write. Never answered — a tool's answer says it where it belongs.
+	BundleCreated bool `json:"-"`
+	// Assignee is a Task's addressee as the store keeps it — the login of an account of the installation — and
+	// empty when the concept is no task or is addressed to nobody. Never answered — a task tool's answer says
+	// it where it belongs, as a row of task_list does; every write answers through view, so the view of a write
+	// carries the addressee the write stored.
+	Assignee string `json:"-"`
+	// Dangling is the paths the links of the stored file name that lead nowhere — no concept of the base stands at
+	// them — as the relink pass resolves them; nil when every link resolves. Never answered — a tool's answer says
+	// it where it belongs.
+	Dangling []string `json:"-"`
 }
 
 func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {
@@ -64,10 +76,10 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 		return nil, fmt.Errorf("neighbors of %s: %w", c.Path, err)
 	}
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
-	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
+	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: shownDescription(c.Description, c.Body),
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
 		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb,
-		Source: sourceAnswered(c), id: c.ID, base: repo}, nil
+		Source: sourceAnswered(c), Assignee: c.Assignee, id: c.ID, base: repo}, nil
 }
 
 // GetConcept returns a concept.
@@ -90,10 +102,54 @@ func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, concep
 	return s.view(ctx, b, c)
 }
 
+// LinksPage is one page of what is linked to a concept: the concepts one edge away — each with its
+// path, title, type, the kind of its link and whether it leaves the concept or reaches it — how many
+// the direction names before the page, and whether a page follows.
+type LinksPage struct {
+	Links   []store.Neighbor `json:"links"`
+	Total   int              `json:"total"`
+	HasMore bool             `json:"has_more"`
+}
+
+// ConceptLinks is one page of a concept's links, both ways or one — a direction not given is both —
+// after the position a cursor names: no content is answered, and nothing is counted — a link is
+// neither a read of a concept nor a show of its text. The order and the position are the store's
+// (ListLinks). An unknown concept, and a base the token may not read, answer as GetConcept answers
+// them.
+func (s *Service) ConceptLinks(ctx context.Context, tok *store.Token, slug, conceptPath string, dir store.LinkDirection, after *store.LinkPos, limit int) (*LinksPage, error) {
+	if dir == "" {
+		dir = store.LinksBoth
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	repo, err := s.storeOf(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	c, err := repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	rows, total, err := repo.ListLinks(ctx, c.ID, dir, after, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("links of %s: %w", c.Path, err)
+	}
+	page := &LinksPage{Links: rows, Total: total}
+	if len(rows) > limit {
+		page.Links, page.HasMore = rows[:limit], true
+	}
+	return page, nil
+}
+
 // OpenConcept is a direct read at the HTTP doors — the GET of one concept on either: the concept
 // with its reads, the opening counted. memory_get counts its own opening through Opened, once the
 // call is one it answers. The reads the server makes on its own go through GetConcept and count
-// nothing.
+// nothing. A door that answers an inspected read goes through InspectConcept.
 func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
 	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
@@ -103,14 +159,32 @@ func (s *Service) OpenConcept(ctx context.Context, tok *store.Token, slug, conce
 	return v, nil
 }
 
+// InspectConcept is a direct read that is a look, not a use: the concept with its reads as they
+// stand, no opening counted — the read of a curation that judges a bundle without skewing the
+// lists it sorts by. Every check is made as on any read: a foreign bundle answers as an unknown one.
+func (s *Service) InspectConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	v, err := s.GetConcept(ctx, tok, slug, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	s.Inspected(ctx, v)
+	return v, nil
+}
+
 // Opened answers the view with its concept's reads — this opening among them — and counts the
 // opening. A door calls it once its read is one it answers: every check is made, so a refused
 // request never reaches it. A failure of the count or of the read of the counts leaves the concept
 // answered, without its reads.
 func (s *Service) Opened(ctx context.Context, v *ConceptView) {
-	repo := s.storeOfView(v)
-	s.countReads(ctx, repo, []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
-	reads, err := repo.ConceptReads(ctx, []int64{v.id})
+	s.countReads(ctx, s.storeOfView(v), []store.ReadDelta{{ConceptID: v.id, Opened: 1}})
+	s.Inspected(ctx, v)
+}
+
+// Inspected answers the view with its concept's reads as they stand: an inspected read counts no
+// opening and moves no stamp. A failure of the read of the counts leaves the concept answered,
+// without its reads.
+func (s *Service) Inspected(ctx context.Context, v *ConceptView) {
+	reads, err := s.storeOfView(v).ConceptReads(ctx, []int64{v.id})
 	if err != nil {
 		s.logger.Warn("capsa: concept reads not answered", "error", err)
 		return
@@ -133,7 +207,11 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 		return nil, err
 	}
 	concepts, err := repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
-	return concepts, wrap("list concepts", err)
+	if err != nil {
+		return nil, wrap("list concepts", err)
+	}
+	showDescriptions(concepts)
+	return concepts, nil
 }
 
 // Page sizes of a bundle listing.
@@ -176,6 +254,7 @@ func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, 
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}
+	showDescriptions(rows)
 	page := &ConceptPage{Concepts: rows}
 	if len(rows) > limit {
 		page.Concepts, page.NextCursor = rows[:limit], rows[limit-1].Path
@@ -189,13 +268,24 @@ func NormalizePath(p string) string {
 }
 
 // ValidatePath reports whether p can be a concept id: a relative path inside
-// the bundle, with no reserved filename and no dot-path.
+// the bundle, with no reserved filename and no dot-path. It is judged twice:
+// as it is written, the slashes around it taken off, and in its normal form —
+// the form it is stored under. A hidden segment is held out in either, so
+// `a/.md.md` — `a/.md` once normalized, `a` a second time — is never a
+// concept's path: a path is never normalized again to be judged.
 func ValidatePath(p string) error {
 	p = strings.TrimSpace(p)
 	if strings.HasPrefix(p, "/") {
 		return fmt.Errorf("%w: absolute", ErrInvalidPath)
 	}
-	p = NormalizePath(p)
+	if err := validKey(strings.Trim(p, "/")); err != nil {
+		return err
+	}
+	return validKey(NormalizePath(p))
+}
+
+// validKey judges a path as it stands — never normalized again.
+func validKey(p string) error {
 	if p == "" {
 		return fmt.Errorf("%w: empty", ErrInvalidPath)
 	}

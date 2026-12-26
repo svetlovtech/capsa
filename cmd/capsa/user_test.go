@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -36,7 +35,7 @@ func runArgsStdin(t *testing.T, in string, args ...string) (int, captured) {
 // serviceOn is the service on the database the CLI was pointed at, for what the CLI has no command for.
 func serviceOn(t *testing.T, url string) *service.Service {
 	t.Helper()
-	return service.New(teststore.StoreOnDSN(t, url), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return service.New(teststore.StoreOnDSN(t, url), nil, slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // The console's logins from the command line: a password on no flag and in no output.
@@ -132,19 +131,19 @@ func TestUserCommands(t *testing.T) {
 	assert.Equal(t, "alice", got["login"])
 	assert.EqualValues(t, 0, got["sessions_ended"], "no session was open")
 	assert.NotContains(t, out.stdout+out.stderr, other)
-	_, _, err := svc.Login(t.Context(), "alice", other, "127.0.0.1")
+	_, _, err := svc.Console().Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err, "the new password signs in")
 
 	// A password changed ends the user's sessions, and the answer counts them; --keep-sessions keeps
 	// them. A failed change ends none.
 	signIn := func() string {
-		token, _, err := svc.Login(t.Context(), "alice", other, "127.0.0.1")
+		token, _, err := svc.Console().Login(t.Context(), "alice", other, "127.0.0.1")
 		require.NoError(t, err)
 		return token
 	}
 	ended := func(token string) bool {
-		_, err := svc.SessionToken(t.Context(), token)
-		return errors.Is(err, store.ErrNotFound)
+		_, err := svc.Console().SessionToken(t.Context(), token)
+		return errors.Is(err, service.ErrNotFound)
 	}
 	one := signIn()
 	code, out = runArgsStdin(t, "", cmdUser, "passwd", flagPasswordStdin, "alice")
@@ -167,7 +166,7 @@ func TestUserCommands(t *testing.T) {
 	assert.NotContains(t, out.stdout+out.stderr, other)
 
 	// disable: the sessions go in the same call, and the list carries the date.
-	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
+	_, _, err = svc.Console().Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err)
 	code, out = runArgs(t, cmdUser, "disable", "Alice")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -179,7 +178,7 @@ func TestUserCommands(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	users = usersOf(t, out)
 	assert.NotEmpty(t, users[0]["disabled_at"])
-	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
+	_, _, err = svc.Console().Login(t.Context(), "alice", other, "127.0.0.1")
 	require.ErrorIs(t, err, service.ErrBadLogin, "a disabled user is refused like a wrong password")
 
 	// enable: the same password signs in again; the answer says `enabled`.
@@ -189,7 +188,7 @@ func TestUserCommands(t *testing.T) {
 	assert.Equal(t, "alice", got["login"])
 	assert.Equal(t, true, got["enabled"])
 	assert.NotContains(t, got, "disabled")
-	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
+	_, _, err = svc.Console().Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err)
 	code, out = runArgs(t, cmdUser, "list")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -231,7 +230,7 @@ func TestUserCommandsOnTheEnvironmentAdministrator(t *testing.T) {
 		assert.Empty(t, out.stdout, "%v", c.args)
 		assert.Contains(t, out.stderr, "CAPSA_ADMIN_LOGIN", "%v", c.args)
 	}
-	users, err := svc.ListUsers(t.Context())
+	users, err := svc.Console().ListUsers(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, users, "a refused command changed nothing")
 
@@ -250,7 +249,7 @@ func TestUserCommandsOnTheEnvironmentAdministrator(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	code, out = runArgs(t, cmdUser, "enable", "root")
 	require.Equal(t, exitOK, code, out.stderr)
-	_, _, err = svc.Login(t.Context(), "root", "another long password", "127.0.0.1")
+	_, _, err = svc.Console().Login(t.Context(), "root", "another long password", "127.0.0.1")
 	require.NoError(t, err)
 }
 
@@ -284,6 +283,7 @@ func TestGrantList(t *testing.T) {
 		"ops:write:lint,beta:read":   "",
 		"ops:write:lint,beta":        "beta",
 		"ops:write:lint,skills,beta": "skills",
+		"ops:write:tickets:v2":       "tickets:v2", // the whole name: a group's name has no colon
 	} {
 		name, bad := refusedGroup(list)
 		assert.Equal(t, want != "", bad, "%q", list)
@@ -350,6 +350,9 @@ func TestUserRolesAndBundles(t *testing.T) {
 		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:skills", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "skills"`},
 		{[]string{cmdUser, "bundles", "alice", "ops:write:tasks,beta"}, `takes a tool group memory, tasks, lint, core or literal, not "beta"`},
 		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:tasks,beta", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "beta"`},
+		// A group's name has no colon: the grant's separator is its own, and the name is refused whole.
+		{[]string{cmdUser, "bundles", "alice", "ops:write:tickets:v2"}, `takes a tool group memory, tasks, lint, core or literal, not "tickets:v2"`},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", "--role", "user", "--bundles", "ops:write:tickets:v2", flagPasswordStdin}, `takes a tool group memory, tasks, lint, core or literal, not "tickets:v2"`},
 	} {
 		code, out = runArgs(t, c.args...)
 		assert.Equal(t, exitUsage, code, "%v: %s", c.args, out.stderr)
@@ -367,7 +370,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 		assert.Empty(t, out.stdout)
 		assert.Contains(t, out.stderr, c.want[0], "%v", c.args)
 	}
-	users, err := svc.ListUsers(t.Context())
+	users, err := svc.Console().ListUsers(t.Context())
 	require.NoError(t, err)
 	require.Len(t, users, 1, "nothing was written")
 
@@ -484,7 +487,7 @@ func TestUserRolesAndBundles(t *testing.T) {
 		assert.Equal(t, exitFail, code, "%v", args)
 		assert.Empty(t, out.stdout)
 	}
-	users, err = svc.ListUsers(t.Context())
+	users, err = svc.Console().ListUsers(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, roleUser, users[1].Role)
 	assert.ElementsMatch(t, []string{bundleOps}, slugsOf(&users[1]))

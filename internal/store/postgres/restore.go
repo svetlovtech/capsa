@@ -2,13 +2,16 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -50,6 +53,9 @@ type RestoreOptions struct {
 	// Width is the vectors' width, the configured model's: the template a restore stands when it is missing is
 	// opened once at it, as a start opens every database, and its index of the vector search is built at it.
 	Width uint
+	// FileStore is the installation's file store, where the bytes of the blobs the archive's part carries go
+	// before any row is loaded. An archive with a part and no store is refused, with nothing written.
+	FileStore store.BlobFileStore
 }
 
 // Restore loads the archive in file into the databases the configuration names — one for each database of the
@@ -142,6 +148,11 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 			return Manifest{}, fmt.Errorf("%s: %w", a.Manifest.Databases[i].Name, err)
 		}
 	}
+	// The part of the blobs goes into the file store before any row: a row whose column is NULL promises its file
+	// there.
+	if err := restoreBlobs(ctx, file, a, opt.FileStore); err != nil {
+		return Manifest{}, err
+	}
 	made, err := makeLacking(ctx, home, homeDB, lacking, opt)
 	if err != nil {
 		return Manifest{}, err
@@ -180,6 +191,32 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 	}
 	loaded = true
 	return a.Manifest, nil
+}
+
+// restoreBlobs writes the part of the blobs — the bytes of every blob the archive's databases keep in a file
+// store — into the file store of the configuration, each checked against its sum as it is written. An archive
+// with no part writes nothing; one with a part and no file store set is refused, with nothing written.
+func restoreBlobs(ctx context.Context, file *os.File, a *Archive, files store.BlobFileStore) error {
+	p := a.Manifest.Blobs
+	if p == nil {
+		return nil
+	}
+	if files == nil {
+		return fmt.Errorf("the archive holds the bytes of %d blobs and no file store is set (CAPSA_FILES_DIR or CAPSA_S3_BUCKET): "+
+			"the bases would stand without their files", len(p.Files))
+	}
+	off := a.Blobs.Off
+	for _, f := range p.Files {
+		h := sha256.New()
+		if err := files.Put(ctx, f.SHA256, f.Size, io.TeeReader(io.NewSectionReader(file, off, f.Size), h)); err != nil {
+			return fmt.Errorf("the blob %s: %w", f.SHA256, err)
+		}
+		if hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
+			return fmt.Errorf("the blob %s: %w", f.SHA256, ErrDamaged)
+		}
+		off += f.Size
+	}
+	return nil
 }
 
 // lackingOf is every base's database of the archive that the home's server does not have, in the archive's order.
@@ -532,7 +569,7 @@ func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *Database
 	for _, name := range order {
 		i := slices.IndexFunc(d.Tables, func(t TableCount) bool { return t.Name == name })
 		q := pgx.Identifier{schema, name}.Sanitize()
-		rows, err := copyIn(ctx, conn, file, q, tables[i])
+		rows, err := copyIn(ctx, conn, file, q, d.Tables[i], tables[i])
 		if err != nil {
 			return fmt.Errorf("the table %s: %w", name, err)
 		}
@@ -643,24 +680,58 @@ func waitsOn(name string, waits map[string]map[string]struct{}, placed map[strin
 	return false
 }
 
+// keptErrorReader keeps the error its reader answered: the copy reports it as its own, and the error of the archive
+// is named as that. The copy reads in a goroutine of its own and may return before the goroutine ends, so the error
+// is kept in an atomic pointer: Read stores it and keptErr loads it — never a bare read of the field.
+type keptErrorReader struct {
+	io.Reader
+	err atomic.Pointer[error]
+}
+
+func (r *keptErrorReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.err.Store(&err)
+	}
+	return n, err //nolint:wrapcheck // a reader's error as it is: the copy must read io.EOF as the stream's end
+}
+
+// keptErr answers the error its reader answered, and nil where it answered none: io.EOF is the stream's end, not an
+// error of the archive.
+func (r *keptErrorReader) keptErr() error {
+	if kept := r.err.Load(); kept != nil {
+		return *kept
+	}
+	return nil
+}
+
 // copyIn loads one table's bytes of the archive into the table, in the driver's binary form, and answers how many
-// rows it wrote. The copy runs on the connection the transaction is open on.
-func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string, b tableBytes) (int64, error) {
+// rows it wrote. The copy runs on the connection the transaction is open on; the bytes are read as the copy wrote
+// them, through the compression the manifest names.
+func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string, t TableCount, b tableBytes) (int64, error) {
+	r, _, err := tableReader(file, t, b)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", qualified, err)
+	}
+	rd := &keptErrorReader{Reader: r}
 	var rows int64
-	err := conn.Raw(func(dc any) error {
+	rawErr := conn.Raw(func(dc any) error {
 		c, ok := dc.(*stdlib.Conn)
 		if !ok {
 			return errors.New("the driver's connection is not pgx's")
 		}
-		tag, err := c.Conn().PgConn().CopyFrom(ctx, io.NewSectionReader(file, b.Off, b.Len), `COPY `+qualified+` FROM STDIN (FORMAT BINARY)`)
+		tag, err := c.Conn().PgConn().CopyFrom(ctx, rd, `COPY `+qualified+` FROM STDIN (FORMAT BINARY)`)
 		if err != nil {
+			if kept := rd.keptErr(); kept != nil {
+				return fmt.Errorf("%w: the table's bytes: %w", ErrDamaged, kept)
+			}
 			return mapErr(err)
 		}
 		rows = tag.RowsAffected()
 		return nil
 	})
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", qualified, err)
+	if rawErr != nil {
+		return 0, fmt.Errorf("%s: %w", qualified, rawErr)
 	}
 	return rows, nil
 }

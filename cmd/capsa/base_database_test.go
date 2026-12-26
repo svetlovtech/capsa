@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"io"
 	"log/slog"
 	"net/url"
 	"path/filepath"
@@ -27,21 +26,6 @@ func dropTemplate(t *testing.T, db *sql.DB) {
 	t.Helper()
 	_, err := db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
 	require.NoError(t, err)
-}
-
-// dropDatabases drops the named databases when the test ends: by a context of the test's own, bounded, with its
-// error checked. The test's context is cancelled before its cleanups run, so a DROP sent under it never reaches
-// the server, and the database stays on an adopted one.
-func dropDatabases(t *testing.T, db *sql.DB, names ...string) {
-	t.Helper()
-	for _, name := range names {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
-			assert.NoError(t, err)
-		})
-	}
 }
 
 // With CAPSA_DATABASE_PER_BASE on, the CLI's import makes a base in a database of its own and its export gives the
@@ -229,7 +213,7 @@ func TestWithTheSettingOnInitStandsTheTemplateByTheRightsOfItsRole(t *testing.T)
 	// one of them stands, wherever the copy was made. The fixture drops every database where the role owns
 	// something before the role.
 	const copyName = "capsa_template_copy_of_the_superuser"
-	t.Cleanup(func() { dropDatabases(t, admin, copyName) })
+	t.Cleanup(func() { teststore.DropDatabases(t, admin, copyName) })
 	_, err = admin.ExecContext(t.Context(), `CREATE DATABASE "`+copyName+`" TEMPLATE "`+store.TemplateDatabase+`"`)
 	require.NoError(t, err)
 	dropInitNames(t, admin)
@@ -344,7 +328,7 @@ func TestWithTheSettingOnTheIndexFiguresAreTheSums(t *testing.T) {
 	t.Setenv(envDatabaseURL, dsn)
 	t.Setenv("CAPSA_DATABASE_PER_BASE", "on")
 	t.Setenv("CAPSA_FTS_NORM", "0")
-	(&capsa.Config{DatabaseURL: dsn, DatabasePerBase: true}).EnsureTemplate(t.Context(), home, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	(&capsa.Config{DatabaseURL: dsn, DatabasePerBase: true}).EnsureTemplate(t.Context(), home, slog.New(slog.DiscardHandler))
 	smoke, err := filepath.Abs("../../testdata/smoke") // absolute before the first runArgs: each call changes the working directory
 	require.NoError(t, err)
 	for _, slug := range []string{"own-a", "own-b"} {

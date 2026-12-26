@@ -14,6 +14,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    # 60 of 174 pull-request heads in the 48 hours to 2026-12-26 ran CodeQL on none of these
+    # (~124 runner-minutes); the ruleset Main requires no status check, so a skipped run blocks no merge.
+    paths: ["**/*.go", "go.mod", "go.sum", ".github/codeql/**", ".github/workflows/codeql.yml"]
   schedule:
     # Weekly, on Monday.
     - cron: "23 4 * * 1"
@@ -52,6 +55,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -59,7 +63,7 @@ jobs:
       # v4: looked up at https://github.com/github/codeql-action/releases
       # on 2026-12-05 (the newest tag v4.39.5).
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: go
           build-mode: manual
@@ -71,6 +75,6 @@ jobs:
 
       # v4: looked up the same day at the same page.
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:go"

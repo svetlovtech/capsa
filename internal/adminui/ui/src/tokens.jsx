@@ -5,6 +5,7 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
+import { SECRET_HELP, WEBHOOK_HELP, maySetWebhook, mintWebhook, refusedWebhook, setBody, stateWords, webhookOf } from './tokens-data.js'
 import './browse.css'
 import './tokens.css'
 
@@ -13,11 +14,13 @@ import './tokens.css'
 // made here and deleted behind one question. This is the owner's desk.
 //
 // What is asked: /api/admin/tokens and /api/admin/bundles, once a mount and
-// on a refresh — two routes, each one request, each a whole list. A minted
-// token's plaintext lives in one dialog's memory alone: it is dropped when
-// the dialog closes, it cannot be opened again, and nothing of it — no
-// token, no session id — reaches a storage of the browser. A bundle's
-// manifest is shown from the listing and never changed: the file is the way.
+// on a refresh — two routes, each one request, each a whole list — and
+// /api/admin/me once a mount, for the one control that is an administrator's
+// alone (a token's webhook). A minted token's plaintext lives in one dialog's
+// memory alone: it is dropped when the dialog closes, it cannot be opened
+// again, and nothing of it — no token, no session id, no webhook's secret —
+// reaches a storage of the browser. A bundle's manifest is shown from the
+// listing and never changed: the file is the way.
 
 // The three scopes in the order the form lists them, each with what it
 // opens — the words of the store's constants.
@@ -84,11 +87,14 @@ async function copy(text, report) {
 // opened again: the plaintext is this dialog's prop, and the screen drops it
 // the moment the dialog closes. The field takes the focus, its token selected
 // whole — a copy is one keystroke, and Enter on a close button would end the
-// only showing of the secret.
+// only showing of the secret. With a webhook, the dialog shows the webhook's
+// signing secret beside the token — the same once.
 function Minted({ minted, slugs, onClose }) {
   const [note, setNote] = useState('')
+  const [secretNote, setSecretNote] = useState('')
   const field = useRef(null)
   const bundles = minted.bundles ?? []
+  const webhook = webhookOf(minted)
   useEffect(() => {
     field.current?.focus()
   }, [])
@@ -104,6 +110,11 @@ function Minted({ minted, slugs, onClose }) {
           <button type="button" className="btn btn-primary" onClick={() => copy(minted.token, setNote)}>
             Copy token
           </button>
+          {webhook && minted.webhook_secret && (
+            <button type="button" className="btn btn-quiet" onClick={() => copy(minted.webhook_secret, setSecretNote)}>
+              Copy secret
+            </button>
+          )}
         </>
       }
     >
@@ -126,9 +137,32 @@ function Minted({ minted, slugs, onClose }) {
           {note}
         </p>
       </div>
+      {webhook && minted.webhook_secret && (
+        <div className="field">
+          <label htmlFor="tokens-minted-secret">Webhook secret</label>
+          <input
+            id="tokens-minted-secret"
+            className="mono secret"
+            type="text"
+            readOnly
+            value={minted.webhook_secret}
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby="tokens-minted-secret-help tokens-minted-secret-note"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <p className="help" id="tokens-minted-secret-note" role="status">
+            {secretNote}
+          </p>
+          <p className="help" id="tokens-minted-secret-help">
+            {SECRET_HELP}
+          </p>
+        </div>
+      )}
       <p className="help">
-        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bundles: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}. Tool
+        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bases: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}. Tool
         groups: {ownOrServer(minted.tools)}.
+        {webhook && <> Webhook: {webhook.host}.</>}
       </p>
     </Dialog>
   )
@@ -154,12 +188,15 @@ function MintForm({ slugs, onMinted, onError }) {
   const [checked, setChecked] = useState(['read'])
   const [bundles, setBundles] = useState('')
   const [tools, setTools] = useState('')
+  const [webhook, setWebhook] = useState('')
   const [busy, setBusy] = useState(false)
   const [taken, setTaken] = useState(null)
   const [rejected, setRejected] = useState(null)
+  const [webhookRejected, setWebhookRejected] = useState(null)
   const preset = PRESETS.find((p) => p.scopes && sameSet(checked, p.scopes))?.name ?? 'custom'
   const nameTaken = taken !== null && name.trim() === taken
   const badGroup = rejected !== null && split(tools).includes(rejected) ? rejected : null
+  const badWebhook = webhookRejected !== null && webhook.trim() !== '' ? webhookRejected : null
 
   async function submit(event) {
     event.preventDefault()
@@ -167,6 +204,7 @@ function MintForm({ slugs, onMinted, onError }) {
     onError(null)
     setTaken(null)
     setRejected(null)
+    setWebhookRejected(null)
     const groups = split(tools)
     try {
       const out = await api.post('/api/admin/tokens', {
@@ -174,17 +212,21 @@ function MintForm({ slugs, onMinted, onError }) {
         scopes: SCOPES.filter((s) => checked.includes(s.name)).map((s) => s.name),
         bundles: split(bundles),
         ...(groups.length ? { tools: groups } : {}),
+        ...mintWebhook(webhook),
       })
       setName('')
       setBundles('')
       setTools('')
+      setWebhook('')
       onMinted(out)
     } catch (err) {
       // The 400 of a group that is no group's names the groups known; a 400
       // of anything else, or a name this screen does not know as wrong, is
       // the screen's error — in the server's words.
       const unknown = groups.find((g) => !TOOL_GROUPS.includes(g))
+      const refused = refusedWebhook(err)
       if (err.status === 409) setTaken(name.trim())
+      else if (refused) setWebhookRejected(refused)
       else if (err.status === 400 && unknown !== undefined && /invalid tool group/.test(err.detail ?? '')) setRejected(unknown)
       else onError(err, 'The token was not minted.')
     }
@@ -244,7 +286,7 @@ function MintForm({ slugs, onMinted, onError }) {
         None checked means read.
       </p>
       <div className="field">
-        <label htmlFor="tokens-bundles">Bundles</label>
+        <label htmlFor="tokens-bundles">Bases</label>
         <input
           id="tokens-bundles"
           type="text"
@@ -297,6 +339,33 @@ function MintForm({ slugs, onMinted, onError }) {
             <p>
               <strong>“{badGroup}” is no tool group.</strong> The groups are {TOOL_GROUPS.join(', ')} — choose among them and mint
               again.
+            </p>
+          </Alert>
+        </div>
+      )}
+      <div className="field">
+        <label htmlFor="tokens-webhook">Webhook</label>
+        <input
+          id="tokens-webhook"
+          type="url"
+          className="mono"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="https://hooks.example.com/incoming"
+          aria-invalid={badWebhook ? true : undefined}
+          aria-describedby={badWebhook ? 'tokens-webhook-help tokens-webhook-bad' : 'tokens-webhook-help'}
+          value={webhook}
+          onChange={(e) => setWebhook(e.target.value)}
+        />
+        <p className="help" id="tokens-webhook-help">
+          {WEBHOOK_HELP}
+        </p>
+      </div>
+      {badWebhook && (
+        <div id="tokens-webhook-bad">
+          <Alert tone="warn">
+            <p>
+              <strong>The address is refused.</strong> {badWebhook} — correct the field and mint again. The token was not minted.
             </p>
           </Alert>
         </div>
@@ -424,9 +493,11 @@ function NewBundle({ onCreated, onError }) {
 
 // TokensTable lists the tokens: what each may call and where — the scopes
 // as chips, the tool groups of the token's own as a second line of the same
-// cell, «the server’s own» when it has none —, when it was made and used
-// last, and the revoke behind its question.
-function TokensTable({ tokens, slugs, onRevoke }) {
+// cell, «the server’s own» when it has none —, the webhook's host and its
+// delivery's state when it names one, when it was made and used last, and the
+// revoke behind its question. The webhook is set, changed or cleared from its
+// button — an administrator's control, as the route rules it.
+function TokensTable({ tokens, slugs, canSetWebhook, onRevoke, onWebhook }) {
   if (tokens.length === 0) return <p className="state">No tokens yet. Mint one for an agent on the left.</p>
   return (
     <div className="table-wrap">
@@ -436,7 +507,8 @@ function TokensTable({ tokens, slugs, onRevoke }) {
             <th scope="col">Name</th>
             <th scope="col">Prefix</th>
             <th scope="col">Scopes</th>
-            <th scope="col">Bundles</th>
+            <th scope="col">Bases</th>
+            <th scope="col">Webhook</th>
             <th scope="col">Created</th>
             <th scope="col">Last used</th>
             <th scope="col">Status</th>
@@ -448,6 +520,7 @@ function TokensTable({ tokens, slugs, onRevoke }) {
         <tbody>
           {tokens.map((t) => {
             const ids = t.bundle_ids ?? []
+            const webhook = webhookOf(t)
             return (
               <tr key={t.id}>
                 <td className="nowrap">{t.name}</td>
@@ -475,6 +548,24 @@ function TokensTable({ tokens, slugs, onRevoke }) {
                     </span>
                   )}
                 </td>
+                <td>
+                  {webhook ? (
+                    <>
+                      <span className="mono">{webhook.host}</span>
+                      <span className="cell-note">
+                        {stateWords(webhook)}
+                        {webhook.failingSince && (
+                          <>
+                            {' '}
+                            <When at={webhook.failingSince} className="muted" />
+                          </>
+                        )}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
                 <td className="nowrap">
                   <When at={t.created_at} />
                 </td>
@@ -494,9 +585,16 @@ function TokensTable({ tokens, slugs, onRevoke }) {
                   {t.revoked_at ? (
                     <span className="muted">—</span>
                   ) : (
-                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => onRevoke(t)} aria-label={`Revoke ${t.name}`}>
-                      Revoke
-                    </button>
+                    <>
+                      {canSetWebhook && (
+                        <button type="button" className="btn btn-quiet btn-sm" onClick={() => onWebhook(t)} aria-label={`Webhook ${t.name}`}>
+                          Webhook
+                        </button>
+                      )}{' '}
+                      <button type="button" className="btn btn-quiet btn-sm" onClick={() => onRevoke(t)} aria-label={`Revoke ${t.name}`}>
+                        Revoke
+                      </button>
+                    </>
                   )}
                 </td>
               </tr>
@@ -505,6 +603,134 @@ function TokensTable({ tokens, slugs, onRevoke }) {
         </tbody>
       </table>
     </div>
+  )
+}
+
+// WebhookDialog sets, changes or clears one token's webhook — an
+// administrator's control. The address stands under the service's rule: a 400
+// names it under the field and the dialog keeps what was typed. After a set
+// the new secret is shown once, here and nowhere else: the screen drops it
+// the moment the dialog closes, as it drops a minted token's value.
+function WebhookDialog({ token, shown, busy, error, onClose, onSet, onClear }) {
+  const [url, setUrl] = useState('')
+  const [note, setNote] = useState('')
+  const field = useRef(null)
+  const secret = useRef(null)
+  const webhook = webhookOf(token)
+  const refused = refusedWebhook(error)
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
+  useEffect(() => {
+    secret.current?.focus()
+  }, [shown])
+  if (shown) {
+    return (
+      <Dialog
+        title={`The webhook of “${token.name}” is set`}
+        onClose={onClose}
+        actions={
+          <>
+            <button type="button" className="btn btn-quiet" onClick={onClose}>
+              I stored it — close
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => copy(shown.webhook_secret, setNote)}>
+              Copy secret
+            </button>
+          </>
+        }
+      >
+        <Alert tone="warn">Shown once. Store it now: after this dialog closes, capsa cannot display it again.</Alert>
+        <div className="field">
+          <label htmlFor="tokens-webhook-secret">Webhook secret</label>
+          <input
+            ref={secret}
+            id="tokens-webhook-secret"
+            className="mono secret"
+            type="text"
+            readOnly
+            value={shown.webhook_secret}
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby="tokens-webhook-secret-help tokens-webhook-secret-note"
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <p className="help" id="tokens-webhook-secret-note" role="status">
+            {note}
+          </p>
+          <p className="help" id="tokens-webhook-secret-help">
+            {SECRET_HELP}
+          </p>
+        </div>
+      </Dialog>
+    )
+  }
+  return (
+    <Dialog
+      title={`The webhook of “${token.name}”`}
+      onClose={onClose}
+      locked={busy}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus disabled={busy}>
+            Close
+          </button>
+          {webhook && (
+            <button type="button" className="btn btn-danger" onClick={onClear} disabled={busy}>
+              Clear webhook
+            </button>
+          )}
+          <button type="button" className="btn btn-primary" onClick={() => onSet(url.trim())} disabled={busy || url.trim() === ''}>
+            {webhook ? 'Change webhook' : 'Set webhook'}
+          </button>
+        </>
+      }
+    >
+      <p>
+        {webhook ? (
+          <>
+            The token posts to <span className="mono">{webhook.host}</span> now — {stateWords(webhook)}.
+          </>
+        ) : (
+          'The token posts nowhere now.'
+        )}
+      </p>
+      <div className="field">
+        <label htmlFor="tokens-webhook-set">Address</label>
+        <input
+          ref={field}
+          id="tokens-webhook-set"
+          type="url"
+          className="mono"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="https://hooks.example.com/incoming"
+          aria-invalid={refused ? true : undefined}
+          aria-describedby={refused ? 'tokens-webhook-set-help tokens-webhook-set-bad' : 'tokens-webhook-set-help'}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+        <p className="help" id="tokens-webhook-set-help">
+          An https address. A change mints a new secret — shown once after it — and the old one stops verifying; the delivery
+          starts at the feed’s head. Loopback and private addresses are refused.
+        </p>
+      </div>
+      {refused && (
+        <div id="tokens-webhook-set-bad">
+          <Alert tone="warn">
+            <p>
+              <strong>The address is refused.</strong> {refused} — correct the field and set it again. The webhook stands as it was.
+            </p>
+          </Alert>
+        </div>
+      )}
+      {error && !refused && (
+        <Failure error={error}>
+          {error.status === 403 && <p>This sign-in may not set a webhook: an administrator’s alone. The webhook stands as it was.</p>}
+          {error.status === 404 && <p>The token is not there anymore. Close this and refresh the table.</p>}
+        </Failure>
+      )}
+    </Dialog>
   )
 }
 
@@ -641,9 +867,26 @@ export default function TokensScreen() {
   const [showing, setShowing] = useState(null)
   const [actionError, setActionError] = useState(null)
   const [busy, setBusy] = useState(false)
+  // webhooking is the token whose webhook is being set; webhookShown is the
+  // answer that carries a new secret — the dialog's alone, dropped with it.
+  // me says whether the control is shown: an administrator's alone.
+  const [webhooking, setWebhooking] = useState(null)
+  const [webhookShown, setWebhookShown] = useState(null)
+  const [me, setMe] = useState(null)
 
-  // useLists is two reads a refresh; key is what reads again.
+  // useLists is two reads a refresh; key is what reads again. Who is signed in
+  // is read once a mount: the rail's own answer, asked for the one control.
   const key = tick
+  useEffect(() => {
+    let live = true
+    api.get('/api/admin/me').then(
+      (m) => live && setMe(m),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [])
   useEffect(() => {
     let live = true
     api.get('/api/admin/tokens').then(
@@ -691,6 +934,28 @@ export default function TokensScreen() {
     setBusy(false)
   }
 
+  // setWebhook is the dialog's one request: an address sets or changes the
+  // webhook and the answer carries the new secret; an empty field clears it,
+  // and the dialog closes.
+  async function setWebhook(url) {
+    setBusy(true)
+    setActionError(null)
+    try {
+      const out = await api.put(`/api/admin/tokens/${enc(webhooking.id)}/webhook`, setBody(url))
+      if (out?.cleared === true) setWebhooking(null)
+      else setWebhookShown(out)
+      refresh()
+    } catch (err) {
+      setActionError(err)
+    }
+    setBusy(false)
+  }
+
+  const closeWebhook = () => {
+    setWebhooking(null)
+    setWebhookShown(null)
+  }
+
   const fail = (err) => setError(err)
   const pending = tokens === null || bundles === null
 
@@ -731,13 +996,31 @@ export default function TokensScreen() {
           }
         >
           <h2>Tokens</h2>
-          <TokensTable tokens={tokens} slugs={slugs} onRevoke={(t) => (setActionError(null), setRevoking(t))} />
+          <TokensTable
+            tokens={tokens}
+            slugs={slugs}
+            canSetWebhook={maySetWebhook(me)}
+            onRevoke={(t) => (setActionError(null), setRevoking(t))}
+            onWebhook={(t) => (setActionError(null), setWebhookShown(null), setWebhooking(t))}
+          />
           <h2>Bundles</h2>
           <BundlesTable bundles={bundles} onDelete={(b) => (setActionError(null), setDeleting(b))} onManifest={setShowing} />
         </Panes>
       )}
       {showing && <BundleManifest bundle={showing} onClose={() => setShowing(null)} />}
       {minted && <Minted minted={minted} slugs={slugs} onClose={() => setMinted(null)} />}
+      {webhooking && (
+        <WebhookDialog
+          key={webhooking.id}
+          token={webhooking}
+          shown={webhookShown}
+          busy={busy}
+          error={actionError}
+          onClose={closeWebhook}
+          onSet={setWebhook}
+          onClear={() => setWebhook('')}
+        />
+      )}
       {revoking && (
         <Dialog
           title="Revoke token?"
