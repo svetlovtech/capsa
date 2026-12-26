@@ -1,0 +1,15 @@
+[package]
+name = "serve-rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A skeleton of the capsa server: two routes and one query."
+
+[dependencies]
+tiny_http = "0.12"
+postgres = "0.19"
+
+# Like is compared with like: capsa is built with -s -w, which takes the symbol
+# table and the DWARF; the skeleton's release profile takes them the same way.
+[profile.release]
+strip = true

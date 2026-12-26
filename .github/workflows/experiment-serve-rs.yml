@@ -1,0 +1,204 @@
+# An experiment of one job: a pull request that is never merged, and nothing of
+# the Go tree changes. The job builds capsa from the tree with the release flags
+# of .goreleaser.yml and the Rust skeleton of experiment/serve-rs in release,
+# starts one PostgreSQL built from Dockerfile.db (as the Test job builds it),
+# and measures both binaries the same way: the size of each file, VmRSS and
+# VmHWM read from /proc/PID/status after the start and after a hundred
+# sequential requests of /healthz and /readyz (a probe, never a load test), and
+# the time of a cold build and of a warm build — no cache is read, so the cold
+# is cold. One table goes to the log and to the job's summary.
+name: Experiment serve-rs
+
+on:
+  pull_request:
+    paths:
+      - "experiment/serve-rs/**"
+      - ".github/workflows/experiment-serve-rs.yml"
+  workflow_dispatch:
+
+# Nothing is granted by default: the job declares what it needs.
+permissions: {}
+
+concurrency:
+  group: experiment-serve-rs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: off
+  # The database of the job: its password is a throwaway literal of this file
+  # alone — no secret, no variable of the repository — and goes with the runner.
+  DB_USER: capsa
+  DB_NAME: capsa
+  DB_PASSWORD: throwaway-serve-rs
+  DB_PORT: "55432"
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
+        with:
+          go-version-file: go.mod
+          # No cache: the cold build of this job is cold.
+
+      # The toolchain is the one rust-toolchain.toml names, read by rustup from
+      # the crate's directory; its version is printed for the table.
+      - name: The toolchains
+        working-directory: experiment/serve-rs
+        run: |
+          set -euo pipefail
+          go version
+          rustup show active-toolchain
+          cargo --version
+          rustc --version
+
+      - name: Build the database image
+        run: docker build -f Dockerfile.db -t capsa-pg:ci .
+
+      # The preload line goes on the server's command and the first start's
+      # script creates the extension, as the Test job's server has it.
+      - name: Start the database
+        run: |
+          set -euo pipefail
+          docker run -d --name serve-rs-pg \
+            -e POSTGRES_DB="$DB_NAME" -e POSTGRES_USER="$DB_USER" -e POSTGRES_PASSWORD="$DB_PASSWORD" \
+            -p "127.0.0.1:${DB_PORT}:5432" \
+            capsa-pg:ci \
+            /bin/bash -c 'printf "CREATE EXTENSION IF NOT EXISTS vector;\nCREATE EXTENSION IF NOT EXISTS pg_textsearch;\n" > /docker-entrypoint-initdb.d/capsa-extensions.sql; exec docker-entrypoint.sh postgres -c shared_preload_libraries=pg_textsearch' >/dev/null
+          for _ in $(seq 1 240); do
+            if docker exec serve-rs-pg pg_isready -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1; then
+              echo "database: ready"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "::error::the database did not become ready in 120 s"
+          docker logs serve-rs-pg | tail -n 40
+          exit 1
+
+      # Cold: the modules are downloaded and everything is compiled. Warm: the
+      # same command again after one file of the main package is touched — its
+      # package compiled again and the binary linked.
+      - name: Build capsa — cold, then warm
+        id: go
+        run: |
+          set -euo pipefail
+          secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", (b - a) / 1000000000 }'; }
+          build() { CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /tmp/capsa ./cmd/capsa; }
+          start=$(date +%s%N)
+          build
+          end=$(date +%s%N)
+          echo "cold=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
+          touch cmd/capsa/main.go
+          start=$(date +%s%N)
+          build
+          end=$(date +%s%N)
+          echo "warm=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
+
+      # Cold: the index, the crates and everything compiled. Warm: the same
+      # command again after the crate's source is touched. The lock the job
+      # resolved and the crates it stands on are printed for the record.
+      - name: Build the skeleton — cold, then warm
+        id: rs
+        working-directory: experiment/serve-rs
+        run: |
+          set -euo pipefail
+          secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", (b - a) / 1000000000 }'; }
+          start=$(date +%s%N)
+          cargo build --release
+          end=$(date +%s%N)
+          echo "cold=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
+          touch src/main.rs
+          start=$(date +%s%N)
+          cargo build --release
+          end=$(date +%s%N)
+          echo "warm=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
+          echo "--- Cargo.lock as the job resolved it"
+          cat Cargo.lock
+          echo "--- the crates, cargo tree"
+          cargo tree -e normal,build --prefix none --format '{p}' | sort -u
+
+      # Both binaries with the same database's URL, each waited for by its
+      # /readyz: a bounded wait, and a failed wait fails the job.
+      - name: Measure both
+        run: |
+          set -euo pipefail
+          # measure <name> <binary> <port>: the name keys the log file and the
+          # four values the table step reads (GITHUB_ENV).
+          measure() {
+            local name="$1" binary="$2" port="$3" pid waited=0 rss hwm
+            local key
+            key=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
+            CAPSA_HTTP_ADDR="127.0.0.1:$port" CAPSA_DATABASE_URL="$DATABASE_URL" "$binary" >"/tmp/$name.log" 2>&1 &
+            pid=$!
+            until curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$port/readyz"; do
+              if ! kill -0 "$pid" 2>/dev/null; then
+                echo "::error::$name exited before /readyz answered"
+                cat "/tmp/$name.log"
+                return 1
+              fi
+              waited=$((waited + 1))
+              if [ "$waited" -gt 240 ]; then
+                echo "::error::$name: /readyz did not answer in 120 s"
+                cat "/tmp/$name.log"
+                kill "$pid" || true
+                return 1
+              fi
+              sleep 0.5
+            done
+            rss=$(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status")
+            hwm=$(awk '/^VmHWM:/ { print $2 }' "/proc/$pid/status")
+            echo "${key}_RSS_START=$rss" >> "$GITHUB_ENV"
+            echo "${key}_HWM_START=$hwm" >> "$GITHUB_ENV"
+            for _ in $(seq 1 50); do
+              curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$port/healthz"
+              curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$port/readyz"
+            done
+            rss=$(awk '/^VmRSS:/ { print $2 }' "/proc/$pid/status")
+            hwm=$(awk '/^VmHWM:/ { print $2 }' "/proc/$pid/status")
+            echo "${key}_RSS_AFTER=$rss" >> "$GITHUB_ENV"
+            echo "${key}_HWM_AFTER=$hwm" >> "$GITHUB_ENV"
+            kill "$pid"
+            wait "$pid" 2>/dev/null || true
+          }
+          DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?sslmode=disable"
+          measure capsa /tmp/capsa 8116
+          measure serve_rs experiment/serve-rs/target/release/serve-rs 8117
+
+      # The same table to the log and to the summary. MB is 10^6 bytes; the
+      # memory is in kB as /proc/PID/status gives it.
+      - name: The table
+        env:
+          GO_COLD: ${{ steps.go.outputs.cold }}
+          GO_WARM: ${{ steps.go.outputs.warm }}
+          RS_COLD: ${{ steps.rs.outputs.cold }}
+          RS_WARM: ${{ steps.rs.outputs.warm }}
+        run: |
+          set -euo pipefail
+          mb() { awk -v b="$1" 'BEGIN { printf "%.1f", b / 1000000 }'; }
+          go_size=$(stat -c %s /tmp/capsa)
+          rs_size=$(stat -c %s experiment/serve-rs/target/release/serve-rs)
+          {
+            echo "## serve-rs beside capsa, measured the same way"
+            echo
+            echo "Runner: ${RUNNER_NAME:-unknown}, image ${ImageVersion:-unknown}, $(nproc) CPUs; $(go version | cut -d' ' -f3-); $(rustc --version); $(date -u +%Y-%m-%dT%H:%M:%SZ)."
+            echo
+            echo "| binary | size, bytes | size, MB | VmRSS after the start, kB | VmRSS after 100 requests, kB | VmHWM, kB | cold build, s | warm build, s |"
+            echo "|---|---|---|---|---|---|---|---|"
+            echo "| capsa | $go_size | $(mb "$go_size") | $CAPSA_RSS_START | $CAPSA_RSS_AFTER | $CAPSA_HWM_AFTER | $GO_COLD | $GO_WARM |"
+            echo "| serve-rs | $rs_size | $(mb "$rs_size") | $SERVE_RS_RSS_START | $SERVE_RS_RSS_AFTER | $SERVE_RS_HWM_AFTER | $RS_COLD | $RS_WARM |"
+          } | tee table.md
+          cat table.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the database
+        if: always()
+        run: docker rm -f serve-rs-pg >/dev/null 2>&1 || true
