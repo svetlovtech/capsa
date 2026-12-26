@@ -9,8 +9,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::Concept;
 use crate::yaml::Value;
+use crate::Concept;
 use crate::{concept_id, parse_concept, resolve_path, split_frontmatter, str};
 
 /// The names of the reserved files of the tree (§3.1), at any directory.
@@ -128,8 +128,7 @@ impl Scanner {
     /// One step of the walk. A dot-path is not part of the bundle (§3.1), but the root itself is
     /// the bundle however it was named.
     fn walk(&mut self, p: &Path, rel: &str, is_root: bool) -> Result<(), String> {
-        let md = std::fs::symlink_metadata(p)
-            .map_err(|e| format!("okf: scan bundle: {e}"))?;
+        let md = std::fs::symlink_metadata(p).map_err(|e| format!("okf: scan bundle: {e}"))?;
         let name = p
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -142,8 +141,7 @@ impl Scanner {
                 std::fs::read_dir(p).map_err(|e| format!("okf: scan bundle: open {rel}: {e}"))?;
             let mut children: Vec<(String, PathBuf)> = Vec::new();
             for entry in entries {
-                let entry = entry
-                    .map_err(|e| format!("okf: scan bundle: read {rel}: {e}"))?;
+                let entry = entry.map_err(|e| format!("okf: scan bundle: read {rel}: {e}"))?;
                 children.push((
                     entry.file_name().to_string_lossy().into_owned(),
                     entry.path(),
@@ -175,8 +173,8 @@ impl Scanner {
     /// any other is a concept or is skipped as a file without a `type`. A file that does not read
     /// as OKF ends the scan, or is collected as a file error when the scan is lenient.
     fn markdown(&mut self, rel: &str, name: &str) -> Result<(), String> {
-        let raw = std::fs::read(self.root.join(rel))
-            .map_err(|e| format!("okf: read {rel}: {e}"))?;
+        let raw =
+            std::fs::read(self.root.join(rel)).map_err(|e| format!("okf: read {rel}: {e}"))?;
         if raw.starts_with(BOM) {
             self.b.byte_order_mark.push(rel.to_string());
         }
@@ -339,8 +337,8 @@ fn io_kind(e: &std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
 
     use super::*;
 
@@ -350,7 +348,8 @@ mod tests {
     const JOY: &str =
         "---\ntype: Service\ntitle: joy\nstatus: deprecated\nsuperseded_by: /services/chat.md\n---\n";
     const LAYOUT: &str = "---\ntype: Convention\nresource: /services/chat.md\nsources:\n  - resource: ./layout.md\n  - resource: https://example.com\n---\n";
-    const OPS_INDEX: &str = "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n- [chat](./services/chat.md)\n";
+    const OPS_INDEX: &str =
+        "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n- [chat](./services/chat.md)\n";
 
     static SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -438,8 +437,7 @@ mod tests {
         want.sort();
         got.sort();
         assert_eq!(
-            got,
-            want,
+            got, want,
             "broken links, assets, URLs and scope descriptors are no edges"
         );
     }
@@ -467,10 +465,8 @@ mod tests {
         )
         .unwrap();
         std::fs::write(outside.join("secret.md"), "---\ntype: Fact\n---\n").unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.md"), canonical.join("link.md"))
-            .unwrap();
-        std::os::unix::fs::symlink(&outside, canonical.join("ext"))
-            .unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.md"), canonical.join("link.md")).unwrap();
+        std::os::unix::fs::symlink(&outside, canonical.join("ext")).unwrap();
         let link = PathBuf::from(&base).join("link-root");
         std::os::unix::fs::symlink(&canonical, &link).unwrap();
 
@@ -529,24 +525,20 @@ mod tests {
             ("secret.md", "---\ntype: y\n---\n"),
         ]);
         let secret = PathBuf::from(&root).join("secret.md");
-        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0))
-            .unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0)).unwrap();
         if std::fs::read(&secret).is_err() {
             let err = scan_bundle(&root).unwrap_err();
             assert!(err.contains("okf: read secret.md"), "{err}");
         }
-        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600))
-            .unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
         let sub = PathBuf::from(&root).join("sub");
         std::fs::create_dir(&sub).unwrap();
-        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0))
-            .unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0)).unwrap();
         if std::fs::read_dir(&sub).is_err() {
             let err = scan_bundle(&root).unwrap_err();
             assert!(err.contains("okf: scan bundle"), "{err}");
         }
-        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
         let err = scan_bundle(&format!("{root}/missing")).unwrap_err();
         assert!(err.contains("okf: open bundle root"), "{err}");
     }
@@ -559,10 +551,8 @@ mod tests {
     #[test]
     fn the_root_itself() {
         let _held = CWD.lock().unwrap_or_else(|e| e.into_inner());
-        let (inner, _guard) = write_bundle(&[
-            ("a.md", FM_TYPE_X_DOC),
-            (".obsidian/x.md", FM_TYPE_X_DOC),
-        ]);
+        let (inner, _guard) =
+            write_bundle(&[("a.md", FM_TYPE_X_DOC), (".obsidian/x.md", FM_TYPE_X_DOC)]);
         let saved = std::env::current_dir().unwrap();
         std::env::set_current_dir(&inner).unwrap();
         let got = scan_bundle(".");
@@ -586,11 +576,11 @@ mod tests {
 
     #[test]
     fn a_lenient_scan_collects_what_it_cannot_read() {
-        let (root, _guard) = write_bundle(&[
-            ("a.md", FM_TYPE_X_DOC),
-            ("bad.md", FM_BAD_TYPE),
-        ]);
-        assert!(scan_bundle(&root).is_err(), "a strict scan fails on the first");
+        let (root, _guard) = write_bundle(&[("a.md", FM_TYPE_X_DOC), ("bad.md", FM_BAD_TYPE)]);
+        assert!(
+            scan_bundle(&root).is_err(),
+            "a strict scan fails on the first"
+        );
         let b = scan_bundle_with(&root, ScanBundleOptions { lenient: true }).unwrap();
         assert_eq!(concept_ids(&b), ["a"]);
         assert_eq!(b.file_errors.len(), 1);
