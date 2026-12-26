@@ -26,6 +26,8 @@
 
 - **adminui** — the Replay draws a search that named no base under a base alone where one of its hits is of that base: the query log is the installation's, and such a row — a search over every base the token is granted — was an event of every base, among them bases the search never touched. A search that found nothing is an event of none; `results` stays the row's own figure.
 
+- **test** — the test of the embeddings client's Retry-After wait stands a slow runner: the wait between two attempts goes through one function of the client — `time.After` in production, a clock the test holds in its place, as the backoff already is a field — so the count of its calls never depends on a context of twenty real milliseconds ending first; a caller sees the same wait as before.
+
 ## [0.8.0] - 2026-12-24
 
 A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memory_file`, the Files screen, a folder followed at Google Drive, Dropbox or Yandex Disk, S3 as a file store; a delete puts a document in the trash and `memory_restore` brings it back, and the last N versions of a document are kept; the Reads screen tells who read what and an inspected read leaves no row; the doors answer more — `memory_move`, `memory_merge`, `memory_links`, `memory_context`, the outline and the several documents of `memory_get`, the filters of a search, a token's webhook — and `capsa hub` is one door to several servers; the console gains the notification centre, Home's week, Tree, the Eval screen, the page of duplicates and the Replay on the galaxy's stage; the linter warns of personal data and of a date of record, checks external URLs by a flag and refuses a write it answers with an error; SciFact's part is a gate of CI.
