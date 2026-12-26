@@ -73,10 +73,7 @@ impl Dumper<'_> {
             "links",
             &c.links.iter().map(|t| s(t.as_str())).collect::<Vec<_>>(),
         );
-        let stale_after = c
-            .stale_after
-            .as_ref()
-            .map_or("null".to_string(), t_rfc3339);
+        let stale_after = c.stale_after.as_ref().map_or("null".to_string(), t_rfc3339);
         self.fact(rel, "stale_after", &stale_after);
         let generated = c.generated.as_ref().map_or("null".to_string(), event);
         self.fact(rel, "generated", &generated);
