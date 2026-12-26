@@ -30,6 +30,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
+import { icon } from './icons.jsx'
 import { StarReader } from './map.jsx'
 import ReplayAsk from './replay-ask.jsx'
 import { ReplayExport } from './replay-export.jsx'
@@ -1225,13 +1226,28 @@ function useClock(model, reduced, paintRef, places) {
 // it; and Follow, beside Turn on the engine and never under reduced motion,
 // which frames the action while the window plays. pressed and can are how
 // the engine's «Turn» stands.
-export function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit }) {
+export function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit, player }) {
   const n = events.length
   const speeds = speedsOf(n)
   // The strip under the scrubber is by event: a column a share of the log,
   // green for the writes, blue for the searches, orange where a search found
   // nothing — the misses «Next empty search» visits in turn.
   const strip = useMemo(() => eventStrip(events), [events])
+  // Full screen is the player's: the element `player` names holds the stage,
+  // the reader of a star and these controls, so none of them is left outside
+  // the browser's top layer. The button stands where the browser has the
+  // Fullscreen API; a second press leaves full screen.
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    if (!player) return undefined
+    const change = () => setExpanded(document.fullscreenElement === player.current)
+    document.addEventListener('fullscreenchange', change)
+    return () => document.removeEventListener('fullscreenchange', change)
+  }, [player])
+  const expand = () => {
+    if (expanded) document.exitFullscreen().catch(() => {})
+    else player.current.requestFullscreen().catch(() => {})
+  }
   return (
     <div className="replay-controls">
       <div className="replay-buttons">
@@ -1285,6 +1301,11 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
         )}
         <input type="range" min={-1} max={Math.max(n - 1, 0)} step={1} value={Math.min(clock.k, Math.max(n - 1, 0))} aria-valuetext={at ? new Date(at).toLocaleString() : 'the start'} onChange={(e) => clock.goTo(Number(e.target.value))} />
       </label>
+      {player && document.fullscreenEnabled && (
+        <button type="button" className="replay-expand" onClick={expand} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen' : 'Full screen'}>
+          {icon(expanded ? 'shrink' : 'expand')}
+        </button>
+      )}
     </div>
   )
 }
@@ -1372,6 +1393,7 @@ function Replay({ slug, admin }) {
   const canvasRef = useRef(null) // the still's canvas
   const stageRef = useRef(null) // the engine's canvas, over the still's
   const ringRef = useRef(null) // the actors' ring, a canvas over the stage
+  const player = useRef(null) // what full screen shows: the stage, the reader of a star and the controls
   const layer = useRef(null) // the engine's written layer
   const engineRef = useRef(null) // the engine, once its chunk stands
   const progressRef = useRef(null)
@@ -1822,63 +1844,65 @@ function Replay({ slug, admin }) {
           )}
           {drawn && !(layout && layout.failed && !three) && (
             <>
-              <div className="replay-bar">
-                <Clock at={at} />
-                <dl className="replay-counts">
-                  <Figure term="Writes" value={figures.writes} />
-                  <Figure term="Requests" value={figures.reads} />
-                  <Figure term="Searches" value={figures.searches} />
-                  <Figure term="Empty answers" value={figures.empty} />
-                </dl>
-              </div>
-              <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} engine={engineOn} pressed={turn.pressed} can={turn.can} fit={fit} />
-              {fallback && <ReplayFallback reason={fallback} />}
-              <div className={`map-split${star ? ' has-reader' : ''}`}>
-                <div className="replay-stage">
-                  <canvas ref={canvasRef} className="replay-canvas" role="img" tabIndex={engineOn ? -1 : 0} aria-label={label} onPointerMove={move} onPointerLeave={() => setUnder(null)} onClick={click} onKeyDown={key} />
-                  {three && (
-                    <canvas
-                      ref={stageRef}
-                      className={`replay-canvas graph-canvas replay-engine${engineOn ? ' is-on' : ''}`}
-                      role="img"
-                      tabIndex={engineOn ? 0 : -1}
-                      aria-label={label}
-                      onPointerMove={overStage}
-                      onPointerLeave={leaveStage}
-                      onKeyDown={key}
-                    />
-                  )}
-                  {three && <div ref={layer} className={clock.playing ? 'graph-labels is-playing' : 'graph-labels'} aria-hidden="true" />}
-                  {/* What a search left at the centre on the engine: its count when no star of its row is in the frame, a hollow ring when nothing was found. The still draws both into its canvas. */}
-                  {engineOn && clock.E.centre > NEVER && clock.C.centreKind === COUNT && (
-                    <span key={`count-${clock.applied}`} className="replay-centre is-count">
-                      <span className="num">{clock.C.centreCount}</span> answered
-                    </span>
-                  )}
-                  {engineOn && clock.E.centre > NEVER && clock.C.centreKind === EMPTY && <span key={`empty-${clock.applied}`} className="replay-centre is-empty" aria-hidden="true" />}
-                  <canvas ref={ringRef} className="replay-canvas replay-ring" aria-hidden="true" />
-                  <Caption model={model} k={clock.k} ended={clock.ended} counts={figures} />
-                  {(preparing || !laid) && (
-                    <p className="replay-progress" role="status">
-                      {preparing ? (
-                        loading ? (
-                          'Preparing the engine…'
-                        ) : phase === 'failed' ? (
-                          'The layout did not run on the engine; the still’s field is drawn.'
+              <div className="replay-player" ref={player}>
+                <div className="replay-bar">
+                  <Clock at={at} />
+                  <dl className="replay-counts">
+                    <Figure term="Writes" value={figures.writes} />
+                    <Figure term="Requests" value={figures.reads} />
+                    <Figure term="Searches" value={figures.searches} />
+                    <Figure term="Empty answers" value={figures.empty} />
+                  </dl>
+                </div>
+                <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} engine={engineOn} pressed={turn.pressed} can={turn.can} fit={fit} player={player} />
+                {fallback && <ReplayFallback reason={fallback} />}
+                <div className={`map-split${star ? ' has-reader' : ''}`}>
+                  <div className="replay-stage">
+                    <canvas ref={canvasRef} className="replay-canvas" role="img" tabIndex={engineOn ? -1 : 0} aria-label={label} onPointerMove={move} onPointerLeave={() => setUnder(null)} onClick={click} onKeyDown={key} />
+                    {three && (
+                      <canvas
+                        ref={stageRef}
+                        className={`replay-canvas graph-canvas replay-engine${engineOn ? ' is-on' : ''}`}
+                        role="img"
+                        tabIndex={engineOn ? 0 : -1}
+                        aria-label={label}
+                        onPointerMove={overStage}
+                        onPointerLeave={leaveStage}
+                        onKeyDown={key}
+                      />
+                    )}
+                    {three && <div ref={layer} className={clock.playing ? 'graph-labels is-playing' : 'graph-labels'} aria-hidden="true" />}
+                    {/* What a search left at the centre on the engine: its count when no star of its row is in the frame, a hollow ring when nothing was found. The still draws both into its canvas. */}
+                    {engineOn && clock.E.centre > NEVER && clock.C.centreKind === COUNT && (
+                      <span key={`count-${clock.applied}`} className="replay-centre is-count">
+                        <span className="num">{clock.C.centreCount}</span> answered
+                      </span>
+                    )}
+                    {engineOn && clock.E.centre > NEVER && clock.C.centreKind === EMPTY && <span key={`empty-${clock.applied}`} className="replay-centre is-empty" aria-hidden="true" />}
+                    <canvas ref={ringRef} className="replay-canvas replay-ring" aria-hidden="true" />
+                    <Caption model={model} k={clock.k} ended={clock.ended} counts={figures} />
+                    {(preparing || !laid) && (
+                      <p className="replay-progress" role="status">
+                        {preparing ? (
+                          loading ? (
+                            'Preparing the engine…'
+                          ) : phase === 'failed' ? (
+                            'The layout did not run on the engine; the still’s field is drawn.'
+                          ) : (
+                            <>
+                              Laying out <span className="num">{nodes.length}</span> stars on the engine… <span ref={progressRef}>0 %</span>
+                            </>
+                          )
                         ) : (
                           <>
-                            Laying out <span className="num">{nodes.length}</span> stars on the engine… <span ref={progressRef}>0 %</span>
+                            Laying out <span className="num">{nodes.length}</span> stars…
                           </>
-                        )
-                      ) : (
-                        <>
-                          Laying out <span className="num">{nodes.length}</span> stars…
-                        </>
-                      )}
-                    </p>
-                  )}
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
                 </div>
-                {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
               </div>
               <Hover model={model} frame={frame} under={under} />
               {ask && <ReplayAsk key={ask.search} slug={slug} model={model} ask={ask} fetched={fetched} />}

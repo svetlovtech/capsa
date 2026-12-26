@@ -149,16 +149,15 @@
   border-top: 0;
 }
 
+/* The player is what full screen shows — the bar, the controls and the split
+   of the stage and the reader of a star —, and nothing else: outside the top
+   layer it has no look of its own, the page's panels keep theirs and the
+   page's focus ring theirs. Its two colours are the Replay's own: the canvas
+   under it and the key of the controls read them. */
 .replay-player {
   --replay-blue: #8adfff;
   --replay-active: #ffe0aa;
   min-width: 0;
-  overflow: hidden;
-  background: var(--poster);
-  color: var(--poster-ink);
-  border-radius: var(--radius);
-  background: var(--poster);
-  color-scheme: dark;
 }
 
 .replay-stage { position: relative; min-width: 0 }
@@ -294,14 +293,29 @@
 .replay-stage:has(> .replay-caption) > .replay-progress {
   bottom: calc(2 * var(--space-3) + 1.2 * var(--type-card) + 2 * var(--space-1));
 }
+/* In full screen the player is the top-layer element: its controls and its bar
+   keep their height, and the split takes the rest — the stage fills its row,
+   and under 960 px, where the reader stands under the stage, the stage takes
+   56dvh as the Map's does (map.css). The canvas follows its box: the page's
+   ResizeObserver repaints it. */
 .replay-player:fullscreen {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  overflow: auto;
-  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-bg);
 }
-
+.replay-player:fullscreen .map-split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0;
+}
+.replay-player:fullscreen .replay-stage { min-height: 0 }
+.replay-player:fullscreen .map-reader { min-height: 0; overflow: auto }
 .replay-player:fullscreen .replay-canvas { height: 100% }
+@media (max-width: 959px) {
+  .replay-player:fullscreen .map-split.has-reader { grid-template-rows: minmax(0, 56dvh) minmax(0, 1fr) }
+}
 
 .replay-progress {
   position: absolute;
@@ -528,8 +542,7 @@ a.replay-ask-doc:focus-visible .replay-ask-title {
 
 .replay-deck .replay-play:hover:enabled { background: var(--signal-soft) }
 .replay-expand { margin-left: auto }
-.replay-player :focus-visible { outline: 2px solid var(--poster-ink); outline-offset: 2px }
-.replay-player .replay-canvas:focus-visible { outline-offset: -3px }
+.replay-player .replay-canvas:focus-visible { outline: 2px solid var(--poster-ink); outline-offset: -3px }
 
 /* The window's length at the speed chosen: a line of its own under the
    speeds, in the table's type. */

@@ -726,6 +726,28 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const strip = withMisses.match(/<span class="replay-strip" aria-hidden="true">(.*?)<\/span>/)?.[1] ?? ''
   assert.deepEqual([...strip.matchAll(/<i class="([a-z]+)" data-ahead="(true|false)"><\/i>/g)].map((m) => [m[1], m[2]]), [['write', 'false'], ['other', 'false'], ['write', 'false'], ['empty', 'true'], ['search', 'true']], `a column an event, the events not yet played dimmed: ${strip}`)
   assert.doesNotMatch(rpControls, /Next empty search/, 'no empty search, no shortcut')
+  // Full screen is the player's: the button stands only where a player is named and the browser
+  // has the Fullscreen API, and it asks for the element that holds the stage, the reader of a star
+  // and the controls — in the browser's top layer nothing outside it is seen.
+  assert.doesNotMatch(rpControls, /replay-expand/, 'no player named, no button')
+  const hadFullscreen = document.fullscreenEnabled
+  try {
+    document.fullscreenEnabled = true
+    const withoutPlayer = bundle.controls({ clock: rpClock, events: new Array(53).fill(0), ...rpOnEngine })
+    assert.doesNotMatch(withoutPlayer, /replay-expand/, 'no player named, no button, whatever the browser has')
+    const full = bundle.controls({ clock: rpClock, events: new Array(53).fill(0), ...rpOnEngine, player: {} })
+    assert.match(full, /<button type="button" class="replay-expand" aria-label="Full screen" title="Full screen"><svg class="icon"[^>]*><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"><\/path><\/svg><\/button>/)
+  } finally {
+    document.fullscreenEnabled = hadFullscreen
+  }
+  const replaySource = readFileSync(path.join(ui, 'src', 'replay.jsx'), 'utf8')
+  const playerAt = replaySource.indexOf('<div className="replay-player" ref={player}>')
+  const controlsAt = replaySource.indexOf('<Controls ', playerAt)
+  const splitAt = replaySource.indexOf('<div className={`map-split', controlsAt)
+  const readerAt = replaySource.indexOf('{star && <StarReader', splitAt)
+  const playerEndsAt = replaySource.lastIndexOf('</div>', replaySource.indexOf('<Hover model={model} frame={frame} under={under} />', readerAt) - 1)
+  assert.ok(playerAt > 0 && controlsAt > playerAt && splitAt > controlsAt && readerAt > splitAt && playerEndsAt > readerAt, 'the controls, the stage and the reader of a star are inside the player; what follows the player is outside it')
+  assert.match(replaySource.slice(controlsAt, replaySource.indexOf('/>', controlsAt)), /player=\{player\}/, 'the controls are given the player')
   const rpMany = bundle.controls({ clock: { ...rpClock, speed: 33 }, events: new Array(2000).fill(0), ...rpOnEngine })
   assert.match(rpMany, /16\.5 a second/)
   assert.match(rpMany, /33 a second/)
