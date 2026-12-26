@@ -582,6 +582,26 @@ func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
 	}
 }
 
+// decimalsAreEqual holds, for one quoted figure, that every decimal of the
+// design's form is, as a number, the benchmark's next one in order: 0.42 is
+// 0.420, and 60.0 is not 60.04 — the cell is never rounded anew. It answers
+// whether the pair agrees; the quoting test and TestDecimalsAreEqual assert.
+func decimalsAreEqual(t *testing.T, q struct{ readme, says string }) bool {
+	t.Helper()
+	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
+	next := 0
+	for _, form := range a {
+		found := false
+		for ; next < len(b) && !found; next++ {
+			found = figure(t, form) == figure(t, b[next])
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 // figure is a decimal as a number, its thousands' separators aside.
 func figure(t *testing.T, s string) float64 {
 	t.Helper()
@@ -626,7 +646,28 @@ func TestDesignQuotesTheBenchmark(t *testing.T) {
 	for _, q := range designQuoted {
 		assert.Contains(t, design, squashed(q.readme), "docs/design.md, §7, against docs/benchmark.md")
 		assert.Contains(t, benchmark, squashed(q.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.readme)
-		decimalsAgree(t, q)
+		assert.True(t, decimalsAreEqual(t, q), "docs/design.md §7, a figure of the row it names, never rounded anew: %s", q.readme)
+	}
+}
+
+// decimalsAreEqual's table: the four rows design.md quotes agree figure for
+// figure, and a benchmark figure carried to another decimal is not the cell's
+// — 60.0 is not 60.04.
+func TestDecimalsAreEqual(t *testing.T) {
+	tests := []struct {
+		name string
+		q    struct{ readme, says string }
+		want bool
+	}{
+		{"the default's row", designQuoted[0], true},
+		{"the rule before, an identifier whole", designQuoted[1], true},
+		{"the search over the text", designQuoted[2], true},
+		{"the hybrid's row", designQuoted[3], true},
+		{"60.0 is not 60.04", struct{ readme, says string }{
+			"60.0 % R@5 and MRR@10 0.427", "| the word search, the default | 30.0 % | 52.9 % | 60.04 % | 64.3 % | 0.427 |"}, false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, decimalsAreEqual(t, tt.q), tt.name)
 	}
 }
 
