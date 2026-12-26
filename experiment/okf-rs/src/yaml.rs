@@ -469,7 +469,7 @@ pub fn parse_timestamp(s: &str, strict: bool) -> Option<Time> {
         }
         let mut nano: u32 = 0;
         for (i, c) in frac[..n].chars().take(9).enumerate() {
-            nano += u32::from(c.to_digit(10)?) * 10u32.pow(8 - i as u32);
+            nano += c.to_digit(10)? * 10u32.pow(8 - i as u32);
         }
         t.nano = nano;
         rest = &rest[n..];
@@ -659,7 +659,7 @@ pub fn go_float_string(f: f64) -> String {
     let exp: i32 = exp.parse().unwrap_or(0);
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
     let sign = if neg { "-" } else { "" };
-    if exp < -4 || exp >= 21 {
+    if !(-4..21).contains(&exp) {
         let esign = if exp < 0 { "-" } else { "+" };
         let rest = &digits[1..];
         let dot = if rest.is_empty() { "" } else { "." };
