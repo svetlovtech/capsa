@@ -1114,7 +1114,9 @@ first and last, and so does the count. A process that runs no pass and serves
 no statistics (`capsa mcp`) reads the text until it restarts, and loses no hit.
 `FillTextNorm` makes the column for the chunks that have none — the worker of
 `capsa serve` and `capsa index` run it: a page of concepts in key order behind a
-cursor, 200 chunks a statement, no audit row. `CountChunksWithoutNorm` is how
+cursor, 200 chunks a statement, no audit row. The pass writes a chunk's words
+only on the heading and the text it read, so a chunk rewritten meanwhile waits
+for the next pass. `CountChunksWithoutNorm` is how
 many wait — a pass begins with it — and `capsa stats` answers it as
 `words_waiting`. With the setting off, a write leaves the column empty and
 the search reads a chunk's text. A chunk a later write takes over keeps the
