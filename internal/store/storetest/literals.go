@@ -18,7 +18,6 @@ const (
 	pathAMD             = "a.md"
 	pathNotesA          = "notes/a"
 	pathOld             = "old"
-	pathKept            = "kept"
 	slugOther           = "other"
 	harnessCLI          = "cli"
 	modeVector          = "vector"
@@ -43,10 +42,7 @@ const (
 	pathTasksA          = "tasks/a"
 	pathTasksB          = "tasks/b"
 	pathTasksC          = "tasks/c"
-	pathTasksD          = "tasks/d"
-	pathTasksForeign    = "tasks/foreign"
 	pathTasksX          = "tasks/x"
-	slugElsewhere       = "elsewhere"
 	slugOld             = "old"
 
 	// goneID is the id of no concept: nothing is stored at it.

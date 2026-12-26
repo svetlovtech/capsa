@@ -343,10 +343,8 @@ type StaleFilter = sdk.StaleFilter
 
 // The stale filters' names, the sdk's.
 const (
-	StaleAny      = sdk.StaleAny
-	StaleOnly     = sdk.StaleOnly
-	StaleExclude  = sdk.StaleExclude
-	StaleNamedAny = sdk.StaleNamedAny
+	StaleOnly    = sdk.StaleOnly
+	StaleExclude = sdk.StaleExclude
 )
 
 // Hit is one chunk a search returned.
