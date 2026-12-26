@@ -383,9 +383,9 @@ fn utf8_size(s: &[u8]) -> usize {
         .unwrap_or(1)
 }
 
-fn s_quote(s: &[u8]) -> String {
+fn s_quote(s: impl AsRef<[u8]>) -> String {
     let mut r = "s:".to_string();
-    r.push_str(&quote(s));
+    r.push_str(&quote(s.as_ref()));
     r
 }
 
