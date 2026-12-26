@@ -614,7 +614,9 @@ impl Concept {
 /// `Ok(None)` is a file that is not a concept; `Err` is malformed frontmatter of a file that claims to
 /// be one.
 pub fn parse_concept(id: &str, dir: &str, content: &[u8]) -> Result<Option<Concept>, String> {
-    let raw = String::from_utf8_lossy(content).trim_start_matches('\u{feff}').to_string();
+    let raw = String::from_utf8_lossy(content)
+        .trim_start_matches('\u{feff}')
+        .to_string();
     let text = normalise_line_ends(&raw);
     let Some((front, body)) = split_frontmatter(&text) else {
         return Ok(None);
@@ -625,7 +627,11 @@ pub fn parse_concept(id: &str, dir: &str, content: &[u8]) -> Result<Option<Conce
         _ => return Ok(None),
     };
     let lookup = |key: &str| fm_get(&fm, key);
-    if lookup("type").and_then(|v| as_str(v)).map(|t| t.trim().is_empty()) != Some(false) {
+    if lookup("type")
+        .and_then(|v| as_str(v))
+        .map(|t| t.trim().is_empty())
+        != Some(false)
+    {
         return Ok(None);
     }
     let mut c = Concept {
@@ -689,9 +695,11 @@ fn str(v: Option<&yaml::Value>) -> String {
 /// `strList` (§11.2 rule 2): a list field takes one item as a list of one; a scalar is never split.
 fn str_list(v: Option<&yaml::Value>) -> Vec<String> {
     match v {
-        Some(yaml::Value::Seq(items)) => {
-            items.iter().map(|it| str(Some(it))).filter(|s| !s.is_empty()).collect()
-        }
+        Some(yaml::Value::Seq(items)) => items
+            .iter()
+            .map(|it| str(Some(it)))
+            .filter(|s| !s.is_empty())
+            .collect(),
         Some(yaml::Value::Str(s)) if !s.is_empty() => vec![s.clone()],
         _ => Vec::new(),
     }
@@ -802,7 +810,9 @@ mod concept_tests {
 
     #[test]
     fn a_concept_and_its_fields() {
-        let c = parse_concept("concepts/joy", "concepts", doc().as_bytes()).unwrap().unwrap();
+        let c = parse_concept("concepts/joy", "concepts", doc().as_bytes())
+            .unwrap()
+            .unwrap();
         assert_eq!(c.typ, "Note");
         assert_eq!(c.title, "Joy");
         assert_eq!(c.tags, ["a", "b"]);
@@ -818,7 +828,10 @@ mod concept_tests {
     #[test]
     fn not_a_concept_and_a_malformed_stale() {
         assert_eq!(parse_concept("a", "", b"# Title\n").unwrap(), None);
-        assert_eq!(parse_concept("a", "", b"---\ntitle: x\n---\n").unwrap(), None);
+        assert_eq!(
+            parse_concept("a", "", b"---\ntitle: x\n---\n").unwrap(),
+            None
+        );
         let doc = "---\ntype: Note\nstale_after: soon\n---\n";
         let c = parse_concept("a", "", doc.as_bytes()).unwrap().unwrap();
         assert!(c.stale_malformed && c.is_stale(day_zero()));

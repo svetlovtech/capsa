@@ -264,7 +264,10 @@ pub fn resolve(tag: &str, text: &str) -> Result<(String, Value), YamlError> {
     if tag == STR_TAG {
         return Ok((STR_TAG.to_string(), Value::Str(text.to_string())));
     }
-    if !matches!(tag, "" | BOOL_TAG | INT_TAG | FLOAT_TAG | NULL_TAG | TIMESTAMP_TAG) {
+    if !matches!(
+        tag,
+        "" | BOOL_TAG | INT_TAG | FLOAT_TAG | NULL_TAG | TIMESTAMP_TAG
+    ) {
         return Ok((tag.to_string(), Value::Str(text.to_string())));
     }
     let (rtag, out) = resolve_untagged(text)?;
@@ -379,7 +382,9 @@ fn parse_go_int(s: &str) -> Option<Value> {
     let mut mag: u128 = 0;
     for c in digits.chars() {
         let d = c.to_digit(base)?;
-        mag = mag.checked_mul(u128::from(base))?.checked_add(u128::from(d))?;
+        mag = mag
+            .checked_mul(u128::from(base))?
+            .checked_add(u128::from(d))?;
         if mag > u128::from(u64::MAX) + 1 {
             return None;
         }
@@ -573,7 +578,10 @@ fn key_string(v: Value) -> Result<Value, YamlError> {
 fn merge_into(v: &Node, pairs: &mut Vec<(Value, Value)>) -> Result<(), YamlError> {
     if v.kind == Kind::Alias || v.kind == Kind::Map {
         let Value::Map(src) = decode_node(v)? else {
-            return Err(YamlError(format!("line {}: map merge requires map", v.line)));
+            return Err(YamlError(format!(
+                "line {}: map merge requires map",
+                v.line
+            )));
         };
         for (k, val) in src {
             if !pairs.iter().any(|(a, _)| *a == k) {
@@ -626,7 +634,11 @@ pub fn go_float_string(f: f64) -> String {
         return "NaN".to_string();
     }
     if f.is_infinite() {
-        return if f > 0.0 { "+Inf".to_string() } else { "-Inf".to_string() };
+        return if f > 0.0 {
+            "+Inf".to_string()
+        } else {
+            "-Inf".to_string()
+        };
     }
     let (neg, a) = if f.is_sign_negative() {
         (true, -f)
@@ -634,7 +646,11 @@ pub fn go_float_string(f: f64) -> String {
         (false, f)
     };
     if a == 0.0 {
-        return if neg { "-0".to_string() } else { "0".to_string() };
+        return if neg {
+            "-0".to_string()
+        } else {
+            "0".to_string()
+        };
     }
     let sci = format!("{a:e}");
     let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
@@ -672,9 +688,8 @@ mod tests {
 
     #[test]
     fn plain_scalars_resolve_as_go_yaml_does() {
-        let v = values(
-            "a: true\nb: yes\nc: 42\nd: 0x1F\ne: 1.5\nf: ~\ng:\nh: 2026-12-26\ni: 1e3\n",
-        );
+        let v =
+            values("a: true\nb: yes\nc: 42\nd: 0x1F\ne: 1.5\nf: ~\ng:\nh: 2026-12-26\ni: 1e3\n");
         assert_eq!(v[0].1, Value::Bool(true));
         assert_eq!(v[1].1, Value::Str("yes".to_string()));
         assert_eq!(v[2].1, Value::Int(42));
@@ -711,9 +726,10 @@ mod tests {
         assert_eq!(n.line, 1);
         assert_eq!(n.content[2].line, 2);
         let v = decode(&n).unwrap();
-        assert_eq!(v.get("b"), Some(&Value::Seq(vec![
-            Value::Int(1), Value::Int(2),
-        ])));
+        assert_eq!(
+            v.get("b"),
+            Some(&Value::Seq(vec![Value::Int(1), Value::Int(2),]))
+        );
         assert_eq!(n.content[4].content[0].line, 4);
     }
 
