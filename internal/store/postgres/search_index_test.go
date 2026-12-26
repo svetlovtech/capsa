@@ -22,7 +22,7 @@ func opened(tb testing.TB) (*Store, *sql.DB) {
 func openOn(tb testing.TB, db *sql.DB) (*Store, *sql.DB) {
 	tb.Helper()
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(tb.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(tb.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(tb, err)
 	}
 	s, err := New(tb.Context(), db)

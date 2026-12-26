@@ -232,7 +232,7 @@ export function EvalCases({ slug = '', tick = 0 }) {
         <h3 id="search-cases-title">Regression cases</h3>
         {bases && bases.length > 1 && (
           <label className="cases-base">
-            Base
+            Bundle
             <select value={base} onChange={(event) => setChosen(event.target.value)}>
               {bases.map((b) => (
                 <option key={b.slug} value={b.slug}>

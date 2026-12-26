@@ -34,10 +34,10 @@ import (
 // fictional concepts.
 func TestSearchAnswerBytes(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20, RerankWords: true, RerankVector: true})
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20, RerankWords: true, RerankVector: true})
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	files, err := filepath.Glob(filepath.Join("..", "..", "testdata", "smoke", "concepts", "*.md"))
 	require.NoError(t, err)

@@ -381,7 +381,7 @@ func TestWithTheSettingOnSixteenStoresAreOpenAtMostAndTheIdlePassCloses(t *testi
 	require.NoError(t, err)
 	b, err := home.GetBundle(ctx, "own")
 	require.NoError(t, err)
-	u, err := svc.AddUserAs(ctx, "root", "reader", "reader's own password", service.RoleUser, []string{"own"})
+	u, err := svc.Console().AddUserAs(ctx, "root", "reader", "reader's own password", service.RoleUser, []string{"own"})
 	require.NoError(t, err)
 	later := time.Now().Add(12 * time.Minute)
 

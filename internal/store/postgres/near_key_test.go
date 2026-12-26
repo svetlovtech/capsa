@@ -43,7 +43,7 @@ func TestAPassMakesEdgesForAKeyOfAComponentFloat4CannotSquare(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db := testdb.NewPG(t).DB(t)
 			for _, extension := range []string{"vector", "pg_textsearch"} {
-				_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+				_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 				require.NoError(t, err)
 			}
 			s, err := NewDim(t.Context(), db, dim)

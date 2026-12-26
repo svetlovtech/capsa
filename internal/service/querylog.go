@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -20,15 +21,33 @@ const (
 	statsFoldPages = 5
 )
 
+// queryLog is the query log: folded, pruned and read by page. It holds what its eight methods read — the home's
+// store, the logger and the one interface of its one cross (querylog_misses.go) — and nothing of it is *Service.
+type queryLog struct {
+	repo    store.Store
+	logger  *slog.Logger
+	bundles bundleFilterer
+}
+
+// newQueryLog makes the query log over the home's store, the logger and the service behind its one interface.
+func newQueryLog(repo store.Store, logger *slog.Logger, bundles bundleFilterer) *queryLog {
+	return &queryLog{repo: repo, logger: logger, bundles: bundles}
+}
+
 // FoldQueryLog folds at most limit rows of the query log into its counters
 // and returns how many it took — the janitor's pass. Rows younger than the
 // store's grace stay for the next page.
-func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
-	n, err := s.repo.FoldQueryLog(ctx, limit, time.Now())
+func (q *queryLog) FoldQueryLog(ctx context.Context, limit int) (int, error) {
+	n, err := q.repo.FoldQueryLog(ctx, limit, time.Now())
 	if err != nil {
 		return 0, wrap("the query log's fold", err)
 	}
 	return n, nil
+}
+
+// FoldQueryLog is the query log's method, reached through the service.
+func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
+	return s.queryLog.FoldQueryLog(ctx, limit)
 }
 
 // prunePages bounds a pass of the retention: pages of
@@ -38,10 +57,10 @@ const prunePages = 10
 // PruneQueryLog deletes the query log's rows older than before — folded
 // rows only, the store's rule — and returns how many it deleted: the
 // janitor's retention.
-func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
+func (q *queryLog) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
 	deleted := 0
 	for range prunePages {
-		n, err := s.repo.PruneQueryLog(ctx, before, store.QueryLogPrunePage)
+		n, err := q.repo.PruneQueryLog(ctx, before, store.QueryLogPrunePage)
 		if err != nil {
 			return deleted, wrap("the query log's prune", err)
 		}
@@ -53,14 +72,19 @@ func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, err
 	return deleted, nil
 }
 
+// PruneQueryLog is the query log's method, reached through the service.
+func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
+	return s.queryLog.PruneQueryLog(ctx, before)
+}
+
 // foldQueryLogAt is Stats' fold, on the clock it is given. It never fails
 // Stats: with nothing folded the statistics are read off the unfolded tail,
 // and a fold that fails is logged.
-func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
+func (q *queryLog) foldQueryLogAt(ctx context.Context, now time.Time) {
 	for page := range statsFoldPages {
-		n, err := s.repo.FoldQueryLog(ctx, statsFoldRows, now)
+		n, err := q.repo.FoldQueryLog(ctx, statsFoldRows, now)
 		if err != nil {
-			s.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
+			q.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
 			return
 		}
 		if n < statsFoldRows {
@@ -70,9 +94,14 @@ func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
 }
 
 // RecentQueries returns the newest logged searches (the admin log view).
-func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
-	queries, err := s.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
+func (q *queryLog) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
+	queries, err := q.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
 	return queries, wrap("recent queries", err)
+}
+
+// RecentQueries is the query log's method, reached through the service.
+func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
+	return s.queryLog.RecentQueries(ctx, limit)
 }
 
 // QueryPage is one page of the query log, newest first, with the cursor of
@@ -86,9 +115,9 @@ type QueryPage struct {
 // Queries returns the newest logged searches, newest first — below the id
 // before when it is above zero — of one tool and one mode when named. The
 // log carries no bundle, so nothing filters by one.
-func (s *Service) Queries(ctx context.Context, before int64, tool, mode string, limit int) (*QueryPage, error) {
+func (q *queryLog) Queries(ctx context.Context, before int64, tool, mode string, limit int) (*QueryPage, error) {
 	limit = feedLimit(limit)
-	rows, err := s.repo.QueriesBefore(ctx, before, tool, mode, limit+1)
+	rows, err := q.repo.QueriesBefore(ctx, before, tool, mode, limit+1)
 	if err != nil {
 		return nil, wrap("queries", err)
 	}
@@ -103,9 +132,19 @@ func (s *Service) Queries(ctx context.Context, before int64, tool, mode string, 
 	return page, nil
 }
 
+// Queries is the query log's method, reached through the service.
+func (s *Service) Queries(ctx context.Context, before int64, tool, mode string, limit int) (*QueryPage, error) {
+	return s.queryLog.Queries(ctx, before, tool, mode, limit)
+}
+
 // QueryByID is one logged search by its id: what a history row re-runs
 // from. ErrNotFound when no row has the id.
-func (s *Service) QueryByID(ctx context.Context, id int64) (store.QueryLogEntry, error) {
-	entry, err := s.repo.QueryByID(ctx, id)
+func (q *queryLog) QueryByID(ctx context.Context, id int64) (store.QueryLogEntry, error) {
+	entry, err := q.repo.QueryByID(ctx, id)
 	return entry, wrap("query by id", err)
+}
+
+// QueryByID is the query log's method, reached through the service.
+func (s *Service) QueryByID(ctx context.Context, id int64) (store.QueryLogEntry, error) {
+	return s.queryLog.QueryByID(ctx, id)
 }

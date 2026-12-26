@@ -43,9 +43,9 @@ func treeOf(t *testing.T, data []byte) any {
 func TestOpenAPIServed(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	session := signedIn(t, svc, h)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 
 	for _, served := range []struct{ path, contentType string }{{OpenAPIYAMLPath, mimeYAML}, {OpenAPIJSONPath, mimeJSON}} {

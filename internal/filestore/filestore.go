@@ -1,6 +1,6 @@
 // Package filestore keeps a file's bytes outside the database, by their content: a blob is found by the
-// SHA-256 of what it holds. A Document's source stays in the database (store.PutBlob); an asset's bytes go
-// here (docs/files.md).
+// SHA-256 of what it holds. An asset's bytes and a Document's source both go here (docs/files.md); with no store
+// set, a Document's source stays in the database (store.PutBlob).
 package filestore
 
 import (

@@ -55,7 +55,7 @@
         "name": "capsa",
         "url": "https://svetlovtech.github.io/capsa/",
         "codeRepository": "https://github.com/svetlovtech/capsa",
-        "description": "A personal memory and knowledge base for one person or a small team and their agents: OKF Markdown in one PostgreSQL database you run yourself, over MCP.",
+        "description": "A personal memory and knowledge base for one person or a small team and their agents: OKF Markdown in one PostgreSQL instance you run yourself, over MCP.",
         "operatingSystem": "Linux, macOS, Windows",
         "applicationCategory": "DeveloperApplication",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -166,9 +166,9 @@
       <section class="wrap how-it-works" id="how-it-works" aria-labelledby="how-title">
         <div class="split">
           <h2 id="how-title">How it works<span>.</span></h2>
-          <p>Your assistant talks to capsa over MCP, and capsa keeps every note in one PostgreSQL database you run yourself.</p>
+          <p>Your assistant talks to capsa over MCP, and capsa keeps every note in one PostgreSQL instance you run yourself.</p>
         </div>
-        <svg class="how" viewBox="0 0 800 380" role="img" aria-label="Your assistant talks to capsa over MCP, by HTTP or stdio, and capsa keeps everything in one PostgreSQL 17 database; a folder or an Obsidian vault, documents such as PDF, DOCX, XLSX and HTML, and the console at /admin all lead into capsa.">
+        <svg class="how" viewBox="0 0 800 380" role="img" aria-label="Your assistant talks to capsa over MCP, by HTTP or stdio, and capsa keeps everything in one PostgreSQL 17 instance; a folder or an Obsidian vault, documents such as PDF, DOCX, XLSX and HTML, and the console at /admin all lead into capsa.">
           <defs><marker id="how-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0 10 5 0 10z"/></marker></defs>
           <rect class="box" x="38" y="16" width="140" height="110" rx="12"/>
           <text class="name" x="108" y="66">Your</text>
@@ -199,9 +199,9 @@
           <text class="code" x="668" y="330">/admin</text>
         </svg>
         <dl class="three">
-          <div><dt>Files</dt><dd>A knowledge base is a directory of OKF Markdown: typed concepts with YAML frontmatter and links. <code>capsa import</code> takes the directory in, and <code>capsa export</code> gives the same files back, byte for byte.</dd></div>
+          <div><dt>Files</dt><dd>A bundle is a directory of OKF Markdown: typed concepts with YAML frontmatter and links. <code>capsa import</code> takes the directory in, and <code>capsa export</code> gives the same files back, byte for byte.</dd></div>
           <div><dt>No model in retrieval</dt><dd>A search costs one embeddings call and a sort. No model stands between a note and its store; capsa records the decision.</dd></div>
-          <div><dt>One binary, one database</dt><dd>One PostgreSQL 17 database, with pgvector and pg_textsearch in it, holds the concepts, the vectors and the words. One token connects an agent.</dd></div>
+          <div><dt>One binary, one instance</dt><dd>One PostgreSQL 17 instance, with pgvector and pg_textsearch in it, holds the concepts, the vectors and the words: a base made from now on in a database of its own by default, and a base made before in the home database until <code>capsa migrate-bases</code> moves it. One token connects an agent.</dd></div>
         </dl>
       </section>
       <section id="meaning" class="wrap handoff">
@@ -335,7 +335,7 @@ capsa init --docker --bundle ~/kb --slug kb --client opencode --apply</code></pr
           <details><summary>Do we need a paid AI service?</summary><p>Word search works without one. You can add a local embedding model or choose a hosted provider. Your assistant reads the results and writes the response. <a href="https://github.com/svetlovtech/capsa#embeddings">Configure embeddings</a></p></details>
           <details id="anywhere"><summary>Can we use different assistants?</summary><p>Yes. Connect them to the same project over MCP using HTTP or the stdio bridge. Scripts and automations can also use the <a href="https://github.com/svetlovtech/capsa/blob/main/docs/api.md">HTTP API</a>.</p></details>
           <details><summary>Where does our data live?</summary><p>On a PostgreSQL server you control. Protect its volume and backups and restrict who can connect. If you use a hosted embedding or reranking provider, it receives the text it processes. <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">Security model</a></p></details>
-          <details><summary>Can I try it on my own?</summary><p>Yes. Start with a personal project. Invite teammates later by giving them access to a knowledge base. The <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">setup guide</a> covers the available options.</p></details>
+          <details><summary>Can I try it on my own?</summary><p>Yes. Start with a personal project. Invite teammates later by giving them access to a base. The <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">setup guide</a> covers the available options.</p></details>
           <details><summary>Does it work with Obsidian?</summary><p>Yes. Point <code>capsa watch</code> at your vault with <code>--from obsidian</code>: a note saved in Obsidian reaches capsa with no import to run, a wikilink becomes a link and a tag goes into the frontmatter. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/obsidian.md">Obsidian, both ways</a>.</p></details>
         </div>
       </section>

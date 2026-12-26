@@ -156,11 +156,13 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 			assert.NotContains(t, raw, marker, "%s.%s: the answer carries the length, never the value", tool.Name, name)
 		}
 	}
-	// Thirteen: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
+	// Sixteen: memory_context mirrors memory_search's source, which joined memory_changes.cursor and the six
 	// when the search took the excluded paths, the source and the generated range; memory_edit's find and
 	// replace_with joined them with the substitute, and its clear with the frontmatter's operation; memory_deprecate's
-	// source — memory_search's own entry, taken by the filter form — is the last.
-	assert.Equal(t, 13, bounded, "the bounded arguments of the writer's catalog")
+	// source — memory_search's own entry, taken by the filter form — closed the thirteen; the tasks' three joined
+	// them with an addressee, each a login of at most 64 characters: task_create's assign, task_list's assignee and
+	// task_update's assign.
+	assert.Equal(t, 16, bounded, "the bounded arguments of the writer's catalog")
 
 	// under carries no maxLength, as rename does: its bound is the request's own, and on this door the body
 	// stands over it before an argument is read — the answer names that bound, never a word of the value.

@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -123,7 +122,7 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 	// width, where an unrecorded vector is ranked, and only there.
 	fake := embedtest.NewFake(store.FirstVectorDim)
 	client, db, _ := teststore.StoreOnDB(t, store.FirstVectorDim)
-	svc := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(client, fake, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{"legacy", "recorded"} {

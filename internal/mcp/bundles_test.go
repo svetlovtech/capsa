@@ -22,11 +22,13 @@ func TestTwoBundlesConnectByNothing(t *testing.T) {
 		}
 		return out
 	}
-	// A search with no bundle spans the two; one that names a bundle stays in it.
+	// A search with no bundle spans the two, and each hit says its own; one that
+	// names a bundle stays in it — and its hits say no bundle, so the key is
+	// asked for it here.
 	both := e.must(toolMemorySearch, `{"query":"Paris Lisbon"}`)
 	assert.Equal(t, "hybrid", both["mode"])
 	assert.ElementsMatch(t, []string{"personal", "work"}, bundlesOf(both))
-	assert.ElementsMatch(t, []string{"work"}, bundlesOf(e.must(toolMemorySearch, `{"query":"Paris Lisbon","bundle":"work"}`)))
+	assert.ElementsMatch(t, []string{"work"}, bundlesOf(e.must(toolMemorySearch, `{"query":"Paris Lisbon","bundle":"work","fields":["bundle"]}`)))
 
 	// The link escapes the bundle: the lint names the line, and no edge is made.
 	lint := e.must(toolOKFLint, `{"bundle":"personal"}`)

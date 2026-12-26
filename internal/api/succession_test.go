@@ -12,7 +12,7 @@ import (
 // identifiers, statuses and versions only. A foreign bundle and an unknown one answer 404.
 func TestSuccessionRoute(t *testing.T) {
 	f := newV1Fix(t)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	titles := map[string]string{"rules/old": "The old rule", "rules/mid": "The rule of the middle", "rules/current": "The current rule"}
 	for p, title := range titles {

@@ -370,9 +370,9 @@ export function byDay(counts) {
   return { rows, busiest, top, oldest, uncounted: rows.filter((r) => r.out).length, partial: rows.some((r) => r.partial) }
 }
 
-// A row of the two lists under the table: a bundle unnamed is every base, a
+// A row of the two lists under the table: a bundle unnamed is every bundle, a
 // token unnamed is no token, and a row of others says so.
-export const bundleName = (b) => (b.bundle ? b.bundle : b.others ? 'others' : 'every base')
+export const bundleName = (b) => (b.bundle ? b.bundle : b.others ? 'others' : 'every bundle')
 export const tokenName = (t) => (t.token ? t.token : t.others ? 'others' : 'no token')
 
 // DayLines is the day's latency under the cells — p50 and p95 — with a tick a
@@ -679,7 +679,7 @@ export function QueriesByDay({ n, day, onDay, answer, marked = NONE }) {
               </table>
             </div>
             <div className="pulse-lists">
-              <CountList title="The bundles searched — the busiest first; «every base» is a search of them all" head="Bundle" rows={counts.bundles} name={bundleName} />
+              <CountList title="The bundles searched — the busiest first; «every bundle» is a search of them all" head="Bundle" rows={counts.bundles} name={bundleName} />
               <CountList title="The tokens that asked — the busiest first, by the token’s identifier" head="Token" rows={counts.tokens} name={tokenName} />
             </div>
           </details>
@@ -796,10 +796,10 @@ export function Freshness({ answer, error }) {
           {answer.bases?.length > 0 && (
             <div className="table-wrap">
               <table className="table">
-                <caption>The bases with a document, the greatest share first; twenty are named at the most</caption>
+                <caption>The bundles with a document, the greatest share first; twenty are named at the most</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Base</th>
+                    <th scope="col">Bundle</th>
                     <th scope="col" className="num">
                       Share
                     </th>
@@ -833,7 +833,7 @@ export function Freshness({ answer, error }) {
               </table>
               {answer.bases_total > answer.bases.length && (
                 <p className="state">
-                  {answer.bases_total - answer.bases.length} more {answer.bases_total - answer.bases.length === 1 ? 'base is' : 'bases are'} not listed.
+                  {answer.bases_total - answer.bases.length} more {answer.bases_total - answer.bases.length === 1 ? 'bundle is' : 'bundles are'} not listed.
                 </p>
               )}
             </div>

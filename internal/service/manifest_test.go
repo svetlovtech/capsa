@@ -127,7 +127,7 @@ func TestImportOfAMalformedManifestStoresNothing(t *testing.T) {
 // A bundle made through a write was never imported: it has no manifest and answers the defaults.
 func TestABundleMadeThroughAWriteHasNoManifest(t *testing.T) {
 	svc, _ := manifestSvc(t)
-	_, writer, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
+	_, writer, err := svc.tokens.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "made", "Made", "Through a write")
 	require.NoError(t, err)

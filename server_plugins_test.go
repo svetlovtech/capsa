@@ -24,7 +24,7 @@ func TestWorkerRunsTheTasksPassesOnlyWhileThePluginIsOn(t *testing.T) {
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
 	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
-	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	_, tok, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	// A claim stores `lease_until`; the fixture moves it into the past with the server's own clock.
 	ranOut := func(title string) string {
@@ -64,4 +64,18 @@ func TestWorkerRunsTheTasksPassesOnlyWhileThePluginIsOn(t *testing.T) {
 	assert.Equal(t, okf.TaskOpen, status(held), "released at the tick after the plugin is on")
 	cancel()
 	<-done
+}
+
+// Through the setting itself: a configuration that names no plugin builds the list of a tick without the
+// plugin's two passes, as the console's hand does above — and the core's rows stand.
+func TestWorkerLeavesTheTasksPassesOutByConfiguration(t *testing.T) {
+	st, _, _ := teststore.StoreOnDB(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond, Plugins: []string{}}, nil)
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(slog.DiscardHandler)))
+
+	assert.False(t, srv.svc.PluginOn(plugin.Tasks.ID), "the configuration is the whole truth")
+	names := passNames(srv.workerPasses(true))
+	assert.NotContains(t, names, "release-expired-tasks")
+	assert.NotContains(t, names, "fill-task-ranks")
+	assert.NotEmpty(t, names, "the core's rows stand")
 }

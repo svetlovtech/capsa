@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -22,9 +21,9 @@ import (
 // what it asks of a store as a lint sees it alone.
 
 // lintStore is a store as a lint sees it: the bundles by slug, the number of each one's audit rows, and their
-// files. Every reading of the files is counted, and one is held until hold closes when it is set; held closes when
-// a reading has come; replace, when set, runs inside a reading — after the bundle's number was read, before its
-// files are answered. Every other method is nobody's here.
+// files. Every reading of the files is counted, and one is held until hold closes when it is set; held closes
+// once, when the first reading has come; replace, when set, runs inside a reading — after the bundle's number
+// was read, before its files are answered. Every other method is nobody's here.
 type lintStore struct {
 	store.Store
 	bundles    map[string]*store.Bundle // by slug
@@ -33,6 +32,7 @@ type lintStore struct {
 	listings   atomic.Int64
 	numbers    atomic.Int64
 	hold, held chan struct{}
+	heldOnce   sync.Once
 	refused    bool
 	replace    func()
 }
@@ -65,7 +65,7 @@ func (s *lintStore) BundleAuditHead(_ context.Context, bundleID string) (int64, 
 func (s *lintStore) ListConceptContents(_ context.Context, slug string) ([]store.ConceptContent, error) {
 	s.listings.Add(1)
 	if s.held != nil {
-		close(s.held)
+		s.heldOnce.Do(func() { close(s.held) })
 	}
 	if s.hold != nil {
 		<-s.hold
@@ -85,7 +85,7 @@ func (s *lintStore) write(slug string) {
 }
 
 func lintService(st store.Store) *Service {
-	return New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(st, nil, slog.New(slog.DiscardHandler), Config{})
 }
 
 // Between two of a bundle's writes its lint is answered from the cache: the hygiene, the review and a lint read
@@ -128,7 +128,10 @@ func TestALintIsAnsweredOnceBetweenTwoWritesOfItsBundle(t *testing.T) {
 }
 
 // N callers of one lint wait on it: the bundle is read once. The first reading is held by a channel until the
-// callers have come — no sleep stands for the proof — and the readings are counted.
+// callers have come — no sleep stands for the proof — and the readings are counted. The release is no proof by
+// itself: a caller may come to the cache after the first lint ended, its reading of the entry made before — and
+// the fake closes held at the first reading alone, so it says nothing of a second. The count is what is asked:
+// such a caller takes the entry the first lint kept, because lintCache.lint reads it again under its lock.
 func TestConcurrentCallsWaitOnOneLint(t *testing.T) {
 	st := newLintStore("kb")
 	st.hold, st.held = make(chan struct{}), make(chan struct{})

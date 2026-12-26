@@ -22,10 +22,10 @@ the issue before disclosing it.
 
 ## What capsa protects, and what it does not
 
-capsa keeps its knowledge in one PostgreSQL database — the concepts, their chunks and
-vectors, the tokens' hashes and the two logs are the database's
-data — and anyone who can reach the database as capsa's role reads everything, so its
-protection is the database's and its host's. What the database's port answers is
+capsa keeps its knowledge in one PostgreSQL instance — the concepts, their chunks and
+vectors, the tokens' hashes and the two logs are the instance's
+data — and anyone who can reach the instance as capsa's role reads everything, so its
+protection is the instance's and its host's. What the instance's port answers is
 `pg_hba.conf`'s: a password, or `trust` on a host whose local users are trusted already
 ([`docker-compose.yml`](docker-compose.yml) publishes the port
 on loopback only), so the boundary is the network and the connection string:
@@ -45,10 +45,10 @@ What is **not** protected:
 |---|---|---|
 | The capsa process | It holds the knowledge in memory and the database's connection string in its environment. Anyone who can run code as the capsa user, attach a debugger or read `/proc/<pid>/environ` reads the knowledge and reaches the database as capsa. | The host's isolation of that user. |
 | The default embeddings model is hosted | Unset, `CAPSA_EMBEDDINGS_MODEL` is `perplexity/pplx-embed-v2-context-0.6b`, served through OpenRouter: every text of the bundle leaves the host for a third party. | The model's weights are open under MIT: run it on a host of one's own (`CAPSA_EMBEDDINGS_BASE_URL` to a local server, the same model's name) — nothing leaves the host, and the vectors are the hosted service's to a cosine of 0.997 at the median (2026-12-06). |
-| The embeddings providers, and the reranker when one is configured | Every chunk text and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when the first fails in a way that can change. Under a model that takes pictures — the default does ([docs/files.md](docs/files.md) §5) — a picture's bytes are sent the same way: to the first endpoint, and to the fallback when it takes pictures too. With `CAPSA_RERANK_BASE_URL` set, the query and the best chunk of each candidate — of the word search, of the vector search, of the modes its switches leave on (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`) — also go to the rerank provider. capsa follows no redirect from either endpoint: a 3xx is a failure with its status, so the text goes where the operator's address says and nowhere else. No text of what a provider answers reaches a log line, an error or a tool answer: a reranker's score is a hit's score, a failure of the embeddings endpoint or of the reranker is named by its class alone, and an answer capsa cannot use by capsa's own verdict on it — which a number of the answer may name (an index given twice). | A local endpoint (Ollama, TEI, vLLM) keeps that text on the host. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call, a picture's request as a text's — a request to the providers behind OpenRouter, not a guarantee: OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03). |
+| The embeddings providers, and the reranker when one is configured | Every chunk text and every query text is sent as written to `CAPSA_EMBEDDINGS_BASE_URL` — and to `CAPSA_EMBEDDINGS_FALLBACK_URL` when the first fails in a way that can change. Under a model that takes pictures — the default does ([docs/files.md](docs/files.md) §5) — a picture's bytes are sent the same way: to the first endpoint, and to the fallback when it takes pictures too. With `CAPSA_RERANK_BASE_URL` set, the query and the best chunk of each candidate — of the word search, of the vector search, of the modes its switches leave on (`CAPSA_RERANK_WORDS`, `CAPSA_RERANK_VECTOR`) — also go to the rerank provider. capsa follows no redirect from either endpoint: a 3xx is a failure with its status, so the text goes where the operator's address says and nowhere else. No text of what a provider answers reaches a log line, an error or a tool answer: a reranker's score is a hit's score, a failure of the embeddings endpoint or of the reranker is named by its class alone, and an answer capsa cannot use by capsa's own verdict on it — which a number of the answer may name (an index given twice). The import's document (`embeddings.fallback`, the HTTP API's answer alike) names the fallback's host when it answered, and the server's start line names it wherever one is set — the host alone, never its key or its userinfo. | A local endpoint (Ollama, TEI, vLLM) keeps that text on the host. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` sends OpenRouter's `provider.data_collection: deny` with every call, a picture's request as a text's — a request to the providers behind OpenRouter, not a guarantee: OpenRouter describes the flag as "use only providers which do not collect user data" and calls its own data-policy tags "not a definitive source of third party data policies" (its embeddings and provider-routing pages, read 2026-12-03). |
 | The release check | `capsa serve` asks GitHub whether a newer release is out: one `GET` of `https://api.github.com/repos/svetlovtech/capsa/releases/latest` a minute after the start and then once every 24 hours, and when `POST /api/admin/update/check` is called, at most once a minute. No token and no body: the request carries its path, the headers GitHub's documentation asks for and a `User-Agent` of `capsa/<version>`, so GitHub sees the host's address as it does on any request and the version capsa says it is — no slug, no count, no setting. A failure is silence: the route answers `failed` with the class of the failure (`timeout`, `unreachable`, `status` or `shape`), never a message. | `CAPSA_UPDATE_CHECK=off` turns it off: nothing is asked, and the admin API's update routes answer `state: off`. |
-| The search inside the database | The vector index and the BM25 index over the chunks' text are the database's own, made by PostgreSQL from the rows capsa writes — derived copies of every chunk's words and vectors, in the database. They widen nothing a token may see: the token's bundle restriction stands in the SQL of every search. | They are protected as the database is; a dump carries them. The server is PostgreSQL, a program capsa neither links nor ships (its driver pgx is MIT, [docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. |
-| Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bundles. A token made for an account is never above it, whatever it was made with (below, **a token follows its account**). |
+| The search inside the database | The vector index and the BM25 index over the chunks' text are the database's own, made by PostgreSQL from the rows capsa writes — derived copies of every chunk's words and vectors, in the database. They widen nothing a token may see: the token's restriction by base stands in the SQL of every search. | They are protected as the database is; a dump carries them. The server is PostgreSQL, a program capsa neither links nor ships (its driver pgx is MIT, [docs/licenses/README.md](docs/licenses/README.md)), and its image is pulled by name by whoever runs it. |
+| Anyone with a valid token | A token with `read` reads the knowledge through MCP; one with `admin` reads it through the admin API. | Tokens are the access control: the least scope, the least bases. A token made for an account is never above it, whatever it was made with (below, **a token follows its account**). |
 | The structure | Paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors are stored as written; a concept path such as `incidents/2026-04-churn` says a lot on its own. | The database's protection. |
 | Transport | capsa speaks plain HTTP, listens on loopback by default and has no TLS; a bearer token in a header can be read on the way without TLS. | Keep it on loopback, or behind a TLS reverse proxy. `capsa mcp` is a bridge: it sends `CAPSA_TOKEN` to the address `CAPSA_SERVER_URL` names — the two belong together: give the bridge an `https` address, or the loopback address of a tunnel. |
 | The vectors | A vector is a function of the chunk text, and an attacker who has the data can read it back towards that text by running the same model (its name is in the bundle's settings) and searching for texts whose embeddings lie close to a stored one. Measured on other models: 92 % of 32-token inputs were recovered exactly from GTR-base embeddings (Morris et al., 2023), and 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters from OpenAI's `text-embedding-3-small` (*How Much Do Modern Embeddings Reveal? Inversion Attacks on Commercial Embedding APIs*, BlackboxNLP 2026, arXiv 2611.05716 — English only). No published experiment covers `bge-m3`, Qwen3-Embedding or Russian, and capsa has measured none; capsa's chunks are short — the attacker's easy case. Even without inversion, a vector confirms a guess and lets a dump be sorted by topic. | Treat a stored vector as the text it came from, with the formatting lost. There is no setting that turns this off. |
@@ -74,7 +74,7 @@ Structural columns (the filters, the listings and the pages need them):
 | Table | Columns | What for |
 |---|---|---|
 | `bundles` | `slug`; `data`: `title`, `description`, `okf_version`, `settings` | a bundle is addressed by its slug; `settings` names the embedding model, which lets a reader of a dump run it on the vectors |
-| `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the seven lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it) | search filters, listings, version detection, the lease |
+| `concepts` | `bundle_id`, `path`, `key`, `type`, `status`, `content_hash`, `near_queued`, timestamps; for a Task only: the eight lease columns (`lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, and who held it — `lease_session`, `lease_harness`, `lease_machine` — and `lease_announced_at`: when the janitor announced that the lease is about to run out, once; NULL when it was not announced, or a renewal cleared it) | search filters, listings, version detection, the lease |
 | `chunks` | `embedding`, `embedding_model`, `pending` | ranking; the model that made the vector is an identifier |
 | `versions` | `content_hash`, `actor`, `created_at` | history |
 | `tokens` | `name`, `hash` (the SHA-256 of the token), `data`: `prefix` (the first 16 characters), `scopes`, `bundle_ids`, `tool_groups`, `expires_at`; `user_id`, the account a token is made for — absent on the installation's token | authentication and display |
@@ -110,34 +110,46 @@ itself, so a chunk is findable by its words from the moment it is written.
   the report of `okf_lint`); `write` is the writers (`memory_store`, `memory_edit`,
   `memory_deprecate`, the task tools,
   and `okf_lint` with `fix: "apply"`); `admin` is every `/api/admin` route, and
-  nine of its routes take besides the scope they name (the console's, below). A
+  eleven of its routes take besides the scope they name (the console's,
+  below); the console's seven others a bearer takes by the `admin` scope
+  alone. A
   token with no scope given gets `read`; an unknown scope is refused. The scope
   `skills` is refused as removed; a token whose stored scopes still carry it is
   not locked out — the gate ignores a scope that no longer exists.
-- Bundle restriction: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API)
-  limits the token to those bundles. An unrestricted token may touch every
-  bundle. The restriction holds in every search mode, on every read and on
-  every write, over MCP and on the HTTP API: a foreign bundle answers as an
-  unknown one (`not found` over MCP, 404 on the HTTP API), so the difference
-  does not reveal that it exists. A write answers the same way: its text
-  carries the slug the caller asked for and says nothing of whether that
-  bundle is there. A 403 is about the token or about one of its own bundles:
-  a scope it lacks, a route of the whole installation, a bundle made
-  read-only by its manifest, a task another token's lease holds. A restricted
-  token creates no bundle through MCP: a slug outside its list answers `not
-  found`, there or not. On the admin API (`internal/api/admin.go`):
+- A restriction by base: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API)
+  limits the token to those bases — the flag and the field name their bundles.
+  An unrestricted token may touch every bundle. The restriction holds in every
+  search mode, on every read and on every write, over MCP and on the HTTP API: a
+  foreign bundle answers as an unknown one (`not found` over MCP, 404 on the
+  HTTP API), so the difference does not reveal that it exists. A write answers
+  the same way: its text carries the slug the caller asked for and says nothing
+  of whether that bundle is there. A 403 is about the token or about one of its
+  own bundles: a scope it lacks, a route of the whole installation, a bundle
+  made read-only by its manifest, a task another token's lease holds. A
+  restricted token creates no bundle through MCP: a slug outside its list
+  answers `not found`, there or not. On the admin API (`internal/api/admin.go`):
   - **Its bundles:** `GET /api/admin/bundles` lists only the bundles of the
     restriction; their concepts, a concept written back, a bundle
     deleted, and `GET /api/admin/search` (with the admin token as the caller, so
     the restriction holds whether or not the request names a bundle) all work
     inside them.
-  - **The console's lines:** `GET /api/admin/search` and `/pulse`, a base's map
-    (`/bundles/{slug}/graph`), a task's lease, the board and a task's form
-    behind `read`; a task's move, edit and reorder behind `write`. A bearer
-    with `read` or `write` reads and works in the bundles it may through them —
-    what `/api/v1` already answers it — and a base outside its restriction is
-    404, as an unknown one, on a read and on a write alike; the search and the
-    pulse name no bundle, and answer over the bundles of the restriction.
+  - **The console's lines:** eighteen routes of `/api/admin`, never on
+    `/api/v1` — thirteen the table of `internal/api/v1.go` writes and five the
+    tasks' plugin mounts through `OnConsole`. Eleven a bearer reaches with the
+    scope they name — `read` or `write` — or with `admin`, and a session
+    reaches: `GET /api/admin/search` and `/pulse` with `/pulse/freshness` and
+    `/pulse/growth`, a base's map (`/bundles/{slug}/graph`), a task's lease,
+    the board and a task's form behind `read`; a task's move, edit and reorder
+    behind `write`. A bearer with `read` or `write` reads and works in the
+    bundles it may through them — what `/api/v1` already answers it — and a
+    base outside its restriction is 404, as an unknown one, on a read and on a
+    write alike; the search and the pulse name no bundle, and answer over the
+    bundles of the restriction. The seven others a bearer of `read` or `write`
+    alone never reaches: `/journal`, which a bearer takes by the `admin` scope
+    alone and a session reads within what it may; and the six of a base under
+    an owner's hand — a session as an owner of the base or an administrator, a
+    bearer by the `admin` scope alone: delete the base, patch its record, list,
+    give and take its members, and list the live tokens restricted to it.
   - **The whole installation — 403:** `GET /api/admin/status`, `/stats`,
     `/usage`, `/queries`, `/audit`, `/journal`, `/tokens` (listing, creating,
     revoking), the six routes of `/api/admin/users`, and `POST
@@ -150,9 +162,9 @@ itself, so a chunk is findable by its words from the moment it is written.
   makes the bundle read-only for every token, whatever its scope — `admin` too. Only
   `capsa import` writes it; a write through MCP answers `isError`, and the admin API 403.
 - Tool groups: `--tools a,b` (CLI), `"tools": ["a","b"]` (API) or the «Tool
-  groups» field of the console's Tokens screen — `core` (the five tools every
-  agent needs: `memory_search`, `memory_get`, `memory_store`, `memory_edit`,
-  `memory_whoami`), `memory`, `tasks`, `lint`, and `literal`
+  groups» field of the console's Tokens screen — `core` (the six tools every
+  agent needs: `memory_whoami`, `memory_search`, `memory_get`, `memory_links`,
+  `memory_store`, `memory_edit`), `memory`, `tasks`, `lint`, and `literal`
   (`memory_grep`, off by default). An unknown name is refused (exit 2 on the CLI,
   400 on the API) and nothing is minted. **The groups narrow a listing and grant
   nothing**: a scope still takes its tools away, and a group the installation
@@ -201,10 +213,10 @@ itself, so a chunk is findable by its words from the moment it is written.
 - **The automation's API adds nothing to what a token's scopes allow.**
   `/api/v1` ([docs/api.md](docs/api.md)) mounts the admin API's handlers a second
   time, each behind the least scope that fits it, behind a bearer alone: it
-  reads no cookie and sends no CORS header. The bundle restriction holds on
+  reads no cookie and sends no CORS header. The restriction by base holds on
   every route; `GET /api/v1` names the routes the calling token may call and
   nobody else's; a write is audited as `api:<token name>`. A token with `read`
-  and `write` and no `admin` reaches, of `/api/admin`, the console's nine lines
+  and `write` and no `admin` reaches, of `/api/admin`, the console's eleven lines
   alone — which carry what `/api/v1` carries — and no route of the whole
   installation; so an automation is given that token, never the admin one. `docs/api/openapi.yaml` is generated
   from the handlers' own types (`TestOpenAPIDocument`).
@@ -225,7 +237,7 @@ itself, so a chunk is findable by its words from the moment it is written.
   larger than the byte budget.** The server sends no notification of its own
   over a session and exposes no MCP resources; an event stream is a
   subscription the token asked for — its token looked up again at each delivery,
-  its bundle restriction held on every frame
+  its restriction by base held on every frame
   ([docs/mcp.md](docs/mcp.md) §6a). `CAPSA_MCP_MAX_RESULT_BYTES` bounds every
   answer as JSON, a stream's replayed page among them.
 - **There is no default token and no bootstrap token.** A fresh database has none,
@@ -348,7 +360,7 @@ the name. Every sentence of this section is held by a test, in
 - **The cookie is read by the admin API alone**, only on a request from the
   console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin`
   whose host is `Host`) from a loopback peer — and there it acts as a token with
-  the user's role: an admin's with the `admin` scope and no bundle restriction; a
+  the user's role: an admin's with the `admin` scope and no restriction; a
   user's with the scopes of their level on the base a route names — `read`, or
   `read` and `write` — or the union of their grants where it names none, and
   never `admin`. `/mcp` reads no cookie, and `/api/v1` reads none: it takes a
@@ -356,7 +368,7 @@ the name. Every sentence of this section is held by a test, in
 - **A user has a role, `admin` or `user`, and a grant on a base carries a
   level, `read`, `write` or `owner`** (`capsa user add --role`,
   `capsa user role`, `capsa user bundles`). A user works in the bases they are
-  given, each at their level: a bundle they are not given is 404, as an unknown
+  given, each at their level: a base they are not given is 404, as an unknown
   one; every route of the whole installation — tokens, users, status, logs, the
   making of a bundle — is 403. An owner of a base manages it on the console's
   own lines: gives a member `read` or `write` and takes one off, one grant in
@@ -372,10 +384,10 @@ the name. Every sentence of this section is held by a test, in
   base; one door holds a caller's groups — a token's own or a grant's — to every
   route of the admin API and of `/api/v1`: a route of a group they do not hold is
   403, `memory` is never refused, and an admin's session has every group.
-  A user is given at least one bundle, and the last admin is never
+  A user is given at least one base, and the last admin is never
   demoted: one statement guards it, so two admins demoting themselves at once
   leave one. A user made before the role was recorded is an admin. A user whose
-  last bundle is deleted is closed out: the next request of a live session of
+  last base is deleted is closed out: the next request of a live session of
   theirs is 401, and the login is 403 naming the cause — the password was
   right, so the throttle counts nothing.
 - **A page of another site can spend neither a password nor a session.** The
@@ -400,8 +412,11 @@ the name. Every sentence of this section is held by a test, in
   transaction, so a password changed for fear of a leak closes what the old one
   opened. `--keep-sessions` keeps them, for a rotation by a script. The audit row
   of the change carries how many sessions ended and whether they were kept —
-  never a password, never a hash. No route changes a password: the command line
-  is the door.
+  never a password, never a hash. No route changes a caller's own password: the
+  command line is that door. An administrator sets a user's password by `PUT
+  /api/admin/users/{login}/password` — an administrator's session or an `admin`
+  bearer — through the service's one call, and every session of the user ends
+  there as `capsa user passwd` ends them: the route keeps none.
 - **The sign-in is throttled.** The fifth failed login of one login name, or of
   one peer, inside a minute is 429 for the rest of the minute, the right
   password included. The count is in the memory of one process, so replicas
@@ -479,8 +494,10 @@ the name. Every sentence of this section is held by a test, in
 - **Ids follow commits.** Every audit row takes its number from a counter read
   and grown inside the write's own request, so a cursor never skips a change.
 - **The feed carries identifiers, never content**: cursor, time, kind, the
-  token's name, bundle, path and the version after the change, for fifteen kinds
-  of change. The token's bundle restriction holds on it as on every read.
+  token's name, bundle, path and the version after the change, for thirty-three
+  kinds of change — eight of a concept, ten of a task, four of a bundle, four
+  of a connection, three of a file or an asset, two of a skill and two of a
+  plugin. The token's restriction by base holds on it as on every read.
 - **A `verified` event is an admin's to write.** The trust tier believes the
   file: `verified: [{by: human:alice, …}]` on its own text would dress it as
   read by a person, which is the cheapest poisoning path there is. A `verified`
@@ -504,9 +521,10 @@ the name. Every sentence of this section is held by a test, in
 
 [docs/files.md](docs/files.md) designs an asset — a file whose facts, text
 chunks and vectors are in capsa and whose bytes are in a file store — and a
-connection that follows a folder at a provider. Nothing of it is built; the
-paragraphs bind the steps that build each piece, and each re-reads them the
-day it starts.
+connection that follows a folder at a provider. Both are built — the asset and
+its file stores, the sources and their connections; §8 of the page names each
+piece and its files — and the paragraphs below bind them: a change to a piece
+re-reads them the day it starts.
 
 - **SSRF.** A fetch follows the provider's API hosts alone: a source is built
   from the connection's provider, never from a URL a file carries, and a link
@@ -528,8 +546,8 @@ day it starts.
 - **The bytes.** A file store's protection is the host's — a directory on an
   encrypted volume, a bucket under the account's own policy
   ([docs/hardening.md](docs/hardening.md)). A hash proves the bytes, never who
-  may read them: the door of a file is behind the token's scope and its bundle
-  restriction on every route, as a concept's read is.
+  may read them: the door of a file is behind the token's scope and its restriction
+  by base on every route, as a concept's read is.
 
 ## Operational guidance
 
@@ -612,11 +630,10 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   it. The import that runs there is the one `capsa import` runs: the secret
   gate stands before the first write.
 
-The store moves to PostgreSQL ([design.md](docs/design.md), §7). After the move
-the database is PostgreSQL: capsa's tables in its home database, in an
-instance of the operator's or in the image capsa ships, and each content
-database that the table of named databases points to in the same instance or
-beside it. The boundary is the one this policy draws today
+The store is PostgreSQL ([design.md](docs/design.md), §7): capsa's tables in
+its home database, in an instance of the operator's or in the image capsa
+ships, and each content database that the table of named databases points to
+in the same instance or beside it. The boundary is the one this policy draws
 ([hardening.md](docs/hardening.md)): a server on loopback or behind the
 operator's proxy, an encrypted volume, encrypted backups — the operator's
 trade-off, promised as nothing. The backup of an installation is one file by

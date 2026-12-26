@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -24,13 +23,13 @@ import (
 func ownBase(t *testing.T, slug string) (svc *Service, home store.Store, dsn string, b *store.Bundle, ownHead int64) {
 	t.Helper()
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
-	svc = New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc = New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for i, p := range []string{"notes/one", "notes/two", "notes/three"} {
 		_, _, err := svc.PutConcept(ctx, writer, slug, p, noteOf(slug, p))
@@ -155,14 +154,14 @@ func TestTheFeedOfABaseWhoseDatabaseIsClosedAnswersErrBaseDatabase(t *testing.T)
 	ctx := t.Context()
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	from := int64(0)
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == b.Database {
 			return nil, errors.New("the database was dropped by hand")
 		}
 		return open(ctx, database)
 	}
-	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: closed})
+	dark := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = dark.CloseBaseStores() })
 	for name, read := range map[string]func() (*ChangePage, error){
 		"the page":     func() (*ChangePage, error) { return dark.Changes(ctx, reader, &from, "closed", 0) },
@@ -185,7 +184,7 @@ func TestTheFeedOfABaseWhoseDatabaseIsClosedAnswersErrBaseDatabase(t *testing.T)
 // page the home's own statements make — compared whole — and the head an export answers is the home's.
 func TestTheFeedOfABaseOfTheHomeIsTheHomeSPage(t *testing.T) {
 	home, _, _ := teststore.StoreOnDB(t)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 	ctx := t.Context()
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	_, err := svc.CreateBundle(ctx, "agent", "home-base", "", "")

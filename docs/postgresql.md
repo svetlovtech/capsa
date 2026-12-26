@@ -499,6 +499,16 @@ read as before.
   `CREATEDB`; a template that is missing is stood first as a start stands it.
   An archive that holds a base's database is refused where the setting is `off`
   ([hardening.md](hardening.md)).
+- **The archive's format.** The manifest's `format` is 2: every table's bytes
+  stand in the file in gzip, of the standard library, and the table's entry
+  names it (`compression: "gzip"`) with the bytes' length as they stand there.
+  The manifest is written after the data, in a head's region as wide as it can
+  be — the copy alone knows a length —, and the digest of the archive is over
+  the manifest and the bytes as the copy wrote them, a restore decompressing
+  before it verifies: a byte changed or a stream cut short is refused. The
+  backup takes the digest from the file it wrote, as a restore reads it. An
+  archive of the format before (1) carries no compression and is restored as
+  it always was; a capsa made before this one refuses the format 2 as newer.
 - **The move of a base out of the home.** `capsa migrate-bases` moves the
   bases an older installation keeps in the home into a database each — once:
   the setting is on by default, and a base made before it stood on for an
@@ -592,9 +602,13 @@ union is cut once into one page. The vectors compare, since one model, one
 recipe and one width are the installation's. **BM25's figure is each database's
 own**: its statistics are its index's, so the words' scores are honest only
 where two databases are alike. The nearest words (`SearchSimilar`) answer
-in a database whose legs found no row and merge by their similarity; the
-union keeps their mark while no database found a row, and a row found
-anywhere sends them back to nothing. The figures of a base — its concepts, its
+in a database whose legs found no row and merge by their similarity, and the
+words as written (`SearchFTSAsWritten`) so, before them; the union keeps
+their mark while no database found a row, and a row found anywhere sends
+them back to nothing. Neither sets its database's mode: the mode names the
+legs that answered there, and by it the databases are one union — another
+database's vectors stand, and the answer's mode is the word search's alone
+where the words as written are what answered. The figures of a base — its concepts, its
 chunks, what a row carries — are read in its own database, and the pulse sums
 the ticks of one day over them and over the home's, whose feed holds what the
 home wrote of a base. The merge is the service's, in the process: a
@@ -679,8 +693,11 @@ judges the guards: the expected version, `MustNotExist`, the lease rule. Then:
 
 A refused write writes no row, and a row that cannot be written takes the write
 back with it. A write of unchanged content writes no version and changes no row of
-the concept; its audit row alone is written, when there is one — with one
-exception, a file of a connection: where the write carries one, the file's row is
+the concept; its audit row alone is written, when there is one — with two
+exceptions. A task's addressee: where the row's column differs from its file's
+key, the write sets the column, under the version it read and the lease rule — a
+lease of another token refuses it as it refuses a changed write. A file of a
+connection: where the write carries one, the file's row is
 set anew where its facts ask for it (the source hash alone moved, or the row was
 gone and the file is back), and the audit row is written only where that row moved
 or its mark did. A write whose statement found
@@ -797,7 +814,7 @@ is missing. Nothing of the migration is left, and the same start stands once
 `store.Filter` is written once (`filter.go`), and the two searches and the
 grep read a chunk through it. It stands on the concept's row before the
 ranking or the order, so the limit is never spent on a concept the filter
-excludes: the token's bundle restriction, the type, the statuses (draft and
+excludes: the token's restriction by base, the type, the statuses (draft and
 stable unless the rest is asked for), the path prefix, the created range, the
 updated range and the tags. Both bounds of either range are inclusive; a lower
 bound with a fraction of a millisecond goes up to the next one. A filter that
@@ -1022,15 +1039,76 @@ A query is cut the same way as a chunk: `foo/bar` asked of the word search is
 one term. It finds a chunk with `foo/bar`, and neither a chunk with `foo bar`
 nor one with `foo` alone.
 
+A run of Han characters — Chinese — is one term to `simple` too (probed on
+2026-12-25: `to_bm25query('公共图书馆')` is that one term), and a word inside it
+is no term of the engine's. The index over the text as written keeps it so.
+Under the normalisation the run is cut into its overlapping pairs before the
+index ([below](#the-normalised-words)), so that a word of two characters or more
+inside a run is found by a term, and one of one character only where it stands as
+a run of its own.
+
 ### The normalised words
 
 `chunks.text_norm` holds a chunk's heading and text, word by word, as the Go
-stemmer makes them — it stems Russian alone — under `CAPSA_FTS_NORM`, on by
-default; the setting is the database's, alike on every process that writes
-into it. With the setting on, a write carries the column and the word search
-reads it, the query made by the same stemmer, once no chunk of the database
+stemmers make them — an English word by one, a Russian one by another, a
+French one, a Spanish one and an Arabic one by their own (`fts_norm_fr.go`, `fts_norm_es.go`,
+`fts_norm_ar.go`):
+the word is sent to a stemmer by the letters it is written with and its
+accents are folded first (`fts_norm_lang.go`: `langOf`, `foldAccent`); a word
+of another language is left as it is, lower-cased — under
+`CAPSA_FTS_NORM`, on by default; the setting is the database's, alike on every
+process that writes into it. A concept's title is among the words of its first
+chunk alone — the chunk of the least ordinal — before its heading and its text,
+so a title that stands in the frontmatter alone is found by the word search;
+the write and the pass make a chunk's words by one function, and the two give
+one `text_norm`. With the setting on, a write carries the column
+and the word search reads it, the query made by the same stemmer, once no
+chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
-chunk's text as written and finds it as it did before. The store asks whether a
+chunk's text as written and finds it as it did before. Every chunk carries the
+rule its words were made by (`norm_rule`); the store's rule is the ninth, the
+eighth with a concept's title among the words of its first chunk, and a base
+made under the one before is made again by the pass; a chunk made by a newer
+rule is left as it is — an older binary does not undo what a newer one wrote —
+and while one stands the search reads a chunk's text. An Arabic word is
+stemmed by `stemAR`, ported by hand from the Snowball definition (read on
+2026-12-25): the letters normalised, the suffixes in backward mode, then the
+prefixes, the definite article among them. Two rules stand beside the
+definition. The first: the final ت does not go where an alif stands before it
+and the word is five letters or more, so the ات of a sound plural without the
+article is the noun's and is cut whole — by the definition alone قرارات gave
+قرارا and never met قرار. The second: where ال stands at the word's start and
+the definition's prefixes' step would take it, the article goes before the
+definition runs and the remainder is stemmed as the bare word — a word with its
+article is stemmed as the same word without it (الحيوان is حيوان, as حيوانات is;
+by the definition alone it was حيو). Where the definition refuses the article
+the stem is its (الذي is الذ). A broken plural is not joined to its singular
+(الخيول is not حصان), and بلد does not find البلدان: the bare word loses its ب
+to the verb's path (لدان), and the word with its article is stemmed as that bare
+word — by the definition alone the two met, the article's letters counted in the
+noun's Step 1b. Measured on 2026-12-25 through the product in the word mode, on
+ten documents and thirty questions: R@5 66.7, R@10 66.7 and MRR@10 0.667 with
+the port as published and with the first rule; 60.0, 60.0 and 0.600 with both —
+الحيوانات asked by الحيوان is a term's now and was the nearest words', and
+البلدان asked by بلد is no term's now. SciFact's 300 do not move by the word
+leg: R@5 86.3, R@10 90, MRR@10 0.783 before and after. A run of Han
+characters is cut into its overlapping pairs (`fts_norm.go`: `isHan`,
+`termStep`), on both sides of a search alike — `公共图书馆` is
+`公共 共图 图书 书馆`, and a query's `图书馆` is asked as `图书 书馆`, which
+the document's run holds — with no dictionary and no dependency: a word of
+three characters is found by its two pairs. A run of one character stands as
+itself, and a run beside another script's letter or a digit is cut from it,
+the Latin rules changing nowhere. Until the pass has reached a chunk of such a
+base the search reads its text as written, and in that window — after an
+upgrade that changes the rule, until the worker of `capsa serve` has given the
+base its words page by page — the forms a stemmer joins are not found: `run`
+does not find `running`. `capsa index` makes them now — in the database: a server already
+running keeps its answer that a chunk waits until the worker's next tick, when
+its pass asks again, and reads the words from then; no restart is needed — for a
+server on the new binary; a server still on the one before leaves the new words
+as they are — its pass makes again an older rule's chunks alone — and reads a
+chunk's text while a newer rule's stands. The
+store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and
 thirty seconds have passed since it was given; a stale answer costs the
@@ -1041,18 +1119,34 @@ has made its words; every process finds what it writes itself from the write.
 An answer that a chunk waits stands until this process asks again: a pass does,
 first and last, and so does the count. A process that runs no pass and serves
 no statistics (`capsa mcp`) reads the text until it restarts, and loses no hit.
-`FillTextNorm` makes the column for the chunks that have none — the worker of
-`capsa serve` and `capsa index` run it: a page of concepts in key order behind a
-cursor, 200 chunks a statement, no audit row. `CountChunksWithoutNorm` is how
-many wait — a pass begins with it — and `capsa stats` answers it as
-`words_waiting`. With the setting off, a write leaves the column empty and
+`FillTextNorm` makes the column for the chunks that have none and for those an
+older rule made — the worker of `capsa serve` and `capsa index` run it: a page of concepts in key order behind a
+cursor, 200 chunks a statement, no audit row. The pass writes a chunk's words
+only on the heading and the text it read, so a chunk rewritten meanwhile waits
+for the next pass. `CountChunksWithoutNorm` is how
+many wait for the search — a pass begins with it — and `capsa stats` answers it
+as `words_waiting`; a chunk of a newer rule is counted there, and read through
+its text, and is never made again. With the setting off, a write leaves the column empty and
 the search reads a chunk's text. A chunk a later write takes over keeps the
 column as it had it, empty or not.
 
 ### The nearest words
 
 When the word search answers no row — in the hybrid, when neither leg does —
-`SearchSimilar` answers the chunks nearest to the query:
+the plain index is asked first, and the nearest words after it.
+`SearchFTSAsWritten` is the word search's standby: the statement of the word
+search under the setting off — `-COALESCE(k.text <@> to_bm25query($1,
+'chunks_by_words'), 0)` through `chunks_by_words` — with the text as written,
+on the same filter and the candidate width. It sends no statement when its
+answer would be the one the word search gave: the normalisation off, or a
+chunk waiting for its normalised words, the text being read then. A word the
+normaliser cannot cut is found here alone: `memoryList` is `memory list` in the
+normalised words and one term, `memorylist`, in the plain index. Its score is
+the plain index's own and is merged with no normalised one: the two BM25
+indexes are not one measure, each counted over the statistics of its own
+terms; the service judges it by no line of a base and keeps it in no history.
+Where it answers no row too, `SearchSimilar` answers the chunks nearest to the
+query:
 `word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
 similar first, on the filter the two searches share. The threshold holds for its
 statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index
@@ -1094,6 +1188,25 @@ suite's data — a few dozen chunks of 1024 dimensions, read with
 - **The grep** reads every chunk's text, joins those carrying the needle to
   their concepts and sorts by the concept's key and the chunk's place. That
   scan is its cost, and nothing narrows it before.
+
+**By size.** Measured on 2026-12-25 on a server of the pinned image — one
+concept a chunk, a vector of 1024 of `random()` for each, the index built as
+the store builds it, the table analysed after every size, and the statement of
+the vector search read with `EXPLAIN` alone under the three settings above, at
+the width of a search of the default limit (32) and at the reranker's (100). At
+100 chunks the planner serves the search by the exact scan: every chunk read,
+sorted and cut to the limit. From 200 chunks on it goes through
+`chunks_by_vector`, at every size read — 200, 300, 600, 1,000, 3,000, 6,000,
+10,000, 30,000 and 50,000 — and the cost it gives the search grows slowly with
+the size: 21.52, 38.00, 54.45, 87.38, 251.99, 498.94, 541.41, 557.70 and 561.33
+at the width of 32, where the exact scan costs 21.21 at 100 chunks (at 50,000
+chunks the reranker's hundred is costed at 1,664.57). The bundle named moves
+nothing: behind one that keeps a tenth of the concepts, one that keeps nine
+tenths, and with none named, the plan and its cost are the same. What turns the
+planner is its estimate, not the count: `vector_dims(k.embedding) = 1024` is a
+comparison the statistics do not know, estimated at half a percent of the table
+— 50 candidates at 10,000 chunks — and against so few the walk of the index
+costs less than a scan from two hundred chunks on.
 
 **When the statistics are made fresh.** A big import or an indexing pass
 leaves the planner on the statistics of before, where the word search is
@@ -1200,6 +1313,7 @@ search: the search is answered, and its row of the log is missing.
 | `FoldQueryLog` | one transaction: the page, the watermark, the counters | `query_log_pkey` |
 | `PruneQueryLog` | `DELETE … WHERE id IN (SELECT id … ORDER BY at, id LIMIT $3)` | `query_log_by_at` |
 | `QueryMisses` | `WHERE at >= $1 AND at < $2`, the bundle filter in the statement: the window's rows grouped by the query, the tool, the mode and the base — the lines whose newest ask found nothing or weakly — the searches behind them, their count and one page, in one statement | `query_log_by_at`, a bitmap |
+| `BestScores` | `WHERE at >= $1 AND mode = $2`, the rows that answered a row and not by the nearest words: their best scores by base, in one statement — read from the rows, never from the fold's counters, which keep sums and no score | `query_log_by_at`, a bitmap |
 
 A limit of zero or less answers no rows on every read.
 
@@ -1218,6 +1332,13 @@ window's oldest rows moves `since`, the oldest row the window holds; two tests
 of the suite pin both. A row keeps the search's own signal, `low_confidence`
 in its `data`: a line is weak by that key alone and by no threshold of the read,
 and a row logged before the key was kept is on the list by an empty ask alone.
+A row keeps a second mark, `similar`: the nearest words alone answered, so
+nothing was found — such a row is weak to the list, and no base's history.
+`BestScores` reads the rows of one mode over a window that answered a row and
+carry no such mark, by base — the history of what a base's words find. It is
+read from the rows and never from the fold's counters, which keep sums and no
+score: a fold changes no answer, and a prune that took the rows took their
+scores with them.
 
 `QueryStats` adds up two parts in one statement, so they are one snapshot:
 the counters the fold keeps — rows of `counters`, named `query_log:` and the
@@ -1254,7 +1375,7 @@ deleted.
 A bearer token is one row of `tokens`. `name` and `hash` are columns under
 their own unique indexes; `created_at`, `last_used_at` and `revoked_at` are
 its instants. The rest is `data`, one jsonb: the prefix, the scopes, the
-bundle restriction, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
+restriction by base, the tool groups, the life (`expires_at`, RFC 3339 in UTC,
 when the token has one) and `called`. No `bundle_ids` is every
 bundle and no `tool_groups` the installation's groups. `created_at` is kept
 to the microsecond, so two tokens made one after the other are listed in
@@ -1327,7 +1448,7 @@ page is empty: the head alone. A limit of zero or less is no rows, and the
 head still.
 
 The page's filters are the statement's own: the feed's kinds, `changed`, the
-token's bundles and — `ChangesOf` alone — the path. A row of another bundle,
+token's bases and — `ChangesOf` alone — the path. A row of another bundle,
 or of none, is never read for a restricted token. A row answers identifiers
 and a version alone: of the detail, two keys are read where the row stands,
 the slug of a bundle that is gone and the version, and the rest never leaves
@@ -1375,7 +1496,7 @@ to a number of rows.
 | `ChangeTicks` | `WHERE changed AND action = ANY($1) AND at >= $2 … ORDER BY seq DESC LIMIT $n` | `audit_log_by_at (at, seq)`, then a sort |
 | `QueryTicks` | `WHERE at >= $1 … ORDER BY id DESC LIMIT $n` | `query_log_by_at (at, id)` by a bitmap, then a sort |
 
-The bundle restriction is a filter of each statement. On the query log the
+The restriction by base is a filter of each statement. On the query log the
 bound is met by the rows answered: a row of another bundle is not read, and
 `cut` is true only when the rows kept reached the number asked for.
 `QueryTicks` never names the query's text: of a row's `data` it reads the
@@ -1468,7 +1589,7 @@ once no expired row stands.
 
 The console's login: fourteen methods on `users`, `sessions` and
 `user_bundles`. The first two are of the first migration; `0009_user_roles.sql`
-adds a user's role and the table of the bundles a user is given, and
+adds a user's role and the table of the bases a user is given, and
 `0010_member_levels.sql` the level of a grant. A session's
 foreign key to its user and the indexes below serve every statement.
 
@@ -1487,7 +1608,7 @@ error and no audit row carries either. An audit row names the user by its id.
 | Statement | Clock | Answer |
 | --- | --- | --- |
 | `CreateSession`: one `INSERT`, `created_at` and `expires_at` from one reading of `now()` | The database's | `ExpiresAt - CreatedAt` is the ttl; an unknown user is `ErrNotFound`. |
-| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no bundle: `ErrUserDisabled`. |
+| `GetSession`: one `SELECT`, `expires_at > now()`, beside its user's `disabled_at`, role and grants, each with its slug and level | The database's | Ran out or unknown: `ErrNotFound`; the user disabled, or a user with no base: `ErrUserDisabled`. |
 | `ExpireSessions`: one `DELETE` of the page, each row found by its address | The database's | How many went; a live session is never taken; no audit row. |
 
 - `CreateUser` reads the login first. A creator that raced another is refused
@@ -1513,7 +1634,7 @@ error and no audit row carries either. An audit row names the user by its id.
   never written outside the two: the check refuses it.
 - `SetUserRole` is one statement. Its `admins` CTE locks every admin in id order
   and counts them where they stand, so two admins demoting themselves at once
-  leave one (`ErrLastAdmin`); a user is made only where a bundle is given
+  leave one (`ErrLastAdmin`); a user is made only where a base is given
   (`ErrUserNoBundle`). A role already the user's moves nothing and writes no row.
 - `SetUserBundles` is one statement in three parts: a grant outside the list
   goes, one of the list that stands not comes in, and a grant whose level moved
@@ -1768,7 +1889,7 @@ secret itself.
   more. Each stands on a token that still names a webhook; one cleared or gone
   under the post answers `ErrNotFound`.
 - **The changes pending.** `ChangesPending` counts the feed's rows after a
-  cursor, in the token's bundles — a count, never a page. The reads that answer
+  cursor, in the token's bases — a count, never a page. The reads that answer
   a listing and one token make it, one statement a token that names a webhook
   with a cursor, and never the gate's read of a request. `ListTokens` closes its
   rows before it asks: a count asked while the rows were open held one
@@ -1950,13 +2071,15 @@ known only once every link is.
 
 ### The blobs
 
-A blob is a file of a base as it was written, found by its content. The table
+A blob is a file of a bundle as it was written, found by its content. The table
 `blobs` (`0019_blobs.sql`) holds a base's rows by `bundle_id`, and the primary
 key is the base and the SHA-256 of the bytes; a row says its size, the media
-type the client gave it with, the time it was made, and carries the bytes — a
-`bytea` stored `EXTERNAL`, out of line. The store compresses nothing and
-changes nothing of them: a blob is stored as written, and the column's comment
-says so. A row goes when its base goes.
+type the client gave it with and the time it was made, and either carries the
+bytes — a `bytea` stored `EXTERNAL`, out of line — or holds NULL in `content`
+and names them by its `sha256`: they stand in the file store
+(`0037_blobs_file_store.sql`). The store compresses nothing and changes
+nothing of them: a blob is stored as written, and the column's comment says
+so. A row goes when its base goes.
 
 | Call (`internal/store/blobs.go`) | Input | Output |
 | --- | --- | --- |
@@ -1964,6 +2087,8 @@ says so. A row goes when its base goes.
 | `BlobMeta(ctx, bundle, sha256)` | A base and a hash. | The size, the type and the time — no byte is read. |
 | `GetBlob(ctx, bundle, sha256)` | A base and a hash. | The row and the bytes as a stream. |
 | `CountBlobs(ctx)` | — | How many blobs the database holds, and their bytes: `capsa stats` answers them as `blobs`. |
+| `MoveBlobs(ctx, after, limit, audit)` | A cursor and a page's size. | One page of the pass: the rows moved, the rows that wait, the rows that failed. |
+| `CountBlobsWaiting(ctx)` | — | How many blobs still carry their bytes in the column: `capsa stats` answers `blobs_waiting`. |
 
 - **One write, one transaction.** The bound is asked of the size before a byte
   is read. The bytes are hashed on their way in and copied into the table
@@ -1971,9 +2096,22 @@ says so. A row goes when its base goes.
   transaction's last entry, and names the hash, the size and the type — never
   a byte. The same bytes again answer the row that stands, and read nothing of
   the stream: content-addressing is the write's idempotence.
+- **The place of the bytes.** The file store is the assets' own
+  (`CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET`, `wiring.go`): set, the bytes go
+  there first — by their hash, the size and the hash checked as the file store
+  checks them — and the row is written with `content` NULL; with no store set
+  they go into the column, as every row's did before. A transaction that fails
+  after the file was written leaves an orphan file, as a refused write can
+  leave an orphan blob: nothing prunes either. The pass moves a row that still
+  carries its bytes — the worker's, beside the normalised words, and
+  `capsa index` (`blobs_moved`, `blobs_waiting`): a page behind a cursor, the
+  bytes read, `Put` to the file store by the hash, then one statement a row. A
+  row the store refuses stands as it was. Each database's pass writes one
+  audit row, `blob.move` — the count moved, the count left, `complete` false
+  where a row failed — when it moved a row.
 - **The bound** is `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024), handed to
   every store the configuration opens — the home, the template, a base's own
-  (`openDatabase`, `config.go`). A blob over it is refused whole, by its count:
+  (`openDatabase`, `wiring.go`). A blob over it is refused whole, by its count:
   `store.ErrBlobTooLarge` says the size and the bound. Nothing is cut. Bytes
   that are not the ones their hash names are refused whole too
   (`store.ErrBlobHash`).
@@ -1981,14 +2119,22 @@ says so. A row goes when its base goes.
   at a time — 256 KB a tuple, through `COPY … TO STDOUT` — so a 50 MB blob
   takes the server's memory by a piece, never by the blob. The snapshot, a
   restore and a base's copy stream their rows as `COPY` does, and hold one row
-- **The WAL.** A base of blobs takes about as much again in the WAL while
-  it is written: 50 MB of WAL for a file of 50 MB. Leave the volume room
-  for the blobs twice.
+- **The WAL.** A base of blobs in the column takes about as much again in
+  the WAL while it is written: 50 MB of WAL for a file of 50 MB. Leave the
+  volume room for them twice. A blob whose bytes stand in the file store
+  writes no WAL but its row's.
   whole: a blob is held whole there, once.
 - **Carried.** The snapshot and the restore carry the table as the others:
   the tables come from the catalog, and a restore loads what the manifest
-  names. A base's copy carries it by `bundle_id`, and when a base moves into
-  a database of its own the home forgets its blobs with its concepts.
+  names. The bytes of the blobs the file store holds stand in a part after
+  the tables, which the manifest names — one file by its hash, read from the
+  file store at the snapshot; a file the store lacks stops the backup before
+  a byte is written. A restore writes the part into the file store before
+  any row is loaded, each file checked against its hash, and refuses an
+  archive with a part where no store is set; an archive without a part loads
+  as it always did. A base's copy carries the table by `bundle_id`, and when
+  a base moves into a database of its own the home forgets its blobs with its
+  concepts.
 - **Apart from the search.** No statement of a search names the table: it
   stands beside the chunks. A blob no concept cites stays — there is no prune
   of blobs.

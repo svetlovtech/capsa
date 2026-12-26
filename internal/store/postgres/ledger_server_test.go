@@ -59,7 +59,7 @@ func rowsOf(t *testing.T, db *sql.DB, table string) int {
 // An empty database is brought to the schema: every migration is applied in its order, a file of several
 // statements runs whole, and each has its row with the checksum of its file.
 func TestApplyBringsAnEmptyDatabaseToTheSchema(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	fsys := files(map[string]string{
 		"0002_two.sql": "CREATE TABLE two (k text); INSERT INTO two VALUES ('a')",
 		"0001_one.sql": "CREATE TABLE one (k text)",
@@ -78,7 +78,7 @@ func TestApplyBringsAnEmptyDatabaseToTheSchema(t *testing.T) {
 
 // Applying again changes nothing: no migration runs twice and no row is written anew.
 func TestApplyingTwiceChangesNothing(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	fsys := files(map[string]string{"0001_one.sql": "CREATE TABLE one (k text); INSERT INTO one VALUES ('a')"})
 	require.NoError(t, Apply(t.Context(), db, fsys))
 	before := appliedAt(t, db)
@@ -97,7 +97,7 @@ func appliedAt(t *testing.T, db *sql.DB) time.Time {
 // A migration that fails leaves neither its table nor its row, and the next migration after it is not applied:
 // applying again answers the same refusal.
 func TestAMigrationThatFailsLeavesNothingAndStopsTheOnesAfterIt(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	fsys := files(map[string]string{
 		"0001_one.sql":   "CREATE TABLE one (k text)",
 		"0002_two.sql":   "CREATE TABLE two (k text); SELECT 1 / 0",
@@ -128,7 +128,7 @@ func numbersOf(rows []ledgerRow) []int {
 // A ledger that holds a migration past the last one this capsa carries is refused by its number, and nothing of
 // this capsa is applied over it.
 func TestALedgerOneAheadIsRefusedByItsNumber(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	require.NoError(t, Apply(t.Context(), db, files(map[string]string{
 		"0001_one.sql": "CREATE TABLE one (k text)",
 		"0002_two.sql": "CREATE TABLE two (k text)",
@@ -150,7 +150,7 @@ func TestALedgerOneAheadIsRefusedByItsNumber(t *testing.T) {
 // A file that is not applied yet is applied whatever number was applied last: a database that holds 0001 and 0003,
 // and a binary that carries 0002 beside them, gets 0002 alone. 0003 does not run a second time.
 func TestAFileIsAppliedWhateverNumberWasAppliedLast(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	// A build that carries 0001 and 0003 and not 0002.
 	require.NoError(t, Apply(t.Context(), db, files(map[string]string{
 		"0001_one.sql":   "CREATE TABLE one (k text)",
@@ -178,7 +178,7 @@ func TestAChangedAppliedMigrationIsRefused(t *testing.T) {
 		{name: "a renamed file", file: "0002_other.sql", refuse: &MigrationChangedError{Version: 2, Name: "two", Detail: "the file is named 0002_other"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := testdb.NewPG(t).DB(t)
+			db := testdb.BarePG(t).DB(t)
 			require.NoError(t, Apply(t.Context(), db, files(map[string]string{
 				"0001_one.sql": "CREATE TABLE one (k text)",
 				"0002_two.sql": "CREATE TABLE two (k text)",
@@ -201,7 +201,7 @@ func TestAChangedAppliedMigrationIsRefused(t *testing.T) {
 // Processes that apply the same schema at once wait for one another: each answers no error, and the ledger and the
 // schema end as one Apply leaves them.
 func TestAppliesAtOnceEndInOneLedger(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	fsys := files(map[string]string{
 		"0001_one.sql":   "CREATE TABLE one (k text); INSERT INTO one VALUES ('a')",
 		"0002_two.sql":   "CREATE TABLE two (k text); INSERT INTO two VALUES ('a')",
@@ -225,7 +225,7 @@ func TestAppliesAtOnceEndInOneLedger(t *testing.T) {
 
 // A lock on a session that ended is not left taken: the next Apply takes the lock instead of waiting on it.
 func TestUnlockOnASessionThatEndedLeavesNoLockTaken(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	conn, pid, err := lockAdvisory(t.Context(), db, ledgerLock)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `SELECT pg_terminate_backend($1)`, pid)

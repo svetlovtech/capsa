@@ -718,7 +718,8 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			if c.cfg.EmbeddingsAPIKey != "" {
 				r.Embeddings.APIKey = "set"
 			}
-			report, err := capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger)
+			report, err := capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger,
+				capsa.WithPlugins(c.cfg.Plugins))
 			if err != nil {
 				r.Error = err.Error()
 				return r.finish()

@@ -130,9 +130,9 @@ func fileError(err error, limit int64) error {
 	switch {
 	case errors.As(err, &over):
 		return err
-	case errors.Is(err, store.ErrBlobHash), errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, service.ErrBlobHash), errors.Is(err, io.ErrUnexpectedEOF):
 		return &httpx.StatusError{Code: http.StatusBadRequest, Message: "the stream ended before the length it declared, or gave other bytes than its hash names; nothing was stored"}
-	case errors.Is(err, store.ErrBlobInvalid):
+	case errors.Is(err, service.ErrBlobInvalid):
 		return &httpx.StatusError{Code: http.StatusBadRequest, Message: err.Error()}
 	case errors.Is(err, service.ErrUnsupportedFile):
 		return &httpx.StatusError{Code: http.StatusUnsupportedMediaType, Message: err.Error()}

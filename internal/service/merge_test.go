@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -176,7 +175,7 @@ func TestMergeConceptRefused(t *testing.T) {
 func TestMergeConceptStoppedThenTakenUp(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	seedMerge(t, svc, writer, f.slug)
-	stale := New(staleLinkers{f.repo}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	stale := New(staleLinkers{f.repo}, nil, slog.New(slog.DiscardHandler), Config{})
 
 	_, err := stale.MergeConcept(t.Context(), writer, f.slug, keepPath, dropPath)
 	require.ErrorIs(t, err, ErrVersionConflict)

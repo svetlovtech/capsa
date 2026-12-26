@@ -5,11 +5,40 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
+
+// bundleLister is the listing of bundles the console reads when it makes the first user: the service's
+// ListBundles, with its identity and its counts of own bases. The console asks for that one method.
+type bundleLister interface {
+	ListBundles(ctx context.Context) ([]BundleInfo, error)
+}
+
+// console is the console's login — the users, the sessions and the throttle. It holds what its methods read:
+// the users' and the audit's families of the store, the logger, the administrator's login as New normalized
+// it, the bundles' lister and the groups' source, and the throttle. Nothing of it is *Service: the two are
+// fed to it as one-method interfaces.
+type console struct {
+	repo     store.Users
+	audit    store.AuditLog
+	logger   *slog.Logger
+	envAdmin string
+	bundles  bundleLister
+	groups   groupSource
+	throttle *loginThrottle
+}
+
+// newConsole makes the console's login with its throttle. The groups' source is set after the construction
+// by New, because the source is the tokens and the tokens are made after the console.
+func newConsole(repo store.Users, audit store.AuditLog, logger *slog.Logger, envAdmin string, bundles bundleLister) *console {
+	return &console{repo: repo, audit: audit, logger: logger, envAdmin: envAdmin, bundles: bundles,
+		throttle: newLoginThrottle()}
+}
 
 // The console's login: users, sessions and the throttle.
 //
@@ -19,8 +48,6 @@ import (
 // same error at the same cost; the audit log alone tells them apart.
 
 const (
-	maxLoginBytes = 64
-
 	// envAdminActor is the audit actor of the rows the start's assertion writes: the settings' hand,
 	// not a person's and not the command line's.
 	envAdminActor = "env:admin"
@@ -158,18 +185,11 @@ func grantNames(grants []Grant) []string {
 // normalizeLogin is the login as it is stored and looked up: case-insensitive.
 func normalizeLogin(login string) string { return strings.ToLower(strings.TrimSpace(login)) }
 
-// ValidLogin tells whether the login is inside the grammar.
+// ValidLogin tells whether the login is inside the grammar, which okf defines once (okf.ValidLogin): the login is
+// read as the accounts are named — trimmed and lower-case — before it is judged.
 func ValidLogin(login string) bool {
 	login = normalizeLogin(login)
-	if login == "" || len(login) > maxLoginBytes {
-		return false
-	}
-	for _, r := range login {
-		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789._@-", r) {
-			return false
-		}
-	}
-	return true
+	return login != "" && okf.ValidLogin(login)
 }
 
 // refusedLogin answers ErrBadLoginName with how many bytes the login has, and nil for a login inside the grammar.
@@ -180,26 +200,37 @@ func refusedLogin(login string) error {
 	return fmt.Errorf("%w: %d bytes", ErrBadLoginName, len(login))
 }
 
+// refusedMine is the reservation of task_list's alias (LoginMine), asked wherever an account is made: a login that
+// reads mine in any case is refused with its reason, and nil for any other. It is asked of a creation alone — an
+// account that stands under the name already is not touched.
+func refusedMine(login string) error {
+	if normalizeLogin(login) != LoginMine {
+		return nil
+	}
+	// The alias of task_list's assignee: an account under it could not be told from the caller's own account.
+	return fmt.Errorf("%w: mine is reserved, it names the caller's own account in task_list's assignee", ErrBadLoginName)
+}
+
 // Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
 // store holds its hash alone — and the session. A refusal is one read and one audit row of its own, with
 // its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none).
 //
 // The refusal does not say which was wrong (ErrBadLogin). A row that cannot be written does not turn
 // a refusal into a login.
-func (s *Service) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
+func (c *console) Login(ctx context.Context, login, password, peer string) (string, *store.Session, error) {
 	const op = "login"
 	keys := loginKeys(login, peer)
 	refused := func(reason string, actor string) error {
-		s.throttle.fail(keys...)
-		s.auditRefused(ctx, actor, reason, peer)
+		c.throttle.fail(keys...)
+		c.auditRefused(ctx, actor, reason, peer)
 		return ErrBadLogin
 	}
-	if s.throttle.refused(keys...) {
-		s.auditRefused(ctx, "", "throttled", peer)
+	if c.throttle.refused(keys...) {
+		c.auditRefused(ctx, "", "throttled", peer)
 		return "", nil, ErrLoginThrottled
 	}
 	login = normalizeLogin(login)
-	u, err := s.repo.GetUserByLogin(ctx, login)
+	u, err := c.repo.GetUserByLogin(ctx, login)
 	if errors.Is(err, store.ErrNotFound) {
 		verifyPassword(dummyHash(), password)
 		return "", nil, refused("password", "")
@@ -216,20 +247,20 @@ func (s *Service) Login(ctx context.Context, login, password, peer string) (stri
 	if u.Role == store.RoleUser && len(u.Bundles) == 0 {
 		// A user given no bundle — the cascade took the last one — is closed out, and the refusal says why:
 		// the password was right, so the throttle counts nothing.
-		s.auditRefused(ctx, actor, "no_bundle", peer)
+		c.auditRefused(ctx, actor, "no_bundle", peer)
 		return "", nil, fmt.Errorf("%w: an administrator gives one with \"capsa user bundles %s SLUG,…\"", store.ErrUserNoBundle, u.Login)
 	}
 	token, err := newSessionToken()
 	if err != nil {
 		return "", nil, wrap(op, err)
 	}
-	sess, err := s.repo.CreateSession(ctx, u.ID, hashToken(token), DefaultSessionTTL,
+	sess, err := c.repo.CreateSession(ctx, u.ID, hashToken(token), DefaultSessionTTL,
 		&store.AuditRow{Actor: actor, Action: store.ActionSessionLogin})
 	if err != nil {
 		return "", nil, wrap(op, err)
 	}
 	sess.Hash = "" // the store's key stays the store's
-	s.throttle.forget(keys...)
+	c.throttle.forget(keys...)
 	return token, sess, nil
 }
 
@@ -247,14 +278,14 @@ const (
 // auditRefused records a refused login: an audit row with the reason and the peer, the user by its actor
 // when the login exists. A login that does not exist is not named in the row: a password typed into
 // the login's field would otherwise reach the log.
-func (s *Service) auditRefused(ctx context.Context, actor, reason, peer string) {
+func (c *console) auditRefused(ctx context.Context, actor, reason, peer string) {
 	detail := map[string]any{auditKeyReason: reason}
 	if peer != "" {
 		detail["peer"] = peer
 	}
 	raw, _ := json.Marshal(detail) //nolint:errchkjson // a reason and a peer
-	if err := s.repo.Audit(ctx, "", actor, store.ActionSessionLogin, "", "", raw); err != nil {
-		s.logger.Warn("capsa: the audit row of a refused login", "error", err, "reason", reason)
+	if err := c.audit.Audit(ctx, "", actor, store.ActionSessionLogin, "", "", raw); err != nil {
+		c.logger.Warn("capsa: the audit row of a refused login", "error", err, "reason", reason)
 	}
 }
 
@@ -264,13 +295,13 @@ func userActor(u *store.User) string { return "user:" + u.Login }
 // isEnvAdmin says whether login is the administrator the environment names, while the settings name one:
 // CAPSA_ADMIN_PASSWORD set and the login theirs. It is read from the configuration at the call — a mark is
 // stored nowhere — so with the password unset again the account is an ordinary administrator.
-func (s *Service) isEnvAdmin(login string) bool {
-	return s.cfg.EnvAdmin != "" && normalizeLogin(login) == s.cfg.EnvAdmin
+func (c *console) isEnvAdmin(login string) bool {
+	return c.envAdmin != "" && normalizeLogin(login) == c.envAdmin
 }
 
 // AddUser is a seam the tests read: AddUserAs with the role admin and no base.
-func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
-	return s.AddUserAs(ctx, actor, login, password, RoleAdmin, nil)
+func (c *console) AddUser(ctx context.Context, actor, login, password string) (*store.User, error) {
+	return c.AddUserAs(ctx, actor, login, password, RoleAdmin, nil)
 }
 
 // AddUserAs makes a user with a role and the bases it is given — each a slug, or `slug:level`; a bare slug is
@@ -280,11 +311,14 @@ func (s *Service) AddUser(ctx context.Context, actor, login, password string) (*
 // before anything is written. The audit row is `user.add`, with the role and the bases, each with its level and
 // the groups it names. The login the environment names the first administrator by, while CAPSA_ADMIN_PASSWORD is
 // set, is refused with ErrEnvAdmin: the start's assertion makes that account, and no hand makes it again.
-func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
-	if s.isEnvAdmin(login) {
+func (c *console) AddUserAs(ctx context.Context, actor, login, password, role string, slugs []string) (*store.User, error) {
+	if c.isEnvAdmin(login) {
 		return nil, ErrEnvAdmin
 	}
 	if err := refusedLogin(login); err != nil {
+		return nil, err
+	}
+	if err := refusedMine(login); err != nil {
 		return nil, err
 	}
 	if !ValidPassword(password) {
@@ -297,7 +331,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if err != nil {
 		return nil, err
 	}
-	ids, err := s.grantsBySlug(ctx, role, grants)
+	ids, err := c.grantsBySlug(ctx, role, grants)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +339,7 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 	if err != nil {
 		return nil, err
 	}
-	u, err := s.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserAdd,
+	u, err := c.repo.CreateUserAs(ctx, normalizeLogin(login), h, role, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserAdd,
 		Extra: map[string]any{auditKeyLogin: normalizeLogin(login), auditKeyRole: role, auditKeyBundles: grantNames(grants)}})
 	if err != nil {
 		return nil, wrap("add user", err)
@@ -317,21 +351,21 @@ func (s *Service) AddUserAs(ctx context.Context, actor, login, password, role st
 // and the role. A user given no bundle is not made a user (store.ErrUserNoBundle) and the last admin is never
 // demoted (store.ErrLastAdmin). A role already the user's writes nothing and no row. The administrator the
 // environment names is refused in both directions, its role being the setting's (ErrEnvAdmin).
-func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) error {
-	if s.isEnvAdmin(login) {
+func (c *console) SetUserRole(ctx context.Context, actor, login, role string) error {
+	if c.isEnvAdmin(login) {
 		return ErrEnvAdmin
 	}
 	if !ValidRole(role) {
 		return ErrBadRole
 	}
-	u, err := s.userByLogin(ctx, login)
+	u, err := c.userByLogin(ctx, login)
 	if err != nil {
 		return err
 	}
 	if role == store.RoleUser && len(u.Bundles) == 0 {
 		return store.ErrUserNoBundle
 	}
-	return wrap("set user role", s.repo.SetUserRole(ctx, u.ID, role, &store.AuditRow{Actor: actor, Action: store.ActionUserRole,
+	return wrap("set user role", c.repo.SetUserRole(ctx, u.ID, role, &store.AuditRow{Actor: actor, Action: store.ActionUserRole,
 		Extra: map[string]any{auditKeyLogin: u.Login, auditKeyRole: role}}))
 }
 
@@ -342,27 +376,27 @@ func (s *Service) SetUserRole(ctx context.Context, actor, login, role string) er
 // group outside the five is ErrBadToolGroup, before anything is written. A user of role user keeps at least
 // one: an empty list is store.ErrUserNoBundle. An admin's list may be emptied. A grant is read at the next
 // request of a live session: nobody signs in again.
-func (s *Service) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
+func (c *console) SetUserBundles(ctx context.Context, actor, login string, slugs []string) error {
 	grants, err := parseGrants(slugs)
 	if err != nil {
 		return err
 	}
-	u, err := s.userByLogin(ctx, login)
+	u, err := c.userByLogin(ctx, login)
 	if err != nil {
 		return err
 	}
-	ids, err := s.grantsBySlug(ctx, u.Role, grants)
+	ids, err := c.grantsBySlug(ctx, u.Role, grants)
 	if err != nil {
 		return err
 	}
-	return wrap("set user bundles", s.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserBundles,
+	return wrap("set user bundles", c.repo.SetUserBundles(ctx, u.ID, ids, &store.AuditRow{Actor: actor, Action: store.ActionUserBundles,
 		Extra: map[string]any{auditKeyLogin: u.Login, auditKeyBundles: grantNames(grants)}}))
 }
 
 // UserGrants answers the bases a user is given with the level and the tool groups on each, in slug order: what
 // `capsa user bundles LOGIN` lists.
-func (s *Service) UserGrants(ctx context.Context, login string) ([]Grant, error) {
-	u, err := s.userByLogin(ctx, login)
+func (c *console) UserGrants(ctx context.Context, login string) ([]Grant, error) {
+	u, err := c.userByLogin(ctx, login)
 	if err != nil {
 		return nil, err
 	}
@@ -376,14 +410,14 @@ func (s *Service) UserGrants(ctx context.Context, login string) ([]Grant, error)
 // grantsBySlug resolves the bases of a grant to the bundles' ids, each with its level and its tool groups. A slug that is no
 // bundle is ErrNoBundle, and a user of role user given none is store.ErrUserNoBundle — both before anything
 // is written. The list is read once, whole: a slug is found by it as a token's is.
-func (s *Service) grantsBySlug(ctx context.Context, role string, grants []Grant) ([]store.Grant, error) {
+func (c *console) grantsBySlug(ctx context.Context, role string, grants []Grant) ([]store.Grant, error) {
 	if len(grants) == 0 {
 		if role == store.RoleUser {
 			return nil, store.ErrUserNoBundle
 		}
 		return nil, nil
 	}
-	bundles, err := s.ListBundles(ctx)
+	bundles, err := c.bundles.ListBundles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve the bundles of a user: %w", err)
 	}
@@ -405,8 +439,8 @@ func (s *Service) grantsBySlug(ctx context.Context, role string, grants []Grant)
 }
 
 // ListUsers answers every user, in login order, without a hash.
-func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
-	users, err := s.repo.ListUsers(ctx)
+func (c *console) ListUsers(ctx context.Context) ([]store.User, error) {
+	users, err := c.repo.ListUsers(ctx)
 	if err != nil {
 		return nil, wrap("list users", err)
 	}
@@ -422,14 +456,14 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 // carries how many sessions ended and `keep_sessions`: never a password, never a hash. It answers how many
 // sessions ended. The password of the administrator the environment names is the setting's, refused with
 // ErrEnvAdmin.
-func (s *Service) SetUserPassword(ctx context.Context, actor, login, password string, keepSessions bool) (int, error) {
-	if s.isEnvAdmin(login) {
+func (c *console) SetUserPassword(ctx context.Context, actor, login, password string, keepSessions bool) (int, error) {
+	if c.isEnvAdmin(login) {
 		return 0, ErrEnvAdmin
 	}
 	if !ValidPassword(password) {
 		return 0, ErrBadPassword
 	}
-	u, err := s.userByLogin(ctx, login)
+	u, err := c.userByLogin(ctx, login)
 	if err != nil {
 		return 0, err
 	}
@@ -437,7 +471,7 @@ func (s *Service) SetUserPassword(ctx context.Context, actor, login, password st
 	if err != nil {
 		return 0, err
 	}
-	n, err := s.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: store.ActionUserPasswd})
+	n, err := c.repo.SetUserPassword(ctx, u.ID, h, keepSessions, &store.AuditRow{Actor: actor, Action: store.ActionUserPasswd})
 	return n, wrap("set user password", err)
 }
 
@@ -445,14 +479,14 @@ func (s *Service) SetUserPassword(ctx context.Context, actor, login, password st
 // same call, each with a row of its own. It answers how many sessions went. Disabling the
 // administrator the environment names is refused with ErrEnvAdmin; enabling it is a no-op success —
 // the start's assertion keeps the account enabled, and a hand's enable has nothing to do.
-func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
-	if s.isEnvAdmin(login) {
+func (c *console) SetUserDisabled(ctx context.Context, actor, login string, disabled bool) (int, error) {
+	if c.isEnvAdmin(login) {
 		if !disabled {
 			return 0, nil
 		}
 		return 0, ErrEnvAdmin
 	}
-	u, err := s.userByLogin(ctx, login)
+	u, err := c.userByLogin(ctx, login)
 	if err != nil {
 		return 0, err
 	}
@@ -460,23 +494,25 @@ func (s *Service) SetUserDisabled(ctx context.Context, actor, login string, disa
 	if disabled {
 		action = store.ActionUserDisable
 	}
-	if err := s.repo.SetUserDisabled(ctx, u.ID, disabled, &store.AuditRow{Actor: actor, Action: action}); err != nil {
+	if err := c.repo.SetUserDisabled(ctx, u.ID, disabled, &store.AuditRow{Actor: actor, Action: action}); err != nil {
 		return 0, wrap("set user disabled", err)
 	}
 	if !disabled {
 		return 0, nil
 	}
-	n, err := s.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: store.ActionSessionDelete})
+	n, err := c.repo.DeleteUserSessions(ctx, u.ID, &store.AuditRow{Actor: actor, Action: store.ActionSessionDelete})
 	return n, wrap("delete user sessions", err)
 }
 
 // AssertEnvAdmin asserts the administrator the environment names, at a start: the account of that login
 // exists, is an enabled admin, and its stored hash verifies against the password. A missing account is
 // made, a user is made an admin, a disabled one is enabled, and a password that does not verify is
-// replaced — the PBKDF2 computed only then. The rows carry the actor env:admin; an account already as
-// the settings say writes no row. A store that refuses one of these fails the start with its error:
-// the operator asked for the account by the setting.
-func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) error {
+// replaced — the PBKDF2 computed only then. A missing account under the alias of task_list's assignee
+// (LoginMine) is refused with ErrBadLoginName, as capsa user add refuses it, and nothing is written; one
+// that stands under the name already is asserted as any account. The rows carry the actor env:admin; an
+// account already as the settings say writes no row. A store that refuses one of these fails the start
+// with its error: the operator asked for the account by the setting.
+func (c *console) AssertEnvAdmin(ctx context.Context, login, password string) error {
 	const op = "assert the administrator of the environment"
 	if err := refusedLogin(login); err != nil {
 		return err
@@ -485,13 +521,18 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 		return ErrBadPassword
 	}
 	login = normalizeLogin(login)
-	u, err := s.repo.GetUserByLogin(ctx, login)
+	u, err := c.repo.GetUserByLogin(ctx, login)
 	if errors.Is(err, store.ErrNotFound) {
+		// Made here as capsa user add makes one, under the same reservation: the alias of task_list's assignee names
+		// no account. The check is of the creation alone — an account that stands under the name is not refused.
+		if err := refusedMine(login); err != nil {
+			return err
+		}
 		h, err := hashPassword(password)
 		if err != nil {
 			return wrap(op, err)
 		}
-		if _, err := s.repo.CreateUserAs(ctx, login, h, RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
+		if _, err := c.repo.CreateUserAs(ctx, login, h, RoleAdmin, nil, &store.AuditRow{Actor: envAdminActor,
 			Action: store.ActionUserAdd, Extra: map[string]any{auditKeyLogin: login, auditKeyRole: RoleAdmin, auditKeyBundles: grantNames(nil)}}); err != nil {
 			return wrap(op, err)
 		}
@@ -501,13 +542,13 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 		return wrap(op, err)
 	}
 	if u.Role != RoleAdmin {
-		if err := s.repo.SetUserRole(ctx, u.ID, RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserRole,
+		if err := c.repo.SetUserRole(ctx, u.ID, RoleAdmin, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserRole,
 			Extra: map[string]any{auditKeyLogin: u.Login, auditKeyRole: RoleAdmin}}); err != nil {
 			return wrap(op, err)
 		}
 	}
 	if u.DisabledAt != nil {
-		if err := s.repo.SetUserDisabled(ctx, u.ID, false, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserEnable}); err != nil {
+		if err := c.repo.SetUserDisabled(ctx, u.ID, false, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserEnable}); err != nil {
 			return wrap(op, err)
 		}
 	}
@@ -518,7 +559,7 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 			return wrap(op, err)
 		}
 		// The sessions of that account end with the password, as a password changed by a hand ends them.
-		if _, err := s.repo.SetUserPassword(ctx, u.ID, h, false, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserPasswd}); err != nil {
+		if _, err := c.repo.SetUserPassword(ctx, u.ID, h, false, &store.AuditRow{Actor: envAdminActor, Action: store.ActionUserPasswd}); err != nil {
 			return wrap(op, err)
 		}
 	}
@@ -526,16 +567,16 @@ func (s *Service) AssertEnvAdmin(ctx context.Context, login, password string) er
 }
 
 // ExpireSessions is the janitor's pass: the sessions whose end has passed are removed, at most a page of them.
-func (s *Service) ExpireSessions(ctx context.Context) (int, error) {
-	n, err := s.repo.ExpireSessions(ctx, sessionJanitor)
+func (c *console) ExpireSessions(ctx context.Context) (int, error) {
+	n, err := c.repo.ExpireSessions(ctx, sessionJanitor)
 	return n, wrap("expire sessions", err)
 }
 
-func (s *Service) userByLogin(ctx context.Context, login string) (*store.User, error) {
+func (c *console) userByLogin(ctx context.Context, login string) (*store.User, error) {
 	if err := refusedLogin(login); err != nil {
 		return nil, err
 	}
-	u, err := s.repo.GetUserByLogin(ctx, normalizeLogin(login))
+	u, err := c.repo.GetUserByLogin(ctx, normalizeLogin(login))
 	if err != nil {
 		return nil, wrap("get user by login", err)
 	}
@@ -543,8 +584,8 @@ func (s *Service) userByLogin(ctx context.Context, login string) (*store.User, e
 }
 
 // publicUser answers the user by id, without its hash.
-func (s *Service) publicUser(ctx context.Context, id string) (*store.User, error) {
-	u, err := s.repo.GetUser(ctx, id)
+func (c *console) publicUser(ctx context.Context, id string) (*store.User, error) {
+	u, err := c.repo.GetUser(ctx, id)
 	if err != nil {
 		return nil, wrap("get user", err)
 	}

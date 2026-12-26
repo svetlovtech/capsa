@@ -85,22 +85,22 @@ func TestWhoMakesATokenForWhom(t *testing.T) {
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			before, err := svc.ListTokens(ctx)
+			before, err := svc.tokens.ListTokens(ctx)
 			require.NoError(t, err)
 			req := c.req
 			req.Name = fmt.Sprintf("t-%d", i) // a name of this case's own: a refusal writes nothing, a mint takes it
-			plain, tok, err := svc.MintToken(ctx, c.minter, "test", &req)
+			plain, tok, err := svc.tokens.MintToken(ctx, c.minter, "test", &req)
 			if c.refused != nil {
 				require.ErrorIs(t, err, c.refused)
 				assert.Empty(t, plain, "nothing is returned on a refusal")
-				after, err := svc.ListTokens(ctx)
+				after, err := svc.tokens.ListTokens(ctx)
 				require.NoError(t, err)
 				assert.Len(t, after, len(before), "nothing is written on a refusal")
 				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, c.account, tok.UserLogin, "the token names its account by its login")
-			got, err := svc.Authenticate(ctx, plain)
+			got, err := svc.tokens.Authenticate(ctx, plain)
 			require.NoError(t, err)
 			assert.Equal(t, c.account, got.UserLogin)
 			if c.account == "" {
@@ -133,17 +133,17 @@ func TestAnOwnersTokenForAMemberIsGivenNoGroupTheOwnerLacks(t *testing.T) {
 	require.NoError(t, err)
 	minter := &store.Session{UserID: oli.ID, UserLogin: oli.Login, Role: oli.Role, Grants: oli.Bundles}
 
-	plain, tok, err := svc.MintToken(ctx, minter, "test", &MintRequest{For: "ada", Name: "for-ada", Bundles: []string{"ops"}})
+	plain, tok, err := svc.tokens.MintToken(ctx, minter, "test", &MintRequest{For: "ada", Name: "for-ada", Bundles: []string{"ops"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "lint", "memory"}, tok.ToolGroups, "the owner's groups on the base, met with the member's")
-	got, err := svc.Authenticate(ctx, plain)
+	got, err := svc.tokens.Authenticate(ctx, plain)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "lint", "memory"}, got.ToolGroups, "and read as stored at each request")
 
-	_, _, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "ada", Name: "named", Bundles: []string{"ops"}, Tools: []string{"tasks"}})
+	_, _, err = svc.tokens.MintToken(ctx, minter, "test", &MintRequest{For: "ada", Name: "named", Bundles: []string{"ops"}, Tools: []string{"tasks"}})
 	require.ErrorIs(t, err, ErrForbidden, "named, a group the owner lacks is refused")
 
-	_, tok, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "bob", Name: "for-bob", Bundles: []string{"ops"}})
+	_, tok, err = svc.tokens.MintToken(ctx, minter, "test", &MintRequest{For: "bob", Name: "for-bob", Bundles: []string{"ops"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "memory"}, tok.ToolGroups, "a member who holds what the owner lacks is given what both hold")
 
@@ -154,10 +154,10 @@ func TestAnOwnersTokenForAMemberIsGivenNoGroupTheOwnerLacks(t *testing.T) {
 		{ID: docs.ID, Level: store.LevelWrite, Groups: []string{"tasks"}},
 	}, nil)
 	require.NoError(t, err)
-	plain, tok, err = svc.MintToken(ctx, minter, "test", &MintRequest{For: "amy", Name: "for-amy", Bundles: []string{"ops", "docs"}})
+	plain, tok, err = svc.tokens.MintToken(ctx, minter, "test", &MintRequest{For: "amy", Name: "for-amy", Bundles: []string{"ops", "docs"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "memory"}, tok.ToolGroups, "the owner's lint on one base met with the member's tasks: neither is given")
-	got, err = svc.Authenticate(ctx, plain)
+	got, err = svc.tokens.Authenticate(ctx, plain)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "memory"}, got.ToolGroups, "and read as stored at each request: tasks is not the member's to give")
 }
@@ -179,7 +179,7 @@ func TestWhoRevokesAToken(t *testing.T) {
 		return &store.Session{UserID: u.ID, UserLogin: u.Login, Role: u.Role, Grants: u.Bundles}
 	}
 	mint := func(minter *store.Session, name string) (id, plain string) {
-		plain, tok, err := svc.MintToken(ctx, minter, "test", &MintRequest{Name: name})
+		plain, tok, err := svc.tokens.MintToken(ctx, minter, "test", &MintRequest{Name: name})
 		require.NoError(t, err)
 		return tok.ID, plain
 	}
@@ -187,18 +187,18 @@ func TestWhoRevokesAToken(t *testing.T) {
 	bobs, bobsPlain := mint(sess(bob), "bobs")
 	installation, _ := mint(nil, "installation")
 
-	require.NoError(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", adas), "an account revokes its own")
-	_, err = svc.Authenticate(ctx, adasPlain)
+	require.NoError(t, svc.tokens.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", adas), "an account revokes its own")
+	_, err = svc.tokens.Authenticate(ctx, adasPlain)
 	require.ErrorIs(t, err, ErrForbidden, "revoked: refused as a revoked one is")
-	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", bobs), ErrForbidden, "another account's")
-	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", installation), ErrForbidden, "the installation's")
-	live, err := svc.Authenticate(ctx, bobsPlain)
+	require.ErrorIs(t, svc.tokens.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", bobs), ErrForbidden, "another account's")
+	require.ErrorIs(t, svc.tokens.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", installation), ErrForbidden, "the installation's")
+	live, err := svc.tokens.Authenticate(ctx, bobsPlain)
 	require.NoError(t, err, "a refusal leaves the token standing")
 	assert.Equal(t, "bob", live.UserLogin)
 
-	require.NoError(t, svc.RevokeTokenAs(ctx, sess(root), "admin:user:root", bobs), "an administrator revokes another's")
-	require.NoError(t, svc.RevokeToken(ctx, "cli:token", installation), "the command line is an administrator's")
-	require.ErrorIs(t, svc.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", "no-such-id"), store.ErrNotFound)
+	require.NoError(t, svc.tokens.RevokeTokenAs(ctx, sess(root), "admin:user:root", bobs), "an administrator revokes another's")
+	require.NoError(t, svc.tokens.RevokeToken(ctx, "cli:token", installation), "the command line is an administrator's")
+	require.ErrorIs(t, svc.tokens.RevokeTokenAs(ctx, sess(ada), "admin:user:ada", "no-such-id"), store.ErrNotFound)
 }
 
 // The row of a mint, key by key: the scopes, the bases, the prefix, the tool groups and the moment — identifiers
@@ -239,20 +239,20 @@ func TestAMintsRowCarriesItsIdentifiersKeyByKey(t *testing.T) {
 	readWrite := []string{store.ScopeRead, store.ScopeWrite}
 	at := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 
-	plain, _, err := svc.CreateTokenWithExpiry(ctx, "admin", "brief", []string{store.ScopeWrite, store.ScopeRead}, []string{"ops"}, []string{"tasks", "lint"}, &at)
+	plain, _, err := svc.tokens.CreateTokenWithExpiry(ctx, "admin", "brief", []string{store.ScopeWrite, store.ScopeRead}, []string{"ops"}, []string{"tasks", "lint"}, &at)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{
 		"scopes": []any{"read", "write"}, "bundles": []any{ops.ID}, "prefix": plain[:mintPrefixLen],
 		"tools": []any{"lint", "tasks"}, "expires_at": at.Format(time.RFC3339),
 	}, rowOf(plain), "the installation's token")
 
-	plain, _, err = svc.MintToken(ctx, sess(root), "root", &MintRequest{For: bob.Login, Name: "for-bob", Scopes: []string{store.ScopeRead}})
+	plain, _, err = svc.tokens.MintToken(ctx, sess(root), "root", &MintRequest{For: bob.Login, Name: "for-bob", Scopes: []string{store.ScopeRead}})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{
 		"scopes": []any{"read"}, "bundles": []any{}, "prefix": plain[:mintPrefixLen], "user_id": bob.ID, "by": root.ID,
 	}, rowOf(plain), "an administrator's token for a member")
 
-	plain, _, err = svc.MintToken(ctx, sess(oli), "oli", &MintRequest{For: ada.Login, Name: "for-ada", Bundles: []string{"ops"}, Scopes: readWrite, Tools: []string{"tasks"}})
+	plain, _, err = svc.tokens.MintToken(ctx, sess(oli), "oli", &MintRequest{For: ada.Login, Name: "for-ada", Bundles: []string{"ops"}, Scopes: readWrite, Tools: []string{"tasks"}})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{
 		"scopes": []any{"read", "write"}, "bundles": []any{ops.ID}, "prefix": plain[:mintPrefixLen],

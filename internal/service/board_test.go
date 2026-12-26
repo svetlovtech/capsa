@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -61,7 +60,7 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 			path  string
 		)
 		d := &claimDoor{Store: repo}
-		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		logger := slog.New(slog.DiscardHandler)
 		svc := New(d, nil, logger, Config{})
 		other = New(repo, nil, logger, Config{})
 		tok = token(t, svc, store.ScopeWrite)
@@ -161,7 +160,7 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 // store.
 func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
 	repo := teststore.Store(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	svc := New(repo, nil, logger, Config{})
 	brief := New(repo, nil, logger, Config{TaskLease: time.Nanosecond})
 	tok := token(t, svc, store.ScopeWrite)

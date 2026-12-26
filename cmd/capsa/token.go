@@ -90,7 +90,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 				at := time.Now().Add(life).UTC()
 				expiresAt = &at
 			}
-			plaintext, tok, err := svc.MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
+			plaintext, tok, err := svc.Tokens().MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
 				For: tokenFor, Name: tokenName, Scopes: splitCommas(tokenScopes), Bundles: splitCommas(tokenBundles), Tools: splitCommas(tokenTools), ExpiresAt: expiresAt,
 				Webhook: tokenWebhook,
 			})
@@ -138,7 +138,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := svc.RevokeTokenByName(cmd.Context(), "cli", revokeName); err != nil {
+			if err := svc.Tokens().RevokeTokenByName(cmd.Context(), "cli", revokeName); err != nil {
 				return fmt.Errorf("token revoke: %w", err)
 			}
 			printJSON(map[string]string{"revoked": revokeName})
@@ -156,7 +156,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			tokens, err := svc.ListTokens(cmd.Context())
+			tokens, err := svc.Tokens().ListTokens(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("token list: %w", err)
 			}

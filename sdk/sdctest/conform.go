@@ -24,7 +24,7 @@ func File(typ, status, body string) string {
 }
 
 // Conform runs the suite's checks 2–6 and 9 for ext against a fake Host: what a plugin's own test
-// runs (TestConforms). The plugin's rules are checked on their own, the fake is given them, and the
+// runs. The plugin's rules are checked on their own, the fake is given them, and the
 // Host is handed to a plugin that takes it after its construction (sdk.Hosted). The checks 1, 7 and 8
 // are the registry's and the doors's: they read the registry and the doors, not the Host.
 func Conform(t *testing.T, ext sdk.Extension) {
