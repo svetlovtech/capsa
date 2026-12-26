@@ -295,3 +295,99 @@ func TestTaskAssignSetsTheColumnOverUnchangedBytes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "bob", stored.Assignee)
 }
+
+// An addressee holds a grant on the task's bundle, or the assign is refused: an account is shown the bases its
+// grants give, and a task addressed to an account that holds none on the bundle would never stand in its listing.
+// A grant at each of the three levels admits, and an administrator on every base without a row; a bundle the write
+// would create has given nobody a grant, so an administrator alone is named there. The caller's right on the
+// bundle is judged first: a token that may not write it is refused as to-day and is told nothing of the account's
+// grant. The clearing of an addressee asks no grant.
+func TestTaskAddresseeHoldsAGrantOnTheBundle(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	anyone, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone"})
+	require.NoError(t, err)
+	_, err = svc.TaskCreate(t.Context(), writer, "other", TaskInput{Title: "elsewhere"})
+	require.NoError(t, err)
+	// The bundles stand before an account is given them: a grant names a bundle that is.
+	for _, a := range []struct{ login, level string }{{"atread", "read"}, {"atwrite", "write"}, {"atowner", "owner"}} {
+		_, err := svc.console.AddUserAs(t.Context(), "cli:user", a.login, testPassword, RoleUser, []string{"kb:" + a.level})
+		require.NoError(t, err)
+	}
+	_, err = svc.console.AddUserAs(t.Context(), "cli:user", "outsider", testPassword, RoleUser, []string{"other"})
+	require.NoError(t, err)
+	_, err = svc.console.AddUser(t.Context(), "cli:user", "root", testPassword) // an administrator, a member of no base
+	require.NoError(t, err)
+
+	for _, login := range []string{"atread", "atwrite", "atowner", "root"} {
+		v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for " + login, Assign: login})
+		require.NoError(t, err, login)
+		stored, err := f.repo.GetConceptOf(t.Context(), f.base(t), v.Path)
+		require.NoError(t, err, login)
+		assert.Equal(t, login, stored.Assignee, "assigned by task_create: %s", login)
+		_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, strings.ToUpper(login))
+		require.NoError(t, err, "assigned by an assign: %s", login)
+	}
+	// An account of the installation that holds no grant on the bundle: refused by ErrInvalidTask, the login and
+	// the bundle named, and nothing is written — no task, no version, no row.
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for outsider", Assign: "outsider"})
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Contains(t, err.Error(), "outsider", "the refusal names the login")
+	assert.Contains(t, err.Error(), "kb", "and the bundle")
+	_, err = f.repo.GetConceptOf(t.Context(), f.base(t), "tasks/for-outsider")
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is written")
+	before, err := f.repo.GetConceptOf(t.Context(), f.base(t), anyone.Path)
+	require.NoError(t, err)
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "outsider")
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Contains(t, err.Error(), "outsider")
+	assert.Contains(t, err.Error(), "kb")
+	after, err := f.repo.GetConceptOf(t.Context(), f.base(t), anyone.Path)
+	require.NoError(t, err)
+	assert.Equal(t, before.Version, after.Version, "no version is made")
+	assert.Equal(t, before.Assignee, after.Assignee, "the addressee is not the outsider's")
+
+	// A bundle the write would create has given nobody a grant: an administrator is addressed there, a user's
+	// account is refused with the reason, and the bundle is not left behind empty.
+	_, err = svc.TaskCreate(t.Context(), writer, "fresh", TaskInput{Title: "for root", Assign: "root"})
+	require.NoError(t, err)
+	_, err = svc.TaskCreate(t.Context(), writer, "unmade", TaskInput{Title: "for atread", Assign: "atread"})
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Contains(t, err.Error(), "unmade")
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	var slugs []string
+	for _, b := range bundles {
+		slugs = append(slugs, b.Slug)
+	}
+	assert.NotContains(t, slugs, "unmade", "the refused task creates no bundle")
+
+	// The caller's right on the bundle is judged before the grant: a writer given the other base alone is refused
+	// as to-day, and the refusal names neither the account nor its grants.
+	_, elsewhere, err := svc.tokens.CreateToken(t.Context(), "agent", "task-other-base", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	require.NoError(t, err)
+	_, err = svc.TaskCreate(t.Context(), elsewhere, "kb", TaskInput{Title: "for outsider", Assign: "outsider"})
+	require.ErrorIs(t, err, ErrNoBundle, "the bundle is refused as unknown")
+	assert.NotContains(t, err.Error(), "outsider", "and the caller is told nothing of the account")
+	_, err = svc.AssignTask(t.Context(), elsewhere, "kb", anyone.Path, "outsider")
+	require.ErrorIs(t, err, ErrNoBundle)
+
+	// The clearing of an addressee asks no grant: the task is set to an account, whose grant is taken off, and cleared.
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "atread")
+	require.NoError(t, err)
+	err = svc.console.SetUserBundles(t.Context(), "cli:user", "atread", []string{"other"})
+	require.NoError(t, err)
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "")
+	require.NoError(t, err, "cleared")
+	after, err = f.repo.GetConceptOf(t.Context(), f.base(t), anyone.Path)
+	require.NoError(t, err)
+	assert.Empty(t, after.Assignee)
+	// The account's grant gone, it is refused as an addressee of the bundle — a disabled account's grant admits as any.
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "atread")
+	require.ErrorIs(t, err, ErrInvalidTask)
+	_, err = svc.console.SetUserDisabled(t.Context(), "cli:user", "atwrite", true)
+	require.NoError(t, err)
+	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "atwrite")
+	require.NoError(t, err, "a disabled account still an account: its grant admits")
+}
