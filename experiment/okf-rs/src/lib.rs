@@ -38,6 +38,8 @@ pub mod fidelity;
 
 /// The YAML of a frontmatter: the node tree, go-yaml's resolver and the decoder (`okf/okf.go`'s YAML).
 pub mod yaml;
+/// The chunker and the `Outline` (`okf/chunk.go`).
+pub mod chunk;
 
 fn is_reserved(file: &str) -> bool {
     file == INDEX_FILE || file == LOG_FILE
