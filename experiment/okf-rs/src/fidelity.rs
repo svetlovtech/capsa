@@ -169,7 +169,34 @@ impl Dumper<'_> {
                 self.fact(name, "path", &p);
                 self.fact(name, "in", &inside);
             }
-            // `okf/chunk.go` is not ported: its chunks' facts are pending.
+            "FuzzChunkBody" => {
+                if vals.len() != 3
+                    || vals[0].kind != "string"
+                    || vals[1].kind != "int"
+                    || vals[2].kind != "int"
+                {
+                    return Err(format!("{name}: the arguments are a string and two integers"));
+                }
+                let body = String::from_utf8_lossy(&vals[0].bytes).to_string();
+                // A bound that is not a count is none, and the measured bounds answer for it.
+                let bound = |v: &CorpusValue| {
+                    String::from_utf8_lossy(&v.bytes)
+                        .parse::<usize>()
+                        .unwrap_or(0)
+                };
+                let opt = crate::chunk::ChunkOptions {
+                    min: bound(&vals[1]),
+                    max: bound(&vals[2]),
+                };
+                let chunks = crate::chunk::chunk_body(&body, opt);
+                self.fact(name, "chunks", &format!("i:{}", chunks.len()));
+                for c in &chunks {
+                    let h = s_quote(c.heading.as_bytes());
+                    self.fact(name, &format!("chunk.{}.heading", c.ord), &h);
+                    let t = s_quote(c.text.as_bytes());
+                    self.fact(name, &format!("chunk.{}.text", c.ord), &t);
+                }
+            }
             _ => {}
         }
         Ok(())
