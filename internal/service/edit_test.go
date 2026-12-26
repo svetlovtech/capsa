@@ -385,6 +385,84 @@ func TestWithoutOwnHeading(t *testing.T) {
 	}
 }
 
+// A retried append is the no-op a retried append is, as the first one wrote it: a body without headings
+// gave the first one the first level and gives the retry one deeper, so the retry is read by the title;
+// the first line's indentation is the text's; a sibling section the text carries is in the block compared.
+func TestEditConceptAppendRetryAsTheFirstOneWroteIt(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	const note = "---\ntype: Note\ntitle: Guide note\n---\n# Guide\r\n\r\n## Steps\r\n\r\nstep one\r\n\r\n## Notes\r\n\r\nnote a\r\n"
+	put := func(path string) {
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, note)
+		require.NoError(t, err)
+	}
+	appending := func(path string, e *Edit) (*ConceptView, bool, error) {
+		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, e)
+		if v != nil {
+			assert.Equal(t, 1, strings.Count(strings.ToLower(v.Content), "history"), "the heading is written once")
+		}
+		return v, changed, err
+	}
+
+	// A body without headings: the first append takes the first level, and the body reads as a title
+	// since — the same call again changes nothing; another text under that name is refused.
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "retry/bare", "---\ntype: Note\n---\nno heading here\n")
+	require.NoError(t, err)
+	first := &Edit{Section: "History", Append: true, Content: "## History\n\nfirst"}
+	_, changed, err := appending("retry/bare", first)
+	require.NoError(t, err)
+	require.True(t, changed)
+	v, changed, err := appending("retry/bare", first)
+	require.NoError(t, err)
+	assert.False(t, changed, "the same call again: a retried append")
+	assert.Equal(t, 2, v.Version, "no second version")
+	assert.True(t, strings.HasSuffix(v.Content, "# History\n\nfirst\n"), "%q", v.Content)
+	op, heading := editInfoOfPath(t, repo, "retry/bare")
+	assert.Equal(t, "append", op)
+	assert.EqualValues(t, 1, heading, "the row of the retry names the heading the text is under")
+	// Another text under that name is no retry: it lands where the level of now puts it, under the body's
+	// lone title — as a bare name always landed there.
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "retry/bare", &Edit{Section: "History", Append: true, Content: "another"})
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.True(t, strings.HasSuffix(v.Content, "## History\n\nanother\n"), "%q", v.Content)
+
+	// A text whose first line is indented: the indentation is the text's, stored and compared.
+	put("retry/indent")
+	indented := &Edit{Section: "History", Append: true, Content: "## History\n\n    code"}
+	_, changed, err = appending("retry/indent", indented)
+	require.NoError(t, err)
+	require.True(t, changed)
+	v, changed, err = appending("retry/indent", indented)
+	require.NoError(t, err)
+	assert.False(t, changed, "the same text, its first line indented: a retried append")
+	assert.Equal(t, 2, v.Version, "no second version")
+	assert.True(t, strings.HasSuffix(v.Content, "## History\r\n\r\n    code\r\n"), "%q", v.Content)
+
+	// A text that carries a sibling section: the whole block is compared — with the heading line and
+	// without it; a changed sibling is the refusal.
+	for name, e := range map[string]*Edit{
+		"with the heading line": {Section: "## History", Append: true, Content: "## History\n\nfirst\n\n## Day\n\none"},
+		"without it":            {Section: "## History", Append: true, Content: "first\n\n## Day\n\none"},
+	} {
+		path := "retry/sibling-" + strings.ReplaceAll(name, " ", "-")
+		put(path)
+		_, changed, err := appending(path, e)
+		require.NoError(t, err, name)
+		require.True(t, changed, name)
+		v, changed, err := appending(path, e)
+		require.NoError(t, err, name)
+		assert.False(t, changed, name)
+		assert.Equal(t, 2, v.Version, "%s: no second version", name)
+	}
+	put("retry/sibling-changed")
+	_, _, err = appending("retry/sibling-changed", &Edit{Section: "## History", Append: true, Content: "## History\n\nfirst\n\n## Day\n\none"})
+	require.NoError(t, err)
+	_, _, err = appending("retry/sibling-changed", &Edit{Section: "## History", Append: true, Content: "## History\n\nfirst\n\n## Day\n\nONE"})
+	require.ErrorIs(t, err, ErrInvalidSection, "the same heading, a changed sibling")
+	assert.Contains(t, err.Error(), `the heading "History" exists under "Guide"; replace it, or name another`)
+	assert.Len(t, f.versions(t, "retry/sibling-changed"), 2, "nothing of the refusal was written")
+}
+
 // An edit never doubles a heading and never guesses: an append or a rename whose
 // breadcrumb is taken is refused with the heading and its parent; a name that
 // addresses several sections is refused with the count; a retried append is a no-op.

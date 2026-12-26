@@ -841,11 +841,21 @@ func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outli
 	if own && text == "" {
 		return "", editInfo{}, fmt.Errorf("%w: an append needs the text under the heading", ErrInvalidSection)
 	}
+	want := strings.ReplaceAll(text, nl, "\n")
+	_, _, leveled := okf.ATXHeading(strings.TrimSpace(e.Section))
+	if !leveled {
+		// A bare name takes the level the body gives it, and a body that took one append gives another: the
+		// retry is read by the title alone, at any level, before the level of now can hide it. Another text
+		// under that name goes on as it stands — under the body's lone title, where the level of now puts it.
+		if i, landed := landedAppend(body, o, title, want); landed {
+			return content, editInfo{op: "append", heading: headingPosition(o, i)}, nil
+		}
+	}
 	out := appendedBody(body, level, title, text, nl)
 	after := okf.SplitSections(out)
 	if bc, dup := newDuplicate(o, after); dup {
 		existing, found := firstOf(bc, o)
-		if found && subtreeText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
+		if found && appendedBlock(body, o, existing) == want {
 			return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
 		}
 		heading, where := placeOf(bc)
@@ -974,11 +984,26 @@ func firstOf(bc string, o *okf.Outline) (int, bool) {
 	return 0, false
 }
 
-// subtreeText is the text of section i under its heading, its subsections among it, trimmed and with
-// line feeds alone: what an append wrote, or what stands there against it.
-func subtreeText(body string, o *okf.Outline, i int) string {
+// appendedBlock is the block an append wrote under the heading of section i, as a retry is read against
+// it: from past the heading line to the end of the body — an append goes to the end, so the subsections
+// and the siblings the text carries are in it — without the line breaks that separate the heading from
+// the text and the block from what follows, and with line feeds alone. The indentation of the first
+// content line stays: it is the text's. The stored text is changed by nothing here.
+func appendedBlock(body string, o *okf.Outline, i int) string {
 	sec := o.At(i)
-	return strings.ReplaceAll(strings.TrimSpace(body[sec.Start+sec.HeadingLen:o.SubtreeEnd(i)]), "\r\n", "\n")
+	return strings.ReplaceAll(strings.Trim(body[sec.Start+sec.HeadingLen:], "\r\n"), "\r\n", "\n")
+}
+
+// landedAppend is the section an append of text under the heading title left — its heading's text is the
+// title, at any level, and the block from its heading to the end of the body is the text —, and false
+// when none did.
+func landedAppend(body string, o *okf.Outline, title, text string) (int, bool) {
+	for i := range o.Len() {
+		if sec := o.At(i); sec.Level > 0 && strings.EqualFold(sec.Title, title) && appendedBlock(body, o, i) == text {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // placeOf says where a breadcrumb's heading sits: its text, and under the breadcrumb above it or at

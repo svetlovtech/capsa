@@ -135,6 +135,7 @@ A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memor
 
 ### Fixed
 - **service** — `memory_edit` with `append` takes a text that opens with its own section's heading line: the line is the section's own and the heading is written once, where the append was refused with «the heading exists» of a heading the body never had. A heading the text doubles — inside the text, or one the body has — is refused naming the text as the carrier and the place; the heading line alone is no text.
+- **service** — a retried append is the no-op a retried append is, as the first one wrote it: by the title at any level when `section` carries none — a body without headings gave the first one the first level and gives the retry one deeper, and a second copy was written where the no-op belonged; with the indentation of its first content line, which the comparison trimmed; and with the sibling sections its text carries, which were cut out of the block compared. Three cases beside the first ones in the service's tests.
 
 - **test** — the test of `docker/standalone-entrypoint.sh` stands a stalled runner: its stand-in of the server waits on a sleeper that the TERM wakes and not on a poll, and a stop-path case gives the server three seconds of the copy's bound where one ended 137 in CI once; a server that ignores TERM keeps the second and waits it out, and the script is not changed.
 - **config** — a refused `CAPSA_EMBEDDINGS_BASE_URL` is quoted masked in the error, as the fallback's and the reranker's are: an address may carry a password.
