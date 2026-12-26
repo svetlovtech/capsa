@@ -1068,7 +1068,9 @@ waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
 rule its words were made by (`norm_rule`); the store's rule is the ninth, the
 eighth with a concept's title among the words of its first chunk, and a base
-made under the one before is made again by the pass. An Arabic word is
+made under the one before is made again by the pass; a chunk made by a newer
+rule is left as it is — an older binary does not undo what a newer one wrote —
+and while one stands the search reads a chunk's text. An Arabic word is
 stemmed by `stemAR`, ported by hand from the Snowball definition (read on
 2026-12-25): the letters normalised, the suffixes in backward mode, then the
 prefixes, the definite article among them. Two rules stand beside the
@@ -1103,8 +1105,9 @@ base its words page by page — the forms a stemmer joins are not found: `run`
 does not find `running`. `capsa index` makes them now — in the database: a server already
 running keeps its answer that a chunk waits until the worker's next tick, when
 its pass asks again, and reads the words from then; no restart is needed — for a
-server on the new binary: the servers still on the one before are stopped or
-moved to it first, their pass making the words again under the rule before. The
+server on the new binary; a server still on the one before leaves the new words
+as they are — its pass makes again an older rule's chunks alone — and reads a
+chunk's text while a newer rule's stands. The
 store asks whether a
 chunk waits with one statement when the setting is turned on, at the end of a
 pass, and at a search only while its last answer is that no chunk waits and
@@ -1116,13 +1119,14 @@ has made its words; every process finds what it writes itself from the write.
 An answer that a chunk waits stands until this process asks again: a pass does,
 first and last, and so does the count. A process that runs no pass and serves
 no statistics (`capsa mcp`) reads the text until it restarts, and loses no hit.
-`FillTextNorm` makes the column for the chunks that have none — the worker of
-`capsa serve` and `capsa index` run it: a page of concepts in key order behind a
+`FillTextNorm` makes the column for the chunks that have none and for those an
+older rule made — the worker of `capsa serve` and `capsa index` run it: a page of concepts in key order behind a
 cursor, 200 chunks a statement, no audit row. The pass writes a chunk's words
 only on the heading and the text it read, so a chunk rewritten meanwhile waits
 for the next pass. `CountChunksWithoutNorm` is how
-many wait — a pass begins with it — and `capsa stats` answers it as
-`words_waiting`. With the setting off, a write leaves the column empty and
+many wait for the search — a pass begins with it — and `capsa stats` answers it
+as `words_waiting`; a chunk of a newer rule is counted there, and read through
+its text, and is never made again. With the setting off, a write leaves the column empty and
 the search reads a chunk's text. A chunk a later write takes over keeps the
 column as it had it, empty or not.
 
