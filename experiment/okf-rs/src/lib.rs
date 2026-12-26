@@ -219,7 +219,11 @@ pub fn resolve_path(file_dir: &str, target: &str) -> (String, bool) {
 }
 
 /// Go's `url.Parse`'s scheme, in lower case, where the text has one: `None` when it has none, and when it
-/// cannot be a URL at all (a control byte in it, a colon before any letter).
+/// cannot be a URL at all (a control byte in it, a colon before any letter — an error in Go, which then
+/// reads the text as a local path). What stands after the scheme is not read as Go reads it: an authority
+/// whose bracketed host is not an IP address, a port that is not digits, two colons in the host of an
+/// `http` or an `https` address, an escape that is not one and a byte a host does not hold are errors in
+/// Go too, and the target a local path there. Each is a difference the fidelity job names in a seed.
 fn url_scheme(raw: &str) -> Option<String> {
     if raw.bytes().any(|c| c < 0x20 || c == 0x7f) {
         return None;
@@ -234,7 +238,10 @@ fn url_scheme(raw: &str) -> Option<String> {
                 }
             }
             b':' => {
-                return Some(raw[..i].to_ascii_lowercase());
+                if i == 0 {
+                    return None;
+                }
+                Some(raw[..i].to_ascii_lowercase())
             }
             _ => return None,
         }
@@ -488,7 +495,7 @@ mod tests {
 
     #[test]
     fn a_link_resolves_inside_the_bundle_or_not_at_all() {
-        let cases: [(&str, &str, &str, bool); 9] = [
+        let cases: [(&str, &str, &str, bool); 10] = [
             ("concepts", "/joy.md#links", "joy.md", true),
             ("concepts", "./joy.md", "concepts/joy.md", true),
             ("concepts", "../joy.md", "joy.md", true),
@@ -498,6 +505,7 @@ mod tests {
             ("concepts", "//host/x.md", "", false),
             ("", "#fragment-only", "", false),
             ("concepts", "%20joy.md", "concepts/ joy.md", true),
+            ("concepts", ":joy.md", "concepts/:joy.md", true),
         ];
         for (dir, target, want, want_in) in cases {
             assert_eq!(resolve_path(dir, target), (want.to_string(), want_in));

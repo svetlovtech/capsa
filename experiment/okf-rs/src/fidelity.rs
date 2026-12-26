@@ -1,6 +1,7 @@
 //! The facts of the Rust side of the fidelity job, in the form the Go program writes them
 //! (`experiment/okf-rs/fidelity/main.go`): a line a fact — the bundle, the path, the field and the value,
-//! each cut by a tab.
+//! each cut by a tab. A percent sign, a tab, a line feed or a carriage return in one of the three names is
+//! `%25`, `%09`, `%0A` or `%0D` (the Go program's `key`), so that no name cuts the line.
 //!
 //! A fact is printed as the file that answers it is ported: one the Go side prints and this side does not
 //! yet is pending in the comparison, never a difference. The order of the port is the order a reader meets
