@@ -433,7 +433,11 @@ func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in ta
 		task    *service.ClaimedTask
 		renewed bool
 	)
+	// The two forms are told apart here, not by the schema: a `oneOf` of the two refused a call that
+	// carried `next: false` beside its path, in words that named two anonymous schemas.
 	switch {
+	case in.Path != "" && in.Next:
+		return t.door.Invalid("task_claim", "give path (this task) or next:true (the next ready task), not both"), out, nil
 	case in.Path != "":
 		task, err = t.door.Service().ClaimTask(ctx, tok, in.Bundle, in.Path, in.Holder)
 		if errors.Is(err, service.ErrTaskClaimed) {
