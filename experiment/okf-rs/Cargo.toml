@@ -1,0 +1,20 @@
+[package]
+name = "okf-rs"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "A port of capsa's OKF consumer (the Go package okf) to Rust - an experiment that measures the cost of a port, never merged and never built into the product"
+license = "Apache-2.0"
+
+[lib]
+name = "okf_rs"
+path = "src/lib.rs"
+
+# The Rust side of the fidelity job: the same facts of the same bundles as experiment/okf-rs/fidelity (Go).
+[[bin]]
+name = "fidelity"
+path = "src/bin/fidelity.rs"
+
+[dependencies]
+regex = "1.13.2"
+yaml-rust2 = "0.13.2"

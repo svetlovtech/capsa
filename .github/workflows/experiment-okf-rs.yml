@@ -1,0 +1,82 @@
+# The experiment's job: the Rust port of okf/ (experiment/okf-rs) built, linted, tested and set against
+# the Go package over the same corpus.
+#
+# The host compiles nothing of Rust: this job is where every compile and every test of the port is read,
+# and its cycles are the price the experiment counts. Every `uses:` is pinned to its commit with its
+# release beside it, as ci.yml has them; every checkout keeps no credential; nothing is granted by default
+# and the job reads the tree alone; no cache. The toolchain is the one rust-toolchain.toml names.
+name: Experiment okf-rs
+
+on:
+  pull_request:
+    paths:
+      - experiment/okf-rs/**
+      - .github/workflows/experiment-okf-rs.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: experiment-okf-rs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  port:
+    name: The Rust port of okf
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: experiment/okf-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
+        with:
+          go-version-file: go.mod
+
+      - name: The toolchain the job runs
+        run: |
+          rustc --version
+          cargo --version
+          cargo clippy --version
+          cargo fmt --version
+          go version
+
+      # The lock file is made by cargo on a runner the first time and read back from this step's log:
+      # nothing of Rust is installed where the port is written. Once the file stands in the tree the step
+      # is skipped, and every build below is held to it.
+      - name: The lock file, where the tree has none yet
+        if: hashFiles('experiment/okf-rs/Cargo.lock') == ''
+        run: |
+          cargo generate-lockfile
+          echo '-----Cargo.lock begin-----'
+          cat Cargo.lock
+          echo '-----Cargo.lock end-----'
+
+      - name: cargo fmt --check
+        run: cargo fmt --check
+
+      - name: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked
+
+      # The fidelity of the port: the same corpus read by both implementations, each fact of the Go side
+      # set against the Rust side's; the first difference, if one stands, is named with its file and its
+      # field. A fact the Rust side does not print yet is pending, never a difference: the port is made
+      # file by file, and the comparison only tightens.
+      - name: The fidelity of the port
+        run: |
+          go -C fidelity build -o "$RUNNER_TEMP/fidelity-go" .
+          cargo build --locked --release --bin fidelity
+          "$RUNNER_TEMP/fidelity-go" -now 2026-12-26T00:00:00Z ../../testdata/smoke ../../okf/testdata/fuzz > "$RUNNER_TEMP/go.txt"
+          ../../target/release/fidelity -now 2026-12-26T00:00:00Z ../../testdata/smoke ../../okf/testdata/fuzz > "$RUNNER_TEMP/rs.txt"
+          wc -l "$RUNNER_TEMP/go.txt" "$RUNNER_TEMP/rs.txt"
+          "$RUNNER_TEMP/fidelity-go" -compare "$RUNNER_TEMP/go.txt" "$RUNNER_TEMP/rs.txt" | tee -a "$GITHUB_STEP_SUMMARY"
