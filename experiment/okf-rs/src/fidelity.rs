@@ -176,9 +176,13 @@ impl Dumper<'_> {
     }
 }
 
-/// Go's `filepath.IsLocal` of a cleaned path on a Unix system: `..` and `../…` are not local.
+/// Go's `filepath.IsLocal` of a cleaned path on a Unix system: an empty path, an absolute one, `..`
+/// and `../…` are not local.
 fn is_local(clean: &str) -> bool {
-    !(clean.is_empty() || clean == ".." || clean.starts_with("../"))
+    !(clean.is_empty()
+        || clean.starts_with('/')
+        || clean == ".."
+        || clean.starts_with("../"))
 }
 
 /// One value of a Go fuzz corpus file: its type as the corpus names it, and its bytes.
@@ -489,6 +493,15 @@ mod tests {
         let (first, second) = ("s:\"\\\\\"", "s:\"0\"");
         assert_eq!(v[0].shown(), first);
         assert_eq!(v[1].shown(), second);
+    }
+
+    #[test]
+    fn an_absolute_directory_is_not_local() {
+        assert!(is_local("concepts"));
+        assert!(is_local("."));
+        assert!(!is_local("/0"));
+        assert!(!is_local("../x"));
+        assert!(!is_local(""));
     }
 
     #[test]
