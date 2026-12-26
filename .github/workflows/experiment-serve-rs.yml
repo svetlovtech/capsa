@@ -105,8 +105,8 @@ jobs:
           echo "warm=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
 
       # Cold: the index, the crates and everything compiled. Warm: the same
-      # command again after the crate's source is touched. The lock the job
-      # resolved and the crates it stands on are printed for the record.
+      # command again after the crate's source is touched. The committed lock
+      # must be the one the build used, and the crates are printed for the record.
       - name: Build the skeleton — cold, then warm
         id: rs
         working-directory: experiment/serve-rs
@@ -122,8 +122,9 @@ jobs:
           cargo build --release
           end=$(date +%s%N)
           echo "warm=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
-          echo "--- Cargo.lock as the job resolved it"
-          cat Cargo.lock
+          echo "--- Cargo.lock as committed is the one the build used"
+          git diff --stat -- Cargo.lock
+          git diff --quiet -- Cargo.lock
           echo "--- the crates, cargo tree"
           cargo tree -e normal,build --prefix none --format '{p}' | sort -u
 
@@ -132,13 +133,13 @@ jobs:
       - name: Measure both
         run: |
           set -euo pipefail
-          # measure <name> <binary> <port>: the name keys the log file and the
+          # measure <name> <port> <command…>: the name keys the log file and the
           # four values the table step reads (GITHUB_ENV).
           measure() {
-            local name="$1" binary="$2" port="$3" pid waited=0 rss hwm
-            local key
+            local name="$1" port="$2" pid waited=0 rss hwm key
+            shift 2
             key=$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')
-            CAPSA_HTTP_ADDR="127.0.0.1:$port" CAPSA_DATABASE_URL="$DATABASE_URL" "$binary" >"/tmp/$name.log" 2>&1 &
+            CAPSA_HTTP_ADDR="127.0.0.1:$port" CAPSA_DATABASE_URL="$DATABASE_URL" "$@" >"/tmp/$name.log" 2>&1 &
             pid=$!
             until curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$port/readyz"; do
               if ! kill -0 "$pid" 2>/dev/null; then
@@ -171,8 +172,8 @@ jobs:
             wait "$pid" 2>/dev/null || true
           }
           DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@127.0.0.1:$DB_PORT/$DB_NAME?sslmode=disable"
-          measure capsa /tmp/capsa 8116
-          measure serve_rs experiment/serve-rs/target/release/serve-rs 8117
+          measure capsa 8116 /tmp/capsa serve
+          measure serve_rs 8117 experiment/serve-rs/target/release/serve-rs
 
       # The same table to the log and to the summary. MB is 10^6 bytes; the
       # memory is in kB as /proc/PID/status gives it.
