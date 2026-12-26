@@ -15,12 +15,12 @@ import (
 const LoginMine = "mine"
 
 // AssignTask sets or clears the addressee of a task: a login sets it, an empty string clears it. The login
-// is judged as a new task's is — an account the installation has, or ErrInvalidTask naming it — before
-// anything is written. The write is the one every concept takes (PutConcept), under the lease's rule as every
-// write of a Task is: an open task is assigned by any token with write on the bundle, a claimed one by its
-// holder alone.
+// is judged as a new task's is — an account the installation has, and one that holds a grant on the bundle —,
+// or ErrInvalidTask naming it; nothing is written. The write is the one every concept takes (PutConcept), under
+// the lease's rule as every write of a Task is: an open task is assigned by any token with write on the bundle, a
+// claimed one by its holder alone.
 func (s *Service) AssignTask(ctx context.Context, tok *store.Token, slug, conceptPath, assign string) (*ConceptView, error) {
-	assign, err := s.taskAssignee(ctx, assign)
+	assign, account, err := s.taskAssignee(ctx, assign)
 	if err != nil {
 		return nil, err
 	}
@@ -30,6 +30,10 @@ func (s *Service) AssignTask(ctx context.Context, tok *store.Token, slug, concep
 	}
 	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
+		return nil, err
+	}
+	// The caller's right on the bundle is judged; the addressee's grant on it is the last check before the write.
+	if err := addresseeGranted(account, b); err != nil {
 		return nil, err
 	}
 	// The key is edited line by line, never re-marshalled, as the editor does: the status and the rank of a

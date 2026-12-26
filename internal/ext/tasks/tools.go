@@ -95,7 +95,7 @@ type taskCreateInput struct {
 	Path        string   `json:"path"`
 	DependsOn   []string `json:"depends_on"`
 	Body        string   `json:"body"`
-	// Assign is the addressee: the login of an account of the installation; absent, the task is whoever asks'.
+	// Assign is the addressee: the login of an account of the installation that holds a grant on the bundle; absent, the task is whoever asks'.
 	Assign string `json:"assign"`
 }
 

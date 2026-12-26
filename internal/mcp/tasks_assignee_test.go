@@ -24,12 +24,16 @@ func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenWriter])
 	const password = "correct horse battery staple"
-	for _, slug := range []string{opsBundle, "other"} {
+	for _, slug := range []string{opsBundle, "other", "zeta"} {
 		f.put(t, slug, "notes/plain", "---\ntype: Note\n---\nNot a task.\n")
 	}
-	// Two accounts of the installation on both bundles, and a token made for one of them by an administrator.
-	for _, login := range []string{"bob", "ada"} {
-		_, err := f.svc.Console().AddUserAs(t.Context(), "cli:user", login, password, service.RoleUser, []string{opsBundle, "other"})
+	// Three accounts of the installation: two on both bundles — bob on the third too, which the token made for it is
+	// not given —, and a stranger on the first alone; and a token made for bob by an administrator.
+	for _, a := range []struct {
+		login string
+		slugs []string
+	}{{"bob", []string{opsBundle, "other", "zeta"}}, {"ada", []string{opsBundle, "other"}}, {"stranger", []string{opsBundle}}} {
+		_, err := f.svc.Console().AddUserAs(t.Context(), "cli:user", a.login, password, service.RoleUser, a.slugs)
 		require.NoError(t, err)
 	}
 	_, err := f.svc.Console().AddUser(t.Context(), "cli:user", "admin", password)
@@ -65,6 +69,17 @@ func TestTaskToolsCarryAnAddressee(t *testing.T) {
 	// task_update assigns and clears: a login sets it, an empty string clears it, an account the installation
 	// has not is refused, and the action without its login is an invalid argument.
 	e.must(toolTaskCreate, `{"bundle":"other","title":"For anyone","path":"tasks/anyone"}`)
+	// An account that holds no grant on the bundle is refused by task_create and by an assign alike, the login
+	// and the bundle named, and nothing is written: the task would never stand in that account's listing.
+	for _, call := range []struct{ tool, args string }{
+		{toolTaskCreate, `{"bundle":"other","title":"For a stranger","assign":"stranger"}`},
+		{toolTaskUpdate, `{"bundle":"other","path":"tasks/anyone","action":"assign","assign":"stranger"}`},
+	} {
+		refused := e.fails(call.tool, call.args)
+		assert.Contains(t, refused, "stranger", call.args)
+		assert.Contains(t, refused, "bundle other", call.args)
+	}
+	assert.NotContains(t, rowsOf(e.must(toolTaskList, `{"bundle":"other","status":"all"}`)), "tasks/for-a-stranger", "nothing was written")
 	assert.NotContains(t, rowsOf(e.must(toolTaskList, `{"bundle":"other"}`))["tasks/anyone"], "assign", "a task addressed to nobody carries no assign")
 	updated := e.must(toolTaskUpdate, `{"bundle":"other","path":"tasks/anyone","action":"assign","assign":"ada"}`)
 	assert.Equal(t, "open", updated[keyStatus])

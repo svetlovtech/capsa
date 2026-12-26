@@ -53,6 +53,9 @@ type OpenAI struct {
 	host string
 	// backoff is the base wait between retries.
 	backoff time.Duration
+	// after is the timer the wait between two attempts goes by, time.After; a test of the package replaces it with a
+	// clock of its own, as it does backoff.
+	after func(time.Duration) <-chan time.Time
 	// attempts is OpenAIConfig.Attempts, the default applied.
 	attempts int
 }
@@ -100,7 +103,7 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	if attempts <= 0 {
 		attempts = maxAttempts
 	}
-	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second, attempts: attempts, host: usage.HostOf(cfg.BaseURL)}, nil
+	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second, after: time.After, attempts: attempts, host: usage.HostOf(cfg.BaseURL)}, nil
 }
 
 // Name identifies the provider by its model.
@@ -240,7 +243,7 @@ func (p *OpenAI) withRetries(ctx context.Context, want int, ask func() ([][]floa
 			select {
 			case <-ctx.Done():
 				return nil, fmt.Errorf("embeddings cancelled: %w", ctx.Err())
-			case <-time.After(wait):
+			case <-p.after(wait):
 			}
 		}
 		vecs, err := ask()

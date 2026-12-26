@@ -33,7 +33,7 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	}
 	// The addressee too is judged before anything is written: a task addressed to an account the installation
 	// has not would be the dead note the addressee exists to end.
-	assign, err := s.taskAssignee(ctx, in.Assign)
+	assign, account, err := s.taskAssignee(ctx, in.Assign)
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +49,10 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 		return nil, err
 	}
 	if err := s.pathIsFree(ctx, repo, b, p); err != nil {
+		return nil, err
+	}
+	// The caller's right on the bundle is judged; the addressee's grant on it is the last check before the write.
+	if err := addresseeGranted(account, b); err != nil {
 		return nil, err
 	}
 	// The bundle is resolved and the path was just read as free: the write is
@@ -73,24 +77,37 @@ func taskCreateDetail(deps []string, assign string) map[string]any {
 }
 
 // taskAssignee is the addressee of a new task and of an assign: a login, as the accounts of the installation are
-// named, and an account the installation has. Empty is no addressee. Another form, or an account nobody has, is
-// ErrInvalidTask naming the login; a failure of the read is the read's.
-func (s *Service) taskAssignee(ctx context.Context, assign string) (string, error) {
+// named, and an account the installation has. Empty is no addressee, and no account. Another form, or an account
+// nobody has, is ErrInvalidTask naming the login; a failure of the read is the read's. The account is answered
+// with its login, that its grant on the task's bundle is judged once the bundle is in hand (addresseeGranted).
+func (s *Service) taskAssignee(ctx context.Context, assign string) (string, *store.User, error) {
 	login := normalizeLogin(assign)
 	if login == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	if !ValidLogin(login) {
-		return "", fmt.Errorf("%w: the addressee is not a login: %d bytes", ErrInvalidTask, len(login))
+		return "", nil, fmt.Errorf("%w: the addressee is not a login: %d bytes", ErrInvalidTask, len(login))
 	}
-	_, err := s.console.userByLogin(ctx, login)
+	u, err := s.console.userByLogin(ctx, login)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return "", fmt.Errorf("%w: the installation has no account %s", ErrInvalidTask, login)
+		return "", nil, fmt.Errorf("%w: the installation has no account %s", ErrInvalidTask, login)
 	case err != nil:
-		return "", wrap("task addressee", err)
+		return "", nil, wrap("task addressee", err)
 	}
-	return login, nil
+	return login, u, nil
+}
+
+// addresseeGranted judges, the bundle in hand, that the addressee is given the task's bundle: an account is shown
+// the bases its grants give, so a task addressed to an account that holds none on the bundle would never stand in
+// its listing. A grant at any level admits — read, write or owner — and an administrator's role on every base: it
+// is not made a member, it has every base. nil is no addressee: the clearing of one asks no grant. A bundle the
+// write would create has given nobody a grant: an administrator alone is named there.
+func addresseeGranted(u *store.User, b *store.Bundle) error {
+	if u == nil || u.Role == store.RoleAdmin || slices.ContainsFunc(u.Bundles, func(g store.Grant) bool { return g.ID == b.ID }) {
+		return nil
+	}
+	return fmt.Errorf("%w: the account %s holds no grant on the bundle %s", ErrInvalidTask, u.Login, b.Slug)
 }
 
 // addressee is a task's addressee as the store keeps it, and whether the file carries the key in a form that is not one
