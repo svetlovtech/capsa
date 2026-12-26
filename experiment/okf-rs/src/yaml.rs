@@ -254,6 +254,10 @@ fn node_from(
         }
         other => return Err(YamlError(format!("line {line}: unexpected {other:?}"))),
     }
+    // go-yaml dates a block collection from its first key or item: the crate's marker is later.
+    if let Some(first) = n.content.first() {
+        n.line = first.line;
+    }
     if n.anchor != 0 {
         anchors.insert(n.anchor, n.clone());
     }
@@ -472,7 +476,7 @@ pub fn parse_timestamp(s: &str, strict: bool) -> Option<Time> {
             nano += c.to_digit(10)? * 10u32.pow(8 - i as u32);
         }
         t.nano = nano;
-        rest = &rest[n..];
+        rest = &rest[n + 1..];
     }
     if strict && rest.is_empty() {
         return None;

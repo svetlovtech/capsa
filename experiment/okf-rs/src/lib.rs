@@ -806,7 +806,7 @@ mod concept_tests {
         let mut s = String::from("---\ntype: Note\ntitle: Joy\ntags: [a, b]\nstatus: draft\n");
         s.push_str("stale_after: 2026-12-31\nverified:\n  - by: human:x\n");
         s.push_str("    at: 2026-12-01T00:00:00Z\nsources:\n  - resource: r1\n    id: i1\n");
-        s.push_str("sources:\n  - resource: r1\n    id: i1\n---\nBody [l](x.md)\n");
+        s.push_str("---\nBody [l](x.md)\n");
         s
     }
 
