@@ -732,7 +732,7 @@ mod tests {
             v.get("b"),
             Some(&Value::Seq(vec![Value::Int(1), Value::Int(2),]))
         );
-        assert_eq!(n.content[4].content[0].line, 4);
+        assert_eq!(n.content[5].content[0].line, 4);
     }
 
     fn day(y: i32, m: u32, d: u32) -> Time {
