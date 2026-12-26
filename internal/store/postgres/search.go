@@ -353,9 +353,14 @@ const theRowKey = `b.slug COLLATE "C", c.path COLLATE "C", k.ord`
 // flattening it into a join it may turn around — because `deleted_at` is a column the statistics do not know until the table is analysed
 // again: a live concept is estimated as one row, and the planner would begin from the concepts, read the chunks through their key and sort
 // them, the index serving nothing of the order. The plan tests pin the vector search's walk of its index.
+//
+// hitHeader is the concept's data as a hit carries it: its header, without the source and the body, projected in one JSONB operation —
+// the whole file of a long concept would otherwise travel to the service once for every matching chunk. What a hit reads of the data
+// is its head (hits); the body's head is read beside it, from the column itself.
 const (
+	hitHeader  = `(c.data - ARRAY['content','body','frontmatter','tags','link_paths','created_by','superseded_by']::text[])`
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
-	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, c.data, ` + bodyHead + `,`
+	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, ` + hitHeader + `, ` + bodyHead + `,`
 	hitFrom    = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
 	rankedFrom = ` FROM chunks k JOIN LATERAL (SELECT ` + conceptColumns + ` FROM concepts c
 		WHERE c.id = k.concept_id AND c.deleted_at IS NULL OFFSET 0) c ON true JOIN bundles b ON b.id = c.bundle_id`
