@@ -45,6 +45,10 @@ test('with no state the draw is at rest, and the shaders read the state as facto
   assert.match(engine, /if \(iSeen < 0\.5\) gl_Position = vec4\(0\.0, 0\.0, 2\.0, 1\.0\);/)
   assert.match(engine, /vec3 own = mix\(vColor, vec3\(1\.0, 0\.93, 0\.82\), vWarm\);/)
   assert.match(engine, /\) \* vGlow;/)
+  // A haze's coefficient reaches the shader as it is written: put into the source at too few decimal places, 0.125 was drawn as 0.1.
+  const haze = Number(engine.match(/^const HAZE = ([\d.]+) /m)[1])
+  const places = Number(engine.match(/\$\{HAZE\.toFixed\((\d)\)\}/)[1])
+  assert.equal(haze.toFixed(places), String(haze), 'the shader reads HAZE to its last digit')
   assert.match(engine, /draw = \{ seen: new Float32Array\(n\)\.fill\(1\), grow: new Float32Array\(n\)\.fill\(1\), glow: new Float32Array\(n\)\.fill\(1\), warm: new Float32Array\(n\) \}/)
   // A hollow of the page's frame stands beside the node's own status, in the one place the flags are written.
   assert.match(engine, /flags\[i\] = \(nodes\[i\]\.status === 'deprecated' \|\| \(frameState && frameState\.hollow && frameState\.hollow\[i\]\) \? HOLLOW : 0\)/)

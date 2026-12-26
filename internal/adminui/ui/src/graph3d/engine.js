@@ -201,7 +201,7 @@ varying float vLit;
 varying float vDim;
 void main() {
   float d = length(vUv);
-  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE.toFixed(1)} * vLit * vDim;
+  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE.toFixed(3)} * vLit * vDim;
   gl_FragColor = vec4(vColor * a, a);
 }`
 // The distant field: faint points on a sphere beyond the galaxy, one object
