@@ -159,15 +159,34 @@ func (s *Store) writeOnce(ctx context.Context, c *store.Concept, b *store.Bundle
 		// read of nothing else.
 		res = store.UpsertConceptResult{}
 	}
-	if o.Audit != nil {
-		// A refused write carries its audit row too (the row is the request's last entry, under
-		// the same condition), so it changed the feed as a landed write did.
+	if o.Audit != nil && !refusedWrite(err) {
+		// A landed write wakes the feed's readers: its audit row is the row the feed gains. A refusal —
+		// one of the store's answers of a write it refused in the transaction — wrote no row (the row is
+		// rolled back with the transaction), and wakes nobody. Any other error — the connection failed at
+		// the commit, or after it — is an outcome the store could not know: the write may have landed, and
+		// the readers then read the truth and the truth alone.
 		s.wakeFeed()
 	}
 	if err == nil && revived {
 		s.broughtBack()
 	}
 	return res, read, err
+}
+
+// refusedWrite reports whether err is one of the store's refusals of a concept write: an error the store declares
+// for a write it refused in the transaction. Nothing of such a write stands — its row is rolled back with the
+// transaction — so the feed holds nothing new and a wake would send every reader down it for nothing. A failure
+// of the connection, at the commit or after it, is none of these: the write may have landed.
+func refusedWrite(err error) bool {
+	return errors.Is(err, store.ErrVersionConflict) ||
+		errors.Is(err, store.ErrLeaseHeld) ||
+		errors.Is(err, store.ErrNotFound) ||
+		errors.Is(err, store.ErrBadTaskAssign) ||
+		errors.Is(err, store.ErrInvalidAsset) ||
+		errors.Is(err, store.ErrListingMoved) ||
+		errors.Is(err, store.ErrAssetNamed) ||
+		errors.Is(err, store.ErrAssetMoved) ||
+		errors.Is(err, store.ErrMoved)
 }
 
 // writeIn is one concept written in a transaction the caller owns — writeOnce's own, or a list's
@@ -391,7 +410,8 @@ func (s *Store) UpsertConceptsIn(ctx context.Context, ws []store.ConceptWrite, b
 		texts[i], audited = handoff, audited || ws[i].Options.Audit != nil
 	}
 	wake := func() {
-		// A refused write carries its audit row too (writeOnce), so it changed the feed as a landed one did.
+		// The list's wake is its own, and every audited outcome tells the feed; the refusal's rule is the
+		// single write's (writeOnce), and the list is not held to it here.
 		if audited {
 			s.wakeFeed()
 		}
