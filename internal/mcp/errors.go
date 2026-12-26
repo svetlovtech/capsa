@@ -41,9 +41,15 @@ func (s *Server) require(ctx context.Context, scope string) (*store.Token, *gomc
 		return nil, fail("", errNoToken)
 	}
 	if !tok.HasScope(scope) {
-		return nil, fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope))
+		return nil, fail("", errNoScope(tok, scope))
 	}
 	return tok, nil
+}
+
+// errNoScope is the refusal of a token without the scope a call needs, on every path of the door:
+// it names the next step — memory_whoami shows the token's rights, and the scope is the operator's.
+func errNoScope(tok *store.Token, scope string) error {
+	return fmt.Errorf("this token (%s) has no %q scope; memory_whoami shows its rights, the operator grants the scope", tok.Name, scope)
 }
 
 // fail is the isError answer for a service error: its text names the tool and the cause, and nothing

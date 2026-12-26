@@ -41,9 +41,9 @@ var (
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
-			"path that task; renewed:true when this token already holds it; under a lease. Call again before lease_expires_at; close with task_update. " +
-			"context:true adds what the memory holds on it.",
+		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix, path that task; " +
+			"task:null when none is claimable: empty, blocked, addressed to another account or held; task_list shows them; " +
+			"renewed:true when this token already holds it. Call again before lease_expires_at; close with task_update.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
