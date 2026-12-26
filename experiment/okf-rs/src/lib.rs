@@ -622,10 +622,14 @@ pub fn parse_concept(id: &str, dir: &str, content: &[u8]) -> Result<Option<Conce
         return Ok(None);
     };
     let node = yaml::parse(&front.text()).map_err(|e| format!("okf: {id}: frontmatter: {e}"))?;
-    let fm = match yaml::decode(&node).map_err(|e| format!("okf: {id}: frontmatter: {e}"))? {
+    let pairs = match yaml::decode(&node).map_err(|e| format!("okf: {id}: frontmatter: {e}"))? {
         yaml::Value::Map(pairs) => pairs,
         _ => return Ok(None),
     };
+    let fm: Vec<(String, yaml::Value)> = pairs
+        .into_iter()
+        .map(|(k, v)| (as_str(&k).unwrap_or_default().to_string(), v))
+        .collect();
     let lookup = |key: &str| fm_get(&fm, key);
     if lookup("type")
         .and_then(|v| as_str(v))
@@ -671,7 +675,7 @@ pub fn parse_concept(id: &str, dir: &str, content: &[u8]) -> Result<Option<Conce
 }
 
 /// The value under a key of the frontmatter.
-fn fm_get(fm: &[(String, yaml::Value)], key: &str) -> Option<&yaml::Value> {
+fn fm_get<'a>(fm: &'a [(String, yaml::Value)], key: &str) -> Option<&'a yaml::Value> {
     fm.iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 

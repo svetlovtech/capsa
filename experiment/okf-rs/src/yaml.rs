@@ -11,7 +11,8 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use yaml_rust2::parser::{Event, Parser, TScalarStyle};
+use yaml_rust2::parser::{Event, Parser, Tag};
+use yaml_rust2::scanner::TScalarStyle;
 
 /// The short tags of the YAML core schema.
 pub const NULL_TAG: &str = "!!null";
@@ -154,29 +155,30 @@ fn days_in_month(y: i32, m: u32) -> u32 {
     }
 }
 
+/// The next event of the parser and its line, from one as go-yaml counts it.
+type Next<'a> = dyn FnMut() -> Result<(Event, usize), YamlError> + 'a;
+
 /// Parses the one document of a text into the node tree.
 pub fn parse(text: &str) -> Result<Node, YamlError> {
     let mut p = Parser::new_from_str(text);
-    let (ev, line) = next(&mut p)?;
+    let mut next = || -> Result<(Event, usize), YamlError> {
+        let (ev, mark) = p.next_token().map_err(|e| YamlError(format!("{e}")))?;
+        Ok((ev, mark.line + 1))
+    };
+    let (ev, line) = next()?;
     let (ev, line) = match ev {
-        Event::StreamStart => next(&mut p)?,
+        Event::StreamStart => next()?,
         other => (other, line),
     };
     let (ev, line) = match ev {
-        Event::DocumentStart => next(&mut p)?,
+        Event::DocumentStart => next()?,
         other => (other, line),
     };
     let mut anchors = HashMap::new();
-    node_from(&mut p, ev, line, &mut anchors)
+    node_from(&mut next, ev, line, &mut anchors)
 }
 
-/// The next event and its line, from one as go-yaml counts it.
-fn next(p: &mut Parser) -> Result<(Event, usize), YamlError> {
-    let (ev, mark) = p.next_token().map_err(|e| YamlError(format!("{e}")))?;
-    Ok((ev, mark.line + 1))
-}
-
-fn tag_of(tag: Option<&yaml_rust2::Tag>) -> String {
+fn tag_of(tag: Option<&Tag>) -> String {
     let Some(t) = tag else {
         return String::new();
     };
@@ -189,7 +191,7 @@ fn tag_of(tag: Option<&yaml_rust2::Tag>) -> String {
 
 /// Composes a node from the event that opened it; its children follow it in the parser.
 fn node_from(
-    p: &mut Parser,
+    next: &mut Next,
     ev: Event,
     line: usize,
     anchors: &mut HashMap<usize, Node>,
@@ -226,11 +228,11 @@ fn node_from(
                 t => t,
             };
             loop {
-                let (ev, l) = next(p)?;
+                let (ev, l) = next()?;
                 if matches!(ev, Event::SequenceEnd) {
                     break;
                 }
-                n.content.push(node_from(p, ev, l, anchors)?);
+                n.content.push(node_from(next, ev, l, anchors)?);
             }
         }
         Event::MappingStart(anchor, tag) => {
@@ -241,13 +243,13 @@ fn node_from(
                 t => t,
             };
             loop {
-                let (ev, l) = next(p)?;
+                let (ev, l) = next()?;
                 if matches!(ev, Event::MappingEnd) {
                     break;
                 }
-                n.content.push(node_from(p, ev, l, anchors)?);
-                let (ev, l) = next(p)?;
-                n.content.push(node_from(p, ev, l, anchors)?);
+                n.content.push(node_from(next, ev, l, anchors)?);
+                let (ev, l) = next()?;
+                n.content.push(node_from(next, ev, l, anchors)?);
             }
         }
         other => return Err(YamlError(format!("line {line}: unexpected {other:?}"))),
@@ -390,13 +392,13 @@ fn parse_go_int(s: &str) -> Option<Value> {
         }
     }
     if neg {
-        if mag <= i128::from(i64::MAX) + 1 {
+        if mag <= u128::from(i64::MAX as u64) + 1 {
             let m = mag as i128;
             Some(Value::Int((-m) as i64))
         } else {
             None
         }
-    } else if mag <= i128::from(i64::MAX) {
+    } else if mag <= u128::from(i64::MAX as u64) {
         Some(Value::Int(mag as i64))
     } else if mag <= u128::from(u64::MAX) {
         Some(Value::Uint(mag as u64))
@@ -678,7 +680,7 @@ pub fn go_float_string(f: f64) -> String {
 mod tests {
     use super::*;
 
-    fn values(text: &str) -> Vec<(String, Value)> {
+    fn values(text: &str) -> Vec<(Value, Value)> {
         let node = parse(text).expect("a document");
         match decode(&node).expect("a value") {
             Value::Map(pairs) => pairs,
