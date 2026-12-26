@@ -171,9 +171,9 @@ func TestTheRoutesOfTheUsers(t *testing.T) {
 	// bearer with it is answered — audited under the bearer's name.
 	status, member := openAs(t, mux, "amy", second, "127.0.0.5:4000")
 	require.Equal(t, http.StatusNoContent, status)
-	robot, _, err := svc.CreateToken(t.Context(), nameTest, "robot", []string{store.ScopeAdmin}, nil)
+	robot, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "robot", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for _, c := range []struct {
 		method, path, body string
@@ -194,7 +194,7 @@ func TestTheRoutesOfTheUsers(t *testing.T) {
 	// An admin token restricted to a base is refused by all six, as by every route of the whole installation: it
 	// lists no user, makes none and replaces no password — an administrator's the least, by which a login would
 	// walk around the restriction. Each is 403 before anything is read or written.
-	limited, _, err := svc.CreateToken(t.Context(), nameTest, "limited", []string{store.ScopeAdmin}, []string{"own"})
+	limited, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "limited", []string{store.ScopeAdmin}, []string{"own"})
 	require.NoError(t, err)
 	for _, c := range []struct{ method, path, body string }{
 		{http.MethodGet, users, ""},

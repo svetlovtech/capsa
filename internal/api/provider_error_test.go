@@ -46,9 +46,9 @@ func TestAdminSearchNamesTheClassOfAProvidersFailure(t *testing.T) {
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for path, body := range map[string]string{"a": "canary one", "b": "canary two"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slugOps, path, "---\ntype: Note\n---\n"+body+"\n")

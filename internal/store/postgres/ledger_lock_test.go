@@ -15,7 +15,7 @@ import (
 // The ledger's work runs on the connection that holds the lock: a pool of one connection is not left waiting for
 // a second. The call is bounded, so a wait is a failure and not a hang.
 func TestApplyRunsOnTheConnectionThatHoldsTheLock(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(t.Context(), unlockTimeout)
 	defer cancel()
@@ -29,7 +29,7 @@ func TestApplyRunsOnTheConnectionThatHoldsTheLock(t *testing.T) {
 // A constraint trigger that waits for the commit raises at the commit: the migration failed, by its code alone —
 // the exception's text is a literal of the file — and nothing of it stays.
 func TestARefusalAtTheCommitIsTheMigrationsAndCarriesNoMessage(t *testing.T) {
-	pg := testdb.NewPG(t)
+	pg := testdb.BarePG(t)
 	db := pg.DB(t)
 	const literal = "a-literal-nobody-may-see-91c4"
 	fsys := files(map[string]string{

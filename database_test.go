@@ -35,7 +35,7 @@ func hasLedgerTable(t *testing.T, db *sql.DB) bool {
 // What a database is, read and left as it stands: a database no capsa started on has every migration pending and
 // no ledger's table after the reading; the door's pass brings it to the head, and the reading says so.
 func TestInspectDatabaseReadsAndChangesNothing(t *testing.T) {
-	p := doorDatabase(t)
+	p := bareDoorDatabase(t)
 	db := p.DB(t)
 
 	facts, state, err := InspectDatabase(t.Context(), p.URL)
@@ -60,7 +60,7 @@ func TestInspectDatabaseReadsAndChangesNothing(t *testing.T) {
 // A missing extension and a library not loaded are facts, not errors: what refuses them is the door.
 func TestInspectDatabaseReadsWhatIsMissingAsAFact(t *testing.T) {
 	t.Run("no extension installed", func(t *testing.T) {
-		p := testdb.NewPG(t)
+		p := testdb.BarePG(t)
 		facts, state, err := InspectDatabase(t.Context(), p.URL)
 		require.NoError(t, err)
 		assert.Empty(t, facts.Extensions)

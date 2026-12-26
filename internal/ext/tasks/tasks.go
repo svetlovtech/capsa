@@ -1,14 +1,17 @@
 // Package tasks is the Tasks plugin of capsa, compiled in: tasks with a lease, claimed and closed by
 // agents, and the Board that lists them. The package is the contract's place for a plugin
-// (docs/plugins-contract.md §5): it imports the sdk, okf, the door that mounts its tools (internal/mcp)
-// and — while the domain stands in the service — the service and the store's types it answers with, and
-// never a sibling plugin. Its rule on the Task type and its five tools are what it brings; the tools'
-// rows are built for the door at the mount, and its routes and its passes are mounted by the doors that
-// own them.
+// (docs/plugins-contract.md §5): it imports the sdk, okf, the doors that mount its tools, its routes and its
+// passes (internal/mcp, internal/api, internal/worker) and — while the domain stands in the service — the
+// service and the store's types it answers with, and never a sibling plugin. Its rule on the Task type, its
+// five tools, its seventeen routes and its two passes are what it brings; the tools' rows are built for the
+// door at the mount, the routes' rows for the door at the table's every build, and the passes' rows for the
+// door that owns the worker's list.
 package tasks
 
 import (
+	"github.com/svetlovtech/capsa/internal/api"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/worker"
 	"github.com/svetlovtech/capsa/okf"
 	"github.com/svetlovtech/capsa/sdk"
 )
@@ -48,3 +51,7 @@ func (*Plugin) Tools(door mcp.Door) []mcp.ToolLine {
 }
 
 var _ mcp.ToolGroup = (*Plugin)(nil)
+
+var _ api.Routes = (*Plugin)(nil)
+
+var _ worker.Passes = (*Plugin)(nil)

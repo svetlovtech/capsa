@@ -1,11 +1,8 @@
 package store
 
-// The types the service and the transports exchange with the store, frozen:
-// the names and fields the service already
-// used. The `db` tags are inert here — a node's properties are read
-// through decode.go — and go when nothing needs them to remember it.
+// The types the service and the transports exchange with the store.
 // A time is a time.Time at millisecond precision, UTC: the store keeps
-// an instant as an i64 of milliseconds since the epoch (decode.go).
+// an instant as an i64 of milliseconds since the epoch.
 
 import (
 	"encoding/json"
@@ -55,6 +52,10 @@ type Bundle struct {
 	// from a slug at a request (store.DatabaseName makes the one a base is given at its making). No answer carries
 	// it: a transport names a base by its slug and its id.
 	Database string `json:"-"`
+	// Made is true of a bundle the service itself made before the concept's request — a base in a database of its
+	// own. Set by the service on the bundle it hands a write. In the home the service makes none, and the store's
+	// answer says whether the write's request did (UpsertConceptResult.BundleCreated).
+	Made bool `json:"-"`
 }
 
 // BundleWithCount is a bundle with its counts: the concepts under it, the
@@ -113,10 +114,16 @@ type Concept struct {
 	// Rank is a Task's place in the board's order — the file's
 	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
 	// it carries none: the write then gives a new task its `created_at` and
-	// leaves a stored one as it is (task_rank.go, taskRankProps). The queue
+	// leaves a stored one as it is (task_rank.go). The queue
 	// hands out the lowest rank first. A concept of another type
 	// carries none.
 	Rank *int64
+	// Assignee is a Task's addressee: the login of an account of the installation, as its file's `x-capsa-assign`
+	// names it (okf.AssignKey), and empty when the task is addressed to nobody — whoever asks may claim it. A
+	// concept of another type carries none. AssigneeBad says the file carries the key in another form than one
+	// login as the accounts are named: the one write refuses it (ErrBadTaskAssign), as the linter warns.
+	Assignee    string
+	AssigneeBad bool
 }
 
 // UpsertConceptResult tells what a concept write did.
@@ -126,6 +133,10 @@ type UpsertConceptResult struct {
 	Version int   `json:"version"`
 	// Created is true when the concept did not exist before the write.
 	Created bool `json:"created"`
+	// BundleCreated is true when this request made the bundle's row: the bundle came as a draft — one no request
+	// had stored — and the write, not another request meanwhile, inserted it. False when the bundle stood, and
+	// under a standing bundle whatever the write did. A list is one request: its answer is on every item.
+	BundleCreated bool `json:"bundle_created,omitempty"`
 	// Note is the handoff the write left in the task's journal
 	// (WriteOptions.Handoff), as its own request wrote it. nil when the
 	// write carried none — and when it changed nothing, which writes no
@@ -173,8 +184,7 @@ type WriteOptions struct {
 	// concept, whoever holds it: the janitor's rule, and the rule the service
 	// gives a writer that carries no token of its own — such a writer holds
 	// no lease, so no lease is its own. A lease that ran out does not refuse
-	// it: the task is free, as it is to a claim. The two rules are journal
-	// 021's pair (lease.go).
+	// it: the task is free, as it is to a claim. The two rules are a pair.
 	AnyLeaseRefuses bool
 	// Imported marks the version the write makes as an import's. The content
 	// of the newest marked version is the base the next import decides by
@@ -333,10 +343,8 @@ type StaleFilter = sdk.StaleFilter
 
 // The stale filters' names, the sdk's.
 const (
-	StaleAny      = sdk.StaleAny
-	StaleOnly     = sdk.StaleOnly
-	StaleExclude  = sdk.StaleExclude
-	StaleNamedAny = sdk.StaleNamedAny
+	StaleOnly    = sdk.StaleOnly
+	StaleExclude = sdk.StaleExclude
 )
 
 // Hit is one chunk a search returned.
@@ -430,6 +438,15 @@ type Change struct {
 	// "" the home's log. A page over several logs alone writes it, so over
 	// one log a row is as it always was.
 	Log string `json:"log,omitempty"`
+}
+
+// QueryLogMarks is what a logged search says of its own answer: LowConfidence,
+// the search's own signal — the word leg's doubt, or the nearest words alone —
+// and Similar, that the nearest words alone answered, so nothing was found.
+// A row logged without marks is neither weak nor similar to a reader.
+type QueryLogMarks struct {
+	LowConfidence bool
+	Similar       bool
 }
 
 // QueryLogEntry is one logged search. Hits are the keys (`slug/path`) of the
@@ -630,7 +647,7 @@ type ClaimedTaskRow struct {
 	// Version is the task's version when the lease was taken.
 	Version int
 	// Notes is the head of the task's journal as the claim's own request
-	// read it back: the newest notes, at most ClaimNotes, newest first —
+	// read it back: the newest notes first, as many as that request asked for —
 	// nil when the task has none (the task journal, task_notes.go).
 	Notes []TaskNote
 }
@@ -673,6 +690,9 @@ type TypedQuery struct {
 	Statuses []string
 	// After lists the paths after it: the cursor of a previous page.
 	After string
+	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
+	// named; empty asks for every task, whatever its addressee.
+	Assignee string
 	// Limit caps the page (0 and less: 50).
 	Limit int
 }
@@ -695,6 +715,8 @@ type TypedConcept struct {
 	// Rank is a Task's place in the board's order; nil for a concept
 	// of another type and for a task written before the rank existed.
 	Rank *int64
+	// Assignee is the task's addressee — a login — and empty when the task is addressed to nobody or is not a task.
+	Assignee string
 }
 
 // DependencyEdge is one depends_on edge with the status of its target: what

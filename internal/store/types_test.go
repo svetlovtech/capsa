@@ -14,7 +14,7 @@ import (
 // write may carry one, and its result names the note it wrote. An
 // asset's row rides a write too, before the handoff's field.
 func TestFrozenTypesKeepTheirFields(t *testing.T) {
-	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "Note"}, fieldNames[UpsertConceptResult]())
+	assert.Equal(t, []string{"ID", "Changed", "Version", "Created", "BundleCreated", "Note"}, fieldNames[UpsertConceptResult]())
 	assert.Equal(t, []string{"ExpectedVersion", "MustNotExist", "ExceptLeaseOf", "AnyLeaseRefuses", "Imported", "Chunks", "Links", "Audit", "Asset", "Handoff"}, fieldNames[WriteOptions]())
 	assert.Equal(t, []string{"Kind", "Path"}, fieldNames[LinkInput]())
 }

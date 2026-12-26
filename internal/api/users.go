@@ -88,7 +88,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
 	}
-	users, err := h.svc.ListUsers(r.Context())
+	users, err := h.svc.Console().ListUsers(r.Context())
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -111,7 +111,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	u, err := h.svc.AddUserAs(r.Context(), adminActor(r), req.Login, req.Password, req.Role, req.Bundles)
+	u, err := h.svc.Console().AddUserAs(r.Context(), adminActor(r), req.Login, req.Password, req.Role, req.Bundles)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -130,7 +130,7 @@ func (h *Handler) userPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login := r.PathValue(keyLogin)
-	n, err := h.svc.SetUserPassword(r.Context(), adminActor(r), login, req.Password, false)
+	n, err := h.svc.Console().SetUserPassword(r.Context(), adminActor(r), login, req.Password, false)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -150,7 +150,7 @@ func (h *Handler) userRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login := r.PathValue(keyLogin)
-	if err := h.svc.SetUserRole(r.Context(), adminActor(r), login, req.Role); err != nil {
+	if err := h.svc.Console().SetUserRole(r.Context(), adminActor(r), login, req.Role); err != nil {
 		respond(w, nil, err)
 		return
 	}
@@ -169,11 +169,11 @@ func (h *Handler) userBundles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login := r.PathValue(keyLogin)
-	if err := h.svc.SetUserBundles(r.Context(), adminActor(r), login, req.Bundles); err != nil {
+	if err := h.svc.Console().SetUserBundles(r.Context(), adminActor(r), login, req.Bundles); err != nil {
 		respond(w, nil, err)
 		return
 	}
-	grants, err := h.svc.UserGrants(r.Context(), login)
+	grants, err := h.svc.Console().UserGrants(r.Context(), login)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -196,7 +196,7 @@ func (h *Handler) userDisabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login := r.PathValue(keyLogin)
-	n, err := h.svc.SetUserDisabled(r.Context(), adminActor(r), login, req.Disabled)
+	n, err := h.svc.Console().SetUserDisabled(r.Context(), adminActor(r), login, req.Disabled)
 	if err != nil {
 		respond(w, nil, err)
 		return

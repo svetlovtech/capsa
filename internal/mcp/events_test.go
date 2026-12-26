@@ -187,7 +187,7 @@ func TestEventsPollHoldsTheTokensRestriction(t *testing.T) {
 	f := newFixture(t)
 	f.put(t, opsBundle, "hosts/a", "---\ntype: Host\n---\nA.\n")
 	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	_, _, own := pollCall(t, f.endpoint(t, restricted), `{"name":"memory.changed","cursor":"0"}`)
 	require.Nil(t, own.Error)
@@ -220,7 +220,7 @@ func TestEventsPollHoldsTheTokensRestriction(t *testing.T) {
 // without the read scope is Forbidden.
 func TestEventsPollRefusesAsTheExtensionSays(t *testing.T) {
 	f := newFixture(t)
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "writer-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "writer-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, token, params string

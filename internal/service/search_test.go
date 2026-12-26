@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -23,7 +22,7 @@ import (
 
 func quietService(t *testing.T, provider embed.Provider, cfg Config) *Service {
 	t.Helper()
-	return New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
+	return New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), cfg)
 }
 
 // seedMany stores n single-chunk concepts that all match the query words.
@@ -241,9 +240,9 @@ func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
 	assert.Equal(t, []string{"kb/one#0", "own/uno#0"}, named(diversify(hits, 4)), "a chunk of each stays")
 	assert.Equal(t, []string{"kb/one", "own/uno"}, hitKeys(hits), "the log's keys name each base")
 
-	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 	st := searchState{mode: ModeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
-	res := svc.hitsView(&st, time.Now())
+	res := svc.search.hitsView(&st, time.Now())
 	placed := make([]string, 0, len(res.Hits))
 	for _, h := range res.Hits {
 		placed = append(placed, h.Source)
@@ -599,7 +598,8 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 	// pass goes on to the third without coming back to it.
 	pass, err := svc.IndexPass(t.Context(), 3)
 	require.NoError(t, err, "a refused chunk is no failure of the pass")
-	assert.Equal(t, IndexResult{Embedded: 6, Failed: 1, First: errRefused, FailedPaths: []string{"b"}}, pass)
+	assert.Equal(t, IndexResult{Sent: 7, Embedded: 6, Failed: 1, First: errRefused, FailedPaths: []string{"b"}}, pass,
+		"seven chunks handed, each once: the refused batch's three are not counted again alone")
 	assert.Equal(t, []int{3, 3, 1, 1, 1, 1}, picky.calls,
 		"the first batch; the second, refused, then its three chunks alone; then the third: one call, the last chunk — the refused one is not asked for again")
 	pending, err := repo.ListPendingChunks(t.Context(), 10, "fake")
@@ -616,14 +616,14 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 	picky.calls = nil
 	pass, err = svc.IndexPass(t.Context(), 3)
 	require.ErrorIs(t, err, errRefused)
-	assert.Equal(t, IndexResult{Failed: 1, First: errRefused, FailedPaths: []string{"b"}}, pass)
+	assert.Equal(t, IndexResult{Sent: 1, Failed: 1, First: errRefused, FailedPaths: []string{"b"}}, pass)
 	assert.Equal(t, []int{1}, picky.calls, "once: the batch is that one chunk, not tried alone a second time")
 
 	// The model takes it now: it is embedded like any other chunk.
 	picky.off = true
 	pass, err = svc.IndexPass(t.Context(), 3)
 	require.NoError(t, err)
-	assert.Equal(t, IndexResult{Embedded: 1}, pass, "nothing refused, nothing to name")
+	assert.Equal(t, IndexResult{Sent: 1, Embedded: 1}, pass, "nothing refused, nothing to name")
 	n, err = repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)
 	assert.Zero(t, n)
@@ -650,7 +650,8 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, down)
 	assert.Contains(t, err.Error(), "embed pending chunks")
-	assert.Equal(t, IndexResult{Failed: indexProbe, First: down, FailedPaths: []string{"a", "b"}}, pass)
+	assert.Equal(t, IndexResult{Sent: 10, Failed: indexProbe, First: down, FailedPaths: []string{"a", "b"}}, pass,
+		"the batch was handed — its texts left for the provider — and the pass gave up: the second batch never was")
 	assert.Equal(t, append([]int{10}, slices.Repeat([]int{1}, indexProbe)...), picky.calls)
 	n, err := repo.ListPendingChunks(t.Context(), 100, "fake")
 	require.NoError(t, err)
@@ -661,7 +662,7 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	pass, err = svc.IndexPass(t.Context(), 2)
 	require.Error(t, err)
 	assert.Equal(t, []int{2, 1, 1}, picky.calls, "the batch, then each of its two chunks alone")
-	assert.Equal(t, IndexResult{Failed: 2, First: down, FailedPaths: []string{"a"}}, pass)
+	assert.Equal(t, IndexResult{Sent: 2, Failed: 2, First: down, FailedPaths: []string{"a"}}, pass)
 
 	// A batch of one is that one text, tried alone already: once.
 	picky.calls = nil
@@ -682,7 +683,7 @@ func TestIndexPassEndsWithTheCallersContext(t *testing.T) {
 	picky.at = 1 // the batch
 	pass, err := svc.IndexPass(ctx, 7)
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, IndexResult{}, pass)
+	assert.Equal(t, IndexResult{Sent: 7}, pass, "the batch was handed, and nothing came back")
 	assert.Equal(t, []int{7}, picky.calls, "the batch, and nothing alone after the caller's time ended")
 
 	// Alone, on the way: the first chunk of the batch was stored.
@@ -692,7 +693,7 @@ func TestIndexPassEndsWithTheCallersContext(t *testing.T) {
 	picky.calls, picky.at = nil, 3
 	pass, err = svc.IndexPass(ctx, 7)
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, IndexResult{Embedded: 1}, pass)
+	assert.Equal(t, IndexResult{Sent: 7, Embedded: 1}, pass)
 	assert.Equal(t, []int{7, 1, 1}, picky.calls, "the batch refused, one chunk alone stored, the next ended the time")
 	n, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)

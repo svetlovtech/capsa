@@ -16,7 +16,7 @@ const (
 	pinnedSingleArgs = `{"bundle":"notes","path":"pinned/one","content":"---\ntype: Note\ntitle: One\ndescription: The first pinned concept\nstatus: stable\n---\nOne body.\n"}`
 
 	// The answer's keys are in the order the wire carries them.
-	pinnedSingleAnswer = `{"bundle":"notes","changed":true,"created":true,"path":"pinned/one","status":"stable","trust_tier":"unverified","version":1}`
+	pinnedSingleAnswer = `{"bundle":"notes","bundle_created":true,"changed":true,"created":true,"path":"pinned/one","status":"stable","trust_tier":"unverified","version":1}`
 )
 
 // pinnedSingleProperties are the single shape's properties in memory_store's input schema, compact.

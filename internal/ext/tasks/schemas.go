@@ -11,7 +11,8 @@ const taskCreateSchema = `{
     "description": {"type": "string", "description": "One sentence: what it is; the work goes in body"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks to finish first, by id"},
-    "body": {"type": "string", "description": "The work, as markdown"}
+    "body": {"type": "string", "description": "The work, as markdown"},
+    "assign": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{1,64}$", "description": "The addressee: the login of an account of this installation given the bundle — an administrator on any; leave out for whoever asks"}
   },
   "required": ["bundle", "title"],
   "additionalProperties": false
@@ -20,13 +21,14 @@ const taskCreateSchema = `{
 const taskListSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "description": "The bundle to list; leave out only with assignee"},
+    "assignee": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{1,64}$", "description": "The account the tasks are addressed to: a login, or mine for the account your token was made for. With it, and no bundle: every bundle you read, by slug"},
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Tasks per page, 1 to 200; default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"}
   },
-  "required": ["bundle"],
+  "anyOf": [{"required": ["bundle"]}, {"required": ["assignee"]}],
   "additionalProperties": false
 }`
 
@@ -44,7 +46,6 @@ const taskClaimSchema = `{
     "context": {"type": "boolean", "description": "Also answer what the memory holds on the task: the concepts nearest to its title and its dependencies (one search)"}
   },
   "required": ["bundle"],
-  "oneOf": [{"required": ["path"]}, {"required": ["next"]}],
   "additionalProperties": false
 }`
 
@@ -53,7 +54,8 @@ const taskUpdateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "action": {"type": "string", "enum": ["complete", "fail", "cancel", "release", "reopen"]},
+    "action": {"type": "string", "enum": ["complete", "fail", "cancel", "assign", "release", "reopen"]},
+    "assign": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{0,64}$", "description": "With assign: the addressee's login, an account of this installation given the bundle; an empty string clears the addressee"},
     "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome)"},
     "handoff": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "With release alone: where you stopped and what is next, a note the next holder reads on the claim (1 to 2000 characters after trimming)"}
   },

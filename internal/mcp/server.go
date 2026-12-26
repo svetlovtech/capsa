@@ -1,7 +1,8 @@
-// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp,
-// and the bridge (`capsa mcp`) that carries a client's stdio to it. One SDK
-// server per scope set: a token's tools/list holds only the tools its scopes
-// allow, in a fixed order. docs/mcp.md is the contract.
+// Package mcp is capsa's MCP server: the tools over Streamable HTTP at /mcp;
+// the stdio bindings (`capsa mcp`, `capsa hub`) are `internal/mcp/hub/`, their
+// names kept in `stdio.go`. One SDK server per scope set: a token's tools/list
+// holds only the tools its scopes allow, in a fixed order. docs/mcp.md is the
+// contract.
 package mcp
 
 import (
@@ -29,6 +30,8 @@ import (
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // Options tunes the server.
@@ -58,7 +61,7 @@ type Options struct {
 
 // The cache hint is a minute: the catalog changes between deploys and with CAPSA_TOOLS.
 const (
-	DefaultMaxResultBytes = 32 << 10
+	DefaultMaxResultBytes = hub.DefaultMaxResultBytes
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
 	// cacheScopePrivate: the result depends on the token that asked.
@@ -76,8 +79,8 @@ const (
 	agreementOpening     = "capsa is the memory of this workspace. Work with it by %s rules, whatever the task."
 	ruleSearch           = "**Search before you decide.** At the start of any task — a problem, a change, a question — call `memory_search` with what it is about: it answers a listing — titles, ids and where it matched — and `memory_get` reads the one you need before you plan: what was hard to win once is written here; `memory_links` shows what is linked to it. fields naming text brings the passage into the search's answer."
 	ruleReadWhole        = "**Read whole what matters.** A document a decision rests on is read whole (`memory_get`) before the decision, never judged by its line in a listing."
-	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Never another tracker, never a file."
-	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass."
+	ruleTask             = "**A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Before you plan, ask what is addressed to you: `task_list` with `assignee: mine` and no bundle. Never another tracker, never a file."
+	ruleStore            = "**Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure; a link in its body is read from the concept's own folder, and one that starts with `/` from the bundle's root — from `coffee/a.md`, `x.md` is `coffee/x.md`, and `/tea/x.md` is `tea/x.md` from anywhere. Nothing waits for a later pass."
 	ruleOneFact          = "**One fact to one document.** A fact lives in one document, the one it belongs to: a search before a write finds it; never a second copy of it."
 	ruleSource           = "**Name the source.** A concept carries where its fact comes from: the `sources:` entries of its frontmatter, which a search filters by."
 	ruleTheStore         = "**capsa is the store.** Write into it with these tools; never a concept as a file to import later, never a sync."
@@ -209,7 +212,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
 	}))
-	return bearer.Wrap(s.svc, "", gate)
+	return bearer.Wrap(s.svc.Tokens(), "", gate)
 }
 
 // Serve runs the tools over t as tok until the stream ends or ctx does: a
@@ -507,7 +510,7 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 					if tok == nil {
 						return fail("", errNoToken), nil
 					}
-					return fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope)), nil
+					return fail("", errNoScope(tok, scope)), nil
 				}
 			}
 			return next(ctx, method, req)

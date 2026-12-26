@@ -18,6 +18,10 @@ A grant made before levels were recorded is at `write`: nobody loses what the gr
 `user` is given at least one base; a user whose last base is deleted is closed out at the next request of
 a live session of theirs.
 
+A task is addressed to an account that holds a grant on its base, at any level, or to an administrator:
+`task_create` and `task_update` with `action: assign` refuse another, naming the login and the base
+([tasks.md](tasks.md)).
+
 ## Tokens beside them
 
 A token carries scopes — `read`, `write`, `admin` — and, optionally, a restriction to some bases. A scope
@@ -116,7 +120,7 @@ that base alone is refused as an inactive one; one that named others answers the
 A token of a disabled account is refused as a revoked one. `memory_whoami` answers the rights as read now and
 the account's login, so a client sees what was cut.
 
-The token routes — `GET`, `POST` and `DELETE /api/admin/tokens` — are reached by the session of every
+The token routes — `GET`, `POST` and `DELETE /api/admin/tokens/{id}` — are reached by the session of every
 account. **The listing and the revoke:** a session that is not an administrator's lists its own tokens alone
 — a token made for a member is the member's, not the maker's — and an account revokes its own; nobody revokes
 another's but an administrator. **The installation's tokens, bound to no account, are an administrator's
@@ -146,8 +150,8 @@ cookie is answered on the admin API:
 | A provider's call | every session, every token and no credential alike: the gate stands nowhere — the line is on `/api/v1` alone and is not loopback-only; the credential is the signature under a connection's secret, which the handler asks the service to verify | Dropbox's webhook: `GET /hooks/dropbox`, `POST /hooks/dropbox` |
 
 The console's lines in the three rows are on `/api/admin` alone, behind `read` or `write`; the others of those
-rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its bundle
-restriction is the handler's: a base it was not given is 404, as an unknown one.
+rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its restriction
+by base is the handler's: a base it was not given is 404, as an unknown one.
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
 The two rows on a token for an account are asked cell by cell through the route with the session of each

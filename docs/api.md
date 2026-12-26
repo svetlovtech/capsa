@@ -17,7 +17,7 @@ and what was left out.
 - **A token and its scopes.** `Authorization: Bearer sk-capsa-…`, a token made with `capsa token
   create --name automation --scopes read,write`. Every route states its scope in the
   document (`x-scope`) and in the index; a token without it answers 403.
-- **The bundle restriction holds on every route**, as everywhere (AGENTS.md §5, rule 3): a
+- **The restriction by base holds on every route**, as everywhere (AGENTS.md §5, rule 3): a
   token made with `--bundles ops` sees `ops` alone. A foreign bundle answers **404 on every
   route**, a read and a write alike — exactly like an unknown one, so the difference reveals
   nothing.

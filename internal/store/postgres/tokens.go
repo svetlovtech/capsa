@@ -17,7 +17,6 @@ import (
 
 const (
 	idxTokenName = "token.name"
-	idxTokenHash = "token.hash"
 
 	// tokenColumns is what every read of a token selects, in scanToken's order. Every name is bare — the
 	// column's alone — so the insert's RETURNING names the target row, and a read beside the token's account

@@ -131,9 +131,9 @@ test('a window of 7 days and one of 90 are laid out: a cell a day in both rows, 
   assert.deepEqual(labels(ninety), [...long.keys()].filter((i) => i % 7 === 0 || i === 89).map((i) => long[i].day.slice(5)))
 })
 
-test('the two lists are the route’s rows: the busiest first as answered, «every base» for an empty bundle, and a row of others says so', async (t) => {
+test('the two lists are the route’s rows: the busiest first as answered, «every bundle» for an empty bundle, and a row of others says so', async (t) => {
   const { block, bundleName, tokenName } = await built(t)
-  assert.equal(bundleName({ bundle: '', others: 0 }), 'every base')
+  assert.equal(bundleName({ bundle: '', others: 0 }), 'every bundle')
   assert.equal(bundleName({ bundle: '', others: 3 }), 'others')
   assert.equal(bundleName({ bundle: 'notes' }), 'notes')
   assert.equal(tokenName({ token: '', others: 0 }), 'no token')
@@ -151,7 +151,7 @@ test('the two lists are the route’s rows: the busiest first as answered, «eve
     }),
   )
   assert.match(html, /<th scope="row"><span class="mono">notes<\/span><\/th><td class="num">12<\/td><td class="num">2<\/td>/)
-  assert.match(html, /<span class="mono">every base<\/span><\/th><td class="num">10<\/td>/)
+  assert.match(html, /<span class="mono">every bundle<\/span><\/th><td class="num">10<\/td>/)
   assert.match(html, /<span class="mono">others<\/span><span class="pulse-others"> — 4 more, summed<\/span><\/th><td class="num">8<\/td>/)
   assert.match(html, /<span class="mono">t-1<\/span><\/th><td class="num">30<\/td><td class="num">3<\/td>/)
   // Every mark is a table too, and the table is the page’s own closed one.

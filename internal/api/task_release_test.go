@@ -70,7 +70,7 @@ func TestAdminTaskReleaseCarriesAHandoff(t *testing.T) {
 	// top of it.
 	newToken := func(name string) string {
 		t.Helper()
-		plaintext, _, err := svc.CreateToken(t.Context(), "agent", name, []string{store.ScopeWrite, store.ScopeAdmin}, nil)
+		plaintext, _, err := svc.Tokens().CreateToken(t.Context(), "agent", name, []string{store.ScopeWrite, store.ScopeAdmin}, nil)
 		require.NoError(t, err)
 		return plaintext
 	}

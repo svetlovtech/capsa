@@ -7,8 +7,8 @@ step that builds the contract reads this page first; the figures below were
 read on `main` at `2d73bca8` (2026-12-20) by the command beside each. It is a
 page of its own because it has another reader: the first page is a person's,
 who turns a plugin on; this one carries Go types and the tree's lines, which
-move with every refactor. The labels of the backlog's rows — PGN2, ARC5 and
-the rest — are those of 2026-12-20; the content beside each is what stays.
+move with every refactor. The rows of §4 are named by what each built, in the
+order they were cut; the content beside each is what stays.
 
 ## 0. The requirement, once
 
@@ -22,7 +22,11 @@ to-day ([plugins.md](plugins.md) §3). What does not stand is the contract for
 code: a plugin's code has no home and no promise.
 
 **Where the tasks' code is to-day** (`ls <dir>/*.go | grep -i task | grep -v
-_test | wc -l`, and the files naming it by `grep -l -i task`):
+_test | wc -l`; the other two columns count the `.go` files without `_test`
+and those of them `grep -l -i task` names — the console's row, every file
+under its directory). The table was read on `main` at `2d73bca8` (2026-12-20),
+its two rows `internal/mcp` and `internal/ext/tasks` at `47c48d79`
+(2026-12-22)):
 
 | Package | Files named `*task*` | Files naming it | Of |
 | --- | --- | --- | --- |
@@ -43,8 +47,9 @@ _test | wc -l`, and the files naming it by `grep -l -i task`):
 (`internal/api/plugins.go:57` `pluginOff`, `:62`); a tool group on every `add`
 of `registerTools` (`internal/mcp/server.go:423`; the tasks' five at
 `:454`–`:458`); 17 routes under `.of(mcp.GroupTasks)` (`internal/api/v1.go:301`–`:324`);
-two passes gated by hand (`server.go:687` `fillRanksOnce`, `:704`
-`releaseExpiredTasks`); the hook's brief (`cmd/capsa/hook.go:154`).
+the tasks' two passes as rows of the worker's list
+(`internal/ext/tasks/passes.go:17` `release-expired-tasks`, `:18`
+`fill-task-ranks`); the hook's brief (`cmd/capsa/hook.go:154`).
 
 **What does not:** the worker's loop names every pass (`server.go:467`
 `RunWorker`; the tasks' first, at `:477`); the type's currency rule is two
@@ -78,8 +83,8 @@ type Extension interface {
 }
 ```
 
-**Why not ARC1's six-method `Extension`** (ARC1, 2026-12-20, §4b, on
-`9b2252c3`): a required method is a promise to every plugin at once — the
+**Why not a six-method `Extension`** (the architecture review of 2026-12-20,
+on `9b2252c3`): a required method is a promise to every plugin at once — the
 next contribution kind would break them all — and a plugin with no routes
 implements `Routes` to answer nil. A plugin that brings no type answers nil
 once; everything else is a door's own interface, added without a change of
@@ -129,8 +134,8 @@ type Host interface {
 `WriteOptions`, `WriteResult`, `Detail` and `AuditRow` are defined in `sdk`
 and re-exported by `internal/store` through type aliases, so no caller is
 edited; `okf.Concept` is imported from the public `okf` package. A `Caller`
-carries what a plugin may read — the id, the scopes and the bundle
-restriction — and never a token's secret. The sdk imports `okf` and the
+carries what a plugin may read — the id, the scopes and the restriction
+by base — and never a token's secret. The sdk imports `okf` and the
 standard library alone; the day the sdk becomes a module of its own (§2.2) no
 type moves.
 
@@ -147,11 +152,14 @@ A door that mounts a contribution declares the interface it asserts:
 // server: a plugin cannot take them at its construction, before any server
 // exists.
 type ToolGroup interface{ Tools(door Door) []ToolLine }
-// internal/api — lines of the routes' table, mounted under the plugin's group
-// (the row is exported when its seam is cut). The names are proposed.
-type Routes interface{ Routes(*Handler) []route }
-// the root (server.go) — the worker's list (the second seam of §4).
-type Passes interface{ Passes() []Pass }
+// internal/api — lines of the routes' table, at the plugin's place in it and
+// under the plugin's group: `Route`, `OnBoth`, `OnConsole`, `Doc` and `Query`
+// are the door's exported (a plugin builds its rows with them).
+type Routes interface{ Routes(door *Handler) []Route }
+// internal/worker — the worker's list (the second seam of §4): the row, its place and the door
+// a plugin's row runs with (`Pass`, `Place` and `Door` are the door's exported, as `Route` and
+// `OnBoth` are).
+type Passes interface{ Passes(door Door) []Pass }
 // the registry — a plugin's CAPSA_* settings (§4).
 type Settings interface{ Settings() []Setting }
 ```
@@ -182,11 +190,12 @@ searches and the grep (`filter.go`), the listings (`listings.go`), the listing
 by reads (`reads.go`), the weekly reads (`reads_weekly.go`), the freshness
 (`freshness.go`), the recent audit (`recent.go`), the trends (`trends.go`),
 the tree (`tree.go`), the review's sources (`review.go`) and the near edges
-(`near.go`). A test of the tree holds the ten files to it
+(`near.go`). A test of the tree holds the eleven files to it
 (`type_rules_sql_unit_test.go`). Not yet the table's: the write's flag
 (`concepts_write.go`, `isTask` — the table has no column for it), the tasks'
 own SQL (they ask for their type positively), the service's refusals of a
-leased type and the linter's lines — PGN3's and a second step's.
+leased type and the linter's lines — each left to the change that moves it
+behind the table.
 
 ```go
 // TypeRule is a type's rule in the domain, as data.
@@ -319,15 +328,14 @@ on a refused write is red.
 
 ## 4. The seams, in the order they are cut
 
-The order below confirms the backlog's and names what PGN2 needs before it
-starts: nothing but the first line of ARC5 — the tool groups' names move from
-`internal/mcp` (`server.go:286`) to the sdk, so the registry's `Group` and the
-door's constant are one value; PGN2 may make that move itself, it is one
-commit. **PGN2 builds `sdk/`, the registry's registration, `Host` over
-to-day's service and the suite — none of the four rows below needs to stand
-first.** The rows are cut before PGN3, in this order:
+The sdk needs nothing of the rows below but the tools' table's first line:
+the tool groups' names stand once, in the registry
+(`internal/plugin/plugin.go`), so a plugin's `Group` and the door's gate name
+one value. **The sdk, the registry's registration, `Host` over the service and
+the suite stand alone — none of the four rows below needed to stand first.**
+The rows, in the order they were cut:
 
-1. **ARC5 — the tools' table.** `registerTools` (`internal/mcp/server.go:423`)
+1. **The tools' table.** `registerTools` (`internal/mcp/server.go:423`)
    is 21 `add` calls (`:427`, seven parameters) whose scope is said twice — a
    bit and a string — and whose closure is one shape by generics (`:467`). One
    row of a table is one type; a plugin's group appends its rows. First, for
@@ -339,7 +347,7 @@ first.** The rows are cut before PGN3, in this order:
     `Door` at the mount (`Tools(door)`, `internal/mcp/door.go`), and the door asserts `ToolGroup`; a fake
     of the tests goes through it, listed where the catalog holds its group and
     not registered where it does not.
-2. **ARC6 — the worker's list.** `RunWorker` (`server.go:467`) names fifteen
+2. **The worker's list.** `RunWorker` (`server.go:467`) names fifteen
    calls in one loop, the tasks' janitor first (`:477`), and two passes are
    gated by hand (`:687`, `:704`). A `Pass` is a value — its cadence, its own
    stamp, its bound, the plugin it belongs to — and the loop skips the ones
@@ -347,38 +355,53 @@ first.** The rows are cut before PGN3, in this order:
    **The seam stands:** the list is `allPasses` in `worker.go` — one row a
    pass: its name, its plugin, its stamp, its bound and its run — and
    `workerPasses` leaves out, once a tick where the list is built, the rows
-   whose plugin is off; an extension's rows join the same list — `Pass` is the row (an alias), a
-    plugin builds its rows with `NewPass`, the worker asserts `Passes`, and a fake of the tests runs
-    on and not off. `Routes` (`internal/api`) and `Settings` (the registry) stand declared alone:
-    no mount and no reading yet.
-3. **ARC10 — the type's rule as one table.** §1.4's reads, on ARC2's test of
-   the search; the two literals and the bound parameter become the table's
+   whose plugin is off; an extension's rows join the same list at the place their
+   constructor said — the janitors' block before every core row, the start's
+   block between the relink and the notice, or after the core's rows:
+   `Pass`, `Place` and `Door` are the leaf's (`internal/worker`; the root's
+   `workerPass` and `Pass` are its aliases), a plugin builds its rows for the
+   door given with `NewJanitor`, `NewStartPass` or `NewPass`, the root sets
+   each row's plugin from the registry's entry and asserts `Passes`, and a
+   fake of the tests runs on and not off. The tasks' janitor and its ranks'
+   fill are the plugin's (`internal/ext/tasks/passes.go`). `Settings` (the registry) stands declared alone: nothing
+   reads it yet. `Routes` (`internal/api`) stands cut — row 5 below.
+3. **The type's rule as one table.** §1.4's reads, on the test that no search
+   shows a Task; the two literals and the bound parameter become the table's
    lists, built once at `Open`. **The seam stands:** the table is
    `store.TypeRules` in `internal/store/type_rules.go`, read at the store's
    open into two lists; the store's searches, listings and counts take them as
    parameters. The default listings — by path and by reads — leave a Task out
    at every status with them; asked for the not-current, a listing names every type.
-4. **ARC9 — the composed store.** `store.Store` is one interface of 175
-   methods (ARC1 B 1, on `9b2252c3`); the service's and the store's tests
-   stand on PostgreSQL alone (`internal/teststore`). The families become
-   interfaces a consumer asks for by the few it uses, so a plugin's package
-   takes the task family's and never the whole.
+4. **The composed store.** `store.Store` was one interface of every family's
+   methods; the service's and the store's tests stand on PostgreSQL alone
+   (`internal/teststore`). The families are interfaces a consumer asks for by
+   the few it uses, so a plugin's package takes the task family's and never the
+   whole.
 5. **The routes as data.** `route` (`internal/api/v1.go:71`) is already a
    value of the table's literal; `adminOnly` (`:134`), `both` (`:182`),
    `consoleOnly` (`:142`), `.of(group)` (`:194`) and `.byOwner()` (`:149`)
    build it. What is missing is the source of the rows: the tasks' 17 lines
    (`:301`–`:324`) and their handlers (`internal/api/tasks.go`) move behind
-   `Routes`, appended by `Register` under the plugin's state. Cut with PGN3's
-   door step, not before: nothing else needs it.
+   `Routes`, appended by `Register` under the plugin's state. Cut when the
+   tasks' routes move behind the contract, not before: nothing else needs it.
+   **The seam stands:** `Routes(door *Handler) []Route` is cut in
+   `internal/api` (`routes_seam.go`). The tasks' seventeen rows are the
+   plugin's (`internal/ext/tasks/routes.go`), built for the door by one
+   spread at their place in the table (`extensionRoutes`) — the table's
+   order, the index's and the document's do not move — and mounted by
+   `Register` under the plugin's state, as `gates` mounts every line of a
+   plugin's group. The handlers stay the door's methods (`internal/api`),
+   exported by name, until the handlers' move.
 6. **The console's four places as one module.** A page registers in four
    literals of `internal/adminui/ui/src`: the rail's `SECTIONS`
    (`shell.jsx:52`; the tasks' row at `:63` names its plugin), the palette's
    groups (`:79`), the route's map `SCREENS` (`:100`) and a `*-data.js`
-   module (15 to-day). One module a plugin owns —
+   module (21 to-day). One module a plugin owns —
    `ui/src/plugins/<id>/index.jsx`, exporting its section, its screen and its
    data — and `shell.jsx` imports a list of them: the front-end's `All`. The
    build stays one bundle (`static/`, bound to `ui/` by its hash), so a plugin
-   off is hidden at run time by `/me`, as to-day. Cut with PGN3's console step.
+   off is hidden at run time by `/me`, as to-day. Cut when the tasks' page
+   moves behind the contract.
 
 
 **The ledger.** A plugin's migration is inside the binary's list or
@@ -387,9 +410,9 @@ is the one way a table is made, and a table made at a start by `IF NOT
 EXISTS` is refused by `capsa doctor` and by a backup's replay. The tasks' file
 is `0005_task_leases.sql` and **stays where it is under its name**: the ledger
 judges a row by the file of its own number, its name and its checksum, so a
-move is a changed file. The sequence is the binary's (24 files, `0001`–`0026`,
-two numbers unused, `0020_plugins.sql` the registry's own), and a second
-plugin's file takes the next number in it.
+move is a changed file. The sequence is the binary's — `0020_plugins.sql` the
+registry's own among it — and a second plugin's file takes the next number in
+it.
 
 **A plugin's setting.** To-day a `CAPSA_*` is three edits in the root: a
 field and a validator, a row of `configSettings` (`cmd/capsa/config.go`), a
@@ -399,38 +422,65 @@ its parser — and the root's reader, `Validate` and the config command's table
 walk `plugin.All`. The `.env.example` line stays a line of the file: the
 template is a person's read.
 
-## 5. The migration of tasks — the plan of PGN3
+## 5. The migration of tasks — the order as it landed
 
 Structure never behaviour; a type alias for every moved name; the tests of
 the blast radius green before the first edit; one pull request of 100–500
 lines a step. The package is `internal/ext/tasks`: a plugin's package lives
-under `internal/ext/<id>`, importing the sdk, `okf`, the store's task family,
-the door that mounts it — and, while the domain stands in the service (step 3),
-the service — and never a sibling plugin.
+under `internal/ext/<id>`, importing the sdk, `okf`, the doors that mount
+it and the store's types — and, while the domain stands in the service, the
+service — and never a sibling plugin
+(`internal/ext/tasks/tasks.go:3-8`). The order below is the tree's log, not
+the plan's: every file and line was read on `main` at `6646483a`
+(2026-12-22), and the command beside a figure is the one that read it.
 
-| # | The step | Needs |
+| # | The step as it landed | Where it stands | What it needed |
+| --- | --- | --- | --- |
+| 1 | **The registration** — `a97b8bff` (2026-12-22). The registry's entry carries the tasks' extension: its `Rules()` spells the core's rule again, and the table keeps the core's. | `internal/ext/tasks/tasks.go:19-36` — `Plugin`, `New`, `Rules()` answering one rule (`okf.TaskType`, okf's five statuses, `Current` false, `Leased` true), `var _ sdk.Extension`; `internal/plugin/plugin.go:116-128` (`Attach` — a second call for an id replaces, never appends) and `:130-140` (`Rules` walks `All`); `wiring.go:368-372` — the composition root's `plugin.Attach(plugin.Tasks.ID, tasks.New())` in `NewService`. | `Entry.Ext` (`plugin.go:43-46`) and the table of the types' rules (`internal/store/type_rules.go:19`, §4's third row). |
+| 2 | **The MCP door** — `40a8d54b`, `d4e12a7a` (2026-12-22). The needs of a handler at the door are one interface a plugin's rows are built with. | `internal/mcp/door.go:13-46` — `Door`: `RequireScope`, `Fail`, `Invalid`, `NotFoundResult`, `NotFoundAnswer`, `CallerOf`, `CutText`, `MaxResultBytes`, `Log`, `PageCursor`, `TaskPage`, `Service`; `:49` — `*Server` is its one implementation. | §4's first row, the tools' table. |
+| 3 | **The tools' rows** — `47c48d79`, `d706787f` (2026-12-22). Five rows built with `Gated` for the door's `Door` at the mount; the handlers in the plugin's package, over the service. | `internal/ext/tasks/tasks.go:38-53` — `Tools(door mcp.Door)`: `task_list`, `task_claim`, `task_create`, `task_update`, `task_note`, and `var _ mcp.ToolGroup`; `internal/ext/tasks/tools.go:19-23` — the handlers are methods of one `tools` a mount; `internal/mcp/server.go:431-441` — `extensionLines` asks every entry's `ToolGroup`. | The registration, the door. |
+| 4 | **The routes' rows** — `d2851761`, `fc9b340f`, `88f490fd`, `6eb397c5` (2026-12-22). Seventeen rows are the plugin's; the handlers stay the door's until the handlers' move. | `internal/api/routes_seam.go:12` (`Route`), `:20` (`Routes`), `:27-35` (`OnBoth`, `OnConsole`), `:43-51` (`Doc`); `internal/api/v1.go:212-228` (`extensionRoutes`) and `:349` — one spread at the rows' place; `internal/ext/tasks/routes.go:22-50` — twelve `OnBoth` and five `OnConsole`, the handlers the door's methods (`:19-21`); `tasks.go:55` (`var _ api.Routes`). | The registration, the seam `Routes`. |
+| 5 | **The passes' rows** — `db98aa0b`, `b49afb5c` (2026-12-22). Two rows are the plugin's, built for the door that owns the worker's list; the domain the service's. | `internal/worker/passes.go:22-41` (`Pass`), `:45-54` (`Place`), `:69-77` (`NewJanitor`, `NewStartPass`), `:85-99` (`Door`), `:105-107` (`Passes`); `worker.go:57-59` (`withoutOff`), `:62-64` (`workerPasses`), `:71-92` (`allPasses` asks `plugin.All` once and sets each row's `Plugin` from the entry); `internal/ext/tasks/passes.go:15-20` — `release-expired-tasks` in the janitors' block, `fill-task-ranks` at the start; `tasks.go:57` (`var _ worker.Passes`). | The registration, §4's second row. |
+| 6 | **The documents** (2026-12-22) — this section, [plugins.md](plugins.md) §1's first sentence, and the rows of the tree's map (AGENTS.md). | Here. | 1–5. |
+
+**Three rows of the plan are no step, and each stands where it stood**
+(read 2026-12-22):
+
+| Not a step | Where it stands | What it would take |
 | --- | --- | --- |
-| 1 | **The vocabulary stays.** `okf/tasks.go` (`TaskType` at `:12`) is a public commitment: it stays, and the plugin imports it. Nothing moves. | — |
-| 2 | **The linter's lines** (`okf/lint.go`, `lint_file.go`: 31 lines name a Task) stay in `okf`, reading the rule from the sdk's table in place of the literal. `okf` imports nothing internal; the sdk is not internal. | ARC10 |
-| 3 | **The domain** — `internal/service/task_*.go`, 10 files — leaves for `internal/ext/tasks`, taking `sdk.Host` and the store's task family; `service.TaskCreate` and its siblings become aliases that call the plugin's, and the doors are edited none. | ARC5, ARC6, ARC9, ARC10 |
-| 4 | **The storage** — `internal/store/task_*.go` (3), `internal/store/postgres/task_*.go` (6) and the suite's 8 files — move behind the task family's interface; the suite's files move as they are and call their function beside the store. `0005_task_leases.sql` stays (§4, the ledger). | ARC9 |
-| 5 | **The doors** — `internal/api/tasks.go` (17 routes) — becomes the plugin's `Routes()`; the five MCP tools are the plugin's rows already (`internal/ext/tasks/tools.go`, `context.go`: `Tools(door)` over `Door`), mounted by the registry under the plugin's state. The OpenAPI document changes by its test alone (`TestOpenAPIDocument`): the paths are the same. | ARC5, step 3 |
-| 6 | **The janitor and the passes** — `server.go:687`, `:704` and `task_janitor.go` — become the plugin's `Passes()`; the hook's brief (`cmd/capsa/hook.go:154`) asks the registry, as to-day. | ARC6, step 3 |
-| 7 | **The console's files** — the Board, its data module and its four lines — become `ui/src/plugins/tasks/index.jsx`; `npm run build` and a commit of `internal/adminui/static/`. | §4's sixth seam, step 3 |
-| 8 | **The documents** — [tasks.md](tasks.md), [plugins.md](plugins.md)'s catalogue, the README's rows, the CHANGELOG. | 1–7 |
+| **The domain** — a candidate for the owner's plan, not a step taken | `internal/service`: ten `task_*.go` (`task_assign`, `task_caller`, `task_claim`, `task_close`, `task_context`, `task_create`, `task_edit`, `task_janitor`, `task_list`, `task_notes`) beside `tasks.go` — eleven files (`git ls-tree`). The plugin's rows reach it through the door alone (`internal/ext/tasks/passes.go:27`, `:44`; `tools.go:22-23`). | `sdk.Host` (`sdk/host.go:12`) and the store's task family, with the doors edited none: `service.TaskCreate` and its siblings become aliases that call the plugin's. |
+| **The storage** | Nothing moved: `internal/store/tasks.go`, `task_notes.go`, `task_rank.go` (3); `internal/store/postgres/tasks.go`, `task_announce.go`, `task_janitor.go`, `task_leases.go`, `task_notes.go`, `task_queue.go`, `task_rank.go` (7); the suite's nine under `internal/store/storetest/` — `seed_tasks.go`, `tasks.go`, `tasks_assign.go`, `tasks_claim.go`, `tasks_identity.go`, `tasks_lease.go`, `tasks_notes.go`, `tasks_queue.go`, `tasks_rank.go` (`git ls-tree`). `0005_task_leases.sql` stays (§4, the ledger). The family's interface stands composed in `Store` as `store.Tasks` (`internal/store/store.go:344`, embedded at `:32`); no `TaskFamily`, `TaskStore` or «task family» is named in `internal/store/`, `sdk/` or `internal/ext/` (`git grep`, no match). The plugin imports the store for its types, its sentinel error and its scope constants (`internal/ext/tasks/tools.go:15`, `:484`; `context.go:10`; `routes.go:24-30`). | The files behind the family's interface: the suite's files move as they are and call their function beside the store. |
+| **The page** | `internal/adminui/ui/src/plugins/` exists not (`git ls-tree`). The Board is `board.jsx`, `board-data.js`, `board-table.jsx`, `board-table.js`, `board-table.css` and `board.css` under `internal/adminui/ui/src/`; `plugins.jsx`, `plugins-data.js` and `plugins.css` there are the console's Plugins screen. | §4's sixth seam, not cut: one module a plugin owns, `ui/src/plugins/<id>/index.jsx`. |
 
-Steps 1 and 2 come first because they touch nothing of the behaviour; step 3
-is the first that moves code, and steps 4–7 each stand alone after it. PGN4
-— the setting's full effect — follows: every gate of the tasks by hand is
-gone, and `CAPSA_PLUGINS` is read through the registry alone. The first cut
-is the registration: the registry's entry carries the tasks' extension
-(`plugin.Attach`, from the composition root), its `Rules()` is the core's
-rule for the Task spelled again — the table keeps the core's, a type named
-twice keeping its first rule — and the domain stands in the service until
-step 3. The second cut is the tools': their five rows are the plugin's, built
-with `Gated` for the door's `Door` at the mount, the handlers in the plugin's
-package over the service; the tests of the door stay in its package and read
-the tools through the registry.
+Two other rows of the plan are not steps either. The vocabulary is a fact:
+`okf/tasks.go` stands and nothing moved. **The linter's lines were no step:**
+no line of `okf/lint.go`, `okf/lint_file.go` or `okf/tasks.go` names `sdk.`
+(`git grep -c`, no match) — the literal stands, though the table it was to
+read does (§4's third row).
+
+The registration is the first cut: the entry carries the extension, its
+`Rules()` spells the core's rule again and the table keeps the core's — a
+type named twice keeping its first rule — and the domain stands in the
+service. The tools are the second cut: five rows built with `Gated` for
+the door's `Door` at the mount, the handlers in the plugin's package over
+the service; the tests of the door stay in its package and read the tools
+through the registry. The routes are the third: the rows the plugin's, the
+handlers the door's until the handlers' move. The passes are the fourth:
+the rows the plugin's, the domain the service's.
+
+**The setting's effect is built at its three doors and named by the doctor;
+three places ask by hand.** By hand, to-day: the hook's
+brief asks `svc.PluginOn(plugin.Tasks.ID)` by name
+(`cmd/capsa/hook.go:154`); the agreement's rule names the group
+(`internal/mcp/server.go:152`, `:289`); the table's spread names the group
+at its place (`internal/api/v1.go:349`). The registry's, to-day: the tools
+(`internal/mcp/server.go:431-441`), the passes (`worker.go:57-64`) and the
+routes (`internal/api/v1.go:212-228`), which `gates` mounts under the
+plugin's state (`internal/api/admin.go:166`). The setting itself is read in
+the root (`config.go:546`), parsed by the registry
+(`internal/plugin/plugin.go:300`), validated again (`config.go:1269`) and
+shown and exported by the config command (`cmd/capsa/config.go:152`,
+`:157`), and the doctor names the ones on (`doctor_database.go`).
 
 ## 6. What is not in v1
 
@@ -440,7 +490,7 @@ the tools through the registry.
 | **A gRPC or an MCP server as a plugin** | An external tool reaches capsa as a client of `/mcp` or `/api/v1`, with a token and its scopes — that is the contract for what runs in another process, and it is versioned as [mcp.md](mcp.md) and [api.md](api.md) say. Nothing of it needs the plugin's contract. |
 | **A plugin's migration outside the binary's ledger** | §4, the ledger. |
 | **A console built from more than one bundle** | The page is one Vite build whose hash is bound to `ui/` by a test; a second bundle has no registry at build time (`/me` is read at run time). |
-| **A plugin's CLI command** | The root's tree is one list (`cmd/capsa/root.go`); a plugin's command would be a `newXCmd` under its state, and the tasks need none: little is to be gained (ARC1 §4b (e)). |
+| **A plugin's CLI command** | The root's tree is one list (`cmd/capsa/root.go`); a plugin's command would be a `newXCmd` under its state, and the tasks need none: little is to be gained. |
 | **A hot-loaded plugin** | A plugin is compiled in ([plugins.md](plugins.md) §1); nothing is loaded at run time, and §6's first row is the reason. |
 
 ## 7. Looked up, never recalled

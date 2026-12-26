@@ -31,7 +31,7 @@ type taskReleaseBody struct {
 	Handoff string `json:"handoff"`
 }
 
-func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListTasks(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	q := r.URL.Query()
 	out, next, err := h.svc.ListTasks(r.Context(), adminToken(r), slug, service.TaskFilter{
@@ -40,7 +40,7 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
 	respond(w, taskListView{Tasks: out, NextCursor: next}, err)
 }
 
-func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -60,13 +60,13 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, taskCreatedView{
-		Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version,
+		Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version, Assign: v.Assignee,
 	})
 }
 
-// claimNextTask takes the next ready task of the bundle for the admin token;
+// ClaimNextTask takes the next ready task of the bundle for the admin token;
 // task is null when nothing is ready, as the tool answers.
-func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ClaimNextTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -116,7 +116,7 @@ func taskOf(w http.ResponseWriter, r *http.Request) (taskRef, bool) {
 	return req, true
 }
 
-func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ClaimTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -130,11 +130,11 @@ func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, claimed(r, task), err)
 }
 
-// listTaskNotes reads a page of a task's journal, newest first: where the holders before stopped. A
+// ListTaskNotes reads a page of a task's journal, newest first: where the holders before stopped. A
 // note is a node behind the task (the store's, task_notes.go). The page is limit rows
 // (store.TaskNotePage) after the note before (0: the head); next_before is the id of the page's last
 // note when more follow, absent on the last page.
-func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ListTaskNotes(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	path := q.Get("path")
 	if path == "" {
@@ -166,13 +166,13 @@ func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
 	respond(w, taskNotesView{Notes: notes}, nil)
 }
 
-// addTaskNote appends a note to a task's journal under the admin actor: 201
+// AddTaskNote appends a note to a task's journal under the admin actor: 201
 // with the note's id and the time the server wrote it, and the end of the
 // lease when the actor held a live one and the note renewed it. The lease
 // rule holds as on every write of a task: the admin token holds no lease
 // here unless it claimed the task itself, so a live lease of another token
 // refuses the note (409) naming the holder and the end.
-func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) AddTaskNote(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -190,7 +190,7 @@ func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, taskNoteView{Bundle: slug, Path: req.Path, Note: note})
 }
 
-func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) RenewTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -221,16 +221,16 @@ func (h *Handler) transition(w http.ResponseWriter, r *http.Request, run func(co
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
+	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee})
 }
 
-func (h *Handler) completeTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
 		return h.svc.CompleteTask(ctx, tok, slug, path)
 	})
 }
 
-func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -245,14 +245,14 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
+	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee})
 }
 
-// releaseTask gives a claimed task back; the body may carry a handoff — where the holder stopped and
+// ReleaseTask gives a claimed task back; the body may carry a handoff — where the holder stopped and
 // what is next. It is written to the task's journal in the same request as the release, so the next
 // claim reads it and a refused release leaves no version, no note and no row. Without one the release
 // is the plain one, and the answer names no note.
-func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ReleaseTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -274,33 +274,33 @@ func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := taskReleaseView{Bundle: out.Bundle, Path: out.Path, Status: out.Status, Version: out.Version}
+	view := taskReleaseView{Bundle: out.Bundle, Path: out.Path, Status: out.Status, Version: out.Version, Assign: out.Assignee}
 	if out.Note != nil {
 		view.Note = &taskReleaseNote{ID: out.Note.ID, At: out.Note.At}
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
-// cancelTask and reopenTask are the board's two transitions:
+// CancelTask and ReopenTask are the board's two transitions:
 // an open task is cancelled and a closed one reopened by any admin token; a
 // claimed one is cancelled by the token that holds it.
-func (h *Handler) cancelTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
 		return h.svc.CancelTask(ctx, tok, slug, path)
 	})
 }
 
-func (h *Handler) reopenTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ReopenTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
 		return h.svc.ReopenTask(ctx, tok, slug, path)
 	})
 }
 
-// reorderTask moves a task in the board's order: the body names the
+// ReorderTask moves a task in the board's order: the body names the
 // task's path and the rank it takes, or the path and the task it goes
 // before. The admin API alone arranges the queue: agents honour it. Answers
 // the rank and how many tasks of the column were renumbered to make room.
-func (h *Handler) reorderTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ReorderTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)

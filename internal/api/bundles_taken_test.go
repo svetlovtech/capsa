@@ -77,7 +77,7 @@ func TestARestrictedTokenIsRefusedABundlesCreationUnderAnySlug(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
 
 	answers := make([]string, 0, 2)

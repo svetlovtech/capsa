@@ -2,7 +2,6 @@ package service
 
 import (
 	"database/sql"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -137,7 +136,7 @@ func storeAndSearchTheMarker(t *testing.T, settings ...string) (string, *sql.DB)
 	}
 	db := p.DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch", "pg_stat_statements"} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err, extension)
 	}
 	for _, s := range settings {
@@ -146,7 +145,7 @@ func storeAndSearchTheMarker(t *testing.T, settings ...string) (string, *sql.DB)
 	}
 	// A pool made now opens its sessions after the settings: the readings are the store's.
 	fresh := p.DB(t)
-	svc := New(teststore.StoreOnDSN(t, p.URL), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(teststore.StoreOnDSN(t, p.URL), nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, fixtureOps, "notes/marker",
 		"---\ntype: Note\n---\n# A note\n\nThe marker is here: "+markerOfContent+".\n")

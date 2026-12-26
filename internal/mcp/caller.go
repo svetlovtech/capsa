@@ -9,6 +9,8 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // A lease names who holds a task beside the holder: a session, a harness and
@@ -23,9 +25,9 @@ const (
 	// by the bridge, from CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE.
 	// A static value is the same for every session of that client: one per
 	// session is the harness's own to send.
-	HeaderSession = "X-Capsa-Session"
-	HeaderHarness = "X-Capsa-Harness"
-	HeaderMachine = "X-Capsa-Machine"
+	HeaderSession = hub.HeaderSession
+	HeaderHarness = hub.HeaderHarness
+	HeaderMachine = hub.HeaderMachine
 )
 
 // headerCaller is the three headers of a request: a remote client's, or the

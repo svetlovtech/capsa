@@ -1,6 +1,6 @@
 # capsa
 
-> A personal memory and knowledge base for AI agents, over one PostgreSQL database you run yourself — nothing is hosted but the database. It is for one person or a small team and their agents: OKF Markdown in, Markdown out, and no setting takes a key.
+> A personal memory and knowledge base for AI agents, over one PostgreSQL instance you run yourself — nothing is hosted but the database. It is for one person or a small team and their agents: OKF Markdown in, Markdown out. The keys a setting takes are yours, given to what capsa talks to — the database's password, the console administrator's, the embeddings endpoint's key and its fallback's, the reranker's, a file store's — and capsa seals nothing itself: the data is protected as the host protects it.
 
 ## Get capsa
 

@@ -84,7 +84,9 @@ func TestContextAnswersTheSearchsDocuments(t *testing.T) {
 	e := f.endpoint(t, f.plain[tokenReader])
 	packBase(t, f)
 
-	search := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5}`)
+	// The pack keeps every key of a listing's hit — the fifteen — while the search's default answers
+	// five: the search asks for the fifteen here.
+	search := e.must(toolMemorySearch, `{"query":"rollback","bundle":"ops","limit":5,"fields":["bundle","path","type","title","description","status","trust_tier","stale","heading","score","version","snippet","links","tags","updated"]}`)
 	pack := e.must(toolMemoryContext, `{"query":"rollback","bundle":"ops"}`)
 	hits, docs := packObjects(t, search, "hits"), packObjects(t, pack, "documents")
 	require.NotEmpty(t, hits, "the search answers")
@@ -159,14 +161,14 @@ func TestContextRefusals(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryContext, `{"query":"rollback","created_after":"yesterday"}`), "created_after")
 
 	// A token without the read scope is refused with the scope it needs.
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryContext, `{"query":"rollback"}`), `this token (write-only) has no "read" scope`)
 
 	// The bundle restriction holds in every mode of the search: a base outside the token's list is never
 	// in the pack, and asked by its name it is as unknown.
 	f.put(t, "beta", "notes/rollback", "---\ntype: Note\ntitle: Rollback\n---\n# Rollback\n\nA rollback of another base, a rollback again.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	lean := f.endpoint(t, restricted)
 	for _, mode := range []string{"hybrid", "vector", "word"} {
@@ -236,8 +238,18 @@ func TestContextSchemaMirrorsTheSearch(t *testing.T) {
 		delete(pack.Properties, name)
 	}
 	require.Len(t, pack.Properties, len(search.Properties), "every choosing argument of the search is the pack's, and nothing more")
+	// The pack's entry is the search's — its bounds, never a second spelling — with its description a pointer:
+	// the full text stands in memory_search's alone, and the catalog does not carry it twice.
 	for name, property := range search.Properties {
-		assert.Equal(t, property, pack.Properties[name], "%s, as the search's schema spells it", name)
+		want := maps.Clone(property.(map[string]any))
+		got, ok := pack.Properties[name].(map[string]any)
+		require.True(t, ok, "%s is an object in the pack", name)
+		if _, described := want[keyDescription]; described {
+			assert.Equal(t, asSearchDesc, got[keyDescription], "%s points at memory_search's description", name)
+			delete(want, keyDescription)
+			delete(got, keyDescription)
+		}
+		assert.Equal(t, want, got, "%s, as the search's schema spells it", name)
 	}
 }
 

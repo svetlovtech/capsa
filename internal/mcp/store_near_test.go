@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -78,7 +77,7 @@ func newFixtureWith(t *testing.T, repo store.Store, svc *service.Service) *fixtu
 	repo.SetWake(f.wake)
 	f.srv = New(svc, &Options{Version: testVersion, Wake: f.wake})
 	for name, scopes := range map[string][]string{tokenReader: {store.ScopeRead}, tokenWriter: {store.ScopeRead, store.ScopeWrite}} {
-		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
+		plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)
 		f.plain[name] = plain
 	}
@@ -90,7 +89,7 @@ func newFixtureWith(t *testing.T, repo store.Store, svc *service.Service) *fixtu
 func newFixtureWithoutProvider(t *testing.T) *fixture {
 	t.Helper()
 	repo := teststore.Store(t)
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, nil, slog.New(slog.DiscardHandler), service.Config{})
 	return newFixtureWith(t, repo, svc)
 }
 
@@ -113,7 +112,7 @@ func (r *searchRefuser) SearchVector(ctx context.Context, query []float32, f *st
 func newFixtureWithRefusedSearch(t *testing.T) (*fixture, *searchRefuser) {
 	t.Helper()
 	tr := &searchRefuser{Store: teststore.Store(t)}
-	svc := service.New(tr, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(tr, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	return newFixtureWith(t, tr, svc), tr
 }
 
@@ -181,7 +180,7 @@ func TestStoreAnswersNearWithoutProviderWithinItsBoundAndWhenTheSearchFails(t *t
 	g := newFixture(t)
 	seedClaimContext(t, g)
 	g.put(t, "other", "notes/elsewhere", "---\ntype: Note\ntitle: "+storeNearTitle+"\n---\nElsewhere.")
-	plain, _, err := g.svc.CreateToken(t.Context(), testCompany, "restricted", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	plain, _, err := g.svc.Tokens().CreateToken(t.Context(), testCompany, "restricted", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
 	require.NoError(t, err)
 	r := g.endpoint(t, plain).must(toolMemoryStore, `{"bundle":"other","path":"`+storeNearPath+`","content":`+js(storeNearFile)+`}`)
 	assert.Equal(t, []string{"notes/elsewhere"}, rowPaths(contextRows(t, nearOf(t, r), "related")), "the token's bundles alone")

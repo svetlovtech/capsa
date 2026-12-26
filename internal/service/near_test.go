@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 
@@ -44,7 +43,7 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	rr := &fakeReranker{order: []int{0}}
 	fake := embedtest.NewFake(store.VectorDim)
 	svc, repo := newService(t, fake)
-	svc.cfg.Reranker = rr
+	svc.search.reranker = rr
 	seedContext(t, svc)
 	reader := token(t, svc, store.ScopeRead)
 	before, err := svc.RecentQueries(t.Context(), 10)
@@ -72,7 +71,7 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	// A provider that fails: the vector mode answers by the word search, the reason names the
 	// provider, and no hit carries a cosine.
 	fake.Err = errors.New("provider down")
-	weak := New(repo, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	weak := New(repo, fake, slog.New(slog.DiscardHandler), Config{})
 	got, err = weak.NearOf(t.Context(), token(t, weak, store.ScopeRead), contextSlug, nearPath)
 	require.NoError(t, err)
 	assert.Equal(t, modeFTS, got.Mode)
@@ -113,7 +112,7 @@ func TestNearOfWithoutProviderTitleOrBundle(t *testing.T) {
 	// A token restricted to another bundle.
 	_, _, err = f.svc.PutConcept(t.Context(), token(t, f.svc, store.ScopeWrite), "another", "notes/one", "---\ntype: Note\ntitle: Elsewhere\n---\nAnother bundle.")
 	require.NoError(t, err)
-	_, stranger, err := f.svc.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
+	_, stranger, err := f.svc.tokens.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
 	require.NoError(t, err)
 	_, err = f.svc.NearOf(t.Context(), stranger, contextSlug, nearPath)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers as an unknown one")

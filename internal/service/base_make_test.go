@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/url"
 	"strconv"
@@ -21,34 +20,16 @@ import (
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
-// baseOpener opens a database of the registry as the configuration does: the home's address with the database's name
-// in its path, the store's own open on it.
-func baseOpener(t *testing.T, dsn string) OpenDatabase {
-	t.Helper()
-	return func(_ context.Context, database string) (store.Store, error) {
-		other, err := postgres.InDatabase(dsn, database)
-		if err != nil {
-			return nil, err
-		}
-		return teststore.StoreOnDSN(t, other), nil
-	}
-}
-
-// standTemplate stands the template on the server of the home's database as capsa serve does: an empty database with
-// both extensions, the ledger applied in it, and no store left open on it. The template is dropped when the test ends.
+// standTemplate is teststore.StandTemplate under the name a test of this package calls it by.
 func standTemplate(t *testing.T, db *sql.DB, dsn string) {
 	t.Helper()
-	ctx := t.Context()
-	_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `CREATE DATABASE "capsa_template" TEMPLATE template0`)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	})
-	require.NoError(t, postgres.CreateExtensions(ctx, mustInDatabase(t, dsn, store.TemplateDatabase)))
-	template := teststore.StoreOnDSN(t, mustInDatabase(t, dsn, store.TemplateDatabase))
-	require.NoError(t, template.Close())
+	teststore.StandTemplate(t, db, dsn)
+}
+
+// baseOpener is teststore.BaseOpener under the name a test of this package calls it by.
+func baseOpener(t *testing.T, dsn string) OpenDatabase {
+	t.Helper()
+	return teststore.BaseOpener(t, dsn)
 }
 
 // A base made with the setting on is made in a database of its own: the registry's row in the home names the
@@ -58,9 +39,9 @@ func standTemplate(t *testing.T, db *sql.DB, dsn string) {
 func TestABaseIsMadeInADatabaseOfItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	standTemplate(t, db, dsn)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	teststore.StandTemplate(t, db, dsn)
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	// The home's log holds a row before the making: the making's stands above it.
 	require.NoError(t, home.Audit(ctx, "", "cli:x", "token.create", "", "", json.RawMessage(`{}`)))
 
@@ -133,7 +114,7 @@ func TestABaseInItsOwnDatabaseIsRefusedBeforeItIsWritten(t *testing.T) {
 	require.NoError(t, err)
 	asRole.User = url.User(limited)
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	refused := func(svc *Service, slug string, want error, said string) {
 		t.Helper()
 		_, err := svc.CreateBundle(ctx, "agent", slug, "", "")
@@ -145,12 +126,12 @@ func TestABaseInItsOwnDatabaseIsRefusedBeforeItIsWritten(t *testing.T) {
 
 	// The role may not make a database: the grant is named, and the template is not asked for.
 	theirs := teststore.StoreOnDSN(t, asRole.String())
-	refused(New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}),
+	refused(New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)}),
 		"refused-right", ErrNoCreatedB, "ALTER ROLE "+limited+" CREATEDB")
 
 	// The template is missing and the service has no door to stand it: the three statements are named as they stand,
 	// and who runs which — the server lets a role copy a template it owns. No start is named as the one that stands it.
-	_, err = New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)}).CreateBundle(ctx, "agent", "refused-template", "", "")
+	_, err = New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)}).CreateBundle(ctx, "agent", "refused-template", "", "")
 	require.ErrorIs(t, err, ErrNoTemplate)
 	assert.Contains(t, err.Error(), store.TemplateStatements)
 	assert.Contains(t, err.Error(), store.TemplateOwnership)
@@ -173,13 +154,13 @@ func TestAMakingStandsTheTemplateThroughTheDoor(t *testing.T) {
 		asked++
 		return standTemplateNow(ctx, db, mustInDatabase(t, dsn, store.TemplateDatabase))
 	}
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: door})
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), StandTemplate: door})
 	for _, slug := range []string{"stood-first", "stood-second"} {
 		b, err := svc.CreateBundle(ctx, "agent", slug, "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, b.Database)
-		dropDatabases(t, db, b.Database)
+		teststore.DropDatabases(t, db, b.Database)
 		var want, got int
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&want))
 		own, err := sql.Open("pgx", mustInDatabase(t, dsn, b.Database))
@@ -197,8 +178,8 @@ func TestADoorThatCannotStandTheTemplateRefusesTheMaking(t *testing.T) {
 	ctx := t.Context()
 	dropTemplate(t, db)
 	cause := errors.New("the role capsa_x (the role may not make a database); an administrator runs ALTER ROLE capsa_x CREATEDB")
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: func(context.Context) error { return cause }})
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), StandTemplate: func(context.Context) error { return cause }})
 	_, err := svc.CreateBundle(ctx, "agent", "door-refused", "", "")
 	require.ErrorIs(t, err, ErrNoTemplate)
 	require.ErrorIs(t, err, cause, "the cause stays beside the refusal")
@@ -239,8 +220,8 @@ func TestTwoMakingsAtOnceOnAHomeWithoutTheTemplateBothSucceed(t *testing.T) {
 		}
 		return nil
 	}
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: door})
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), StandTemplate: door})
 	type answer struct {
 		b   *store.Bundle
 		err error
@@ -258,7 +239,7 @@ func TestTwoMakingsAtOnceOnAHomeWithoutTheTemplateBothSucceed(t *testing.T) {
 		require.NoError(t, a.err)
 		require.NotEmpty(t, a.b.Database)
 		names[a.b.Database] = true
-		dropDatabases(t, db, a.b.Database)
+		teststore.DropDatabases(t, db, a.b.Database)
 	}
 	assert.Len(t, names, 2, "a database of its own for each")
 	for slug := range map[string]bool{"twin-a": true, "twin-b": true} {
@@ -280,15 +261,15 @@ func TestABaseIsMadeFromATemplateBehindTheHead(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, postgres.CreateExtensions(ctx, template))
 	asked := false
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), StandTemplate: func(context.Context) error {
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), StandTemplate: func(context.Context) error {
 			asked = true
 			return errors.New("the door was asked for a template that stands")
 		}})
 	b, err := svc.CreateBundle(ctx, "agent", "behind", "", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, b.Database)
-	dropDatabases(t, db, b.Database)
+	teststore.DropDatabases(t, db, b.Database)
 	assert.False(t, asked)
 	var want, got int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&want))
@@ -327,7 +308,7 @@ func standTemplateNow(ctx context.Context, db *sql.DB, template string) error {
 // asked of the server, and its audit row bundle.create stands in the home's log alone, under the home's own next.
 func TestABaseMadeWithTheSettingOffIsTheHomes(t *testing.T) {
 	home, db, _ := teststore.StoreOnDB(t)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 	b, err := svc.CreateBundle(t.Context(), "agent", "runet-home", "", "")
 	require.NoError(t, err)
 	assert.Empty(t, b.Database)
@@ -348,13 +329,14 @@ func TestABaseMadeWithTheSettingOffIsTheHomes(t *testing.T) {
 func TestABaseAFirstWriteMakesIsItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 
 	b, err := svc.bundleForWrite(ctx, &store.Token{Name: "agent"}, "fresh-write")
 	require.NoError(t, err)
 	assert.False(t, fresh(b), "stored, not a draft")
+	assert.True(t, b.Made, "the service made the base itself, before the concept's request: the write's answer says so")
 	assert.Equal(t, store.DatabaseName(b.ID, b.Slug), b.Database)
 	audit := mustAudit(t, home, "bundle.create", "fresh-write")
 	assert.Equal(t, "agent", audit.Actor)

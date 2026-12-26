@@ -17,10 +17,10 @@ import (
 // shape is refused with the parameter's name.
 func TestBothSearchDoorsTakeTheExcludedPathsTheSourceAndTheGeneratedRange(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	// A token of both scopes walks both doors: the admin API asks admin, /api/v1 read.
-	admin, _, err = svc.CreateToken(t.Context(), "doors", "both", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	admin, _, err = svc.Tokens().CreateToken(t.Context(), "doors", "both", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	for _, c := range []struct{ path, front string }{
 		{"notes/one", ""},

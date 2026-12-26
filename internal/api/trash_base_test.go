@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -20,8 +19,8 @@ import (
 // restore.
 func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := service.New(home, nil, logger, service.Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	ctx := t.Context()
@@ -32,16 +31,16 @@ func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 	})
 	_, _, err = older.PutConcept(ctx, writer, "own", "notes/one", noteFile("one"))
 	require.NoError(t, err)
-	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	_, err = svc.MigrateBases(ctx, "cli:migrate-bases", []string{"own"}, true)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)
-	full, _, err := svc.CreateToken(ctx, "agent", "full", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	full, _, err := svc.Tokens().CreateToken(ctx, "agent", "full", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(ctx, full)
+	tok, err := svc.Tokens().Authenticate(ctx, full)
 	require.NoError(t, err)
 
 	head, err := svc.FeedHead(ctx, "own")

@@ -124,7 +124,7 @@ func TestAdminConceptVersionsAndChunks(t *testing.T) {
 	// The token's restriction holds: a foreign bundle answers 404.
 	_, err = svc.CreateBundle(t.Context(), "admin:test", "mine", "Mine", "")
 	require.NoError(t, err)
-	limited, _, err := svc.CreateToken(t.Context(), "limited", "admin-limited", []string{store.ScopeAdmin}, []string{"mine"})
+	limited, _, err := svc.Tokens().CreateToken(t.Context(), "limited", "admin-limited", []string{store.ScopeAdmin}, []string{"mine"})
 	require.NoError(t, err)
 	r = call(t, h, "PUT", "/api/admin/bundles/mine/concepts/howto/releases", jwt, fmt.Sprintf(`{"content":%q}`, v1))
 	require.Equal(t, http.StatusCreated, r.status, r.raw)

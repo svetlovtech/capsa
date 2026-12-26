@@ -248,6 +248,13 @@ type Search interface {
 	// off, when the text names no term, or for a bundle outside the token's restriction. No row is nil, not an
 	// error: the caller answers that nothing was found.
 	SearchSimilar(ctx context.Context, text string, f *Filter) ([]Hit, error)
+	// SearchFTSAsWritten is the word search's standby, asked when SearchFTS answers no row: BM25 over a chunk's text
+	// as written — the plain index — with the text as written, over the same filter. A word the normaliser cannot cut is
+	// found here alone. Nil without a statement when the normalisation (CAPSA_FTS_NORM) is off — the plain index is
+	// the search itself then —, when the word search read the text (a chunk waits for its normalised words), when the
+	// text names no term, or for a bundle outside the token's restriction. No row is nil, not an error. The score is
+	// the plain index's own: it is never merged with the normalised words' — the two are not one measure.
+	SearchFTSAsWritten(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
 	// RefreshSearchStatistics runs ANALYZE of the tables whose statistics the plans of the two searches read:
 	// one statement a table, awaited. A role that owns no table and is no member of pg_maintain is answered
 	// as ErrAnalyzeDenied: the caller says so and does not fail what it had done.
@@ -271,7 +278,12 @@ type Pulse interface {
 
 // QueryLog is the query log: a search written, read, folded and pruned. Its types: types.go (QueryLogEntry, QueryStats), querylog_misses.go, querylog_pages.go.
 type QueryLog interface {
-	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, lowConfidence *bool, opts ...SendOption) error
+	QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, hits []string, marks *QueryLogMarks, opts ...SendOption) error
+	// BestScores is, by base, the best scores of the logged searches of one mode over [since, the read): the
+	// rows that answered a row and not by the nearest words. A base is the key — "" the searches of every
+	// base, a base of its own — and the scores stand in no order of their own. The rows are read and never
+	// the fold's counters, which keep sums and no score: a folded row is still a row, until the prune takes it.
+	BestScores(ctx context.Context, since time.Time, mode string) (map[string][]float32, error)
 	// QueryMisses is the list of what the agents asked and did not find over the window [from, until), in the
 	// given bundles — none given, every bundle — after a cursor (the zero one: from the first row), at most
 	// limit rows: the empty lines first, then the most asked, the newest asked, by the query. Both ends bound
@@ -361,7 +373,7 @@ type Tasks interface {
 	ListTaskNotes(ctx context.Context, conceptID, before int64, limit int) ([]TaskNote, error)
 	CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error)
 	TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error)
-	ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
+	ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, account, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
 	FillTaskRanks(ctx context.Context) (filled int, err error)
 	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
 	RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error)
@@ -455,9 +467,25 @@ type Files interface {
 	GetBlob(ctx context.Context, b *Bundle, sha256 string) (*BlobMeta, io.ReadCloser, error)
 	// CountBlobs answers how many blobs the database holds and their bytes: two counts, for the statistics.
 	CountBlobs(ctx context.Context) (BlobSizes, error)
+	// MoveBlobs is one page of the pass that moves the bytes of the blobs still carrying them in the column to the
+	// file store: the rows in key order after the cursor (nil: the first), at most limit of them. A row is the
+	// bytes read, Put to the store by the sum — the size and the hash checked as the store checks them — and ONE
+	// statement; a row that fails stands as it was and is named in the answer, and the cursor moves past it. With
+	// no file store set nothing moves and the answer counts what waits. A page of nothing (limit zero or less) is
+	// nothing. The pass — the pages from the first row to one that is not full — writes ONE audit row at its end
+	// (blob.move: moved, left, complete), when it moved a row; the audit given names the actor. What a page moved
+	// stands if a later row fails: the cursor stays where it reached, and a pass taken up there goes on.
+	MoveBlobs(ctx context.Context, after *BlobCursor, limit int, audit *AuditRow) (*BlobMove, error)
+	// CountBlobsWaiting answers how many blobs of this database still carry their bytes in the column, waiting for
+	// the pass — every blob where no file store is set. A count alone: nothing is read or written.
+	CountBlobsWaiting(ctx context.Context) (int64, error)
 	// SetFileMax is the bound of a blob's write, in bytes: CAPSA_FILE_MAX_MB as the configuration reads it.
 	// Zero or below is the store's default (DefaultFileMax). Called before the first write.
 	SetFileMax(bytes int64)
+	// SetFileStore is Store.SetFileMax's neighbour: the file store of the installation, where a blob's bytes go
+	// by their hash — as an asset's do — and its row is written with no bytes in the column; nil, and they stay in
+	// the column as they always did. A read answers the same bytes from either place. Called before the first write.
+	SetFileStore(fs BlobFileStore)
 }
 
 // Connections is the connections, a folder of a provider a bundle's files are followed by, and the assets a pass reads by the provider's id. Its types: connections.go (Connection, ListingPage, AbsentAsset).

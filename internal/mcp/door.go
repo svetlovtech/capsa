@@ -41,6 +41,12 @@ type Door interface {
 	// cursor's shape stays the door's.
 	PageCursor(bundle, prefix, status, after string) string
 	TaskPage(c, bundle, prefix, status string) (after string, ok bool)
+	// PageByCursor is the cursor of a task page asked by an addressee (task_list's assignee): bound to it as
+	// PageCursor's is to the bundle, the prefix and the status. Over every bundle the token reads Bundle is
+	// the one the page stopped in. PageBy reads one back: that bundle and the row it names, or false for a
+	// cursor of another listing or none at all.
+	PageByCursor(assignee, bundle, prefix, status, after string) string
+	PageBy(c, assignee, prefix, status string) (bundle, after string, ok bool)
 	// Service is the domain: the one way a handler reaches it.
 	Service() *service.Service
 }
@@ -94,6 +100,18 @@ func (s *Server) TaskPage(c, bundle, prefix, status string) (after string, ok bo
 		return "", false
 	}
 	return page.After, true
+}
+
+func (s *Server) PageByCursor(assignee, bundle, prefix, status, after string) string {
+	return encodeCursor(&cursor{Listing: listingTasks, Assignee: assignee, Bundle: bundle, Prefix: prefix, Status: status, After: after})
+}
+
+func (s *Server) PageBy(c, assignee, prefix, status string) (bundle, after string, ok bool) {
+	page, err := decodeCursor(c)
+	if err != nil || page.Listing != listingTasks || page.Assignee != assignee || page.Prefix != prefix || page.Status != status {
+		return "", "", false
+	}
+	return page.Bundle, page.After, true
 }
 
 func (s *Server) Service() *service.Service { return s.svc }

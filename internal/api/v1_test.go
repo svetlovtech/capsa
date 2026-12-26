@@ -32,7 +32,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
 	mint := func(name string, scopes, bundles []string) string {
-		plaintext, _, err := svc.CreateToken(t.Context(), "test", name, scopes, bundles)
+		plaintext, _, err := svc.Tokens().CreateToken(t.Context(), "test", name, scopes, bundles)
 		require.NoError(t, err)
 		return plaintext
 	}
@@ -42,7 +42,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		writer: mint("writer", []string{store.ScopeWrite}, nil),
 		other:  mint("other", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"}),
 	}
-	tok, err := svc.Authenticate(t.Context(), f.writer)
+	tok, err := svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	for _, slug := range []string{"ops", "else"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\nДеплой\nШаг один.\n")
@@ -358,7 +358,7 @@ func TestV1Actor(t *testing.T) {
 	f := newV1Fix(t)
 	r := call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.full, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг два.\n"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	page, err := f.svc.ConceptVersions(t.Context(), tok, "ops", "howto/x", 0, 0)
 	require.NoError(t, err)

@@ -76,7 +76,7 @@ func serviceOf(t *testing.T, withVectors bool) *service.Service {
 	if withVectors {
 		provider = embedtest.NewFake(store.VectorDim)
 	}
-	return service.New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return service.New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // stored seeds the bundle through the service, as an agent's writes would.
@@ -167,9 +167,9 @@ func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			svc := serviceOf(t, tc.vectors)
 			stored(t, svc)
-			plain, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+			plain, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 			require.NoError(t, err)
-			srv := httptest.NewServer(mcp.New(svc, &mcp.Options{Version: nameTest, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+			srv := httptest.NewServer(mcp.New(svc, &mcp.Options{Version: nameTest, Logger: slog.New(slog.DiscardHandler)}).Handler())
 			t.Cleanup(srv.Close)
 			want := map[string][]string{}
 			for _, q := range set {
@@ -243,7 +243,7 @@ func (r *ftsRecorder) SearchFTS(ctx context.Context, text string, f *store.Filte
 // bundle's restriction, as it is over `/mcp` to such a token.
 func TestRunRestrictsItsSearchToTheBundle(t *testing.T) {
 	rec := &ftsRecorder{Store: teststore.Store(t)}
-	svc := service.New(rec, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(rec, nil, slog.New(slog.DiscardHandler), service.Config{})
 	dir := corpusDir(t)
 	// The same files under another slug, beside the corpus: the same words.
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -319,7 +319,7 @@ var answerable = []Question{set[0], set[1]}
 // reranker behind the two switches of the modes.
 func reranked(t *testing.T, rr rerank.Provider, words, vector bool) *service.Service {
 	t.Helper()
-	return service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
+	return service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler),
 		service.Config{Reranker: rr, RerankWords: words, RerankVector: vector})
 }
 
@@ -494,7 +494,7 @@ func TestErrorsNameNoQuestion(t *testing.T) {
 // this test.
 func TestRunOverTheReviewedSetWritesEachCaseResult(t *testing.T) {
 	st := teststore.Store(t)
-	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	stored(t, svc)
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
@@ -606,7 +606,7 @@ func casesOf(t *testing.T, svc *service.Service, admin *store.Token) map[int64]s
 // The questions are invented for this test.
 func TestRunOverTheReviewedSetWritesNoResultOfAFailedSplitAndEveryTargetMissing(t *testing.T) {
 	st := teststore.Store(t)
-	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	stored(t, svc)
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -25,31 +26,31 @@ import (
 var (
 	taskCreateTool = &gomcp.Tool{
 		Name: "task_create",
-		Description: "When the user speaks of a task, leave work in capsa for later or for another agent; depends_on are tasks to finish first. " +
-			"Does not claim it: task_claim does.",
+		Description: "When the user speaks of a task, leave work in capsa for later or for another agent; depends_on are tasks to finish first; " +
+			"assign names the account it is for. Does not claim it: task_claim does.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
 		Name: "task_list",
-		Description: "To see what is open, a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
-			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
+		Description: "To see what is open: a bundle's open tasks in path order, the board's order task_claim next follows, lowest first; " +
+			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status; assignee (a login or mine): every bundle when bundle is left out. " +
 			"memory_search never shows them. Follow next_cursor.",
 		Annotations: &mcp.ReadOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
-			"path that task; renewed:true when this token already holds it; under a lease. Call again before lease_expires_at; close with task_update. " +
-			"context:true adds what the memory holds on it.",
+		Description: "Take and read a task before you work it: next:true takes the next ready task under prefix, path that task; " +
+			"task:null when none is claimable: empty, blocked, addressed to another account or held; task_list shows them; " +
+			"renewed:true when this token already holds it. Call again before lease_expires_at; close with task_update.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "When the work is done, fails or changes hands, close the task: complete, fail, cancel, or release it to open with a handoff; " +
-			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
+		Description: "When the work is done, fails or changes hands, close or address the task: complete, fail, cancel, assign, " +
+			"release to open with a handoff; reopen a closed task. A claimed task is its holder's alone; an open one is cancelled or assigned, a closed one reopened, by any writer.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
@@ -96,6 +97,8 @@ type taskCreateInput struct {
 	Path        string   `json:"path"`
 	DependsOn   []string `json:"depends_on"`
 	Body        string   `json:"body"`
+	// Assign is the addressee: the login of an account of the installation that holds a grant on the bundle; absent, the task is whoever asks'.
+	Assign string `json:"assign"`
 }
 
 type taskCreateOutput struct {
@@ -104,6 +107,9 @@ type taskCreateOutput struct {
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	// Assign is the addressee the task stands with after the write — a login, as a row of task_list names it;
+	// absent when the task is addressed to nobody.
+	Assign string `json:"assign,omitempty"`
 }
 
 type taskListInput struct {
@@ -112,6 +118,26 @@ type taskListInput struct {
 	Prefix string `json:"prefix"`
 	Limit  int    `json:"limit"`
 	Cursor string `json:"cursor"`
+	// Assignee is the account the tasks are addressed to: a login, or mine for the caller's.
+	Assignee string `json:"assignee"`
+}
+
+// taskAssigneeMine is task_list's assignee that names the caller's own account.
+const taskAssigneeMine = service.LoginMine
+
+// taskScopeEvery marks, in a page's cursor, the listing over every bundle. It stands before the addressee in the
+// cursor's own field: a byte outside the grammar of a login, so it is never a login's, and a page's cursor is told
+// from a listing of one bundle by it alone. A cursor continues the listing that made it and no other: one made
+// over every bundle is refused by a listing of one bundle, and the other way round.
+const taskScopeEvery = "*"
+
+// taskScopeKey is what a page's cursor is bound to beside the prefix and the status: the addressee, marked as
+// over every bundle where the listing names no bundle.
+func taskScopeKey(bundle, assignee string) string {
+	if bundle == "" {
+		return taskScopeEvery + assignee
+	}
+	return assignee
 }
 
 type taskListOutput struct {
@@ -236,6 +262,9 @@ type taskUpdateInput struct {
 	// Handoff goes with action release alone: where the holder stopped, a
 	// note of the task's journal written with the release, in one request.
 	Handoff string `json:"handoff"`
+	// Assign goes with action assign alone: the addressee's login, or an empty
+	// string that clears it.
+	Assign *string `json:"assign"`
 }
 
 type taskUpdateOutput struct {
@@ -245,6 +274,9 @@ type taskUpdateOutput struct {
 	Version int    `json:"version"`
 	// Note is the handoff the release wrote; absent without one.
 	Note *noteRef `json:"note,omitempty"`
+	// Assign is the addressee the task stands with after the action — the one an assign stored, or the one every
+	// other action leaves as it was; absent when the task is addressed to nobody.
+	Assign string `json:"assign,omitempty"`
 }
 
 func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -254,12 +286,12 @@ func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in tas
 		return res, out, nil
 	}
 	v, err := t.door.Service().TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
-		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
+		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body, Assign: in.Assign,
 	})
 	if err != nil {
 		return t.door.Fail("task_create", err), out, nil
 	}
-	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version}
+	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version, Assign: v.Assignee}
 	return nil, out, nil
 }
 
@@ -269,20 +301,99 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	if res != nil {
 		return res, out, nil
 	}
-	after, res := t.taskListAfter(&in)
+	assignee, asked := t.taskAssignee(&in, tok)
+	if asked && assignee == "" {
+		// mine from a token of the installation: the caller has no account, and no task is addressed to one — the
+		// empty page, a bundle named or none. The page issues no cursor, so one given is another listing's: refused
+		// here as on every other path, before the page is answered.
+		if in.Cursor != "" {
+			return t.door.Invalid("task_list", taskCursorAnother), out, nil
+		}
+		return nil, taskListOutput{Tasks: []service.TaskView{}}, nil
+	}
+	// An addressee and no bundle: every bundle the token reads, each by its own order.
+	if assignee != "" && in.Bundle == "" {
+		return t.taskListAddressed(ctx, tok, &in, assignee)
+	}
+	_, after, res := t.taskListAfter(&in, assignee)
 	if res != nil {
 		return res, out, nil
 	}
 	rows, next, err := t.door.Service().ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
-		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after,
+		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after, Assignee: assignee,
 	})
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}
-	// The service pages by the limit; the byte budget may cut the page
-	// shorter, and the cursor follows the last row kept.
-	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []service.TaskView) any { return t.taskListPage(&in, rows) })
-	out = *t.taskListPage(&in, kept)
+	return t.taskListFitted(&in, assignee, rows, next)
+}
+
+// taskAssignee is the addressee task_list was asked by: mine is the caller's account — the login the token
+// was made for, or the login of a session — and any other value is a login, as the accounts are named. asked
+// says the listing is by an addressee. A token of the installation has no account: mine from it asks for the
+// account that is none, and the page is the empty one — nothing is addressed to an account the caller has none
+// of.
+func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (assignee string, asked bool) {
+	switch a := strings.ToLower(strings.TrimSpace(in.Assignee)); {
+	case a == "":
+		return "", false
+	case a == taskAssigneeMine && tok.UserLogin == "":
+		return "", true
+	case a == taskAssigneeMine:
+		return tok.UserLogin, true
+	default:
+		return a, true
+	}
+}
+
+// taskListAddressed is task_list with an addressee and no bundle: every bundle the token reads, the bundles in
+// the order of their slugs and each in path order, one page; its cursor names the bundle the page stopped in.
+func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *taskListInput, assignee string) (*gomcp.CallToolResult, taskListOutput, error) {
+	var out taskListOutput
+	bundle, after, res := t.taskListAfter(in, assignee)
+	if res != nil {
+		return res, out, nil
+	}
+	rows, _, next, err := t.door.Service().ListTasksAddressed(ctx, tok, &service.TaskFilter{
+		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after, CursorBundle: bundle, Assignee: assignee,
+	})
+	if err != nil {
+		return t.door.Fail("task_list", err), out, nil
+	}
+	return t.taskListFitted(in, assignee, rows, next)
+}
+
+// taskListAfter is where the page starts: the bundle and the row after which its cursor names. A cursor of
+// another listing — another addressee, scope, status or prefix — is refused, not continued: the scope is one named
+// bundle or every bundle, and over every bundle the cursor names the bundle the page stopped in, which is a place
+// in that listing and not its scope.
+func (t *tools) taskListAfter(in *taskListInput, assignee string) (bundle, after string, res *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return in.Bundle, "", nil
+	}
+	bundle, after, ok := t.door.PageBy(in.Cursor, taskScopeKey(in.Bundle, assignee), in.Prefix, in.Status)
+	if !ok || in.Bundle != "" && bundle != in.Bundle {
+		return "", "", t.door.Invalid("task_list", taskCursorAnother)
+	}
+	return bundle, after, nil
+}
+
+// taskCursorAnother is the refusal of a cursor of another listing — another addressee, scope, status or prefix:
+// it is not continued. The listing that answers the empty page issues no cursor, and refuses one the same way.
+const taskCursorAnother = "the cursor belongs to another listing (another addressee, scope, status or prefix); start again without it"
+
+// taskListFitted is the page as answered: the service pages by the limit; the byte budget may cut the page
+// shorter, and the cursor follows the last row kept. A page with rows of which none fits is refused, naming the
+// budget and the first row: an empty page without a cursor reads as the listing's end, and the tasks after that row
+// would stay out of reach.
+func (t *tools) taskListFitted(in *taskListInput, assignee string, rows []service.TaskView, next string) (*gomcp.CallToolResult, taskListOutput, error) {
+	var out taskListOutput
+	kept := mcp.FitRowsTo(t.door.MaxResultBytes(), rows, func(rows []service.TaskView) any { return t.taskListPage(in, assignee, rows) })
+	if len(kept) == 0 && len(rows) > 0 {
+		return t.door.Fail("task_list", fmt.Errorf("the byte budget (%d bytes) cannot hold the first task of the page, %s; raise CAPSA_MCP_MAX_RESULT_BYTES",
+			t.door.MaxResultBytes(), rows[0].Path)), out, nil
+	}
+	out = *t.taskListPage(in, assignee, kept)
 	if out.Tasks == nil {
 		out.Tasks = []service.TaskView{}
 	}
@@ -292,26 +403,18 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	return nil, out, nil
 }
 
-// taskListAfter is where the page starts: after the row its cursor names. A
-// cursor of another listing — another bundle, status or prefix — is refused,
-// not continued.
-func (t *tools) taskListAfter(in *taskListInput) (string, *gomcp.CallToolResult) {
-	if in.Cursor == "" {
-		return "", nil
-	}
-	after, ok := t.door.TaskPage(in.Cursor, in.Bundle, in.Prefix, in.Status)
-	if !ok {
-		return "", t.door.Invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it")
-	}
-	return after, nil
-}
-
-// taskListPage is a page as answered: its rows, and the cursor of the last
-// one kept.
-func (t *tools) taskListPage(in *taskListInput, rows []service.TaskView) *taskListOutput {
+// taskListPage is a page as answered: its rows, and the cursor of the last one kept — bound to the listing's
+// addressee, and over every bundle made for the bundle the last row is in.
+func (t *tools) taskListPage(in *taskListInput, assignee string, rows []service.TaskView) *taskListOutput {
 	o := taskListOutput{Tasks: rows}
 	if len(rows) > 0 {
-		o.NextCursor = t.door.PageCursor(in.Bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
+		// The cursor names the bundle the page stopped in: the listing's own, or — over every bundle, where a
+		// row names its — the last row's.
+		bundle := in.Bundle
+		if bundle == "" {
+			bundle = rows[len(rows)-1].Bundle
+		}
+		o.NextCursor = t.door.PageByCursor(taskScopeKey(in.Bundle, assignee), bundle, in.Prefix, in.Status, rows[len(rows)-1].Path)
 	}
 	return &o
 }
@@ -332,7 +435,11 @@ func (t *tools) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in ta
 		task    *service.ClaimedTask
 		renewed bool
 	)
+	// The two forms are told apart here, not by the schema: a `oneOf` of the two refused a call that
+	// carried `next: false` beside its path, in words that named two anonymous schemas.
 	switch {
+	case in.Path != "" && in.Next:
+		return t.door.Invalid("task_claim", "give path (this task) or next:true (the next ready task), not both"), out, nil
 	case in.Path != "":
 		task, err = t.door.Service().ClaimTask(ctx, tok, in.Bundle, in.Path, in.Holder)
 		if errors.Is(err, service.ErrTaskClaimed) {
@@ -421,7 +528,7 @@ func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *ta
 	if res != nil {
 		return res, out, nil
 	}
-	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note, Assign: v.Assignee}
 	return nil, out, nil
 }
 
@@ -445,6 +552,12 @@ func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUp
 		return t.released(ctx, tok, in)
 	case "reopen":
 		v, err = t.door.Service().ReopenTask(ctx, tok, in.Bundle, in.Path)
+	case "assign":
+		if in.Assign == nil {
+			// The schema cannot refuse an action that needs a property.
+			return nil, nil, t.door.Invalid("task_update", "action assign needs assign: the addressee's login, or an empty string to clear it")
+		}
+		v, err = t.door.Service().AssignTask(ctx, tok, in.Bundle, in.Path, *in.Assign)
 	default:
 		return nil, nil, t.door.Invalid("task_update", "unknown action %q", in.Action)
 	}
@@ -483,7 +596,7 @@ func (t *tools) taskUpdateFailure(ctx context.Context, in *taskUpdateInput, err 
 		// No lease of this token is on the task — never claimed, or
 		// released: the way in is the claim.
 		return t.door.Fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, service.ErrNotFound):
 		return t.door.NotFoundResult(ctx, "task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
 	}
 	return t.door.Fail("task_update", err)

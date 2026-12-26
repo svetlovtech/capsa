@@ -26,6 +26,7 @@ The body is the work: what to do, in which order, what "done" means.
 | Lifecycle | In the OKF `status` field: `open` → `in_progress` → `done` \| `failed` \| `cancelled`. A task with no `status` is open. |
 | Not current knowledge | A task's status is outside `draft \| stable \| deprecated`: `memory_search` and the default `memory_list` never show it; `task_list` does. |
 | Dependencies | `x-capsa-depends-on`, a list of bundle-relative concept ids; a leading `/`, a `#fragment` and a `.md` suffix are normalised. A dependency that is not a task of the bundle is refused at creation. |
+| Addressee | `x-capsa-assign`, one line: the login of an account of the installation, as its accounts are named (`user_login` of `memory_whoami`) — lower-case letters, digits, `.`, `_`, `@` and `-`, at most 64 bytes. Absent, empty or blank: whoever asks. The task tools fold what a caller sends to that form and refuse a login the installation has not before anything is written, and — once the bundle is in hand — an account that holds no grant on it; an administrator has every base; a file is judged as written, and any other form — a list, a second line, an upper-case letter, a space — is refused by every write of a Task and warned by the linter (`CAPSA-W013`): the two read one grammar, `okf.ValidLogin`. A claim by path of a task addressed to another account is refused, the addressee named, and `task_claim next` passes over it. |
 | Edges | `depends_on` alone is stored; `blocks` is computed from it. `memory_get` shows both. |
 | Ready | Status `open`, every dependency `done`, no live lease. Only `done` satisfies a dependency: a `failed` or `cancelled` one blocks its dependents until an agent replans. |
 | Cancel | An `open` task, by any token with `write`, no lease involved; a claimed one by its holder alone, the lease released with it. |
@@ -41,12 +42,12 @@ Two agents race for a task; exactly one wins, and a task never stays
 | The properties | Seven, on the task's own node: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until`, `lease_session`, `lease_harness`, `lease_machine`. All absent when nobody holds it; none is content. |
 | Who is working | `session`, `harness` and `machine` come from the first source that names one: the headers `X-Capsa-Session`, `X-Capsa-Harness`, `X-Capsa-Machine` of a remote client — the bridge's among them, set from the environment `CAPSA_SESSION`, `CAPSA_HARNESS`, `CAPSA_MACHINE` of the machine `capsa mcp` runs on —; the client's `clientInfo`; `admin-api`; last the parameters of `task_claim`, which fill what the transport left empty. Each is 1 to 100 characters of letters, digits and `. _ @ : -`, or absent; a view says `unknown`. Only a parameter's own value is refused as invalid. |
 | The claim | One request. It takes a task that is open and free — no lease, or one whose `lease_until` has run out — sets the seven properties together and reads them back. Exactly one of concurrent callers wins; the others answer `claimed: false` and nothing is written for them. |
-| The queue | `ClaimNextTask` reads open tasks in the board's order, judges ready from the `depends_on` edges and claims the candidates in turn. Two workers pulling at once get two different tasks. |
+| The queue | `ClaimNextTask` reads open tasks in the board's order, judges ready from the `depends_on` edges and claims the candidates in turn. Two workers pulling at once get two different tasks. A task addressed to another account is passed over: an addressed task is its addressee's, and to a token of the installation — made for no account — every addressed task is another's. |
 | The order | The lowest `rank` first. A rank is the file's `x-capsa-rank`, else the instant of the task's creation; a tie is in path order. The board sets it through the admin API alone (§5); `capsa export` writes it as `x-capsa-rank` and `capsa import` reads it back. A page holds fifty tasks. |
 | The length | `CAPSA_TASK_LEASE_SECONDS`, 900 by default. The server's clock decides when a lease has run out. A live lease with a third of its length or less left is announced once — a third of the setting in force, `CAPSA_TASK_LEASE_SECONDS` as the process reads it, the length a claim and a renewal are made under, never of the time since the claim. A lease that outlived a change of the setting and was not renewed since is judged by the setting now read — and, made under a shorter one, not before its own last third. The janitor's pass writes the feed's row `task.lease_soon` and sets the lease's stamp; a renewal clears the stamp, and the announcement writes no Task, takes no lease and refuses no write. Nothing is pushed to an MCP client — the row stands in the feed, as any change — and a webhook is posted the row as any change — from the base's own feed under `CAPSA_DATABASE_PER_BASE=on`, as from the home's. An announcement depends on a pass inside the warning window: a lease shorter than the interval between two passes can run out between them and go back to `open` with no `task.lease_soon` — the row is written for a lease a pass sees inside its last third, not for every lease. |
 | A version | After the lease is taken, `status: in_progress` is written through the ordinary write path. If that write fails the lease is given back. |
 | Renewal | Extends a live lease and writes no version, and clears the announcement's stamp: a renewed lease earns its own third. A lease that ran out is not renewed: its holder claims again like anyone else. The holder's note renews too, in the note's own request (§The journal). |
-| Who may | Renew, complete, fail, cancel a claimed task and release are the lease's token's alone; another token gets `ErrForbidden`, in the same bundle too. A lease that ran out still names its holder until another token takes the task or the janitor releases it. |
+| Who may | Renew, complete, fail, cancel a claimed task and release are the lease's token's alone; another token gets `ErrForbidden`, in the same bundle too. To assign a task (`task_update` with `action: assign`) is as any write of a Task: an open task by any token with `write`, a claimed one by its holder alone. The addressee is an account that holds a grant on the bundle, at any level, or an administrator; another is `ErrInvalidTask` naming the login and the bundle. A lease that ran out still names its holder until another token takes the task or the janitor releases it. |
 | The janitor | `ReleaseExpiredTasks` runs at the server's start and at every `CAPSA_INDEX_INTERVAL_SECONDS`. An `in_progress` task with no live lease goes back to `open` as a new version whose actor is `process:lease-janitor`; the lease's properties are gone. Two replicas may run it at once: each clear is its own guarded request. |
 | The purge | The trash's pass respects the lease as every write path does: a Task in the trash older than `CAPSA_TRASH_DAYS` is purged with everything of it unless a live lease sits on it — then it waits for the pass after the lease runs out. |
 
@@ -70,7 +71,7 @@ progress is the lease's rule (§3), not a scope's.
 ## 3. The service API
 
 The methods are one a file under `internal/service/` (`task_*.go`). Each takes
-`ctx` and the calling `*store.Token`, and the bundle restriction holds on
+`ctx` and the calling `*store.Token`, and the restriction by base holds on
 each path: a foreign bundle answers `ErrNoBundle`, a read and a write alike.
 
 - `TaskContext` is what the memory holds on a task: one search by the title
@@ -89,12 +90,13 @@ each path: a foreign bundle answers `ErrNoBundle`, a read and a write alike.
 | A write with no token | `WriteOptions.AnyLeaseRefuses` counts live leases alone: the CLI's fixer, `okf_lint` and `capsa import` leave a claimed task alone. The import counts what a lease kept it from writing (`claimed_left`), names the paths on stderr and exits 0. |
 | A prune | Takes back only what an import gave: a task claimed or made in capsa stays, counted `kept_native`. |
 | A section edit | Refuses every Task (`ErrTaskBody`): the body is the work and the outcome. |
+| An addressee | `TaskCreate` takes the addressee with the task; `AssignTask` sets or clears `x-capsa-assign` as a new version of the task, under the lease's rule as every write of a Task is. The login is normalised as the accounts are named and judged before anything is written: a form that is not a login, or an account the installation has not, is `ErrInvalidTask` naming it. With the bundle in hand, and after the caller's right on it is judged, the account must hold a grant on the bundle — at any level — or be an administrator: else `ErrInvalidTask` names the login and the bundle, and nothing is written. A bundle the write would create has given nobody a grant: an administrator alone is named there — give the grant first and assign after. `ClaimTask` by path of a task addressed to another account is `ErrForbidden`, the addressee named; the queue passes over such a task. |
 | The janitor | `ExpireTaskLeases` removes the lease that ran out before the write, which is refused while a live lease sits on the task. |
 | A note | Follows the invariant: while a lease of another token sits on the task, ran out or not, the note is refused. Its audit action is `task.note`, with identifiers only. Written by the holder of a live lease, it renews the lease in the note's own transaction, by the statement a renewal is made with, and the row's detail says `renewed` and `lease_until`; `Noted` answers `renewed` and `lease_expires_at`. |
 | A read-only bundle | `x-capsa-write: read_only` in the bundle's manifest refuses every transition and a note with `ErrReadOnly` before the lease is asked. No row is written and no lease is taken; only `capsa import` writes the bundle. |
-| Errors | `ErrNoBundle`, `store.ErrNotFound` → 404; `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`, `ErrInvalidPath` → 400; `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired`, `ErrVersionConflict`, `ErrExists` → 409. Over MCP each is `Error: …` text. |
-| Views | `TaskView` is `{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at, warned}}` — `warned`: the janitor announced the lease as about to run out; the board words it («running out — announced») from the server's word, never its own clock. `ClaimedTask` is the `ConceptView` plus `holder` and `lease_expires_at`. |
-| Audit | One row per transition, written in the same request as its last entry: `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.cancel`, `task.release`, `task.reopen` (detail `from`), and the janitor's `task.lease_soon` — a lease inside its last third, once a lease (detail: the holder, `lease_until`, `seconds_left`, `third`); it is an announcement and no transition. A renewal and a handoff write no row of their own. The detail holds identifiers and versions. A plugin turned by a hand writes `plugin.enable` or `plugin.disable` in its own right ([plugins](plugins.md)): the path is the plugin's id. |
+| Errors | `ErrNoBundle`, `ErrNotFound` → 404; `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`, `ErrInvalidPath` → 400; `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired`, `ErrVersionConflict`, `ErrExists` → 409. Over MCP each is `Error: …` text. |
+| Views | `TaskView` is `{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at, warned}, assign?, bundle?}` — `assign`: the addressee's login, absent when the task is addressed to nobody; `bundle`: named by a listing over every bundle alone. `warned`: the janitor announced the lease as about to run out; the board words it («running out — announced») from the server's word, never its own clock. `ClaimedTask` is the `ConceptView` plus `holder` and `lease_expires_at`. |
+| Audit | One row per transition, written in the same request as its last entry: `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.cancel`, `task.release`, `task.reopen` (detail `from`), `task.assign` (detail `assign`: the login alone — the same row clears it), and the janitor's `task.lease_soon` — a lease inside its last third, once a lease (detail: the holder, `lease_until`, `seconds_left`, `third`); it is an announcement and no transition. A renewal and a handoff write no row of their own. The detail holds identifiers and versions. A plugin turned by a hand writes `plugin.enable` or `plugin.disable` in its own right ([plugins](plugins.md)): the path is the plugin's id. |
 
 ## 4. The MCP tools
 
@@ -110,3 +112,29 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_claim` with `context: true` answers, on a fresh claim, the concepts
   nearest to the task's title and its dependencies: one search by the title
   alone, unlogged, fitted to 2 000 bytes. A renewal answers no context.
+- A task may carry an addressee: `task_create` takes `assign`, the login of
+  an account of the installation that holds a grant on the bundle; `task_update` with `action: assign` sets it,
+  and an empty `assign` clears it. The answers of `task_create` and of every action of `task_update` carry
+  `assign` too — the addressee the task stands with after the write, the value a row of `task_list` answers;
+  absent when the task is addressed to nobody. An open task is assigned by any token with
+  `write`, a claimed one by its holder alone; a login the installation has
+  not, or an account without a grant on the bundle, is refused, naming it, and
+  nothing is written. A login is given as the
+  accounts are named, but for its case (`BOB` is `bob`): at the tools' door
+  the schema's pattern refuses a space beside a login, before the handler, on
+  `assign` and on `assignee` alike.
+- `task_list` takes `assignee`: a login, or `mine` for the account the token
+  was made for (`user_login` of `memory_whoami`); from a token of the
+  installation, made for no account, `mine` answers an empty page — nothing
+  is addressed to an account the caller has none of. `mine` is reserved: `capsa user add` makes no account under it, nor
+  does the start's assertion of `CAPSA_ADMIN_LOGIN` — refused with the reason — for the
+  alias could not be told from such an account. With `assignee` and no
+  `bundle` the listing runs over every bundle the
+  token reads: the bundles in the order of their slugs, each in path order,
+  one page under the byte budget. A row names its `bundle`; the cursor —
+  bound to the addressee, the status, the prefix and the listing's scope, one
+  bundle or every bundle — carries the bundle the page stopped in. The
+  token's restriction by base holds as on every read.
+- `task_claim` with `path` of a task addressed to another account is refused
+  with the addressee named; `next` passes over such a task and hands out the
+  tasks addressed to nobody and to the caller.

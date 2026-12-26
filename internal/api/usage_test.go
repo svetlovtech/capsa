@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -34,14 +33,14 @@ type usageAnswer struct {
 func TestAdminUsageAnswersTheDaysAsked(t *testing.T) {
 	price := 0.5
 	repo := teststore.Store(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	svc := service.New(repo, nil, logger, service.Config{EmbeddingsUSDPerMTok: &price})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	// The same rows without a price: the tokens stand alone.
 	bare := http.NewServeMux()
 	NewHandler(service.New(repo, nil, logger, service.Config{})).Register(bare)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 
 	today := time.Now().UTC()
@@ -114,7 +113,7 @@ func TestAdminUsageAnswersTheDaysAsked(t *testing.T) {
 	// Whole-installation data: refused to a bundle-restricted admin token; the gate holds without a token.
 	r := call(t, mux, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"ops"}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, mux, methodGET, "/api/admin/usage", restricted, "").status)
 	assert.Equal(t, http.StatusUnauthorized, call(t, mux, methodGET, "/api/admin/usage", "", "").status)

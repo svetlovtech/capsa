@@ -53,7 +53,7 @@ func TestReviewHygieneOfAStoredBundle(t *testing.T) {
 	// The token's restriction: a foreign bundle is not found, and an unknown review is refused.
 	_, _, err = svc.PutConcept(t.Context(), writer, "other", "notes/jotted", "---\ntype: Note\ntitle: jotted\n---\n# jotted\n")
 	require.NoError(t, err)
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
 	_, _, err = svc.ReviewHygiene(t.Context(), restricted, "kb", ReviewAll)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")

@@ -29,11 +29,6 @@ var (
 	ErrInvalidConcept = errors.New("capsa: not a concept")
 	ErrInvalidScope   = errors.New("capsa: unknown scope")
 	ErrInvalidPath    = errors.New("capsa: invalid concept path")
-	// ErrExists marks a thing another already holds — a bundle's slug, a concept at a task's path, or a
-	// token's name; the maker's tail says which of the three it was. It is the store's sentinel, the one for
-	// the refusal: a slug the store refuses — another request's write landed first — is answered as the
-	// refusal that came before the write.
-	ErrExists = store.ErrExists
 	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
 	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
 )
@@ -68,6 +63,9 @@ type Config struct {
 	Plugins []string
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
+	// EmbeddingsBaseURL is CAPSA_EMBEDDINGS_BASE_URL as configured: where the provider is asked for a vector.
+	// An answer names it as ShowEndpoint does — the scheme and the host — and never as written.
+	EmbeddingsBaseURL string
 	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title before the chunk's text —
 	// and false is recipe v1 (CAPSA_EMBEDDINGS_RECIPE names it). It is part of a vector's identity
 	// (Service.chunkIdentity).
@@ -142,7 +140,13 @@ type Service struct {
 	cfg    Config
 	// console is the console's login: users, sessions and the throttle — users.go.
 	console *console
-	// now is the clock a token's life is read against: time.Now, and a test's own.
+	// tokens is the agent tokens — tokens.go.
+	tokens *tokens
+	// search is the search — search.go: *Service keeps Search as its one forwarder.
+	search *search
+	// now is the clock a stamp outside the tokens is read against — a connection's due, a plugin's reload, a
+	// read's week, a review's mark, a webhook's retry, and the drop of a token whose life ended in BundleTokens
+	// (members.go): time.Now, and a test's own. The tokens' own reads of a token's life take their clock.
 	now func() time.Time
 	// webhookLookup resolves a webhook's host for the rule of its address: nil is the system's resolver, and a
 	// test's own names a private address for a public name. Asked at each check and never cached.
@@ -154,13 +158,20 @@ type Service struct {
 	// providerFailure is the class of the last indexing pass's first failure ("" when the pass refused
 	// nothing): read by the status from under any request, written by the worker.
 	providerFailure atomic.Value
+	// fallbackAsked counts the calls handed to the fallback endpoint since the process started, answered or refused:
+	// the texts of each left for the second address, as the import's line names it (FallbackAsked). A count, never
+	// a text.
+	fallbackAsked atomic.Int64
+	// fallbackAnswered counts the calls the fallback endpoint answered since the process started (FallbackAnswered).
+	fallbackAnswered atomic.Int64
 	// baseStores are the stores of the bases in a database of their own (storeOf); nil when every base is the home's.
 	baseStores *baseStores
-	// journalLost counts the rows of the journal this process could not write (journal.go); JournalLost
-	// answers the count.
-	journalLost atomic.Int64
-	// tokenUse is when each token's last use was last written (journal.go).
-	tokenUse tokenUse
+	// journal is the journal — journal.go: a call's row and a token's last use; *Service keeps the journal's six
+	// names as one-statement forwarders.
+	journal *journal
+	// queryLog is the query log — querylog.go: folded, pruned and read by page; *Service keeps the query log's six
+	// names as one-statement forwarders.
+	queryLog *queryLog
 	// lints are the bundles' lints between two of their writes (lintcache.go).
 	lints lintCache
 	// pluginSet is the plugins' state as it was last read (plugins.go); nil until the first ask.
@@ -206,21 +217,52 @@ func New(repo store.Store, provider embed.Provider, logger *slog.Logger, cfg Con
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// A failover endpoint says when it answered: by host, an identifier, at debug.
+	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
+		webhookClient: newWebhookClient()}
+	// A failover endpoint says as it is asked — the count the import's line stands by, naming the second address
+	// once a text was handed to it — and when it answered: by host, an identifier, at debug.
 	if fo := failoverOf(provider); fo != nil {
+		fo.OnAsk = func(string) { svc.fallbackAsked.Add(1) }
 		fo.OnFallback = func(host string) {
+			svc.fallbackAnswered.Add(1)
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	svc := &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, now: time.Now,
-		webhookClient: newWebhookClient()}
-	svc.console = newConsole(svc)
+	svc.journal = newJournal(repo, logger)
+	svc.queryLog = newQueryLog(repo, logger, svc)
+	svc.console = newConsole(repo, repo, logger, cfg.EnvAdmin, svc)
+	svc.tokens = newTokens(repo, svc.console, svc, svc, cfg.Tools)
+	// The one field set after a construction: the console reads the tokens for the groups, and the tokens
+	// read the console for an account — a cycle, closed here. HoldsGroup runs at a request, never at a build.
+	svc.console.groups = svc.tokens
+	svc.search = newSearch(repo, logger, cfg.MaxLimit, cfg.DefaultLimit, cfg.RerankCandidates, cfg.RerankMinScore, cfg.RerankWords, cfg.RerankVector,
+		cfg.Reranker, cfg.DatabasePerBase && cfg.OpenDatabase != nil, svc, svc, svc, svc, svc, svc, svc, svc)
 	if cfg.DatabasePerBase && cfg.OpenDatabase != nil {
 		svc.baseStores = newBaseStores()
 		svc.baseStores.stands = repo.HasDatabase
 	}
 	return svc
 }
+
+// Console is the console's login as a door reaches it (users.go). A nil service answers nil: a door
+// mounted for its table alone is given no service.
+func (s *Service) Console() *console {
+	if s == nil {
+		return nil
+	}
+	return s.console
+}
+
+// Tokens is the agent tokens as a door reaches them (tokens.go). A nil service answers nil, as Console does.
+func (s *Service) Tokens() *tokens {
+	if s == nil {
+		return nil
+	}
+	return s.tokens
+}
+
+// embedProvider is the embeddings provider as the search reads it at the call (providerSource, search_legs.go).
+func (s *Service) embedProvider() embed.Provider { return s.embed }
 
 // storeOf is the store a request about a base runs on: the home's when the setting is off or the base lives there — its
 // row in the registry names no database — and else the store of the base's database. The row is the home's: the row of a
@@ -291,6 +333,15 @@ func (s *Service) CloseBaseStores() error {
 	}
 	return s.baseStores.closeAll()
 }
+
+// FallbackAsked says whether the fallback endpoint was asked since this process started: the texts of that call
+// left for the second address — answered or refused — where the first one did not answer in a way that can
+// change. False without a fallback, and until it is asked.
+func (s *Service) FallbackAsked() bool { return s.fallbackAsked.Load() > 0 }
+
+// FallbackAnswered says whether the fallback endpoint answered a call since this process started. False without
+// a fallback, and until it answers: a call it refused is asked and not answered.
+func (s *Service) FallbackAnswered() bool { return s.fallbackAnswered.Load() > 0 }
 
 // failoverOf is the failover under a provider, if there is one: the provider itself, or the one its query cache wraps.
 func failoverOf(p embed.Provider) *embed.Failover {

@@ -235,6 +235,33 @@ paths:
                     type: integer
                   sources_missing:
                     type: integer
+                  embeddings:
+                    type: object
+                    properties:
+                      endpoint:
+                        type:
+                          - "null"
+                          - string
+                      fallback:
+                        type:
+                          - "null"
+                          - string
+                      model:
+                        type: string
+                      sent:
+                        type:
+                          - "null"
+                          - integer
+                      failed:
+                        type:
+                          - "null"
+                          - integer
+                      pending:
+                        type:
+                          - "null"
+                          - integer
+                      note:
+                        type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, an archive that is not one or that ends early, an entry that is not a regular file or a directory, a name that is not a plain relative path, an exclude the scan cannot read, a bundle whose line looks like a secret (allow-secrets stores it as written); 415 a body of another content type, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -2617,6 +2644,10 @@ paths:
                           type: integer
                         rank:
                           type: integer
+                        assign:
+                          type: string
+                        bundle:
+                          type: string
                   next_cursor:
                     type: string
         default:
@@ -2660,6 +2691,8 @@ paths:
                   type: string
                 body:
                   type: string
+                assign:
+                  type: string
                 depends_on:
                   type:
                     - "null"
@@ -2684,6 +2717,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -3239,6 +3274,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -3297,6 +3334,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -3360,6 +3399,8 @@ paths:
                         type: integer
                       at:
                         type: string
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -3418,6 +3459,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -3476,6 +3519,8 @@ paths:
                     type: string
                   version:
                     type: integer
+                  assign:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.

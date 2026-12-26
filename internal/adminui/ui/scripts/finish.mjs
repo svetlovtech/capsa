@@ -33,19 +33,32 @@ async function filesUnder(dir, prefix = '') {
 // RUNTIME is every package Vite bundles into ../static/assets: those of
 // package.json's dependencies and the ones they pull in, read from the lock
 // file. The graph's chunk and the worker's carry the notice as the entry does.
-const RUNTIME = ['react', 'react-dom', 'scheduler', 'three']
+const RUNTIME = ['gifenc', 'react', 'react-dom', 'scheduler', 'three']
 const staticDir = path.join(ui, '..', 'static')
 let notices = ''
 for (const name of RUNTIME) {
   const dir = path.join(ui, 'node_modules', name)
   const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'))
-  const license = (await readFile(path.join(dir, 'LICENSE'), 'utf8')).trim()
+  const license = (await readLicense(dir, name)).trim()
   if (license.includes('*/')) throw new Error(`${name}: its licence would end the comment`)
   notices += `@license ${name} ${pkg.version} (${pkg.license})
 ${license}
 
 `
 }
+// A package's licence file is LICENSE — or LICENSE.md where it has no plain one
+// (gifenc's); a package with neither fails the build.
+async function readLicense(dir, name) {
+  for (const file of ['LICENSE', 'LICENSE.md']) {
+    try {
+      return await readFile(path.join(dir, file), 'utf8')
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e
+    }
+  }
+  throw new Error(`${name}: neither LICENSE nor LICENSE.md stands under its directory`)
+}
+
 for (const file of await readdir(path.join(staticDir, 'assets'))) {
   if (!file.endsWith('.js')) continue
   const full = path.join(staticDir, 'assets', file)

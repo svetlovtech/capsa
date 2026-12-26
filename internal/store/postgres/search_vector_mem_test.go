@@ -28,7 +28,7 @@ func openedNoticing(t *testing.T, dim uint, mem string) (*Store, *sql.DB) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	s, err := NewDimWith(t.Context(), db, dim, Options{IndexBuildMem: mem})
