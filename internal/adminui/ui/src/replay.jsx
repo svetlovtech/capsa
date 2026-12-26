@@ -624,7 +624,7 @@ export function Caption({ model, k, ended, counts }) {
       <strong>{verb}</strong>
       {ask && <span className="replay-ask-said">«{ask}»</span>}
       {what && <span className="mono">{what}</span>}
-      {who ? ` · ${who}` : ''} · <When at={e.at} />
+      {who ? ` · ${who}` : ''} · <When at={e.at} /> · {k + 1} / {model.events.length}
     </p>
   )
 }

@@ -575,6 +575,8 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(words[1], /<strong>Read<\/strong><span class="mono">notes\/print — linked to Getting started<\/span> · alpha · <time /)
   assert.match(words[2], /^<p class="replay-caption"><strong>Searched again, refined<\/strong><span class="replay-ask-said">«not kept»<\/span><span class="mono">word and vector · 2 answered<\/span> · alpha · <time /)
   assert.equal(bundle.caption({ model: rpWalk, k: -1, ended: false, counts: stepped.counts }), '')
+  // The line says where the event stands in the window: the third of the window's events is 3 / n.
+  assert.ok(words.every((w, k) => w.endsWith(` · ${k + 1} / ${rpWalk.events.length}</p>`)), `the event's place in the window: ${words[0].slice(-40)}`)
   assert.doesNotMatch(words.slice(0, 2).join(' '), /not kept/, 'a read says no ask')
   // The ask card: a search on stage shows what was asked — the whole text as a text node, and in the title, cut at
   // two lines —, and on a line of its own the mode's word (never the log's own), how many were answered, by whom and
