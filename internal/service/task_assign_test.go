@@ -357,7 +357,7 @@ func TestTaskAddresseeHoldsAGrantOnTheBundle(t *testing.T) {
 	assert.Contains(t, err.Error(), "unmade")
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
-	var slugs []string
+	slugs := make([]string, 0, len(bundles))
 	for _, b := range bundles {
 		slugs = append(slugs, b.Slug)
 	}
