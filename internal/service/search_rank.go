@@ -154,8 +154,8 @@ func (s *search) rerankerOf(mode string) string {
 
 // keepStale applies the stale filter to the candidates a search read, before the reranker chooses
 // its documents and before the answer is cut: a hit the filter refuses never takes a place among
-// them. The pool is read four times the limit wide, so the answer keeps its length while every
-// fourth candidate or fewer is refused; past that it comes short, and filtered says how many went.
+// them. A full pool still may contain too few matches. Count each rejected chunk
+// once, after the legs have been merged.
 func (st *searchState) keepStale(keep store.StaleFilter, now time.Time) {
 	if keep.None() {
 		return
