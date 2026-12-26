@@ -175,7 +175,9 @@ impl Dumper<'_> {
                     || vals[1].kind != "int"
                     || vals[2].kind != "int"
                 {
-                    return Err(format!("{name}: the arguments are a string and two integers"));
+                    return Err(format!(
+                        "{name}: the arguments are a string and two integers"
+                    ));
                 }
                 let body = String::from_utf8_lossy(&vals[0].bytes).to_string();
                 // A bound that is not a count is none, and the measured bounds answer for it.
@@ -206,10 +208,7 @@ impl Dumper<'_> {
 /// Go's `filepath.IsLocal` of a cleaned path on a Unix system: an empty path, an absolute one, `..`
 /// and `../…` are not local.
 fn is_local(clean: &str) -> bool {
-    !(clean.is_empty()
-        || clean.starts_with('/')
-        || clean == ".."
-        || clean.starts_with("../"))
+    !(clean.is_empty() || clean.starts_with('/') || clean == ".." || clean.starts_with("../"))
 }
 
 /// One value of a Go fuzz corpus file: its type as the corpus names it, and its bytes.
