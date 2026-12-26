@@ -531,7 +531,7 @@ mod tests {
             ("secret.md", "---\ntype: y\n---\n"),
         ]);
         let secret = PathBuf::from(&root).join("secret.md");
-        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read(&secret).is_err() {
             let err = scan_bundle(&root).unwrap_err();
             assert!(err.contains("okf: read secret.md"), "{err}");
@@ -539,7 +539,7 @@ mod tests {
         std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
         let sub = PathBuf::from(&root).join("sub");
         std::fs::create_dir(&sub).unwrap();
-        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read_dir(&sub).is_err() {
             let err = scan_bundle(&root).unwrap_err();
             assert!(err.contains("okf: scan bundle"), "{err}");
