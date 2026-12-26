@@ -551,14 +551,25 @@ type factKey struct {
 
 type tally struct {
 	goSide, equal, pending, different, extra int
+	// design counts the facts the port answers differently by design, each named by byDesign.
+	design int
+}
+
+// byDesign names every fact the port answers differently BY DESIGN, with its reason. The comparison
+// counts such a fact apart, prints its line and does not fail on it; a difference named nowhere here is
+// one, whoever makes it. The key is the path and the field alone: the corpus is read under whatever name
+// the job gives it.
+var byDesign = map[[2]string]string{
+	{"FuzzParseConcept/df92bd5773d4229b", "links"}: "an invalid byte in a body — a Go string keeps it, a Rust str is UTF-8 and the port reads U+FFFD in its place",
 }
 
 // runCompare sets two dumps against each other and prints the table. A key the Rust side prints must carry
 // the Go side's values: the first that does not is named with its file and its field — never with the
 // values, for a fact may be a body or a chunk, and content reaches no log and no summary (AGENTS.md,
-// rule 1); its size in bytes stands in their place. A key the Go side prints alone is pending — the port
-// is made file by file — and complete makes it a difference. The status is 1 on a difference, 2 on a dump
-// that does not read.
+// rule 1); its size in bytes stands in their place. A fact byDesign names is printed as such, with its
+// reason, and is no difference. A key the Go side prints alone is pending — the port is made file by
+// file — and complete makes it a difference. The status is 1 on a difference, 2 on a dump that does not
+// read.
 func runCompare(goFile, rsFile string, complete bool) int {
 	goD, err := readDump(goFile)
 	if err != nil {
@@ -580,16 +591,21 @@ func runCompare(goFile, rsFile string, complete bool) int {
 		return t
 	}
 	first := ""
+	var design []string
 	for k, rv := range rsD {
 		gv := goD[k]
 		t := of(k.bundle)
 		t.goSide += len(gv)
+		why, named := byDesign[[2]string{k.path, k.field}]
 		switch {
 		case len(gv) == 0:
 			t.extra += len(rv)
 			if first == "" {
 				first = fmt.Sprintf("First difference — %s %s %s: the Rust side prints a fact the Go side does not (%s)", k.bundle, k.path, k.field, size(rv[0]))
 			}
+		case named && !equal(rv, gv):
+			t.design += len(rv)
+			design = append(design, fmt.Sprintf("By design — %s %s %s: %s.", k.bundle, k.path, k.field, why))
 		case !equal(rv, gv):
 			t.different += len(rv)
 			if first == "" {
@@ -624,6 +640,13 @@ func runCompare(goFile, rsFile string, complete bool) int {
 		all.extra += t.extra
 	}
 	fmt.Printf("| all | %d | %d | %d | %d | %d |\n", all.goSide, all.equal, all.pending, all.different, all.extra)
+	if len(design) > 0 {
+		sort.Strings(design)
+		fmt.Println()
+		for _, line := range design {
+			fmt.Println(line)
+		}
+	}
 	if first != "" {
 		fmt.Println()
 		fmt.Println(first)

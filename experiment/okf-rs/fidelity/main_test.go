@@ -154,6 +154,37 @@ func TestTheLineOfDifferenceNamesNoValue(t *testing.T) {
 	}
 }
 
+// A fact byDesign names is counted apart, printed with its reason, and is no difference: the port's
+// answer differs there on purpose, and the summary says so every time.
+func TestADifferenceByDesignIsNamedAndNotFailed(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, lines string) string {
+		file := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(file, []byte(lines), 0o600))
+		return file
+	}
+	const key = "fuzz\tFuzzParseConcept/df92bd5773d4229b\tlinks\t"
+	goLines := key + `s:"GO-SECRET"` + "\n"
+	rsLines := key + `s:"RS-SECRET"` + "\n"
+	out, status := captureStdout(t, func() int {
+		return runCompare(write("go.txt", goLines), write("rs.txt", rsLines), true)
+	})
+	require.Equal(t, 0, status)
+	require.Contains(t, out, "| fuzz | 1 | 0 | 0 | 0 | 0 |\n")
+	require.Contains(t, out, "By design — fuzz FuzzParseConcept/df92bd5773d4229b links: an invalid byte in a body")
+	for _, text := range []string{"GO-SECRET", "RS-SECRET", "First difference"} {
+		require.NotContains(t, out, text)
+	}
+	// The same two values under another path are a difference: nothing is excused by its shape.
+	const other = "fuzz\tFuzzParseConcept/other\tlinks\t"
+	goLines = other + `s:"GO-SECRET"` + "\n"
+	rsLines = other + `s:"RS-SECRET"` + "\n"
+	_, status = captureStdout(t, func() int {
+		return runCompare(write("go.txt", goLines), write("rs.txt", rsLines), true)
+	})
+	require.Equal(t, 1, status)
+}
+
 // captureStdout runs fn with the standard output caught, as the job's log would see it.
 func captureStdout(t *testing.T, fn func() int) (out string, status int) {
 	t.Helper()
