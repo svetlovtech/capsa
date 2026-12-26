@@ -414,6 +414,7 @@ func TestBridgeCancellationDropsAnswer(t *testing.T) {
 	release := make(chan struct{})
 	var released sync.Once
 	letGo := func() { released.Do(func() { close(release) }) }
+	flushed := make(chan struct{})
 	var st *stand
 	st = newStand(t, func(w http.ResponseWriter, _ *http.Request, a asked) {
 		if a.method != "tools/call" {
@@ -422,6 +423,7 @@ func TestBridgeCancellationDropsAnswer(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		st.flush(w)
+		close(flushed) // the cancellation is written only once the headers are out
 		<-release
 		_, _ = fmt.Fprint(w, st.echo(a.id, `{"content":[]}`))
 	}, 0)
@@ -431,9 +433,14 @@ func TestBridgeCancellationDropsAnswer(t *testing.T) {
 	s := start(t, st)
 	s.say(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memory_search"}}`)
 	st.await(t, 2)
-	// The stand's headers reach the bridge before the cancellation on any machine; on a slow one the
-	// cancellation closes the posting instead, and the answer is not written either way.
-	time.Sleep(200 * time.Millisecond)
+	// The wait is the stand's flush, not a duration: the headers are out before the cancellation
+	// is written. On a slow one the cancellation closes the posting instead, and the answer is not
+	// written either way.
+	select {
+	case <-flushed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stand's headers were not flushed")
+	}
 	s.say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)
 	st.await(t, 3)
 	letGo()
