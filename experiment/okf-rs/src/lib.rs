@@ -218,17 +218,26 @@ pub fn resolve_path(file_dir: &str, target: &str) -> (String, bool) {
     (p, true)
 }
 
-/// Go's `url.Parse`'s scheme, in lower case, where the text has one: `None` when it has none, and when it
-/// cannot be a URL at all (a control byte in it, a colon before any letter — an error in Go, which then
-/// reads the text as a local path). What stands after the scheme is not read as Go reads it: an authority
-/// whose bracketed host is not an IP address, a port that is not digits, two colons in the host of an
-/// `http` or an `https` address, an escape that is not one and a byte a host does not hold are errors in
-/// Go too, and the target a local path there. Each is a difference the fidelity job names in a seed.
+/// How Go's `net/url` reads one component of a URL when it unescapes it: the bytes it takes as written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Host,
+    Zone,
+    UserPassword,
+    Path,
+}
+
+/// Go's `url.Parse`'s scheme, in lower case, where the text has one and `Parse` stands without an error:
+/// `None` when it has none, and where Go refuses the text — the target is a local path there. The text
+/// carries no fragment (`resolve_path` has cut it). A control byte is an error; what stands after the
+/// scheme is cut at the first `?` and, when it does not start with `/`, is opaque and not read; otherwise
+/// the authority (`parse_authority`) and the path's escapes are read as go1.27.5 reads them.
 fn url_scheme(raw: &str) -> Option<String> {
     if raw.bytes().any(|c| c < 0x20 || c == 0x7f) {
         return None;
     }
     let b = raw.as_bytes();
+    let mut colon = None;
     for (i, &c) in b.iter().enumerate() {
         match c {
             b'a'..=b'z' | b'A'..=b'Z' => {}
@@ -241,12 +250,274 @@ fn url_scheme(raw: &str) -> Option<String> {
                 if i == 0 {
                     return None;
                 }
-                Some(raw[..i].to_ascii_lowercase())
+                colon = Some(i);
+                break;
             }
             _ => return None,
         }
     }
+    let colon = colon?;
+    let scheme = raw[..colon].to_ascii_lowercase();
+    let rest = raw[colon + 1..].split('?').next().unwrap_or("");
+    if !rest.starts_with('/') {
+        return Some(scheme);
+    }
+    let mut path = rest;
+    if let Some(after) = rest.strip_prefix("//") {
+        let (authority, tail) = match after.find('/') {
+            Some(i) => (&after[..i], &after[i..]),
+            None => (after, ""),
+        };
+        parse_authority(&scheme, authority)?;
+        path = tail;
+    }
+    unescape(path, Encoding::Path)?;
+    Some(scheme)
+}
+
+/// Go's `parseAuthority`: the host after the last `@`, then the user information's characters and escapes.
+fn parse_authority(scheme: &str, authority: &str) -> Option<()> {
+    let (userinfo, host) = match authority.rfind('@') {
+        None => (None, authority),
+        Some(i) => (Some(&authority[..i]), &authority[i + 1..]),
+    };
+    parse_host(scheme, host)?;
+    let userinfo = userinfo?;
+    if !valid_userinfo(userinfo) {
+        return None;
+    }
+    match userinfo.find(':') {
+        None => unescape(userinfo, Encoding::UserPassword)?,
+        Some(i) => {
+            unescape(&userinfo[..i], Encoding::UserPassword)?;
+            unescape(&userinfo[i + 1..], Encoding::UserPassword)?
+        }
+    };
+    Some(())
+}
+
+/// Go's `parseHost`: a `[` not at the start is an error; at the start the host is bracketed — it needs
+/// `]`, a port of digits after it and, inside, an IPv6 address (`parse_addr`), never an IPv4 one.
+/// Otherwise the port follows a colon: the last one, but for `http` and `https` the first, which makes a
+/// second colon in their host an error. Then the host's own characters and escapes.
+fn parse_host(scheme: &str, host: &str) -> Option<()> {
+    match host.rfind('[') {
+        Some(0) => {
+            let close = host.rfind(']')?;
+            let colon_port = &host[close + 1..];
+            if !valid_optional_port(colon_port) {
+                return None;
+            }
+            unescape(colon_port, Encoding::Host)?;
+            let hostname = &host[1..close];
+            let bytes = match hostname.find("%25") {
+                Some(zone) => {
+                    let mut bytes = unescape(&hostname[..zone], Encoding::Host)?;
+                    bytes.extend(unescape(&hostname[zone..], Encoding::Zone)?);
+                    bytes
+                }
+                None => unescape(hostname, Encoding::Host)?,
+            };
+            if parse_addr(&bytes)? {
+                return None;
+            }
+            Some(())
+        }
+        Some(_) => None,
+        None => {
+            if let Some(mut i) = host.find(':') {
+                let last = host.rfind(':')?;
+                if last != i && scheme != "http" && scheme != "https" {
+                    i = last;
+                }
+                if !valid_optional_port(&host[i..]) {
+                    return None;
+                }
+            }
+            unescape(host, Encoding::Host)?;
+            Some(())
+        }
+    }
+}
+
+/// Go's `netip.ParseAddr`: `None` where it fails, else whether the address is an IPv4 one (`Addr.Is4`).
+fn parse_addr(s: &[u8]) -> Option<bool> {
+    for &c in s {
+        match c {
+            b'.' => return Some(parse_ipv4_fields(s)),
+            b':' => return Some(parse_ipv6(s)),
+            b'%' => return None,
+            _ => {}
+        }
+    }
     None
+}
+
+/// Go's `parseIPv4Fields`: four fields of at most three digits, none with a leading zero.
+fn parse_ipv4_fields(s: &[u8]) -> bool {
+    let (mut val, mut pos, mut digits) = (0u32, 0usize, 0usize);
+    for (i, &c) in s.iter().enumerate() {
+        if c.is_ascii_digit() {
+            if digits == 1 && val == 0 {
+                return false;
+            }
+            val = val * 10 + u32::from(c - b'0');
+            digits += 1;
+            if val > 255 {
+                return false;
+            }
+        } else if c == b'.' {
+            if i == 0 || i + 1 == s.len() || s[i - 1] == b'.' {
+                return false;
+            }
+            if pos == 3 {
+                return false;
+            }
+            pos += 1;
+            val = 0;
+            digits = 0;
+        } else {
+            return false;
+        }
+    }
+    pos == 3
+}
+
+/// Go's `parseIPv6`: groups of at most four hex digits around one `::`, an IPv4 address in the last two
+/// fields, and a zone after a `%` — never an empty one.
+fn parse_ipv6(input: &[u8]) -> bool {
+    let mut s = input;
+    if let Some(i) = s.iter().position(|&c| c == b'%') {
+        if i + 1 == s.len() {
+            return false;
+        }
+        s = &s[..i];
+    }
+    let mut ellipsis: Option<usize> = None;
+    if s.starts_with(b"::") {
+        ellipsis = Some(0);
+        s = &s[2..];
+        if s.is_empty() {
+            return true;
+        }
+    }
+    let mut i = 0usize;
+    while i < 16 {
+        let mut off = 0usize;
+        let mut acc = 0u32;
+        while off < s.len() {
+            let c = s[off];
+            if !c.is_ascii_hexdigit() {
+                break;
+            }
+            acc = acc << 4 | u32::from(unhex(c));
+            if off > 3 || acc > 0xffff {
+                return false;
+            }
+            off += 1;
+        }
+        if off == 0 {
+            return false;
+        }
+        if off < s.len() && s[off] == b'.' {
+            if ellipsis.is_none() && i != 12 {
+                return false;
+            }
+            if i + 4 > 16 || !parse_ipv4_fields(s) {
+                return false;
+            }
+            i += 4;
+            s = &[];
+            break;
+        }
+        i += 2;
+        s = &s[off..];
+        if s.is_empty() {
+            break;
+        }
+        if s[0] != b':' || s.len() == 1 {
+            return false;
+        }
+        s = &s[1..];
+        if s[0] == b':' {
+            if ellipsis.is_some() {
+                return false;
+            }
+            ellipsis = Some(i);
+            s = &s[1..];
+            if s.is_empty() {
+                break;
+            }
+        }
+    }
+    if !s.is_empty() {
+        return false;
+    }
+    if i < 16 {
+        return ellipsis.is_some();
+    }
+    ellipsis.is_none()
+}
+
+/// Go's `validOptionalPort`: nothing, or a colon and digits.
+fn valid_optional_port(port: &str) -> bool {
+    let b = port.as_bytes();
+    b.is_empty() || (b[0] == b':' && b[1..].iter().all(u8::is_ascii_digit))
+}
+
+/// Go's `validUserinfo`: ASCII letters and digits, and the characters RFC 3986 lets stand there.
+fn valid_userinfo(s: &str) -> bool {
+    s.chars().all(|r| r.is_ascii_alphanumeric() || "-._:~!$&'()*+,;=%@".contains(r))
+}
+
+/// A byte below 0x80 that a host or a zone does not hold.
+fn bad_host_byte(c: u8, mode: Encoding) -> bool {
+    matches!(mode, Encoding::Host | Encoding::Zone) && c < 0x80 && should_escape(c, mode)
+}
+
+/// Go's `shouldEscape` for the host and the zone: a letter, a digit, `-_.~` and the characters a host
+/// takes as written are not escaped. The other modes are read by `unescape` for their escapes alone.
+fn should_escape(c: u8, mode: Encoding) -> bool {
+    if c.is_ascii_alphanumeric() {
+        return false;
+    }
+    if matches!(mode, Encoding::Host | Encoding::Zone) && b"!$&'()*+,;=:[]<>\"".contains(&c) {
+        return false;
+    }
+    !matches!(c, b'-' | b'_' | b'.' | b'~')
+}
+
+/// Go's `unescape` as far as it can fail: every `%` two hex digits follow — in a host only a byte from
+/// 0x80 or `%25`, in a zone also a byte a host takes as written or a space — and a byte below 0x80 that
+/// a host or a zone does not hold is an error. `None` for an error, else the bytes.
+fn unescape(s: &str, mode: Encoding) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if i + 2 >= b.len() || !is_hex(b[i + 1]) || !is_hex(b[i + 2]) {
+                return None;
+            }
+            let pct = b[i + 1] == b'2' && b[i + 2] == b'5';
+            let v = unhex(b[i + 1]) << 4 | unhex(b[i + 2]);
+            if mode == Encoding::Host && v < 0x80 && !pct {
+                return None;
+            }
+            if mode == Encoding::Zone && !pct && v != b' ' && should_escape(v, Encoding::Host) {
+                return None;
+            }
+            out.push(v);
+            i += 3;
+        } else {
+            if bad_host_byte(b[i], mode) {
+                return None;
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    Some(out)
 }
 
 /// Go's `url.PathUnescape`: every `%XX` is one byte. `Err` for a percent sign that two hex digits do not
@@ -506,6 +777,94 @@ mod tests {
             ("", "#fragment-only", "", false),
             ("concepts", "%20joy.md", "concepts/ joy.md", true),
             ("concepts", ":joy.md", "concepts/:joy.md", true),
+        ];
+        for (dir, target, want, want_in) in cases {
+            assert_eq!(resolve_path(dir, target), (want.to_string(), want_in));
+        }
+    }
+
+    /// Go's answers (go1.27.5) for 76 targets: what `url.Parse` refuses is a local path, and what it
+    /// takes with a scheme is not in the bundle.
+    #[test]
+    fn a_target_is_a_url_as_go_parses_it() {
+        let d = "concepts";
+        let cases: [(&str, &str, &str, bool); 76] = [
+            (d, ":joy.md", "concepts/:joy.md", true),
+            (d, "http://[", "concepts/http:/[", true),
+            (d, "http://a:8x/", "concepts/http:/a:8x", true),
+            (d, "http://a b/", "concepts/http:/a b", true),
+            (d, "http://u se@h/", "concepts/http:/u se@h", true),
+            (d, "http://[::1]x/", "concepts/http:/[::1]x", true),
+            (d, "http://[fe80::1%25%2F]/", "concepts/http:/[fe80::1%/]", true),
+            (d, "http://[%25/", "concepts/http:/[%", true),
+            (d, "http://a%41/", "concepts/http:/aA", true),
+            (d, "http://a\"b/", "", false),
+            (d, "http://a{b}/", "concepts/http:/a{b}", true),
+            (d, "mailto:a%zz@b.c", "", false),
+            (d, "https://example.com/x", "", false),
+            (d, "http://[::1]/", "", false),
+            (d, "http://[::1]:8080/", "", false),
+            (d, "http://[1.2.3.4]/", "concepts/http:/[1.2.3.4]", true),
+            (d, "http://[fe80::1%25eth0]/", "", false),
+            (d, "http://[::ffff:1.2.3.4]/", "", false),
+            (d, "http://a[::1]/", "concepts/http:/a[::1]", true),
+            (d, "http://[[::1]]/", "concepts/http:/[[::1]]", true),
+            (d, "http://a:80:80/", "concepts/http:/a:80:80", true),
+            (d, "ftp://a:80:80/", "", false),
+            (d, "ftp://a:80:2/", "", false),
+            (d, "http://a:80/", "", false),
+            (d, "http://a:/", "", false),
+            (d, "http://u%zz@h/", "", false),
+            (d, "http://a%2Fb/", "concepts/http:/a/b", true),
+            (d, "http://a%C3%A9/", "", false),
+            (d, "http://a%25b/", "", false),
+            (d, "http://[fe80::1%25a%2Fb]/", "concepts/http:/[fe80::1%a/b]", true),
+            (d, "http://[fe80::1%25a%20b]/", "", false),
+            (d, "http://[fe80::1%25et h0]/", "concepts/http:/[fe80::1%et h0]", true),
+            (d, "http://x/%zz", "", false),
+            (d, "http://x/%2f", "", false),
+            (d, "http://a?%zz", "", false),
+            (d, "HTTP://A/", "", false),
+            (d, "a1+b-c.:/x", "", false),
+            (d, "1a:/x", "concepts/1a:/x", true),
+            (d, "a_b://x", "concepts/a_b:/x", true),
+            (d, "http://[::1]:8x/", "concepts/http:/[::1]:8x", true),
+            (d, "http://[fe80::1%25]/", "concepts/http:/[fe80::1%]", true),
+            (d, "http://[::]/", "", false),
+            (d, "http://[1:2:3:4:5:6:7:8]/", "", false),
+            (d, "http://[1:2:3:4:5:6:7:8:9]/", "concepts/http:/[1:2:3:4:5:6:7:8:9]", true),
+            (d, "http://[1:2:3:4:5:6:7:1.2.3.4]/", "concepts/http:/[1:2:3:4:5:6:7:1.2.3.4]", true),
+            (d, "http://[::01.2.3.4]/", "concepts/http:/[::01.2.3.4]", true),
+            (d, "http://[1::2::3]/", "concepts/http:/[1::2::3]", true),
+            (d, "http://[:]/", "concepts/http:/[:]", true),
+            (d, "http://[1:]/", "concepts/http:/[1:]", true),
+            (d, "http://[::0001]/", "", false),
+            (d, "http://[::00001]/", "concepts/http:/[::00001]", true),
+            (d, "http://[v1.fe80::1]/", "concepts/http:/[v1.fe80::1]", true),
+            (d, "http://a\\", "concepts/http:/a", true),
+            (d, "http://a%b/", "", false),
+            (d, "http://a%2/", "", false),
+            (d, "https://a:b:c/", "concepts/https:/a:b:c", true),
+            (d, "foo://a:80:x/", "concepts/foo:/a:80:x", true),
+            (d, "http://u:se%zz@h/", "", false),
+            (d, "mailto:", "", false),
+            (d, "x:y", "", false),
+            (d, "http:/x", "", false),
+            (d, "http:///x", "", false),
+            (d, "http://", "", false),
+            (d, "http:/a b", "", false),
+            (d, "http:/[", "", false),
+            (d, "http://a:80", "", false),
+            (d, "http://[fe80::1%25eth0]:80/", "", false),
+            (d, "http://[fe80::1%25eth%20]/", "", false),
+            (d, "http://[fe80::1%25%C3%A9]/", "concepts/http:/[fe80::1%é]", true),
+            (d, "http://@/", "", false),
+            (d, "http://u:p@ssword@google.com", "", false),
+            (d, "http://[%25", "concepts/http:/[%", true),
+            (d, "http://]", "", false),
+            (d, "http://a]", "", false),
+            (d, "x:/[", "", false),
+            (d, "http:/[::1]", "", false),
         ];
         for (dir, target, want, want_in) in cases {
             assert_eq!(resolve_path(dir, target), (want.to_string(), want_in));
