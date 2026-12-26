@@ -603,58 +603,30 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 	}
 }
 
-// rowNumber is a number as a document prints it: digits, with a thousands'
-// separator and a decimal part or without one.
-var rowNumber = regexp.MustCompile(`\d+(?:[ ,]\d{3})*(?:\.\d+)?`)
-
-// rowName is a day or a version of three parts: a name, not a figure.
-var rowName = regexp.MustCompile(`\d{4}-\d{2}-\d{2}|\d+\.\d+\.\d+`)
-
-// rowFigures is every number a text carries, a day and a version aside.
-func rowFigures(s string) []string {
-	out := rowNumber.FindAllString(rowName.ReplaceAllString(s, " "), -1)
-	for i, f := range out {
-		out[i] = strings.NewReplacer(" ", "", ",", "").Replace(f)
-	}
-	return out
+// designQuoted is a figure design.md §7 quotes from the benchmark document:
+// how the cell writes it, and how the benchmark's row does. The fields are
+// `quoted`'s: `readme` holds the cell of design.md, `says` the benchmark row.
+// The figures are read from that row alone: a figure of another row fails.
+var designQuoted = []struct{ readme, says string }{
+	// The word search's row: the default since 2026-12-12, the rule of every
+	// base made before, and the search over the text with the normalisation off.
+	{"60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem", "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |"},
+	{"58.6 % and 0.410 the rule of every base made before", "| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |"},
+	{"52.9 % and 0.375 with `CAPSA_FTS_NORM=0`", "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
+	// The hybrid's row, on the part of SciFact the CI gate asks.
+	{"89.0 % R@5, above the vector leg and the word leg", "| The product's hybrid | 74.3 % | 85.7 % | 89.0 % | 92.0 % | 0.806 | 82.8 % | 88.3 % | 89.2 % |"},
 }
 
-// docSection is a document from one of its headings to the next heading of
-// the same level.
-func docSection(t *testing.T, doc, heading string) string {
-	t.Helper()
-	_, rest, found := strings.Cut(doc, heading+"\n")
-	require.True(t, found, "the heading %q", heading)
-	section, _, found := strings.Cut(rest, "\n## ")
-	require.True(t, found, "a heading follows %q", heading)
-	return section
-}
-
-// The decision's row quotes the benchmark's own figures: every number its
-// reason carries is in the benchmark's rows of the words through the product,
-// written as it is there and never rounded anew. The decision's own cell is
-// not read: it carries names, BM25 among them, and no figure. Files alone: no
-// server, no configuration.
+// design.md §7 quotes the benchmark's rows: a figure its reasons carry is in
+// the row it names, written as it is there and never rounded anew, and read
+// from that row alone. Files alone: no server, no configuration.
 func TestDesignQuotesTheBenchmark(t *testing.T) {
-	design := readmeBytes(t, "../../docs/design.md")
-	var row string
-	for line := range strings.SplitSeq(design, "\n") {
-		if strings.HasPrefix(line, "| 2026-12-04 | Word search is BM25") {
-			row = line
-		}
-	}
-	cells := strings.Split(row, "|")
-	require.Len(t, cells, 6, "docs/design.md, §7: the row of the word search — a day, a decision, a reason, a rejected")
-	quoted := rowFigures(cells[3])
-	require.NotEmpty(t, quoted, "docs/design.md, §7: the row of the word search quotes figures")
-	words := docSection(t, readmeBytes(t, "../../docs/benchmark.md"),
-		"**The words through the product** — on PostgreSQL, one `memory_search` a question with `limit: 50`, no embeddings endpoint, no reranker, 2026-12-11:")
-	held := map[string]bool{}
-	for _, f := range rowFigures(words) {
-		held[f] = true
-	}
-	for _, f := range quoted {
-		assert.True(t, held[f], "docs/design.md, §7 prints %s: docs/benchmark.md, «The words through the product», does not", f)
+	design := squashed(readmeBytes(t, "../../docs/design.md"))
+	benchmark := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "benchmark.md")))
+	for _, q := range designQuoted {
+		assert.Contains(t, design, squashed(q.readme), "docs/design.md, §7, against docs/benchmark.md")
+		assert.Contains(t, benchmark, squashed(q.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.readme)
+		decimalsAgree(t, q)
 	}
 }
 
