@@ -96,15 +96,15 @@ this table to the file:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 28 431 | 28 431 |
-| `all` | `write` | 22 | 50 311 | 50 311 |
-| `all` | `all` | 22 | 50 311 | 50 311 |
+| `all` | `read` | 11 | 28 456 | 28 456 |
+| `all` | `write` | 22 | 50 336 | 50 336 |
+| `all` | `all` | 22 | 50 336 | 50 336 |
 | `memory` | `read` | 8 | 20 526 | 20 526 |
 | `memory` | `write` | 15 | 35 595 | 35 595 |
 | `memory` | `all` | 15 | 35 595 | 35 595 |
-| `memory+lint` | `read` | 10 | 26 367 | 26 367 |
-| `memory+lint` | `write` | 17 | 41 436 | 41 436 |
-| `memory+lint` | `all` | 17 | 41 436 | 41 436 |
+| `memory+lint` | `read` | 10 | 26 392 | 26 392 |
+| `memory+lint` | `write` | 17 | 41 461 | 41 461 |
+| `memory+lint` | `all` | 17 | 41 461 | 41 461 |
 | `memory+tasks` | `read` | 9 | 22 590 | 22 590 |
 | `memory+tasks` | `write` | 20 | 44 470 | 44 470 |
 | `memory+tasks` | `all` | 20 | 44 470 | 44 470 |
@@ -293,7 +293,7 @@ and nothing changes.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required, never together; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source, errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft runs one file's rules and cannot be fixed here ([lint.md](lint.md)). |
-| `memory_health` | read | `bundle`, `review`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review. Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. In every shape `embeddings{configured, breaker, failures, since, last_error}`: the embeddings provider's state — without one configured, `configured: false` alone; with one, `breaker` is `open` or `closed`, and open answers the failures in a row, the time of the last one (`since`, UTC; sixty seconds are counted from it) and its class (`last_error`: a status with its code, a transport error or a timeout — never a key, never an address) — a search asks nothing of an open breaker, and answers by the words. Counts and identifiers only. |
+| `memory_health` | read | `bundle`, `review`, `limit` (1–100), `cursor` | With `bundle`, `{hygiene{…}}`: the counts of the bundle's hygiene, the keys most used, `by_folder`, `by_type`, `by_writer` — what the console's Hygiene page reads ([lint.md](lint.md)). With `review` beside it, `{review: {total, by_reason, candidates[{path, type, status, version, reasons[{rule, name, figures{age_days, findings?}}]}], next_cursor?}}` — a page of the bundle's review; `name` is the rule's name in the linter's registry (`broken-link`, `concept-island`: the word beside the id, which two rules share — `OKF-I015` and `CAPSA-I015` — absent for `source_changed`, which no rule makes) Without `bundle`, `{bundles[{bundle, concepts, current, errors, warnings, islands, giants, dangling_links, missing_targets, stale}]}`. In every shape `embeddings{configured, breaker, failures, since, last_error}`: the embeddings provider's state — without one configured, `configured: false` alone; with one, `breaker` is `open` or `closed`, and open answers the failures in a row, the time of the last one (`since`, UTC; sixty seconds are counted from it) and its class (`last_error`: a status with its code, a transport error or a timeout — never a key, never an address) — a search asks nothing of an open breaker, and answers by the words. Counts and identifiers only. |
 
 **A review.** The hygiene counts; a review ranks. With `review` — one reason
 below, or `all` — `memory_health` answers a page of the bundle's candidates:
