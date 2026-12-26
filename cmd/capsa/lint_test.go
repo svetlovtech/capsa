@@ -238,17 +238,19 @@ func TestLintMissingTargets(t *testing.T) {
 
 	out, err := cliRun(t, cmdLint, flagDir, root)
 	assert.Equal(t, 0, exitCode(err), "a missing target is an info")
-	assert.Contains(t, out, "6 link targets nobody wrote; the most wanted: a.md (2 references), b.md (1 reference), "+
-		"c.md (1 reference), d.md (1 reference), e.md (1 reference)\n")
+	assert.Contains(t, out, "6 link targets nobody wrote; the most wanted: a.md (2 references, from wants.md:6 and 1 more), "+
+		"b.md (1 reference, from wants.md:6), c.md (1 reference, from wants.md:6), d.md (1 reference, from wants.md:6), e.md (1 reference, from wants.md:6)\n")
 
 	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "json")
 	assert.Equal(t, 0, exitCode(err), "the exit status does not depend on the format")
 	var rep service.LintReport
 	require.NoError(t, json.Unmarshal([]byte(out), &rep))
+	from := []okf.LinkPlace{{Path: "wants", Line: 6}}
 	assert.Equal(t, []okf.MissingTarget{
-		{Target: "a.md", References: 2}, {Target: "b.md", References: 1}, {Target: "c.md", References: 1},
-		{Target: "d.md", References: 1}, {Target: "e.md", References: 1}, {Target: "f.md", References: 1},
-	}, rep.MissingTargets, "the whole list, the most wanted first and a tie in target order")
+		{Target: "a.md", References: 2, From: append(append([]okf.LinkPlace{}, from...), from[0])}, {Target: "b.md", References: 1, From: from},
+		{Target: "c.md", References: 1, From: from}, {Target: "d.md", References: 1, From: from},
+		{Target: "e.md", References: 1, From: from}, {Target: "f.md", References: 1, From: from},
+	}, rep.MissingTargets, "the whole list, the most wanted first and a tie in target order; each names where its links stand")
 
 	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "sarif")
 	assert.Equal(t, 0, exitCode(err))
@@ -271,7 +273,7 @@ func TestLintMissingTargets(t *testing.T) {
 		[]byte("---\ntype: x\n---\n# Wanted\n\nSee [gone](/gone.md).\n"), 0o644))
 	out, err = cliRun(t, cmdLint, flagDir, one)
 	assert.Equal(t, 0, exitCode(err))
-	assert.Contains(t, out, "1 link target nobody wrote; the most wanted: gone.md (1 reference)\n")
+	assert.Contains(t, out, "1 link target nobody wrote; the most wanted: gone.md (1 reference, from wants.md:6)\n")
 }
 
 func TestLintUsage(t *testing.T) {
@@ -479,7 +481,7 @@ func TestLintStoredHygiene(t *testing.T) {
 	assert.Contains(t, block, "Hygiene of kb: 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
 		"shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
-	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
+	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference, from run/deploy.md:8)\n")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
 	assert.Contains(t, block, "by folder (concepts, islands, unknown_keys, giants, one_word_titles, no_description):\n")
 	assert.Contains(t, block, "by type (")
@@ -554,7 +556,7 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	assert.Contains(t, block, "Hygiene of "+root+": 4 concepts (4 current); islands 2, unknown_keys 3, giants 0, one_word_titles 2, "+
 		"shared_titles 0, no_description 2, unverified 2, stale 0, supersession_loops 0, links_to_deprecated 0, dangling_links 1, missing_targets 1.\n")
 	assert.Contains(t, block, "unknown keys most used: owner (2 concepts), priority (1 concept)\n")
-	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference)\n")
+	assert.Contains(t, block, "1 link target nobody wrote; the most wanted: run/gone.md (1 reference, from run/deploy.md:8)\n")
 	assert.Equal(t, 1, strings.Count(out, "nobody wrote"), "the line is in the block, not printed twice")
 	var rows []string
 	for line := range strings.SplitSeq(block, "\n") {
@@ -585,7 +587,7 @@ func TestLintDirectoryHygiene(t *testing.T) {
 	assert.Equal(t, []okf.HygieneKey{{Key: "owner", Concepts: 2}, {Key: "priority", Concepts: 1}}, doc.Hygiene.Keys)
 	assert.Equal(t, []okf.HygieneGroup{{Key: "run", Concepts: 2, Islands: 2, UnknownKeys: 1, OneWordTitles: 1, NoDescription: 2},
 		{Key: "services", Concepts: 2, UnknownKeys: 2, OneWordTitles: 1}}, doc.Hygiene.ByFolder)
-	assert.Equal(t, []okf.MissingTarget{{Target: "run/gone.md", References: 1}}, doc.Hygiene.MostWanted)
+	assert.Equal(t, []okf.MissingTarget{{Target: "run/gone.md", References: 1, From: []okf.LinkPlace{{Path: "run/deploy", Line: 8}}}}, doc.Hygiene.MostWanted)
 	assert.Less(t, strings.Index(out, "\"missing_targets\""), strings.Index(out, "\"hygiene\""),
 		"an additive key: the report's keys keep their order")
 

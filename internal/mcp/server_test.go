@@ -965,8 +965,10 @@ func TestLintTool(t *testing.T) {
 	// The missing targets are the bundle's demand, ranked by the links that point at them.
 	f.put(t, opsBundle, "howto/wants", "---\ntype: How-to\ntitle: What the bundle wants\ndescription: D.\n---\n# Wants\n\nSee [gone](/gone.md) and, [again](/gone.md), [pic](/pic.png).\n")
 	bundle = e.must(toolOKFLint, `{"bundle":"ops"}`)
-	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}, map[string]any{"target": "pic.png", "references": float64(1)}},
-		bundle["missing_targets"], "the report of the bundle carries them, ranked")
+	assert.Equal(t, []any{
+		map[string]any{"target": "gone.md", "references": float64(1), "from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}},
+		map[string]any{"target": "pic.png", "references": float64(1), "from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}},
+	}, bundle["missing_targets"], "the report of the bundle carries them, ranked, each with the concept and the line its link stands on")
 	one = e.must(toolOKFLint, `{"bundle":"ops","path":"howto/wants.md"}`)
 	assert.NotContains(t, one, "missing_targets", "the demand is the bundle's, not the concept's")
 
@@ -1042,7 +1044,8 @@ func TestHealthTool(t *testing.T) {
 	for k, want := range figures {
 		assert.EqualValues(t, want, hyg[k], k)
 	}
-	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}}, hyg["most_wanted"], "the missing targets, the most wanted first")
+	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1),
+		"from": []any{map[string]any{"path": "howto/wants", "line": float64(8)}}}}, hyg["most_wanted"], "the missing targets, the most wanted first, each with where its link stands")
 	assert.NotContains(t, hyg, "backlog", "no queue waits behind a bundle")
 	assert.Equal(t, map[string]any{"key": "howto", "concepts": float64(4), "islands": float64(0), "unknown_keys": float64(0), "giants": float64(0), "one_word_titles": float64(0), "no_description": float64(1)},
 		hyg["by_folder"].([]any)[0], "the rows by folder, the most concepts first")
@@ -1677,6 +1680,34 @@ func keysOf(m map[string]any) []string {
 func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	t.Helper()
 	return &endpoint{t: t, url: served(t, srv), token: token}
+}
+
+// The text of an append may open with its own section's heading line: the tool answers the append and
+// the body holds the heading once. A heading the text doubles is refused naming the text, never as a
+// heading the body has when it has none.
+func TestMemoryEditAppendWithItsOwnHeadingLine(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	const file = "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n"
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	edit := func(args string) map[string]any {
+		return e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
+	}
+	content := func() string {
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	r := edit(`"section":"## Rollback","append":true,"content":"### Rollback\n\nRun the rollback script."`)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "append"}, r)
+	assert.True(t, strings.HasSuffix(content(), "## Rollback\n\nRun the rollback script.\n"), "the heading once, at the level section names: %q", content())
+
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"### Step\n\none\n\n### Step\n\ntwo"}`),
+		`the text you append carries the heading "Step" twice under "Restore > Verify"`)
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"## Backup\n\nfrom the text"}`),
+		`the text you append carries the heading "Backup", which exists under "Restore"`)
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"## Verify"}`),
+		"an append needs the text under the heading")
+	assert.EqualValues(t, 2, e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)[keyVersion], "a refusal writes no version")
 }
 
 // task_claim takes its two forms as a client sends them: `next: false` beside a path is the path's

@@ -62,7 +62,8 @@ func TestHygieneCountsAMappedTarget(t *testing.T) {
 	assert.Equal(t, 1, h.Warnings, "one finding, and no other")
 	assert.Equal(t, 1, h.DanglingLinks)
 	assert.Equal(t, 1, h.MissingTargets)
-	assert.Equal(t, []MissingTarget{{Target: "gone/note", References: 1}}, h.MostWanted, "a missing target is named as it resolves, without .md added")
+	assert.Equal(t, []MissingTarget{{Target: "gone/note", References: 1, From: []LinkPlace{{Path: "a", Line: 8}}}}, h.MostWanted,
+		"a missing target is named as it resolves, without .md added, and by the concept whose field names it")
 	assert.Zero(t, h.Islands, "a and b are joined by the mapped field")
 	assert.Zero(t, h.UnknownKeys, "a mapped field is a key capsa reads")
 }
@@ -92,7 +93,7 @@ func TestHygieneOf(t *testing.T) {
 	assert.Zero(t, h.LinksToDeprecated)
 	assert.Equal(t, 1, h.DanglingLinks)
 	assert.Equal(t, 1, h.MissingTargets)
-	assert.Equal(t, []MissingTarget{{Target: "run/gone.md", References: 1}}, h.MostWanted)
+	assert.Equal(t, []MissingTarget{{Target: "run/gone.md", References: 1, From: []LinkPlace{{Path: "run/deploy", Line: 8}}}}, h.MostWanted)
 
 	// The share is the row's to read: a row carries its concepts.
 	assert.Equal(t, []HygieneGroup{
