@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // Near is the suite's near edges: a concept is created waiting for the pass, the pass makes its edges from the
@@ -27,6 +28,116 @@ func Near(t *testing.T, factory Factory) {
 	t.Run("a delete takes the edges of both ends", func(t *testing.T) { nearDeleteTakesEdges(t, factory(t)) })
 	t.Run("a mean of vectors that cancel is no key", func(t *testing.T) { nearCancelledMeanIsNoKey(t, factory(t)) })
 	t.Run("a key of a component float4 cannot square is a key", func(t *testing.T) { nearTinyComponentIsAKey(t, factory(t)) })
+	t.Run("the pairs of a base are folded, the heaviest first, by a cursor", func(t *testing.T) { nearPairsOfABase(t, factory(t)) })
+	t.Run("a pair's paths are answered with their own version and status", func(t *testing.T) { nearPairsMetadataFollowsThePath(t, factory(t)) })
+}
+
+// nearPairsMetadataFollowsThePath: a pair answers its two paths in path order, and each with the version and the
+// status of the document at that path — never those of the end the edge's ids put first. A pair whose paths order
+// otherwise than its ids (the later path was written first) and whose two documents differ in version and in status
+// pins it: before the fix the first path wore the other document's.
+func nearPairsMetadataFollowsThePath(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "near")
+	chunk := []store.ChunkInput{{Ord: 0, Heading: "line", Text: "line"}}
+	// The path that orders last is written first: its id is the pair's lower one.
+	later := seedConcept(t, r, b, &concept{path: "z-old", typ: typeNote, status: okf.StatusDraft, content: "z", chunks: chunk})
+	earlier := seedConcept(t, r, b, &concept{path: "a-new", typ: typeNote, status: okf.StatusDraft, content: "a", chunks: chunk})
+	require.Less(t, later.ID, earlier.ID)
+	// The later path is written again: version 2, and stable — a deprecated document is no current one, and is at no
+	// end of a pair.
+	again := seedConcept(t, r, b, &concept{path: "z-old", typ: typeNote, status: okf.StatusStable, content: "z, written again", chunks: chunk})
+	assert.Equal(t, 2, again.Version)
+	seedVectorsOf(t, r, later.ID, again.Version, modelNear, axisVector(0))
+	seedVectorsOf(t, r, earlier.ID, 1, modelNear, axisVector(0))
+	made, _, err := r.NearPass(ctx, modelNear, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, made)
+
+	page, err := r.NearPairs(ctx, store.NearPairsQuery{BundleID: b.ID, Model: modelNear})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, page.Total)
+	require.Len(t, page.Pairs, 1)
+	pair := page.Pairs[0]
+	assert.Equal(t, "a-new", pair.A, "the paths in path order")
+	assert.Equal(t, "z-old", pair.B)
+	assert.Equal(t, 1, pair.VersionA, "the first path carries its own version — the higher id's, not the lower's")
+	assert.Equal(t, okf.StatusDraft, pair.StatusA)
+	assert.Equal(t, 2, pair.VersionB)
+	assert.Equal(t, okf.StatusStable, pair.StatusB)
+}
+
+// nearPairsOfABase: the page of a base's duplicates folds the two directions of an edge into one row — the two paths in
+// path order, the better of the two weights, whether the edge stands each way —, the heaviest first; nine rows of one
+// score walk across three pages by the cursor, none skipped and none repeated; a concept in the trash is at neither end.
+func nearPairsOfABase(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "near")
+	page, err := r.NearPairs(ctx, store.NearPairsQuery{BundleID: b.ID, Model: modelNear})
+	require.NoError(t, err)
+	assert.EqualValues(t, 0, page.Total, "no edge until the pass makes it")
+	assert.Empty(t, page.Pairs)
+	assert.Nil(t, page.Next)
+
+	// Five concepts of one vector: each keeps the three nearest by id, every weight 1.
+	ids := make([]int64, 5)
+	for i := range ids {
+		// An import's mark, so that a prune may take one back.
+		c := chunkedWrite(t, r, b, fmt.Sprintf("p%d", i+1), "p", &store.WriteOptions{Imported: true}, "line")
+		ids[i] = c.ID
+		seedVectorsOf(t, r, c.ID, c.Version, modelNear, axisVector(0))
+	}
+	made, _, err := r.NearPass(ctx, modelNear, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 5, made)
+	other, err := r.NearPairs(ctx, store.NearPairsQuery{BundleID: "another-base", Model: modelNear})
+	require.NoError(t, err)
+	assert.Empty(t, other.Pairs, "the pairs are the base's")
+
+	var walked []string
+	var after *store.NearPairsCursor
+	for range 6 {
+		p, err := r.NearPairs(ctx, store.NearPairsQuery{BundleID: b.ID, Model: modelNear, After: after, Limit: 4})
+		require.NoError(t, err)
+		assert.EqualValues(t, 9, p.Total, "the figures stand on every page")
+		assert.EqualValues(t, 6, p.Mutual, "p5 keeps no edge back to p1, p2 or p4")
+		for _, pair := range p.Pairs {
+			walked = append(walked, pair.A+"|"+pair.B)
+			assert.InDelta(t, 1, pair.Score, 1e-6)
+			assert.Equal(t, okf.StatusStable, pair.StatusA, "a concept as the write leaves it")
+			assert.Equal(t, 1, pair.VersionA)
+		}
+		if len(p.Pairs) < 4 {
+			assert.Nil(t, p.Next, "the last page carries no cursor")
+			break
+		}
+		require.NotNil(t, p.Next)
+		assert.Equal(t, p.Pairs[3].ScoreText, p.Next.Score, "the cursor carries the score as the server printed it")
+		after = p.Next
+	}
+	assert.Equal(t, []string{"p1|p2", "p1|p3", "p1|p4", "p1|p5", "p2|p3", "p2|p4", "p2|p5", "p3|p4", "p3|p5"}, walked,
+		"nine rows of one score across three pages: the paths order them")
+	page, err = r.NearPairs(ctx, store.NearPairsQuery{BundleID: b.ID, Model: modelNear})
+	require.NoError(t, err)
+	require.Len(t, page.Pairs, 9)
+	assert.False(t, page.Pairs[3].Both, "p5's edge to p1 stands one way")
+	assert.True(t, page.Pairs[0].Both)
+
+	// A concept in the trash is at neither end of a pair.
+	gone, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"p1", "p2", "p3", "p4"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), gone)
+	page, err = r.NearPairs(ctx, store.NearPairsQuery{BundleID: b.ID, Model: modelNear})
+	require.NoError(t, err)
+	assert.EqualValues(t, 6, page.Total)
+	assert.EqualValues(t, 6, page.Mutual)
+	assert.Len(t, page.Pairs, 6)
+	for _, pair := range page.Pairs {
+		assert.NotEqual(t, "p5", pair.A)
+		assert.NotEqual(t, "p5", pair.B)
+	}
 }
 
 // nearAsksPastItsOwnChunks: a concept's own chunks come first in its search, so the search asks for its own chunk

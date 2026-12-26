@@ -19,7 +19,7 @@ import (
 // public route takes a read token: the admin scope does not imply it.
 func TestSearchQueryOverItsBoundIsCutOnBothRoutes(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	// The bound counts characters, as the tool's schema counted them: a Cyrillic letter
 	// is two bytes, and 8,192 of them are at the bound.

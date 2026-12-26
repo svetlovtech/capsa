@@ -62,11 +62,12 @@ The store's contract is [postgresql.md](postgresql.md).
 Goals:
 
 - An agent searches by meaning, in any language the embedding model covers, and
-  reads a few kilobytes, not the whole corpus.
+  reads a few kilobytes, not the whole bundle.
 - The knowledge stays in a format that outlives the tool: OKF v0.3 Markdown
   bundles. The database is a projection of the files.
 - One PostgreSQL database (`CAPSA_DATABASE_URL`): no second store, no message
-  queue, no object storage.
+  queue, no object storage of capsa's own — a file's bytes stand in a file
+  store the operator names, a directory or a bucket ([files.md](files.md)).
 - No LLM in capsa. A search is a comparison and a sort; what a remembered
   note becomes is the agent's decision, which capsa records.
 - Every search and every write is logged: the query log decides what is built
@@ -87,7 +88,7 @@ Non-goals:
 - Agent-issued queries over the knowledge base.
 - Latent memory tokens: they are useful only to the model whose embedding space
   they were trained for, and capsa hands text to any model (§7).
-- Multi-tenancy beyond the token's bundle restriction (capsa is for one person or a
+- Multi-tenancy beyond the token's restriction by base (capsa is for one person or a
   small team and their agents), rate limiting and TLS termination (the reverse proxy
   or the gateway in front of capsa does it, by choice), an LLM gateway.
 
@@ -136,7 +137,7 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   digits of at least two characters: unique, at most 32. They feed the key-term
   boost alone.
 2. The shared filter. `store.Filter` holds one bundle when the request names
-  one, the token's bundle restriction, the type, the tags and
+  one, the token's restriction by base, the type, the tags and
   `IncludeNotCurrent`. Both legs start at the bundles it names, so the
   restriction holds whether or not a bundle is named, in every mode
   (`TestTokenBundleRestrictionHoldsInEverySearchMode`). Only `draft` and
@@ -159,16 +160,22 @@ filter and fuses their answers; `vector` and `word` ask one leg. In order:
   provider is configured or the provider fails. It is BM25 by pg_textsearch
   under the tokeniser `simple`. By default the words are normalised
   (`CAPSA_FTS_NORM`): a chunk's heading and text are stored lower-cased, `ё`
-  made `е`, a Russian word reduced to its stem by the product's own stemmer —
-  it stems Russian alone — and the query is made the same way; a word is found
+  made `е`, a Russian, an English, a French, a Spanish or an Arabic word reduced to
+  its stem by the product's own Go stemmers — the word is sent to one by the letters it is
+  written with, its accents folded first, an Arabic word's article going before its stemmer runs
+  where the definition would take it — where it refuses it, four letters or fewer standing where its
+  prefixes' step reads, the stem is the definition's: اللغة is اللغ, apart from لغة; a word of another language is left
+  as it is, lower-cased — and the query is made the same way, a query's word
+  of ASCII letters alone asked with its French and its Spanish stem beside its
+  English one; a word is found
   in another case or form, the heading's words among them, and there is no
   prefix. While a chunk of the database has no normalised words, written with
   the setting off, the search reads a chunk's text as written and finds no less
   than before; the worker of `capsa serve` gives the waiting chunks their words.
   With `0` a word is matched whole: no stemming, no crossing of a language.
-  Measured through the product on PostgreSQL, 75 questions (2026-12-11): 58.6 %
-  R@5 and MRR@10 0.410 under the default, 52.9 % and 0.375 with
-  `CAPSA_FTS_NORM=0`.
+  Measured through the product on PostgreSQL, 75 questions
+  ([the benchmark](benchmark.md)): 60.0 % R@5 and MRR@10 0.427 under the
+  default (2026-12-12), 52.9 % and 0.375 with `CAPSA_FTS_NORM=0` (2026-12-11).
 5. The order. The hybrid's answer is reciprocal-rank fusion at k = 60, one
   copy in the service: a chunk's score is `1 / (60 + rank)` summed over the
   legs that found it, each rank one-based in its leg; a tie keeps the vector
@@ -291,8 +298,8 @@ One process, bound to `CAPSA_HTTP_ADDR` (loopback by default). The routes and
   missing scope is 403 with the scope it lacks; a token store that fails is 503,
   not "invalid token", which made agents re-issue good tokens.
 - The admin API alone reads the session's cookie, from the console's own origin
-  and from loopback alone, as a token with the `admin` scope and no bundle
-  restriction. `/mcp` reads no cookie, and a test pins it.
+  and from loopback alone, as a token with the `admin` scope and no restriction.
+  `/mcp` reads no cookie, and a test pins it.
 - A login explains nothing: an unknown login, a wrong password and a disabled
   user are one 401 that costs the same work against a dummy hash. The fifth
   failure of one login or one peer inside a minute is 429 for the rest of the
@@ -316,9 +323,9 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | An import is not atomic | A failed run leaves what it wrote, its row says `complete: false` | One request an import |
 | — | A page is one indexed query with a keyset cursor | One query, the cursor opaque, the walk along the index from the cursor ([postgresql.md](postgresql.md)) | An offset page |
 | — | A bundle's vectors are written beside its files, not into them | The files stay byte for byte what an export wrote. The sidecar names the identity of its vectors (the model, the recipe, the width) and carries the hash of the text each was made from. An import takes it under the same identity, and a vector only where the hashes equal | Vectors written into the files; an import that embeds the bundle again |
-| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 58.6 % R@5 and MRR@10 0.410 under the default — the normalised words, on by default since 2026-12-11 — and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
+| 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem — 58.6 % and 0.410 under an earlier rule, an identifier whole, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
 | — | The vector index is pgvector's HNSW, built at every start at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
-| — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole corpus; a vector of another known model is never ranked | Refusing every vector without a model |
+| — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole bundle; a vector of another known model is never ranked | Refusing every vector without a model |
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |
 | — | A whole-file put stamps the generation when its text changes | A `verified` badge does not survive a changed text (OKF §5.3) | A badge that outlives its text |
 | — | 1024 dimensions by default | The default model's own width | 512: a vector half as wide and so half the bytes, and no figure of its recall through the product on this store |
@@ -328,7 +335,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | 2026-12-03 | `memory_search` has no `mode` argument — reversed 2026-12-10, the hybrid's row | The vectors found more than the word search in every category measured, identifiers included | A word search on demand; a literal search |
 | 2026-12-09 | Near edges are made from the vectors a concept already has, by the mean of its chunks' vectors; no model is asked | One search a concept costs what the first chunk's search does and every chunk counts | Every chunk's search (not measured, §3); a reranker |
 | — | No hybrid of vectors and words — until 2026-12-10, the next row | Reciprocal rank fusion found less than the vectors alone on the corpora measured then (2026-12-04) | Reciprocal rank fusion |
-| 2026-12-10 | The hybrid of the vectors and the words is `memory_search`'s default — reciprocal-rank fusion at k = 60, one copy in the service; `mode` asks `vector` or `word` alone | The owner's decision for 0.5.0: the corpus will grow, and the hybrid gains with it. No figure of the hybrid stands in the benchmark on this store yet; it is measured as the rest of that document is ([the benchmark](benchmark.md)) | Vectors alone as the default; waiting for a larger corpus to measure the hybrid first |
+| 2026-12-10 | The hybrid of the vectors and the words is `memory_search`'s default — reciprocal-rank fusion at k = 60, one copy in the service; `mode` asks `vector` or `word` alone | The owner's decision for 0.5.0: the corpus will grow, and the hybrid gains with it. Through the product on the part of SciFact the CI gate asks it answers 89.0 % R@5, above the vector leg and the word leg (2026-12-17; [the benchmark](benchmark.md)) | Vectors alone as the default; waiting for a larger corpus to measure the hybrid first |
 | 2026-12-16 | `memory_search` answers a listing — every key of a hit but the passage; `fields` naming `text` brings the passage, and a title is never empty in the answers of the three reading tools | An agent chooses among titles, ids and where the match is, then reads the documents it needs, one `memory_get` each, instead of paying for eight passages to read two; a listing fits the byte budget where passages were cut, and the passage is one argument away | The passage in every hit, shortened to fit |
 | 2026-12-16 | The graph has a door: `memory_links` answers a concept's links by title, id and kind, both ways, one hop, paged; `memory_get`'s neighbours carry their title and their type | The owner's decision: an agent asks for the documents it needs and for the context along the graph, and the MCP shows a title and an id there too. One read in the store answers a page after a position — no index, no migration. A deeper walk is the agent's: it calls the tool again on a neighbour | A second hop in the tool; the content of a neighbour in its answer |
 | — | No GraphRAG for ranking | Expansion over the links scored below the vector search alone when it was measured | Ranking over the links |
@@ -414,7 +421,7 @@ statement of a search names the table, and a figure fed back into a ranker
 would feed the ranker its own bias. They are not a verdict: `use` is a key to
 sort by, every input of it stands beside it, and nothing is deleted,
 deprecated or rewritten by a count. Nothing decays: a half-life is the
-corpus's to choose and it buries the rare-but-critical fact; the time of the
+bundle's to choose and it buries the rare-but-critical fact; the time of the
 last read stands in the row for the one who wants to weigh it.
 
 **A review is a list, never a verdict (2026-12-12).** The linter already
@@ -509,7 +516,7 @@ the network keeps from the outside.
 built** ([files.md](files.md), the second half). An asset is a concept of the
 type `Asset`: its facts in a table of its own, its text's chunks and their
 vectors in `chunks` as every concept's — one vector index and one word index,
-the bundle restriction and the page of the pending served with no second copy —
+the restriction by base and the page of the pending served with no second copy —
 and its bytes in a file store, never in the database: the local directory under
 `CAPSA_FILES_DIR` and S3 behind one interface, a blob content-addressed by its
 SHA-256 and bounded by `CAPSA_FILE_MAX_MB` alone, a stream counted as it flows.
@@ -528,7 +535,7 @@ the types it brings, as data the registry holds from the start — and every
 other contribution of it is an optional interface that the door mounting it
 asserts by type; the core offers one small `Host` whose every method names an
 invariant that stays the core's: the lease on a write and the audit row, the
-token's bundle restriction, the search's filter, the byte budget, the ledger.
+token's restriction by base, the search's filter, the byte budget, the ledger.
 The contract is a package of the main module (`sdk/`), versioned with the
 binary, and what holds it is the one method, a conformance suite over every
 built-in plugin and the fake `Host`, and a compatibility file that must

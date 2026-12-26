@@ -20,7 +20,7 @@ import (
 // scores replace the leg's, which are kept by the chunk they belong to. It runs when the request and
 // the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
 // order stands and the answer says so.
-func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
+func (s *search) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
 	// The reranker judges the vectors' candidates: an answer of the nearest words is its own order.
 	if st.similar || !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
 		return
@@ -42,16 +42,16 @@ func (s *Service) rerankStage(ctx context.Context, text string, st *searchState,
 // is configured or the request leaves it out (SkipRerank), always when the request asks for it
 // (RerankOn); otherwise the switch of the leg that answered decides — the words' when the word
 // search answered, the vectors' when the vector order or the fused hybrid did.
-func (s *Service) rerankWanted(mode string, q *Query) bool {
+func (s *search) rerankWanted(mode string, q *Query) bool {
 	switch {
-	case s.cfg.Reranker == nil, q.SkipRerank:
+	case s.reranker == nil, q.SkipRerank:
 		return false
 	case q.RerankOn:
 		return true
 	case mode == ModeVector, mode == ModeHybrid:
-		return s.cfg.RerankVector
+		return s.rerankVector
 	default:
-		return s.cfg.RerankWords
+		return s.rerankWords
 	}
 }
 
@@ -71,7 +71,7 @@ func (st *searchState) order(text string, limit int) {
 	}
 }
 
-func (s *Service) hitsView(st *searchState, start time.Time) *Result {
+func (s *search) hitsView(st *searchState, start time.Time) *Result {
 	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.rerankerOf(st.mode), Filtered: st.filtered}
 	// placed is the leg that set a hit: one leg's answer names it whole; the hybrid's names
 	// each hit by the vector leg's cosines — a chunk of that map the vectors placed.
@@ -88,12 +88,12 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 	}
 	// identity is the configured model's: a chunk whose vector another identity
 	// made — or none — is pending. Without a provider nothing is pending.
-	identity := s.chunkIdentity()
+	identity := s.identity.chunkIdentity()
 	for i := range st.hits {
 		h := &st.hits[i]
-		var search, cosine *float32
+		var searchScore, cosine *float32
 		if sc, ok := st.before[keyOf(h)]; ok {
-			search = &sc
+			searchScore = &sc
 		}
 		// A reranked answer carries no cosine, as it carries no confidence: the reranker's hits are its own order.
 		if sc, ok := st.vecScore[keyOf(h)]; ok && !strings.HasSuffix(st.mode, rerankSuffix) {
@@ -108,7 +108,7 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 			Version:        h.Version,
 			Ord:            h.Ord,
 			Source:         placed(h),
-			SearchScore:    search,
+			SearchScore:    searchScore,
 			Cosine:         cosine,
 			EmbeddingModel: h.EmbeddingModel,
 			Pending:        identity != "" && h.EmbeddingModel != identity,
@@ -118,16 +118,36 @@ func (s *Service) hitsView(st *searchState, start time.Time) *Result {
 	res.LowConfidence = lowConfidenceOf(st)
 	if st.similar {
 		res.Similar = FallbackSimilar
+		// The nearest words say where to look and nothing of what is there: the answer is short (nearestOnly).
+		for i := range res.Hits {
+			res.Hits[i].Description, res.Hits[i].Heading, res.Hits[i].Text = "", "", ""
+		}
 	}
 	res.LatencyMs = int(time.Since(start).Milliseconds())
 	return res
 }
 
+// maxSimilarHits is how many of the nearest words an answer names when they alone answered: three, the most
+// similar. They are a guess at a letter — no word was found — and a listing of twenty of them, with the
+// description and the snippet, read as an answer: on the repository's own measure each of five negatives got
+// one of 16.0 KB on average (docs/benchmark.md).
+const maxSimilarHits = 3
+
+// nearestOnly cuts an answer of the nearest words to maxSimilarHits: the most similar, in the order the
+// store answered them; a search's answer is left as long as its limit made it. The cut comes before the view,
+// so the page, its reads and the query log's row count the same hits.
+func (st *searchState) nearestOnly() {
+	if !st.similar {
+		return
+	}
+	st.hits = st.hits[:min(len(st.hits), maxSimilarHits)]
+}
+
 // rerankerOf is the reranker's name when it ordered an answer of this mode, "" when it did not run:
 // not configured, left out by the request or by the switch of the mode, or failed.
-func (s *Service) rerankerOf(mode string) string {
-	if strings.HasSuffix(mode, rerankSuffix) {
-		return s.cfg.RerankerName()
+func (s *search) rerankerOf(mode string) string {
+	if strings.HasSuffix(mode, rerankSuffix) && s.reranker != nil {
+		return s.reranker.Name()
 	}
 	return ""
 }
@@ -166,10 +186,18 @@ func lowConfidence(scores []float32) bool {
 	}
 }
 
-// lowConfidenceOf compares the original cosines of the hits that reached the page.
-// Their displayed order may differ after the lexical boost, fusion or a hybrid rerank.
-// A reranked vector answer and a word answer have no confidence signal.
+// lowConfidenceOf names the doubt of an answer by the leg that answered it. The word leg reads its best
+// BM25 score against the base's threshold (wordDoubt). A vector answer and a hybrid one compare the original
+// cosines of the hits that reached the page — their displayed order may differ after the lexical boost,
+// fusion or a hybrid rerank. A reranked vector answer has no confidence signal.
 func lowConfidenceOf(st *searchState) bool {
+	if st.similar {
+		// Only the nearest words answered: nothing was found, and every hit is a guess at a letter.
+		return true
+	}
+	if wordAnswered(st) {
+		return wordDoubt(st)
+	}
 	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
 		return false
 	}
@@ -237,8 +265,8 @@ func byRowKey(a, b *store.Hit) int {
 // diversity rule still applies. The hits it keeps are made with the capacity of the reranker's scores —
 // a score adds one hit at most — and never with the limit asked for: a request sizes no allocation here,
 // and the limit cuts the answer in diversify alone.
-func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
-	cand := onePerConcept(hits, s.cfg.RerankCandidates)
+func (s *search) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
+	cand := onePerConcept(hits, s.rerankCandidates)
 	n := len(cand)
 	texts := make([]string, n)
 	for i := range n {
@@ -248,13 +276,13 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 			texts[i] = cand[i].Text
 		}
 	}
-	scores, err := s.cfg.Reranker.Rerank(ctx, query, texts)
+	scores, err := s.reranker.Rerank(ctx, query, texts)
 	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", s.cfg.Reranker.Name(), err)
+		return nil, fmt.Errorf("rerank %s: %w", s.reranker.Name(), err)
 	}
 	out := make([]store.Hit, 0, len(scores))
 	for _, sc := range scores {
-		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
+		if sc.Index < 0 || sc.Index >= n || sc.Value < s.rerankMinScore || math.IsNaN(float64(sc.Value)) {
 			continue
 		}
 		h := cand[sc.Index]

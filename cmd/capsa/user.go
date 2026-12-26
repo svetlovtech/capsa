@@ -120,7 +120,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			}
 			// The server is reached before the password is asked: nothing is typed for
 			// a write that cannot land.
-			before, err := svc.ListUsers(cmd.Context())
+			before, err := svc.Console().ListUsers(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("user add: %w", err)
 			}
@@ -129,7 +129,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 				return fmt.Errorf("user add: %w", err)
 			}
 			grants := grantList(bundles)
-			u, err := svc.AddUserAs(cmd.Context(), cliUser, login, password, role, grants)
+			u, err := svc.Console().AddUserAs(cmd.Context(), cliUser, login, password, role, grants)
 			if err != nil {
 				return fmt.Errorf("user add: %w", err)
 			}
@@ -162,7 +162,7 @@ func newUserListCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			users, err := svc.ListUsers(cmd.Context())
+			users, err := svc.Console().ListUsers(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("user list: %w", err)
 			}
@@ -197,7 +197,7 @@ func newUserPasswdCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("user passwd: %w", err)
 			}
-			n, err := svc.SetUserPassword(cmd.Context(), cliUser, args[0], password, keepSessions)
+			n, err := svc.Console().SetUserPassword(cmd.Context(), cliUser, args[0], password, keepSessions)
 			if err != nil {
 				return fmt.Errorf("user passwd: %w", err)
 			}
@@ -223,7 +223,7 @@ func newUserRoleCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := svc.SetUserRole(cmd.Context(), cliUser, args[0], args[1]); err != nil {
+			if err := svc.Console().SetUserRole(cmd.Context(), cliUser, args[0], args[1]); err != nil {
 				return fmt.Errorf("user role: %w", err)
 			}
 			printJSON(map[string]string{loginKey: typedLogin(args[0]), "role": args[1]})
@@ -257,11 +257,11 @@ func newUserBundlesCmd(c *cli) *cobra.Command {
 				return err
 			}
 			if len(args) == 2 {
-				if err := svc.SetUserBundles(cmd.Context(), cliUser, args[0], grantList(args[1])); err != nil {
+				if err := svc.Console().SetUserBundles(cmd.Context(), cliUser, args[0], grantList(args[1])); err != nil {
 					return fmt.Errorf("user bundles: %w", err)
 				}
 			}
-			grants, err := svc.UserGrants(cmd.Context(), args[0])
+			grants, err := svc.Console().UserGrants(cmd.Context(), args[0])
 			if err != nil {
 				return fmt.Errorf("user bundles: %w", err)
 			}
@@ -347,7 +347,7 @@ func newUserSetCmd(c *cli, disabled bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n, err := svc.SetUserDisabled(cmd.Context(), cliUser, args[0], disabled)
+			n, err := svc.Console().SetUserDisabled(cmd.Context(), cliUser, args[0], disabled)
 			if err != nil {
 				return fmt.Errorf("user %s: %w", name, err)
 			}

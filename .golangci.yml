@@ -56,8 +56,7 @@ linters:
     - whitespace         # stray blank lines
     # Added on 2026-12-05, each clean under this gate on the whole tree the
     # day it was enabled: dupl, iface and decorder with no finding at all;
-    # sloglint with none outside tests (its 27 in tests are one finding —
-    # a discard handler built by hand — and the exclusion below names them).
+    # sloglint with none outside tests.
     # Examined and left off: testifylint (365 findings), cyclop (99 at its
     # default 10), nestif (8), goconst (514), tagalign (61, one file). They
     # are cleared one linter at a time, each with its own commit.
@@ -122,13 +121,6 @@ linters:
         linters:
           - gosec
           - wrapcheck
-      # sloglint's findings are all in tests: a discard handler built by
-      # hand (slog.New(slog.NewTextHandler(io.Discard, nil))) where
-      # slog.DiscardHandler reads better. 27 of them on 2026-12-05; replaced,
-      # and this rule goes with the last.
-      - path: _test\.go
-        linters:
-          - sloglint
 
 formatters:
   enable:

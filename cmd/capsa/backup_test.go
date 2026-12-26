@@ -34,7 +34,7 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	code, out = runArgs(t, "backup", "--out", archive)
 	require.Equal(t, exitOK, code, out.stderr)
 	m := mustJSON(t, out)
-	assert.Equal(t, float64(1), m["format"])
+	assert.Equal(t, float64(2), m["format"])
 	assert.Regexp(t, `^[0-9a-f]{64}$`, m["sha256"])
 	assert.Greater(t, m["rows"], float64(0))
 	assert.NotEmpty(t, m["capsa"].(map[string]any)["version"], "the capsa that made it")

@@ -20,7 +20,7 @@ func TestWhoamiTellsTheLife(t *testing.T) {
 		"no life: the property is absent")
 
 	at := time.Now().Add(time.Hour).Truncate(time.Second)
-	plain, _, err := f.svc.CreateTokenWithExpiry(t.Context(), testCompany, "brief", []string{store.ScopeRead}, nil, nil, &at)
+	plain, _, err := f.svc.Tokens().CreateTokenWithExpiry(t.Context(), testCompany, "brief", []string{store.ScopeRead}, nil, nil, &at)
 	require.NoError(t, err)
 	who := f.served(t, srv, plain).must(toolMemoryWhoami, `{}`)
 	assert.Equal(t, at.Format(time.RFC3339), who["expires_at"], "the moment, RFC 3339")

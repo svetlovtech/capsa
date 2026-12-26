@@ -1363,7 +1363,7 @@ func TestEditConceptScopeAndBundle(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "skills/deploy", "---\ntype: Skill\nname: deploy\ndescription: d\n---\n## Steps\n\nbody\n")
 	require.NoError(t, err, "a Skill is a concept like any other")
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "editor", []string{store.ScopeRead, store.ScopeWrite}, []string{f.slug})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "editor", []string{store.ScopeRead, store.ScopeWrite}, []string{f.slug})
 	require.NoError(t, err)
 	editor := func(tok *store.Token, slug, path string) error {
 		_, _, err := svc.EditConcept(t.Context(), tok, slug, path, &Edit{Section: fixtureOne, Content: "x", Append: true})
@@ -1574,7 +1574,7 @@ func TestListConceptsPage(t *testing.T) {
 	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, true)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 1)
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "elsewhere-only", []string{store.ScopeRead}, []string{"elsewhere"})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "elsewhere-only", []string{store.ScopeRead}, []string{"elsewhere"})
 	require.NoError(t, err)
 	_, err = svc.ListConceptsPage(t.Context(), restricted, "kb", "", "", nil, 10, false)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found")

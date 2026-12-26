@@ -86,7 +86,7 @@ func TestTheExportCarriesNoConceptOfTheTrash(t *testing.T) {
 				made, err := home.GetBundle(t.Context(), slug)
 				require.NoError(t, err)
 				if made.Database != "" {
-					dropDatabases(t, db, made.Database)
+					teststore.DropDatabases(t, db, made.Database)
 				}
 			}
 

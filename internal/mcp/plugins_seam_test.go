@@ -33,7 +33,7 @@ type fakeTools struct{}
 
 func (fakeTools) Rules() []sdk.TypeRule { return nil }
 
-func (fakeTools) Tools() []ToolLine {
+func (fakeTools) Tools(Door) []ToolLine {
 	return []ToolLine{Gated(&gomcp.Tool{Name: "fake_ping", Description: "Answers ok."}, fakeGroup, ScopeRead,
 		func(context.Context, *gomcp.CallToolRequest, struct{}) (*gomcp.CallToolResult, fakePingOut, error) {
 			return nil, fakePingOut{OK: true}, nil
@@ -42,7 +42,7 @@ func (fakeTools) Tools() []ToolLine {
 
 func TestAnExtensionsRowsJoinTheTableThroughTheSeam(t *testing.T) {
 	s := &Server{}
-	ext := fakeTools{}.Tools()
+	ext := fakeTools{}.Tools(nil)
 	on := groups{GroupMemory, GroupTasks, GroupLint, fakeGroup}
 	off := groups{GroupMemory, GroupTasks, GroupLint}
 
@@ -94,7 +94,7 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	assert.Equal(t, true, ticketer.must("fake_ping", `{}`)["ok"], "the tool answers")
 
 	// A token that does not carry the group: its catalog is met without it, and the tool is unknown.
-	plain2, _, err := f.svc.CreateTokenWithGroups(t.Context(), testCompany, "core-only", []string{store.ScopeRead}, nil, []string{GroupCore})
+	plain2, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "core-only", []string{store.ScopeRead}, nil, []string{GroupCore})
 	require.NoError(t, err)
 	coreOnly := &endpoint{t: t, url: ticketer.url, token: plain2}
 	assert.NotContains(t, mustNames(t, coreOnly), "fake_ping", "a token without the group is shown none of it")

@@ -590,7 +590,7 @@ func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options,
 		err := svc.EvalTarget(ctx, tok, opts.Cases, c.Path, c.Section)
 		switch {
 		case err == nil:
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
+		case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 			missing = append(missing, c.ID)
 			fig.TargetMissing++
 			continue

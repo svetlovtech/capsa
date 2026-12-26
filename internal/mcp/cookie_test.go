@@ -17,9 +17,9 @@ import (
 func TestMCPIgnoresTheSessionCookie(t *testing.T) {
 	f := newFixture(t)
 	const password = "a password long enough"
-	_, err := f.svc.AddUser(t.Context(), "admin", "alice", password)
+	_, err := f.svc.Console().AddUser(t.Context(), "admin", "alice", password)
 	require.NoError(t, err)
-	token, _, err := f.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	token, _, err := f.svc.Console().Login(t.Context(), "alice", password, "127.0.0.1")
 	require.NoError(t, err)
 
 	e := f.endpoint(t, "") // no bearer

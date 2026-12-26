@@ -20,7 +20,7 @@ import (
 const SessionCookie = "capsa_session"
 
 // WrapAdmin is the gate of the admin API alone. A bearer goes through Wrap exactly as on /mcp, exempt from the
-// origin check. A session cookie is admitted through svc.SessionOn as a token with the admin scope when it comes
+// origin check. A session cookie is admitted through the sessions given as a token with the admin scope when it comes
 // from the console's own origin (SameOrigin; else 403, the session untouched) and from loopback (Loopback): a session
 // that ran out or belongs to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request
 // with neither is Wrap's own 401.
@@ -30,25 +30,25 @@ const SessionCookie = "capsa_session"
 // standing; a level below the route's scope: 403 naming the scope, as a token's. A route naming none gets the
 // union of the member's grants. An admin's session answers the admin scope on every route. The session is read
 // at every request, so a level changed is seen at the next one.
-func WrapAdmin(svc authenticator, scope string, next http.Handler) http.Handler {
-	return WrapAdminAs(svc, scope, scope, next)
+func WrapAdmin(tokens authenticator, console sessions, scope string, next http.Handler) http.Handler {
+	return WrapAdminAs(tokens, console, scope, scope, next)
 }
 
 // WrapAdminAs is WrapAdmin with a scope of the session's own. A bearer is held to scope, as on every route of the
 // admin API: a token's routes do not change. A session's cookie is held to sessionScope — the least a token needs
 // for that route today, and none at all for the console's own routes — except that a session of an admin answers the
 // admin scope, as it always did: nothing changes for it. The refusals are WrapAdmin's.
-func WrapAdminAs(svc authenticator, scope, sessionScope string, next http.Handler) http.Handler {
-	return sessionGate(svc, sessionScope, Wrap(svc, scope, next), next)
+func WrapAdminAs(tokens authenticator, console sessions, scope, sessionScope string, next http.Handler) http.Handler {
+	return sessionGate(console, sessionScope, Wrap(tokens, scope, next), next)
 }
 
 // WrapAdminEither is WrapAdminAs for a line of the console alone, which names a scope of its own — read or
 // write. A bearer is held to own or to the admin scope, as on every route of the admin API: a token of that
 // scope reaches the line, and an administrator's token keeps it. A bearer with neither is refused naming own.
 // A session's cookie is held to sessionScope, as there. The refusals are WrapAdmin's.
-func WrapAdminEither(svc authenticator, own, sessionScope string, next http.Handler) http.Handler {
+func WrapAdminEither(tokens authenticator, console sessions, own, sessionScope string, next http.Handler) http.Handler {
 	asBearer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tok, ok := authenticate(svc, w, r)
+		tok, ok := authenticate(tokens, w, r)
 		if !ok {
 			return
 		}
@@ -58,13 +58,13 @@ func WrapAdminEither(svc authenticator, own, sessionScope string, next http.Hand
 		}
 		serve(w, r, tok, scope, next)
 	})
-	return sessionGate(svc, sessionScope, asBearer, next)
+	return sessionGate(console, sessionScope, asBearer, next)
 }
 
 // sessionGate is the gate of the admin API around asBearer — the bearer's own gate, next inside it —: a request
 // with an Authorization header, or without a session's cookie, is the bearer's; a cookie is the session's, read
 // at the request.
-func sessionGate(svc authenticator, sessionScope string, asBearer, next http.Handler) http.Handler {
+func sessionGate(console sessions, sessionScope string, asBearer, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			asBearer.ServeHTTP(w, r)
@@ -83,14 +83,14 @@ func sessionGate(svc authenticator, sessionScope string, asBearer, next http.Han
 			writeError(w, http.StatusUnauthorized, "a session cookie is accepted from loopback only")
 			return
 		}
-		tok, sess, err := svc.SessionOn(r.Context(), cookie.Value, r.PathValue("slug"))
+		tok, sess, err := console.SessionOn(r.Context(), cookie.Value, r.PathValue("slug"))
 		switch {
 		case err == nil:
 		case errors.Is(err, service.ErrNoBundle):
 			// A base the member is not given: as an unknown one. The session stands — it is not what failed.
 			writeError(w, http.StatusNotFound, err.Error())
 			return
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrUserDisabled):
+		case errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrUserDisabled):
 			ClearSessionCookie(w, r)
 			writeError(w, http.StatusUnauthorized, "no session, or the session ran out")
 			return

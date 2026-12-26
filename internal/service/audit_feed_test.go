@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
 // auditKey names an audit row across two logs: its number, its action, its path and its stamp.
@@ -188,7 +189,7 @@ func TestADatabaseLeftOutOfTheAuditLogKeepsItsEntryAndMakesMoreFollow(t *testing
 	ownRows, err := ownStore.AuditAfter(ctx, 0, 1000)
 	require.NoError(t, err)
 	require.NoError(t, svc.CloseBaseStores())
-	open, shut := baseOpener(t, dsn), true
+	open, shut := teststore.BaseOpener(t, dsn), true
 	gated := func(ctx context.Context, database string) (store.Store, error) {
 		if shut && database == own.Database {
 			return nil, errors.New("the database was dropped by hand")

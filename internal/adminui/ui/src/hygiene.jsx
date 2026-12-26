@@ -20,6 +20,7 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Alert, Dialog, Failure, Figure, Loading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
+import HygieneDuplicates from './hygiene-duplicates.jsx'
 import './hygiene.css'
 
 const enc = encodeURIComponent
@@ -389,6 +390,11 @@ function Summary({ slug, h, at, onRefresh }) {
           The lint: {count(h.errors)} {h.errors === 1 ? 'error' : 'errors'}, {count(h.warnings)} {h.warnings === 1 ? 'warning' : 'warnings'}, {count(h.infos)} {h.infos === 1 ? 'info' : 'infos'} — the findings are below, a way to each concept; the same report is read at{' '}
           <code>capsa lint --slug {slug}</code> or <code>okf_lint</code>.
         </p>
+        {/* The page of duplicates — the pairs of near documents, the heaviest first — is a page of this screen: one
+          way in, and no figure beside it (the summary is okf.HygieneSummary's). */}
+        <p className="hyg-back">
+          <Link to={`/hygiene/${enc(slug)}/duplicates`}>Duplicates</Link>
+        </p>
       </section>
       {/* A row opens the catalogue as the row names it: a folder is the prefix
           of its concepts, a type the type's filter. The root has no prefix to
@@ -686,5 +692,8 @@ export default function Hygiene({ route, me }) {
         </p>
       </View>
     )
+  // The rest's second segment names a page of this screen: the duplicates of the base, drawn instead of the
+  // bundle's summary. The page reads its own class — the `lint` group at read (hygiene-duplicates.jsx).
+  if (rest.split('/')[1] === 'duplicates') return <HygieneDuplicates slug={name} me={me} />
   return <HygieneBundle key={slug} slug={name} mayWrite={holds(me, name, 'write')} />
 }

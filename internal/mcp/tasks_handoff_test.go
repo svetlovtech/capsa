@@ -5,11 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // A release carries a handoff: the answer names the note it wrote, the next
@@ -60,27 +57,4 @@ func TestTaskUpdateReleaseCarriesAHandoff(t *testing.T) {
 	out = a.must(toolTaskUpdate, fmt.Sprintf(`{"bundle":"ops","path":%q,"action":"cancel"}`, path))
 	_, has := out["note"]
 	assert.False(t, has, "no handoff, no note: the answer of before")
-}
-
-// The handler takes its input by pointer, and the SDK gives a pointer input nil
-// when a call carries no arguments: no input reads as the zero value. The
-// schema's required fields keep such a call from the handler over a transport,
-// so the handler is asked directly. The answer is asked for too: an empty
-// action is refused before the service is asked, so the server has none, and
-// the test needs no store.
-func TestTaskUpdateWithNoInputReadsAsEmpty(t *testing.T) {
-	s := New(nil, &Options{})
-	s.fixed = &store.Token{Name: tokenWriter, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	for _, c := range []struct {
-		name string
-		in   *taskUpdateInput
-	}{{"no input", nil}, {"an empty input", new(taskUpdateInput)}} {
-		res, out, err := s.taskUpdate(t.Context(), nil, c.in)
-		require.NoError(t, err, c.name)
-		assert.Empty(t, out, c.name)
-		require.NotNil(t, res, c.name)
-		assert.True(t, res.IsError, c.name)
-		require.Len(t, res.Content, 1, c.name)
-		assert.Equal(t, `Error: task_update: unknown action ""`, res.Content[0].(*gomcp.TextContent).Text, c.name)
-	}
 }

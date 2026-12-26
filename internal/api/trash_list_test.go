@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -22,14 +21,14 @@ import (
 // GET with inspect=true leaves no row in the journal.
 func TestTheRouteListsTheTrash(t *testing.T) {
 	st, db, _ := teststore.StoreOnDB(t)
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{TrashDays: 30})
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{TrashDays: 30})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)
 	// One token for both doors: /api/v1's delete asks the write scope of its own, and the admin door admits it.
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Operations"}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
@@ -94,13 +93,13 @@ func TestTheRouteListsTheTrash(t *testing.T) {
 
 	// A read token is answered by /api/v1, which asks the read scope alone; an unknown base and one outside a
 	// restricted token's list are 404 on both doors, and the token's own base is answered.
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/v1/bundles/ops/trash", reader, "").status, "a listing: the read scope")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/v1/bundles/nowhere/trash", admin, "").status, "an unknown base")
 	_, err = svc.CreateBundle(t.Context(), "admin", "elsewhere", "", "")
 	require.NoError(t, err)
-	narrow, _, err := svc.CreateToken(t.Context(), nameTest, "narrow", []string{store.ScopeRead, store.ScopeAdmin}, []string{"elsewhere"})
+	narrow, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "narrow", []string{store.ScopeRead, store.ScopeAdmin}, []string{"elsewhere"})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/v1/bundles/ops/trash", narrow, "").status, "a base outside the token's list: as an unknown one")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ops/trash", narrow, "").status, "on the admin door too")

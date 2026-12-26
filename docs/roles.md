@@ -18,6 +18,10 @@ A grant made before levels were recorded is at `write`: nobody loses what the gr
 `user` is given at least one base; a user whose last base is deleted is closed out at the next request of
 a live session of theirs.
 
+A task is addressed to an account that holds a grant on its base, at any level, or to an administrator:
+`task_create` and `task_update` with `action: assign` refuse another, naming the login and the base
+([tasks.md](tasks.md)).
+
 ## Tokens beside them
 
 A token carries scopes — `read`, `write`, `admin` — and, optionally, a restriction to some bases. A scope
@@ -116,7 +120,7 @@ that base alone is refused as an inactive one; one that named others answers the
 A token of a disabled account is refused as a revoked one. `memory_whoami` answers the rights as read now and
 the account's login, so a client sees what was cut.
 
-The token routes — `GET`, `POST` and `DELETE /api/admin/tokens` — are reached by the session of every
+The token routes — `GET`, `POST` and `DELETE /api/admin/tokens/{id}` — are reached by the session of every
 account. **The listing and the revoke:** a session that is not an administrator's lists its own tokens alone
 — a token made for a member is the member's, not the maker's — and an account revokes its own; nobody revokes
 another's but an administrator. **The installation's tokens, bound to no account, are an administrator's
@@ -139,15 +143,15 @@ cookie is answered on the admin API:
 |---|---|---|
 | The installation | the admin alone | making a base, the status, the usage, the update check, the statistics, the recent documents (`GET /recent`) and their week against the one before (`GET /trends`), the query log, the audit log, the journal, the users' six routes, the plugins' two routes, a token's webhook (`PUT /tokens/{id}/webhook`), the reviewed set's three routes |
 | The installation, on a base | the admin alone; a base not given is 404 | deleting a base; the curator's two writes: a document confirmed current (`POST …/verify/{path}`) and the open document merged into the one it duplicates (`POST …/merge/{path}`); a bundle's tree (`GET …/tree`); a base's reads (`GET …/reads`); a base's eval (`GET …/eval`) |
-| A base, at read | every member given the base; a base not given is 404 | the concepts, the trash, the versions, the chunks, the succession of a concept, the lint report, the hygiene, the review, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
+| A base, at read | every member given the base; a base not given is 404 | the concepts, the trash, the versions, the chunks, the succession of a concept, the lint report, the hygiene, the page of duplicates (`GET …/hygiene/duplicates`), the review, the tasks, the journal, an export of a base; the console's: a lease, the map, the board, the form of a task |
 | A base, at write | `owner` and `write`; `read` is 403, naming `write`; a base not given is 404 | storing a concept, a file stored as written (`PUT …/files/{path}`), a file uploaded as an asset (`POST …/files`), a stored file by its hash (`GET …/files/{sha256}`), a task's writes, the lint's fixes, the notes, an import of a base; the console's: the move, the edit and the reorder of a task |
 | The union | every member given a base | `GET /bundles`, `GET /changes`; the console's: `GET /search`, `GET /pulse`, `GET /pulse/freshness`, `GET /pulse/growth` |
 | A token route | every session, a reader's included; one whose grants are gone is closed out (401). What the session may do there is the service's to rule | `GET /tokens`, `POST /tokens`, `DELETE /tokens/{id}` |
 | A provider's call | every session, every token and no credential alike: the gate stands nowhere — the line is on `/api/v1` alone and is not loopback-only; the credential is the signature under a connection's secret, which the handler asks the service to verify | Dropbox's webhook: `GET /hooks/dropbox`, `POST /hooks/dropbox` |
 
 The console's lines in the three rows are on `/api/admin` alone, behind `read` or `write`; the others of those
-rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its bundle
-restriction is the handler's: a base it was not given is 404, as an unknown one.
+rows are on both APIs. A bearer is held on them to the scope the line names — or to `admin` — and its restriction
+by base is the handler's: a base it was not given is 404, as an unknown one.
 
 A route added to the table with no line in the test fails it: the route is ruled here the day it is added.
 The two rows on a token for an account are asked cell by cell through the route with the session of each

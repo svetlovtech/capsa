@@ -12,7 +12,7 @@ import (
 // What the server says of its storage and of the role: the tests' server runs with fsync off, and its role owns
 // the schema its tables go to. Nothing changes: no table is made.
 func TestReadSettingsSaysTheStorageAndTheRole(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 
 	s, err := ReadSettings(t.Context(), db)
 	require.NoError(t, err)

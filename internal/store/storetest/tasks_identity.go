@@ -54,7 +54,7 @@ func claimCarriesTheHoldersIdentity(t *testing.T, r store.Store) {
 
 	// The queue's claim is the same request as a claim by id.
 	queued := seedTask(t, r, b, "tasks/queued")
-	fromQueue, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "tasks/q", tokenID(2), who, testLease)
+	fromQueue, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "tasks/q", "", tokenID(2), who, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, queued, fromQueue.ConceptID)
@@ -109,7 +109,7 @@ func claimRefusesAnIdentifierOutsideTheGrammar(t *testing.T, r store.Store) {
 			_, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(1), who, testLease)
 			require.ErrorIs(t, err, store.ErrBadClaimant, "%s: the claim by id", tc.name)
 			assert.False(t, ok)
-			_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(1), who, testLease)
+			_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "", tokenID(1), who, testLease)
 			require.ErrorIs(t, err, store.ErrBadClaimant, "%s: the queue", tc.name)
 			assert.False(t, ok)
 		}

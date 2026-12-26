@@ -27,7 +27,7 @@ func TestSuiteReadsWeekly(t *testing.T) {
 func TestReadsWeeklyGoWithTheConcept(t *testing.T) {
 	db := testdb.NewPG(t).DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err, extension)
 	}
 	r, err := postgres.New(t.Context(), db)

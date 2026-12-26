@@ -31,7 +31,7 @@ import (
 // change feed says that the watched base changed since the state's cursor; one export since the cursor
 // brings what the base holds now, unpacked a file at a time — nothing is held but a file; and a file
 // whose bytes differ from the folder's is written as an editor saves. The cursor moves after a pass that
-// completed, with the hashes, as WAT1's state does.
+// completed, with the hashes, as the state of the first direction does.
 
 const (
 	// watchTrash is where a concept the store deleted takes its file under --prune: made when absent,

@@ -120,10 +120,14 @@ is, and `memory_get` reads it as any concept's. Its state is `read` at an
 upload, whatever the format: a picture is one chunk of an empty text, sent to
 no text model — its chunk pending, its vector a multimodal model's (§8's last
 row) — and a format no reader takes is stored with its facts alone and no
-chunk. **Not built:** `memory_file`, the read door `GET …/files/{id}` with
-`?content=1`, `capsa stats`' `assets_unread` and `image_unembedded`; the
-sources and their connections and an image's vector. The console's page stands
-(§8). The S3 store stands (§2).
+chunk. The console's page stands (§8). The S3 store stands (§2). **Built since
+that reading (read on 2026-12-25):** `memory_file` (`internal/mcp/files.go`);
+the read door `GET /api/v1/bundles/{slug}/assets/{path…}` with `?content=1`,
+by the concept's path (`internal/api/assets.go`); `capsa stats`'
+`assets_unread` and `image_unembedded` (`internal/service/stats.go`); the
+sources and their connections (`internal/source`,
+`internal/service/connections.go`); a picture's vector
+(`internal/service/index_images.go`).
 
 ### 1. The asset
 
@@ -144,8 +148,8 @@ type `Asset` — a type is a constant of `okf` to-day (`DocumentType`,
 in the bundle its connection is bound to. The reason is the tree's:
 a chunk is keyed to its concept — `PRIMARY KEY (concept_id, ord)`, the concept's
 row deleted with its chunks (`internal/store/postgres/migrations/0001_store_tables.sql:56-66`), and the two
-searches, the token's bundle restriction (`store.Filter.BundleIDs`), the page of
-the pending chunks and the pass that normalises their words all read that one
+searches, the token's restriction by base (`store.Filter.BundleIDs`), the page
+of the pending chunks and the pass that normalises their words all read that one
 table (`internal/store/postgres/search.go`, `server.go:747-760`). A table of an
 asset's own would be a second vector index and a second BM25 index to keep in
 step, a second page of the pending and a union on every search. The frontmatter
@@ -155,9 +159,7 @@ carries the facts a reader wants beside the path (`x-capsa-asset-sha256`,
 of `assets` are the facts the worker asks by: the connection, the state, the
 next attempt.
 
-**The tables and the migration.** `internal/store/postgres/migrations/0027_assets.sql` (the next free number on
-2026-12-20: `ls internal/store/postgres/migrations | tail -1` gives
-`0026_reads_weekly.sql`):
+**The tables and the migration.** `internal/store/postgres/migrations/0028_assets.sql`:
 
 ```sql
 CREATE TABLE connections (
@@ -214,13 +216,17 @@ waits, one bound, a keyset cursor.
 
 ### 2. The file store
 
-**A blob to-day is the database's `bytea`**: `content bytea` in `blobs`
-(`internal/store/postgres/migrations/0019_blobs.sql:7-12`), read as a stream over the driver's binary
-COPY (`internal/store/postgres/blobs.go:263`), bounded by `CAPSA_FILE_MAX_MB`
-(50 by default, 1 to 1024 — `config.go:48-49`). No directory stands behind it.
-A Document's source stays there: the design moves nothing of it. An asset's
-bytes go to a store of their own — the database keeps a text and a vector well,
-and a base of many pictures would make its dump and its WAL theirs.
+**A blob's bytes stand in one of two places.** Where a file store is set
+(`CAPSA_FILES_DIR` or `CAPSA_S3_BUCKET`), they go there first, by their hash,
+and the row holds NULL in `content` (`internal/store/postgres/migrations/0037_blobs_file_store.sql`);
+the worker's pass and `capsa index` move a row that still carries them. Where
+none is set, and until a row is moved, they are the database's `bytea`
+(`internal/store/postgres/migrations/0019_blobs.sql:7-12`), read as a stream
+over the driver's binary COPY. A read answers the same bytes from either place,
+and both are bounded by `CAPSA_FILE_MAX_MB` (50 by default, 1 to 1024 —
+`config.go`). An asset's bytes go to the same store: the database keeps a text
+and a vector well, and a base of many files would make its dump and its WAL
+theirs.
 
 **ONE interface, two implementations:**
 
@@ -575,7 +581,7 @@ needs a public redirect URI, which a personal installation behind a loopback
 has not. The steps of Google Drive and of Dropbox read the provider's own page the day they build it.
 
 **The routes** — the admin API's alone (`adminOnly`, behind `admin`; a
-bundle-restricted token gets the 404 of a foreign bundle through
+restricted token gets the 404 of a foreign bundle through
 `existingBundle`):
 
 | Method and path | What |
@@ -726,7 +732,7 @@ asset's door is `assets/{path}`, and one lookup — the row by the concept's pat
 row first by its id, each beside its concept's path (`concept_path`, the way
 to the document), by `limit` (a hundred at most), `state` (one of the five)
 and `connection` (a row's id), with `next_cursor` where a page stands after
-it — opaque, and refused with another base's. A read of rows alone: no byte
+it — opaque, and refused with another bundle's. A read of rows alone: no byte
 of a file, no audit row; a concept in the trash keeps its row out — a `gone`
 row's concept is in the trash, so `?state=gone` answers empty until one is
 restored.

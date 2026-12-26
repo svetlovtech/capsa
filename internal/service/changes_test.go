@@ -147,7 +147,7 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	_, _, err = svc.FixBundle(t.Context(), writer, "kb", true)
 	require.NoError(t, err)
 	// Not changes: a token, an empty bundle.
-	_, _, err = svc.CreateToken(t.Context(), fixtureAdmin, fixtureOther, nil, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), fixtureAdmin, fixtureOther, nil, nil)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), fixtureAdmin, "empty", "", "")
 	require.NoError(t, err)
@@ -230,7 +230,7 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, notePathB, "---\ntype: Note\n---\nbeta\n")
 	require.NoError(t, err)
-	_, restricted, err := svc.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
 	require.NoError(t, err)
 	page, err := svc.Changes(t.Context(), restricted, new(int64(0)), "", 0)
 	require.NoError(t, err, "a read-only token reads the feed")
@@ -401,7 +401,7 @@ func TestChangesAt(t *testing.T) {
 	// The bundle named narrows, and one the token may not read answers as unknown; a restricted token's page never shows a foreign bundle.
 	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, notePathB, "---\ntype: Note\n---\nbeta\n")
 	require.NoError(t, err)
-	_, restricted, err := svc.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
 	require.NoError(t, err)
 	page, err := svc.ChangesAt(t.Context(), restricted, first.At.Add(-time.Hour), "", 0)
 	require.NoError(t, err)

@@ -1,0 +1,15 @@
+/* The Replay's export: a group in the filters row, after the Scene select —
+   two buttons, or one Cancel while a recording stands — and its status, a line
+   of its own under the row while it records. The row wraps (replay.css), and
+   the group stands at its end. */
+.replay-export {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.state-actions.replay-filters > .replay-export-status,
+.state-actions.replay-filters > .replay-export-note {
+  flex-basis: 100%;
+  margin: 0;
+}

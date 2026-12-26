@@ -17,26 +17,26 @@ import (
 func TestATokenWithALifeRunsOutOnTheClock(t *testing.T) {
 	svc, _ := newService(t, nil)
 	at := time.Now().Add(time.Hour)
-	plain, tok, err := svc.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
+	plain, tok, err := svc.tokens.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
 	require.NoError(t, err)
 	require.NotNil(t, tok.ExpiresAt)
 	assert.True(t, tok.ExpiresAt.Equal(at.Truncate(time.Millisecond)), "the moment is kept at the milliseconds a read keeps")
 	assert.Equal(t, time.UTC, tok.ExpiresAt.Location(), "and in UTC")
 
-	_, err = svc.Authenticate(t.Context(), plain)
+	_, err = svc.tokens.Authenticate(t.Context(), plain)
 	require.NoError(t, err, "before its moment the token is good")
 
-	svc.now = func() time.Time { return at }
-	_, err = svc.Authenticate(t.Context(), plain)
+	svc.tokens.now = func() time.Time { return at }
+	_, err = svc.tokens.Authenticate(t.Context(), plain)
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.ErrorContains(t, err, "brief", "the refusal names the token, as the one of a revoked token does")
 	assert.NotContains(t, err.Error(), plain, "never the value")
 
-	plain, tok, err = svc.CreateToken(t.Context(), "admin", "plain", []string{store.ScopeRead}, nil)
+	plain, tok, err = svc.tokens.CreateToken(t.Context(), "admin", "plain", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Nil(t, tok.ExpiresAt, "no expiry asked for, none recorded: the property is absent")
-	svc.now = func() time.Time { return time.Now().Add(100 * 365 * 24 * time.Hour) }
-	_, err = svc.Authenticate(t.Context(), plain)
+	svc.tokens.now = func() time.Time { return time.Now().Add(100 * 365 * 24 * time.Hour) }
+	_, err = svc.tokens.Authenticate(t.Context(), plain)
 	require.NoError(t, err, "a token with no life lives until it is revoked")
 }
 
@@ -45,7 +45,7 @@ func TestATokenWithALifeRunsOutOnTheClock(t *testing.T) {
 func TestATokensLifeIsInTheAuditAndTheListing(t *testing.T) {
 	svc, _ := newService(t, nil)
 	past := time.Now().Add(-time.Second)
-	plain, tok, err := svc.CreateTokenWithExpiry(t.Context(), "admin", "late", []string{store.ScopeRead}, nil, nil, &past)
+	plain, tok, err := svc.tokens.CreateTokenWithExpiry(t.Context(), "admin", "late", []string{store.ScopeRead}, nil, nil, &past)
 	require.ErrorIs(t, err, ErrInvalidTime)
 	assert.Empty(t, plain, "nothing is minted")
 	assert.Nil(t, tok)
@@ -54,10 +54,10 @@ func TestATokensLifeIsInTheAuditAndTheListing(t *testing.T) {
 	assert.Empty(t, entries, "a refused mint writes no row")
 
 	at := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
-	plain, _, err = svc.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
+	plain, _, err = svc.tokens.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
 	require.NoError(t, err)
 
-	tokens, err := svc.ListTokens(t.Context())
+	tokens, err := svc.tokens.ListTokens(t.Context())
 	require.NoError(t, err)
 	require.Len(t, tokens, 1)
 	require.NotNil(t, tokens[0].ExpiresAt)
@@ -80,16 +80,16 @@ func TestATokensLifeIsInTheAuditAndTheListing(t *testing.T) {
 func TestARanOutTokenKeepsItsNameUntilItIsRevoked(t *testing.T) {
 	svc, _ := newService(t, nil)
 	at := time.Now().Add(time.Minute)
-	_, _, err := svc.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
+	_, _, err := svc.tokens.CreateTokenWithExpiry(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil, nil, &at)
 	require.NoError(t, err)
-	svc.now = func() time.Time { return at.Add(time.Second) }
+	svc.tokens.now = func() time.Time { return at.Add(time.Second) }
 
-	_, _, err = svc.CreateToken(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil)
 	require.ErrorIs(t, err, ErrExists, "the name is the ran-out token's until it is revoked")
 
-	require.NoError(t, svc.RevokeTokenByName(t.Context(), "admin", "brief"))
-	_, tok, err := svc.CreateToken(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil)
+	require.NoError(t, svc.tokens.RevokeTokenByName(t.Context(), "admin", "brief"))
+	_, tok, err := svc.tokens.CreateToken(t.Context(), "admin", "brief", []string{store.ScopeRead}, nil)
 	require.NoError(t, err, "the name is free again")
 	assert.Nil(t, tok.ExpiresAt)
-	require.NoError(t, svc.RevokeTokenByName(t.Context(), "admin", "brief"), "a revoked token: nothing to write")
+	require.NoError(t, svc.tokens.RevokeTokenByName(t.Context(), "admin", "brief"), "a revoked token: nothing to write")
 }

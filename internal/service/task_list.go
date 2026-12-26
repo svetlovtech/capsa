@@ -5,6 +5,9 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -37,6 +40,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	limit = min(limit, maxTaskPage)
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), After: in.Cursor, Limit: limit + 1,
+		Assignee: normalizeLogin(in.Assignee),
 	})
 	if err != nil {
 		return nil, "", wrap("list tasks", err)
@@ -48,6 +52,75 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	}
 	views, err := s.taskViews(ctx, b, rows)
 	return views, next, err
+}
+
+// ListTasksAddressed lists the tasks addressed to one account over EVERY bundle the token reads: the bundles in
+// the order of their slugs, each in path order, one page at a time. The page may stop inside a bundle: its
+// cursor is that bundle and the path it stopped after (CursorBundle, Cursor), and the next page goes on from
+// there — the rest of that bundle, then the bundles after it. Each row names its bundle. A page no row was cut
+// from is ended by a cursor all the same when it is full: the bundles after the last row's may hold more. The
+// token's restriction by base holds as on every read: a bundle outside it is not among them.
+func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in *TaskFilter) (views []TaskView, nextBundle, next string, err error) {
+	if err := validateTaskFilter(*in); err != nil {
+		return nil, "", "", err
+	}
+	if in.Assignee == "" {
+		return nil, "", "", fmt.Errorf("%w: a listing over every bundle is asked by the addressee", ErrInvalidTask)
+	}
+	bundles, err := s.repo.ListBundles(ctx, s.chunkIdentity())
+	if err != nil {
+		return nil, "", "", fmt.Errorf("list bundles: %w", err)
+	}
+	kept := []*store.Bundle{}
+	for i := range bundles {
+		if visible(tok, &bundles[i].Bundle) == nil {
+			kept = append(kept, &bundles[i].Bundle)
+		}
+	}
+	slices.SortFunc(kept, func(a, b *store.Bundle) int { return strings.Compare(a.Slug, b.Slug) })
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultTaskPage
+	}
+	limit = min(limit, maxTaskPage)
+	from := 0
+	if in.Cursor != "" {
+		from = sort.Search(len(kept), func(i int) bool { return kept[i].Slug >= in.CursorBundle })
+	}
+	views = []TaskView{}
+	for i := from; i < len(kept) && next == "" && len(views) < limit; i++ {
+		b := kept[i]
+		repo, err := s.storeOf(ctx, b)
+		if err != nil {
+			return nil, "", "", err
+		}
+		room := limit - len(views)
+		q := store.TypedQuery{Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), Assignee: normalizeLogin(in.Assignee), Limit: room + 1}
+		// The path the cursor names is a place in the cursor's own bundle alone: a bundle that is gone, or a bundle the
+		// listing reaches after it, starts from its first row — the cursor's path would cut its tasks away.
+		if i == from && in.Cursor != "" && b.Slug == in.CursorBundle {
+			q.After = in.Cursor
+		}
+		rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, q)
+		if err != nil {
+			return nil, "", "", wrap("list tasks", err)
+		}
+		if len(rows) > room {
+			rows, nextBundle, next = rows[:room], b.Slug, rows[room-1].Path
+		}
+		got, err := s.taskViews(ctx, b, rows)
+		if err != nil {
+			return nil, "", "", err
+		}
+		for j := range got {
+			got[j].Bundle = b.Slug
+		}
+		views = append(views, got...)
+	}
+	if next == "" && len(views) == limit {
+		nextBundle, next = views[len(views)-1].Bundle, views[len(views)-1].Path
+	}
+	return views, nextBundle, next, nil
 }
 
 // taskViews is the second half of a task listing and of the board: the
@@ -131,6 +204,7 @@ func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, liv
 	if r.Rank != nil {
 		v.Rank = *r.Rank
 	}
+	v.Assign = r.Assignee
 	for _, d := range deps {
 		if d.SrcPath != r.Path {
 			continue
@@ -161,6 +235,9 @@ func validateTaskFilter(in TaskFilter) error {
 		if err := ValidatePath(p); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidTask, err)
 		}
+	}
+	if in.Assignee != "" && !ValidLogin(in.Assignee) {
+		return fmt.Errorf("%w: the addressee is not a login: %q", ErrInvalidTask, in.Assignee)
 	}
 	return nil
 }

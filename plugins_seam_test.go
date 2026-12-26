@@ -10,16 +10,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/plugin"
+	"github.com/svetlovtech/capsa/internal/worker"
 	"github.com/svetlovtech/capsa/sdk"
 )
 
-// fakePasses is a plugin of the tests that gives one pass of every tick.
+// fakePasses is a plugin of the tests that gives one pass of every tick, built for the door at every call.
 type fakePasses struct{ runs atomic.Int32 }
 
 func (*fakePasses) Rules() []sdk.TypeRule { return nil }
 
-func (f *fakePasses) Passes() []Pass {
-	return []Pass{NewPass("fake-pass", "fake", nil, time.Second, func(context.Context) error {
+func (f *fakePasses) Passes(worker.Door) []Pass {
+	return []Pass{worker.NewPass("fake-pass", nil, time.Second, func(context.Context) error {
 		f.runs.Add(1)
 		return nil
 	})}
@@ -36,7 +37,8 @@ func TestAnExtensionsPassJoinsTheListAndRunsOnlyWhileItsPluginIsOn(t *testing.T)
 	srv := &Server{}
 	all := srv.allPasses(true)
 	assert.Contains(t, passNames(all), "fake-pass", "the extension's row is in the list of every pass")
-	assert.Equal(t, "fake", passNamed(t, all, "fake-pass").plugin, "and carries its plugin")
+	assert.Contains(t, passNames(all), "release-expired-tasks", "and the tasks' own row stands in it while its extension is attached")
+	assert.Equal(t, "fake", passNamed(t, all, "fake-pass").Plugin, "and carries its plugin")
 
 	on := withoutOff(all, func(id string) bool { return id == "fake" })
 	off := withoutOff(all, func(string) bool { return false })
@@ -44,11 +46,11 @@ func TestAnExtensionsPassJoinsTheListAndRunsOnlyWhileItsPluginIsOn(t *testing.T)
 	assert.NotContains(t, passNames(off), "fake-pass", "a plugin off leaves its pass out of the tick's list")
 	assert.NotContains(t, passNames(off), "release-expired-tasks", "as it does the tasks'")
 
-	// Only the fake's row is run: the core's need a server of their own.
+	// Only the fake's row is Run: the core's need a server of their own.
 	runFake := func(list []workerPass) {
 		for _, p := range list {
-			if p.plugin == "fake" {
-				require.NoError(t, p.run(t.Context()))
+			if p.Plugin == "fake" {
+				require.NoError(t, p.Run(t.Context()))
 			}
 		}
 	}

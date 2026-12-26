@@ -16,9 +16,7 @@ import (
 // claimNext claims the first ready task of the bundle under the path prefix, as a worker does.
 func claimNext(t *testing.T, r store.Store, b *store.Bundle, prefix, token, holder string) (store.ClaimedTaskRow, bool) {
 	t.Helper()
-	got, ok, err := r.ClaimNextReadyTaskIn(t.Context(), b, prefix, token, store.Claimant{Holder: holder}, testLease)
-	require.NoError(t, err)
-	return got, ok
+	return claimNextAs(t, r, b, prefix, "", token, holder)
 }
 
 // setStatus rewrites a task's status, as a transition's status write would: the body as it stands, the status in
@@ -126,7 +124,7 @@ func claimNextReadyTaskConcurrently(t *testing.T, r store.Store) {
 	for i := range workers {
 		wg.Go(func() {
 			<-start
-			got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(i), store.Claimant{Holder: fmt.Sprintf("w%d", i)}, testLease)
+			got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "", tokenID(i), store.Claimant{Holder: fmt.Sprintf("w%d", i)}, testLease)
 			assert.NoError(t, err)
 			if ok {
 				paths <- got.Path
@@ -167,7 +165,7 @@ func claimNextReadyTaskDrainsTheQueue(t *testing.T, r store.Store) {
 		wg.Go(func() {
 			<-start
 			for {
-				got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(i), store.Claimant{}, testLease)
+				got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "", tokenID(i), store.Claimant{}, testLease)
 				if err != nil {
 					workersDone <- err
 					return

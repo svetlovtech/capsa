@@ -27,6 +27,10 @@ type Stats struct {
 	// normalisation (CAPSA_FTS_NORM) was off and not reached by the worker's pass or `capsa index` yet; found
 	// through their text meanwhile. Zero with the setting off, when no pass runs.
 	WordsWaiting int64 `json:"words_waiting"`
+	// BlobsWaiting counts the blobs that still carry their bytes in the column — waiting for the worker's pass or
+	// `capsa index` to move them to the file store, and every blob where no file store is set. Over every
+	// database, as NearWaiting.
+	BlobsWaiting int64 `json:"blobs_waiting"`
 	// AssetsUnread counts the assets at read with no chunk — a format no reader took, stored with its
 	// facts alone. ImagesUnembedded counts the assets whose chunk is a picture's, of an empty text, with
 	// no vector: made by a multimodal model, not a text's. Both over every database, as NearWaiting.
@@ -51,12 +55,12 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.foldQueryLogAt(ctx, time.Now())
+	s.queryLog.foldQueryLogAt(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
 	}
-	tokens, err := s.ListTokens(ctx)
+	tokens, err := s.tokens.ListTokens(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +75,12 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	words, err := s.waitingNormalisedWords(ctx)
 	if err != nil {
 		return nil, err
+	}
+	blobsWaiting, err := sum(ctx, s, "blobs_waiting", func(ctx context.Context, repo store.Store) (int64, error) {
+		return repo.CountBlobsWaiting(ctx)
+	})
+	if err != nil {
+		return nil, wrap("blobs waiting", err)
 	}
 	unread, err := sum(ctx, s, "assets_unread", func(ctx context.Context, repo store.Store) (int64, error) {
 		return repo.CountAssetsUnread(ctx)
@@ -87,7 +97,8 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		return nil, err
 	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
-		WordsWaiting: words, AssetsUnread: unread, ImagesUnembedded: images, ImagesUnembeddedBy: imagesBy, Blobs: blobs,
+		WordsWaiting: words, BlobsWaiting: blobsWaiting, AssetsUnread: unread, ImagesUnembedded: images,
+		ImagesUnembeddedBy: imagesBy, Blobs: blobs,
 		Resends: s.repo.Resends()}, nil
 }
 

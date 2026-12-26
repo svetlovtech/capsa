@@ -2,7 +2,8 @@ package mcp
 
 // The hub against the real door: the server's own handler under the bearer on an httptest.Server,
 // the fixture stored. These need the test server; the hub's tests without one, which run on the
-// three systems, are in hub_test.go.
+// three systems, are in the hub's package (internal/mcp/hub/hub_test.go); this starts the hub by the harness
+// of stdio_test.go.
 
 import (
 	"encoding/json"
@@ -29,7 +30,7 @@ func TestHubCatalogIsTheDoors(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(listed), &door))
 	require.NotEmpty(t, door.Result.Tools)
 
-	s := startHub(t, nil, HubServer{Name: "work", URL: address, Token: f.plain[tokenWriter]})
+	s := startHub(t, HubServer{Name: "work", URL: address, Token: f.plain[tokenWriter]})
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	var hub struct {
 		Result struct {

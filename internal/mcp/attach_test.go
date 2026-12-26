@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"math"
 	"mime"
@@ -173,7 +172,7 @@ func TestAttachOneSourceAlone(t *testing.T) {
 	assert.EqualValues(t, 0, opened.Load(), "no path is resolved on an invalid call")
 	// Nothing was stored.
 	_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "a")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 }
 
 // Bytes are an asset, by the service's one way: the same figures under `file`, the asset's row beside them,
@@ -211,20 +210,20 @@ func TestAttachBytesAreAnAsset(t *testing.T) {
 	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"odd.txt","content_base64":"%%% not base64"}`)
 	assert.Contains(t, text, "Error: "+toolAttach+": content_base64 is not base64")
 
-	bare := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	bare := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	none := &endpoint{t: t, url: served(t, New(bare, &Options{Version: testVersion})), token: f.plain[tokenWriter]}
 	text = none.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"bare.txt","content_base64":"`+encoded+`"}`)
 	assert.Contains(t, text, "Error: "+toolAttach+": "+filestore.ErrNoStore.Error())
 
 	f.put(t, opsBundle, "ops/one", "---\ntype: Note\n---\nOne")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	foreign := &endpoint{t: t, url: served(t, srv), token: restricted}
 	text = foreign.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"odd.txt","content_base64":"`+encoded+`"}`)
 	assert.Contains(t, text, "memory_whoami lists the bundles")
 	for _, p := range []string{"odd", "bare"} {
 		_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, p)
-		assert.ErrorIs(t, err, store.ErrNotFound, "nothing of a refused call is stored: %s", p)
+		assert.ErrorIs(t, err, service.ErrNotFound, "nothing of a refused call is stored: %s", p)
 	}
 }
 
@@ -305,7 +304,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 	})
 	t.Run("over the bound", func(t *testing.T) {
 		big := fileServer(t, "big.txt", bytes.Repeat([]byte("a"), 2048))
-		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: 1024})
+		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: 1024})
 		allow, err := bearer.ParseTrustedProxies(hostOf(big))
 		require.NoError(t, err)
 		srv := New(svc, &Options{Version: testVersion, FetchAllow: allow})
@@ -314,7 +313,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 		assert.Contains(t, text, "CAPSA_FILE_MAX_MB is the bound")
 	})
 	_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "harbour")
-	assert.True(t, errors.Is(err, store.ErrNotFound), "nothing of a refused call is stored: %v", err)
+	assert.True(t, errors.Is(err, service.ErrNotFound), "nothing of a refused call is stored: %v", err)
 }
 
 // A token restricted to another bundle writes nothing, as on every write: the bundle answers as unknown.
@@ -324,7 +323,7 @@ func TestAttachBundleRestriction(t *testing.T) {
 	f.put(t, opsBundle, "ops/one", "---\ntype: Note\n---\nOne")
 	src := fileServer(t, "harbour.txt", attachBytes)
 	srv, _ := f.attachServer(t, hostOf(src))
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	e := &endpoint{t: t, url: served(t, srv), token: restricted}
 	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"`+src.URL+`/harbour.txt"}`)

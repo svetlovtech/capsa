@@ -158,7 +158,7 @@ func beInterrupted() {
 	}
 	if srv.container == "" {
 		// The parent's skip takes a container away alone: a server that is not one is stopped here.
-		stopPG()
+		stopPG(false)
 		os.Exit(4) //nolint:revive // deep-exit: the parent skips on this code
 	}
 	docker, err := exec.LookPath("docker")
@@ -169,7 +169,7 @@ func beInterrupted() {
 	if err != nil || len(strings.Fields(string(mounts))) != 1 {
 		// A volume the child could not name is checked by nobody: the parent reads a failure, never an empty list.
 		fmt.Printf("the server's volumes: %v: %s", err, lastLine(mounts))
-		stopPG()
+		stopPG(false)
 		os.Exit(6) //nolint:revive // deep-exit: the parent reads the code, not a test's failure
 	}
 	fmt.Printf("container %s volumes %s", srv.container, mounts)
@@ -211,7 +211,7 @@ func TestPGNoServerStartsAfterTheStop(t *testing.T) {
 // beStopped is the child's part: the binary's servers are stopped before any was started, and both are asked for
 // after. The refusals are printed for the parent to read.
 func beStopped() {
-	stopPG()
+	stopPG(false)
 	_, err := sharedPG()
 	fmt.Printf("server %v | ", err)
 	_, err = plainServer()

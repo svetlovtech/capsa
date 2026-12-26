@@ -37,7 +37,7 @@ func TestConnectionRoutes(t *testing.T) {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"`+slug+`","title":"T"}`).status)
 	}
 	for _, scope := range []string{store.ScopeRead, store.ScopeWrite} {
-		tok, _, err := svc.CreateToken(t.Context(), nameTest, scope, []string{scope}, nil)
+		tok, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, scope, []string{scope}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles/ops/connections", tok, "").status, "a token of "+scope+" alone is refused by the gate")
 	}
@@ -107,7 +107,7 @@ func TestConnectionRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "PATCH", "/api/admin/bundles/ops/connections/no", admin, `{}`).status)
 
 	// The token's restriction: a foreign bundle is as an unknown one, on every line; its own is open.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r = call(t, h, methodPOST, "/api/admin/bundles/"+slugBeta+"/connections", admin, `{"provider":"gdrive","title":"the folder","root":"root-2","max_mb":5,"secret":`+driveSecret+`}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)

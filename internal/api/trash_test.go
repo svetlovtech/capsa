@@ -63,9 +63,9 @@ func TestDeleteRoutePutsAConceptInTheTrash(t *testing.T) {
 	// A member's session at write trashes a concept through the admin API; a reader's session is refused.
 	_, _, err := f.svc.PutConcept(t.Context(), tokOf(t, &f, f.writer), "ops", "notes/a", noteFile("a"))
 	require.NoError(t, err)
-	_, err = f.svc.AddUserAs(t.Context(), "cli", "writer", alicePassword, service.RoleUser, []string{"ops:write"})
+	_, err = f.svc.Console().AddUserAs(t.Context(), "cli", "writer", alicePassword, service.RoleUser, []string{"ops:write"})
 	require.NoError(t, err)
-	_, err = f.svc.AddUserAs(t.Context(), "cli", "reader", alicePassword, service.RoleUser, []string{"ops:read"})
+	_, err = f.svc.Console().AddUserAs(t.Context(), "cli", "reader", alicePassword, service.RoleUser, []string{"ops:read"})
 	require.NoError(t, err)
 	const peer = "127.0.0.2:4000"
 	as := func(login, path string) resp {
@@ -86,7 +86,7 @@ func TestDeleteRoutePutsAConceptInTheTrash(t *testing.T) {
 // tokOf authenticates a token's plaintext for the service's own writes in a test.
 func tokOf(t *testing.T, f *v1Fix, plaintext string) *store.Token {
 	t.Helper()
-	tok, err := f.svc.Authenticate(t.Context(), plaintext)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), plaintext)
 	require.NoError(t, err)
 	return tok
 }

@@ -16,7 +16,7 @@ import (
 // deletes by, and none holds content — the target is the key of a concept a call reads and the targets the
 // keys of the documents a read of several answers, identifiers.
 
-// journalColumns is what a page selects of a row, in scanJournal's order. A row that names no bundle, or reads
+// journalColumns is what a page selects of a row, in the order the page scans them. A row that names no bundle, or reads
 // no concept, answers an empty string for the one it lacks. The targets come as the text of a JSON list —
 // array_to_json's, `[]` when the column is empty — for the driver answers an array as bytes.
 const journalColumns = `seq, at, token_id, actor, kind, name, COALESCE(bundle, '') AS bundle, COALESCE(target, '') AS target, array_to_json(targets)::text AS targets, status, ms`

@@ -48,7 +48,8 @@ func hasColumn(t *testing.T, db querier, table, column string) bool {
 // binary carries, as at every start: the column stands afterwards and is empty on a concept written before it —
 // the concept is live, and nothing is written anew.
 func TestTheLedgerBringsTheTrashColumnToADatabaseFromBeforeIt(t *testing.T) {
-	db := testdb.NewPG(t).DB(t)
+	// A database from nothing: the stand's template carries the schema, and this is about what the open leaves.
+	db := testdb.BarePG(t).DB(t)
 	// What an administrator leaves a database: the two extensions the schema needs.
 	for _, extension := range []string{VectorExt, TextSearchExt} {
 		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
@@ -81,7 +82,7 @@ func TestTheLedgerBringsTheTrashColumnToADatabaseFromBeforeIt(t *testing.T) {
 func TestATrashedConceptIsHiddenFromTheReads(t *testing.T) {
 	db := testdb.NewPG(t).DB(t)
 	for _, extension := range []string{VectorExt, TextSearchExt} {
-		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension)
+		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	s, err := New(t.Context(), db)

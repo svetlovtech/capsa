@@ -96,7 +96,7 @@ func TestAdminRecentIsTheWholeInstallation(t *testing.T) {
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
 	_, _, err := svc.PutConcept(t.Context(), writer, slugOps, "notes/a", "---\ntype: Note\n---\n# Alpha\n\nThe body of the note.\n")
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/recent", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/recent", admin, "").status, "the admin API alone")
