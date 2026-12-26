@@ -467,7 +467,8 @@ fn valid_optional_port(port: &str) -> bool {
 
 /// Go's `validUserinfo`: ASCII letters and digits, and the characters RFC 3986 lets stand there.
 fn valid_userinfo(s: &str) -> bool {
-    s.chars().all(|r| r.is_ascii_alphanumeric() || "-._:~!$&'()*+,;=%@".contains(r))
+    s.chars()
+        .all(|r| r.is_ascii_alphanumeric() || "-._:~!$&'()*+,;=%@".contains(r))
 }
 
 /// A byte below 0x80 that a host or a zone does not hold.
@@ -795,7 +796,12 @@ mod tests {
             (d, "http://a b/", "concepts/http:/a b", true),
             (d, "http://u se@h/", "concepts/http:/u se@h", true),
             (d, "http://[::1]x/", "concepts/http:/[::1]x", true),
-            (d, "http://[fe80::1%25%2F]/", "concepts/http:/[fe80::1%/]", true),
+            (
+                d,
+                "http://[fe80::1%25%2F]/",
+                "concepts/http:/[fe80::1%/]",
+                true,
+            ),
             (d, "http://[%25/", "concepts/http:/[%", true),
             (d, "http://a%41/", "concepts/http:/aA", true),
             (d, "http://a\"b/", "", false),
@@ -818,9 +824,19 @@ mod tests {
             (d, "http://a%2Fb/", "concepts/http:/a/b", true),
             (d, "http://a%C3%A9/", "", false),
             (d, "http://a%25b/", "", false),
-            (d, "http://[fe80::1%25a%2Fb]/", "concepts/http:/[fe80::1%a/b]", true),
+            (
+                d,
+                "http://[fe80::1%25a%2Fb]/",
+                "concepts/http:/[fe80::1%a/b]",
+                true,
+            ),
             (d, "http://[fe80::1%25a%20b]/", "", false),
-            (d, "http://[fe80::1%25et h0]/", "concepts/http:/[fe80::1%et h0]", true),
+            (
+                d,
+                "http://[fe80::1%25et h0]/",
+                "concepts/http:/[fe80::1%et h0]",
+                true,
+            ),
             (d, "http://x/%zz", "", false),
             (d, "http://x/%2f", "", false),
             (d, "http://a?%zz", "", false),
@@ -832,15 +848,35 @@ mod tests {
             (d, "http://[fe80::1%25]/", "concepts/http:/[fe80::1%]", true),
             (d, "http://[::]/", "", false),
             (d, "http://[1:2:3:4:5:6:7:8]/", "", false),
-            (d, "http://[1:2:3:4:5:6:7:8:9]/", "concepts/http:/[1:2:3:4:5:6:7:8:9]", true),
-            (d, "http://[1:2:3:4:5:6:7:1.2.3.4]/", "concepts/http:/[1:2:3:4:5:6:7:1.2.3.4]", true),
-            (d, "http://[::01.2.3.4]/", "concepts/http:/[::01.2.3.4]", true),
+            (
+                d,
+                "http://[1:2:3:4:5:6:7:8:9]/",
+                "concepts/http:/[1:2:3:4:5:6:7:8:9]",
+                true,
+            ),
+            (
+                d,
+                "http://[1:2:3:4:5:6:7:1.2.3.4]/",
+                "concepts/http:/[1:2:3:4:5:6:7:1.2.3.4]",
+                true,
+            ),
+            (
+                d,
+                "http://[::01.2.3.4]/",
+                "concepts/http:/[::01.2.3.4]",
+                true,
+            ),
             (d, "http://[1::2::3]/", "concepts/http:/[1::2::3]", true),
             (d, "http://[:]/", "concepts/http:/[:]", true),
             (d, "http://[1:]/", "concepts/http:/[1:]", true),
             (d, "http://[::0001]/", "", false),
             (d, "http://[::00001]/", "concepts/http:/[::00001]", true),
-            (d, "http://[v1.fe80::1]/", "concepts/http:/[v1.fe80::1]", true),
+            (
+                d,
+                "http://[v1.fe80::1]/",
+                "concepts/http:/[v1.fe80::1]",
+                true,
+            ),
             (d, "http://a\\", "concepts/http:/a", true),
             (d, "http://a%b/", "", false),
             (d, "http://a%2/", "", false),
@@ -857,9 +893,14 @@ mod tests {
             (d, "http://a:80", "", false),
             (d, "http://[fe80::1%25eth0]:80/", "", false),
             (d, "http://[fe80::1%25eth%20]/", "", false),
-            (d, "http://[fe80::1%25%C3%A9]/", "concepts/http:/[fe80::1%é]", true),
+            (
+                d,
+                "http://[fe80::1%25%C3%A9]/",
+                "concepts/http:/[fe80::1%é]",
+                true,
+            ),
             (d, "http://@/", "", false),
-            (d, "http://u:p@ssword@google.com", "", false),
+            (d, "http://jane:p@ssword@google.com", "", false),
             (d, "http://[%25", "concepts/http:/[%", true),
             (d, "http://]", "", false),
             (d, "http://a]", "", false),
