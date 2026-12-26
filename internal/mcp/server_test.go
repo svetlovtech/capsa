@@ -1328,12 +1328,22 @@ func TestHealthReview(t *testing.T) {
 	require.NoError(t, err)
 	h, revS, err := f.svc.ReviewHygiene(t.Context(), tok, opsBundle, service.ReviewAll)
 	require.NoError(t, err)
-	// room is the answer with its rows gone and no candidate: the figures, the review's figures and where
-	// the rows are read.
-	bare := &healthOutput{Hygiene: h, Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
+	// room is the answer with its rows gone and no candidate: the figures, the embeddings' state, the
+	// review's figures and where the rows are read. The budget is the answer with the largest candidate
+	// alone and the cursor that follows it: a page keeps one candidate and loses the rest to the budget —
+	// two never fit, whatever a candidate carries beside its path.
+	emb, full := f.svc.Embeddings(), h.HygieneSummary
+	bare := &healthOutput{Embeddings: &emb, Hygiene: h, Review: &reviewPage{Total: revS.Total, ByReason: revS.ByReason, Candidates: []service.ReviewCandidate{}}}
 	bare.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
 	room := len(compact(t, bare))
-	budget := room + 400
+	in := &healthInput{Bundle: opsBundle, Review: string(service.ReviewAll)}
+	budget := 0
+	for i := range revS.Candidates {
+		h.HygieneSummary = full // the summary's rows whole again: each answer cuts them under its own budget
+		one := &healthOutput{Embeddings: &emb, Hygiene: h, Review: reviewPageOf(revS, revS.Candidates[i:i+1], true, in)}
+		one.fitSummary(New(nil, &Options{Version: testVersion, MaxResultBytes: 1}))
+		budget = max(budget, len(compact(t, one)))
+	}
 	small := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})), token: f.plain[tokenReader]}
 	cut := small.must(toolMemoryHealth, `{"bundle":"ops","review":"all"}`)
 	kept := reviewPaths(t, cut)
