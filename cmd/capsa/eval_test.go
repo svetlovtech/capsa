@@ -632,8 +632,9 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 // designQuoted is a figure design.md §7 quotes from the benchmark document:
 // `in` is the decision's words that name its row of §7, and `pair` is the
 // quotation — the cell as the row's reason writes it, and the benchmark's
-// row. The quotation is read from that row alone: a figure of another row
-// fails, and a quotation §7 carries in another row is not the row's.
+// row. The quotation is read from that row's reason cell alone: a figure of
+// another row, or of the named row's other cells, fails, and a quotation §7
+// carries in another row is not the row's.
 var designQuoted = []struct {
 	in   string
 	pair quotedPair
@@ -683,7 +684,7 @@ func TestDesignQuotesTheBenchmark(t *testing.T) {
 	for _, q := range designQuoted {
 		row := designRow(section, q.in)
 		require.NotEmpty(t, row, "docs/design.md, §7: the decision %q names no row alone", q.in)
-		assert.Contains(t, squashed(row), squashed(q.pair.readme), "docs/design.md, §7, the row of %s, against docs/benchmark.md", q.in)
+		assert.Contains(t, squashed(designReasonCell(row)), squashed(q.pair.readme), "docs/design.md, §7, the reason cell of %s, against docs/benchmark.md", q.in)
 		assert.Contains(t, benchmark, squashed(q.pair.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.pair.readme)
 		assert.True(t, decimalsAreEqual(t, q.pair), "docs/design.md §7, a figure of the row it names, never rounded anew: %s", q.pair.readme)
 	}
@@ -747,6 +748,17 @@ func TestDesignRowHoldsAQuotationToItsRow(t *testing.T) {
 	require.NotEmpty(t, row)
 	assert.Contains(t, row, squashed("58.6 % and 0.410 under an earlier rule, an identifier whole"))
 	assert.NotContains(t, row, squashed("60.0 % R@5 and MRR@10 0.427 under the default"))
+}
+
+// A quotation the named row carries in another cell is not its reason cell's:
+// the check reads the reason cell alone, so a figure moved to the row's
+// rejected cell fails the quoting test while the text stands in the row.
+func TestDesignRowHoldsAQuotationToItsReasonCell(t *testing.T) {
+	named := "| 2026-12-04 | Word search is BM25 on the store's own index | its reason | 58.6 % and 0.410 under an earlier rule, an identifier whole |"
+	section := designDecisions("## 7. Decisions\n\n" + named + "\n\n## 8. Phases\n\n")
+	row := designRow(section, "Word search is BM25")
+	require.NotEmpty(t, row)
+	assert.NotContains(t, squashed(designReasonCell(row)), squashed("58.6 % and 0.410 under an earlier rule, an identifier whole"))
 }
 
 // decimalsAreEqual's table: the four rows design.md quotes agree figure for
@@ -837,6 +849,17 @@ func designRow(section, in string) string {
 		row = line
 	}
 	return row
+}
+
+// designReasonCell is the reason cell of one row of §7: the third cell of the
+// table line, the one a row's reasons are written in. Empty on a line that is
+// not a row of the section's four cells.
+func designReasonCell(row string) string {
+	cells := strings.Split(row, "|")
+	if len(cells) < 5 {
+		return ""
+	}
+	return cells[3]
 }
 
 // A question set whose examples name their passage: `capsa eval run` judges every hit at run time —
