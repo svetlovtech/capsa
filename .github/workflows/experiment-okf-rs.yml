@@ -77,6 +77,6 @@ jobs:
           go -C fidelity build -o "$RUNNER_TEMP/fidelity-go" .
           cargo build --locked --release --bin fidelity
           "$RUNNER_TEMP/fidelity-go" -now 2026-12-26T00:00:00Z ../../testdata/smoke ../../okf/testdata/fuzz > "$RUNNER_TEMP/go.txt"
-          ../../target/release/fidelity -now 2026-12-26T00:00:00Z ../../testdata/smoke ../../okf/testdata/fuzz > "$RUNNER_TEMP/rs.txt"
+          target/release/fidelity -now 2026-12-26T00:00:00Z ../../testdata/smoke ../../okf/testdata/fuzz > "$RUNNER_TEMP/rs.txt"
           wc -l "$RUNNER_TEMP/go.txt" "$RUNNER_TEMP/rs.txt"
           "$RUNNER_TEMP/fidelity-go" -compare "$RUNNER_TEMP/go.txt" "$RUNNER_TEMP/rs.txt" | tee -a "$GITHUB_STEP_SUMMARY"
