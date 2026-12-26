@@ -1671,11 +1671,13 @@ own sky is on it, its nebulae at their own lightness; the ground is made once fo
 a size and a scheme, and a frame draws it as it is. Nothing is laid out in the
 page's thread and nothing is painted at rest.
 
-Replay uses the same sky as the 3D graph. Its spiral, dust and colour
-come from the base name alone. The catalogue draws a bright illustration
-as a cover enters the viewport, without fetching graphs or logs. The two
-stages use a quieter texture behind the data. Dust has no hit targets.
-A smaller stage reduces star radii while the minimum hit area stays put.
+Replay uses the same sky as the 3D graph, the base's galaxy: its spiral,
+dust and colour come from the base name alone. A card of the catalogue
+carries the base's sky under its stars as its cover, drawn as the card
+enters the viewport. The engine's stage draws its hazes under the bloom's
+threshold, whatever their count: a quieter texture behind the data. Dust
+has no hit targets. A smaller stage reduces star radii while the minimum
+hit area stays put.
 
 The player keeps the actor, event and event index together. The ruler
 advances by event. Green marks edits and deletions, blue marks searches,
@@ -1686,9 +1688,11 @@ text table still give the exact positions. Full screen keeps the controls
 with the sky in browsers that support it.
 
 Pause, scrubbing and reduced motion hold the current result lights. The
-caption, counters and table follow the last event to land. A row with no
-animation waits for the earlier flights. Only a query's mode and result
-count enter the caption alongside its actor.
+caption names the event begun — in words, until its comet is down — and the
+counters and the table follow the last event to land. A row that lands
+before an earlier flight is down is out of order: the frame is set in order
+when the flights are over. Only a query's mode and result count enter the
+caption alongside its actor.
 
 | what | where it comes from | what is drawn |
 |---|---|---|
@@ -1964,8 +1968,10 @@ What no drive has run:
 - Graph and Replay were checked in headless Chrome on 2026-12-15 with a
   synthetic graph at 1440 in light mode and 390 in dark mode, including
   reduced motion at 390. The fixture used 180 concepts and 96 events.
-  These screenshots cover readability and layout. Physical touch, assistive
-  technology and production logs remain untested.
+  These screenshots cover the readability and the layout of the sky on both
+  pages. The Replay's player — full screen, the strip by event and the lights
+  a frame at rest holds — came later and has had no such look. Physical touch,
+  assistive technology and production logs remain untested.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
