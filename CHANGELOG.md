@@ -24,6 +24,7 @@
 
 ### Fixed
 
+- **word search** — the pass that makes a chunk's normalised words writes them only on the heading and the text it read: a chunk a write put another text at between the pass's read and its write is left as that write did — still waiting — and the next pass gives it the words of its own text; before, it took the words of the text that stood there and stopped waiting. The count of a pass counts what it wrote alone. No statement of a search, no rule and no migration change.
 - **adminui** — the Replay draws a search that named no base under a base alone where one of its hits is of that base: the query log is the installation's, and such a row — a search over every base the token is granted — was an event of every base, among them bases the search never touched. A search that found nothing is an event of none; `results` stays the row's own figure.
 
 ## [0.8.0] - 2026-12-24

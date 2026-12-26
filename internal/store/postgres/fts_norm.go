@@ -51,10 +51,13 @@ const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'hea
 	ORDER BY c.key, k.ord`
 
 // setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
-// were made by, only while it has none or another rule's. The count is the chunks it set.
-const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $4
-	FROM unnest($1::bigint[], $2::int[], $3::text[]) AS v(concept_id, ord, norm)
-	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND (k.text_norm IS NULL OR k.norm_rule <> $4)`
+// were made by, only while it has none or another rule's — and only while the row still holds the heading and the
+// text the pass read, sent back beside the words: a chunk a write put another text at, between the read and this
+// statement, is left as that write did — waiting — and the next pass reads it again. The count is the chunks it set.
+const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $6
+	FROM unnest($1::bigint[], $2::int[], $3::text[], $4::text[], $5::text[]) AS v(concept_id, ord, norm, heading, text)
+	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text
+		AND (k.text_norm IS NULL OR k.norm_rule <> $6)`
 
 // normChunkText is the text_norm of a chunk: its heading and its text, normalised by a rule. The heading is in it, although
 // the index over text never held it: the index over text_norm is this column's own.
@@ -428,7 +431,8 @@ func (s *Store) fillPage(ctx context.Context, after string, limit int) (ids []in
 	return ids, last, mapErr(rows.Err())
 }
 
-// normChunk is a chunk a fill reads: where it is, and the heading and the text it normalises.
+// normChunk is a chunk a fill reads: where it is, and the heading and the text it normalises — and sends back, as
+// the proof that the row it writes on is the one it read.
 type normChunk struct {
 	conceptID int64
 	ord       int
@@ -455,15 +459,20 @@ func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk
 	return out, mapErr(rows.Err())
 }
 
-// setTextNorm is one statement of a fill on a batch of chunks. The count is the chunks it set.
+// setTextNorm is one statement of a fill on a batch of chunks: each takes the words of the heading and the text
+// read, and only a row that still holds them (setTextNormSQL). The count is the chunks it set — a chunk rewritten
+// meanwhile is not in it.
 func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error) {
 	ids := make([]int64, len(batch))
 	ords := make([]int, len(batch))
 	norms := make([]string, len(batch))
+	headings := make([]string, len(batch))
+	texts := make([]string, len(batch))
 	for i, c := range batch {
 		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.heading, c.text, s.normRule)
+		headings[i], texts[i] = c.heading, c.text
 	}
-	res, err := s.db.ExecContext(ctx, setTextNormSQL, ids, ords, norms, int16(s.normRule))
+	res, err := s.db.ExecContext(ctx, setTextNormSQL, ids, ords, norms, headings, texts, int16(s.normRule))
 	if err != nil {
 		return 0, fmt.Errorf("fill normalised words: %w", mapErr(err))
 	}

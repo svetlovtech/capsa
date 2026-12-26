@@ -17,13 +17,19 @@ import (
 func wordsStore(t *testing.T) (*Store, *sql.DB) {
 	t.Helper()
 	db := testdb.NewPG(t).DB(t)
+	return wordsStoreOn(t, db), db
+}
+
+// wordsStoreOn is wordsStore over a pool given: two pools to one database are two connections.
+func wordsStoreOn(t *testing.T, db *sql.DB) *Store {
+	t.Helper()
 	for _, extension := range []string{"vector", "pg_textsearch"} {
 		_, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension)
 		require.NoError(t, err)
 	}
 	s, err := New(t.Context(), db)
 	require.NoError(t, err)
-	return s, db
+	return s
 }
 
 // writeNorm writes a concept whose chunks carry the texts under one heading.
@@ -114,4 +120,117 @@ func TestTheFillOfNormalisedWordsWalksTheConceptsInKeyOrder(t *testing.T) {
 	var after int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_log`).Scan(&after))
 	assert.Equal(t, before, after, "the fill writes no audit row")
+}
+
+// The fill writes a chunk's words only on the heading and the text it read. Between the read of a page's chunks and
+// their write a second connection rewrites the concept, and another text stands at an ordinal — as that write leaves
+// it: with no words, under the normalisation off, or by another rule. The statement then writes the chunk nobody
+// touched alone and counts it alone; the others stay as the write left them, still waiting, and the next pass reads
+// them again and gives each the words of its own text.
+func TestTheFillWritesAChunkWordsOnlyOnTheTextItRead(t *testing.T) {
+	const heading = "Ошибки восстановления"
+	const (
+		textA = "Архив журналов обновляется"
+		textB = "Резервная копия"
+		textC = "Нормализация текста настроена"
+		textD = "Индекс слов перестроен"
+	)
+	for _, tc := range []struct {
+		name string
+		// rule is the rule the second connection makes its words by: the zero value, the normalisation off, none.
+		rule NormRule
+	}{
+		{name: "words empty", rule: 0},
+		{name: "words of another rule", rule: NormRuleCase},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pg := testdb.NewPG(t)
+			db := pg.DB(t)
+			s := wordsStoreOn(t, db)
+			s.SetNormalisedWords(true)
+			w := wordsStoreOn(t, pg.DB(t))
+			leftRule := int16(NormRuleWhole) // the column's default, written with the setting off
+			if tc.rule != 0 {
+				underRule(w, tc.rule)
+				w.SetNormalisedWords(true)
+				leftRule = int16(tc.rule)
+			}
+			b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+			require.NoError(t, err)
+			// put is a write of the concept by the store given: a new content each time, so the chunks are replaced.
+			put := func(by *Store, hash string, texts ...string) {
+				t.Helper()
+				c := &store.Concept{BundleID: b.ID, Path: "notes/one", Type: "Note", Status: "stable", Content: hash, ContentHash: hash}
+				chunks := make([]store.ChunkInput, len(texts))
+				for i, text := range texts {
+					chunks[i] = store.ChunkInput{Ord: i, Heading: heading, Text: text}
+				}
+				_, err := by.UpsertConceptIn(ctx, c, b, "cli", store.WriteOptions{Imported: true, Chunks: chunks})
+				require.NoError(t, err)
+			}
+			// chunk is the row at an ordinal: its text, the rule its words were made by and its words.
+			chunk := func(ord int) (text string, rule int16, words sql.NullString) {
+				t.Helper()
+				require.NoError(t, db.QueryRowContext(ctx, `SELECT k.text, k.norm_rule, k.text_norm FROM chunks k
+					JOIN concepts c ON c.id = k.concept_id WHERE c.key = $1 AND k.ord = $2`, "kb/notes/one", ord).
+					Scan(&text, &rule, &words))
+				return text, rule, words
+			}
+			// asLeft is what the second connection's write leaves a chunk of a text with.
+			asLeft := func(text string) sql.NullString {
+				if tc.rule == 0 {
+					return sql.NullString{}
+				}
+				return sql.NullString{String: normChunkText(heading, text, tc.rule), Valid: true}
+			}
+
+			put(w, "one", textA, textB, textC)
+			page, _, err := s.fillPage(ctx, "", 100)
+			require.NoError(t, err)
+			rows, err := s.chunksWithoutNorm(ctx, page)
+			require.NoError(t, err)
+			require.Len(t, rows, 3, "the concept's chunks wait for the store's rule")
+
+			// Meanwhile: the first chunk stays, a new text stands at the first ordinal, the second moves to the
+			// third's, and the third is gone.
+			put(w, "two", textA, textD, textB)
+
+			n, err := s.setTextNorm(ctx, rows)
+			require.NoError(t, err)
+			assert.Equal(t, 1, n, "the chunk nobody touched alone is written on, and counted")
+
+			text, rule, words := chunk(0)
+			assert.Equal(t, textA, text)
+			assert.Equal(t, int16(s.normRule), rule, "written as before")
+			require.True(t, words.Valid)
+			assert.Equal(t, normChunkText(heading, textA, s.normRule), words.String)
+			for _, at := range []struct {
+				ord  int
+				text string
+			}{{1, textD}, {2, textB}} {
+				text, rule, words := chunk(at.ord)
+				assert.Equal(t, at.text, text, "ordinal %d", at.ord)
+				assert.Equal(t, leftRule, rule, "ordinal %d: as the second write left it", at.ord)
+				assert.Equal(t, asLeft(at.text), words, "ordinal %d: as the second write left it", at.ord)
+			}
+			waiting, err := s.CountChunksWithoutNorm(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 2, waiting, "both wait for the next pass")
+
+			made, _, more, err := s.FillTextNorm(ctx, "", 100)
+			require.NoError(t, err)
+			assert.Equal(t, 2, made, "the next pass gives each the words of its own text")
+			assert.False(t, more)
+			for _, at := range []struct {
+				ord  int
+				text string
+			}{{0, textA}, {1, textD}, {2, textB}} {
+				_, rule, words := chunk(at.ord)
+				assert.Equal(t, int16(s.normRule), rule, "ordinal %d", at.ord)
+				require.True(t, words.Valid, "ordinal %d", at.ord)
+				assert.Equal(t, normChunkText(heading, at.text, s.normRule), words.String, "ordinal %d", at.ord)
+			}
+		})
+	}
 }
