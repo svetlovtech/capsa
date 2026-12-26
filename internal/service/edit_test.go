@@ -503,6 +503,55 @@ func TestEditConceptAppendRetryUnderItsOwnHeading(t *testing.T) {
 	assert.Len(t, f.versions(t, "retry/own-shared"), 1, "nothing was written")
 }
 
+// A leveled name's retry is read as a bare one's is: an append that landed before a later append of a level
+// above is still the no-op on its retry, under the heading it had — the landed check runs for a leveled
+// name too, before the level of now would put a second section of that name under the later one.
+func TestEditConceptLeveledAppendRetryUnderALaterSection(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "retry/leveled", "---\ntype: Note\ntitle: Guide note\n---\n# Guide\n\n## Steps\n\nstep one\n")
+	require.NoError(t, err)
+	first := &Edit{Section: "## History", Append: true, Content: "first"}
+	_, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "retry/leveled", first)
+	require.NoError(t, err)
+	require.True(t, changed)
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "retry/leveled", &Edit{Section: "# Other", Append: true, Content: "second"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.True(t, strings.HasSuffix(v.Content, "# Guide\n\n## Steps\n\nstep one\n\n## History\n\nfirst\n\n# Other\n\nsecond\n"),
+		"the first append under Guide, the second of a level above after it: %q", v.Content)
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "retry/leveled", first)
+	require.NoError(t, err)
+	assert.False(t, changed, "the retry of the first append, its name written with its hashes")
+	assert.Equal(t, 3, v.Version, "no second version")
+	assert.Equal(t, 1, strings.Count(strings.ToLower(v.Content), "history"), "no second History under Other")
+	assert.Len(t, f.versions(t, "retry/leveled"), 3)
+}
+
+// The end of a landed block is the end of the body or a section's heading as the outline reads it: a line
+// that only looks like a heading inside a fenced block of the stored text is no boundary, and a text cut
+// before it is another text under a heading the body has — the refusal, through both paths of the retry.
+func TestEditConceptAppendRetryStopsAtASection(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const whole = "```text\nfirst\n\n# still code\n```"
+	for form, section := range map[string]string{"leveled": "## History", "bare": "History"} {
+		path := "retry/fence-" + form
+		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, "---\ntype: Note\ntitle: Guide note\n---\n# Guide\n\n## Steps\n\nstep one\n")
+		require.NoError(t, err, form)
+		first := &Edit{Section: section, Append: true, Content: whole}
+		_, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, first)
+		require.NoError(t, err, form)
+		require.True(t, changed, form)
+		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, first)
+		require.NoError(t, err, form)
+		assert.False(t, changed, "%s: the fenced block whole, again: a retried append", form)
+		assert.Equal(t, 2, v.Version, form)
+		_, _, err = svc.EditConcept(t.Context(), writer, f.slug, path, &Edit{Section: section, Append: true, Content: "```text\nfirst"})
+		require.ErrorIs(t, err, ErrInvalidSection, form)
+		assert.Contains(t, err.Error(), `the heading "History" exists under "Guide"; replace it, or name another`, form)
+		assert.Len(t, f.versions(t, path), 2, "%s: nothing of the refusal was written", form)
+	}
+}
+
 // An edit never doubles a heading and never guesses: an append or a rename whose
 // breadcrumb is taken is refused with the heading and its parent; a name that
 // addresses several sections is refused with the count; a retried append is a no-op.

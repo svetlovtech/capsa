@@ -28,7 +28,9 @@ type Edit struct {
 	// Content is the new text of the section, without the heading line.
 	Content string `json:"content"`
 	// Append adds the section at the end of the body instead of replacing an existing one. The text may
-	// open with the section's own heading line: the heading is written once.
+	// open with the section's own heading line: the heading is written once. An append sent again unchanged
+	// is a no-op, and so is one whose text is the first part of what landed under that heading: the stored
+	// body alone cannot tell the two apart.
 	Append bool `json:"append"`
 	// Delete removes the section with everything under it (its subsections). Content is ignored.
 	Delete bool `json:"delete"`
@@ -841,14 +843,12 @@ func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outli
 	if own && text == "" {
 		return "", editInfo{}, fmt.Errorf("%w: an append needs the text under the heading", ErrInvalidSection)
 	}
-	_, _, leveled := okf.ATXHeading(strings.TrimSpace(e.Section))
-	if !leveled {
-		// A bare name takes the level the body gives it, and a body that took one append gives another: the
-		// retry is read by the title alone, at any level, before the level of now can hide it. Another text
-		// under that name goes on as it stands — under the body's lone title, where the level of now puts it.
-		if i, landed := landedAppend(body, o, title, text, nl); landed {
-			return content, editInfo{op: "append", heading: headingPosition(o, i)}, nil
-		}
+	// The retry is read by the title alone, at any level — a bare name takes the level the body gives it,
+	// and a leveled name is found where its first append landed: under the heading it had then, before a
+	// later append of a level above took it in, where the level of now would put a second one. Another text
+	// under that name is no retry, and goes on as it stands.
+	if i, landed := landedAppend(body, o, title, text, nl); landed {
+		return content, editInfo{op: "append", heading: headingPosition(o, i)}, nil
 	}
 	out := appendedBody(body, level, title, text, nl)
 	after := okf.SplitSections(out)
@@ -992,10 +992,11 @@ func firstOf(bc string, o *okf.Outline) (int, bool) {
 // of that append is its no-op. The body from past the heading line starts with the block the append
 // writes — a blank line, the text and a line break, byte for byte in the body's own line endings: the
 // indentation of the first content line is the text's, and the sections the text carries are inside the
-// block. What follows the block is the end of the body or, after blank lines, a later section's heading:
-// an append goes to the end, so a later append lands below the block and the retry of the first is still
-// read; a text line under the same heading is the block changed, and is no retry. The stored text is
-// changed by nothing here.
+// block. What follows the block is the end of the body or, after blank lines, a later section's heading as
+// the outline reads it: a line that only looks like a heading, inside a fenced block of the stored text, is
+// no boundary. An append goes to the end, so a later append lands below the block and the retry of the
+// first is still read; a text line under the same heading is the block changed, and is no retry. The
+// stored text is changed by nothing here.
 func landedBlock(body string, o *okf.Outline, i int, text, nl string) bool {
 	sec := o.At(i)
 	rest := body[sec.Start+sec.HeadingLen:]
@@ -1006,12 +1007,17 @@ func landedBlock(body string, o *okf.Outline, i int, text, nl string) bool {
 		}
 		rest = rest[len(block):]
 	}
-	if rest = strings.TrimLeft(rest, "\r\n"); rest == "" {
+	rest = strings.TrimLeft(rest, "\r\n")
+	if rest == "" {
 		return true
 	}
-	first, _, _ := strings.Cut(rest, "\n")
-	_, _, heading := okf.ATXHeading(strings.TrimRight(first, "\r"))
-	return heading
+	start := len(body) - len(rest)
+	for j := i + 1; j < o.Len(); j++ {
+		if s := o.At(j).Start; s >= start {
+			return s == start
+		}
+	}
+	return false
 }
 
 // landedAppend is the section an append of text under a heading of the title left — its heading's text is
