@@ -41,7 +41,7 @@ task tools and the store:
 >
 > 3. **A task is a capsa task.** When the user speaks of a task, it lives in capsa: `task_create` with the context you gathered, `task_claim` to take it, `task_note` as you go, `task_update` to close it or hand it over. Before you plan, ask what is addressed to you: `task_list` with `assignee: mine` and no bundle. Never another tracker, never a file.
 >
-> 4. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure. Nothing waits for a later pass.
+> 4. **Store while you still have the context.** At the end of a session, before a compaction, at a handoff: what someone must find later goes through `memory_store` — a concept with a path and a type, a draft (`status: draft`) when its place is unsure; a link in its body is read from the concept's own folder, and one that starts with `/` from the bundle's root — from `coffee/a.md`, `x.md` is `coffee/x.md`, and `/tea/x.md` is `tea/x.md` from anywhere. Nothing waits for a later pass.
 >
 > 5. **One fact to one document.** A fact lives in one document, the one it belongs to: a search before a write finds it; never a second copy of it.
 >
@@ -97,8 +97,8 @@ this table to the file:
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 11 | 28 431 | 28 431 |
-| `all` | `write` | 22 | 50 365 | 50 365 |
-| `all` | `all` | 22 | 50 365 | 50 365 |
+| `all` | `write` | 22 | 50 311 | 50 311 |
+| `all` | `all` | 22 | 50 311 | 50 311 |
 | `memory` | `read` | 8 | 20 526 | 20 526 |
 | `memory` | `write` | 15 | 35 595 | 35 595 |
 | `memory` | `all` | 15 | 35 595 | 35 595 |
@@ -106,13 +106,13 @@ this table to the file:
 | `memory+lint` | `write` | 17 | 41 436 | 41 436 |
 | `memory+lint` | `all` | 17 | 41 436 | 41 436 |
 | `memory+tasks` | `read` | 9 | 22 590 | 22 590 |
-| `memory+tasks` | `write` | 20 | 44 524 | 44 524 |
-| `memory+tasks` | `all` | 20 | 44 524 | 44 524 |
+| `memory+tasks` | `write` | 20 | 44 470 | 44 470 |
+| `memory+tasks` | `all` | 20 | 44 470 | 44 470 |
 | `core` | `read` | 4 | 10 706 | 10 706 |
 | `core` | `write` | 6 | 17 446 | 17 446 |
 | `core` | `all` | 6 | 17 446 | 17 446 |
-| — | `instructions` | — | 1 917 |
-| — | `instructions, seven rules` | — | 1 565 | 
+| — | `instructions` | — | 2 121 |
+| — | `instructions, seven rules` | — | 1 769 |
 | — | `instructions, six rules` | — | 1 276 | 
 
 
@@ -332,7 +332,7 @@ The model, the lease and the journal are in [tasks.md](tasks.md).
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description` (the work goes to `body`), `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `assign` (the addressee: the login of an account of the installation that holds a grant on the bundle, an administrator on any; absent: whoever asks) | `{bundle, path, title, status, version, assign?}`. A login the installation has not, or that of an account holding no grant on the bundle, is refused, naming it and the bundle, and nothing is written. A login is given as the accounts are named, but for its case — `BOB` is `bob`: the schema's pattern refuses a space beside a login, and any character outside the grammar, before the handler, on `assign` and on `assignee` alike. `assign` on the answer is the addressee the task stands with — the value a row of `task_list` answers; absent when the task is addressed to nobody. Does not claim: `task_claim` does. With no task tool in its catalog an agent asks the operator and writes nothing to files. |
 | `task_list` | read | `bundle`, or `assignee` — one of the two is required: `assignee` is a login — as the accounts are named, but for its case; the pattern refuses a space beside it — or `mine` for the account the token was made for (`user_login` of `memory_whoami`; from a token of the installation, made for no account, `mine` answers the empty page: nothing is addressed to an account the caller has none of); with `assignee` and no `bundle` the listing runs over every bundle the token reads, the bundles in the order of their slugs, each in path order —, `status` (default `open`; `in_progress` \| `done` \| `failed` \| `cancelled` \| `all`), `prefix`, `limit` (1–200), `cursor` (bound to the listing's addressee, status, prefix and scope — one named bundle, or every bundle; over every bundle it names the bundle the page stopped in) | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}, assign?, bundle?}], next_cursor?}` — `rank` is the board's order, the lowest first; `notes` is the count of the journal; `assign` is the addressee's login, absent when the task is addressed to nobody; `bundle` is named by a listing over every bundle alone. |
-| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task, the lowest `rank` first; a task addressed to another account is passed over), `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?}`. `path` of a task addressed to another account is refused, the addressee named. `task: null` when none is claimable — empty, blocked, addressed to another account or held; `task_list` shows them — not an error. `notes` is the newest of the journal, within 1 500 bytes. `renewed: true` when `path` named a task this token already holds: a renewal is a second `task_claim`, with no version written. `context`, on a fresh claim that asked for it: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[…], blocked_by[…]}` — the five concepts nearest to the task's title. |
+| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task, the lowest `rank` first; a task addressed to another account is passed over) — one of the two, told apart by the tool: `next: false` and an empty `path` read as absent, and a call naming neither, or a path with `next: true`, is refused —, `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?}`. `path` of a task addressed to another account is refused, the addressee named. `task: null` when none is claimable — empty, blocked, addressed to another account or held; `task_list` shows them — not an error. `notes` is the newest of the journal, within 1 500 bytes. `renewed: true` when `path` named a task this token already holds: a renewal is a second `task_claim`, with no version written. `context`, on a fresh claim that asked for it: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[…], blocked_by[…]}` — the five concepts nearest to the task's title. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `assign` \| `release` \| `reopen`, `assign` (with `assign`: the addressee's login, an account of the installation given the bundle; an empty string clears the addressee — an open task is assigned by any writer, a claimed one by its holder alone; a login the installation has not, or that of an account holding no grant on the bundle, is refused, naming it), `reason` (with `fail`), `handoff` (with `release` alone; 1–2 000 characters after trimming) | `{bundle, path, status, version, note?{id, at}, assign?}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled, and a closed one reopened, by any writer. The handoff is a note of the journal, written in the release's request. After every action `assign` on the answer is the addressee the task stands with — the one an assign stored, or the one the action left as it was; absent when the task is addressed to nobody. |
 | `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming) | `{bundle, path, note: {id, at}}` — a note in the task's journal, under its lease rule. The audit row is `task.note`, identifiers only. |
 

@@ -632,7 +632,7 @@ func TestInputValidation(t *testing.T) {
 		assert.Contains(t, text, "validating", args)
 	}
 	assert.Contains(t, e.fails(toolMemorySearch, `{"query":"x","limit":999}`), keyLimit)
-	assert.Contains(t, e.fails(toolTaskClaim, `{"bundle":"ops"}`), "oneOf")
+	assert.Contains(t, e.fails(toolTaskClaim, `{"bundle":"ops"}`), "give path (this task) or next:true")
 	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"tasks/a","action":"delete"}`), "action")
 	assert.Contains(t, e.fails(toolOKFLint, `{}`), keyBundle)
 }
@@ -1695,6 +1695,29 @@ func TestMemoryEditAppendWithItsOwnHeadingLine(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","append":true,"content":"## Verify"}`),
 		"an append needs the text under the heading")
 	assert.EqualValues(t, 2, e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)[keyVersion], "a refusal writes no version")
+}
+
+// task_claim takes its two forms as a client sends them: `next: false` beside a path is the path's
+// form, an empty `path` beside `next: true` the queue's; a call naming neither, or a path with
+// `next: true`, is refused in words that say what to send.
+func TestTaskClaimTakesItsTwoFormsAsSent(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"First","path":"tasks/first"}`)
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"Second","path":"tasks/second"}`)
+
+	byPath := e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/second","next":false}`)
+	assert.Equal(t, "tasks/second", byPath["task"].(map[string]any)[keyPath])
+	assert.Nil(t, byPath["renewed"], "a fresh claim")
+	assert.Equal(t, true, e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/second","next":false}`)["renewed"], "the holder's second claim renews")
+
+	byNext := e.must(toolTaskClaim, `{"bundle":"ops","path":"","next":true}`)
+	assert.Equal(t, "tasks/first", byNext["task"].(map[string]any)[keyPath], "the queue's first: the lowest rank")
+
+	assert.Contains(t, e.fails(toolTaskClaim, `{"bundle":"ops","path":"tasks/first","next":true}`), "give path (this task) or next:true (the next ready task), not both")
+	refusal := e.fails(toolTaskClaim, `{"bundle":"ops"}`)
+	assert.Contains(t, refusal, "give path (this task) or next:true (the next ready task)")
+	assert.NotContains(t, refusal, "anonymous", "the refusal says what to send, not the schema's shape")
 }
 
 // memory_edit replaces, appends, deletes or renames one section by its heading, as a new version,
