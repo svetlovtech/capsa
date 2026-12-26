@@ -512,7 +512,7 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 		}
 		return 0, nil, false, fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
-	if err := writeChunks(ctx, tx, id, key, o.Chunks, norm); err != nil {
+	if err := writeChunks(ctx, tx, id, key, c.Title, o.Chunks, norm); err != nil {
 		return 0, nil, false, fmt.Errorf("upsert concept: %w", err)
 	}
 	if err := writeUnder(ctx, tx, id, b.Slug, 1, actor, o, c); err != nil {
@@ -592,7 +592,7 @@ func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, ch
 	if _, err := tx.ExecContext(ctx, `DELETE FROM near_edges WHERE src_id = $1 OR dst_id = $1`, stored.ID); err != nil {
 		return fmt.Errorf("upsert concept: %w", mapErr(err))
 	}
-	if err := replaceChunks(ctx, tx, stored.ID, key, o.Chunks, chunks, norm); err != nil {
+	if err := replaceChunks(ctx, tx, stored.ID, key, c.Title, o.Chunks, chunks, norm); err != nil {
 		return fmt.Errorf("upsert concept: %w", err)
 	}
 	return writeUnder(ctx, tx, stored.ID, slug, stored.Version+1, actor, o, c)
@@ -740,8 +740,9 @@ func readStored(ctx context.Context, q querier, key string) (*store.Concept, []c
 func queuedOf(key string, ord int) string { return fmt.Sprintf("%s %06d", key, ord) }
 
 // writeChunks stores chunks as new pending ones: no vector, a place in the indexer's page, and its text_norm with
-// the rule it was made by only under the word search's normalisation (normColumns, fts_norm.go).
-func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, norm NormRule) error {
+// the rule it was made by only under the word search's normalisation (normColumns, fts_norm.go) — the concept's
+// title among the words of the first chunk alone.
+func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string, rows []store.ChunkInput, norm NormRule) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -749,7 +750,7 @@ func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []s
 	norms, rules := make([]*string, len(rows)), make([]int16, len(rows))
 	for i, ch := range rows {
 		ords[i], texts[i], headings[i], queued[i] = ch.Ord, ch.Text, ch.Heading, queuedOf(key, ch.Ord)
-		norms[i], rules[i] = normColumns(norm, ch.Heading, ch.Text)
+		norms[i], rules[i] = normColumns(norm, title, ch.Heading, ch.Text, ch.Ord)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO chunks (concept_id, ord, text, text_norm, norm_rule, pending, queued, data)
 		SELECT $1, x.ord, x.text, x.norm, x.rule, true, x.queued, jsonb_build_object('heading', x.heading)
@@ -765,7 +766,7 @@ type chunkTake struct{ from, to int }
 // stays as it stands. Another row with a stored twin takes that chunk: the chunk keeps its vector, its model and its
 // flag, and takes the row's ordinal — and, while it is pending, its place in the indexer's page. A row without one
 // is a new pending chunk. When the new chunking is the stored one, no statement is sent.
-func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows []store.ChunkInput, stored []chunkRow, norm NormRule) error {
+func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string, rows []store.ChunkInput, stored []chunkRow, norm NormRule) error {
 	byOrd := make(map[int]chunkRow, len(stored))
 	for _, k := range stored {
 		byOrd[k.ord] = k
@@ -785,8 +786,14 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows [
 	taken := make(map[int]bool, len(untaken))
 	var take []chunkTake
 	var fresh []store.ChunkInput
+	// titled is the chunks the title enters or leaves: a first chunk that stays, and a chunk taken to or from the
+	// first ordinal — at the ordinal it takes.
+	var titled []chunkRow
 	for _, ch := range rows {
 		if stays[ch.Ord] {
+			if ch.Ord == firstChunkOrd {
+				titled = append(titled, chunkRow{ord: ch.Ord, heading: ch.Heading, text: ch.Text})
+			}
 			continue
 		}
 		from := -1
@@ -802,10 +809,17 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows [
 		}
 		taken[from] = true
 		take = append(take, chunkTake{from: from, to: ch.Ord})
+		if from == firstChunkOrd || ch.Ord == firstChunkOrd {
+			titled = append(titled, chunkRow{ord: ch.Ord, heading: ch.Heading, text: ch.Text})
+		}
 	}
 	if len(untaken) == 0 && len(fresh) == 0 {
-		return nil
+		// The chunking as it stands: a first chunk that stays may still take a title changed by this write.
+		return retitleFirst(ctx, tx, id, title, titled, norm)
 	}
+	// The title is among the words of the first chunk alone: titled is made again for the title as this write holds it
+	// and the ordinal each takes (retitleFirst). A first chunk the rows do not keep waits below the ordinals, as
+	// every chunk no row keeps does.
 	// Every stored chunk no row keeps waits below the ordinals, so a new ordinal meets no old key.
 	if _, err := tx.ExecContext(ctx, `UPDATE chunks SET ord = $2 - ord WHERE concept_id = $1 AND ord = ANY($3::int[])`, id, untakenOrd, untaken); err != nil {
 		return mapErr(err)
@@ -825,7 +839,29 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key string, rows [
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chunks WHERE concept_id = $1 AND ord <= $2`, id, untakenOrd); err != nil {
 		return mapErr(err)
 	}
-	return writeChunks(ctx, tx, id, key, fresh, norm)
+	if err := retitleFirst(ctx, tx, id, title, titled, norm); err != nil {
+		return mapErr(err)
+	}
+	return writeChunks(ctx, tx, id, key, title, fresh, norm)
+}
+
+// retitleFirst makes the normalised words of the chunks the title enters or leaves — a first chunk that stays and a
+// chunk taken to or from the first ordinal — as a new chunk's are made (normColumns): only a row whose words are
+// not already these, and nothing when no chunk of the write is one. Under the normalisation off a row that had words
+// loses them, as a chunk written with the setting off has none: the pass makes them again.
+func retitleFirst(ctx context.Context, tx *sql.Tx, id int64, title string, rows []chunkRow, norm NormRule) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ords, norms, rules := make([]int, len(rows)), make([]*string, len(rows)), make([]int16, len(rows))
+	for i, k := range rows {
+		norms[i], rules[i] = normColumns(norm, title, k.heading, k.text, k.ord)
+		ords[i] = k.ord
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE chunks k SET text_norm = x.norm, norm_rule = x.rule
+		FROM unnest($2::int[], $3::text[], $4::int2[]) AS x(ord, norm, rule)
+		WHERE k.concept_id = $1 AND k.ord = x.ord AND k.text_norm IS DISTINCT FROM x.norm`, id, ords, norms, rules)
+	return mapErr(err)
 }
 
 // writeLinks replaces the concept's links: one edge per link whose target is stored — by its key, so a target of

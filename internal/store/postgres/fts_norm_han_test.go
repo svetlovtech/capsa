@@ -83,7 +83,7 @@ var hanTitles = []string{
 func TestWhatTheHanPairsCost(t *testing.T) {
 	var before, after int
 	for _, title := range hanTitles {
-		b, a := normChunkText(title, "the text of the concept", NormRuleStemArabic), normChunkText(title, "the text of the concept", NormRuleHanPairs)
+		b, a := normChunkText("", title, "the text of the concept", 0, NormRuleStemArabic), normChunkText("", title, "the text of the concept", 0, NormRuleHanPairs)
 		run := []rune(title)
 		assert.Equal(t, len(run)-1, strings.Count(normWordsBy(title, NormRuleHanPairs), " ")+1, "terms: %q", title)
 		assert.Equal(t, 1, strings.Count(normWordsBy(title, NormRuleStemArabic), " ")+1, "terms before: %q", title)
@@ -93,6 +93,6 @@ func TestWhatTheHanPairsCost(t *testing.T) {
 	}
 	t.Logf("the ten titles, each with a text without Han: %d bytes -> %d bytes", before, after)
 	for _, text := range []string{"Hepatitis B is a disease of the liver.", "Резервная копия: the tool memoryList lists"} {
-		assert.Equal(t, normChunkText("H", text, NormRuleStemArabic), normChunkText("H", text, NormRuleHanPairs), "no Han: %q", text)
+		assert.Equal(t, normChunkText("", "H", text, 0, NormRuleStemArabic), normChunkText("", "H", text, 0, NormRuleHanPairs), "no Han: %q", text)
 	}
 }
