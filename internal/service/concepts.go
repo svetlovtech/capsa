@@ -55,6 +55,11 @@ type ConceptView struct {
 	// BundleCreated says whether the write that returns this view made the bundle too: it stood nowhere before
 	// the write. Never answered — a tool's answer says it where it belongs.
 	BundleCreated bool `json:"-"`
+	// Assignee is a Task's addressee as the store keeps it — the login of an account of the installation — and
+	// empty when the concept is no task or is addressed to nobody. Never answered — a task tool's answer says
+	// it where it belongs, as a row of task_list does; every write answers through view, so the view of a write
+	// carries the addressee the write stored.
+	Assignee string `json:"-"`
 	// Dangling is the paths the links of the stored file name that lead nowhere — no concept of the base stands at
 	// them — as the relink pass resolves them; nil when every link resolves. Never answered — a tool's answer says
 	// it where it belongs.
@@ -74,7 +79,7 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: shownDescription(c.Description, c.Body),
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
 		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb,
-		Source: sourceAnswered(c), id: c.ID, base: repo}, nil
+		Source: sourceAnswered(c), Assignee: c.Assignee, id: c.ID, base: repo}, nil
 }
 
 // GetConcept returns a concept.
