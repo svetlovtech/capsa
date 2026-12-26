@@ -840,7 +840,7 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string,
 		return mapErr(err)
 	}
 	if err := retitleFirst(ctx, tx, id, title, titled, norm); err != nil {
-		return mapErr(err)
+		return err // the store's own already: mapped again it would lose its code, and a race its round
 	}
 	return writeChunks(ctx, tx, id, key, title, fresh, norm)
 }
