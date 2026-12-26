@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -390,4 +391,35 @@ func TestTaskAddresseeHoldsAGrantOnTheBundle(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.AssignTask(t.Context(), writer, "kb", anyone.Path, "atwrite")
 	require.NoError(t, err, "a disabled account still an account: its grant admits")
+}
+
+// The view of a write on a task carries the addressee — every write answers through view, so no transition
+// reads it anew — and a concept that is no task carries none. The field is never serialized: a task tool's
+// answer says it where it belongs.
+func TestTheViewOfAWriteCarriesTheAddressee(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	_, err := svc.console.AddUser(t.Context(), "cli:user", "bob", testPassword)
+	require.NoError(t, err)
+
+	v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "x", Assign: "bob"})
+	require.NoError(t, err)
+	assert.Equal(t, "bob", v.Assignee, "the create's view names the addressee it stored")
+	v, err = svc.AssignTask(t.Context(), writer, "kb", v.Path, "")
+	require.NoError(t, err)
+	assert.Empty(t, v.Assignee, "an empty assign clears it")
+	v, err = svc.AssignTask(t.Context(), writer, "kb", v.Path, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, "bob", v.Assignee)
+	v, err = svc.CancelTask(t.Context(), writer, "kb", v.Path)
+	require.NoError(t, err)
+	assert.Equal(t, "bob", v.Assignee, "a transition leaves the addressee as it was")
+
+	plain, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/plain", "---\ntype: Note\n---\nNot a task.\n")
+	require.NoError(t, err)
+	assert.Empty(t, plain.Assignee, "a concept that is no task carries no addressee")
+	raw, err := json.Marshal(plain)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "assignee", "a view never answers it")
 }

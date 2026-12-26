@@ -39,6 +39,13 @@ func (s *Server) cut(text string, offset, limit, avail int) cutResult {
 	if limit <= 0 || limit > s.opts.MaxResultBytes {
 		limit = s.opts.MaxResultBytes
 	}
+	// The window begins whole: an offset handed in may stand inside a
+	// character, and a part taken there would open with U+FFFD — the split
+	// the cut never makes at its end, below. The offset moves back to that
+	// character's start; an offset at the text's end takes no step.
+	for offset > 0 && offset < len(text) && !utf8.RuneStart(text[offset]) {
+		offset--
+	}
 	rest := text[offset:]
 	c.part = rest
 	if len(rest) <= limit && jsonBytes(rest) <= avail {
