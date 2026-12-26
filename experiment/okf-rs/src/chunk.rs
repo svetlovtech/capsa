@@ -983,22 +983,22 @@ mod tests {
             "# Guide\n\n## Setup\n\n### Notes\n\na\n\n## Steps\n\n### Notes\n\nb\n\n## Notes\n\nc\n",
         );
         assert_eq!(
+            o.find_all("Notes").as_slice(),
             [2, 4, 5],
-            o.find_all("Notes"),
             "the bare text addresses three sections, at two levels"
         );
         assert_eq!(
+            o.find_all("  notes ").as_slice(),
             [2, 4, 5],
-            o.find_all("  notes "),
             "case and space do not count"
         );
-        assert_eq!([2], o.find_all("Setup > Notes"));
+        assert_eq!(o.find_all("Setup > Notes").as_slice(), [2]);
         assert_eq!(
+            o.find_all("Guide > Setup > Notes").as_slice(),
             [2],
-            o.find_all("Guide > Setup > Notes"),
             "any end of a breadcrumb"
         );
-        assert_eq!([4], o.find_all("Steps > Notes"));
+        assert_eq!(o.find_all("Steps > Notes").as_slice(), [4]);
         assert!(o.find_all("Nothing").is_empty());
         assert!(o.find_all("").is_empty());
         assert_eq!(
