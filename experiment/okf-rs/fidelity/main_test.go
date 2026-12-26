@@ -163,14 +163,15 @@ func TestADifferenceByDesignIsNamedAndNotFailed(t *testing.T) {
 		require.NoError(t, os.WriteFile(file, []byte(lines), 0o600))
 		return file
 	}
-	const key = "fuzz\tFuzzParseConcept/df92bd5773d4229b\tlinks\t"
-	goLines := key + `s:"GO-SECRET"` + "\n"
-	rsLines := key + `s:"RS-SECRET"` + "\n"
+	const key = "fuzz\tFuzzParseConcept/df92bd5773d4229b\t"
+	goLines := key + "links\ts:\"GO-SECRET\"\n" + key + "chunk.0.text\ts:\"GO-SECRET\"\n"
+	rsLines := key + "links\ts:\"RS-SECRET\"\n" + key + "chunk.0.text\ts:\"RS-SECRET\"\n"
 	out, status := captureStdout(t, func() int {
 		return runCompare(write("go.txt", goLines), write("rs.txt", rsLines), true)
 	})
 	require.Equal(t, 0, status)
-	require.Contains(t, out, "| fuzz | 1 | 0 | 0 | 0 | 0 |\n")
+	require.Contains(t, out, "| fuzz | 2 | 0 | 0 | 0 | 0 |\n")
+	require.Contains(t, out, "By design — fuzz FuzzParseConcept/df92bd5773d4229b chunk.0.text: an invalid byte in a body")
 	require.Contains(t, out, "By design — fuzz FuzzParseConcept/df92bd5773d4229b links: an invalid byte in a body")
 	for _, text := range []string{"GO-SECRET", "RS-SECRET", "First difference"} {
 		require.NotContains(t, out, text)

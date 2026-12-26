@@ -557,10 +557,30 @@ type tally struct {
 
 // byDesign names every fact the port answers differently BY DESIGN, with its reason. The comparison
 // counts such a fact apart, prints its line and does not fail on it; a difference named nowhere here is
-// one, whoever makes it. The key is the path and the field alone: the corpus is read under whatever name
-// the job gives it.
-var byDesign = map[[2]string]string{
-	{"FuzzParseConcept/df92bd5773d4229b", "links"}: "an invalid byte in a body — a Go string keeps it, a Rust str is UTF-8 and the port reads U+FFFD in its place",
+// one, whoever makes it. The key is the path alone: the corpus is read under whatever name the job gives
+// it. A field names itself; one ending in a dot names every field under it.
+var byDesign = map[string]struct {
+	fields []string
+	reason string
+}{
+	"FuzzParseConcept/df92bd5773d4229b": {
+		fields: []string{"body", "links", "chunk."},
+		reason: "an invalid byte in a body — a Go string keeps it, a Rust str is UTF-8 and the port reads U+FFFD in its place",
+	},
+}
+
+// byDesignReason is the reason a fact is named by design, or "" when it is not.
+func byDesignReason(factPath, field string) string {
+	d, ok := byDesign[factPath]
+	if !ok {
+		return ""
+	}
+	for _, f := range d.fields {
+		if f == field || strings.HasSuffix(f, ".") && strings.HasPrefix(field, f) {
+			return d.reason
+		}
+	}
+	return ""
 }
 
 // runCompare sets two dumps against each other and prints the table. A key the Rust side prints must carry
@@ -596,14 +616,14 @@ func runCompare(goFile, rsFile string, complete bool) int {
 		gv := goD[k]
 		t := of(k.bundle)
 		t.goSide += len(gv)
-		why, named := byDesign[[2]string{k.path, k.field}]
+		why := byDesignReason(k.path, k.field)
 		switch {
 		case len(gv) == 0:
 			t.extra += len(rv)
 			if first == "" {
 				first = fmt.Sprintf("First difference — %s %s %s: the Rust side prints a fact the Go side does not (%s)", k.bundle, k.path, k.field, size(rv[0]))
 			}
-		case named && !equal(rv, gv):
+		case why != "" && !equal(rv, gv):
 			t.design += len(rv)
 			design = append(design, fmt.Sprintf("By design — %s %s %s: %s.", k.bundle, k.path, k.field, why))
 		case !equal(rv, gv):
