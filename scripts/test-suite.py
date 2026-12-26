@@ -59,7 +59,8 @@ def count(lines: Iterable[str]) -> dict:
     names of the failed and the skipped, the package's own end, its build
     failure, and what each test and package printed; the elapsed seconds of
     every top-level test and of every package's own run. A subtest's time
-    stands in its parent's."""
+    stands in its parent's. Every event that names a package registers it, so
+    a package whose stream stops before any result is counted and refused."""
     state: dict = {
         "packages": {},
         "outputs": {},
@@ -83,6 +84,10 @@ def count(lines: Iterable[str]) -> dict:
         action = event.get("Action")
         package = event.get("Package", "")
         test = event.get("Test", "")
+        if package:
+            # Every event that names a package registers it: a package whose
+            # stream stops before any result is red below, never invisible.
+            state["packages"].setdefault(package, empty_result())
         if action == "output":
             state["outputs"].setdefault((package, test), []).append(
                 event.get("Output", "")
@@ -167,7 +172,11 @@ def findings(state: dict, allow: set[str], strict: list[str]) -> list[tuple[str,
                     f"{package}: the run did not end in a pass (its last result: {result['ended']})",
                 )
             )
-        if result["pass"] + result["fail"] == 0:
+        if result["pass"] + result["fail"] == 0 and (
+            result["pass"] + result["fail"] + result["skip"] > 0
+        ):
+            # The stream holds tests of the package, and none passed and none
+            # failed: every one skipped, nothing was verified.
             found.append(
                 (
                     "no_tests",
@@ -207,6 +216,17 @@ def failing_output(state: dict, package: str, test: str, cap: int = 60) -> list[
     if len(chunks) <= cap:
         return chunks
     return chunks[:cap] + [f"… {len(chunks) - cap} more lines of {test} not printed"]
+
+
+def package_output(state: dict, package: str, cap: int = 60) -> list[str]:
+    """A package's own output — the lines it printed with no test of its own,
+    capped: the cap's lines and then the count of the rest."""
+    chunks = [
+        line.rstrip("\n") for line in state["outputs"].get((package, ""), [])
+    ]
+    if len(chunks) <= cap:
+        return chunks
+    return chunks[:cap] + [f"… {len(chunks) - cap} more lines not printed"]
 
 
 def slowest_tests(state: dict, n: int = 10) -> list[str]:
@@ -281,6 +301,16 @@ def report(state: dict, found: list[tuple[str, str]]) -> str:
                 chunks = failing_output(state, package, test)
                 lines.extend(chunks)
                 printed = printed or bool(chunks)
+            if not result["failed"] and result["ended"] != "pass":
+                # A package whose failure is its own end — a TestMain that
+                # died before any test: its own output is the only cause the
+                # stream holds, and it is printed whatever other packages
+                # printed before it.
+                chunks = package_output(state, package)
+                if chunks:
+                    lines.append(f"--- {package} (its own end)")
+                    lines.extend(chunks)
+                    printed = True
         if state["build_outputs"]:
             lines.append("--- a build's own output")
             lines.extend(line.rstrip("\n") for line in state["build_outputs"])
@@ -452,6 +482,41 @@ def self_test() -> int:
             "self-test: a package whose every test skipped is not refused",
             file=sys.stderr,
         )
+        return 1
+    # A package the stream names but never gives a result: red, of the kind
+    # end - never invisible.
+    unfinished = [
+        '{"Action":"start","Package":"m/cut"}',
+        '{"Action":"run","Package":"m/cut","Test":"TestCut"}',
+        '{"Action":"output","Package":"m/cut","Test":"TestCut","Output":"mid-run\\n"}',
+    ]
+    kinds_cut = {kind for kind, _ in verdict(green + unfinished, strict_list=strict)}
+    if kinds_cut != {"end"}:
+        print(
+            f"self-test: a package with no result event is not refused as it is: {kinds_cut}",
+            file=sys.stderr,
+        )
+        return 1
+    # Two packages red at once: A's failed test prints its own lines and B's
+    # package-level failure prints its own - neither suppresses the other.
+    both = [
+        ok,
+        '{"Action":"run","Package":"m/a","Test":"TestBad"}',
+        '{"Action":"fail","Package":"m/a","Test":"TestBad","Elapsed":0.2}',
+        '{"Action":"output","Package":"m/a","Test":"TestBad","Output":"boom in A\\n"}',
+        '{"Action":"fail","Package":"m/a"}',
+        '{"Action":"output","Package":"m/b","Output":"TestMain panicked before any test\\n"}',
+        '{"Action":"fail","Package":"m/b"}',
+    ]
+    both_report = report(count(both), findings(count(both), {"TestC"}, strict))
+    if "boom in A" not in both_report or "TestMain panicked before any test" not in both_report:
+        print(
+            "self-test: a package's own end does not print beside another's failed test",
+            file=sys.stderr,
+        )
+        return 1
+    if "(its own end)" not in both_report:
+        print("self-test: an own-end block is not named", file=sys.stderr)
         return 1
     cases = [
         ("a failed test", [ok, fail, end_a], 1),
