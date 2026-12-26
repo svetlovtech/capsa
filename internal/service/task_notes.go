@@ -13,36 +13,53 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// Noted is a note as its write answers it: the note, and the lease when the note renewed it.
+type Noted struct {
+	store.TaskNote
+	// Renewed says the writer held a live lease of the task and the note renewed it, as a second claim does:
+	// a worker that notes is alive. LeaseUntil is the end the lease was renewed to.
+	Renewed    bool       `json:"renewed,omitempty"`
+	LeaseUntil *time.Time `json:"lease_expires_at,omitempty"`
+}
+
 // NoteTask appends a note to the journal of a task: where a worker stopped,
 // for the next holder. A note is a node behind the task, never a part of the
 // body, so an export writes none of it. The lease rule of a put holds: the
 // holder notes freely, and while a lease of ANOTHER token sits on the task
 // the note is refused with store.ErrLeaseHeld, naming the holder and the
 // end. A token that holds no lease notes an open task; one whose own lease
-// ran out notes still. The text is 1 to store.MaxTaskNoteText characters
-// after trimming; the audit row carries identifiers only — never the text.
-func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptPath, text string) (store.TaskNote, error) {
+// ran out notes still. The note of the holder of a live lease renews it, in
+// the note's own request and to the lease's full length, and says so; no
+// other note moves a lease. The text is 1 to store.MaxTaskNoteText
+// characters after trimming; the audit row carries identifiers only — never
+// the text.
+func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptPath, text string) (Noted, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
-		return store.TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
+		return Noted{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
 	}
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
-		return store.TaskNote{}, err
+		return Noted{}, err
 	}
 	c, err := s.task(ctx, repo, b, conceptPath)
 	if err != nil {
-		return store.TaskNote{}, err
+		return Noted{}, err
 	}
-	note, err := repo.AddTaskNote(ctx, c.ID, tok.ID, text, store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
+	note, lease, renewed, err := repo.AddTaskNote(ctx, c.ID, tok.ID, text, s.lease(), store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
 	if err != nil {
 		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
-			return store.TaskNote{}, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
+			return Noted{}, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
 				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
 		}
-		return store.TaskNote{}, wrap("add task note", err)
+		return Noted{}, wrap("add task note", err)
 	}
-	return note, nil
+	out := Noted{TaskNote: note, Renewed: renewed}
+	if renewed {
+		until := lease.LeaseUntil
+		out.LeaseUntil = &until
+	}
+	return out, nil
 }
 
 // TaskNotesInput asks for a page of a task's journal.

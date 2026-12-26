@@ -365,7 +365,11 @@ type Tasks interface {
 	AnnounceTaskLeases(ctx context.Context, limit int, third time.Duration, audit AuditRow) ([]AnnouncedLease, error)
 	GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error)
 	ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error)
-	AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit AuditRow, b *Bundle, path string) (TaskNote, error)
+	// AddTaskNote appends a note to the task's journal and writes its audit row, in one transaction, under the lease rule of a put: the holder
+	// notes freely, and a lease of another token, ran out or not, refuses the note with ErrLeaseHeld. A note by the holder of a live
+	// lease renews it in that transaction, to now + lease — a worker that notes is alive — and answers the lease with renewed; a lease
+	// of 0, or a writer that holds no live lease of the task, renews nothing. No version is written.
+	AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, lease time.Duration, audit AuditRow, b *Bundle, path string) (TaskNote, TaskLease, bool, error)
 	ListTaskNotes(ctx context.Context, conceptID, before int64, limit int) ([]TaskNote, error)
 	CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error)
 	TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error)

@@ -1539,6 +1539,7 @@ func TestTaskTools(t *testing.T) {
 		assert.Positive(t, note["note"].(map[string]any)["id"])
 		assert.Contains(t, note["note"].(map[string]any), "at")
 		assert.NotContains(t, note["note"], "text", "the answer does not echo the text")
+		assert.NotContains(t, note, "lease_expires_at", "an open task: the note renews no lease")
 	}
 	assert.Contains(t, reader.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/third","text":"x"}`), `no "write" scope`)
 	assert.Contains(t, e.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/ghost","text":"x"}`), "not found")
@@ -1680,6 +1681,33 @@ func keysOf(m map[string]any) []string {
 func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	t.Helper()
 	return &endpoint{t: t, url: served(t, srv), token: token}
+}
+
+// task_note by the holder of a live lease renews it and answers the new end; the note of a token that holds
+// no live lease — an open task, or a lease that ran out — renews nothing and answers the end of no lease.
+func TestTaskNoteRenewsTheHoldersLease(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"First","path":"tasks/first"}`)
+	open := e.must(toolTaskNote, `{"bundle":"ops","path":"tasks/first","text":"before the claim"}`)
+	assert.NotContains(t, open, "lease_expires_at", "an open task: no lease to renew")
+
+	claimed := e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/first"}`)
+	before := claimed["task"].(map[string]any)["lease_expires_at"].(string)
+	noted := e.must(toolTaskNote, `{"bundle":"ops","path":"tasks/first","text":"halfway"}`)
+	until, ok := noted["lease_expires_at"].(string)
+	require.True(t, ok, "the holder's note answers the lease it renewed: %v", noted)
+	claimedAt, err := time.Parse(time.RFC3339Nano, before)
+	require.NoError(t, err)
+	renewedTo, err := time.Parse(time.RFC3339Nano, until)
+	require.NoError(t, err)
+	assert.False(t, renewedTo.Before(claimedAt), "the end moves on, never back")
+	assert.EqualValues(t, 2, e.must(toolMemoryGet, `{"bundle":"ops","path":"tasks/first"}`)[keyVersion], "a note and its renewal write no version")
+
+	// A release takes the lease with it: the next note renews nothing.
+	e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/first","action":"release"}`)
+	released := e.must(toolTaskNote, `{"bundle":"ops","path":"tasks/first","text":"after the release"}`)
+	assert.NotContains(t, released, "lease_expires_at", "no lease of this token stands")
 }
 
 // The text of an append may open with its own section's heading line: the tool answers the append and

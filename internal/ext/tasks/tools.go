@@ -57,7 +57,7 @@ var (
 	taskNoteTool = &gomcp.Tool{
 		Name: "task_note",
 		Description: "As you work, under your claim, leave a note on a task — where you stopped; task_claim's answer carries the newest notes. " +
-			"Refused while another token holds the task. Changes no status, writes no version.",
+			"Refused while another token holds the task. Changes no status, writes no version; under your live lease it renews the lease.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskNoteSchema),
 	}
@@ -82,6 +82,8 @@ type taskNoteOutput struct {
 	Bundle string  `json:"bundle"`
 	Path   string  `json:"path"`
 	Note   noteRef `json:"note"`
+	// LeaseExpiresAt is the end of the lease the note renewed; absent when the writer held no live lease.
+	LeaseExpiresAt *time.Time `json:"lease_expires_at,omitempty"`
 }
 
 // tools is the plugin's five handlers with the door they were built for: one per mount, its rows
@@ -501,11 +503,11 @@ func (t *tools) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in taskN
 	if res != nil {
 		return res, out, nil
 	}
-	note, err := t.door.Service().NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
+	noted, err := t.door.Service().NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
 	if err != nil {
 		return t.door.NotFoundAnswer(ctx, "task_note", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
 	}
-	out = taskNoteOutput{Bundle: in.Bundle, Path: in.Path, Note: noteRef{ID: note.ID, At: note.At}}
+	out = taskNoteOutput{Bundle: in.Bundle, Path: in.Path, Note: noteRef{ID: noted.ID, At: noted.At}, LeaseExpiresAt: noted.LeaseUntil}
 	return nil, out, nil
 }
 

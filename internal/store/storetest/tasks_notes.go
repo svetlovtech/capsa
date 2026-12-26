@@ -16,7 +16,7 @@ import (
 // noted writes a note as the service does: the audit row names the token.
 func noted(t *testing.T, r store.Store, b *store.Bundle, task int64, path, token, text string) (store.TaskNote, error) {
 	t.Helper()
-	note, err := r.AddTaskNote(t.Context(), task, token, text, store.AuditRow{TokenID: token, Actor: actorAgent}, b, path)
+	note, _, _, err := r.AddTaskNote(t.Context(), task, token, text, testLease, store.AuditRow{TokenID: token, Actor: actorAgent}, b, path)
 	if err != nil {
 		return note, fmt.Errorf("add task note: %w", err)
 	}
@@ -52,6 +52,7 @@ func addTaskNote(t *testing.T, r store.Store) {
 
 		refused error // nil: the note lands
 		held    bool  // the refusal names the holder and the end
+		renews  bool  // the writer holds a live lease: the note renews it
 	}{
 		{name: "no lease", arrange: func(t *testing.T) arranged {
 			t.Helper()
@@ -63,7 +64,7 @@ func addTaskNote(t *testing.T, r store.Store) {
 			id := seedTask(t, r, b, "tasks/mine")
 			leaseHeldBy(t, r, id, me, "the holder", time.Minute)
 			return arranged{task: id, own: "tasks/mine", path: "tasks/mine"}
-		}, token: me, text: "stopped at step 3"},
+		}, token: me, text: "stopped at step 3", renews: true},
 		{name: "the holder's own, ran out", arrange: func(t *testing.T) arranged {
 			t.Helper()
 			id := seedTask(t, r, b, "tasks/ran-mine")
@@ -97,8 +98,10 @@ func addTaskNote(t *testing.T, r store.Store) {
 		t.Run(c.name, func(t *testing.T) {
 			got := c.arrange(t)
 			path := got.path
-			before := versionOf(t, r, b, got.own)
+			version := versionOf(t, r, b, got.own)
 			rows := noteRowsOf(t, r)
+			was, had, err := r.GetTaskLease(t.Context(), got.task)
+			require.NoError(t, err)
 			note, err := noted(t, r, b, got.task, path, c.token, c.text)
 			if c.refused == nil {
 				require.NoError(t, err)
@@ -126,7 +129,23 @@ func addTaskNote(t *testing.T, r store.Store) {
 					assert.NotErrorAs(t, err, &held)
 				}
 			}
-			assert.Equal(t, before, versionOf(t, r, b, got.own), "a note writes no version")
+			assert.Equal(t, version, versionOf(t, r, b, got.own), "a note writes no version")
+			// A note by the holder of a live lease renews it, as a renewal does; every other leaves the lease as it stands.
+			after, has, err := r.GetTaskLease(t.Context(), got.task)
+			require.NoError(t, err)
+			switch {
+			case c.renews:
+				require.True(t, has)
+				assert.True(t, after.Live, "renewed")
+				assert.Greater(t, after.LeaseUntil.Sub(was.LeaseUntil), testLease-2*time.Minute, "to now + the lease's length")
+				assert.Equal(t, "the holder", after.Holder)
+			case has:
+				assert.True(t, had)
+				assert.Equal(t, was.LeaseUntil, after.LeaseUntil, "the lease stands as it was")
+				assert.Equal(t, was.Live, after.Live)
+			default:
+				assert.False(t, had, "a note takes no lease")
+			}
 		})
 	}
 }

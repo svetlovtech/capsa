@@ -52,6 +52,14 @@ const leaseClear = `lease_token = NULL, lease_holder = NULL, lease_claimed_at = 
 const renewOne = `UPDATE concepts SET lease_until = now() + $3::double precision * interval '1 millisecond', lease_announced_at = NULL
 	WHERE id = $1 AND lease_token = $2 AND lease_until > now() RETURNING id, ` + leaseColumns
 
+// renewNoted is renewOne as a note renews the lease: the same row and the same rule, with the clock read as the
+// statement runs — clock_timestamp(), never now(), the transaction's start. A note's transaction takes the
+// registry's row and writes the note before it comes here, and the holder's renewal that commits in that time
+// stands on a later start: from the note's own, the end moves backwards under it. Read as the statement runs, on
+// the row as a renewal that held it left it, the end is never earlier than a renewal of the same length left.
+const renewNoted = `UPDATE concepts SET lease_until = clock_timestamp() + $3::double precision * interval '1 millisecond', lease_announced_at = NULL
+	WHERE id = $1 AND lease_token = $2 AND lease_until > clock_timestamp() RETURNING id, ` + leaseColumns
+
 // releaseOne is the release by the holder, of a ran-out lease too: it still names its holder.
 const releaseOne = `UPDATE concepts SET ` + leaseClear + ` WHERE id = $1 AND lease_token = $2`
 

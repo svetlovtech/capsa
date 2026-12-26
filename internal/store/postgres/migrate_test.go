@@ -582,7 +582,7 @@ func TestAWriteThatWaitedForABaseMoveAnswersMoved(t *testing.T) {
 	assert.EqualValues(t, 2, left["concepts"], "the home holds the base's concepts as they stood")
 
 	// A task's note is a write of the base's rows too: refused the same, before the lane is asked.
-	_, err = s.AddTaskNote(ctx, 7, "tok", "a note", store.AuditRow{Actor: "agent", Action: "task.note"}, b, "x")
+	_, _, _, err = s.AddTaskNote(ctx, 7, "tok", "a note", time.Minute, store.AuditRow{Actor: "agent", Action: "task.note"}, b, "x")
 	assert.ErrorIs(t, err, store.ErrMoved)
 
 	// A base whose row is gone is refused as unknown, before anything is written.
