@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Fixed
+
+- **service** — `memory_edit` with `append` takes a text that opens with its own section's heading line: the line is the section's own and the heading is written once, where the append was refused with «the heading exists» of a heading the body never had. A heading the text doubles — inside the text, or one the body has — is refused naming the text as the carrier and the place; the heading line alone is no text.
+- **service** — a retried append is the no-op a retried append is, as the first one wrote it: by the title at any level when `section` carries none — a body without headings gave the first one the first level and gives the retry one deeper, and a second copy was written where the no-op belonged; with the indentation of its first content line, which the comparison trimmed; and with the sibling sections its text carries, which were cut out of the block compared. Three cases beside the first ones in the service's tests.
+
+
+## [0.10.0] - 2026-12-26
+
+A minor release on 0.8.0: the word search finds more — a word inside a run of Chinese characters, French, Spanish and Arabic stemmed by stemmers of capsa's own and an Arabic word with its article as the word without it, a concept's title where it stands in the frontmatter alone, a word the normalised index cannot match asked of the plain one — and the word leg names its confidence (`low_confidence`); a search does not ask an embeddings provider that timed out again for sixty seconds, `memory_search` answers a listing of five keys by default, and the import's document names where the chunks' text went, the memory the index's build takes and the fallback's host; a task carries an addressee (`x-capsa-assign`) and the answers echo `assign`; a Document's source is kept in the file store by its hash; the catalog's input schemas are lighter, `memory_store`'s answer says what the write made and where its links lead, and five texts name the next step; the archive of a backup stands in gzip.
+
 ### Added
 
 - **import** — the import's document names where the chunks' text went: `embeddings` carries the embeddings endpoint's scheme and host (a userinfo `***`), the model, how many chunks the pass sent, how many the provider refused and how many wait; with no endpoint it says that search is by words alone and nothing left this host. After the document one line on stderr names the host that took the chunks where the endpoint — or the fallback, when it was asked in the run — is neither a loopback or a private address nor a single-label name; `sent` counts the chunks handed to the provider, stored or not, and an import against a server carries the server's object. `capsa serve` says the endpoint and the model at its start, or that none is set. The HTTP API's import carries the object too.
@@ -134,8 +144,6 @@ A minor release on 0.7.1: a bundle's files — a file stored as an asset, `memor
 - **adminui** — the screen says one thing one way: a column, a label or a list over a bundle's slug says **Bundle** (the Journal's rows, the Pulse's lists and its table of documents, the Misses' preview and lists, the table of the screen Bases, the Eval cases' select) where it said **Base**; a token's restriction is named in **Bases**, as a user's grants are; the screens and the rail keep **Bases** — a base is what they show: who may read it and where it lives
 
 ### Fixed
-- **service** — `memory_edit` with `append` takes a text that opens with its own section's heading line: the line is the section's own and the heading is written once, where the append was refused with «the heading exists» of a heading the body never had. A heading the text doubles — inside the text, or one the body has — is refused naming the text as the carrier and the place; the heading line alone is no text.
-- **service** — a retried append is the no-op a retried append is, as the first one wrote it: by the title at any level when `section` carries none — a body without headings gave the first one the first level and gives the retry one deeper, and a second copy was written where the no-op belonged; with the indentation of its first content line, which the comparison trimmed; and with the sibling sections its text carries, which were cut out of the block compared. Three cases beside the first ones in the service's tests.
 
 - **test** — the test of `docker/standalone-entrypoint.sh` stands a stalled runner: its stand-in of the server waits on a sleeper that the TERM wakes and not on a poll, and a stop-path case gives the server three seconds of the copy's bound where one ended 137 in CI once; a server that ignores TERM keeps the second and waits it out, and the script is not changed.
 - **config** — a refused `CAPSA_EMBEDDINGS_BASE_URL` is quoted masked in the error, as the fallback's and the reranker's are: an address may carry a password.
@@ -829,7 +837,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/svetlovtech/capsa/compare/v0.8.0...v0.10.0
 [0.8.0]: https://github.com/svetlovtech/capsa/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/svetlovtech/capsa/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.7.0
