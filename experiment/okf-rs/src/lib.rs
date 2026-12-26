@@ -36,10 +36,10 @@ const LOG_FILE: &str = "log.md";
 /// The module of the fidelity job: the facts of the Rust side, in the form the Go program writes them.
 pub mod fidelity;
 
-/// The YAML of a frontmatter: the node tree, go-yaml's resolver and the decoder (`okf/okf.go`'s YAML).
-pub mod yaml;
 /// The chunker and the `Outline` (`okf/chunk.go`).
 pub mod chunk;
+/// The YAML of a frontmatter: the node tree, go-yaml's resolver and the decoder (`okf/okf.go`'s YAML).
+pub mod yaml;
 
 fn is_reserved(file: &str) -> bool {
     file == INDEX_FILE || file == LOG_FILE

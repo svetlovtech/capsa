@@ -7,7 +7,6 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-
 use crate::{is_fence_line, normalise_line_ends};
 
 /// Bounds a chunk's size, in bytes of markdown.
@@ -19,7 +18,10 @@ pub struct ChunkOptions {
 
 /// The bounds the retrieval benchmark ran with.
 pub fn default_chunk_options() -> ChunkOptions {
-    ChunkOptions { min: 700, max: 1400 }
+    ChunkOptions {
+        min: 700,
+        max: 1400,
+    }
 }
 
 /// A piece of a concept body, small enough to embed.
@@ -578,7 +580,10 @@ mod tests {
         );
         assert_eq!("Service", chunks[0].heading);
         assert!(chunks[0].text.contains("Short intro."));
-        assert!(chunks[0].text.contains("## Deploy"), "a packed section keeps its heading line");
+        assert!(
+            chunks[0].text.contains("## Deploy"),
+            "a packed section keeps its heading line"
+        );
         assert!(chunks[0].text.contains("## Rollback"));
 
         let large = format!(
@@ -602,8 +607,15 @@ mod tests {
         let chunks = chunk_body(&body, default_chunk_options());
         assert!(chunks.len() > 2);
         for c in &chunks {
-            assert!(c.text.len() <= 1400, "no chunk exceeds Max: {}", c.text.len());
-            assert_eq!("Run > Steps", c.heading, "every piece keeps the breadcrumb of its section");
+            assert!(
+                c.text.len() <= 1400,
+                "no chunk exceeds Max: {}",
+                c.text.len()
+            );
+            assert_eq!(
+                "Run > Steps", c.heading,
+                "every piece keeps the breadcrumb of its section"
+            );
         }
         assert_eq!(
             squash(&want),
@@ -623,10 +635,19 @@ mod tests {
         assert!(chunks.len() > 1);
         // Go checks each text is valid UTF-8: a `String` is, and a cut inside a rune would not slice.
         for c in &chunks {
-            assert_eq!(HEADING_TITLE, c.heading, "a # inside a fence is not a heading");
-            assert!(c.text.len() <= 1400 + 350, "a tiny cut tail may be attached to its neighbour");
+            assert_eq!(
+                HEADING_TITLE, c.heading,
+                "a # inside a fence is not a heading"
+            );
+            assert!(
+                c.text.len() <= 1400 + 350,
+                "a tiny cut tail may be attached to its neighbour"
+            );
         }
-        assert!(chunk_body("", default_chunk_options()).is_empty(), "an empty body has no chunks");
+        assert!(
+            chunk_body("", default_chunk_options()).is_empty(),
+            "an empty body has no chunks"
+        );
     }
 
     /// A `#` without a space after it is not a heading (CommonMark): the text stays text, and the body
@@ -637,7 +658,11 @@ mod tests {
         assert_eq!(1, chunks.len());
         assert!(chunks[0].heading.is_empty());
         assert_eq!("#Title\n\nSome text.", chunks[0].text);
-        assert_eq!(chunks[0].text, chunks[0].input(), "no breadcrumb: the input is the text");
+        assert_eq!(
+            chunks[0].text,
+            chunks[0].input(),
+            "no breadcrumb: the input is the text"
+        );
     }
 
     #[test]
@@ -649,8 +674,7 @@ mod tests {
         assert_eq!(1, chunks.len(), "packed while under Min");
         assert_eq!("H", chunks[0].heading);
         assert_eq!(
-            "First.\n\n## Sub\nSecond.",
-            chunks[0].text,
+            "First.\n\n## Sub\nSecond.", chunks[0].text,
             "line endings are normalised, no carriage return is left"
         );
     }
@@ -721,7 +745,10 @@ mod tests {
         let chunks = chunk_body(body, default_chunk_options());
         assert_eq!(1, chunks.len());
         assert_eq!("T", chunks[0].heading, "the tilde fence keeps its `#` line");
-        assert!(chunks[0].text.contains("## Real"), "and the section after it is packed with the first");
+        assert!(
+            chunks[0].text.contains("## Real"),
+            "and the section after it is packed with the first"
+        );
 
         // An indented fence opens and closes on the same marker.
         let indented = "# T\n\n   ```\n## inside\n```\n\n## Outside\n\ntext\n";
@@ -739,7 +766,10 @@ mod tests {
         assert!(chunks.len() > 2);
         for c in &chunks {
             assert!(c.text.len() <= 1400);
-            assert_eq!("T", c.heading, "every piece keeps the breadcrumb of its section");
+            assert_eq!(
+                "T", c.heading,
+                "every piece keeps the breadcrumb of its section"
+            );
         }
         assert_eq!(
             squash(&words),
@@ -751,14 +781,25 @@ mod tests {
         let chunks = chunk_body(&format!("# T\n\n{runes}\n"), default_chunk_options());
         assert_eq!(2, chunks.len());
         assert!(chunks.iter().all(|c| c.text.len() <= 1400));
-        assert_eq!(runes, chunks[0].text.clone() + &chunks[1].text, "and nowhere else");
+        assert_eq!(
+            runes,
+            chunks[0].text.clone() + &chunks[1].text,
+            "and nowhere else"
+        );
 
         // Three-byte runes: 1400 bytes fall inside one, and the cut steps back to its start.
         let wide = "日".repeat(1000); // 3000 bytes
         let chunks = chunk_body(&format!("# T\n\n{wide}\n"), default_chunk_options());
         assert_eq!(3, chunks.len());
-        assert_eq!(wide, chunks[0].text.clone() + &chunks[1].text + &chunks[2].text);
-        assert_eq!(466, chunks[0].text.chars().count(), "1398 bytes: the last whole rune before the limit");
+        assert_eq!(
+            wide,
+            chunks[0].text.clone() + &chunks[1].text + &chunks[2].text
+        );
+        assert_eq!(
+            466,
+            chunks[0].text.chars().count(),
+            "1398 bytes: the last whole rune before the limit"
+        );
     }
 
     /// A first rune wider than Max is a piece of its own, never cut: the call returns, every chunk
@@ -770,19 +811,39 @@ mod tests {
     fn chunk_body_rune_wider_than_max() {
         let tests: [(&str, &str, usize, usize, Vec<&str>); 4] = [
             ("a three-byte rune under Max 2", "あ", 1, 2, vec!["あ"]),
-            ("a four-byte rune under Max 3", "\u{1F600}", 1, 3, vec!["\u{1F600}"]),
+            (
+                "a four-byte rune under Max 3",
+                "\u{1F600}",
+                1,
+                3,
+                vec!["\u{1F600}"],
+            ),
             ("a wide rune, then ASCII", "あx", 1, 2, vec!["あ", "x"]),
-            ("a line with a space cuts at the space", "ab cd", 1, 4, vec!["ab", "cd"]),
+            (
+                "a line with a space cuts at the space",
+                "ab cd",
+                1,
+                4,
+                vec!["ab", "cd"],
+            ),
         ];
         for (name, body, min, max, want) in tests {
             let chunks = chunk_body(body, ChunkOptions { min, max });
             for (i, c) in chunks.iter().enumerate() {
                 assert_eq!(i, c.ord, "{name}");
                 if c.text.len() > max {
-                    assert_eq!(1, c.text.chars().count(), "chunk {i} is wider than Max by more than one rune");
+                    assert_eq!(
+                        1,
+                        c.text.chars().count(),
+                        "chunk {i} is wider than Max by more than one rune"
+                    );
                 }
             }
-            assert_eq!(want, texts_of(&chunks), "{name}: the line is cut one whole rune at a time");
+            assert_eq!(
+                want,
+                texts_of(&chunks),
+                "{name}: the line is cut one whole rune at a time"
+            );
         }
     }
 
@@ -793,12 +854,24 @@ mod tests {
         let want = chunk_body(&body, default_chunk_options());
         let cases: [(&str, ChunkOptions); 2] = [
             ("none", ChunkOptions { min: 0, max: 0 }),
-            ("max below min", ChunkOptions { min: 1400, max: 700 }),
+            (
+                "max below min",
+                ChunkOptions {
+                    min: 1400,
+                    max: 700,
+                },
+            ),
         ];
         for (name, opt) in cases {
             assert_eq!(want, chunk_body(&body, opt), "{name}");
         }
-        assert_eq!(ChunkOptions { min: 700, max: 1400 }, default_chunk_options());
+        assert_eq!(
+            ChunkOptions {
+                min: 700,
+                max: 1400
+            },
+            default_chunk_options()
+        );
     }
 
     /// The Outline is the chunker's cut of a body with byte offsets, the one definition of a section
@@ -818,7 +891,11 @@ mod tests {
         ];
         for (name, body) in bodies {
             let o = split_sections(body);
-            assert_eq!(4, o.len(), "{name}: four headings, and no text before the first");
+            assert_eq!(
+                4,
+                o.len(),
+                "{name}: four headings, and no text before the first"
+            );
             let mut titles = Vec::new();
             for i in 0..o.len() {
                 let s = o.at(i);
@@ -876,10 +953,21 @@ mod tests {
         let (end, sub) = (o.end(at("Steps")), o.subtree_end(at("Steps")));
         assert_eq!("### Step 1", &body[end..end + 10]);
         assert_eq!("## Notes", &body[sub..sub + 8]);
-        assert_eq!(body.len(), o.subtree_end(at("Notes")), "the last section runs to the end");
-        assert!(body[..o.end(at("Guide"))].ends_with("intro\n\n"), "the title's own text ends at the next heading");
+        assert_eq!(
+            body.len(),
+            o.subtree_end(at("Notes")),
+            "the last section runs to the end"
+        );
+        assert!(
+            body[..o.end(at("Guide"))].ends_with("intro\n\n"),
+            "the title's own text ends at the next heading"
+        );
         let steps_end = o.end(at("Steps"));
-        assert_eq!("b", body[steps_end - 3..steps_end].trim(), "Steps' own text is the line before its subsection");
+        assert_eq!(
+            "b",
+            body[steps_end - 3..steps_end].trim(),
+            "Steps' own text is the line before its subsection"
+        );
 
         // A heading in a code fence is text, and a name that is only in a fence is not found.
         let fenced = split_sections("# A\n\n```\n## not a heading\n```\n\n## B\n");
@@ -894,14 +982,30 @@ mod tests {
         let o = split_sections(
             "# Guide\n\n## Setup\n\n### Notes\n\na\n\n## Steps\n\n### Notes\n\nb\n\n## Notes\n\nc\n",
         );
-        assert_eq!([2, 4, 5], o.find_all("Notes"), "the bare text addresses three sections, at two levels");
-        assert_eq!([2, 4, 5], o.find_all("  notes "), "case and space do not count");
+        assert_eq!(
+            [2, 4, 5],
+            o.find_all("Notes"),
+            "the bare text addresses three sections, at two levels"
+        );
+        assert_eq!(
+            [2, 4, 5],
+            o.find_all("  notes "),
+            "case and space do not count"
+        );
         assert_eq!([2], o.find_all("Setup > Notes"));
-        assert_eq!([2], o.find_all("Guide > Setup > Notes"), "any end of a breadcrumb");
+        assert_eq!(
+            [2],
+            o.find_all("Guide > Setup > Notes"),
+            "any end of a breadcrumb"
+        );
         assert_eq!([4], o.find_all("Steps > Notes"));
         assert!(o.find_all("Nothing").is_empty());
         assert!(o.find_all("").is_empty());
-        assert_eq!(Some(2), o.find("Notes"), "Find is the first, in document order");
+        assert_eq!(
+            Some(2),
+            o.find("Notes"),
+            "Find is the first, in document order"
+        );
     }
 
     /// The chunks of the smoke bundle's three concepts as the chunker cut them when they were pinned:
@@ -928,7 +1032,8 @@ mod tests {
             ),
         ];
         for (name, count, digest) in pins {
-            let raw = std::fs::read(format!("../../testdata/smoke/concepts/{name}")).expect("the file");
+            let raw =
+                std::fs::read(format!("../../testdata/smoke/concepts/{name}")).expect("the file");
             let concept = crate::parse_concept(name.trim_end_matches(".md"), "", &raw)
                 .expect("a frontmatter that parses")
                 .expect("a concept");
@@ -979,7 +1084,12 @@ mod tests {
         for block in msg.chunks(64) {
             let mut w = [0u32; 64];
             for (i, word) in w.iter_mut().take(16).enumerate() {
-                *word = u32::from_be_bytes([block[4 * i], block[4 * i + 1], block[4 * i + 2], block[4 * i + 3]]);
+                *word = u32::from_be_bytes([
+                    block[4 * i],
+                    block[4 * i + 1],
+                    block[4 * i + 2],
+                    block[4 * i + 3],
+                ]);
             }
             for i in 16..64 {
                 let (a, b) = (w[i - 15], w[i - 2]);
@@ -1051,7 +1161,10 @@ mod tests {
                     "b".repeat(1000)
                 ),
             ),
-            ("long sections", format!("# Run\n\n## Steps\n\n{}", para.repeat(6))),
+            (
+                "long sections",
+                format!("# Run\n\n## Steps\n\n{}", para.repeat(6)),
+            ),
             (
                 "fences",
                 format!(
@@ -1060,17 +1173,40 @@ mod tests {
                     "ы".repeat(1500)
                 ),
             ),
-            ("tilde fence", "# T\n\n~~~\n# not a heading\n~~~\n\n## Real\n\ntext\n".to_string()),
-            ("indented fence", "# T\n\n   ```\n## inside\n```\n\n## Outside\n\ntext\n".to_string()),
-            ("oversized line", format!("# T\n\n{}\n", "word ".repeat(700))),
+            (
+                "tilde fence",
+                "# T\n\n~~~\n# not a heading\n~~~\n\n## Real\n\ntext\n".to_string(),
+            ),
+            (
+                "indented fence",
+                "# T\n\n   ```\n## inside\n```\n\n## Outside\n\ntext\n".to_string(),
+            ),
+            (
+                "oversized line",
+                format!("# T\n\n{}\n", "word ".repeat(700)),
+            ),
             ("no space in it", format!("# T\n\n{}\n", "ы".repeat(1000))),
-            ("three-byte runes", format!("# T\n\n{}\n", "日".repeat(1000))),
-            ("many paragraphs", format!("# H\n\n{}", "a b c\n\n".repeat(400))),
-            ("CRLF", "# H\r\n\r\nFirst.\r\n\r\n## Sub\r\n\r\nSecond.\r\n".to_string()),
+            (
+                "three-byte runes",
+                format!("# T\n\n{}\n", "日".repeat(1000)),
+            ),
+            (
+                "many paragraphs",
+                format!("# H\n\n{}", "a b c\n\n".repeat(400)),
+            ),
+            (
+                "CRLF",
+                "# H\r\n\r\nFirst.\r\n\r\n## Sub\r\n\r\nSecond.\r\n".to_string(),
+            ),
             ("no heading", "#Title\n\nSome text.\n".to_string()),
             (
                 "many sections",
-                format!("# S\n\n{}\n\n## T\n\n{}\n\n", "c".repeat(300), "d".repeat(100)).repeat(30),
+                format!(
+                    "# S\n\n{}\n\n## T\n\n{}\n\n",
+                    "c".repeat(300),
+                    "d".repeat(100)
+                )
+                .repeat(30),
             ),
         ]
     }
@@ -1084,7 +1220,10 @@ mod tests {
         for (label, body) in chunk_test_bodies() {
             for c in chunk_body(&body, default_chunk_options()) {
                 let n = c.input().chars().count();
-                assert!(n <= QUERY_RUNES, "{label}: a chunk is asked about again by its text");
+                assert!(
+                    n <= QUERY_RUNES,
+                    "{label}: a chunk is asked about again by its text"
+                );
                 longest = longest.max(n);
             }
         }

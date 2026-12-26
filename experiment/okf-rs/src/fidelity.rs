@@ -493,9 +493,10 @@ mod tests {
 
     #[test]
     fn an_escape_is_a_byte_or_a_rune() {
-        let want = "a\u{ff}é\u{1f600}A";
+        // Go's `\xff` is the one byte 0xFF in a Go string; `\101` is `A`.
+        let want: &[u8] = b"a\xff\xc3\xa9\xf0\x9f\x98\x80A";
         let got = go_unquote("\"a\\xff\\u00e9\\U0001F600\\101\"").unwrap();
-        assert_eq!(got, want.as_bytes());
+        assert_eq!(got, want);
         assert!(go_unquote("\"\\x1\"").is_err());
         assert!(go_unquote("\"\\xzz\"").is_err());
         assert!(go_unquote("`raw`").is_err());
