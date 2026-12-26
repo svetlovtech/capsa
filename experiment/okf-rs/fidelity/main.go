@@ -3,7 +3,8 @@
 // The experiment ports the package okf to Rust (experiment/okf-rs). This program reads the corpus as any
 // caller of the package does and prints one line per fact — the bundle, the path, the field and a value —
 // in a form the Rust port prints again: no two ways of writing one fact differ, for the keys of a mapping
-// stand in byte order, a string is quoted once, and a number is in Go's shortest form. With -compare it sets
+// stand in byte order, a string is quoted once, a number is in Go's shortest form, and the three names
+// of a fact — its bundle, its path and its field — are written through key. With -compare it sets
 // two such dumps against each other: a fact the Rust side prints must be the Go side's fact; a fact the Go
 // side prints and the Rust side does not yet is pending, for a port made file by file can only tighten.
 //
@@ -13,7 +14,7 @@
 // Usage:
 //
 //	fidelity [-now RFC3339] DIR...          a bundle, or a directory of fuzz corpora by the name fuzz
-//	fidelity -compare GO RS [-complete]     two dumps set against each other; exit 1 on a difference
+//	fidelity -compare [-complete] GO RS     two dumps set against each other; exit 1 on a difference
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -51,7 +53,7 @@ func main() {
 	}
 	if *compare {
 		if flag.NArg() != 2 {
-			fmt.Fprintln(os.Stderr, "usage: fidelity -compare GO RS [-complete]")
+			fmt.Fprintln(os.Stderr, "usage: fidelity -compare [-complete] GO RS")
 			os.Exit(2)
 		}
 		os.Exit(runCompare(flag.Arg(0), flag.Arg(1), *complete))
@@ -94,10 +96,82 @@ func (d *dumper) fail(err error) {
 	}
 }
 
-// fact prints one line: the bundle, the path, the field and the value as show writes it.
+// fact prints one line: the bundle, the path, the field and the value as show writes it. The three names
+// go through key: a file's name and a frontmatter key may hold a tab, a line feed or a percent sign, and
+// a line of the dump is cut by its tabs.
 func (d *dumper) fact(rel, field, value string) {
 	if d.err == nil {
-		_, d.err = fmt.Fprintf(d.w, "%s\t%s\t%s\t%s\n", d.bundle, rel, field, value)
+		_, d.err = fmt.Fprintf(d.w, "%s\t%s\t%s\t%s\n", key(d.bundle), key(rel), key(field), value)
+	}
+}
+
+// key writes one of a fact's three names — the bundle, the path or the field — so that a tab, a line feed,
+// a carriage return or a percent sign in it does not cut the line or move a byte into another column: each
+// of the four is `%XX` in upper case, and no other byte changes. The Rust port writes the same.
+func key(s string) string {
+	if !strings.ContainsAny(s, "%\t\n\r") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '%':
+			b.WriteString("%25")
+		case '\t':
+			b.WriteString("%09")
+		case '\n':
+			b.WriteString("%0A")
+		case '\r':
+			b.WriteString("%0D")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// errBadKey is a name in a dump that no dumper wrote: a percent sign that two hex digits do not follow, or
+// an escape of a byte key never writes.
+var errBadKey = errors.New("a name that is not written by a dumper")
+
+// unkey reads back what key wrote. The hex digits are read in either case.
+func unkey(s string) (string, error) {
+	if !strings.Contains(s, "%") {
+		return s, nil
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
+			return "", errBadKey
+		}
+		c := unhex(s[i+1])<<4 | unhex(s[i+2])
+		if c != '%' && c != '\t' && c != '\n' && c != '\r' {
+			return "", errBadKey
+		}
+		b.WriteByte(c)
+		i += 2
+	}
+	return b.String(), nil
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0'
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
 	}
 }
 
@@ -348,7 +422,7 @@ func corpus(file string) ([]corpusValue, error) {
 }
 
 // show writes a value of a parsed frontmatter, or of a fact, so that two implementations write it alike: a
-// type letter and a colon, then null; a string quoted once (JSON's escapes and no other); a bool; an
+// type letter and a colon, then null; a string quoted once, as quote writes it; a bool; an
 // integer; a float in Go's shortest form; a timestamp in RFC 3339 with its nanoseconds; a sequence in
 // square brackets and a mapping in braces, its keys in byte order.
 func show(v any) string {
@@ -422,28 +496,46 @@ func show(v any) string {
 }
 
 // quote writes a string between double quotes: the quote, the backslash, line feed, carriage return and
-// tab as their two-character escapes, any other byte under 0x20 as `\u00xx`, and every other character as
-// it is.
+// tab as their two-character escapes, any other byte under 0x20 as `\u00xx`, a byte that is not UTF-8 —
+// a corpus seed holds them, and a port must not lose one — as `\xNN`, and every other character as it
+// is. Two strings never read alike: the port is held to every byte.
 func quote(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
-	for _, r := range s {
-		switch r {
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch c {
 		case '"':
 			b.WriteString(`\"`)
+			i++
 		case '\\':
 			b.WriteString(`\\`)
+			i++
 		case '\n':
 			b.WriteString(`\n`)
+			i++
 		case '\r':
 			b.WriteString(`\r`)
+			i++
 		case '\t':
 			b.WriteString(`\t`)
+			i++
 		default:
-			if r < 0x20 {
-				fmt.Fprintf(&b, `\u%04x`, r)
-			} else {
-				b.WriteRune(r)
+			switch {
+			case c < 0x20:
+				fmt.Fprintf(&b, `\u%04x`, c)
+				i++
+			case c < utf8.RuneSelf:
+				b.WriteByte(c)
+				i++
+			default:
+				_, size := utf8.DecodeRuneInString(s[i:])
+				if size == 1 {
+					fmt.Fprintf(&b, `\x%02x`, c)
+				} else {
+					b.WriteString(s[i : i+size])
+				}
+				i += size
 			}
 		}
 	}
@@ -462,9 +554,11 @@ type tally struct {
 }
 
 // runCompare sets two dumps against each other and prints the table. A key the Rust side prints must carry
-// the Go side's values: the first that does not is named with its file and its field. A key the Go side
-// prints alone is pending — the port is made file by file — and complete makes it a difference. The status
-// is 1 on a difference, 2 on a dump that does not read.
+// the Go side's values: the first that does not is named with its file and its field — never with the
+// values, for a fact may be a body or a chunk, and content reaches no log and no summary (AGENTS.md,
+// rule 1); its size in bytes stands in their place. A key the Go side prints alone is pending — the port
+// is made file by file — and complete makes it a difference. The status is 1 on a difference, 2 on a dump
+// that does not read.
 func runCompare(goFile, rsFile string, complete bool) int {
 	goD, err := readDump(goFile)
 	if err != nil {
@@ -494,12 +588,12 @@ func runCompare(goFile, rsFile string, complete bool) int {
 		case len(gv) == 0:
 			t.extra += len(rv)
 			if first == "" {
-				first = fmt.Sprintf("First difference — %s %s %s: the Rust side prints a fact the Go side does not: %s", k.bundle, k.path, k.field, cut(rv[0]))
+				first = fmt.Sprintf("First difference — %s %s %s: the Rust side prints a fact the Go side does not (%s)", k.bundle, k.path, k.field, size(rv[0]))
 			}
 		case !equal(rv, gv):
 			t.different += len(rv)
 			if first == "" {
-				first = fmt.Sprintf("First difference — %s %s %s: go=%s rs=%s", k.bundle, k.path, k.field, cut(gv[0]), cut(rv[0]))
+				first = fmt.Sprintf("First difference — %s %s %s: the two sides' values differ (go: %s, rs: %s)", k.bundle, k.path, k.field, size(gv[0]), size(rv[0]))
 			}
 		default:
 			t.equal += len(rv)
@@ -566,7 +660,15 @@ func readDump(file string) (map[factKey][]string, error) {
 			return nil, fmt.Errorf("%s: a line without a field", file)
 		}
 		field, value, _ := strings.Cut(rest, "\t")
-		k := factKey{bundle, rel, field}
+		k := factKey{}
+		for _, name := range []struct {
+			to   *string
+			text string
+		}{{&k.bundle, bundle}, {&k.path, rel}, {&k.field, field}} {
+			if *name.to, err = unkey(name.text); err != nil {
+				return nil, fmt.Errorf("%s: %w", file, err)
+			}
+		}
 		out[k] = append(out[k], value)
 	}
 	if err := sc.Err(); err != nil {
@@ -590,11 +692,7 @@ func equal(a, b []string) bool {
 	return true
 }
 
-// cut shortens a value for the table's one line of difference.
-func cut(s string) string {
-	r := []rune(s)
-	if len(r) > 160 {
-		return string(r[:160]) + "…"
-	}
-	return s
+// size is a value's length in bytes: what the table's one line of difference says of a value.
+func size(s string) string {
+	return strconv.Itoa(len(s)) + " bytes"
 }
