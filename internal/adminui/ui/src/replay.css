@@ -30,55 +30,6 @@
   font-size: var(--type-data);
 }
 
-.replay-link {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  overflow: hidden;
-  border-radius: var(--radius);
-  background: var(--poster);
-  color: var(--poster-ink);
-  text-decoration: none;
-}
-
-.replay-link:is(:hover, :focus-visible) { color: var(--poster-ink); text-decoration: none }
-.replay-link:is(:hover, :focus-visible) .replay-start { background: var(--signal-soft) }
-
-.replay-cover {
-  grid-column: 1 / -1;
-  width: 100%;
-  height: clamp(9rem, 13vw, 14rem);
-}
-
-.replay-card-text {
-  min-width: 0;
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  overflow-wrap: anywhere;
-  color: var(--poster-muted);
-  font-size: var(--type-note);
-}
-
-.replay-card-text .mono { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom }
-.replay-card-text strong {
-  color: var(--poster-ink);
-  font-size: var(--type-card);
-  line-height: 1.15;
-}
-
-.replay-start {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-right: var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  background: var(--poster-ink);
-  color: var(--poster);
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-}
-
 .replay-window {
   font-size: var(--type-control);
   color: var(--color-muted);
@@ -175,7 +126,6 @@
 }
 
 .replay-stage { position: relative; min-width: 0 }
-.replay-sky { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
 
 .replay-stage .replay-canvas {
   --color-fg: var(--poster-ink);
@@ -515,46 +465,14 @@ a.replay-ask-doc:focus-visible .replay-ask-title {
   font-size: var(--type-control);
 }
 
-.replay-now, .replay-deck, .replay-buttons, .replay-key {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.replay-now { justify-content: space-between; color: var(--poster-muted) }
-.replay-now .num { white-space: nowrap }
 .replay-caption { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .replay-caption strong { color: var(--poster-ink); margin-right: var(--space-2) }
-.replay-deck { flex-wrap: wrap; gap: var(--space-2) var(--space-3) }
-.replay-buttons { gap: var(--space-1) }
-
-.replay-deck button, .replay-deck select {
-  display: inline-flex;
+.replay-buttons {
+  display: flex;
   align-items: center;
-  justify-content: center;
   gap: var(--space-1);
-  min-height: 36px;
-  min-width: 36px;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  background: var(--poster);
-  font: inherit;
-  cursor: pointer;
 }
 
-.replay-deck button:disabled { opacity: 0.42; cursor: default }
-.replay-deck button:hover:enabled { border-color: var(--poster-muted) }
-.replay-deck select { border-color: var(--poster-track) }
-.replay-deck .replay-play {
-  min-width: 6rem;
-  background: var(--poster-ink);
-  color: var(--poster);
-  font-weight: 700;
-}
-
-.replay-deck .replay-play:hover:enabled { background: var(--signal-soft) }
 .replay-expand { margin-left: auto }
 .replay-player .replay-canvas:focus-visible { outline: 2px solid var(--poster-ink); outline-offset: -3px }
 
@@ -583,10 +501,6 @@ a.replay-ask-doc:focus-visible .replay-ask-title {
 .replay-strip .write { height: 12px }
 .replay-strip .search { height: 19px }
 .replay-strip .empty { height: 26px }
-.replay-key { color: var(--poster-muted); margin-left: auto }
-.replay-key > * { display: inline-flex; align-items: center; gap: var(--space-1) }
-.replay-key > *::before { content: ""; background: var(--bar); width: 4px; height: 11px }
-.replay-key .empty { text-decoration: underline; text-underline-offset: 3px }
 
 .replay-scrub input {
   appearance: none;
@@ -619,11 +533,6 @@ a.replay-ask-doc:focus-visible .replay-ask-title {
   .replay-counts { gap: var(--space-3) }
   .replay-counts .figure { gap: var(--space-1) }
   .replay-controls { padding: var(--space-2) }
-  .replay-key { order: 1; width: 100%; justify-content: center }
   .replay-buttons { gap: 0 }
   .replay-stage .replay-canvas { height: clamp(260px, 100svh - 555px, 480px) }
-  .replay-sky { object-fit: cover }
-  .replay-deck { gap: var(--space-1) }
-  .replay-deck .replay-play { min-width: 5rem }
-  .replay-deck button, .replay-deck select { min-height: 40px }
 }
