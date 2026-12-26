@@ -178,7 +178,7 @@ func (s *Service) BundleTokens(ctx context.Context, slug string) ([]store.Token,
 	if err != nil {
 		return nil, err
 	}
-	tokens, err := s.ListTokens(ctx)
+	tokens, err := s.tokens.ListTokens(ctx)
 	if err != nil {
 		return nil, err
 	}

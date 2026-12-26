@@ -56,7 +56,7 @@ func newFixture(t *testing.T) *fixture {
 		tokenWriter: {store.ScopeRead, store.ScopeWrite},
 		tokenAdmin:  {store.ScopeRead, store.ScopeWrite, store.ScopeAdmin},
 	} {
-		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
+		plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)
 		f.plain[name] = plain
 	}
@@ -66,7 +66,7 @@ func newFixture(t *testing.T) *fixture {
 // token authenticates a minted token by its profile name.
 func (f *fixture) token(t *testing.T, name string) *store.Token {
 	t.Helper()
-	tok, err := f.svc.Authenticate(t.Context(), f.plain[name])
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.plain[name])
 	require.NoError(t, err)
 	return tok
 }
@@ -374,7 +374,7 @@ func TestSchemas(t *testing.T) {
 	}{
 		keyPut:         {putSchema, []string{keyBundle, keyContent, fieldExpectedVersion, "items", keyPath}},
 		"edit":         {editSchema, []string{"all", "append", keyBundle, "clear", keyContent, "delete", fieldExpectedVersion, "find", "move", keyPath, "rename", "replace_with", "section", "set", "under"}},
-		toolTaskCreate: {schemaOf(toolTaskCreate), []string{"body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}},
+		toolTaskCreate: {schemaOf(toolTaskCreate), []string{"assign", "body", keyBundle, "depends_on", keyDescription, keyPath, keyTitle}}, // no citation, and the addressee since the task carries one
 	} {
 		var schema struct {
 			Properties map[string]any `json:"properties"`
@@ -421,7 +421,9 @@ func TestMemoryTools(t *testing.T) {
 	assert.Equal(t, false, again["created"])
 	assert.Equal(t, put[keyVersion], again[keyVersion])
 
-	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
+	// The keys the default leaves out are asked by fields (the five of the default are
+	// TestSearchAnswersListing's): the hit carries every one of them when named.
+	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3,"fields":["bundle","path","type","title","status","trust_tier","heading","score","version"]}`)
 	assert.Equal(t, "hybrid", search["mode"])
 	assert.NotContains(t, search, "truncated", "a small answer is not cut")
 	hits := search["hits"].([]any)
@@ -463,7 +465,7 @@ func TestMemoryTools(t *testing.T) {
 
 	// A restricted token is shown slugs, which are what the tools take.
 	f.put(t, "beta", "a", "---\ntype: Note\n---\nbeta\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	who = f.endpoint(t, restricted).must(toolMemoryWhoami, `{}`)
 	assert.Equal(t, false, who["all_bundles"])
@@ -1083,7 +1085,7 @@ func TestHealthTool(t *testing.T) {
 	// The restriction holds as on every read: a foreign bundle is not found
 	// and not listed; an unknown one answers the same way.
 	assert.Contains(t, e.fails(toolMemoryHealth, `{"bundle":"ghost"}`), "bundle not found: ghost; memory_whoami lists")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	r := &endpoint{t: t, url: served(t, f.srv), token: restricted}
 	assert.Contains(t, r.fails(toolMemoryHealth, `{"bundle":"empty"}`), "bundle not found: empty; memory_whoami lists")
@@ -1092,7 +1094,7 @@ func TestHealthTool(t *testing.T) {
 	assert.Equal(t, opsBundle, lines[0].(map[string]any)["bundle"])
 
 	// The scope it needs, and the group it lives in.
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryHealth, `{}`), `this token (write-only) has no "read" scope`)
 	nolint := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory}})), token: f.plain[tokenAdmin]}
@@ -1311,7 +1313,7 @@ func TestHealthReview(t *testing.T) {
 	assert.NotContains(t, e.must(toolMemoryHealth, `{}`), "review")
 
 	// The restriction holds as on every read: a foreign bundle answers as an unknown one.
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	r := &endpoint{t: t, url: served(t, f.srv), token: restricted}
 	_, err = f.svc.CreateBundle(t.Context(), tokenAdmin, "other", "Other", "Nothing in it")
@@ -1322,7 +1324,7 @@ func TestHealthReview(t *testing.T) {
 	// Over the byte budget the summary's rows go first — truncated, and where the whole of them is read —
 	// then the page loses candidates from its end, and the cursor follows the last one kept: the pages,
 	// end to end, are the review.
-	tok, err := f.svc.Authenticate(t.Context(), f.plain[tokenReader])
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.plain[tokenReader])
 	require.NoError(t, err)
 	h, revS, err := f.svc.ReviewHygiene(t.Context(), tok, opsBundle, service.ReviewAll)
 	require.NoError(t, err)
@@ -1528,7 +1530,7 @@ func TestTaskTools(t *testing.T) {
 	assert.Contains(t, reader.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/third","text":"x"}`), `no "write" scope`)
 	assert.Contains(t, e.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/ghost","text":"x"}`), "not found")
 	assert.Contains(t, e.fails(toolTaskNote, `{"bundle":"ops","path":"notes/plain","text":"x"}`), "not a task: notes/plain")
-	rivalPlain, _, err := f.svc.CreateToken(t.Context(), testCompany, "rival", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	rivalPlain, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "rival", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	rival := f.endpoint(t, rivalPlain)
 
@@ -2111,7 +2113,7 @@ func TestMemoryChanges(t *testing.T) {
 		assert.Equal(t, opsBundle, r.(map[string]any)[keyBundle])
 	}
 	assert.Contains(t, e.fails(toolMemoryChanges, `{"bundle":"ghost"}`), "Error: memory_changes: capsa: bundle not found: ghost")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	rw := f.endpoint(t, restricted)
 	assert.Contains(t, rw.fails(toolMemoryChanges, `{"bundle":"beta"}`), "bundle not found: beta", "a foreign bundle answers as unknown")
@@ -2210,7 +2212,7 @@ func TestMemoryChangesOfOneConcept(t *testing.T) {
 	// A restricted token: a foreign bundle answers as unknown; its own
 	// bundle's concept is answered.
 	f.put(t, "beta", "hosts/b", "---\ntype: Note\n---\nX.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	rw := f.endpoint(t, restricted)
 	assert.Contains(t, rw.fails(toolMemoryChanges, `{"since":0,"bundle":"beta","path":"hosts/b"}`), "bundle not found: beta", "a foreign bundle answers as unknown")
@@ -2301,7 +2303,7 @@ func TestMemoryChangesSinceTime(t *testing.T) {
 	// page never shows a foreign bundle's change, and a foreign bundle
 	// named answers as unknown.
 	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	rw := f.endpoint(t, restricted)
 	feed := rw.must(toolMemoryChanges, `{"since_time":"2020-01-01T00:00:00Z","limit":500}`)
@@ -2736,7 +2738,7 @@ func TestMemoryGetSectionAndVersion(t *testing.T) {
 
 	// A bundle the token may not read answers as unknown, whatever is asked of the concept.
 	f.put(t, "beta", "notes/a", "---\ntype: Note\n---\nB.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	rw := f.endpoint(t, restricted)
 	for _, args := range []string{`"section":"Steps"`, `"version":1`, `"version":1,"section":"Steps"`} {

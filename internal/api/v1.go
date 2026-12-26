@@ -27,11 +27,9 @@ const V1Prefix = "/api/v1"
 // APIVersion names the API's contract: the index answers it, and the document's info.version carries it.
 const APIVersion = "v1"
 
-// The document's tags: the kind of resource a line of the table is about.
-const (
-	kindConcepts = "concepts"
-	kindTasks    = "tasks"
-)
+// The document's tag of a concept's line: the kind of resource a line of the table is about. A plugin's
+// tag is the plugin's own, spelled in its package.
+const kindConcepts = "concepts"
 
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
@@ -40,10 +38,6 @@ const defaultPageDoc = "0: the default page"
 // and its versions. They count no opening and no show either way, and answer the same: the journal's
 // row is all the parameter takes, as on the concept's GET.
 const inspectFactDoc = "true: a look, not a use — the call leaves no row in the journal; false or absent: a row is written. The answer is the same either way, and this route counts no opening and no show. Any other value is refused"
-
-// tasksOffDoc is what the document says of every tasks line: the routes are the tasks plugin's, and are
-// gone while it is off.
-const tasksOffDoc = "404 while the tasks plugin is off"
 
 // queryDescription is what the document says of q: the service's bound, read
 // from it, so the two cannot drift apart.
@@ -208,11 +202,37 @@ func (rt route) of(group string) route { //nolint:gocritic // hugeParam: a line 
 	return rt
 }
 
+// extensionRoutes is the rows of the plugin that owns the group, at their place in the table — the model
+// of the MCP's extensionLines. The plugin's Routes is asked for the door itself, every row is set under the
+// plugin's group — the lines are joined under it, and gates mounts them by the plugin's state — and the
+// rows are answered as the plugin gave them, in its order: the table's order, the index's and the
+// document's do not move. A group no plugin owns, an entry unattached or one giving no Routes answers
+// none. The table is built per call, as the index and the document ask it: a plugin attached or detached
+// is read at the next call.
+func (h *Handler) extensionRoutes(group string) []route {
+	for _, entry := range plugin.All {
+		if entry.Group != group {
+			continue
+		}
+		ext, ok := entry.Ext.(Routes)
+		if !ok {
+			return nil
+		}
+		rows := ext.Routes(h)
+		for i := range rows {
+			rows[i].group = group
+		}
+		return rows
+	}
+	return nil
+}
+
 // routes is the one table of routes: /api/admin mounts every line of its own — the installation's behind
 // admin, the console's behind read or write —; /api/v1 mounts the lines with v1. The table's order is the
-// admin API's.
+// admin API's. A plugin's rows stand at their place by one spread — extensionRoutes —, built per call as
+// the table is: the index, the document and Patterns() read them there.
 func (h *Handler) routes() []route {
-	return []route{
+	table := []route{ //nolint:prealloc // the table's literal; a plugin's rows and the tokens' lines join it after
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		// The base under an owner's hand: its deletion, its record, its members and its tokens (owner.go).
@@ -223,7 +243,7 @@ func (h *Handler) routes() []route {
 		consoleOnly("DELETE", "/bundles/{slug}/members/{login}", store.ScopeRead, h.removeMember).byOwner(),
 		consoleOnly("GET", "/bundles/{slug}/tokens", store.ScopeRead, h.bundleTokens).byOwner(),
 		both("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle imported: a tar archive in gzip in the body, unpacked and imported as a directory on the server would be", kind: "bundles", archive: true,
-			answer: reflect.TypeFor[*service.ImportStats](),
+			answer: reflect.TypeFor[*importAnswer](),
 			query: []queryDoc{{"prune", typeBoolean, "remove the concepts the archive no longer holds: true or 1"}, {"wrap", typeBoolean, "turn the plain markdown files (no type) into concepts: true or 1"},
 				{"yes", typeBoolean, "let prune delete more than a tenth of what an import gave, and store a file that conflicts with what capsa holds: true or 1"},
 				{"allow-secrets", typeBoolean, "store the archive although a line of it looks like a secret: true or 1"}, {"exclude", typeString, "a name at any depth or a directory with its tree, left out; repeats"}},
@@ -325,31 +345,9 @@ func (h *Handler) routes() []route {
 			refuses: "a reason that is none of the review's, a limit outside 1 to 100, the reviewed list of another reason"}).of(plugin.GroupLint),
 		adminOnly("POST", "/bundles/{slug}/review/seen", h.markReview),
 		adminOnly("DELETE", "/bundles/{slug}/review/seen", h.unmarkReview),
-		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{refuses: tasksOffDoc, summary: "A bundle's tasks, one page", kind: kindTasks, answer: reflect.TypeFor[taskListView](),
-			query: []queryDoc{{keyStatus, typeString, "one status"}, {"prefix", typeString, "the paths under it"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped"}}}).of(plugin.GroupTasks),
-		consoleOnly("GET", "/bundles/{slug}/tasks/board", store.ScopeRead, h.taskBoard).of(plugin.GroupTasks),
-		consoleOnly("POST", "/bundles/{slug}/tasks/move", store.ScopeWrite, h.taskMove).of(plugin.GroupTasks),
-		consoleOnly("GET", "/bundles/{slug}/tasks/edit", store.ScopeRead, h.taskForm).of(plugin.GroupTasks),
-		consoleOnly("POST", "/bundles/{slug}/tasks/edit", store.ScopeWrite, h.taskEdit).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks", store.ScopeWrite, h.createTask, &opDoc{refuses: tasksOffDoc, summary: "A task created", kind: kindTasks, status: http.StatusCreated,
-			body: reflect.TypeFor[taskCreateBody](), answer: reflect.TypeFor[taskCreatedView]()}).of(plugin.GroupTasks),
-		// A transition names its action in the path and the task in the body:
-		// a task's path cannot be followed by a literal.
-		both("POST", "/bundles/{slug}/tasks/claim", store.ScopeWrite, h.claimTask, &opDoc{refuses: tasksOffDoc, summary: "A task claimed, and the lease renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/claim-next", store.ScopeWrite, h.claimNextTask, &opDoc{refuses: tasksOffDoc, summary: "The next ready task claimed; task null when none is", kind: kindTasks,
-			body: reflect.TypeFor[claimNextBody](), answer: reflect.TypeFor[claimView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, h.renewTask, &opDoc{refuses: tasksOffDoc, summary: "The lease of a claimed task renewed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[claimView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, h.completeTask, &opDoc{refuses: tasksOffDoc, summary: "A claimed task completed", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, h.failTask, &opDoc{refuses: tasksOffDoc, summary: "A claimed task failed, with its reason", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, h.releaseTask, &opDoc{refuses: tasksOffDoc, summary: "A claimed task released; an optional handoff is left in its journal", kind: kindTasks, body: reflect.TypeFor[taskReleaseBody](), answer: reflect.TypeFor[taskReleaseView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, h.cancelTask, &opDoc{refuses: tasksOffDoc, summary: "An open task cancelled", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, h.reopenTask, &opDoc{refuses: tasksOffDoc, summary: "A closed task reopened", kind: kindTasks, body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskTransitionView]()}).of(plugin.GroupTasks),
-		consoleOnly("POST", "/bundles/{slug}/tasks/reorder", store.ScopeWrite, h.reorderTask).of(plugin.GroupTasks),
-		// The journal of a task: the path is in the query and in the body.
-		both("GET", "/bundles/{slug}/tasks/notes", store.ScopeRead, h.listTaskNotes, &opDoc{refuses: tasksOffDoc, summary: "A page of a task's journal, the newest note first", kind: kindTasks, answer: reflect.TypeFor[taskNotesView](),
-			query: []queryDoc{{keyPath, typeString, "the task's path"}, {"before", typeInteger, "the id of the note the page follows; 0 the head"}, {paramLimit, typeInteger, defaultPageDoc}}}).of(plugin.GroupTasks),
-		both("POST", "/bundles/{slug}/tasks/notes", store.ScopeWrite, h.addTaskNote, &opDoc{refuses: tasksOffDoc, summary: "A note appended to a task's journal", kind: kindTasks, status: http.StatusCreated,
-			body: reflect.TypeFor[taskRef](), answer: reflect.TypeFor[taskNoteView]()}).of(plugin.GroupTasks),
+	}
+	table = append(table, h.extensionRoutes(plugin.GroupTasks)...)
+	table = append(table,
 		forAnySession("GET", "/tokens", h.listTokens),
 		forAnySession("POST", "/tokens", h.createToken),
 		forAnySession("DELETE", "/tokens/{id}", h.revokeToken),
@@ -413,7 +411,8 @@ func (h *Handler) routes() []route {
 		both("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deleteConcept, &opDoc{summary: "A concept put in the trash — hidden from every read, restorable — or, with superseded_by, deprecated and kept readable (memory_deprecate)", kind: kindConcepts,
 			answer: reflect.TypeFor[*service.ConceptView](), noContent: true,
 			query: []queryDoc{{keySupersededBy, typeString, "the replacement's path — the concept is deprecated, kept and readable, with none when the value is empty; without the parameter the concept goes to the trash, and the answer has no body"}, {keyExpectedNumber, typeInteger, "the stored version the write expects, 1 or more; absent is no check"}}}),
-	}
+	)
+	return table
 }
 
 // doorKey is the context key naming the API a request came through.
@@ -473,7 +472,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 		if tok != nil && rt.scope != "" && !tok.HasScope(rt.scope) {
 			continue
 		}
-		if !h.svc.HoldsGroup(tok, rt.group) { // the door answers a route of a group the token lacks 403
+		if !h.svc.Console().HoldsGroup(tok, rt.group) { // the door answers a route of a group the token lacks 403
 			continue
 		}
 		if _, off := h.pluginOff(rt.group); off { //nolint:contextcheck // held in memory // the door answers a route of a plugin that is off 404
@@ -561,13 +560,15 @@ type taskCreateBody struct {
 	DependsOn []string `json:"depends_on"`
 }
 
-// taskCreatedView is the creation's answer.
+// taskCreatedView is the creation's answer; assign is the addressee the task stands with — absent when
+// the task is addressed to nobody.
 type taskCreatedView struct {
 	Bundle  string `json:"bundle"`
 	Path    string `json:"path"`
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	Assign  string `json:"assign,omitempty"`
 }
 
 // claimView is the answer of a claim, a claim-next and a renewal: the task
@@ -582,24 +583,28 @@ type taskListView struct {
 	NextCursor string             `json:"next_cursor"`
 }
 
-// taskTransitionView is the answer of a transition: what changed.
+// taskTransitionView is the answer of a transition: what changed, and the addressee the task stands with
+// after it — absent when the task is addressed to nobody.
 type taskTransitionView struct {
 	Bundle  string `json:"bundle"`
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
+	Assign  string `json:"assign,omitempty"`
 }
 
 // taskReleaseView is the answer of a release: what changed — the four
 // fields of every transition — and, when the body carried a handoff, the
 // note the release wrote, as the task_update tool names one. The text is
-// the caller's own; the answer does not echo it.
+// the caller's own; the answer does not echo it. assign is the addressee the
+// task stands with, as every transition's answer names it.
 type taskReleaseView struct {
 	Bundle  string           `json:"bundle"`
 	Path    string           `json:"path"`
 	Status  string           `json:"status"`
 	Version int              `json:"version"`
 	Note    *taskReleaseNote `json:"note,omitempty"`
+	Assign  string           `json:"assign,omitempty"`
 }
 
 // taskReleaseNote is where a handoff sits in the task's journal.
@@ -620,3 +625,19 @@ type taskNoteView struct {
 	Path   string         `json:"path"`
 	Note   store.TaskNote `json:"note"`
 }
+
+// The tasks' types by the names the plugin's rows speak — aliases, never moves: the document's schema is
+// derived from the type, so it is the same.
+type (
+	TaskListView       = taskListView
+	TaskCreatedView    = taskCreatedView
+	ClaimView          = claimView
+	TaskTransitionView = taskTransitionView
+	TaskReleaseView    = taskReleaseView
+	TaskNotesView      = taskNotesView
+	TaskNoteView       = taskNoteView
+	TaskCreateBody     = taskCreateBody
+	ClaimNextBody      = claimNextBody
+	TaskRef            = taskRef
+	TaskReleaseBody    = taskReleaseBody
+)

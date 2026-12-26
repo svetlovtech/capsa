@@ -160,7 +160,7 @@ func TestTheGaugesOfTheStoreAreReadAtAScrape(t *testing.T) {
 	scrape := func() map[string]float64 {
 		return parseScrape(t, ask(t, h, http.MethodGet, "/metrics", "", metricsInside, "127.0.0.1:8116").Body.String())
 	}
-	_, writer, err := bare.svc.CreateToken(context.Background(), "test", "gauges", []string{store.ScopeWrite}, nil)
+	_, writer, err := bare.svc.Tokens().CreateToken(context.Background(), "test", "gauges", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	before := scrape()
 	_, _, err = bare.svc.PutConcept(context.Background(), writer, "gauges", "notes/waiting",

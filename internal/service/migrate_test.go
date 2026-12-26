@@ -187,8 +187,8 @@ func homeConcepts(t *testing.T, home store.Store, slug string) int {
 func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	slugs := []string{"older-a", "older-b"}
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -204,7 +204,7 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	for _, slug := range slugs {
 		before[slug] = exportOf(t, older, slug)
 	}
-	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() {
 		_ = svc.CloseBaseStores()
 		for _, slug := range slugs {
@@ -297,7 +297,7 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 func TestMigrateBasesIsRefusedByARoleWithoutCREATEDB(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	_, err := older.CreateBundle(ctx, "agent", "older", "", "")
@@ -325,7 +325,7 @@ func TestMigrateBasesIsRefusedByARoleWithoutCREATEDB(t *testing.T) {
 	require.NoError(t, err)
 	asRole.User = url.User(limited)
 	theirs := teststore.StoreOnDSN(t, asRole.String())
-	svc := New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: asRole.String()})
+	svc := New(theirs, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: asRole.String()})
 
 	plan, err := svc.MigrateBases(ctx, "cli:migrate-bases", nil, false)
 	require.NoError(t, err, "the dry run asks no right")
@@ -370,11 +370,11 @@ func waitForWaiters(t *testing.T, db *sql.DB, n int) {
 // move queues at it, the write behind the move.
 func TestAWriteThatWaitsForABaseMoveLandsInTheBasesDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	cases := []struct {
 		name  string
@@ -439,10 +439,10 @@ func TestAWriteThatWaitsForABaseMoveLandsInTheBasesDatabase(t *testing.T) {
 // the write again where the registry names. The order is made by locks alone, as the write's above.
 func TestATasksClaimAndRenewalThatWaitForABaseMoveLandInTheBasesDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
-	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	worker := token(t, svc, store.ScopeWrite)
 	cases := []struct {
@@ -564,15 +564,15 @@ func (m *moveAfterRead) RenewTaskLease(ctx context.Context, baseID string, conce
 // ErrTaskNotClaimed: a lease lost in the window of a move.
 func TestARenewalWhoseBaseMovedAfterTheTasksReadIsMadeInTheBasesDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	const slug = "older-window"
 	b, err := older.CreateBundle(t.Context(), "agent", slug, "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	seam := &moveAfterRead{Store: home}
-	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	worker := token(t, svc, store.ScopeWrite)
 	ctx := t.Context()
@@ -651,11 +651,11 @@ func (m *moveAfterLease) ReleaseTaskLease(ctx context.Context, baseID string, co
 // it ran out, and the task — open again — could not be claimed meanwhile.
 func TestALeaseIsReleasedInTheBasesDatabaseWhenItsBaseMovedAfterTheTasksRead(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	seam := &moveAfterLease{Store: home}
-	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	worker := token(t, svc, store.ScopeWrite)
 	cases := []struct {
@@ -682,7 +682,7 @@ func TestALeaseIsReleasedInTheBasesDatabaseWhenItsBaseMovedAfterTheTasksRead(t *
 			ctx := t.Context()
 			b, err := older.CreateBundle(ctx, "agent", tc.slug, "", "")
 			require.NoError(t, err)
-			dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+			teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 			_, err = svc.TaskCreate(ctx, worker, tc.slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
 			require.NoError(t, err)
 			_, err = svc.ClaimTask(ctx, worker, tc.slug, "tasks/one", "")
@@ -748,15 +748,15 @@ func (m *moveAfterClaim) ReleaseTaskLease(ctx context.Context, baseID string, co
 // as claimed until it ran out.
 func TestAClaimUndoneAfterItsBaseMovedLeavesNoLeaseInTheBasesDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	const slug = "window-claim"
 	b, err := older.CreateBundle(t.Context(), "agent", slug, "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	seam := &moveAfterClaim{Store: home}
-	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	worker := token(t, svc, store.ScopeWrite)
 	ctx := t.Context()
@@ -798,11 +798,11 @@ type moveBeforeQueue struct {
 	answered error
 }
 
-func (m *moveBeforeQueue) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
+func (m *moveBeforeQueue) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bundle, prefix, account, tokenID string, who store.Claimant, lease time.Duration, opts ...store.SendOption) (store.ClaimedTaskRow, bool, error) {
 	if m.armed.CompareAndSwap(true, false) {
 		m.moved()
 	}
-	got, ok, err := m.Store.ClaimNextReadyTaskIn(ctx, b, prefix, tokenID, who, lease, opts...)
+	got, ok, err := m.Store.ClaimNextReadyTaskIn(ctx, b, prefix, account, tokenID, who, lease, opts...)
 	m.answered = err
 	return got, ok, err
 }
@@ -815,12 +815,12 @@ func (m *moveBeforeQueue) ClaimNextReadyTaskIn(ctx context.Context, b *store.Bun
 // there at once. None leaves a lease live or a status unwritten past the caller's retry.
 func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	afterRead := &moveAfterRead{Store: home}
 	beforeQueue := &moveBeforeQueue{Store: afterRead}
-	svc := New(beforeQueue, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(beforeQueue, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	worker := token(t, svc, store.ScopeWrite)
 	cases := []struct {
@@ -898,7 +898,7 @@ func TestATaskTransitionInTheWindowOfABaseMoveLeavesNothing(t *testing.T) {
 			ctx := t.Context()
 			b, err := older.CreateBundle(ctx, "agent", tc.slug, "", "")
 			require.NoError(t, err)
-			dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+			teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 			_, err = svc.TaskCreate(ctx, worker, tc.slug, TaskInput{Path: "tasks/one", Title: "one", Body: "do one"})
 			require.NoError(t, err)
 			if tc.claimed {
@@ -948,15 +948,15 @@ func (m *moveAfterExpire) ExpireTaskLeases(ctx context.Context, limit int) ([]st
 // No lease stays live and no status stays unwritten past the janitor's own next pass.
 func TestTheJanitorsPassAfterABaseMovedWritesTheTaskBackOnItsNextPass(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	const slug = "window-janitor"
 	b, err := older.CreateBundle(t.Context(), "agent", slug, "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	seam := &moveAfterExpire{Store: home}
-	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(seam, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	worker := token(t, svc, store.ScopeWrite)
 	ctx := t.Context()
@@ -1072,8 +1072,8 @@ func TestOneRunOfTheBasesMoveStandsInAnInstallationAtATime(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	second := teststore.StoreOnDSN(t, dsn)
 	ctx := t.Context()
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	const slug = "older-a"
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -1095,7 +1095,7 @@ func TestOneRunOfTheBasesMoveStandsInAnInstallationAtATime(t *testing.T) {
 	// the store is answered a transaction of the test's own takes a table the copy writes, and the copy waits there.
 	let := make(chan *sql.Tx, 1)
 	var opens atomic.Int32
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	opening := func(ctx context.Context, name string) (store.Store, error) {
 		if opens.Add(1) == 1 {
 			own, err := sql.Open("pgx", mustInDatabase(t, dsn, name))
@@ -1180,7 +1180,7 @@ func (r *rereadFails) GetBundle(context.Context, string) (*store.Bundle, error) 
 // never answers a base in a database whose name it does not know.
 func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
 	home, _, _ := teststore.StoreOnDB(t)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	const slug = "older-a"
 	older := New(home, nil, logger, Config{})
 	_, err := older.CreateBundle(t.Context(), "agent", slug, "Older", "d")
@@ -1202,13 +1202,13 @@ func TestAMovedBaseWhoseRereadFailedStopsTheRun(t *testing.T) {
 // the HTTP API streams alike. The head an export of the base answers is its own log's: the next one starts there.
 func TestAnExportSinceOfAMovedBaseWritesWhatChangedBeforeTheMove(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	b, err := older.CreateBundle(t.Context(), "agent", "older", "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/one", noteOf("older", "one"))
 	require.NoError(t, err)
 	// The cursor of a whole export, and a change after it — the file the next export by --since writes.
@@ -1216,7 +1216,7 @@ func TestAnExportSinceOfAMovedBaseWritesWhatChangedBeforeTheMove(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = older.PutConcept(t.Context(), writer, "older", "notes/one", noteOf("older", "one")+"\nChanged before the move.\n")
 	require.NoError(t, err)
-	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	moved, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", []string{"older"}, true)
 	require.NoError(t, err)
@@ -1268,8 +1268,8 @@ func (b *begunSink) PutFile(string, int64, io.Reader) error { return nil }
 func TestMigrateBasesMovesABasePastTheListingBound(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	standTemplate(t, db, dsn)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	teststore.StandTemplate(t, db, dsn)
+	logger := slog.New(slog.DiscardHandler)
 	older := New(home, nil, logger, Config{})
 	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	const named = "older-named"
@@ -1283,7 +1283,7 @@ func TestMigrateBasesMovesABasePastTheListingBound(t *testing.T) {
 	_, err = home.ListBundles(ctx, "")
 	require.ErrorIs(t, err, store.ErrListingBounded, "the registry is past the listing's bound")
 
-	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn), HomeURL: dsn})
+	svc := New(home, nil, logger, Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn), HomeURL: dsn})
 	t.Cleanup(func() {
 		_ = svc.CloseBaseStores()
 		b, err := home.GetBundle(context.Background(), named)

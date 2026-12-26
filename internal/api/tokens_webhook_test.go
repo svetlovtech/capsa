@@ -61,7 +61,7 @@ func TestATokensWebhookOnTheAdminAPI(t *testing.T) {
 	assert.Equal(t, id, r.obj()["id"])
 
 	// Without the admin scope the door is closed; an unknown token is 404.
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, "PUT", "/api/admin/tokens/"+id+"/webhook", reader, `{"url":"`+address+`"}`).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "PUT", "/api/admin/tokens/no-such-id/webhook", jwt, `{"url":"`+address+`"}`).status)

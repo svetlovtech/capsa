@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/teststore"
 	"github.com/svetlovtech/capsa/okf"
 	"github.com/svetlovtech/capsa/sdk"
 	"github.com/svetlovtech/capsa/sdk/sdctest"
@@ -210,7 +211,7 @@ func TestAPluginsAuditRowGoesToTheBundlesDatabaseOrNowhere(t *testing.T) {
 	_, home, dsn, own, _ := twoLogs(t)
 	ctx := t.Context()
 	by := sdk.Caller{ID: "tok-plugin", Name: "plugin", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	open, shut := baseOpener(t, dsn), true
+	open, shut := teststore.BaseOpener(t, dsn), true
 	gated := func(ctx context.Context, database string) (store.Store, error) {
 		if shut && database == own.Database {
 			return nil, errors.New("the database was dropped by hand")

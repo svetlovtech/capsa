@@ -37,13 +37,10 @@ const (
 
 // The reader's refusals. ErrNoVectorsFile: the directory holds no sidecar — an
 // export made without --vectors. ErrVectorsFormat: another format or version —
-// nothing is taken. ErrVectorsRefused: a line that does not parse, or a vector
-// that cannot be stored; the reading ended there, and what came before is the
-// caller's to take.
+// nothing is taken.
 var (
-	ErrNoVectorsFile  = errors.New("capsa: no vectors file")
-	ErrVectorsFormat  = errors.New("capsa: another vectors format")
-	ErrVectorsRefused = errors.New("capsa: a vectors line refused")
+	ErrNoVectorsFile = errors.New("capsa: no vectors file")
+	ErrVectorsFormat = errors.New("capsa: another vectors format")
 )
 
 // vectorsHeader is the sidecar's first line: the format, its version, the

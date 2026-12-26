@@ -202,7 +202,7 @@ func (h *Handler) listAssets(w http.ResponseWriter, r *http.Request) {
 
 // assetReadError is what the read door answers of an asset's refusal: no store set 503, naming the setting.
 // A path that is no asset — unknown, in the trash, a concept of another type — and bytes the store holds
-// not are a store.ErrNotFound: 404, named, as respond gives it.
+// not are a service.ErrNotFound: 404, named, as respond gives it.
 func assetReadError(err error) error {
 	if errors.Is(err, filestore.ErrNoStore) {
 		return &httpx.StatusError{Code: http.StatusServiceUnavailable, Message: err.Error()}

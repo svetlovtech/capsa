@@ -4,6 +4,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/sdk"
+
+	"github.com/svetlovtech/capsa/internal/mcp/hub"
 )
 
 // The byte budget: no tool answer is larger than MaxResultBytes once encoded as JSON. What reaches the
@@ -36,6 +38,13 @@ func (s *Server) cut(text string, offset, limit, avail int) cutResult {
 	c := cutResult{size: len(text)}
 	if limit <= 0 || limit > s.opts.MaxResultBytes {
 		limit = s.opts.MaxResultBytes
+	}
+	// The window begins whole: an offset handed in may stand inside a
+	// character, and a part taken there would open with U+FFFD — the split
+	// the cut never makes at its end, below. The offset moves back to that
+	// character's start; an offset at the text's end takes no step.
+	for offset > 0 && offset < len(text) && !utf8.RuneStart(text[offset]) {
+		offset--
 	}
 	rest := text[offset:]
 	c.part = rest
@@ -86,23 +95,8 @@ func fitRows[T any](s *Server, rows []T, build func([]T) any) []T {
 	return FitRowsTo(s.opts.MaxResultBytes, rows, build)
 }
 
-// FitRowsTo is fitRows under a byte budget given — the hub's is not a Server's, and a plugin's handler has the
-// budget through the Door and no server. Nothing else is read of the budget: a caller with one and no server
-// fits its rows here. The rows are fitted, never the envelope: an answer whose empty build is over maxBytes
-// is returned empty, and the caller refuses that case before it fits — naming the budget.
+// FitRowsTo is the fitting of rows under a byte budget given, as internal/mcp/hub declares it: a
+// plugin's handler has the budget through the Door and no server.
 func FitRowsTo[T any](maxBytes int, rows []T, build func([]T) any) []T {
-	fits := func(v any) bool { return sdk.FitsBudget(v, maxBytes) }
-	if fits(build(rows)) {
-		return rows
-	}
-	lo, hi := 0, len(rows) // the answer only grows with the row count
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if fits(build(rows[:mid])) {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	return rows[:lo]
+	return hub.FitRowsTo(maxBytes, rows, build)
 }

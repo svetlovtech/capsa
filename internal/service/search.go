@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -217,6 +220,12 @@ type searchState struct {
 	vecScore map[hitKey]float32
 	// similar says the nearest words answered: no leg found a row.
 	similar bool
+	// asWritten says the plain index answered: the normalised words found no row, and the text was asked as written.
+	// Its score is another index's than the base's history: judged by no line and kept by no history.
+	asWritten bool
+	// threshold is the base's line for a word answer — the fifth percentile of its history (wordThreshold) —
+	// and zero when the base has none: under it a best BM25 score is the answer's doubt.
+	threshold float32
 	// vectors and words are the legs' answers as they came from a store, before any fusion: read when one leg
 	// failed in one database and not in another (mergeStates).
 	vectors, words []store.Hit
@@ -228,12 +237,91 @@ type searchState struct {
 	stores map[string]*store.BundleDatabase
 }
 
+// answered names the answer's mode where the single answer is built, after the merge: the word search's where the
+// words as written are what answered — their rows stand under `fts` — and the state's elsewhere. A state's mode is
+// the merge's contract, the legs that answered in its database, which a fallback of an empty answer leaves as it
+// found it; the answer's mode is what Result.Mode names, what the reranker's switch reads and the query log's row
+// keeps.
+func (st *searchState) answered() {
+	if st.asWritten {
+		st.mode = modeFTS
+	}
+}
+
 // FallbackSimilar is what Result.Similar says when the nearest words answered.
 const FallbackSimilar = "similar"
 
-// Search ranks the chunks of the allowed bundles against the query. Every
-// call is logged but a search the server made on its own (Query.Unlogged).
+// search is the search: its twenty methods stand on it — the legs and their fusion, the reranker and the view —
+// and it holds what they read: the home's store, the logger, the seven settings as New made them, the bases'
+// setting, and the calls that cross into other families, each behind a one-method interface. Nothing of it is
+// *Service: the provider is read through providerSource at the call, as the indexing reads the service's.
+type search struct {
+	repo   store.Store
+	logger *slog.Logger
+	// maxLimit, defaultLimit, rerankCandidates, rerankMinScore, rerankWords and rerankVector are the settings the
+	// search reads, as New normalized them; reranker is the configured reranker, nil when there is none.
+	maxLimit         int
+	defaultLimit     int
+	rerankCandidates int
+	rerankMinScore   float32
+	rerankWords      bool
+	rerankVector     bool
+	reranker         rerank.Provider
+	// perBase says the bases live in a database of their own: a search that names no base asks every base's.
+	perBase bool
+	// The crosses: one method each, satisfied by *Service as New feeds them.
+	providers providerSource
+	bundles   bundleResolver
+	bases     everyBaseLister
+	batches   batchHolder
+	stores    storeHolder
+	identity  vectorIdentity
+	shown     shownCounter
+	counted   searchCounter
+	// breakers is the provider's breaker: the failures that time can change, and the pause they open.
+	breakers *breaker
+	// thresholds are the bases' lines for a word answer, by the id of the base ("" the searches of every base),
+	// read from the query log at thresholdsAt and standing wordThresholdSpan: a search inside the span reads the
+	// memory alone. thresholdsMu keeps the two. now is the clock they are read by.
+	thresholdsMu sync.Mutex
+	thresholds   map[string]float32
+	thresholdsAt time.Time
+	now          func() time.Time
+}
+
+// shownCounter grows the reads of the concepts a search showed: the service's countShown. The search asks for that
+// one method.
+type shownCounter interface {
+	countShown(ctx context.Context, batches []readBatch)
+}
+
+// searchCounter counts one answered search: the service's countSearch. The search asks for that one method.
+type searchCounter interface {
+	countSearch(door, mode, fallbackClass string)
+}
+
+// newSearch makes the search over what its methods read: the settings as New normalized them, and the service
+// behind the eight interfaces of the crosses.
+func newSearch(repo store.Store, logger *slog.Logger, maxLimit, defaultLimit, rerankCandidates int, rerankMinScore float32,
+	rerankWords, rerankVector bool, reranker rerank.Provider, perBase bool, providers providerSource, bundles bundleResolver,
+	bases everyBaseLister, batches batchHolder, stores storeHolder, identity vectorIdentity, shown shownCounter,
+	counted searchCounter) *search {
+	return &search{repo: repo, logger: logger, maxLimit: maxLimit, defaultLimit: defaultLimit,
+		rerankCandidates: rerankCandidates, rerankMinScore: rerankMinScore, rerankWords: rerankWords,
+		rerankVector: rerankVector, reranker: reranker, perBase: perBase, providers: providers, bundles: bundles,
+		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted,
+		breakers: newBreaker(), now: time.Now}
+}
+
+// Search is the search's method, reached through the service: it ranks the chunks of the allowed bundles against
+// the query, and every call is logged but a search the server made on its own (Query.Unlogged).
 func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
+	return s.search.Search(ctx, tok, q)
+}
+
+// Search ranks the chunks of the allowed bundles against the query: the legs, their fusion, the reranker, the cut
+// to the limit and the listing. Every call is logged but a search the server made on its own (Query.Unlogged).
+func (s *search) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
 	start := time.Now()
 	text, cutFrom, err := q.textOf()
 	if err != nil {
@@ -251,9 +339,14 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if err != nil {
 		return nil, err
 	}
+	st.answered()
+	// The line of the base the words are judged by: read once for the answer, whatever leg gave it — only a
+	// word answer is judged (wordDoubt).
+	st.threshold = s.baseThreshold(ctx, filter.BundleID)
 	st.keepStale(filter.Stale, start)
 	s.rerankStage(ctx, text, &st, q, limit)
 	st.order(text, limit)
+	st.nearestOnly()
 	res := s.hitsView(&st, start)
 	if err := s.listing(ctx, &st, res, text); err != nil {
 		return nil, err
@@ -261,8 +354,8 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	res.QueryRunes = cutFrom
 	if !q.Unlogged {
 		s.logSearch(ctx, tok, text, filter.BundleID, &st, len(res.Hits), res.LowConfidence, start)
-		s.countShown(ctx, shownBatches(&st, res))
-		s.countSearch(q.Door, st.mode, st.fallbackClass)
+		s.shown.countShown(ctx, shownBatches(&st, res))
+		s.counted.countSearch(q.Door, st.mode, st.fallbackClass)
 	}
 	return res, nil
 }
@@ -305,15 +398,19 @@ func cutToRunes(s string, n int) string {
 // logSearch writes what ends a search — a row of the query log and the token's `last_used_at` —
 // and neither is awaited: a flush of the write-ahead log on every search cost 78.5 ms p50 against
 // 12.9 (2026-12-05). Nothing reads either back to decide anything.
-func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
+func (s *search) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st *searchState, answered int, low bool, start time.Time) {
 	var top *float32
-	if len(st.hits) > 0 {
+	// An answer of the plain index keeps no best score: its BM25 is another index's, and a base's line is read from
+	// the normalised words' scores alone — the two are not one measure.
+	if len(st.hits) > 0 && !st.asWritten {
 		top = &st.hits[0].Score
 	}
 	// The row keeps the search's own signal: low with a result, and never without one. A reader of what
-	// the agents did not find takes a line for weak from this key alone.
+	// the agents did not find takes a line for weak from this key alone. The nearest words are kept apart:
+	// an answer of them alone found nothing, and it is no base's history of what its words find.
 	weak := answered > 0 && low
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits), &weak, store.Unawaited())
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, hitKeys(st.hits),
+		&store.QueryLogMarks{LowConfidence: weak, Similar: st.similar}, store.Unawaited())
 	// The token's last use is the journal's note (TokenUsed): once a minute for a token, never a write a search.
 }
 
@@ -337,11 +434,11 @@ func hitKeys(hits []store.Hit) []string {
 }
 
 // answerLimit is how many hits a search answers with: the limit asked for, 0 the default, nothing above MaxLimit.
-func (s *Service) answerLimit(n int) int {
+func (s *search) answerLimit(n int) int {
 	if n == 0 {
-		return s.cfg.DefaultLimit
+		return s.defaultLimit
 	}
-	return min(max(n, 1), s.cfg.MaxLimit)
+	return min(max(n, 1), s.maxLimit)
 }
 
 // shortErr keeps a provider error to one short line for logs and results.
@@ -359,15 +456,4 @@ func wrap(op string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", op, err)
-}
-
-// RefreshSearchStatistics makes the searches' statistics fresh through the store — in the home and in every base's
-// database of the registry, one after another, as every pass of a command that changes content —: the two commands
-// that change content — `capsa import` and `capsa index` — end with it, and nothing on the server calls it
-// (autovacuum is the database's own there). A role that may not run it is store.ErrAnalyzeDenied, in whichever
-// database it was refused; a database that cannot be opened is named and left out.
-func (s *Service) RefreshSearchStatistics(ctx context.Context) error {
-	return wrap("refresh the search statistics", s.walkDatabases(ctx, "refresh_search_statistics", func(ctx context.Context, repo store.Store, _ string) error {
-		return repo.RefreshSearchStatistics(ctx)
-	}))
 }

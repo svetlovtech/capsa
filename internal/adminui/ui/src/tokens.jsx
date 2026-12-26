@@ -160,7 +160,7 @@ function Minted({ minted, slugs, onClose }) {
         </div>
       )}
       <p className="help">
-        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bundles: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}. Tool
+        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bases: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}. Tool
         groups: {ownOrServer(minted.tools)}.
         {webhook && <> Webhook: {webhook.host}.</>}
       </p>
@@ -286,7 +286,7 @@ function MintForm({ slugs, onMinted, onError }) {
         None checked means read.
       </p>
       <div className="field">
-        <label htmlFor="tokens-bundles">Bundles</label>
+        <label htmlFor="tokens-bundles">Bases</label>
         <input
           id="tokens-bundles"
           type="text"
@@ -507,7 +507,7 @@ function TokensTable({ tokens, slugs, canSetWebhook, onRevoke, onWebhook }) {
             <th scope="col">Name</th>
             <th scope="col">Prefix</th>
             <th scope="col">Scopes</th>
-            <th scope="col">Bundles</th>
+            <th scope="col">Bases</th>
             <th scope="col">Webhook</th>
             <th scope="col">Created</th>
             <th scope="col">Last used</th>

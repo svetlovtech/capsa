@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/base64"
-	"io"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -54,11 +53,11 @@ func TestHygieneRoute(t *testing.T) {
 func duplicatesAPI(t *testing.T) (*http.ServeMux, *service.Service, string) {
 	t.Helper()
 	svc := service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim),
-		slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+		slog.New(slog.DiscardHandler), service.Config{})
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, mux, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, mux, methodPOST, "/api/admin/bundles", admin, `{"slug":"else"}`).status)
@@ -91,7 +90,7 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates", f.writer, "").status, "a token without read")
 
 	h, svc, admin := duplicatesAPI(t)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for _, door := range []struct{ name, path, jwt string }{
 		{"the admin API", "/api/admin/bundles/ops/hygiene/duplicates?limit=1", admin},
@@ -131,7 +130,7 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?limit=-1", admin, "").status, "a negative limit answers the same page as one above a hundred")
 
 	// The token's restriction: another bundle's is not found; its own answers.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-reader", []string{store.ScopeRead}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-reader", []string{store.ScopeRead}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates", restricted, "").status)
 	r = call(t, h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates?limit=1", restricted, "")
@@ -166,7 +165,7 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates?cursor="+cursor, restricted, "").status)
 
 	// The line is of the lint group: a token whose groups leave it out is refused on both doors.
-	lintless, _, err := svc.CreateTokenWithGroups(t.Context(), nameTest, "no-lint", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil, []string{"memory"})
+	lintless, _, err := svc.Tokens().CreateTokenWithGroups(t.Context(), nameTest, "no-lint", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil, []string{"memory"})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates", lintless, "").status)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates", lintless, "").status)

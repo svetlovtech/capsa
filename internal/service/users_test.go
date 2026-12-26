@@ -10,7 +10,6 @@ import (
 	"go/parser"
 	"go/printer"
 	gotoken "go/token" // the package has its `token`: a credential of the tests
-	"io"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -42,7 +41,7 @@ func throttled(t *testing.T, svc *Service) *fakeClock {
 
 func addUser(t *testing.T, svc *Service, login string) *store.User {
 	t.Helper()
-	u, err := svc.AddUser(context.Background(), "cli:user", login, testPassword)
+	u, err := svc.console.AddUser(context.Background(), "cli:user", login, testPassword)
 	require.NoError(t, err)
 	return u
 }
@@ -201,24 +200,24 @@ func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	clock := throttled(t, svc)
 	ctx := context.Background()
 	for range LoginFailures {
-		_, _, err := svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
+		_, _, err := svc.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
 	clock.at = clock.at.Add(30 * time.Second)
 	// The fifth inside the minute is refused with the right password, and
 	// by the other login too: the peer spent its failures as the login did.
-	_, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	_, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrLoginThrottled)
 	addUser(t, svc, "bob")
-	_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "bob", testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrLoginThrottled)
 	tokens := make([]string, 0, 5)
-	bobToken, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.2")
+	bobToken, _, err := svc.console.Login(ctx, "bob", testPassword, "10.0.0.2")
 	require.NoError(t, err, "another login from another peer is not refused")
 	tokens = append(tokens, bobToken)
 	// The rest of the minute, and no more.
 	clock.at = clock.at.Add(31 * time.Second)
-	aliceToken, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	aliceToken, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	tokens = append(tokens, aliceToken, "never-issued")
 	// A refusal leaves no session behind, and counts a row with its reason.
@@ -235,7 +234,7 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.Equal(t, fixtureAlice, u.Login, "a login is stored in lowercase")
 	require.Empty(t, u.PasswordHash)
 
-	token, sess, err := svc.Login(ctx, "ALICE", testPassword, "10.0.0.1")
+	token, sess, err := svc.console.Login(ctx, "ALICE", testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	require.Len(t, token, 43, "32 bytes, base64url")
 	require.Equal(t, u.ID, sess.UserID)
@@ -249,33 +248,33 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.Len(t, stored.Hash, 64)
 
 	// A live session is a token with the admin scope alone and no bundle restriction.
-	tok, err := svc.SessionToken(ctx, token)
+	tok, err := svc.console.SessionToken(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
 	require.False(t, tok.HasScope(store.ScopeRead))
 	require.True(t, tok.AllowsBundle("any-bundle"))
 	require.Equal(t, sess.ID, tok.ID)
 	require.Equal(t, "user:"+u.Login, tok.Name, "named by the login, in the one read of the session")
-	me, err := svc.UserOfSession(ctx, token)
+	me, err := svc.console.UserOfSession(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, fixtureAlice, me.Login)
 	require.Empty(t, me.PasswordHash)
 	require.Empty(t, me.DisabledAt)
 
 	// A token nobody issued, an empty one and a padded one are unknown.
-	_, err = svc.SessionToken(ctx, strings.Repeat("A", 43))
+	_, err = svc.console.SessionToken(ctx, strings.Repeat("A", 43))
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.SessionToken(ctx, "")
+	_, err = svc.console.SessionToken(ctx, "")
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.SessionToken(ctx, token+"=")
+	_, err = svc.console.SessionToken(ctx, token+"=")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// The logout ends it; a second one finds nothing to end.
-	require.NoError(t, svc.Logout(ctx, token))
-	_, err = svc.SessionToken(ctx, token)
+	require.NoError(t, svc.console.Logout(ctx, token))
+	_, err = svc.console.SessionToken(ctx, token)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	require.ErrorIs(t, svc.Logout(ctx, token), store.ErrNotFound)
-	require.ErrorIs(t, svc.Logout(ctx, "never-issued"), store.ErrNotFound)
+	require.ErrorIs(t, svc.console.Logout(ctx, token), store.ErrNotFound)
+	require.ErrorIs(t, svc.console.Logout(ctx, "never-issued"), store.ErrNotFound)
 
 	// The rows: the logout, the login, the user — and the login's name alone.
 	rows := recentRows(t, repo, 10)
@@ -292,9 +291,9 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	assertNoPassword(t, rows, testPassword, token)
 
 	// One user per name, however it is typed.
-	_, err = svc.AddUser(ctx, "cli:user", "aLICE", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "aLICE", testPassword)
 	require.ErrorIs(t, err, store.ErrLoginTaken)
-	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, "")
 	require.NoError(t, err, "a login without a peer counts its login alone")
 }
 
@@ -329,9 +328,9 @@ func TestAWriteFromTheConsoleReadsByTheLogin(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
-	cookie, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	cookie, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
-	tok, err := svc.SessionToken(ctx, cookie)
+	tok, err := svc.console.SessionToken(ctx, cookie)
 	require.NoError(t, err)
 	require.Equal(t, "user:alice", tok.Name, "the token of a session is named by the login of its user")
 
@@ -370,15 +369,15 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
 	// An unknown login, a wrong password and a disabled user answer the one error: which one is wrong is not told.
-	_, _, err := svc.Login(ctx, "nobody", testPassword, "10.0.0.9")
+	_, _, err := svc.console.Login(ctx, "nobody", testPassword, "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.9")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.NoError(t, err, "three failures are not four")
-	_, err = svc.SetUserDisabled(ctx, "cli:user", fixtureAlice, true)
+	_, err = svc.console.SetUserDisabled(ctx, "cli:user", fixtureAlice, true)
 	require.NoError(t, err)
-	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.ErrorIs(t, err, ErrBadLogin)
 	rows := recentRows(t, svc.repo, 20)
 	// Newest first: the disabled user, the one that opened, two failures.
@@ -415,7 +414,7 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 func newEnvAdminService(t *testing.T, login string) (*Service, store.Store) {
 	t.Helper()
 	repo := teststore.Store(t)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{EnvAdmin: login})
+	svc := New(repo, nil, slog.New(slog.DiscardHandler), Config{EnvAdmin: login})
 	return svc, repo
 }
 
@@ -427,8 +426,8 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	ctx := context.Background()
 
 	// A missing account is made: an admin with no bundle, its login stored in lowercase.
-	require.NoError(t, svc.AssertEnvAdmin(ctx, " Root ", testPassword))
-	users, err := svc.ListUsers(ctx)
+	require.NoError(t, svc.console.AssertEnvAdmin(ctx, " Root ", testPassword))
+	users, err := svc.console.ListUsers(ctx)
 	require.NoError(t, err)
 	require.Len(t, users, 1)
 	require.Equal(t, "root", users[0].Login)
@@ -442,7 +441,7 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 
 	// Asserted again, the unchanged account writes no row.
 	n := len(recentRows(t, repo, 10))
-	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	require.NoError(t, svc.console.AssertEnvAdmin(ctx, "root", testPassword))
 	require.Len(t, recentRows(t, repo, 10), n, "an unchanged account writes no row")
 
 	// The start also fixes a demoted, disabled account with a password of its own: three rows, in the
@@ -450,19 +449,19 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	// the last-admin rule keeps its hands off the demotion, and the demoted user holds a bundle.
 	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
 	require.NoError(t, err)
-	_, err = svc.AddUserAs(ctx, "cli:user", "carol", "carol's own password", RoleUser, []string{"ops"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "carol", "carol's own password", RoleUser, []string{"ops"})
 	require.NoError(t, err)
-	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleAdmin))
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
-	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
-	_, err = svc.SetUserDisabled(ctx, "cli:user", "root", true)
+	require.NoError(t, svc.console.SetUserRole(ctx, "cli:user", "carol", RoleAdmin))
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
+	require.NoError(t, svc.console.SetUserRole(ctx, "cli:user", "root", RoleUser))
+	_, err = svc.console.SetUserDisabled(ctx, "cli:user", "root", true)
 	require.NoError(t, err)
 	require.NoError(t, func() error {
-		_, err := svc.SetUserPassword(ctx, "cli:user", "root", "carol's own password", false)
+		_, err := svc.console.SetUserPassword(ctx, "cli:user", "root", "carol's own password", false)
 		return err
 	}())
 	n = len(recentRows(t, repo, 30))
-	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	require.NoError(t, svc.console.AssertEnvAdmin(ctx, "root", testPassword))
 	rows = recentRows(t, repo, 30)
 	require.Len(t, rows, n+3)
 	actions := make([]string, 0, 3)
@@ -474,11 +473,11 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	assertNoPassword(t, rows, testPassword, "carol's own password")
 
 	// The account is an enabled admin whose password is the setting's; carol stands beside it.
-	_, _, err = svc.Login(ctx, "root", "carol's own password", "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "root", "carol's own password", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, "root", testPassword, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "root", testPassword, "10.0.0.1")
 	require.NoError(t, err)
-	users, err = svc.ListUsers(ctx)
+	users, err = svc.console.ListUsers(ctx)
 	require.NoError(t, err)
 	require.Len(t, users, 2)
 	for _, u := range users {
@@ -489,37 +488,69 @@ func TestTheStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	}
 }
 
+// mine is reserved where an account is made, and the start's assertion makes one: CAPSA_ADMIN_LOGIN naming the
+// alias, in any case, is refused with the reason capsa user add gives, and nothing is written. An account that
+// stands under the name from before the reservation is the start's as any account is: not refused, not renamed.
+func TestTheStartAssertsNoAccountUnderTheAlias(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+
+	for _, login := range []string{"mine", " Mine ", "MINE"} {
+		err := svc.console.AssertEnvAdmin(ctx, login, testPassword)
+		require.ErrorIs(t, err, ErrBadLoginName, login)
+		assert.Contains(t, err.Error(), "reserved", login)
+		users, err := svc.console.ListUsers(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, users, login, "no account is made")
+		assert.Empty(t, recentRows(t, repo, 10), login, "nothing is written")
+	}
+
+	// An account that stands under the name already, as the settings say: the assertion writes no row, as for
+	// any account, and the same row logs in.
+	h, err := hashPassword(testPassword)
+	require.NoError(t, err)
+	made, err := repo.CreateUserAs(ctx, LoginMine, h, RoleAdmin, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, svc.console.AssertEnvAdmin(ctx, " Mine ", testPassword))
+	assert.Empty(t, recentRows(t, repo, 10), "an account already as the settings say writes no row")
+	_, _, err = svc.console.Login(ctx, "mine", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	u, err := repo.GetUserByLogin(ctx, LoginMine)
+	require.NoError(t, err)
+	assert.Equal(t, made.ID, u.ID, "the same row: not renamed, not made again")
+}
+
 // While the settings name the account, every hand's change is refused with ErrEnvAdmin and no row;
 // the same calls succeed once the password is unset again.
 func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
-	require.NoError(t, svc.AssertEnvAdmin(ctx, "root", testPassword))
+	require.NoError(t, svc.console.AssertEnvAdmin(ctx, "root", testPassword))
 	// A second admin stands beside it: the protection is not the last admin's rule.
 	addUser(t, svc, "alice")
 
 	protected, _ := newEnvAdminService(t, "root")
 	require.ErrorIs(t, func() error {
-		_, err := protected.SetUserPassword(ctx, "cli:user", "ROOT", testPassword, false)
+		_, err := protected.console.SetUserPassword(ctx, "cli:user", "ROOT", testPassword, false)
 		return err
 	}(), ErrEnvAdmin)
-	require.ErrorIs(t, protected.SetUserRole(ctx, "cli:user", "root", RoleUser), ErrEnvAdmin)
-	require.ErrorIs(t, protected.SetUserRole(ctx, "cli:user", "root", RoleAdmin), ErrEnvAdmin, "both directions")
-	n, err := protected.SetUserDisabled(ctx, "cli:user", "root", true)
+	require.ErrorIs(t, protected.console.SetUserRole(ctx, "cli:user", "root", RoleUser), ErrEnvAdmin)
+	require.ErrorIs(t, protected.console.SetUserRole(ctx, "cli:user", "root", RoleAdmin), ErrEnvAdmin, "both directions")
+	n, err := protected.console.SetUserDisabled(ctx, "cli:user", "root", true)
 	require.ErrorIs(t, err, ErrEnvAdmin)
 	require.Zero(t, n)
-	n, err = protected.SetUserDisabled(ctx, "cli:user", "root", false)
+	n, err = protected.console.SetUserDisabled(ctx, "cli:user", "root", false)
 	require.NoError(t, err, "enable is a no-op success")
 	require.Zero(t, n)
-	_, err = protected.AddUserAs(ctx, "cli:user", "root", testPassword, RoleAdmin, nil)
+	_, err = protected.console.AddUserAs(ctx, "cli:user", "root", testPassword, RoleAdmin, nil)
 	require.ErrorIs(t, err, ErrEnvAdmin, "the login the settings name is not made again")
 	require.ErrorIs(t, func() error {
-		_, err := protected.SetUserPassword(ctx, "cli:user", "root", "another long password", false)
+		_, err := protected.console.SetUserPassword(ctx, "cli:user", "root", "another long password", false)
 		return err
 	}(), ErrEnvAdmin)
 	// An unknown login is refused as it always was: the protection is read from the settings.
 	require.ErrorIs(t, func() error {
-		_, err := protected.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
+		_, err := protected.console.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
 		return err
 	}(), store.ErrNotFound)
 
@@ -531,7 +562,7 @@ func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
 	// login's, not the service's — alice is made and changed while the settings name root.
 	addUser(t, protected, "alice")
 	require.NoError(t, func() error {
-		_, err := protected.SetUserPassword(ctx, "cli:user", "alice", "another long password", false)
+		_, err := protected.console.SetUserPassword(ctx, "cli:user", "alice", "another long password", false)
 		return err
 	}())
 
@@ -539,26 +570,32 @@ func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
 	// role are the hand's again. A user of role user holds a bundle, so root is given one first.
 	_, err = svc.CreateBundle(ctx, "cli:user", "ops", "", "")
 	require.NoError(t, err)
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "root", []string{"ops"}))
 	require.NoError(t, func() error {
-		_, err := svc.SetUserPassword(ctx, "cli:user", "root", "another long password", false)
+		_, err := svc.console.SetUserPassword(ctx, "cli:user", "root", "another long password", false)
 		return err
 	}())
-	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "root", RoleUser))
+	require.NoError(t, svc.console.SetUserRole(ctx, "cli:user", "root", RoleUser))
 }
 
 func TestUsersFromTheCommandLine(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := context.Background()
-	_, err := svc.AddUser(ctx, "cli:user", "al", "short")
+	_, err := svc.console.AddUser(ctx, "cli:user", "al", "short")
 	require.ErrorIs(t, err, ErrBadPassword)
-	_, err = svc.AddUser(ctx, "cli:user", "bad login!", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "bad login!", testPassword)
 	require.ErrorIs(t, err, ErrBadLoginName)
-	_, err = svc.AddUser(ctx, "cli:user", "", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "", testPassword)
 	require.ErrorIs(t, err, ErrBadLoginName)
+	// mine is task_list's alias for the caller's own account: no account is made under it, in any case.
+	for _, login := range []string{"mine", "Mine", "MINE"} {
+		_, err = svc.console.AddUser(ctx, "cli:user", login, testPassword)
+		require.ErrorIs(t, err, ErrBadLoginName, login)
+		assert.Contains(t, err.Error(), "reserved", login)
+	}
 	addUser(t, svc, fixtureAlice)
 	addUser(t, svc, "bob")
-	users, err := svc.ListUsers(ctx)
+	users, err := svc.console.ListUsers(ctx)
 	require.NoError(t, err)
 	require.Len(t, users, 2)
 	require.Equal(t, fixtureAlice, users[0].Login)
@@ -569,44 +606,44 @@ func TestUsersFromTheCommandLine(t *testing.T) {
 
 	// A new password: the old one is refused, the new one opens — and the session the old
 	// one opened is ended with it.
-	bobToken, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	bobToken, _, err := svc.console.Login(ctx, "bob", testPassword, "10.0.0.1")
 	require.NoError(t, err)
-	_, err = svc.SetUserPassword(ctx, "cli:user", "bob", "short", false)
+	_, err = svc.console.SetUserPassword(ctx, "cli:user", "bob", "short", false)
 	require.ErrorIs(t, err, ErrBadPassword)
-	n, err := svc.SetUserPassword(ctx, "cli:user", "bob", "another long password", false)
+	n, err := svc.console.SetUserPassword(ctx, "cli:user", "bob", "another long password", false)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "the session the old password opened")
-	_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "bob", testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "bob", "another long password", "10.0.0.1")
 	require.NoError(t, err)
-	_, err = svc.SessionToken(ctx, bobToken)
+	_, err = svc.console.SessionToken(ctx, bobToken)
 	require.ErrorIs(t, err, store.ErrNotFound, "a password changed ends the sessions it opened")
 
 	// A disabled user: the sessions go in the same call, the login is
 	// refused; enabled again, the new password opens.
-	n, err = svc.SetUserDisabled(ctx, "cli:user", "bob", true)
+	n, err = svc.console.SetUserDisabled(ctx, "cli:user", "bob", true)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "the password change took the first")
-	_, err = svc.SessionToken(ctx, bobToken)
+	_, err = svc.console.SessionToken(ctx, bobToken)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "bob", "another long password", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
-	n, err = svc.SetUserDisabled(ctx, "cli:user", "bob", true)
+	n, err = svc.console.SetUserDisabled(ctx, "cli:user", "bob", true)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	n, err = svc.SetUserDisabled(ctx, "cli:user", "bob", false)
+	n, err = svc.console.SetUserDisabled(ctx, "cli:user", "bob", false)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "bob", "another long password", "10.0.0.1")
 	require.NoError(t, err)
 
 	// An unknown login is not an error of the database.
-	_, err = svc.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
+	_, err = svc.console.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.SetUserDisabled(ctx, "cli:user", "nobody", true)
+	_, err = svc.console.SetUserDisabled(ctx, "cli:user", "nobody", true)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.SetUserPassword(ctx, "cli:user", "bad login!", testPassword, false)
+	_, err = svc.console.SetUserPassword(ctx, "cli:user", "bad login!", testPassword, false)
 	require.ErrorIs(t, err, ErrBadLoginName)
 
 	rows := recentRows(t, svc.repo, 30)
@@ -636,12 +673,12 @@ func TestAPasswordChangedEndsTheUsersSessions(t *testing.T) {
 	alice := addUser(t, svc, fixtureAlice)
 	addUser(t, svc, "bob")
 	signIn := func(login string) string {
-		token, _, err := svc.Login(ctx, login, testPassword, "10.0.0.1")
+		token, _, err := svc.console.Login(ctx, login, testPassword, "10.0.0.1")
 		require.NoError(t, err)
 		return token
 	}
 	admitted := func(token string) bool {
-		_, err := svc.SessionToken(ctx, token)
+		_, err := svc.console.SessionToken(ctx, token)
 		return err == nil
 	}
 	one, two, bobs := signIn(fixtureAlice), signIn(fixtureAlice), signIn("bob")
@@ -651,7 +688,7 @@ func TestAPasswordChangedEndsTheUsersSessions(t *testing.T) {
 	for _, refused := range []struct{ login, password string }{
 		{fixtureAlice, "short"}, {"bad login!", testPassword}, {"nobody", testPassword},
 	} {
-		_, err := svc.SetUserPassword(ctx, "cli:user", refused.login, refused.password, false)
+		_, err := svc.console.SetUserPassword(ctx, "cli:user", refused.login, refused.password, false)
 		require.Error(t, err)
 	}
 	rows := recentRows(t, repo, 10)
@@ -659,7 +696,7 @@ func TestAPasswordChangedEndsTheUsersSessions(t *testing.T) {
 	require.Empty(t, changes, "a refused change writes no row")
 
 	// Kept: every session stands, and the count is zero.
-	n, err := svc.SetUserPassword(ctx, "cli:user", fixtureAlice, second, true)
+	n, err := svc.console.SetUserPassword(ctx, "cli:user", fixtureAlice, second, true)
 	require.NoError(t, err)
 	require.Zero(t, n)
 	for _, token := range []string{one, two, bobs} {
@@ -667,15 +704,15 @@ func TestAPasswordChangedEndsTheUsersSessions(t *testing.T) {
 	}
 
 	// The default: the user's two sessions go, another user's stands, and the password changed.
-	n, err = svc.SetUserPassword(ctx, "cli:user", fixtureAlice, third, false)
+	n, err = svc.console.SetUserPassword(ctx, "cli:user", fixtureAlice, third, false)
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 	assert.False(t, admitted(one))
 	assert.False(t, admitted(two))
 	assert.True(t, admitted(bobs), "another user's session stands")
-	_, _, err = svc.Login(ctx, fixtureAlice, second, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, second, "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, fixtureAlice, third, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, third, "10.0.0.1")
 	require.NoError(t, err)
 
 	// The two rows, newest first: the actor, the user by its id, the count and the flag.
@@ -706,20 +743,20 @@ func TestExpireSessionsByTheJanitor(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
 	u := addUser(t, svc, fixtureAlice)
-	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "")
+	token, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "")
 	require.NoError(t, err)
 	// A session that ended before it was made: on the server's clock, it
 	// has run out the moment the next request reads it — no sleep.
 	_, err = repo.CreateSession(ctx, u.ID, hashToken("ran-out"), -time.Second, nil)
 	require.NoError(t, err)
-	n, err := svc.ExpireSessions(ctx)
+	n, err := svc.console.ExpireSessions(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	n, err = svc.ExpireSessions(ctx)
+	n, err = svc.console.ExpireSessions(ctx)
 	require.NoError(t, err)
 	require.Zero(t, n)
 	// The live one stands.
-	_, err = svc.SessionToken(ctx, token)
+	_, err = svc.console.SessionToken(ctx, token)
 	require.NoError(t, err)
 }
 
@@ -945,16 +982,16 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 	svc, repo := newService(t, nil)
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
-	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	token, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	before, err := repo.GetSession(ctx, hashToken(token))
 	require.NoError(t, err)
 	require.Equal(t, hashToken(token), before.Hash, "the store holds the SHA-256 of the token")
 	require.Len(t, before.Hash, 64)
 	for range 3 {
-		_, err = svc.SessionToken(ctx, token)
+		_, err = svc.console.SessionToken(ctx, token)
 		require.NoError(t, err)
-		_, err = svc.UserOfSession(ctx, token)
+		_, err = svc.console.UserOfSession(ctx, token)
 		require.NoError(t, err)
 	}
 	after, err := repo.GetSession(ctx, hashToken(token))
@@ -963,11 +1000,11 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 	require.Equal(t, DefaultSessionTTL, after.ExpiresAt.Sub(after.CreatedAt).Round(time.Millisecond))
 	require.Nil(t, after.LastSeenAt)
 
-	other, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	other, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	require.NotEqual(t, token, other, "another sign-in, another token")
-	require.NoError(t, svc.Logout(ctx, token))
-	_, err = svc.SessionToken(ctx, other)
+	require.NoError(t, svc.console.Logout(ctx, token))
+	_, err = svc.console.SessionToken(ctx, other)
 	require.NoError(t, err, "one session ends alone")
 }
 
@@ -977,24 +1014,24 @@ func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
 func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	ctx := context.Background()
 	repo := teststore.Store(t)
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	quiet := slog.New(slog.DiscardHandler)
 	a, b := New(repo, nil, quiet, Config{}), New(repo, nil, quiet, Config{})
 	addUser(t, a, fixtureAlice)
 	for range LoginFailures {
-		_, _, err := a.Login(ctx, "nobody", "wrong password", "10.0.0.1")
+		_, _, err := a.console.Login(ctx, "nobody", "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
-	_, _, err := a.Login(ctx, "nobody", "wrong password", "10.0.0.2")
+	_, _, err := a.console.Login(ctx, "nobody", "wrong password", "10.0.0.2")
 	require.ErrorIs(t, err, ErrLoginThrottled, "its own key, from another peer")
-	_, _, err = a.Login(ctx, fixtureAlice, testPassword, "10.0.0.2")
+	_, _, err = a.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.2")
 	require.NoError(t, err, "another login, another peer: not refused")
 	for range LoginFailures {
-		_, _, err = a.Login(ctx, fixtureAlice, "wrong password", "10.0.0.3")
+		_, _, err = a.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.3")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
-	_, _, err = a.Login(ctx, fixtureAlice, testPassword, "10.0.0.4")
+	_, _, err = a.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.4")
 	require.ErrorIs(t, err, ErrLoginThrottled, "its key: from another peer, with the right password")
-	_, _, err = b.Login(ctx, fixtureAlice, testPassword, "10.0.0.4")
+	_, _, err = b.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.4")
 	require.NoError(t, err, "the other process counts from zero")
 }
 
@@ -1012,32 +1049,32 @@ func closedStore(t *testing.T) store.Store {
 func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	var logs bytes.Buffer
 	svc, _, db := faultService(t)
-	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	svc.console.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	ctx := context.Background()
 	addUser(t, svc, fixtureAlice)
 	// The audit row of a refused login cannot be written: the failure is logged.
 	refuseAuditWhen(t, db, `NEW.action = 'session.login' AND NEW.detail->>'reason' IS NOT NULL`)
-	_, _, err := svc.Login(ctx, fixtureAlice, testPassword+"-typed-wrong", "10.0.0.1")
+	_, _, err := svc.console.Login(ctx, fixtureAlice, testPassword+"-typed-wrong", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
-	_, _, err = svc.Login(ctx, "a-password-typed-as-login", "wrong password", "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, "a-password-typed-as-login", "wrong password", "10.0.0.1")
 	require.ErrorIs(t, err, ErrBadLogin)
 	require.Contains(t, logs.String(), "the audit row of a refused login", "the capture sees the lines")
 	allowAudit(t, db)
 	for range LoginFailures - 2 {
-		_, _, err = svc.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
+		_, _, err = svc.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
-	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.ErrorIs(t, err, ErrLoginThrottled)
 
 	// A store that fails: the errors answer, and none of them names a secret.
 	dead := New(closedStore(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	token, _, err := svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
+	token, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.9")
 	require.NoError(t, err)
-	_, _, loginErr := dead.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
-	_, sessionErr := dead.SessionToken(ctx, token)
-	_, meErr := dead.UserOfSession(ctx, token)
-	for _, err := range []error{loginErr, sessionErr, meErr, dead.Logout(ctx, token)} {
+	_, _, loginErr := dead.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	_, sessionErr := dead.console.SessionToken(ctx, token)
+	_, meErr := dead.console.UserOfSession(ctx, token)
+	for _, err := range []error{loginErr, sessionErr, meErr, dead.console.Logout(ctx, token)} {
 		require.Error(t, err)
 		assertClean(t, "error: "+err.Error(), testPassword, token, hashToken(token), "wrong password")
 	}
@@ -1065,30 +1102,30 @@ func TestAUsersRoleAndBundlesAreGivenAndRefused(t *testing.T) {
 	beta, err := svc.CreateBundle(ctx, "cli:user", "beta", "", "")
 	require.NoError(t, err)
 	addUser(t, svc, fixtureAlice)
-	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleAdmin, []string{"beta"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleAdmin, []string{"beta"})
 	require.NoError(t, err)
 
 	// Refused before anything is written: a role outside the two, a slug that is no bundle, a user
 	// given none.
-	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, "owner", []string{"ops"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "bob", testPassword, "owner", []string{"ops"})
 	require.ErrorIs(t, err, ErrBadRole)
-	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops", "ghost"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops", "ghost"})
 	require.ErrorIs(t, err, ErrNoBundle)
-	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, nil)
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, nil)
 	require.ErrorIs(t, err, store.ErrUserNoBundle)
-	users, err := svc.ListUsers(ctx)
+	users, err := svc.console.ListUsers(ctx)
 	require.NoError(t, err)
 	require.Len(t, users, 2, "nothing was written")
 
 	// Made a user over two bundles: the session is a token with read and write over them, and no admin.
-	bob, err := svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{" beta ", "ops"})
+	bob, err := svc.console.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{" beta ", "ops"})
 	require.NoError(t, err)
 	assert.Equal(t, RoleUser, bob.Role)
 	require.Len(t, bob.Bundles, 2)
 	assert.Equal(t, []string{"beta", "ops"}, []string{bob.Bundles[0].Slug, bob.Bundles[1].Slug})
-	token, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	token, _, err := svc.console.Login(ctx, "bob", testPassword, "10.0.0.1")
 	require.NoError(t, err)
-	tok, err := svc.SessionToken(ctx, token)
+	tok, err := svc.console.SessionToken(ctx, token)
 	require.NoError(t, err)
 	assert.Equal(t, []string{store.ScopeRead, store.ScopeWrite}, tok.Scopes)
 	assert.False(t, tok.AllBundles)
@@ -1106,18 +1143,18 @@ func TestAUsersRoleAndBundlesAreGivenAndRefused(t *testing.T) {
 		}
 		return out
 	}
-	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", nil), store.ErrUserNoBundle)
-	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ghost"}), ErrNoBundle)
-	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "bob", "owner"), ErrBadRole)
-	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "nobody", RoleUser), store.ErrNotFound)
-	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "nobody", nil), store.ErrNotFound)
-	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "alice", RoleUser), store.ErrUserNoBundle)
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "alice", []string{"ops"}))
+	require.ErrorIs(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", nil), store.ErrUserNoBundle)
+	require.ErrorIs(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ghost"}), ErrNoBundle)
+	require.ErrorIs(t, svc.console.SetUserRole(ctx, "cli:user", "bob", "owner"), ErrBadRole)
+	require.ErrorIs(t, svc.console.SetUserRole(ctx, "cli:user", "nobody", RoleUser), store.ErrNotFound)
+	require.ErrorIs(t, svc.console.SetUserBundles(ctx, "cli:user", "nobody", nil), store.ErrNotFound)
+	require.ErrorIs(t, svc.console.SetUserRole(ctx, "cli:user", "alice", RoleUser), store.ErrUserNoBundle)
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "alice", []string{"ops"}))
 	// Carol, an admin holding a bundle, is made a user — she is not the last: one row, with identifiers
 	// alone — and a role already the user's writes nothing.
 	roleRows := len(rowsOf("user.role"))
-	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleUser))
-	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "carol", RoleUser))
+	require.NoError(t, svc.console.SetUserRole(ctx, "cli:user", "carol", RoleUser))
+	require.NoError(t, svc.console.SetUserRole(ctx, "cli:user", "carol", RoleUser))
 	rows := rowsOf("user.role")
 	require.Len(t, rows, roleRows+1)
 	assert.Equal(t, "cli:user", rows[0].Actor)
@@ -1126,30 +1163,30 @@ func TestAUsersRoleAndBundlesAreGivenAndRefused(t *testing.T) {
 	// Alice holds a bundle, so what refuses her is the admin count: she is the last, and the refusal
 	// writes no row.
 	roleRows = len(rowsOf("user.role"))
-	require.ErrorIs(t, svc.SetUserRole(ctx, "cli:user", "alice", RoleUser), store.ErrLastAdmin)
+	require.ErrorIs(t, svc.console.SetUserRole(ctx, "cli:user", "alice", RoleUser), store.ErrLastAdmin)
 	require.Equal(t, roleRows, len(rowsOf("user.role")), "a refused write writes no row")
 
 	// The grants are read at each request of the live session: taken, then given again — no new login.
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops"}))
-	tok, err = svc.SessionToken(ctx, token)
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops"}))
+	tok, err = svc.console.SessionToken(ctx, token)
 	require.NoError(t, err)
 	assert.Equal(t, []string{ops.ID}, tok.BundleIDs)
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"beta"}))
-	tok, err = svc.SessionToken(ctx, token)
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"beta"}))
+	tok, err = svc.console.SessionToken(ctx, token)
 	require.NoError(t, err)
 	assert.Equal(t, []string{beta.ID}, tok.BundleIDs)
 
 	// The last bundle deleted: the live session is closed, the login names the cause, and the password
 	// was right — five refusals spend none of the throttle's failures.
 	require.NoError(t, svc.DeleteBundle(ctx, "cli:user", "beta"))
-	_, err = svc.SessionToken(ctx, token)
+	_, err = svc.console.SessionToken(ctx, token)
 	require.ErrorIs(t, err, store.ErrUserDisabled)
 	throttled(t, svc)
 	for i := 1; i <= 5; i++ {
-		_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+		_, _, err = svc.console.Login(ctx, "bob", testPassword, "10.0.0.1")
 		require.ErrorIs(t, err, store.ErrUserNoBundle, "refusal %d", i)
 	}
-	_, _, err = svc.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	_, _, err = svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err, "the refusals counted nothing")
 
 	// The rows carry identifiers and the grants, never a password.
@@ -1175,9 +1212,9 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
 		require.NoError(t, err)
 	}
-	bob, err := svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops", "docs:read"})
+	bob, err := svc.console.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops", "docs:read"})
 	require.NoError(t, err)
-	grants, err := svc.UserGrants(ctx, "bob")
+	grants, err := svc.console.UserGrants(ctx, "bob")
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelWrite}}, grants, "in slug order; a bare slug is at write")
 
@@ -1192,20 +1229,20 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 		return n
 	}
 	// A level outside the three is refused before anything is written — by a change and by a make.
-	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"docs", "ops:root"}), ErrBadLevel)
-	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:READ"}), ErrBadLevel, "a level is lowercase")
-	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
+	require.ErrorIs(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"docs", "ops:root"}), ErrBadLevel)
+	require.ErrorIs(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:READ"}), ErrBadLevel, "a level is lowercase")
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
 	_, err = parseGrants([]string{"ops:root"})
 	require.ErrorIs(t, err, ErrBadLevel)
 	before := rows()
 
 	// The same bases at the same levels again: nothing moves, no row.
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops", "docs:read"}))
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops", "docs:read"}))
 	assert.Equal(t, before, rows(), "the same list again writes no row")
 
 	// A level moved writes one row: the user by id, the bases with their levels, and no text.
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:owner", "docs:read"}))
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:owner", "docs:read"}))
 	assert.Equal(t, before+1, rows(), "one row for the level that moved")
 	all := recentRows(t, repo, 100) // newest first
 	var last *store.AuditEntry
@@ -1219,7 +1256,7 @@ func TestALevelIsGivenMovedAndAudited(t *testing.T) {
 	assert.Equal(t, "cli:user", last.Actor)
 	assert.Equal(t, bob.ID, last.Path, "the row names the user by id")
 	assert.JSONEq(t, `{"login":"bob","bundles":["docs:read","ops:owner"]}`, string(last.Detail))
-	grants, err = svc.UserGrants(ctx, "bob")
+	grants, err = svc.console.UserGrants(ctx, "bob")
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelOwner}}, grants)
 }
@@ -1250,17 +1287,17 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadToolGroup)
 
 	// Stored by a make, and by the list that replaces it; refused before anything is written.
-	_, err = svc.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:write:skills"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "carol", testPassword, RoleUser, []string{"ops:write:skills"})
 	require.ErrorIs(t, err, ErrBadToolGroup)
-	_, err = svc.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops:write:tasks,lint", "docs:read"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "bob", testPassword, RoleUser, []string{"ops:write:tasks,lint", "docs:read"})
 	require.NoError(t, err)
-	grants, err = svc.UserGrants(ctx, "bob")
+	grants, err = svc.console.UserGrants(ctx, "bob")
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelWrite, Groups: []string{"tasks", "lint"}}}, grants)
-	require.ErrorIs(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:skills"}), ErrBadToolGroup)
+	require.ErrorIs(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:skills"}), ErrBadToolGroup)
 
 	// The audit row carries them, with the level: identifiers alone, in slug order.
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read:tasks"}))
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read:tasks"}))
 	all := recentRows(t, repo, 100) // newest first
 	var last *store.AuditEntry
 	for i := range all {
@@ -1275,47 +1312,47 @@ func TestAGrantNamesItsToolGroups(t *testing.T) {
 	// The session's token carries them: the grant's on a route naming its base; every group where the grant
 	// names none; on a route naming none, what the grants share — a grant that names none gives every group
 	// and takes nothing from the answer, and where every grant names none, every group.
-	token, _, err := svc.Login(ctx, "bob", testPassword, "127.0.0.1:4000")
+	token, _, err := svc.console.Login(ctx, "bob", testPassword, "127.0.0.1:4000")
 	require.NoError(t, err)
-	on, _, err := svc.SessionOn(ctx, token, "ops")
+	on, _, err := svc.console.SessionOn(ctx, token, "ops")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tasks"}, on.ToolGroups)
-	assert.True(t, svc.HoldsGroup(on, "tasks"))
-	assert.False(t, svc.HoldsGroup(on, "lint"), "the grant leaves lint out")
-	assert.True(t, svc.HoldsGroup(on, "memory"), "memory is never refused")
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read"}))
-	on, _, err = svc.SessionOn(ctx, token, "docs")
+	assert.True(t, svc.console.HoldsGroup(on, "tasks"))
+	assert.False(t, svc.console.HoldsGroup(on, "lint"), "the grant leaves lint out")
+	assert.True(t, svc.console.HoldsGroup(on, "memory"), "memory is never refused")
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks", "docs:read"}))
+	on, _, err = svc.console.SessionOn(ctx, token, "docs")
 	require.NoError(t, err)
 	assert.Nil(t, on.ToolGroups, "a grant that names no group has every group")
-	assert.True(t, svc.HoldsGroup(on, "lint"))
-	anywhere, _, err := svc.SessionOn(ctx, token, "")
+	assert.True(t, svc.console.HoldsGroup(on, "lint"))
+	anywhere, _, err := svc.console.SessionOn(ctx, token, "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tasks"}, anywhere.ToolGroups, "a grant that names none takes nothing from what the others share")
-	assert.False(t, svc.HoldsGroup(anywhere, "lint"), "and opens no group a grant in view withholds")
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write", "docs:read"}))
-	anywhere, _, err = svc.SessionOn(ctx, token, "")
+	assert.False(t, svc.console.HoldsGroup(anywhere, "lint"), "and opens no group a grant in view withholds")
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write", "docs:read"}))
+	anywhere, _, err = svc.console.SessionOn(ctx, token, "")
 	require.NoError(t, err)
 	assert.Nil(t, anywhere.ToolGroups, "where every grant names none, every group")
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks,lint", "docs:write:lint,tasks"}))
-	anywhere, _, err = svc.SessionOn(ctx, token, "")
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "bob", []string{"ops:write:tasks,lint", "docs:write:lint,tasks"}))
+	anywhere, _, err = svc.console.SessionOn(ctx, token, "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tasks", "lint"}, anywhere.ToolGroups, "what the grants share")
 
 	// The same door for a token's own groups: met with the installation's, and memory never refused.
 	lean := &store.Token{ToolGroups: []string{"lint"}}
-	assert.False(t, svc.HoldsGroup(lean, "tasks"))
-	assert.True(t, svc.HoldsGroup(lean, "lint"))
-	assert.True(t, svc.HoldsGroup(lean, "core"), "a list that holds memory holds core")
+	assert.False(t, svc.console.HoldsGroup(lean, "tasks"))
+	assert.True(t, svc.console.HoldsGroup(lean, "lint"))
+	assert.True(t, svc.console.HoldsGroup(lean, "core"), "a list that holds memory holds core")
 	narrowed := &store.Token{ToolGroups: []string{"core"}}
-	assert.True(t, svc.HoldsGroup(narrowed, "memory"), "memory is never refused to a token")
-	assert.False(t, svc.HoldsGroup(narrowed, "lint"))
+	assert.True(t, svc.console.HoldsGroup(narrowed, "memory"), "memory is never refused to a token")
+	assert.False(t, svc.console.HoldsGroup(narrowed, "lint"))
 
 	// An administrator's session: every group.
-	_, err = svc.AddUser(ctx, "cli:user", "root", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "root", testPassword)
 	require.NoError(t, err)
-	admin, _, err := svc.Login(ctx, "root", testPassword, "127.0.0.1:4000")
+	admin, _, err := svc.console.Login(ctx, "root", testPassword, "127.0.0.1:4000")
 	require.NoError(t, err)
-	on, _, err = svc.SessionOn(ctx, admin, "ops")
+	on, _, err = svc.console.SessionOn(ctx, admin, "ops")
 	require.NoError(t, err)
 	assert.Nil(t, on.ToolGroups)
 }
@@ -1330,62 +1367,62 @@ func TestAUsersRefusalsReadAsTheyDo(t *testing.T) {
 	_, err := svc.CreateBundle(ctx, "admin", "ops", "", "")
 	require.NoError(t, err)
 
-	_, err = svc.AddUserAs(ctx, "cli:user", "bad login!", "short", "boss", []string{"ghost:boss:nope"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "bad login!", "short", "boss", []string{"ghost:boss:nope"})
 	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "", testPassword, RoleAdmin, nil)
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "", testPassword, RoleAdmin, nil)
 	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 0 bytes`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", "short", "boss", []string{"ghost:boss:nope"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", "short", "boss", []string{"ghost:boss:nope"})
 	require.EqualError(t, err, `capsa: a password is 8 to 1024 bytes`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, "boss", []string{"ghost:boss:nope"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, "boss", []string{"ghost:boss:nope"})
 	require.EqualError(t, err, `capsa: a role is admin or user`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost:boss:nope"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost:boss:nope"})
 	require.EqualError(t, err, `capsa: a level is read, write or owner, not "boss"`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost:write:nope"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost:write:nope"})
 	require.EqualError(t, err, `capsa: a tool group is memory, tasks, lint, core or literal, not "nope"`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"ghost"})
 	require.EqualError(t, err, `capsa: bundle not found: ghost`)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, nil)
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, nil)
 	require.EqualError(t, err, `capsa: a user is given at least one bundle`)
 
 	// The administrator of the environment is refused first, whatever else is wrong with the request.
 	protected, _ := newEnvAdminService(t, "root")
-	_, err = protected.AddUserAs(ctx, "cli:user", "ROOT", "short", "boss", nil)
+	_, err = protected.console.AddUserAs(ctx, "cli:user", "ROOT", "short", "boss", nil)
 	require.EqualError(t, err, `capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting`)
-	require.EqualError(t, protected.SetUserRole(ctx, "cli:user", "ROOT", RoleUser),
+	require.EqualError(t, protected.console.SetUserRole(ctx, "cli:user", "ROOT", RoleUser),
 		`capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting`)
 
 	// The start's assertion reads the login and the password as a user is made to.
-	require.EqualError(t, svc.AssertEnvAdmin(ctx, "bad login!", "short"),
+	require.EqualError(t, svc.console.AssertEnvAdmin(ctx, "bad login!", "short"),
 		`capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
-	require.EqualError(t, svc.AssertEnvAdmin(ctx, "root", "short"), `capsa: a password is 8 to 1024 bytes`)
+	require.EqualError(t, svc.console.AssertEnvAdmin(ctx, "root", "short"), `capsa: a password is 8 to 1024 bytes`)
 
-	_, err = svc.AddUserAs(ctx, "cli:user", "ada", testPassword, RoleAdmin, nil)
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "ada", testPassword, RoleAdmin, nil)
 	require.NoError(t, err)
-	_, err = svc.AddUserAs(ctx, "cli:user", " ADA ", testPassword, RoleAdmin, nil)
+	_, err = svc.console.AddUserAs(ctx, "cli:user", " ADA ", testPassword, RoleAdmin, nil)
 	require.EqualError(t, err, `add user: capsa: the login is taken`)
 
 	// The doors that read a user: a role is read before the login; the grammar of a list of bases before the
 	// user, and a base that is no bundle after them.
-	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "bad login!", "boss"), `capsa: a role is admin or user`)
-	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "bad login!", RoleUser),
+	require.EqualError(t, svc.console.SetUserRole(ctx, "cli:user", "bad login!", "boss"), `capsa: a role is admin or user`)
+	require.EqualError(t, svc.console.SetUserRole(ctx, "cli:user", "bad login!", RoleUser),
 		`capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
-	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "nobody", RoleUser), `get user by login: capsa: not found`)
-	require.EqualError(t, svc.SetUserRole(ctx, "cli:user", "ada", RoleUser), `capsa: a user is given at least one bundle`)
-	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "nobody", []string{"ghost:boss"}),
+	require.EqualError(t, svc.console.SetUserRole(ctx, "cli:user", "nobody", RoleUser), `get user by login: capsa: not found`)
+	require.EqualError(t, svc.console.SetUserRole(ctx, "cli:user", "ada", RoleUser), `capsa: a user is given at least one bundle`)
+	require.EqualError(t, svc.console.SetUserBundles(ctx, "cli:user", "nobody", []string{"ghost:boss"}),
 		`capsa: a level is read, write or owner, not "boss"`)
-	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "nobody", []string{"ops:write:nope"}),
+	require.EqualError(t, svc.console.SetUserBundles(ctx, "cli:user", "nobody", []string{"ops:write:nope"}),
 		`capsa: a tool group is memory, tasks, lint, core or literal, not "nope"`)
-	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "ada", []string{"ghost"}), `capsa: bundle not found: ghost`)
-	require.EqualError(t, svc.SetUserBundles(ctx, "cli:user", "nobody", []string{"ops"}), `get user by login: capsa: not found`)
-	_, err = svc.UserGrants(ctx, "bad login!")
+	require.EqualError(t, svc.console.SetUserBundles(ctx, "cli:user", "ada", []string{"ghost"}), `capsa: bundle not found: ghost`)
+	require.EqualError(t, svc.console.SetUserBundles(ctx, "cli:user", "nobody", []string{"ops"}), `get user by login: capsa: not found`)
+	_, err = svc.console.UserGrants(ctx, "bad login!")
 	require.EqualError(t, err, `capsa: a login is 1 to 64 bytes of letters, digits, '.', '_', '@' and '-': 10 bytes`)
-	_, err = svc.UserGrants(ctx, "nobody")
+	_, err = svc.console.UserGrants(ctx, "nobody")
 	require.EqualError(t, err, `get user by login: capsa: not found`)
-	_, err = svc.SetUserPassword(ctx, "cli:user", "amy", "short", false)
+	_, err = svc.console.SetUserPassword(ctx, "cli:user", "amy", "short", false)
 	require.EqualError(t, err, `capsa: a password is 8 to 1024 bytes`)
-	_, err = svc.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
+	_, err = svc.console.SetUserPassword(ctx, "cli:user", "nobody", testPassword, false)
 	require.EqualError(t, err, `get user by login: capsa: not found`)
-	_, err = svc.SetUserDisabled(ctx, "cli:user", "nobody", true)
+	_, err = svc.console.SetUserDisabled(ctx, "cli:user", "nobody", true)
 	require.EqualError(t, err, `get user by login: capsa: not found`)
 }
 
@@ -1411,17 +1448,17 @@ func TestAUsersRowsCarryTheirDetailKeyByKey(t *testing.T) {
 		_, err := svc.CreateBundle(ctx, "admin", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.AddUserAs(ctx, "cli:user", " Amy ", testPassword, RoleUser, []string{"ops:write", "docs:read:tasks"})
+	_, err := svc.console.AddUserAs(ctx, "cli:user", " Amy ", testPassword, RoleUser, []string{"ops:write", "docs:read:tasks"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"login": "amy", "role": "user", "bundles": []any{"docs:read:tasks", "ops:write"}},
 		lastOf(repo, store.ActionUserAdd), "a user made")
-	require.NoError(t, svc.SetUserRole(ctx, "cli:user", "amy", RoleAdmin))
+	require.NoError(t, svc.console.SetUserRole(ctx, "cli:user", "amy", RoleAdmin))
 	assert.Equal(t, map[string]any{"login": "amy", "role": "admin"}, lastOf(repo, store.ActionUserRole), "a role set")
-	require.NoError(t, svc.SetUserBundles(ctx, "cli:user", "amy", []string{"docs"}))
+	require.NoError(t, svc.console.SetUserBundles(ctx, "cli:user", "amy", []string{"docs"}))
 	assert.Equal(t, map[string]any{"login": "amy", "bundles": []any{"docs:write"}}, lastOf(repo, store.ActionUserBundles), "the bases set")
 
 	fresh, freshRepo := newService(t, nil)
-	require.NoError(t, fresh.AssertEnvAdmin(ctx, "root", testPassword))
+	require.NoError(t, fresh.console.AssertEnvAdmin(ctx, "root", testPassword))
 	assert.Equal(t, map[string]any{"login": "root", "role": "admin", "bundles": []any{}}, lastOf(freshRepo, store.ActionUserAdd),
 		"the administrator the environment names")
 }
@@ -1431,18 +1468,18 @@ func TestAUsersRowsCarryTheirDetailKeyByKey(t *testing.T) {
 func TestAUserIsAnsweredWithoutItsHash(t *testing.T) {
 	svc, _ := newService(t, nil)
 	ctx := t.Context()
-	made, err := svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleAdmin, nil)
+	made, err := svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleAdmin, nil)
 	require.NoError(t, err)
 	assert.Empty(t, made.PasswordHash, "as it is made")
-	users, err := svc.ListUsers(ctx)
+	users, err := svc.console.ListUsers(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, users)
 	for _, u := range users {
 		assert.Empty(t, u.PasswordHash, u.Login)
 	}
-	token, _, err := svc.Login(ctx, "amy", testPassword, "10.0.0.1")
+	token, _, err := svc.console.Login(ctx, "amy", testPassword, "10.0.0.1")
 	require.NoError(t, err)
-	me, err := svc.UserOfSession(ctx, token)
+	me, err := svc.console.UserOfSession(ctx, token)
 	require.NoError(t, err)
 	assert.Equal(t, "amy", me.Login)
 	assert.Empty(t, me.PasswordHash, "the document a session reads of itself")

@@ -13,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/svetlovtech/capsa/internal/testlock"
 
 	// The driver database/sql opens: registered by its import.
@@ -60,6 +62,13 @@ var pgEphemeral = []string{"-c", "fsync=off", "-c", "max_wal_size=32MB"}
 // serverLogName is the file, beside a child's cluster, that its whole output goes to.
 const serverLogName = "server.log"
 
+// templateDatabase is the template: the database every test's database is a copy of, as a base of its own is a copy
+// of the product's. Its name is the stand's own, beside the product's, so the two never meet on one server; and it
+// carries the binary's pid, as every test database's does, so on a server shared by test binaries each stands its
+// own and takes away its own alone — never one under another binary's test. A binary that ends before its stop
+// leaves its template on an adopted server, as it leaves the databases of its tests.
+var templateDatabase = fmt.Sprintf("capsa_test_template_%d", os.Getpid())
+
 // errNoPGServer: no way to get at a PostgreSQL server was found. The test that met it is skipped; anything else is fatal.
 var errNoPGServer = errors.New("no PostgreSQL server for the tests")
 
@@ -75,7 +84,24 @@ var (
 	errPGNoInitdb     = errors.New("PG_BIN: initdb is not beside the server binary")
 )
 
-// PG is a test's database on the test binary's PostgreSQL server: empty when the test starts, dropped when it ends.
+// bringTemplate is what brings the template to the head of the migrations: the store's open, which this package
+// cannot make itself — the store's own tests stand on this package, so it imports no store. OnTemplate names it,
+// once, before any test runs; with none the template stands at its two extensions, and a test's own open of the
+// store brings its copy to the head, as every database was before the template. Read and written under pgMu.
+var bringTemplate func(ctx context.Context, dsn string) error
+
+// OnTemplate names what brings the template to the head of the migrations: it opens the store on the template's
+// connection string once, for the binary, and closes it again — for the server refuses a copy from a template
+// another session holds. It is called before any test runs, and once: internal/teststore does it for the binaries
+// that import it.
+func OnTemplate(bring func(ctx context.Context, dsn string) error) {
+	pgMu.Lock()
+	defer pgMu.Unlock()
+	bringTemplate = bring
+}
+
+// PG is a test's database on the test binary's PostgreSQL server: empty when the test starts, dropped in the
+// background when it ends.
 type PG struct {
 	// URL is the database's connection string, in the URL form.
 	URL string
@@ -151,14 +177,19 @@ type pgServer struct {
 	container string
 	// shared: the server was adopted (DATABASE_URL), so other test binaries may be on it.
 	shared bool
-	// template is the database the test's databases are made from, "" for none: the plain server's, with both extensions.
+	// template is the database the test's databases are made from, "" while none stands: on the main server
+	// templateDatabase, brought to the head of the migrations; on the plain server the first life's, with both
+	// extensions alone — its second life cannot open the store. Read and written under mu.
 	template string
 	// volume is the Docker volume that holds the cluster, "" when there is none.
 	volume string
-	// next is the number of the last database made.
-	next int
-	mu   sync.Mutex
+	mu     sync.Mutex
 }
+
+// named counts the databases the binary has named, on each of its servers alike. A name is the binary's pid and
+// this number's, never a server handle's: two handles to one server — the binary's own, and one a test adopts
+// beside it — do not ask for one name while the first database of it may still stand, its drop on the background's way.
+var named atomic.Uint64
 
 var (
 	// pgMu guards the publication of the binary's two servers against their stop: a start holds it from its first
@@ -176,7 +207,9 @@ var (
 )
 
 // NewPG gives the test an empty database of its own on the test binary's PostgreSQL server and returns a handle to
-// it; the database is dropped when the test ends. Without a server the test is skipped.
+// it: a copy of the stand's template, with both extensions in it and the ledger applied where OnTemplate named
+// the store's open. The database is dropped when the test ends, in the background. Without a server the test is
+// skipped.
 func NewPG(tb testing.TB) *PG {
 	tb.Helper()
 	srv, err := sharedPG()
@@ -205,12 +238,16 @@ func sharedPG() (*pgServer, error) {
 
 // stopPG stops the binary's two servers and ends their starts. Main calls it when the tests end and on an
 // interrupt, from another goroutine than the one that started a server: a start that holds the lock ends first
-// and its server is stopped, and one that comes after is refused.
-func stopPG() {
+// and its server is stopped, and one that comes after is refused. With wait, the drops handed to the background
+// are waited for first: the tests' end does, an interrupt does not.
+func stopPG(wait bool) {
 	pgMu.Lock()
 	pgStopped = true
 	srv, plain := pgShared, plainShared
 	pgMu.Unlock()
+	if wait {
+		dropping.Wait()
+	}
 	if srv != nil {
 		srv.stop(context.Background())
 	}
@@ -258,17 +295,17 @@ func startPlainPG(ctx context.Context) (*pgServer, error) {
 }
 
 // makeTemplate makes, on a server that loads pg_textsearch, the database its test databases are made from: an
-// empty one with both extensions installed, as an administrator leaves one.
+// empty one with both extensions installed, as an administrator leaves one. What was made of it is taken back
+// when it fell short, since a copy of it would carry no extension.
 func (s *pgServer) makeTemplate(ctx context.Context) error {
-	name := fmt.Sprintf("capsa_tpl_%d", os.Getpid())
-	if _, err := s.admin.ExecContext(ctx, `CREATE DATABASE "`+name+`"`); err != nil {
+	if _, err := s.admin.ExecContext(ctx, `CREATE DATABASE "`+templateDatabase+`"`); err != nil {
 		return fmt.Errorf("testdb: make the template database: %w", err)
 	}
 	u, err := url.Parse(s.dsn)
 	if err != nil {
 		return fmt.Errorf("testdb: the server's address: %w", err)
 	}
-	u.Path, u.RawPath = "/"+name, ""
+	u.Path, u.RawPath = "/"+templateDatabase, ""
 	db, err := sql.Open(pgDriver, u.String())
 	if err != nil {
 		return fmt.Errorf("testdb: open the template database: %w", err)
@@ -276,11 +313,88 @@ func (s *pgServer) makeTemplate(ctx context.Context) error {
 	defer func() { _ = db.Close() }()
 	for _, ext := range []string{"vector", "pg_textsearch"} {
 		if _, err := db.ExecContext(ctx, `CREATE EXTENSION `+ext); err != nil {
+			_ = s.dropTemplate(context.WithoutCancel(ctx))
 			return fmt.Errorf("testdb: %s in the template database: %w", ext, err)
 		}
 	}
-	s.template = name
+	s.mu.Lock()
+	s.template = templateDatabase
+	s.mu.Unlock()
 	return nil
+}
+
+// ensureTemplate stands the template before a database is copied from it. A server of the binary's own has it
+// made once, at its first database, and brought to the head of the migrations by what OnTemplate named. An
+// adopted server is shared by test binaries, a test at a time under the testlock: there the template is the
+// binary's own by its name, and no other binary stands it or takes it away. It is asked for at every database all
+// the same, and one that stands under the name is used as it is — one left by a binary that ended before its stop.
+func (s *pgServer) ensureTemplate(ctx context.Context) error {
+	s.mu.Lock()
+	own := s.template != "" && !s.shared
+	s.mu.Unlock()
+	if own {
+		return nil
+	}
+	var stands bool
+	if err := s.admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, templateDatabase).Scan(&stands); err != nil {
+		return fmt.Errorf("testdb: the template database: %w", err)
+	}
+	if !stands {
+		if err := s.standTemplate(ctx); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.template = templateDatabase
+	s.mu.Unlock()
+	return nil
+}
+
+// standTemplate makes the template from nothing and brings it to the head of the migrations: what a base of its
+// own is made from in the product, done here once for the binary.
+func (s *pgServer) standTemplate(ctx context.Context) error {
+	if err := s.makeTemplate(ctx); err != nil {
+		return err
+	}
+	pgMu.Lock()
+	bring := bringTemplate
+	pgMu.Unlock()
+	if bring == nil {
+		return nil
+	}
+	u, err := url.Parse(s.dsn)
+	if err != nil {
+		return fmt.Errorf("testdb: the server's address: %w", err)
+	}
+	u.Path, u.RawPath = "/"+templateDatabase, ""
+	if err := bring(ctx, u.String()); err != nil {
+		s.mu.Lock()
+		s.template = ""
+		s.mu.Unlock()
+		_ = s.dropTemplate(context.WithoutCancel(ctx))
+		return fmt.Errorf("testdb: the template database at the head of the migrations: %w", err)
+	}
+	return nil
+}
+
+// dropTemplate removes the template, when it stands: nothing is said of one that does not. A server that does not
+// take it has its one line — on an adopted server the database stays.
+func (s *pgServer) dropTemplate(ctx context.Context) error {
+	_, err := s.admin.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+templateDatabase+`" WITH (FORCE)`)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "testdb: the template database %s stays: %s\n", templateDatabase, refusal(err))
+		return fmt.Errorf("testdb: drop the template database: %w", err)
+	}
+	return nil
+}
+
+// refusal names why the server refused a statement: its SQLSTATE, and never a message — a driver's may quote the
+// server's address, and one carries a password.
+func refusal(err error) string {
+	if pgErr, refused := errors.AsType[*pgconn.PgError](err); refused {
+		return "SQLSTATE " + pgErr.Code
+	}
+	return "the server did not take it"
 }
 
 // spawnPlainPG starts PG_BIN's server twice on one cluster: with pg_textsearch's line, to make the template, and
@@ -321,27 +435,47 @@ func spawnPlainPG(ctx context.Context, bin string) (*pgServer, error) {
 	return srv, nil
 }
 
-// fresh makes a database of the test's own on the server. Its name carries the binary's pid, so a test binary
-// adopting a server never meets another's database.
+// fresh makes a database of the test's own on the server: a copy of the template, so it stands empty with both
+// extensions in it. Its name carries the binary's pid and a number of the binary's life, so a test binary
+// adopting a server never meets another's database, and a name is never given to a second one.
 func (s *pgServer) fresh(tb testing.TB) *PG {
 	tb.Helper()
+	name := s.name(tb)
+	if err := s.ensureTemplate(tb.Context()); err != nil {
+		tb.Fatalf("testdb: %v", err)
+	}
+	if err := s.copyDatabase(tb.Context(), name); err != nil {
+		tb.Fatalf("testdb: make the database %s: %v", name, err)
+	}
+	return s.handle(tb, name)
+}
+
+// bare makes a database of the test's own from nothing, as every test's was before the template: BarePG's.
+func (s *pgServer) bare(tb testing.TB) *PG {
+	tb.Helper()
+	name := s.name(tb)
+	if _, err := s.admin.ExecContext(tb.Context(), `CREATE DATABASE "`+name+`"`); err != nil {
+		tb.Fatalf("testdb: make the database %s: %v", name, err)
+	}
+	return s.handle(tb, name)
+}
+
+// name is the next database's, and takes the server for the test when the server is adopted.
+func (s *pgServer) name(tb testing.TB) string {
+	tb.Helper()
+	// A server adopted is shared by test binaries: the testlock makes it this test's alone to the test's end.
+	// It is taken here, and held through the template's standing, which the end of another binary undoes.
 	if s.shared {
 		testlock.Hold(tb, s.dsn)
 	}
-	s.mu.Lock()
-	s.next++
-	name := fmt.Sprintf("capsa_test_%d_%d", os.Getpid(), s.next)
-	s.mu.Unlock()
-	// A database of the plain server is made from its template: that one holds both extensions.
-	from := ""
-	if s.template != "" {
-		from = ` TEMPLATE "` + s.template + `"`
-	}
-	if _, err := s.admin.ExecContext(tb.Context(), `CREATE DATABASE "`+name+`"`+from); err != nil {
-		tb.Fatalf("testdb: make the database %s: %v", name, err)
-	}
+	return fmt.Sprintf("capsa_test_%d_%d", os.Getpid(), named.Add(1))
+}
+
+// handle is the test's database by its name: the drop is the cleanup's, and it is handed to the background.
+func (s *pgServer) handle(tb testing.TB, name string) *PG {
+	tb.Helper()
 	// Cleanups run last registered first: the pool DB opened is closed before the database is dropped.
-	tb.Cleanup(func() { s.drop(tb, name) })
+	tb.Cleanup(func() { s.dropInBackground(name) })
 	u, err := url.Parse(s.dsn)
 	if err != nil {
 		tb.Fatalf("testdb: the server's address: %v", err)
@@ -350,15 +484,77 @@ func (s *pgServer) fresh(tb testing.TB) *PG {
 	return &PG{URL: u.String(), Name: name, server: s}
 }
 
-// drop removes a test's database; the connections still open on it are ended, since the test that opened them ended.
-func (s *pgServer) drop(tb testing.TB, name string) {
-	tb.Helper()
-	// The test's context is cancelled before its cleanups run: this one is the drop's own.
-	ctx, cancel := context.WithTimeout(context.Background(), readyTimeout)
-	defer cancel()
-	if _, err := s.admin.ExecContext(ctx, `DROP DATABASE "`+name+`" WITH (FORCE)`); err != nil {
-		tb.Errorf("testdb: drop the database %s: %v", name, err)
+// copyDatabase makes the test's database a copy of the template, as a base of its own is made from the product's.
+// On a server shared by test binaries a template may be gone between the ask for it and this statement — one left
+// there, taken away by hand: the copy is made once more after the template stands again.
+func (s *pgServer) copyDatabase(ctx context.Context, name string) error {
+	err := s.createDatabase(ctx, name)
+	if err == nil || !s.shared || !refusedAs(err, "3D000") {
+		return err
 	}
+	if err := s.ensureTemplate(ctx); err != nil {
+		return err
+	}
+	return s.createDatabase(ctx, name)
+}
+
+// createDatabase is the product's statement for a base of its own: a copy of the template's files, the schema the
+// template stands at.
+func (s *pgServer) createDatabase(ctx context.Context, name string) error {
+	s.mu.Lock()
+	from := s.template
+	s.mu.Unlock()
+	_, err := s.admin.ExecContext(ctx, `CREATE DATABASE "`+name+`" TEMPLATE "`+from+`"`)
+	return err //nolint:wrapcheck // the caller names the database
+}
+
+// refusedAs says whether the server refused the statement with this SQLSTATE: 3D000, for one, names a database
+// or a template that does not exist.
+func refusedAs(err error, state string) bool {
+	pgErr, refused := errors.AsType[*pgconn.PgError](err)
+	return refused && pgErr.Code == state
+}
+
+// dropGate is how many drops run in the background at once: a fifth waits at its test's end for one to end, so
+// few databases stand live on the server beside the tests'.
+var dropGate = make(chan struct{}, 4)
+
+// dropping counts the drops handed to the background: the binary's end waits for them.
+var dropping sync.WaitGroup
+
+// dropInBackground drops a finished test's database off the test's path: the statement is sent by a goroutine of
+// the stand's, and the test's cleanups go on. Its pool is its own — a test may have closed the server's — and a
+// drop the server does not take is one line, for on an adopted server the database stays.
+func (s *pgServer) dropInBackground(name string) {
+	dropping.Add(1)
+	dropGate <- struct{}{}
+	go func() {
+		defer dropping.Done()
+		defer func() { <-dropGate }()
+		db, err := sql.Open(pgDriver, s.dsn)
+		if err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), readyTimeout)
+			_, err = db.ExecContext(ctx, `DROP DATABASE "`+name+`" WITH (FORCE)`)
+			cancel()
+			_ = db.Close()
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "testdb: the database %s stays: %s\n", name, refusal(err))
+		}
+	}()
+}
+
+// BarePG gives the test a database made from nothing: no extension in it and no schema, as NewPG's was before the
+// template — for a test that is about what a store's open or an extension's creation leaves in one. It is dropped
+// when the test ends, in the background as every test's is. Without a server the test is skipped.
+func BarePG(tb testing.TB) *PG {
+	tb.Helper()
+	srv, err := sharedPG()
+	if err != nil {
+		answer(tb, err)
+		return nil
+	}
+	return srv.bare(tb)
 }
 
 // startPG finds the PostgreSQL server by the package's order of preference.
@@ -377,8 +573,8 @@ func pgBinary() string {
 	return os.Getenv("PG_BIN")
 }
 
-// adoptPG takes the server at rawURL as the binary's: it must answer with what a test's database needs, since
-// every test creates both extensions in its own database. The address is never quoted back: it may carry a password.
+// adoptPG takes the server at rawURL as the binary's: it must answer with what the template needs, since both
+// extensions are created in it. The address is never quoted back: it may carry a password.
 func adoptPG(ctx context.Context, rawURL string) (*pgServer, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
@@ -705,10 +901,17 @@ func waitPGReady(ctx context.Context, srv *pgServer, ch *child) error {
 	}
 }
 
-// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running. A container
-// and its anonymous volumes go in one command: nothing is left to docker run's --rm, which acts only when the
-// container exits by itself.
+// stop ends the server, the child or the container; an adopted server (DATABASE_URL) is left running, without the
+// binary's template on it — its own by its name, so no other binary's goes, and none under another binary's test.
+// A container and its anonymous volumes go in one command: nothing is left to docker run's --rm, which acts only
+// when the container exits by itself.
 func (s *pgServer) stop(ctx context.Context) {
+	s.mu.Lock()
+	adopted := s.shared
+	s.mu.Unlock()
+	if adopted {
+		_ = s.dropTemplate(ctx)
+	}
 	if s.child != nil {
 		s.child.kill()
 	}

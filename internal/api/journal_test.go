@@ -18,7 +18,7 @@ import (
 )
 
 // journalMarked is the text no row of the journal may hold: a concept's path and a search's query carry it.
-const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
+const journalMarked = "MARK-7f3a9c-e5b2"
 
 // TestJournalKeepsACallOfTheAPI: a call of /api/v1 and of /api/admin is a row with the method and the route's
 // pattern — never the raw path — the slug, the status and a wall time; the journal's own read is no row; and
@@ -29,7 +29,7 @@ const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
 func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	concept := "/concepts/" + journalMarked + ".md"
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
@@ -154,10 +154,10 @@ func TestJournalKeepsACallOfTheAPI(t *testing.T) {
 
 	// 401 without credentials, 403 without the scope and to a restricted token.
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/api/admin/journal", "", "").status)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "journal-reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "journal-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/journal", reader, "").status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/admin/journal?since=0", restricted, "").status)
 }
@@ -173,7 +173,7 @@ const journalTokenShaped = "sk-capsa-" + "aB3-aB3-aB3-aB3-aB3-aB3-aB3-aB3"
 // the path of a concept that is not stored is kept nowhere (above).
 func TestAConceptStoredUnderANameThatSpellsATokenKeepsThatKey(t *testing.T) {
 	svc, h, _ := adminAPI(t)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
 	file := "/concepts/" + journalTokenShaped + ".md"
@@ -212,11 +212,11 @@ func (w *cutResponse) Write([]byte) (int, error) {
 // recorder leaves the panic alone: the one that reaches the server is the handler's own.
 func TestJournalKeepsACallThatAborted(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "journal-writer", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", writer, `{"slug":"ops","title":"Ops"}`).status)
 	// A token no call has used: its first authenticated call is the export, so the write of its use is due.
-	exporter, tok, err := svc.CreateToken(t.Context(), nameTest, "journal-exporter", []string{store.ScopeRead}, nil)
+	exporter, tok, err := svc.Tokens().CreateToken(t.Context(), nameTest, "journal-exporter", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	lastUsed := func() bool {
 		listed := call(t, h, http.MethodGet, "/api/admin/tokens", admin, "")
@@ -277,10 +277,10 @@ func TestJournalRouteNameIsThePattern(t *testing.T) {
 func TestAdminInspectedFactsLeaveNoJournalRow(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	// /api/v1 takes each route's least scope: a token of the three scopes walks both doors.
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "facts-reader", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "facts-reader", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	// Stored twice: two versions for the versions' page, and a chunk for the chunks'.
 	for _, body := range []string{"One.", "One, written again."} {

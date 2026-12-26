@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -26,7 +25,7 @@ const journalBundle = "notes"
 
 // journalMarked is the text no row of the journal may hold: a query, a path, a content, a tool's name a client
 // made up, and a header carry it in the tests.
-const journalMarked = "JRN1-MARK-7f3a9c-e5b2"
+const journalMarked = "MARK-7f3a9c-e5b2"
 
 // TestJournalHoldsIdentifiersAlone is the promise of the journal over MCP: every call is a row with the token,
 // the tool's name, the slug, the key of the one concept memory_get reads, the outcome and a wall time — and
@@ -202,8 +201,8 @@ func (c *touchCounter) TouchToken(ctx context.Context, id string) error {
 // last_used_at — never a write a call.
 func TestJournalNotesTheTokensLastUseOnceAMinute(t *testing.T) {
 	counting := &touchCounter{Store: teststore.Store(t)}
-	svc := service.New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
+	svc := service.New(counting, nil, slog.New(slog.DiscardHandler), service.Config{})
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), testCompany, "journal-agent", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	srv := New(svc, &Options{Version: testVersion})
 	f := &fixture{srv: srv, svc: svc}

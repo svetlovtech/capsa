@@ -121,14 +121,16 @@ func TestFailoverAsksAMirrorOnlyWhenItTakesPictures(t *testing.T) {
 	primary.Err = &statusError{status: 500, retryable: true}
 	mirror = &recording{Fake: NewFakeImage(8)}
 	f = NewFailover(primary, mirror, "mirror.example")
-	var hosts []string
+	var hosts, asked []string
 	f.OnFallback = func(host string) { hosts = append(hosts, host) }
+	f.OnAsk = func(host string) { asked = append(asked, host) }
 	assert.Equal(t, ModalityText|ModalityImage, f.Modalities())
 	vecs, err := f.EmbedImage(ctx, images)
 	require.NoError(t, err)
 	require.Len(t, vecs, 1)
 	assert.Equal(t, 1, mirror.asks)
 	assert.Equal(t, []string{"mirror.example"}, hosts)
+	assert.Equal(t, []string{"mirror.example"}, asked, "asked as the mirror is: said whatever comes back")
 	// A mirror without the capability is not asked: the primary's error stands.
 	primary = &recording{Fake: NewFakeImage(8)}
 	primary.Err = &statusError{status: 500, retryable: true}
@@ -145,4 +147,6 @@ func TestFailoverAsksAMirrorOnlyWhenItTakesPictures(t *testing.T) {
 	_, err = NewFailover(primary, mirror, "mirror.example").EmbedImage(ctx, images)
 	require.Error(t, err)
 	assert.Equal(t, 0, mirror.asks)
+	// The two mirrors that were not asked said nothing: one telling of the one ask above.
+	assert.Len(t, asked, 1)
 }

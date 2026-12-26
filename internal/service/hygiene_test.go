@@ -114,7 +114,7 @@ func TestHygieneOfAStoredBundle(t *testing.T) {
 	assert.Equal(t, []HygieneGroup{{Key: "(none)", Concepts: 1, Islands: 1, OneWordTitles: 1, NoDescription: 1}}, other.ByWriter)
 
 	// The token's restriction: a foreign bundle is not found.
-	_, restricted, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
+	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
 	_, err = svc.Hygiene(t.Context(), restricted, "kb")
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +42,7 @@ func (g *gammaFirst) Rerank(_ context.Context, _ string, texts []string) ([]rera
 
 // searchOver builds a service over the test's server, its store left as it is.
 func searchOver(st store.Store, provider embed.Provider, cfg *Config) *Service {
-	return New(st, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), *cfg)
+	return New(st, provider, slog.New(slog.DiscardHandler), *cfg)
 }
 
 // The switch of the mode that answers decides whether a configured reranker runs, and a request's own
@@ -53,13 +52,13 @@ func searchOver(st store.Store, provider embed.Provider, cfg *Config) *Service {
 func TestSearchRerankSwitchPerMode(t *testing.T) {
 	client := teststore.Store(t)
 	fake := embedtest.NewFake(store.VectorDim)
-	seed := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	seed := New(client, fake, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, seed, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := seed.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
 		require.NoError(t, err)
 	}
-	plain := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	plain := New(client, fake, slog.New(slog.DiscardHandler), Config{})
 	for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
 		base, err := plain.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode})
 		require.NoError(t, err)
@@ -105,7 +104,7 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 func TestSearchRerankerFailsInEachMode(t *testing.T) {
 	client := teststore.Store(t)
 	fake := embedtest.NewFake(store.VectorDim)
-	seed := New(client, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	seed := New(client, fake, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, seed, store.ScopeWrite)
 	for path, text := range map[string]string{"a": fixtureAlpha, "b": fixtureBeta, "c": "gamma"} {
 		_, _, err := seed.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")

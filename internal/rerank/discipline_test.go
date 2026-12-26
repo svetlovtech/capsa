@@ -114,13 +114,18 @@ func TestATransportFailureNamesItsClassAndNoAddress(t *testing.T) {
 	assert.Equal(t, "rerank: transport error", err.Error())
 }
 
-// An exchange that runs out of its time is the class timeout. The stub answers later than the client's bound; the
-// assertion is the class and never a duration.
+// An exchange that runs out of its time is the class timeout. The stub never answers before the
+// client's bound; the assertion is the class and never a duration.
 func TestATimeoutNamesItsClass(t *testing.T) {
+	held := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		time.Sleep(200 * time.Millisecond) // longer than the client's bound, whatever the machine
+		<-held
 	}))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		close(held)
+		srv.CloseClientConnections()
+		srv.Close()
+	})
 	p, err := New(&Config{BaseURL: srv.URL + "/v1", Model: "m", Timeout: 50 * time.Millisecond})
 	require.NoError(t, err)
 

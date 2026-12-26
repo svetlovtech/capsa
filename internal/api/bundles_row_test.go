@@ -45,13 +45,13 @@ func TestABaseNamedByARouteIsOneRowOfTheStore(t *testing.T) {
 		r := call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q,"title":%q}`, slug, slug))
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
 	// The door's read alone: the helper behind the gate, and nothing after it that could read again.
 	gate := NewHandler(svc)
 	door := http.NewServeMux()
-	door.Handle("GET /door/{slug}", bearer.Wrap(svc, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	door.Handle("GET /door/{slug}", bearer.Wrap(svc.Tokens(), "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := gate.existingBundle(r, r.PathValue("slug")); err != nil {
 			respond(w, nil, err)
 			return

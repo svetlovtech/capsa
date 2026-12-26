@@ -2,9 +2,15 @@
 
 One page names every term the documents use in passing. Each entry is one to three sentences from those documents, with a link to the page that says more.
 
+### base
+
+A bundle's access and its storage: who may read it — a user's grant, a token's restriction — and where it lives, in the [home](#home) or in a database of its own named by a row of the registry (`CAPSA_DATABASE_PER_BASE`, on by default).
+
+Links: [the README](../README.md#configuration), [docs/postgresql.md §4](postgresql.md#a-base-in-a-database-of-its-own)
+
 ### bundle
 
-A directory of OKF Markdown that goes in as files and comes back out as the same files: `capsa import` takes the directory in, and `capsa export` gives it back, byte for byte. A bundle is a boundary — who may read it (a token names its bundles), what travels as a copy, and where a link resolves (inside its bundle, never across two).
+A directory of OKF Markdown that goes in as files and comes back out as the same files: `capsa import` takes the directory in, and `capsa export` gives it back, byte for byte. A bundle is a boundary — what travels as a copy, and where a link resolves (inside its bundle, never across two); who may read it is its [base](#base)'s.
 
 Links: [the README](../README.md#how-many-bundles), [docs/mcp.md](mcp.md)
 
@@ -28,7 +34,7 @@ Links: [docs/design.md](design.md#chunking), [the README](../README.md#how-a-sea
 
 ### compose file
 
-The file that starts capsa and its one PostgreSQL 17 database with pgvector and pg_textsearch together: `docker compose up -d` runs both, and the data is the database's named volume.
+The file that starts capsa and its one PostgreSQL 17 instance with pgvector and pg_textsearch together: `docker compose up -d` runs both, and the data is the instance's named volume.
 
 Links: [the README](../README.md#get-capsa), [docs/hardening.md](hardening.md)
 
@@ -43,6 +49,12 @@ Links: [the README](../README.md#a-concept), [docs/mcp.md](mcp.md)
 Removed from capsa: no worker of capsa's consolidates or rewrites behind an LLM endpoint — an agent stores while the session lives, with its own tools. The `consolidate` tool group is refused as removed.
 
 Links: [docs/design.md](design.md#1-goals-and-non-goals), [docs/mcp.md](mcp.md#3-the-catalog)
+
+### corpus
+
+A measurement set: the documents and the questions a benchmark asks, private or public. It enters the product as a [bundle](#bundle) under a slug: `capsa eval run --corpus DIR --questions SET.json` imports the corpus and asks its questions.
+
+Links: [the README](../README.md#quality-and-cost), [docs/benchmark.md](benchmark.md)
 
 ### cursor
 
@@ -118,7 +130,7 @@ Links: [docs/design.md](design.md#near-edges), [the README](../README.md#mcp-too
 
 ### OKF
 
-Open Knowledge Format: a knowledge base is a directory of OKF Markdown — typed concepts with YAML frontmatter and links. capsa implements the consumer side of the spec (OKF v0.3) in the `okf` package, and its linter checks a bundle's conformance.
+Open Knowledge Format: a bundle — a knowledge base, in the spec's own word — is a directory of OKF Markdown: typed concepts with YAML frontmatter and links. capsa implements the consumer side of the spec (OKF v0.3) in the `okf` package, and its linter checks a bundle's conformance.
 
 Links: [the README](../README.md#why-capsa), [the okf package](../okf/)
 
@@ -154,13 +166,13 @@ Links: [the README](../README.md#a-concept), [docs/tasks.md](tasks.md#1-the-mode
 
 ### task
 
-A concept of `type: Task`: a unit of work an agent claims with a [lease](#lease), does and closes. Its lifecycle is in the OKF `status` field and its dependencies in `x-capsa-depends-on`; `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them.
+A concept of `type: Task`: a unit of work an agent claims with a [lease](#lease), does and closes. Its lifecycle is in the OKF `status` field, its dependencies in `x-capsa-depends-on` and its addressee, where it has one, in `x-capsa-assign` — the login of an account of the installation, as its accounts are named. `memory_search` and the default `memory_list` leave tasks out, and `task_list` shows them.
 
 Links: [docs/tasks.md](tasks.md), [the README](../README.md#tasks-and-where-memory-goes)
 
 ### token
 
-A bearer token (`sk-capsa-…`) an agent connects with: it carries the scopes and an optional bundle restriction, and its secret is shown once. A token has no export.
+A bearer token (`sk-capsa-…`) an agent connects with: it carries the scopes and, optionally, the bases it may read, and its secret is shown once. A token has no export.
 
 Links: [the README](../README.md#get-it), [SECURITY.md](../SECURITY.md)
 

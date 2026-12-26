@@ -2,7 +2,8 @@ package mcp
 
 // The bridge against the real door: the server's own handler under the bearer on an httptest.Server,
 // the fixture stored. These need the test server; the bridge's tests without one, which run on the
-// three systems, are in bridge_test.go.
+// three systems, are in the hub's package (internal/mcp/hub/bridge_test.go); these start the bridge by
+// the harness of stdio_test.go.
 
 import (
 	"context"
@@ -61,7 +62,7 @@ func TestBridgeCarriesTheDoor(t *testing.T) {
 	f := newFixture(t)
 	f.put(t, "ops", "hosts/contabo-main", conceptFile)
 	direct, address := f.door(t, f.plain[tokenWriter])
-	s := startWith(t, address, f.plain[tokenWriter])
+	s := startBridge(t, address, f.plain[tokenWriter])
 
 	status, listed := direct.request("tools/list", "")
 	require.Equal(t, http.StatusOK, status)
@@ -88,7 +89,7 @@ func TestBridgeCarriesTheDoor(t *testing.T) {
 func TestBridgeHoldsTheScopesAsTheDoorDoes(t *testing.T) {
 	f := newFixture(t)
 	direct, address := f.door(t, f.plain[tokenReader])
-	s := startWith(t, address, f.plain[tokenReader])
+	s := startBridge(t, address, f.plain[tokenReader])
 
 	const write = `{"name":"memory_store","arguments":{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}}`
 	_, refused := direct.request("tools/call", write)
@@ -119,7 +120,7 @@ func TestBridgeClaimNamesWhoIsWorking(t *testing.T) {
 	t.Setenv("CAPSA_HARNESS", "harness-of-the-test")
 	t.Setenv("CAPSA_MACHINE", "box-of-the-test")
 	_, address := f.door(t, f.plain[tokenWriter])
-	s := startWith(t, address, f.plain[tokenWriter])
+	s := startBridge(t, address, f.plain[tokenWriter])
 	s.say(asSent(t, 1, "tools/call", `{"name":"task_claim","arguments":{"bundle":"ops","path":"tasks/bridge"}}`))
 	line := s.out.await(t, 1)[0]
 	require.NoError(t, s.end())
@@ -141,13 +142,13 @@ func TestBridgeClaimNamesWhoIsWorking(t *testing.T) {
 func TestBridgeReadsNoSessionCookie(t *testing.T) {
 	f := newFixture(t)
 	const password = "a password long enough"
-	_, err := f.svc.AddUser(t.Context(), "admin", "alice", password)
+	_, err := f.svc.Console().AddUser(t.Context(), "admin", "alice", password)
 	require.NoError(t, err)
-	session, _, err := f.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	session, _, err := f.svc.Console().Login(t.Context(), "alice", password, "127.0.0.1")
 	require.NoError(t, err)
 	_, address := f.door(t, "")
 
-	err = Bridge(context.Background(), &unread{t}, io.Discard, BridgeOptions{ServerURL: address, Token: session})
+	err = Bridge(context.Background(), &stdinUnread{t}, io.Discard, BridgeOptions{ServerURL: address, Token: session})
 	require.ErrorIs(t, err, ErrTokenRefused)
 	assert.NotContains(t, err.Error(), session)
 	assert.NotContains(t, err.Error(), bearer.SessionCookie)

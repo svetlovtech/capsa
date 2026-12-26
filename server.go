@@ -76,7 +76,7 @@ type Server struct {
 	providerOverride embed.Provider
 	embed            embed.Provider
 	svc              *service.Service
-	// store is the store of the door CAPSA_DATABASE_URL names, set by StartStore.
+	// store is the store of the door CAPSA_DATABASE_URL names, set by Start.
 	store  store.Store
 	logger *slog.Logger
 	mux    *http.ServeMux
@@ -165,14 +165,14 @@ func (s *Server) assertEnvAdmin(ctx context.Context) error {
 	if s.cfg.AdminPassword == "" {
 		return nil
 	}
-	if err := s.svc.AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
+	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
 		return fmt.Errorf("capsa: assert the administrator of the environment: %w", err)
 	}
 	return nil
 }
 
 // DatabaseFrom tells the server what the door read of the store's database at the start, and how its ledger is
-// read live, for the status view to name both. It is set before StartStore.
+// read live, for the status view to name both. It is set before Start.
 func (s *Server) DatabaseFrom(facts postgres.Facts, read ReadLedger) *Server {
 	s.database = &api.DatabaseFacts{Version: facts.Version, Extensions: facts.Extensions}
 	s.readLedger = read

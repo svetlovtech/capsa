@@ -41,7 +41,7 @@ type conceptData struct {
 // The trash's one predicate is `deleted_at IS NULL`, under whichever alias a statement names the concept: every
 // read of the store stands under it, so a concept in the trash answers as an unknown one. The writes do not: a
 // write reads what stands under the key, and makes a trashed concept live again.
-const conceptColumns = `c.id, c.bundle_id, c.path, c.type, c.status, c.version, c.content_hash, c.rank, c.data, c.created_at, c.updated_at`
+const conceptColumns = `c.id, c.bundle_id, c.path, c.type, c.status, c.version, c.content_hash, c.rank, c.assignee, c.data, c.created_at, c.updated_at`
 
 // querier is what a statement asks of: the pool, or the transaction of a write.
 type querier interface {
@@ -97,11 +97,12 @@ func conceptDataOf(c *store.Concept, linkPaths []string) conceptData {
 // scanConcept decodes one row of conceptColumns. The tags are in the row's data: as its file names them.
 func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 	var (
-		c    store.Concept
-		rank sql.NullInt64
-		raw  []byte
+		c        store.Concept
+		rank     sql.NullInt64
+		assignee sql.NullString
+		raw      []byte
 	)
-	if err := scan(&c.ID, &c.BundleID, &c.Path, &c.Type, &c.Status, &c.Version, &c.ContentHash, &rank, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := scan(&c.ID, &c.BundleID, &c.Path, &c.Type, &c.Status, &c.Version, &c.ContentHash, &rank, &assignee, &raw, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return nil, err
 	}
 	var d conceptData
@@ -115,6 +116,7 @@ func scanConcept(scan func(dest ...any) error) (*store.Concept, error) {
 		r := rank.Int64
 		c.Rank = &r
 	}
+	c.Assignee = assignee.String
 	c.CreatedAt, c.UpdatedAt = utc(c.CreatedAt), utc(c.UpdatedAt)
 	return &c, nil
 }

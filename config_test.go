@@ -3,6 +3,7 @@ package capsa
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -1098,8 +1099,8 @@ func TestPrices(t *testing.T) {
 }
 
 // Validate is what the server and the commands run first: a hand-built configuration needs neither the defaults nor the env file.
-// An address capsa quotes in a refusal is masked, the fallback's and the reranker's as the server's is: a key
-// may sit in its user info. maskMarker stands for the password in the fixture.
+// An address capsa quotes in a refusal is masked, as the server's is: a key may sit in its user info — the endpoint's,
+// the fallback's and the reranker's. maskMarker stands for the password in the fixture.
 const maskMarker = "MARKER-what-was-sent"
 
 func TestARefusedAddressIsQuotedMasked(t *testing.T) {
@@ -1115,6 +1116,12 @@ func TestARefusedAddressIsQuotedMasked(t *testing.T) {
 	_, err = reranker.NewReranker()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_RERANK_BASE_URL")
+	assert.NotContains(t, err.Error(), maskMarker)
+
+	endpoint := Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: refused}
+	err = endpoint.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_EMBEDDINGS_BASE_URL")
 	assert.NotContains(t, err.Error(), maskMarker)
 }
 
@@ -1147,6 +1154,68 @@ func TestValidate(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+// The endpoint's rules are the provider's: what the root says of them is read off embed.OpenAIConfig.Validate's
+// findings, each under its setting's name and in the root's order — the model's only when a key is set. A Config
+// whose provider reports no finding the root names passes.
+func TestTheEndpointsRefusalIsReadOffTheProvider(t *testing.T) {
+	rules := []struct {
+		finding     error
+		onlyWithKey bool
+		said        func(Config) string
+	}{
+		{finding: embed.ErrBaseURLShape, said: func(c Config) string {
+			return fmt.Sprintf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", maskURL(c.EmbeddingsBaseURL))
+		}},
+		{finding: embed.ErrModelRequired, onlyWithKey: true, said: func(Config) string {
+			return "CAPSA_EMBEDDINGS_MODEL is required when an API key is set"
+		}},
+		{finding: embed.ErrDataCollection, said: func(c Config) string {
+			return fmt.Sprintf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
+		}},
+	}
+	tests := []struct {
+		name string
+		cfg  Config
+	}{
+		{"no endpoint", Config{}},
+		{"an endpoint", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "m"}},
+		{"an address that is not http(s)", Config{EmbeddingsBaseURL: hostTei}},
+		{"an address without a host", Config{EmbeddingsBaseURL: "http://"}},
+		{"an address of space alone", Config{EmbeddingsBaseURL: "  "}},
+		{"an address padded", Config{EmbeddingsBaseURL: " " + urlXV1 + " "}},
+		{"no model", Config{EmbeddingsBaseURL: urlXV1}},
+		{"a model of space alone", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "  "}},
+		{"a key without a model", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsAPIKey: "k"}},
+		{"a key and a model of space alone", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsAPIKey: "k", EmbeddingsModel: " "}},
+		{"a data collection that is not deny", Config{EmbeddingsDataCollection: "allow"}},
+		{"the data collection denied, no address", Config{EmbeddingsDataCollection: embed.DenyDataCollection}},
+		{"the data collection denied", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsModel: "m", EmbeddingsDataCollection: embed.DenyDataCollection}},
+		{"a bad form and a bad data collection", Config{EmbeddingsBaseURL: hostTei, EmbeddingsDataCollection: "allow"}},
+		{"a key without a model and a bad data collection", Config{EmbeddingsBaseURL: urlXV1, EmbeddingsAPIKey: "k", EmbeddingsDataCollection: "allow"}},
+		{"everything refused", Config{EmbeddingsBaseURL: hostTei, EmbeddingsAPIKey: "k", EmbeddingsDataCollection: "allow"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cfg.DatabaseURL = urlLocalDatabase
+			err := tt.cfg.Validate()
+			provider := (&embed.OpenAIConfig{BaseURL: tt.cfg.EmbeddingsBaseURL, APIKey: tt.cfg.EmbeddingsAPIKey, Model: tt.cfg.EmbeddingsModel, DataCollection: tt.cfg.EmbeddingsDataCollection}).Validate()
+			var want string
+			for _, rule := range rules {
+				if errors.Is(provider, rule.finding) && (!rule.onlyWithKey || tt.cfg.EmbeddingsAPIKey != "") {
+					want = rule.said(tt.cfg)
+					break
+				}
+			}
+			if want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.EqualError(t, err, want, "the first finding the root names, in its order, by its sentence")
 		})
 	}
 }
@@ -1401,7 +1470,7 @@ func TestNewServiceCarriesTheToolGroups(t *testing.T) {
 		require.NoError(t, err)
 		svc, err := (&Config{Tools: groups}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 		require.NoError(t, err)
-		assert.Equal(t, c.want, svc.ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
+		assert.Equal(t, c.want, svc.Tokens().ToolGroups(), "CAPSA_TOOLS=%q", c.variable)
 	}
 }
 

@@ -127,13 +127,13 @@ export function canKeep(row, admin) {
   return !!admin && !!row.bundle && !row.bundle_gone
 }
 
-// previewOf is what the dialog shows before Save — exactly what will be kept: the question, the base,
+// previewOf is what the dialog shows before Save — exactly what will be kept: the question, the bundle,
 // the tool, the mode, the file and, when one is chosen, the section. A part is a label and a text: the
 // words of the log are drawn as text nodes, never as markup.
 export function previewOf(row, path, section) {
   const parts = [
     { label: 'Question', value: row.query },
-    { label: 'Base', value: row.bundle },
+    { label: 'Bundle', value: row.bundle },
     { label: 'Tool', value: row.tool },
     { label: 'Mode', value: row.mode },
     { label: 'File', value: path },

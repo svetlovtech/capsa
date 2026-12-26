@@ -56,7 +56,7 @@ func num(t *testing.T, v any) int64 {
 // a restricted admin token reads the feed of its own bundles.
 func TestAdminChanges(t *testing.T) {
 	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, slug := range []string{slugOps, slugBeta} {
 		_, err = svc.CreateBundle(t.Context(), "admin", slug, "", "")
@@ -126,7 +126,7 @@ func TestAdminChanges(t *testing.T) {
 	assert.Equal(t, "notes/b", changes[0]["path"], "the newest first")
 	assert.Equal(t, true, body["has_more"])
 
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		path, bearer string
@@ -142,7 +142,7 @@ func TestAdminChanges(t *testing.T) {
 		})
 	}
 
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r = call(t, h, methodGET, "/api/admin/changes?since=0", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -163,7 +163,7 @@ func TestAdminChanges(t *testing.T) {
 // rows keep their detail; the log stays the whole installation's.
 func TestAdminAuditFromCursor(t *testing.T) {
 	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
@@ -208,9 +208,9 @@ func TestAdminAuditFromCursor(t *testing.T) {
 	assert.Equal(t, false, body["has_more"])
 	assert.InDelta(t, float64(end), body["next"], 0, "an empty page stays at its cursor")
 
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		path, bearer string
@@ -265,7 +265,7 @@ func TestAdminChangesLogsNoContent(t *testing.T) {
 // is written in no answer over one log.
 func TestAdminChangesTakesACursor(t *testing.T) {
 	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
@@ -279,7 +279,7 @@ func TestAdminChangesTakesACursor(t *testing.T) {
 	after := num(t, rows[0]["cursor"])
 	cursor := url.QueryEscape(base64.RawURLEncoding.EncodeToString(
 		[]byte(fmt.Sprintf(`{"l":"feed","p":[["",%d]]}`, after))))
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for name, door := range map[string][2]string{"the admin API": {"/api/admin", admin}, "the HTTP API": {"/api/v1", reader}} {
 		t.Run(name, func(t *testing.T) {
@@ -333,7 +333,7 @@ func keptBytes(t *testing.T, raw string, shape any) {
 // page after it, with next and has_more. No answer carries a position.
 func TestAdminAuditAnswersOneLogAsItAlwaysDid(t *testing.T) {
 	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
@@ -366,7 +366,7 @@ func TestAdminAuditAnswersOneLogAsItAlwaysDid(t *testing.T) {
 // since, or beside since_time, is 400 — never read as a position, never one of the two ignored.
 func TestAdminAuditTakesTheFeedsCursor(t *testing.T) {
 	svc, h, admin, _ := loggedAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)

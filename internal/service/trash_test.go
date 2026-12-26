@@ -121,7 +121,7 @@ func TestServicePutsAConceptInTheTrash(t *testing.T) {
 	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), reader, "kb", notePath(1)), ErrForbidden, "no write scope")
 	_, err = f.svc.CreateBundle(t.Context(), "test", "other", "", "")
 	require.NoError(t, err)
-	_, restricted, err := f.svc.CreateToken(t.Context(), "test", "elsewhere", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	_, restricted, err := f.svc.tokens.CreateToken(t.Context(), "test", "elsewhere", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
 	require.NoError(t, err)
 	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), restricted, "kb", notePath(1)), ErrNoBundle, "a base the token was not given")
 	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "nowhere", notePath(1)), ErrNoBundle, "an unknown bundle")

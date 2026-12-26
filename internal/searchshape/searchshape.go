@@ -27,6 +27,9 @@ const (
 // FieldText is a hit's passage: the chunk the search matched.
 const FieldText = "text"
 
+// FieldBundle is a hit's base: the bundle the concept is in.
+const FieldBundle = "bundle"
+
 // The four keys beside the passage: a line or two of the chunk about the match (snippet), the concept's links both
 // ways (links), its tags (tags) and the time of its last change (updated).
 const (
@@ -64,11 +67,19 @@ func (h Hit) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiv
 var HitKeys = []string{"bundle", FieldPath, FieldType, FieldTitle, "description", FieldStatus, "trust_tier", "stale", "heading", FieldText, "score", FieldVersion,
 	FieldSnippet, FieldLinks, FieldTags, FieldUpdated}
 
-// ListingKeys are a hit's keys but the passage. A search asked for no `fields`
-// answers them: an agent chooses among the titles, the ids and where the match
-// is, then reads the concepts it needs — one memory_get each — instead of
-// paying for eight passages to read two.
+// ListingKeys are a hit's keys but the passage: what `fields` names to have of
+// a hit all that is not the chunk's text. The default answer carries fewer
+// (DefaultKeys): fifteen keys at twenty hits weighed what the passage they
+// left out did.
 var ListingKeys = slices.DeleteFunc(slices.Clone(HitKeys), func(key string) bool { return key == FieldText })
+
+// DefaultKeys are what a search asked for no `fields` answers of a hit —
+// what an agent chooses by: where the concept is (path), what it is (title),
+// where the match is (heading, snippet) and how well it matched (score). The
+// rest of a hit is asked through `fields`: its description, its type, whether
+// it is current, its links, its tags, the time of its last change and, among
+// them, the passage.
+var DefaultKeys = []string{FieldPath, FieldTitle, "heading", "score", FieldSnippet}
 
 // Projection is the `fields` argument turned into a set: nil for every key.
 func Projection(fields []string) map[string]bool {
@@ -125,7 +136,8 @@ type Output struct {
 	LowConfidence bool   `json:"low_confidence"`
 	Fallback      string `json:"fallback_reason,omitempty"`
 	// Similar names the fallback that answered, "similar": the word search found no row and the
-	// chunks nearest to the query answer in their place. Absent when a search answered.
+	// chunks nearest to the query answer in their place — at most three, each where the concept is,
+	// and low_confidence true. Absent when a search answered.
 	Similar  string `json:"fallback,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
 	// Truncated says the answer was cut to fit the byte budget.
@@ -143,18 +155,40 @@ type Output struct {
 
 // Answer is a search's answer as memory_search shapes it, before any byte
 // budget: the service's result as the tool's document — the listing by
-// default (every key of a hit but the passage), the keys fields names when
-// they are given, and a title that is never empty. The console's copy of what
-// the agent gets is made by it too: one shaping, two doors.
-func Answer(r *service.Result, fields []string) Output {
+// default, the keys fields names when they are given, and a title that is
+// never empty. The listing is DefaultKeys, and the hit's bundle beside them
+// where the search named none: its hits may span bases then, and an agent
+// that cannot tell a hit's base cannot read the concept. bundle is the base
+// the search named, empty when it named none. An answer of the nearest words
+// alone — Similar set — is short: each hit is SimilarKeys, whatever fields
+// asked for, with the bundle beside them where the search named none. The
+// console's copy of what the agent gets is made by it too: one shaping, two
+// doors.
+func Answer(r *service.Result, fields []string, bundle string) Output {
 	out := Output{Mode: r.Mode, Hits: make([]Hit, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
-	keep := Projection(fields)
-	if keep == nil {
-		keep = Projection(ListingKeys)
+	var keep map[string]bool
+	switch {
+	case r.Similar != "":
+		keep = Projection(SimilarKeys)
+		if bundle == "" {
+			keep[FieldBundle] = true
+		}
+	case len(fields) > 0:
+		keep = Projection(fields)
+	default:
+		keep = Projection(DefaultKeys)
+		if bundle == "" {
+			keep[FieldBundle] = true
+		}
 	}
 	out.Hits = Hits(r.Hits, keep)
 	return out
 }
+
+// SimilarKeys are what a hit of the nearest words carries: where the concept
+// is — its path and its title. No word was found, so the answer is no listing:
+// it says where to look, and low_confidence says to read before trusting.
+var SimilarKeys = []string{FieldPath, FieldTitle}
 
 // Hits is the service's hits as the answer carries them: each with a title
 // that is never empty, projected to the keys keep names.

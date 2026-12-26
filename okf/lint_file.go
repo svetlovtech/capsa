@@ -324,6 +324,7 @@ func (f *fileLint) status() {
 			l.emitf("CAPSA-W002", p, d.keyLine("status"), "task status %s is not one of open, in_progress, done, failed, cancelled", quoteValue(c.Status))
 		}
 		f.rank()
+		f.assign()
 	} else if c.Status != StatusStable && c.Status != StatusDraft && c.Status != StatusDeprecated {
 		l.emitf("OKF-W006", p, d.keyLine("status"), "status %s is not draft, stable or deprecated; capsa excludes the concept from current knowledge (§5.4)", quoteValue(c.Status))
 	}
@@ -333,6 +334,16 @@ func (f *fileLint) status() {
 func (f *fileLint) rank() {
 	if _, v := f.d.key(RankKey); v != nil && f.c.TaskRank() == nil {
 		f.l.emitf("CAPSA-W004", f.p, f.d.keyLine(RankKey), "task rank %s is not an integer", RankKey)
+	}
+}
+
+// assign lints a Task's addressee (x-capsa-assign): one login on one line, as the accounts are named (ValidLogin
+// judges the value as written). A list, a second line or another form — an upper-case letter, a space, another
+// character, past the grammar's length — warns here, and a write refuses the file. Whether the installation has
+// the account is the write's to judge.
+func (f *fileLint) assign() {
+	if f.c.TaskAssignMalformed() {
+		f.l.emitf("CAPSA-W013", f.p, f.d.keyLine(AssignKey), "task addressee %s is not one login as the accounts are named: a list, a second line, an upper-case letter, a space, another character or past %d bytes", AssignKey, loginMaxBytes)
 	}
 }
 

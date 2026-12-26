@@ -166,6 +166,10 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
       events.push({ t: ms(r.at), at: r.at, kind: 'row', actor: r.actor ? actor(actorOf(r.actor)) : -1, path: r.path || '', feed: r.kind })
     }
   }
+  // The query log is the installation's. A row that names a base is that base's alone, and a row that
+  // names none — a search over every base the token is granted — is an event of a base alone where one
+  // of its hits is of that base: that search touched no other. A search that found nothing is an
+  // event of none. results stays the row's own figure; hits, answered and unlinked are this base's.
   for (const q of queries.rows || []) {
     if (q.bundle && q.bundle !== bundleId) continue
     const t = ms(q.created_at)
@@ -174,6 +178,7 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     // answered is the search's row among this base's documents, in its order: a star's index, or -1 for a concept the
     // link graph does not hold — unlinked keeps the path of each, in its order. hits is the stars alone: what the field lights.
     const keys = (q.hits || []).filter((k) => k.startsWith(prefix))
+    if (!q.bundle && keys.length === 0) continue
     const answered = keys.map((k) => at.get(k.slice(prefix.length)) ?? -1)
     const hits = answered.filter((i) => i >= 0)
     const unlinked = keys.filter((k, j) => answered[j] < 0).map((k) => k.slice(prefix.length))

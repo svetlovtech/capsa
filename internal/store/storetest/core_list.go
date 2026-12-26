@@ -93,8 +93,21 @@ func aListMakesItsBaseOnce(t *testing.T, newStore Factory) {
 	ctx := t.Context()
 	draft := store.DraftBundle("fresh-list", "Fresh", "", "0.3", nil)
 	ws := []store.ConceptWrite{listWrite(coreConcept(draft.ID, "a", textOne), 0), listWrite(coreConcept(draft.ID, "b", textTwo), 0)}
-	_, _, err := r.UpsertConceptsIn(ctx, ws, draft, actorEditor)
+	made, _, err := r.UpsertConceptsIn(ctx, ws, draft, actorEditor)
 	require.NoError(t, err)
+	require.Len(t, made, 2)
+	for i := range made {
+		assert.True(t, made[i].BundleCreated, "item %d: one request made the bundle", i)
+	}
+	// A list under a draft whose row stands: written into the standing one, and no item says it made the bundle.
+	standing := store.DraftBundle("fresh-list", "", "", "0.3", nil)
+	ws = []store.ConceptWrite{listWrite(coreConcept(standing.ID, "c", textOne), 0), listWrite(coreConcept(standing.ID, "d", textTwo), 0)}
+	adopted, _, err := r.UpsertConceptsIn(ctx, ws, standing, actorEditor)
+	require.NoError(t, err)
+	require.Len(t, adopted, 2)
+	for i := range adopted {
+		assert.False(t, adopted[i].BundleCreated, "item %d: the bundle stood", i)
+	}
 	stored, err := r.GetBundle(ctx, "fresh-list")
 	require.NoError(t, err)
 	assert.Equal(t, draft.ID, stored.ID, "the draft's uuid")

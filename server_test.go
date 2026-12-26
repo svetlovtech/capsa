@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +28,7 @@ import (
 )
 
 func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // logging builds a server logger over a buffer, with the handler the binary uses.
@@ -117,7 +116,7 @@ func TestServerWiresEverything(t *testing.T) {
 	// Its page answers any path under /admin/ that is no file.
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/", "").Code, "the console's page, from loopback")
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/favicon.svg", "").Code, "the console's files, from loopback")
-	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := srv.svc.Tokens().CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, get(http.MethodGet, "/api/admin/bundles", reader).Code, "a read token does not open the admin API")
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, get(http.MethodPost, "/mcp", reader).Code, "a read token reaches the MCP endpoint")
@@ -357,7 +356,7 @@ func TestServerAnswersTheReleaseCheck(t *testing.T) {
 			cancel()
 			require.NoError(t, srv.RunWorker(ctx), "the worker and the check's own goroutine end with ctx")
 			// One name a sub-test: the database is emptied between tests, not between them.
-			admin, _, err := srv.svc.CreateToken(context.Background(), "test", "admin-"+tc.state, []string{store.ScopeAdmin}, nil)
+			admin, _, err := srv.svc.Tokens().CreateToken(context.Background(), "test", "admin-"+tc.state, []string{store.ScopeAdmin}, nil)
 			require.NoError(t, err)
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/api/admin/update", http.NoBody)
@@ -381,7 +380,7 @@ func TestStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	// The password unset: the start asserts nothing.
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase}, nil)
 	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
-	users, err := svc.ListUsers(context.Background())
+	users, err := svc.Console().ListUsers(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, users, "the password unset asserts nothing")
 
@@ -389,7 +388,7 @@ func TestStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	const password = "correct horse battery staple"
 	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminPassword: password}, nil)
 	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
-	users, err = svc.ListUsers(context.Background())
+	users, err = svc.Console().ListUsers(context.Background())
 	require.NoError(t, err)
 	require.Len(t, users, 1)
 	assert.Equal(t, "admin", users[0].Login)
@@ -399,9 +398,9 @@ func TestStartAssertsTheAdministratorTheEnvironmentNames(t *testing.T) {
 	// Started again with a changed password, the stored one is replaced.
 	srv = NewServer(&Config{DatabaseURL: urlLocalDatabase, AdminPassword: "another long password"}, nil)
 	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
-	_, _, err = svc.Login(context.Background(), "admin", password, "127.0.0.1")
+	_, _, err = svc.Console().Login(context.Background(), "admin", password, "127.0.0.1")
 	require.ErrorIs(t, err, service.ErrBadLogin, "the old password is refused")
-	_, _, err = svc.Login(context.Background(), "admin", "another long password", "127.0.0.1")
+	_, _, err = svc.Console().Login(context.Background(), "admin", "another long password", "127.0.0.1")
 	require.NoError(t, err)
 }
 
@@ -523,7 +522,7 @@ func TestIndexOnceMakesNearEdges(t *testing.T) {
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), st, logger))
 	logs.Reset()
-	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	_, tok, err := srv.svc.Tokens().CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	root := t.TempDir()
 	for i, p := range []string{"a", "b", "c"} {

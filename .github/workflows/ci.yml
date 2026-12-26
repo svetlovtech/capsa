@@ -1,12 +1,13 @@
 # CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
-# cross-platform build matrix, the packages that need no server tested on
+# cross-platform build matrix, the packages tested without a server on
 # Windows, macOS and Linux, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
 # scripts, the hygiene of a pull request, the links of the documentation, the
-# registry entry against its schema, the fuzzing of okf and the build on the
-# latest stable Go. Runs on every push to main and every pull request; a
-# newer push cancels the older run.
+# registry entry against its schema, the unit tests of the scripts the
+# workflows run, the fuzzing of okf and the build on the latest stable Go.
+# Runs on every push to main and every pull request; a newer push cancels the
+# older run.
 name: CI
 
 on:
@@ -43,6 +44,7 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -95,6 +97,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -110,75 +113,30 @@ jobs:
         run: |
           test -n "$PG_IMAGE" || test -n "$PG_BIN" || test -n "$DATABASE_URL"
 
+      # One run of the suite, its stream kept. -json writes every event of
+      # every package to suite.json, and the step's exit code stays go test's:
+      # a red suite is red here. The reader below reads the stream alone:
+      # every package's skips are counted and named (a skip is not a pass),
+      # the failing tests' own lines are printed on a red run, and the ten
+      # slowest tests and packages are named in the job's summary. The store
+      # packages ran a second time only to count their skips; the stream
+      # counts them with the rest.
       - name: Test
-        run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+        run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out -json ./... > suite.json
 
-      # The store's suite runs on PostgreSQL, which is configured above:
-      # a skip in it is a defect, not a pass. The count is printed with the
-      # run. On a failure the job names the failing tests and prints each
-      # one's own lines — never only the tail of the whole run.
-      - name: No test of the stores skipped
+      # The skips allowed on this runner, one test a name: the private
+      # corpora, whose material is never carried here. Every other skip is
+      # red; a store package is red on one skip, allowed or not — its server
+      # is configured above, so a skip there is a hidden failure.
+      - name: Read the suite's stream
+        if: always()
         run: |
-          packages=(./internal/store/ ./internal/store/postgres/ ./internal/store/storetest/ ./internal/testdb/)
-          go test -race -count=1 -p 1 -json "${packages[@]}" > stores.json || {
-            # The failing tests' names first, the package before the test's
-            # name; then each one's own output, the subtests' lines included,
-            # and the packages' summary lines. The tests that skipped are
-            # named with their lines: a skip is a defect here as well. The
-            # tail of the whole run is printed only when none of these was
-            # found in the run's JSON (ruling of 2026-12-11: the tail printed
-            # the passing tests of the last package, and the failing test's
-            # name was in no log).
-            echo "::error::a test of the stores failed:"
-            jq -r 'select(.Action == "fail" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-failed.txt || true
-            jq -r 'select(.Action == "skip" and .Test != null) | "\(.Package) \(.Test)"' stores.json > stores-skipped.txt || true
-            {
-              jq -r 'select(.Action == "output" and .Test == null and ((.Output // "") | test("^(FAIL|panic|--- FAIL|# )"))) | .Output' stores.json || true
-              jq -r 'select(.Action == "build-output") | .Output' stores.json || true
-              jq -r 'select(.Action == "build-fail") | "build failed: \(.ImportPath // .Package)\n"' stores.json || true
-            } > stores-summary.txt
-            test_lines() {
-              # One test's own output: sixty lines, then the count of the rest.
-              while IFS=" " read -r pkg tst; do
-                echo "== $pkg $tst"
-                jq -r --arg p "$pkg" --arg t "$tst" 'select(.Action == "output" and .Package == $p and (.Test == $t or (.Test != null and (.Test | startswith($t + "/"))))) | .Output' stores.json > stores-test.out || true
-                lines=$(wc -l < stores-test.out)
-                if test "$lines" -gt 60; then
-                  head -n 60 stores-test.out
-                  echo "… $((lines - 60)) more lines of $tst not printed"
-                else
-                  cat stores-test.out
-                fi
-              done
-            }
-            if test -s stores-failed.txt; then
-              echo "== the failing tests:"
-              cat stores-failed.txt
-              echo "== the failing tests' output:"
-              test_lines < stores-failed.txt
-            fi
-            if test -s stores-summary.txt; then
-              echo "== the packages' summary lines:"
-              cat stores-summary.txt
-            fi
-            if test -s stores-skipped.txt; then
-              echo "== the tests that skipped (a skip is a defect here):"
-              cat stores-skipped.txt
-              test_lines < stores-skipped.txt
-            fi
-            if ! test -s stores-failed.txt && ! test -s stores-summary.txt && ! test -s stores-skipped.txt; then
-              echo "no failing test, no summary line and no skip was found in the run's JSON — the tail of the whole run:"
-              jq -r 'select(.Action == "output") | .Output' stores.json | tail -n 80 || true
-            fi
-            exit 1
-          }
-          jq -r 'select(.Action == "skip" and .Test != null) | .Test' stores.json > skipped.txt
-          echo "tests of the stores skipped: $(wc -l < skipped.txt)"
-          if test -s skipped.txt; then
-            echo "::error::a test of the stores skipped — both servers are configured here:"
-            cat skipped.txt
-            exit 1
-          fi
+          python3 scripts/test-suite.py --self-test
+          cat > skips-allowed.txt <<'EOF'
+          TestLintPublicCorpusConformant
+          TestX1KeptAnswers
+          EOF
+          python3 scripts/test-suite.py suite.json --allow skips-allowed.txt --strict ./internal/store ./internal/store/postgres ./internal/store/storetest ./internal/testdb
 
       # The profile instruments every package (-coverpkg): a package's
       # statements count as covered when any test executes them, so the
@@ -212,6 +170,17 @@ jobs:
           path: coverage.out
           retention-days: 7
 
+      # The stream of the one run beside the profile: every skip with its
+      # reason, every test's time and every failure's own lines are read
+      # from it — in the job, and after it.
+      - name: Upload the suite's stream
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suite-json
+          path: suite.json
+          retention-days: 7
+
   # -------------------------------------------------------------------------
   # The licences of every module the binary bundles, and the NOTICE files
   # that must travel with it (scripts/thirdparty.sh, docs/licenses/). The
@@ -230,6 +199,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -252,6 +222,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -274,6 +245,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           # No cache here: the job runs the release tool, and a release
@@ -308,6 +280,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -320,7 +293,7 @@ jobs:
         run: go build ./...
 
   # -------------------------------------------------------------------------
-  # The packages that need no server, tested on the three systems the release
+  # The packages tested without a server on the three systems the release
   # ships for — built as the release builds them (CGO_ENABLED=0; no -race, it
   # needs cgo: the Test job keeps it, on Linux). No server is configured here:
   # the tests that need one skip, scripts/test-counts.py counts and names them
@@ -331,16 +304,24 @@ jobs:
   cli-platforms:
     name: CLI platforms (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Forty minutes: the entrypoint's tests (five cases of forty runs and one of
+    # two hundred) took thirteen on a slow macOS runner on 2026-12-23, and one
+    # leg ran past twenty.
+    timeout-minutes: 40
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        # The labels of GitHub's standard hosted runners, read on 2026-12-11
-        # in its reference of them: ubuntu-latest and macos-latest move (24.04
-        # and 26 today); windows-2022 is the image the Windows probe ran on.
-        os: [windows-2022, macos-latest, ubuntu-latest]
+        # The labels of GitHub's standard hosted runners, read on 2026-12-23
+        # in its reference of them: ubuntu-latest moves (26.04 today);
+        # windows-2022 is the image the Windows probe ran on. The macOS leg is
+        # macOS 26 for x64 by its name: macos-latest is macOS 26 on arm64, and
+        # a queued job there is given up by GitHub when no arm64 runner is
+        # free — «not acquired by Runner of type hosted even after multiple
+        # attempts». The leg gates as before; only the runner's architecture
+        # moves.
+        os: [windows-2022, macos-26-intel, ubuntu-latest]
     defaults:
       run:
         # One shell on the three runners: bash is Git Bash on Windows.
@@ -360,6 +341,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -369,7 +351,7 @@ jobs:
       # end cleanly is red too.
       - name: Test and count
         run: |
-          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/mcp/)
+          packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/mcp/ ./internal/mcp/hub/)
           status=0
           # No server is configured. Where Docker is (the Linux control) a test that needs one would start a
           # container of the default image instead of skipping: for the tests alone every directory of the PATH
@@ -416,6 +398,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -561,6 +544,8 @@ jobs:
   # entry fails here and not when a release publishes it. scripts/server-json.py
   # also proves the gate can fail (an entry without its name is refused) and
   # that the version is one: the server's, the package's, the image's tag.
+  # The job also runs the unit tests of the scripts the workflows run, the
+  # fifth of them under the venv the validation makes.
   # -------------------------------------------------------------------------
   registry-entry:
     name: MCP Registry entry (server.json)
@@ -581,6 +566,20 @@ jobs:
           /tmp/server-json-venv/bin/python scripts/server-json.py \
             --file server.json \
             --schema https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+
+      # The unit tests of the scripts the workflows run: eval_ci.py,
+      # eval_split.py, locomo.py, public_benchmark.py and server-json.py.
+      # The last starts scripts/server-json.py under its own interpreter,
+      # and that script imports jsonschema: under the venv made above it
+      # runs, because the runner's image lists no jsonschema for python3
+      # (the image's software list, read on 2026-12-24).
+      - name: The unit tests of the scripts
+        run: |
+          python3 scripts/test_eval_ci.py
+          python3 scripts/test_eval_split.py
+          python3 scripts/test_locomo.py
+          python3 scripts/test_public_benchmark.py
+          /tmp/server-json-venv/bin/python scripts/test_server_json.py
 
   # -------------------------------------------------------------------------
   # Fuzzing where untrusted input enters: the okf package parses the bundle
@@ -606,6 +605,7 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           go-version-file: go.mod
           cache: true
@@ -663,6 +663,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        timeout-minutes: 5
         with:
           # `stable` is the newest stable release on the day of the run:
           # go1.27.5 on 2026-12-08 (go.dev/dl), which go.mod names today.
