@@ -25,6 +25,46 @@ pub fn dump(out: &mut String, dir: &str, now: &str) -> Result<(), String> {
     if Path::new(dir).file_name().and_then(|s| s.to_str()) == Some("fuzz") {
         return of_seeds(out, dir, &now);
     }
+    of_bundle(out, dir, &now)
+}
+
+/// The facts of a bundle, as the Go program's `ofBundle` prints them: the scan's lists, the edges, and
+/// of every concept its fields and its chunks. The manifest of the root index and the linter's findings
+/// wait for `okf/manifest.go` and `okf/lint.go`: their facts are pending.
+fn of_bundle(out: &mut String, dir: &str, now: &Time) -> Result<(), String> {
+    let b = crate::bundle::scan_bundle(dir)?;
+    let mut d = Dumper {
+        out,
+        bundle: dir.to_string(),
+        now: *now,
+    };
+    let s = |v: &str| s_quote(v);
+    let quoted = |v: &[String]| v.iter().map(|x| s(x.as_str())).collect::<Vec<_>>();
+    d.fact(".", "version", &s(&b.version));
+    d.fact(".", "title", &s(&b.title));
+    d.fact(".", "description", &s(&b.description));
+    d.facts(".", "assets", &quoted(&b.assets));
+    d.facts(".", "nonconcepts", &quoted(&b.non_concepts));
+    d.facts(".", "skipped", &quoted(&b.skipped));
+    d.fact(".", "excluded", &format!("i:{}", b.excluded));
+    d.facts(".", "bom", &quoted(&b.byte_order_mark));
+    let reserved: Vec<String> = b.reserved.iter().map(|r| r.path.clone()).collect();
+    d.facts(".", "reserved", &quoted(&reserved));
+    let mut lines: Vec<String> = b
+        .edges()
+        .iter()
+        .map(|e| format!("{} {} {}", e.from, e.to, e.kind))
+        .collect();
+    lines.sort();
+    d.facts(".", "edges", &quoted(&lines));
+    for fe in &b.file_errors {
+        // The text of the error is each implementation's own; its class is the fact.
+        d.fact(&fe.path, "error", "s:frontmatter");
+    }
+    for c in &b.concepts {
+        d.concept(&format!("{}.md", c.id), c);
+    }
+    // `manifest.*` and `lint.N` wait for `okf/manifest.go` and `okf/lint.go`.
     Ok(())
 }
 
@@ -91,7 +131,19 @@ impl Dumper<'_> {
         for (k, v) in keys {
             self.fact(rel, &format!("fm.{k}"), &show(v));
         }
-        // The chunks wait for `okf/chunk.go`: the Go side's facts of them are pending.
+        let chunks = crate::chunk::chunk_body(&c.body, crate::chunk::default_chunk_options());
+        self.chunks(rel, &chunks);
+    }
+
+    /// The count, then each chunk's heading and text (`okf.ChunkBody` under the options given).
+    fn chunks(&mut self, rel: &str, chunks: &[crate::chunk::Chunk]) {
+        self.fact(rel, "chunks", &format!("i:{}", chunks.len()));
+        for c in chunks {
+            let h = s_quote(c.heading.as_bytes());
+            self.fact(rel, &format!("chunk.{}.heading", c.ord), &h);
+            let t = s_quote(c.text.as_bytes());
+            self.fact(rel, &format!("chunk.{}.text", c.ord), &t);
+        }
     }
 }
 

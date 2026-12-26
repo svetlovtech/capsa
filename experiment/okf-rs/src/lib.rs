@@ -36,6 +36,8 @@ const LOG_FILE: &str = "log.md";
 /// The module of the fidelity job: the facts of the Rust side, in the form the Go program writes them.
 pub mod fidelity;
 
+/// The scan of a bundle directory and the edges of its link graph (`okf/bundle.go`).
+pub mod bundle;
 /// The chunker and the `Outline` (`okf/chunk.go`).
 pub mod chunk;
 /// The YAML of a frontmatter: the node tree, go-yaml's resolver and the decoder (`okf/okf.go`'s YAML).
@@ -581,7 +583,7 @@ fn path_join(a: &str, b: &str) -> String {
 
 /// Go's `path.Clean`: a slash-separated path without an empty, a `.` or an inner `..` element, `.` for an
 /// empty one, a leading `/` kept, and `..` elements kept only at the head of a path that is not rooted.
-fn path_clean(p: &str) -> String {
+pub(crate) fn path_clean(p: &str) -> String {
     if p.is_empty() {
         return ".".to_string();
     }
@@ -1100,7 +1102,7 @@ fn as_str(v: &yaml::Value) -> Option<&str> {
 }
 
 /// `str`: a string trimmed; anything else as Go prints it; an absent or null key is empty.
-fn str(v: Option<&yaml::Value>) -> String {
+pub(crate) fn str(v: Option<&yaml::Value>) -> String {
     match v {
         None | Some(yaml::Value::Null) => String::new(),
         Some(yaml::Value::Str(s)) => s.trim().to_string(),
