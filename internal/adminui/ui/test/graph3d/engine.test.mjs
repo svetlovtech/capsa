@@ -9,6 +9,7 @@ import { mountEffects, newEffects, stepEffects } from '../../src/graph3d/effects
 import { newEvents } from '../../src/replay-field.js' // a Replay's record, as its clock makes it
 
 const engine = readFileSync(new URL('../../src/graph3d/engine.js', import.meta.url), 'utf8')
+const galaxy = readFileSync(new URL('../../src/graph3d/galaxy.js', import.meta.url), 'utf8')
 
 // The draw's own arrays, as out.nodes makes them: every star at rest.
 const rest = (n) => ({ seen: new Float32Array(n).fill(1), grow: new Float32Array(n).fill(1), glow: new Float32Array(n).fill(1), warm: new Float32Array(n) })
@@ -44,6 +45,10 @@ test('with no state the draw is at rest, and the shaders read the state as facto
   assert.match(engine, /if \(iSeen < 0\.5\) gl_Position = vec4\(0\.0, 0\.0, 2\.0, 1\.0\);/)
   assert.match(engine, /vec3 own = mix\(vColor, vec3\(1\.0, 0\.93, 0\.82\), vWarm\);/)
   assert.match(engine, /\) \* vGlow;/)
+  // A haze's coefficient reaches the shader as it is written: put into the source at too few decimal places, 0.125 was drawn as 0.1.
+  const haze = Number(engine.match(/^const HAZE = ([\d.]+) /m)[1])
+  const places = Number(engine.match(/\$\{HAZE\.toFixed\((\d)\)\}/)[1])
+  assert.equal(haze.toFixed(places), String(haze), 'the shader reads HAZE to its last digit')
   assert.match(engine, /draw = \{ seen: new Float32Array\(n\)\.fill\(1\), grow: new Float32Array\(n\)\.fill\(1\), glow: new Float32Array\(n\)\.fill\(1\), warm: new Float32Array\(n\) \}/)
   // A hollow of the page's frame stands beside the node's own status, in the one place the flags are written.
   assert.match(engine, /flags\[i\] = \(nodes\[i\]\.status === 'deprecated' \|\| \(frameState && frameState\.hollow && frameState\.hollow\[i\]\) \? HOLLOW : 0\)/)
@@ -325,5 +330,8 @@ test('the sky is painted over the canvas\'s poster: the tokens carry it as a 2D 
       else globalThis[key] = was
     }
   }
-  assert.match(engine, /skyPaint\(ctx, canvas\.width, canvas\.height, skyOf\(slug\), tokens\.poster\)/)
+  // The engine asks the galaxy's paint for the sky, and that paints the poster and
+  // the base's two nebulae before its spiral: the same sky the flat Map paints.
+  assert.match(engine, /galaxyPaint\(ctx, slug, tokens\.poster\)/)
+  assert.match(galaxy, /skyPaint\(ctx, w, h, sky, poster\)/)
 })

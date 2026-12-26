@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { skyOf } from '../src/graph3d/sky.js'
+import { galaxyPaint, starScale } from '../src/graph3d/galaxy.js'
+import { eventStrip, newFrame, resetFrame } from '../src/replay-data.js'
+
+test('the sky uses the whole range of each 16-bit sample', () => {
+  const skies = Array.from({ length: 128 }, (_, k) => skyOf('base-' + k))
+  for (const n of [0, 1]) {
+    for (const axis of ['x', 'y']) {
+      const values = skies.map((sky) => sky.nebulae[n][axis])
+      assert.ok(Math.min(...values) < 0.25)
+      assert.ok(Math.max(...values) > 0.75)
+    }
+  }
+})
+
+test('galaxy dust is repeatable, different per base and dimmer under data', () => {
+  function texture(slug, cover) {
+    let pixels
+    const ctx = {
+      canvas: { width: 64, height: 32 },
+      fillRect() {},
+      createRadialGradient: () => ({ addColorStop() {} }),
+      getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(16) }),
+      putImageData: (frame) => { pixels = frame.data },
+    }
+    galaxyPaint(ctx, slug, 'black', cover)
+    return pixels
+  }
+  const a = texture('atlas', false)
+  assert.deepEqual(a, texture('atlas', false))
+  assert.notDeepEqual(a, texture('coast', false))
+  const bright = texture('atlas', true)
+  assert.ok(bright.every((v, i) => i % 4 === 3 ? v === 16 : v >= a[i]))
+  assert.ok(bright.some((v, i) => v > a[i]))
+})
+
+test('star sizes adapt to density without erasing sparse maps or dense stars', () => {
+  assert.equal(starScale(1, 358, 400), 1)
+  assert.ok(starScale(180, 358, 400) < starScale(180, 1100, 640))
+  assert.ok(starScale(5000, 320, 400) >= 0.3)
+})
+
+test('a replay strip preserves every miss even when many events share one bar', () => {
+  assert.deepEqual(eventStrip([]), { bars: [], misses: [] })
+  const empty = { kind: 'search', results: 0 }
+  const write = { kind: 'write' }
+  const short = eventStrip([empty, write, { kind: 'row' }, { kind: 'search', results: 2 }])
+  assert.deepEqual(short.bars, ['empty', 'write', 'other', 'search'])
+  const events = Array(40000).fill(write)
+  for (const k of [0, 7, 20000, 39999]) events[k] = empty
+  const strip = eventStrip(events)
+  assert.equal(strip.bars.length, 160)
+  assert.equal(strip.bars.filter((b) => b === 'empty').length, 3)
+  assert.deepEqual(strip.misses, [0, 7, 20000, 39999])
+})
+
+test('seeking behind a deletion restores the pre-window star', () => {
+  const model = { nodes: [{ version: 3 }], born: [-1], events: [{ kind: 'delete', star: 0 }] }
+  const frame = resetFrame(model, newFrame(model), 0)
+  assert.equal(frame.hollow[0], 1)
+  resetFrame(model, frame, -1)
+  assert.equal(frame.hollow[0], 0)
+  assert.equal(frame.visible[0], 1)
+})
