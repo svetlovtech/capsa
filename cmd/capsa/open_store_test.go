@@ -61,7 +61,7 @@ func TestTheCLIOpensAStoreThroughOneDoor(t *testing.T) {
 		"the configuration's door: openStore's own line, and the init's template")
 	assert.ElementsMatch(t, []string{"init_database.go"}, named["Open"], "pools for DDL: the init's alone")
 	assert.ElementsMatch(t, []string{"init_database.go"}, named["New"], "the ledger as the role: the init's alone")
-	assert.ElementsMatch(t, []string{"backup.go"}, named["Backup"], "the archive's door reads a ledger as it stands")
+	assert.ElementsMatch(t, []string{"backup.go"}, named["BackupWith"], "the archive's door reads a ledger as it stands")
 	assert.ElementsMatch(t, []string{"backup.go"}, named["Restore"], "the archive's door writes into an empty database")
 	assert.Empty(t, withNotices, "no command opens the pool with the server's notices: the door's alone")
 }

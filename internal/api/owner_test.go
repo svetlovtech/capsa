@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -72,7 +70,7 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 	pat := open("pat", "127.0.0.14:4000")
 	mint := func(name string, scopes []string, slugs ...string) (string, string) {
 		t.Helper()
-		value, tok, err := svc.CreateToken(ctx, nameTest, name, scopes, slugs)
+		value, tok, err := svc.Tokens().CreateToken(ctx, nameTest, name, scopes, slugs)
 		require.NoError(t, err)
 		return value, tok.ID
 	}
@@ -202,7 +200,7 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 	d2, _ := mint("d-of-two-bases", []string{store.ScopeRead}, "two", "own")
 	e2, _ := mint("e-of-the-installation", []string{store.ScopeRead})
 	f2, _ := mint("f-of-another-base", []string{store.ScopeRead}, "own")
-	require.NoError(t, svc.RevokeToken(ctx, nameTest, gone))
+	require.NoError(t, svc.Tokens().RevokeToken(ctx, nameTest, gone))
 	secrets = append(secrets, a2, b2, d2, e2, f2)
 	r = as(kim, http.MethodGet, two+"/tokens", "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -353,9 +351,9 @@ func TestAnOwnerManagesTheirBaseOnTheAdminAPI(t *testing.T) {
 // with it, and without it nothing goes.
 func TestAnOwnersDeletionTakesTheDatabaseOfTheBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	svc := service.New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		service.Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	teststore.StandTemplate(t, db, dsn)
+	svc := service.New(home, nil, slog.New(slog.DiscardHandler),
+		service.Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	h := http.Handler(mux)
@@ -387,7 +385,7 @@ func TestAnOwnersDeletionTakesTheDatabaseOfTheBase(t *testing.T) {
 	r = as(ox, http.MethodDelete, "/api/admin/bundles/solo?confirm=solo", "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	_, err = home.GetBundle(ctx, "solo")
-	assert.ErrorIs(t, err, store.ErrNotFound, "the registry's row is gone")
+	assert.ErrorIs(t, err, service.ErrNotFound, "the registry's row is gone")
 	assert.False(t, databaseStands(t, db, b.Database), "and the database with it")
 }
 
@@ -495,37 +493,6 @@ func auditCount(t *testing.T, svc *service.Service, actor, action string) int {
 		}
 	}
 	return n
-}
-
-// baseOpener opens a database of the registry as a store, as a start of capsa opens it.
-func baseOpener(t *testing.T, dsn string) service.OpenDatabase {
-	t.Helper()
-	return func(_ context.Context, database string) (store.Store, error) {
-		other, err := postgres.InDatabase(dsn, database)
-		if err != nil {
-			return nil, err
-		}
-		return teststore.StoreOnDSN(t, other), nil
-	}
-}
-
-// standTemplate stands the template on the server of the home's database as capsa serve does: an empty database
-// with both extensions and the ledger applied in it, and no store left open on it. It is dropped when the test ends.
-func standTemplate(t *testing.T, db *sql.DB, dsn string) {
-	t.Helper()
-	ctx := t.Context()
-	_, err := db.ExecContext(ctx, `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `CREATE DATABASE "capsa_template" TEMPLATE template0`)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
-	})
-	template, err := postgres.InDatabase(dsn, store.TemplateDatabase)
-	require.NoError(t, err)
-	require.NoError(t, postgres.CreateExtensions(ctx, template))
-	opened := teststore.StoreOnDSN(t, template)
-	require.NoError(t, opened.Close())
 }
 
 // databaseStands says whether a database of that name stands on the server of the home.

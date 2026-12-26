@@ -68,6 +68,8 @@ func serve(parent context.Context, c *cli) error {
 	if err := srv.Start(ctx, st, c.logger); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
+	// Where the chunks' text goes is said before the worker's first pass can send any.
+	logEmbeddings(ctx, c.logger, &c.cfg)
 
 	// The worker owns its exit (ctx); the server is shut down from outside.
 	workerDone := make(chan struct{})

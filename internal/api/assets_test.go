@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"mime/multipart"
@@ -71,9 +70,9 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	svc, mux, _ := adminOver(t, st)
 	_, err := svc.CreateBundle(t.Context(), "test", nameTest, "Test", "")
 	require.NoError(t, err)
-	jwt, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	jwt, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), jwt)
+	tok, err := svc.Tokens().Authenticate(t.Context(), jwt)
 	require.NoError(t, err)
 	content := []byte("The harbour lights are on from the first of November.\n")
 	sum := sha256.Sum256(content)
@@ -84,7 +83,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, r.status, r.raw)
 	assert.Contains(t, r.raw, "CAPSA_FILES_DIR")
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "harbour")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 
 	svc.SetFileDir(t.TempDir())
 	ct, body = uploadBody(t, "harbour.txt", "text/plain", content)
@@ -104,10 +103,10 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	r = call(t, mux, http.MethodPost, V1Prefix+"/bundles/"+nameTest+"/files", jwt, "plain bytes")
 	assert.Equal(t, http.StatusUnsupportedMediaType, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "plain")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 
 	// Over the bound, the envelope with the bytes: 413, and nothing is stored.
-	small := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: 8})
+	small := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: 8})
 	small.SetFileDir(t.TempDir())
 	h := NewHandler(small)
 	smallMux := http.NewServeMux()
@@ -116,7 +115,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	r = postFile(t, smallMux, jwt, nameTest, ct, body, "")
 	assert.Equal(t, http.StatusRequestEntityTooLarge, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "big")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
 }
 
 // The read door of an asset, by its concept's path: the row without the query, the bytes with content=1 —
@@ -131,13 +130,13 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	svc.SetFileDir(dir)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "test", "else", "Else", "")
 	require.NoError(t, err)
-	foreign, _, err := svc.CreateToken(t.Context(), nameTest, "asset-other", []string{store.ScopeRead}, []string{"else"})
+	foreign, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-other", []string{store.ScopeRead}, []string{"else"})
 	require.NoError(t, err)
 
 	upload := func(name, mediaType string, b []byte) {
@@ -177,7 +176,7 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 	assert.Equal(t, attach(hex.EncodeToString(pageSum[:])), out.disposition, "an HTML is saved, never run under capsa's origin")
 
 	// The admin API answers the same row and the same bytes.
-	root, _, err := svc.CreateToken(t.Context(), nameTest, "asset-root", []string{store.ScopeAdmin}, nil)
+	root, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-root", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, call(t, mux, http.MethodGet, "/api/admin/bundles/"+nameTest+"/assets/harbour", root, "").raw, `"path":"harbour.txt"`)
 	assert.Equal(t, http.StatusForbidden, call(t, mux, http.MethodGet, "/api/admin/bundles/"+nameTest+"/assets/harbour", reader, "").status, "the admin API needs admin")
@@ -191,7 +190,7 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, mux, http.MethodGet, door+"harbour", foreign, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, mux, http.MethodGet, door+"harbour?content=1", foreign, "").status)
 	// The bytes need read.
-	wonly, _, err := svc.CreateToken(t.Context(), nameTest, "asset-writer", []string{store.ScopeWrite}, nil)
+	wonly, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, mux, http.MethodGet, door+"harbour?content=1", wonly, "").status)
 
@@ -211,7 +210,7 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, call(t, mux, http.MethodGet, door+"harbour", reader, "").status, "the row is answered still")
 
 	// No store set: 503, naming the setting; the row needs no store.
-	bare := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: fileBound})
+	bare := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: fileBound})
 	bareMux := http.NewServeMux()
 	NewHandler(bare).Register(bareMux)
 	r = call(t, bareMux, http.MethodGet, door+"page?content=1", reader, "")
@@ -240,9 +239,9 @@ func TestAnAssetInABucketIsServedByTheReadDoor(t *testing.T) {
 	require.NoError(t, err)
 	bucket := filestoretest.NewS3(t)
 	svc.SetFileStore(bucket.Store(t))
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 
 	text := []byte("The harbour lights are on from the first of November.\n")
@@ -280,11 +279,11 @@ func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "test", "else", "Else", "")
 	require.NoError(t, err)
 	svc.SetFileDir(t.TempDir())
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "list-admin", []string{store.ScopeAdmin}, []string{"else"})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "list-admin", []string{store.ScopeAdmin}, []string{"else"})
 	require.NoError(t, err)
 	text := []byte("The harbour lights are on from the first of November.\n")
 	for _, name := range []string{"one.txt", "two.txt"} {

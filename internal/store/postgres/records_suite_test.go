@@ -37,4 +37,5 @@ func TestSuiteChangeTicks(t *testing.T) {
 
 func TestSuiteQueryLogRow(t *testing.T) {
 	storetest.QueryLogRow(t, newEmptyStore)
+	storetest.QueryLogScores(t, newEmptyStore)
 }

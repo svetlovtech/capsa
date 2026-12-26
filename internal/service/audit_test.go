@@ -27,7 +27,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite) // minted while the door is open
 	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
-	earlyPlain, early, err := svc.CreateToken(t.Context(), "admin", "early", nil, nil)
+	earlyPlain, early, err := svc.tokens.CreateToken(t.Context(), "admin", "early", nil, nil)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "early-bundle", "", "")
 	require.NoError(t, err)
@@ -74,16 +74,16 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	assert.Nil(t, auditOf(auditEntries(t, repo), "bundle.import", ""), "no row of the run anywhere")
 
 	// Tokens: not minted without a row; not revoked without one.
-	before, err := svc.ListTokens(t.Context())
+	before, err := svc.tokens.ListTokens(t.Context())
 	require.NoError(t, err)
-	_, _, err = svc.CreateToken(t.Context(), "admin", "agent", nil, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "agent", nil, nil)
 	require.Error(t, err, "a token whose row cannot be written is not minted: its plaintext would exist once, unrecorded")
-	after, err := svc.ListTokens(t.Context())
+	after, err := svc.tokens.ListTokens(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, after, len(before))
 	// A revocation without its row does not happen: the token stays active.
-	require.Error(t, svc.RevokeToken(t.Context(), "admin", early.ID))
-	_, err = svc.Authenticate(t.Context(), earlyPlain)
+	require.Error(t, svc.tokens.RevokeToken(t.Context(), "admin", early.ID))
+	_, err = svc.tokens.Authenticate(t.Context(), earlyPlain)
 	require.NoError(t, err)
 
 	// The refused row is the write's error, never a warning.
@@ -130,9 +130,9 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	_, fixed, err := svc.FixBundleAs(t.Context(), "cli:lint", "imported", true)
 	require.NoError(t, err)
 	require.Len(t, fixed, 1)
-	_, tok, err := svc.CreateToken(t.Context(), "admin", "agent", nil, nil)
+	_, tok, err := svc.tokens.CreateToken(t.Context(), "admin", "agent", nil, nil)
 	require.NoError(t, err)
-	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
+	require.NoError(t, svc.tokens.RevokeToken(t.Context(), "admin", tok.ID))
 	require.NoError(t, svc.DeleteBundle(t.Context(), "admin", "made"))
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "tasks/t", Title: "t"})
 	require.NoError(t, err)

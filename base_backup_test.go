@@ -30,7 +30,7 @@ func TestWithTheSettingOnABackupAndARestoreSpanEveryBase(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, b.Database, "the registry's row names the database of %s", slug)
 	}
-	secret, tok, err := svc.CreateToken(ctx, "cli:test", "kept", []string{store.ScopeRead, store.ScopeWrite}, []string{"one"})
+	secret, tok, err := svc.Tokens().CreateToken(ctx, "cli:test", "kept", []string{store.ScopeRead, store.ScopeWrite}, []string{"one"})
 	require.NoError(t, err)
 
 	// The archive is written under the home alone: what the registry names follows.
@@ -55,7 +55,7 @@ func TestWithTheSettingOnABackupAndARestoreSpanEveryBase(t *testing.T) {
 	dropDatabases(t, p, `capsa_template`)
 
 	// Another installation: an empty home with the two extensions, and nothing else.
-	to := doorDatabase(t)
+	to := bareDoorDatabase(t)
 	t.Cleanup(func() {
 		dropDatabases(t, to, `b\_%`)
 		dropDatabases(t, to, `capsa_template`)
@@ -82,7 +82,7 @@ func TestWithTheSettingOnABackupAndARestoreSpanEveryBase(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, b.Database, "the registry of the restored home names the database of %s", slug)
 	}
-	kept, err := again.Authenticate(ctx, secret)
+	kept, err := again.Tokens().Authenticate(ctx, secret)
 	require.NoError(t, err)
 	assert.Equal(t, tok.ID, kept.ID)
 	assert.Equal(t, tok.Scopes, kept.Scopes)

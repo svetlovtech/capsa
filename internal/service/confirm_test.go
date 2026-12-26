@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"slices"
@@ -81,7 +80,7 @@ func TestConfirmCurrentCallsNoModel(t *testing.T) {
 	_, _, err := f.svc.PutConcept(t.Context(), writer, f.slug, "notes/long", "---\ntype: Note\n---\n"+sectionBody(strings.Repeat("wordtwo ", 100)))
 	require.NoError(t, err)
 	counting := &countingProvider{Provider: embedtest.NewFake(store.VectorDim)}
-	svc := New(f.repo, counting, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(f.repo, counting, slog.New(slog.DiscardHandler), Config{})
 	admin := token(t, f.svc, store.ScopeRead, store.ScopeWrite, store.ScopeAdmin)
 	before, err := f.repo.CountPendingChunks(t.Context(), "", svc.chunkIdentity())
 	require.NoError(t, err)

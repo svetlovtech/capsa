@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -94,8 +93,8 @@ func TestWakeConnectionsNamesNoConnectionOfAProviderWithoutAWebhook(t *testing.T
 // connection the base holds is made due at once there. No row in either log: a wake is not a change.
 func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	teststore.StandTemplate(t, db, dsn)
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}
 	reg.Register(dropbox.Name, dropbox.Build)
@@ -103,7 +102,7 @@ func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
 	ctx := t.Context()
 	b, err := svc.CreateBundle(ctx, "agent", "own", "", "")
 	require.NoError(t, err)
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	require.NotEmpty(t, b.Database, "the base lives in a database of its own")
 	tok := &store.Token{Name: "admin", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
 	c, err := svc.CreateConnection(ctx, tok, b.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5,
@@ -146,16 +145,16 @@ func TestWakeConnectionsWalksIntoABaseDatabase(t *testing.T) {
 // of the one. A pass skips such a base (walkDatabases); a door does not say yes to a wake that did not stand.
 func TestWakeConnectionsEndsWithADatabaseThatCannotBeOpened(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	dark := ""
-	opener := baseOpener(t, dsn)
+	opener := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == dark {
 			return nil, errors.New("the database was dropped by hand")
 		}
 		return opener(ctx, database)
 	}
-	logs := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logs := slog.New(slog.DiscardHandler)
 	svc := New(home, nil, logs, Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}
@@ -176,7 +175,7 @@ func TestWakeConnectionsEndsWithADatabaseThatCannotBeOpened(t *testing.T) {
 	b, err := svc.CreateBundle(ctx, "agent", "own", "", "")
 	require.NoError(t, err)
 	require.NotEmpty(t, b.Database, "the base lives in a database of its own")
-	dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+	teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	c, err := svc.CreateConnection(ctx, tok, b.Slug, &ConnectionInput{Provider: dropbox.Name, Title: "the box", Root: "/notes", MaxMB: 5,
 		Secret: json.RawMessage(boxSecret)})
 	require.NoError(t, err)

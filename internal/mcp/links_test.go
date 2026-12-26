@@ -142,7 +142,7 @@ func TestLinksRefusals(t *testing.T) {
 	}
 
 	// A base the token may not read reads as an unknown one: the same answer, and no link of it named.
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	lean := f.endpoint(t, restricted)
 	for _, tool := range []string{toolMemoryGet, toolMemoryLinks} {
@@ -151,7 +151,7 @@ func TestLinksRefusals(t *testing.T) {
 	assert.Contains(t, lean.fails(toolMemoryLinks, `{"bundle":"beta","path":"notes/x","cursor":"e30"}`), "another call")
 
 	// A token without the read scope is refused with the scope it needs.
-	writeOnly, _, err := f.svc.CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
+	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryLinks, `{"bundle":"ops","path":"hosts/a"}`), `this token (write-only) has no "read" scope`)
 

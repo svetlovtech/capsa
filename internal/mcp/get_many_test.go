@@ -199,7 +199,7 @@ func TestMemoryGetListEntryThatCannotBeRead(t *testing.T) {
 	// The token's bundle restriction: a path of another bundle is an entry with the error of an unknown
 	// one, and the call's bundle outside the token's list refuses the call, as on any read.
 	f.put(t, "other", "notes/secret", "---\ntype: Note\n---\nHidden.\n")
-	plain, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	plain, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	f.plain["ops-only"] = plain
 	restricted := f.endpoint(t, f.plain["ops-only"])
@@ -474,11 +474,14 @@ func TestMemoryGetListFitsTheAnswerItSends(t *testing.T) {
 }
 
 // The output schema of memory_get is one for both shapes: the structured content of a single call and
-// of a list each validates against it, and the entries are objects of the answer's own keys.
+// of a list each validates against it, and the entries are objects of the answer's own keys. The schema
+// is derived as addTool derives it at a registration, never read off the tool's variable: a registration
+// fills that variable as a side effect, and under -shuffle this test may run before one did.
 func TestMemoryGetOutputSchemaServesBothShapes(t *testing.T) {
 	_, e := threeNotes(t)
-	schema, ok := getTool.OutputSchema.(*jsonschema.Schema)
-	require.True(t, ok, "the output schema is set when the tool is registered: %T", getTool.OutputSchema)
+	schema, err := jsonschema.For[getOutput](outputSchemas)
+	require.NoError(t, err)
+	slimOutput(schema)
 	resolved, err := schema.Resolve(nil)
 	require.NoError(t, err)
 	for name, args := range map[string]string{

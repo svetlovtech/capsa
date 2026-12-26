@@ -7,19 +7,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+// webhookRule is the rule of a webhook's address: the service's validWebhook, which refuses what is not
+// public. The tokens ask for that one method.
+type webhookRule interface {
+	validWebhook(ctx context.Context, raw string) (*url.URL, error)
+}
+
 // tokenWebhook reads a webhook's address as asked for: empty is none, and any other stands under the rule
 // (validWebhook) — read before anything is written. The answer is the address trimmed, as it stands on the row.
-func (s *Service) tokenWebhook(ctx context.Context, raw string) (string, error) {
+func (t *tokens) tokenWebhook(ctx context.Context, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil
 	}
-	if _, err := s.validWebhook(ctx, raw); err != nil {
+	if _, err := t.rule.validWebhook(ctx, raw); err != nil {
 		return "", err
 	}
 	return raw, nil
@@ -30,7 +37,7 @@ func (s *Service) tokenWebhook(ctx context.Context, raw string) (string, error) 
 // row of the webhook. The token answered carries that secret on its column (never serialized), so a door
 // shows it the once. A set that fails takes the token back — a revoke, its own row — so no live token stands
 // whose value nobody was shown; when that fails too, the error says the token stands.
-func (s *Service) attachWebhook(ctx context.Context, actor string, tok *store.Token, raw string) (*store.Token, error) {
+func (t *tokens) attachWebhook(ctx context.Context, actor string, tok *store.Token, raw string) (*store.Token, error) {
 	if raw == "" {
 		return tok, nil
 	}
@@ -38,7 +45,7 @@ func (s *Service) attachWebhook(ctx context.Context, actor string, tok *store.To
 	if err != nil {
 		return nil, err
 	}
-	set, err := s.repo.SetTokenWebhook(ctx, tok.ID, raw, secret, &store.AuditRow{
+	set, err := t.repo.SetTokenWebhook(ctx, tok.ID, raw, secret, &store.AuditRow{
 		Actor: actor, Action: store.ActionTokenWebhook, Extra: map[string]any{auditKeyHost: webhookHost(raw)},
 	})
 	if err == nil {
@@ -46,7 +53,7 @@ func (s *Service) attachWebhook(ctx context.Context, actor string, tok *store.To
 		return set, nil
 	}
 	err = fmt.Errorf("the token was made and its webhook was not set: %w", err)
-	if rerr := s.repo.RevokeToken(ctx, tok.ID, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke,
+	if rerr := t.repo.RevokeToken(ctx, tok.ID, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke,
 		Extra: map[string]any{"why": "webhook_not_set"}}); rerr != nil && !errors.Is(rerr, store.ErrNotFound) {
 		return nil, fmt.Errorf("%w; it was not taken back and stands live: revoke it by its name", err)
 	}
@@ -60,11 +67,11 @@ const auditKeyHost = "host"
 // and no session at all, the command line's. The address stands under the rule, read before the token is; a
 // new secret is minted at every change and answered here once — no other answer carries it. The row is
 // token.webhook with the host alone. An unknown id, and a revoked token's, is ErrNotFound.
-func (s *Service) SetTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id, raw string) (*store.Token, error) {
+func (t *tokens) SetTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id, raw string) (*store.Token, error) {
 	if err := adminNamesWebhook(minter); err != nil {
 		return nil, err
 	}
-	address, err := s.tokenWebhook(ctx, raw)
+	address, err := t.tokenWebhook(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +82,7 @@ func (s *Service) SetTokenWebhookAs(ctx context.Context, minter *store.Session, 
 	if err != nil {
 		return nil, err
 	}
-	tok, err := s.repo.SetTokenWebhook(ctx, id, address, secret, &store.AuditRow{
+	tok, err := t.repo.SetTokenWebhook(ctx, id, address, secret, &store.AuditRow{
 		Actor: actor, Action: store.ActionTokenWebhook, Extra: map[string]any{auditKeyHost: webhookHost(address)},
 	})
 	if err != nil {
@@ -86,11 +93,11 @@ func (s *Service) SetTokenWebhookAs(ctx context.Context, minter *store.Session, 
 
 // ClearTokenWebhookAs takes a token's webhook away — an administrator's alone. A token with none is left as
 // it is and writes no row; an unknown id is ErrNotFound. The row is token.webhook with the host it had.
-func (s *Service) ClearTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id string) error {
+func (t *tokens) ClearTokenWebhookAs(ctx context.Context, minter *store.Session, actor, id string) error {
 	if err := adminNamesWebhook(minter); err != nil {
 		return err
 	}
-	tok, err := s.repo.GetToken(ctx, id)
+	tok, err := t.repo.GetToken(ctx, id)
 	if err != nil {
 		return wrap("clear token webhook", err)
 	}
@@ -101,7 +108,7 @@ func (s *Service) ClearTokenWebhookAs(ctx context.Context, minter *store.Session
 	if host := webhookHost(tok.WebhookURL); host != "" {
 		extra[auditKeyHost] = host
 	}
-	return wrap("clear token webhook", s.repo.ClearTokenWebhook(ctx, id,
+	return wrap("clear token webhook", t.repo.ClearTokenWebhook(ctx, id,
 		&store.AuditRow{Actor: actor, Action: store.ActionTokenWebhook, Extra: extra}))
 }
 

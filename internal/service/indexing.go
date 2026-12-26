@@ -42,8 +42,8 @@ type IndexingRow struct {
 	Links int64 `json:"links"`
 }
 
-// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request. Its groupCounts
-// walk every chunk, so a screen asks it on a refresh, never on a poll.
+// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request a database — `ListBundles`,
+// whose counts walk every chunk — so a screen asks it on a refresh, never on a poll.
 func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
@@ -127,6 +127,11 @@ const defaultBatch = 256
 // IndexResult is what an attempt to embed the pending chunks did. A chunk the provider refused is not
 // an error of the attempt: it stays pending, and the next pass tries it again.
 type IndexResult struct {
+	// Sent is how many distinct chunks the pass handed the provider: a batch's texts, each once however many
+	// times a refused batch asked for its own alone, and a page's pictures. Counted as it is handed, whatever
+	// became of its vector — stored, refused, or lost to a write that moved the concept on meanwhile: a text
+	// handed over has left this host. It is the import's `embeddings.sent`, and stands in no document here.
+	Sent int `json:"-"`
 	// Embedded is how many chunks were stored.
 	Embedded int `json:"embedded"`
 	// AnotherWidth is how many of the stored took the place of a vector at a width other than the store's: a
@@ -164,6 +169,7 @@ func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 
 // add sums another step's outcome into r.
 func (r *IndexResult) add(o IndexResult) {
+	r.Sent += o.Sent
 	r.Embedded += o.Embedded
 	r.AnotherWidth += o.AnotherWidth
 	r.Failed += o.Failed
@@ -321,6 +327,7 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	for i := range pending {
 		texts[i] = s.chunkInput(&pending[i])
 	}
+	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
 		n, again, err := s.storeVectors(ctx, repo, pending, vecs)

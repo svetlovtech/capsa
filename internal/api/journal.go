@@ -110,7 +110,7 @@ func journalCall(ctx context.Context, svc *service.Service, tok *store.Token, na
 	if !service.ValidSlug(slug) {
 		slug = ""
 	}
-	svc.Journal(ctx, store.JournalEntry{
+	svc.Journal(ctx, &store.JournalEntry{
 		At: start, TokenID: tok.ID, Actor: adminActor(r), Kind: store.JournalAPI, Name: name, Bundle: slug, Target: *target,
 		Status: strconv.Itoa(sw.status), Ms: int(time.Since(start).Milliseconds()),
 	})

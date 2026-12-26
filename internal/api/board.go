@@ -7,20 +7,20 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// taskBoard answers the board of a bundle's tasks in one read: every
+// TaskBoard answers the board of a bundle's tasks in one read: every
 // column, its count and its first cards (limit caps them: 0 is the default
 // page, at most the largest), in the board's order. A move is not made here
 // — it is the move route, one of the transitions.
-func (h *Handler) taskBoard(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TaskBoard(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	out, err := h.svc.TaskBoard(r.Context(), adminToken(r), slug, httpx.QueryInt(r, "limit", 0))
 	respond(w, out, err)
 }
 
-// taskForm is the card's editor as it opens: the task's fields and the
+// TaskForm is the card's editor as it opens: the task's fields and the
 // version they were read at. The body is content, and the route is the admin
 // API's.
-func (h *Handler) taskForm(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TaskForm(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	if path == "" {
 		httpx.WriteError(w, http.StatusBadRequest, "the query needs the task's path")
@@ -30,12 +30,12 @@ func (h *Handler) taskForm(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
-// taskEdit saves the card's editor: the body names the task
+// TaskEdit saves the card's editor: the body names the task
 // and the fields that change — a field absent stays as it is. The write is
 // the one every concept takes, under the lease rule: a card another
 // token holds is refused with who holds it, and a version that moved is a
 // conflict, never an overwrite.
-func (h *Handler) taskEdit(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TaskEdit(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
@@ -64,14 +64,14 @@ func (h *Handler) taskEdit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// moveTask is a drag on the board: the body names the task
+// TaskMove is a drag on the board: the body names the task
 // and the column it goes to, and the service runs the transition the arrow
 // means — a claim by the session's token, complete, fail, release, reopen or
 // cancel — under the same lease, version and audit row as an agent's. A
 // drag is a wish until the answer comes: a move the service refuses answers
 // the reason and the card as it is now, so a card moved while an agent held
 // it comes back with who holds it and until when.
-func (h *Handler) taskMove(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) TaskMove(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)

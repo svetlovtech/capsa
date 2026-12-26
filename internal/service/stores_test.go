@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"slices"
@@ -221,8 +220,13 @@ func (b *baseStore) BundleDatabases(_ context.Context, ids []string, after strin
 
 func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
 
-func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *bool, ...store.SendOption) error {
+func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *store.QueryLogMarks, ...store.SendOption) error {
 	return nil
+}
+
+// BestScores: a test's base has no history of its words, so no search through it names a doubt.
+func (b *baseStore) BestScores(context.Context, time.Time, string) (map[string][]float32, error) {
+	return map[string][]float32{}, nil
 }
 
 func (b *baseStore) QueryMisses(context.Context, time.Time, time.Time, []string, *store.QueryMissCursor, int) (*store.QueryMisses, error) {
@@ -300,7 +304,7 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 		f.all = append(f.all, b)
 		return b, nil
 	}
-	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
+	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = f.svc.CloseBaseStores() })
 	return f
 }

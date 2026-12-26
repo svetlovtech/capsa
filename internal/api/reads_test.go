@@ -22,7 +22,7 @@ func TestAdminConceptReads(t *testing.T) {
 	svc, _, _ := adminAPI(t)
 	// The fixture's admin token holds the admin scope alone, and write does not imply read: both doors are read
 	// with a token that holds both.
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "reads-admin", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reads-admin", []string{store.ScopeAdmin, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
@@ -92,7 +92,7 @@ func TestAdminConceptReads(t *testing.T) {
 
 	// The bundle restriction holds on the listing by reads, as on every read.
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q,"title":"beta"}`, slugBeta)).status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin, store.ScopeRead}, []string{slugBeta})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin, store.ScopeRead}, []string{slugBeta})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/v1/bundles/ops/concepts?sort=use", restricted, "").status, "a foreign bundle is unknown, reads or not")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/v1/bundles/ops/concepts/notes/a", restricted, "").status)
@@ -161,9 +161,9 @@ func TestAdminBundleReads(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), writer, slugOps, c.path, "---\ntype: Note\n---\n# "+c.path+"\n\n"+c.body+"\n")
 		require.NoError(t, err, c.path)
 	}
-	readerPlain, reader, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	readerPlain, reader, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	_, other, err := svc.CreateToken(t.Context(), nameTest, "other", []string{store.ScopeRead}, nil)
+	_, other, err := svc.Tokens().CreateToken(t.Context(), nameTest, "other", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	at := time.Date(2026, 12, 21, 19, 0, 0, 0, time.UTC)
 	for i, e := range []store.JournalEntry{
@@ -173,7 +173,7 @@ func TestAdminBundleReads(t *testing.T) {
 		{TokenID: other.ID, Actor: "other", Kind: store.JournalTool, Name: "memory_get", Bundle: slugOps, Target: "ops/notes/c", Status: store.JournalRefused},
 	} {
 		e.At = at.Add(time.Duration(i) * time.Minute)
-		svc.Journal(t.Context(), e)
+		svc.Journal(t.Context(), &e)
 	}
 
 	read := func(query string) *readsRows {
@@ -231,11 +231,11 @@ func TestAdminBundleReads(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/reads?"+asked, admin, "").status, asked)
 	}
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/reads", admin, "").status)
-	plain, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles/ops/reads", plain, "").status, "the reads are the administrator's")
 
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/reads", restricted, "").status)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)

@@ -1,10 +1,10 @@
 # capsa: the install page for an agent
 
-capsa is a memory and knowledge base for AI agents. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A knowledge base is a bundle: a directory of OKF Markdown files.
+capsa is a memory and knowledge base for AI agents. An agent searches it by meaning and by words, reads a concept whole, writes it under a version check and remembers raw notes. A bundle is a directory of OKF Markdown files.
 
 Whoever reaches the database as capsa's role reads all, so its port stays on loopback ([docs/hardening.md](docs/hardening.md)).
 
-The tables, search by meaning (pgvector) and by words (pg_textsearch's BM25) are in one PostgreSQL 17 database, named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
+The tables, search by meaning (pgvector) and by words (pg_textsearch's BM25) are in one PostgreSQL 17 instance, its home database named by `CAPSA_DATABASE_URL`. The MCP server, the admin API and the console are one binary. `capsa export` gives back the files `capsa import` stored, byte for byte.
 
 ## Install
 
@@ -60,7 +60,7 @@ The answer carries the entry with its token, for `opencode`, `claude-code`, `cur
 Four lines close an install; [docs/hardening.md](docs/hardening.md) says what each protects and how to reach it from another machine.
 
 - `docker compose ps`, `ss -ltn`: the console's port and the database's published one on `127.0.0.1` alone; a port elsewhere goes back to loopback or behind the guide's proxy.
-- `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one knowledge base.
+- `capsa token create --name <client>-<user> --scopes read,write --client <client> --apply`: the least scopes, `--bundles` for one base.
 - `capsa user list`: the console's login; without one, `capsa user add`.
 - `capsa doctor`: `storage` without a `warn`.
 

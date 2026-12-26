@@ -563,7 +563,7 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	assert.ErrorIs(t, svc.UnmarkReview(t.Context(), admin, "kb", "/notes/old.md"), ErrInvalidReview)
 	_, _, err = svc.PutConcept(t.Context(), admin, "other", "notes/elsewhere", reviewPolicy)
 	require.NoError(t, err)
-	_, stranger, err := svc.CreateToken(t.Context(), "agent", "stranger", []string{store.ScopeAdmin}, []string{"other"})
+	_, stranger, err := svc.tokens.CreateToken(t.Context(), "agent", "stranger", []string{store.ScopeAdmin}, []string{"other"})
 	require.NoError(t, err)
 	for _, slug := range []string{"kb", "nowhere"} {
 		_, _, err := svc.ReviewPage(t.Context(), stranger, slug, string(ReviewSourceChanged), ReviewOpen, nil, 50)

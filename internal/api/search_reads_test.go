@@ -25,7 +25,7 @@ var v1HitKeys = []string{"bundle", "description", "links", "path", "score", "sni
 // a hit of either is the stored answer's keys, and `reads` is never among them.
 func TestAdminSearchHitCarriesItsReadsAndV1AndTheAgentCarryNone(t *testing.T) {
 	svc, _, _ := adminAPI(t)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "hit-reads", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "hit-reads", []string{store.ScopeAdmin, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)

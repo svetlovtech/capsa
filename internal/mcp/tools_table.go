@@ -34,11 +34,12 @@ func Gated[In, Out any](tool *gomcp.Tool, group string, scope Scope, h gomcp.Too
 	return gated(ToolLine{tool: tool, group: group, scope: scope}, h)
 }
 
-// ToolGroup is what a plugin gives of tools: the rows of its group, which registerTools walks
-// after the built-ins'. A group the token's catalog does not hold — a plugin off, or a group
-// CAPSA_TOOLS leaves out — keeps its rows out, and a tool not registered is an unknown one.
-// A plugin without tools does not implement it.
-type ToolGroup interface{ Tools() []ToolLine }
+// ToolGroup is what a plugin gives of tools: the rows of its group, built for the door that mounts
+// them — the handlers take the door's needs by Door — which registerTools walks after the built-ins'.
+// A group the token's catalog does not hold — a plugin off, or a group CAPSA_TOOLS leaves out — keeps
+// its rows out, and a tool not registered is an unknown one. A plugin without tools does not
+// implement it.
+type ToolGroup interface{ Tools(door Door) []ToolLine }
 
 // gated is a tool's row of the table: the table's data and the handler. This is the one place
 // the handler's two type parameters are named — once a tool: addTool takes them, so the row's
@@ -51,7 +52,8 @@ func gated[In, Out any](row toolLine, h gomcp.ToolHandlerFor[In, Out]) toolLine 
 }
 
 // toolLines is the built-in groups' rows: the first rows of the table, before a plugin's group
-// appends its own (registerTools takes them as its last argument).
+// appends its own (registerTools takes them as its last argument) — the tasks' five among them, the
+// Tasks plugin's rows (internal/ext/tasks).
 func (s *Server) toolLines() []toolLine {
 	return []toolLine{
 		gated(toolLine{tool: searchTool, group: GroupMemory, core: true, scope: scRead}, s.search),
@@ -71,10 +73,5 @@ func (s *Server) toolLines() []toolLine {
 		gated(toolLine{tool: grepTool, group: GroupLiteral, scope: scRead}, s.grep),
 		gated(toolLine{tool: lintTool, group: GroupLint, scope: scRead}, s.lint),
 		gated(toolLine{tool: healthTool, group: GroupLint, scope: scRead}, s.health),
-		gated(toolLine{tool: taskListTool, group: GroupTasks, scope: scRead}, s.taskList),
-		gated(toolLine{tool: taskClaimTool, group: GroupTasks, scope: scWrite}, s.taskClaim),
-		gated(toolLine{tool: taskCreateTool, group: GroupTasks, scope: scWrite}, s.taskCreate),
-		gated(toolLine{tool: taskUpdateTool, group: GroupTasks, scope: scWrite}, s.taskUpdate),
-		gated(toolLine{tool: taskNoteTool, group: GroupTasks, scope: scWrite}, s.taskNote),
 	}
 }

@@ -19,7 +19,7 @@ func TestOneConceptAnswerCarriesItsSource(t *testing.T) {
 	require.NoError(t, err)
 	tok := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	// /api/v1 is behind a bearer alone: the door asks the read scope by its name.
-	read, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	read, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	const sum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	cases := []struct {

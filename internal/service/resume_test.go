@@ -108,7 +108,7 @@ func TestResumeNamesABundleItCannotRead(t *testing.T) {
 	require.NoError(t, err)
 	other, err := f.svc.bundle(t.Context(), "other")
 	require.NoError(t, err)
-	_, foreign, err := f.svc.CreateToken(t.Context(), "cli:test", "foreign", []string{store.ScopeRead}, []string{"other"})
+	_, foreign, err := f.svc.tokens.CreateToken(t.Context(), "cli:test", "foreign", []string{store.ScopeRead}, []string{"other"})
 	require.NoError(t, err)
 
 	missing := f.svc.Resume(t.Context(), foreign, "kb", 10)
@@ -153,11 +153,11 @@ func TestResumeNamesTheUnanswered(t *testing.T) {
 	assert.Nil(t, quiet.Unanswered, "every search of the window found something")
 	assert.Empty(t, quiet.Unread)
 
-	weak := true
+	weak := &store.QueryLogMarks{LowConfidence: true}
 	for range 3 {
-		require.NoError(t, f.repo.QueryLog(t.Context(), "", "memory_search", "deploys", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, f.repo.QueryLog(t.Context(), "", "memory_search", "deploys", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
-	require.NoError(t, f.repo.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, &weak))
+	require.NoError(t, f.repo.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, weak))
 
 	b := f.svc.Resume(t.Context(), reader, "kb", 10)
 	require.NotNil(t, b.Unanswered)

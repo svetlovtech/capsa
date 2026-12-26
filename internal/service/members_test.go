@@ -21,11 +21,11 @@ func TestTheMembersOfABaseUnderAnOwnersHand(t *testing.T) {
 		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.AddUserAs(ctx, "cli:user", "owner", testPassword, RoleUser, []string{"ops:owner", "docs:write"})
+	_, err := svc.console.AddUserAs(ctx, "cli:user", "owner", testPassword, RoleUser, []string{"ops:owner", "docs:write"})
 	require.NoError(t, err)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs:read"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs:read"})
 	require.NoError(t, err)
-	_, err = svc.AddUser(ctx, "cli:user", "ada", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "ada", testPassword)
 	require.NoError(t, err)
 	rowsOf := func(action string) (n int, actors []string) {
 		for _, row := range recentRows(t, repo, 100) {
@@ -42,7 +42,7 @@ func TestTheMembersOfABaseUnderAnOwnersHand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "amy", amy.Login, "the login as the service stores it")
 	assert.Equal(t, store.Member{UserID: amy.UserID, Login: "amy", Level: LevelRead, Groups: []string{"tasks"}, CreatedAt: amy.CreatedAt}, *amy)
-	grants, err := svc.UserGrants(ctx, "amy")
+	grants, err := svc.console.UserGrants(ctx, "amy")
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}, {Slug: "ops", Level: LevelRead, Groups: []string{"tasks"}}}, grants)
 
@@ -55,7 +55,7 @@ func TestTheMembersOfABaseUnderAnOwnersHand(t *testing.T) {
 	require.ErrorIs(t, err, ErrBelowOwner, "a member below owner does not manage the base")
 	_, err = svc.SetMemberGrant(ctx, ownerActor, "ops", "ada", LevelRead, nil, Owner)
 	require.ErrorIs(t, err, ErrMemberIsAdmin, "an administrator's account is not made a member")
-	grants, err = svc.UserGrants(ctx, "amy")
+	grants, err = svc.console.UserGrants(ctx, "amy")
 	require.NoError(t, err)
 	assert.Len(t, grants, 2, "a refused write wrote nothing")
 
@@ -94,7 +94,7 @@ func TestTheMembersOfABaseUnderAnOwnersHand(t *testing.T) {
 	members, err = svc.BundleMembers(ctx, "ops")
 	require.NoError(t, err)
 	assert.Empty(t, members, "an empty list, never a nil one")
-	grants, err = svc.UserGrants(ctx, "amy")
+	grants, err = svc.console.UserGrants(ctx, "amy")
 	require.NoError(t, err)
 	assert.Equal(t, []Grant{{Slug: "docs", Level: LevelRead}}, grants, "the other base stands")
 
@@ -223,11 +223,11 @@ func TestTheMembersRefusalsReadAsTheyDo(t *testing.T) {
 		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.AddUserAs(ctx, "cli:user", "owner", testPassword, RoleUser, []string{"ops:owner"})
+	_, err := svc.console.AddUserAs(ctx, "cli:user", "owner", testPassword, RoleUser, []string{"ops:owner"})
 	require.NoError(t, err)
-	_, err = svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs:read"})
+	_, err = svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs:read"})
 	require.NoError(t, err)
-	_, err = svc.AddUser(ctx, "cli:user", "ada", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "ada", testPassword)
 	require.NoError(t, err)
 
 	_, err = svc.SetMemberGrant(ctx, "user:amy", "ghost", "bad login!", "boss", []string{"nope"}, BelowOwner)
@@ -287,9 +287,9 @@ func TestTheMembersRowsCarryTheirDetailKeyByKey(t *testing.T) {
 		_, err := svc.CreateBundle(ctx, "cli:user", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs"})
+	_, err := svc.console.AddUserAs(ctx, "cli:user", "amy", testPassword, RoleUser, []string{"docs"})
 	require.NoError(t, err)
-	_, err = svc.AddUser(ctx, "cli:user", "ada", testPassword)
+	_, err = svc.console.AddUser(ctx, "cli:user", "ada", testPassword)
 	require.NoError(t, err)
 
 	_, err = svc.SetMemberGrant(ctx, "user:ada", "ops", " Amy ", LevelRead, []string{"tasks"}, Administrator)

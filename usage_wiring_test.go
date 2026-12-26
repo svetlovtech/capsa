@@ -2,7 +2,6 @@ package capsa
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -27,7 +26,7 @@ func TestTheClientsOfAConfigReportToItsMeter(t *testing.T) {
 	}))
 	t.Cleanup(reranker.Close)
 
-	m := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := usage.NewMeter(nil, slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
 	cfg := &Config{
 		EmbeddingsBaseURL: embeddings.URL,

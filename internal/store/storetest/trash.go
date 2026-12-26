@@ -355,11 +355,11 @@ func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore Factory) {
 	require.Len(t, typed, 1, "the listing carries the live task alone")
 	assert.Equal(t, "tasks/live", typed[0].Path)
 
-	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(2), store.Claimant{Holder: "w2"}, testLease)
+	got, ok, err := r.ClaimNextReadyTaskIn(ctx, b, "", "", tokenID(2), store.Claimant{Holder: "w2"}, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "tasks/live", got.Path, "the live task is the queue's")
-	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", tokenID(3), store.Claimant{Holder: "w3"}, testLease)
+	_, ok, err = r.ClaimNextReadyTaskIn(ctx, b, "", "", tokenID(3), store.Claimant{Holder: "w3"}, testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "and a task in the trash is no claim")
 
