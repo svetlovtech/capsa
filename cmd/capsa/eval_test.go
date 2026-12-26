@@ -639,14 +639,41 @@ var designQuoted = []struct{ readme, says string }{
 
 // design.md §7 quotes the benchmark's rows: a figure its reasons carry is in
 // the row it names, written as it is there and never rounded anew, and read
-// from that row alone. Files alone: no server, no configuration.
+// from that row alone. §7 is read alone — the active rows of the section,
+// with the document's HTML comments out — so a quotation kept as a comment
+// fails the test. Files alone: no server, no configuration.
 func TestDesignQuotesTheBenchmark(t *testing.T) {
-	design := squashed(readmeBytes(t, "../../docs/design.md"))
+	design := squashed(designDecisions(readmeBytes(t, "../../docs/design.md")))
 	benchmark := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "benchmark.md")))
 	for _, q := range designQuoted {
 		assert.Contains(t, design, squashed(q.readme), "docs/design.md, §7, against docs/benchmark.md")
 		assert.Contains(t, benchmark, squashed(q.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.readme)
 		assert.True(t, decimalsAreEqual(t, q), "docs/design.md §7, a figure of the row it names, never rounded anew: %s", q.readme)
+	}
+}
+
+// designDecisions' table: the section it cuts holds the four rows design.md
+// quotes, and a quotation the document keeps in an HTML comment or carries
+// after the section's end is not read. Files alone: no server, no
+// configuration.
+func TestDesignDecisions(t *testing.T) {
+	design := squashed(designDecisions(readmeBytes(t, "../../docs/design.md")))
+	require.NotEmpty(t, design)
+	for _, q := range designQuoted {
+		assert.Contains(t, design, squashed(q.readme), "docs/design.md, §7: %s", q.readme)
+	}
+	const row = "| 2026-12-12 | the row | 60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 |"
+	tests := []struct {
+		name  string
+		text  string
+		found bool
+	}{
+		{"the active row of §7 is read", "## 7. Decisions\n\n" + row + "\n\n## 8. Phases\n\n", true},
+		{"a quotation in an HTML comment is not read", "## 7. Decisions\n\n<!-- " + row + " -->\n\n## 8. Phases\n\n", false},
+		{"a quotation after §7 is not read", "## 7. Decisions\n\n## 8. Phases\n\n" + row + "\n", false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.found, strings.Contains(squashed(designDecisions(tt.text)), squashed(row)), tt.name)
 	}
 }
 
@@ -683,11 +710,41 @@ func readmeBytes(t *testing.T, path string) string {
 func squashed(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsSpace(r), r == '*', r == ' ':
+		case unicode.IsSpace(r), r == '*', r == ' ':
 			return -1
 		}
 		return r
 	}, s)
+}
+
+// designDecisions cuts §7 out of design.md: from the heading "## 7. Decisions"
+// to the next line that begins a section, with every HTML comment taken out —
+// the test reads the active rows of the section, never a quotation the
+// document keeps as a comment or carries in a section after.
+func designDecisions(text string) string {
+	const section = "## 7. Decisions"
+	start := strings.Index(text, section)
+	if start < 0 {
+		return ""
+	}
+	seven := text[start:]
+	if end := strings.Index(seven[len(section):], "\n## "); end >= 0 {
+		seven = seven[:len(section)+end]
+	}
+	var kept strings.Builder
+	for {
+		open := strings.Index(seven, "<!--")
+		if open < 0 {
+			kept.WriteString(seven)
+			return kept.String()
+		}
+		kept.WriteString(seven[:open])
+		shut := strings.Index(seven[open:], "-->")
+		if shut < 0 {
+			return kept.String()
+		}
+		seven = seven[open+shut+len("-->"):]
+	}
 }
 
 // A question set whose examples name their passage: `capsa eval run` judges every hit at run time —
