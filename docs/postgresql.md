@@ -1066,9 +1066,9 @@ and the word search reads it, the query made by the same stemmer, once no
 chunk of the database
 waits for it: while one does, written with the setting off, the search reads a
 chunk's text as written and finds it as it did before. Every chunk carries the
-rule its words were made by (`norm_rule`); the store's rule is the eighth, the
-first with the article of an Arabic word taken before its stemmer runs, and a
-base made under the one before is made again by the pass. An Arabic word is
+rule its words were made by (`norm_rule`); the store's rule is the ninth, the
+eighth with a concept's title among the words of its first chunk, and a base
+made under the one before is made again by the pass. An Arabic word is
 stemmed by `stemAR`, ported by hand from the Snowball definition (read on
 2026-12-25): the letters normalised, the suffixes in backward mode, then the
 prefixes, the definite article among them. Two rules stand beside the
