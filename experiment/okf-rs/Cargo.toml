@@ -11,9 +11,10 @@ name = "okf_rs"
 path = "src/lib.rs"
 
 # The Rust side of the fidelity job: the same facts of the same bundles as experiment/okf-rs/fidelity (Go).
+# Its path is written out: a `bin` directory is not a file of the tree (.gitignore keeps `bin/` out).
 [[bin]]
 name = "fidelity"
-path = "src/bin/fidelity.rs"
+path = "src/fidelity_main.rs"
 
 [dependencies]
 regex = "1.13.2"

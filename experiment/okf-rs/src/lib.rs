@@ -334,7 +334,11 @@ fn path_clean(p: &str) -> String {
         }
     }
     if out.is_empty() {
-        return if rooted { "/".to_string() } else { ".".to_string() };
+        return if rooted {
+            "/".to_string()
+        } else {
+            ".".to_string()
+        };
     }
     let mut s = String::new();
     if rooted {
@@ -429,8 +433,7 @@ pub fn links_of(body: &str) -> Vec<String> {
 
 /// `[text](target)` and `[text](target "title")`; the first group is the `!` of an image. Go's `\s` is
 /// the five ASCII white-space characters, so the classes are written out.
-const INLINE_LINK: &str =
-    r#"(!?)\[[^\]]*\]\([ \t\n\f\r]*([^) \t\n\f\r]+)(?:[ \t\n\f\r]+(?:"[^"]*"|'[^']*'))?[ \t\n\f\r]*\)"#;
+const INLINE_LINK: &str = r#"(!?)\[[^\]]*\]\([ \t\n\f\r]*([^) \t\n\f\r]+)(?:[ \t\n\f\r]+(?:"[^"]*"|'[^']*'))?[ \t\n\f\r]*\)"#;
 
 fn inline_link() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -468,7 +471,8 @@ mod tests {
         assert_eq!(close, "---\n");
         assert_eq!(body, "");
 
-        assert_eq!(split_frontmatter("---\ntype: Note\nbody never closes\n"), None);
+        let unclosed = "---\ntype: Note\nbody never closes\n";
+        assert_eq!(split_frontmatter(unclosed), None);
         assert_eq!(split_frontmatter("# Title\n"), None);
     }
 
