@@ -46,8 +46,9 @@ export const BEAM_WIDTH = 1 // a beam's stroke on the still, in pixels: a comet'
 // ask's, when a read's star began its glow in an actor's colour and until
 // which event, the threads along the links — the event each was lit at, the
 // two stars of its link and the actor —, the event the clock is at (k), whether
-// the clock plays, the stars an event reached under reduced motion, and what
-// the frame says of each star, as the still draws it. A comet's slot carries a
+// the clock plays, the stars an event reached that a frame at rest holds
+// (under reduced motion through a play), and what the frame says of each
+// star, as the still draws it. A comet's slot carries a
 // beam when `beam` stands in it: a read's, straight. The record is the engine's
 // step's shape (graph3d/effects.js, stepEffects): the clock writes it, the
 // engine reads it and never the other way. Nothing in it is made while the
@@ -71,6 +72,13 @@ export function newEvents(n, comets = COMETS) {
     stars: { seen: new Uint8Array(n), hollow: new Uint8Array(n), grow: new Float32Array(n), glow: new Float32Array(n), warm: new Float32Array(n) },
   }
 }
+
+// lightsHeld says whether the frame holds the lights of the event it stands
+// after — the star it reached and the stars its search answered. A frame at
+// rest does: a pause, a scrub and the end hold them until a play begins, and
+// a play's own lights fade by the clock. Under reduced motion nothing fades
+// by the clock, and the hold lasts through a play.
+export const lightsHeld = (playing, reduced) => reduced || !playing
 
 // The pace of the Replay's clock: the window plays in about a minute. The
 // events a second are the greater of one and the count of the events over

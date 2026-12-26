@@ -707,6 +707,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.equal((replay.match(/C\.playing = /g) || []).length, 1, 'the play is written in one place alone')
   assert.equal((replay.match(/\bplay\(false\)/g) || []).length, 4, 'the end, a step, a scrub and a hidden tab stand the clock')
   assert.equal((replay.match(/\bplay\(!C\.playing\)/g) || []).length, 1, 'the control turns the play')
+  // A frame at rest holds the lights of the event it stands after: the rule is read at every step, and at a pause, a scrub and a
+  // hidden tab — the places the clock comes to rest, where no step may follow. A still light marks the stars a frame at rest
+  // holds, whatever the motion's setting: the landing's own lights fade by the clock.
+  assert.match(replay, /const settle = \(\) => \{\s*const hold = lightsHeld\(C\.playing, reduced\)/)
+  assert.equal((replay.match(/\bsettle\(\)/g) || []).length, 4, 'a step, a pause, a scrub and a hidden tab settle the lights')
+  assert.match(replay, /if \(at === NEVER\) \{\s*if \(keep\) E\.lit\[i\] = 1/)
+  assert.doesNotMatch(replay, /if \(reduced\) \{\s*if \(keep\) E\.lit\[i\] = 1/, 'a still light is not the reduced motion\'s alone')
   assert.equal((replay.match(/setStamp\(/g) || []).length, 1, 'the stamp is asked for in announce alone')
   assert.match(replay, /if \(C\.inside\) \{\s*C\.again = true\s*return\s*\}/)
   // The Replay's controls at the cinematic pace: three speeds — half the pace,

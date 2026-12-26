@@ -43,7 +43,7 @@ import { FLOOR, REST, frameOf, paintStill, sizesOf, stillOf } from './graph3d/st
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
-import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
+import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, lightsHeld, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
 import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, eventStrip, nextMiss, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
@@ -691,9 +691,11 @@ function ReplayHead({ me }) {
 // rest view — until an input stills it: a key of it, a control. «Turn»
 // starts it again. On the engine the turn is the engine's own: the clock
 // hands «Turn» and the inputs to it, and the pointer over the canvas holds
-// the galaxy still by itself. Under reduced motion nothing flies, nothing
-// fades and nothing turns: an event lands at once, and the star it reached
-// keeps a light until the next event.
+// the galaxy still by itself. A frame at rest — a pause, a scrub, the end —
+// holds the lights of the event it stands after until a play begins. Under
+// reduced motion nothing flies, nothing fades and nothing turns: an event
+// lands at once, and the star it reached keeps a light through a play until
+// the next event.
 function useClock(model, reduced, paintRef, places) {
   const [, setStamp] = useState(0)
   const ref = useRef(null)
@@ -722,6 +724,10 @@ function useClock(model, reduced, paintRef, places) {
       // star, landed before it: at rest, when the last comet lands, the frame
       // is built again in order.
       disordered: false,
+      // Whether the frame held its event's lights at the last settle, and of
+      // which event: a change of either marks the lights again.
+      held: null,
+      litK: -1,
       next: null,
       raf: 0,
       last: 0,
@@ -786,14 +792,14 @@ function useClock(model, reduced, paintRef, places) {
     const n = e.hits.length
     const stagger = hitStagger(n)
     // A refined ask: the hits it shares with the earlier search keep their
-    // light, the rest dim — and under reduced motion only the shared keep a light.
+    // light, the rest dim — and a still light keeps the shared alone.
     const shared = e.refined ? e.refined.shared : null
     let seen = 0
     for (let j = 0; j < n; j++) {
       const i = e.hits[j]
       if (!C.frame.visible[i]) continue
       const keep = !shared || shared.includes(j)
-      if (reduced) {
+      if (at === NEVER) {
         if (keep) E.lit[i] = 1
       } else {
         E.hit.at[i] = at + seen * stagger
@@ -808,12 +814,24 @@ function useClock(model, reduced, paintRef, places) {
     C.centreKind = !e.results ? EMPTY : seen ? 0 : COUNT
     C.centreCount = e.results
   }
-  // light marks the stars an event reached: under reduced motion they keep
-  // a light until the next event.
+  // light marks the stars an event reached, as a frame at rest holds them
+  // until the next event.
   const light = (e) => {
     E.lit.fill(0)
     if (e.star >= 0) E.lit[e.star] = 1
     if (e.kind === 'search') reach(e, NEVER)
+  }
+  // settle holds, on a frame that holds its lights, those of the event the
+  // frame stands after — the newest landed — and darkens all on a frame that
+  // does not. It is read where the clock stands or moves: at every step, and
+  // at a pause, a scrub and a hidden tab, where no step may follow.
+  const settle = () => {
+    const hold = lightsHeld(C.playing, reduced)
+    if (hold === C.held && C.litK === C.frame.k) return
+    C.held = hold
+    C.litK = C.frame.k
+    E.lit.fill(0)
+    if (hold && C.frame.k >= 0) light(events[C.frame.k])
   }
   // asked is a read landed: the star it asked for keeps a glow in the
   // actor's colour until the walk's next event, and a hop lights the link
@@ -989,6 +1007,7 @@ function useClock(model, reduced, paintRef, places) {
       C.holdAt = 0
       if (C.follow) back()
     }
+    settle()
     announce()
   }
   const busy = (now) => C.playing || C.turning || E.comets.live.indexOf(1) >= 0 || (C.holdAt > 0 && now - C.holdAt < HOLD_MS) || moving(now)
@@ -1057,13 +1076,11 @@ function useClock(model, reduced, paintRef, places) {
     resetFrame(model, C.frame, k)
     C.k = k
     C.centreKind = 0
-    // The frame is already after event k: under reduced motion only its
-    // light is marked, and the event is not stepped a second time.
-    if (reduced && k >= 0) {
-      light(events[k])
-      if (events[k].kind === 'read') asked(events[k], events[k].actor, performance.now(), k)
-    }
-    if (reduced && k >= 0) light(events[k])
+    // The frame is already after event k: its lights are held, and the event
+    // is not stepped a second time. Under reduced motion a read's glow is set
+    // as its landing sets it.
+    settle()
+    if (reduced && k >= 0 && events[k].kind === 'read') asked(events[k], events[k].actor, performance.now(), k)
     // A frame the scrubber or a button went to is followed as an event is;
     // the frame before the first event takes a following camera home.
     if (k >= 0) followTo(events[k])
@@ -1084,6 +1101,7 @@ function useClock(model, reduced, paintRef, places) {
     // A play at the end starts over.
     if (!C.playing && C.k + 1 >= events.length) drop(OPEN)
     play(!C.playing)
+    settle()
     if (C.playing) {
       unhold()
       C.next = null
@@ -1143,8 +1161,8 @@ function useClock(model, reduced, paintRef, places) {
       out.grow[i] = kind && p < 1 ? flareOf(kind, p) : 1
       out.warm[i] = kind && p < 1 ? 1 - p : 0
       // A search's light: the halo glows while the star lights, the first of
-      // a row the most; under reduced motion a star the event reached keeps
-      // its light.
+      // a row the most; a star the event reached keeps its light under
+      // reduced motion and on a frame at rest.
       if (E.hit.at[i] > NEVER && now - E.hit.at[i] < HIT) {
         const t = now - E.hit.at[i]
         const life = hitLife(E.hit.rank[i], E.hit.of[i])
@@ -1162,6 +1180,7 @@ function useClock(model, reduced, paintRef, places) {
     const hidden = () => {
       if (document.hidden) {
         play(false)
+        settle()
         announce()
       }
     }
