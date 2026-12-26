@@ -383,7 +383,7 @@ func (s *Service) leaseLost(ctx context.Context, repo store.Tasks, c *store.Conc
 	}
 	switch {
 	case !has:
-		return fmt.Errorf("%w: %s", ErrTaskNotClaimed, c.Path)
+		return fmt.Errorf("%w: %s; claim it again", ErrTaskNotClaimed, c.Path)
 	case lease.TokenID != tok.ID:
 		return heldByAnother(c.Path, lease.Holder)
 	default:

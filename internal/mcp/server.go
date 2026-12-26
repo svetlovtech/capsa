@@ -510,7 +510,7 @@ func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
 					if tok == nil {
 						return fail("", errNoToken), nil
 					}
-					return fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope)), nil
+					return fail("", errNoScope(tok, scope)), nil
 				}
 			}
 			return next(ctx, method, req)

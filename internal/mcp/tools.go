@@ -95,8 +95,8 @@ var (
 var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
-		Description: "Call it first, at the start of any task: find concepts by meaning, in any language the embedding model covers; answers a listing (title, id, where it matched), passage only through fields: text; memory_get reads the one you need. " +
-			"low_confidence=true: read before trusting. A reranker may reorder; reranker names it.",
+		Description: "Call it first, at the start of any task: find concepts by meaning and by words, in any language; mode picks a leg, fallback_reason says when the words answered alone. " +
+			"Answers a listing (title, id, where it matched), passage only through fields: text; memory_get reads one. low_confidence=true: read before trusting.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
@@ -161,7 +161,7 @@ var (
 	restoreTool = &gomcp.Tool{
 		Name: "memory_restore",
 		Description: "When a concept was deleted by mistake, bring it back from the trash: live again, its version grown by one. A live path answers a conflict. " +
-			"It answers no content — memory_get reads the concept. Nothing else comes back: not another concept, not an old version.",
+			"It answers no content; memory_get reads it. Another concept never comes back; an old version another way: memory_get with version, then memory_store with expected_version.",
 		Annotations: &restored,
 		InputSchema: json.RawMessage(restoreSchema),
 	}
