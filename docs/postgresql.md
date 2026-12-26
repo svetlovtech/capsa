@@ -831,6 +831,15 @@ these conditions is not built until a bundle's real size asks for it. The
 frontmatter's condition parses one small JSON a row — the frontmatter, kept
 as one text — before it compares.
 
+### What travels with a match
+
+A chunk's text and heading are returned once per hit. The query projects the
+concept's JSONB down to the title, description, trust tier and staleness fields.
+The body's head — its first 1 024 characters — is read beside the header, from
+the column itself. This avoids repeating the entire file for each matching chunk
+of a long note.
+Conditions on frontmatter and tags still read the original data.
+
 ### The vector search
 
 A chunk is ranked only when the configured model made its vector. At the

@@ -325,8 +325,12 @@ func vectorScores(hits []store.Hit) map[hitKey]float32 {
 // twenty concepts of a vector order sit within its first hundred chunks (the benchmark corpus,
 // 2026-12-04). Without one — none configured, or left out of this search — the pool is as wide as
 // RerankCandidates and never under four times the limit: the answer is then the one of a server
-// that has no reranker.
+// that has no reranker. Under a stale filter the limit is the widest page's: staleness is read after the store
+// answered, and a small page must not hide the matches the widest one finds.
 func (s *search) candidateWidth(mode string, q *Query, limit int) int {
+	if !q.Stale.None() {
+		limit = s.maxLimit
+	}
 	if !s.rerankWanted(mode, q) {
 		return max(limit*4, s.rerankCandidates)
 	}
