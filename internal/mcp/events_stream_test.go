@@ -494,8 +494,8 @@ func TestAConnectionServesAfterAStream(t *testing.T) {
 	s := openStream(t, e, `{"name":"memory.changed"}`)
 	s.next(t)
 	require.NoError(t, f.svc.Tokens().RevokeToken(t.Context(), testCompany, f.token(t, tokenReader).ID))
-	s.ended(t) // the handler returned on the connection the next request takes
-	time.Sleep(10 * testDeadline)
+	s.ended(t)                    // the handler returned on the connection the next request takes
+	time.Sleep(10 * testDeadline) // the wait is the test's subject: a deadline left set must have run out before the next request
 	e.token = f.plain[tokenWriter]
 	status, list := e.rpc("events/list", "{}")
 	assert.Equal(t, http.StatusOK, status)
