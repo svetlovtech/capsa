@@ -25,8 +25,6 @@ var (
 // The hub's types and the bridge's options as the door kept them: an alias is the same type.
 type (
 	HubOptions    = hub.HubOptions
-	HubCheck      = hub.HubCheck
-	HubFileError  = hub.HubFileError
 	HubServer     = hub.HubServer
 	HubLine       = hub.HubLine
 	BridgeOptions = hub.BridgeOptions

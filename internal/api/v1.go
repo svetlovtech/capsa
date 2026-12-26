@@ -634,7 +634,6 @@ type (
 	ClaimView          = claimView
 	TaskTransitionView = taskTransitionView
 	TaskReleaseView    = taskReleaseView
-	TaskReleaseNote    = taskReleaseNote
 	TaskNotesView      = taskNotesView
 	TaskNoteView       = taskNoteView
 	TaskCreateBody     = taskCreateBody
