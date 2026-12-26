@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Fixed
+
+- **mcp** — `task_claim` takes its two forms as a client sends them: `next: false` beside a `path`, and an empty `path` beside `next: true`, are the path's form and the queue's. The input schema no longer carries a `oneOf` of the two: it refused both calls, and a call naming neither, with «oneOf … <anonymous schema>». A call naming neither, or a path with `next: true`, is refused with what to send.
+
+
 ## [0.10.0] - 2026-12-26
 
 A minor release on 0.8.0: the word search finds more — a word inside a run of Chinese characters, French, Spanish and Arabic stemmed by stemmers of capsa's own and an Arabic word with its article as the word without it, a concept's title where it stands in the frontmatter alone, a word the normalised index cannot match asked of the plain one — and the word leg names its confidence (`low_confidence`); a search does not ask an embeddings provider that timed out again for sixty seconds, `memory_search` answers a listing of five keys by default, and the import's document names where the chunks' text went, the memory the index's build takes and the fallback's host; a task carries an addressee (`x-capsa-assign`) and the answers echo `assign`; a Document's source is kept in the file store by its hash; the catalog's input schemas are lighter, `memory_store`'s answer says what the write made and where its links lead, and five texts name the next step; the archive of a backup stands in gzip.
