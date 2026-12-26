@@ -142,10 +142,7 @@ fn find_frontmatter(s: &str) -> Option<FmSpan> {
             }
             return Some(sp);
         }
-        let Some(i) = nl else {
-            return None;
-        };
-        off += i + 1;
+        off += nl? + 1;
     }
 }
 
@@ -309,9 +306,8 @@ fn path_clean(p: &str) -> String {
     let mut dotdot = 0usize;
     let mut r = 0usize;
     while r < b.len() {
-        if b[r] == b'/' {
-            r += 1;
-        } else if b[r] == b'.' && (r + 1 == b.len() || b[r + 1] == b'/') {
+        // An empty path element, or a `.` element.
+        if b[r] == b'/' || (b[r] == b'.' && (r + 1 == b.len() || b[r + 1] == b'/')) {
             r += 1;
         } else if b[r] == b'.'
             && r + 1 < b.len()
@@ -523,6 +519,7 @@ mod tests {
     /// the closing line and the body.
     fn block(content: &str) -> (String, String, String, String) {
         let (front, body) = split_frontmatter(content).expect("a concept");
-        (front.open, front.text(), front.close, body.to_string())
+        let text = front.text();
+        (front.open, text, front.close, body.to_string())
     }
 }
