@@ -282,7 +282,9 @@ fn parse_authority(scheme: &str, authority: &str) -> Option<()> {
         Some(i) => (Some(&authority[..i]), &authority[i + 1..]),
     };
     parse_host(scheme, host)?;
-    let userinfo = userinfo?;
+    let Some(userinfo) = userinfo else {
+        return Some(());
+    };
     if !valid_userinfo(userinfo) {
         return None;
     }

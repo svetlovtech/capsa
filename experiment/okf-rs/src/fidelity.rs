@@ -20,7 +20,8 @@ pub const SEED_FAMILIES: [&str; 3] = ["FuzzParseConcept", "FuzzChunkBody", "Fuzz
 /// Prints every fact of the directory named into `out`: a bundle is scanned, chunked and linted; a
 /// directory named `fuzz` is read seed by seed. `now` is the instant the staleness rule compares against.
 pub fn dump(out: &mut String, dir: &str, now: &str) -> Result<(), String> {
-    let now = yaml::parse_timestamp(now, true).ok_or_else(|| format!("-now: not RFC 3339: {now}"))?;
+    let now =
+        yaml::parse_timestamp(now, true).ok_or_else(|| format!("-now: not RFC 3339: {now}"))?;
     if Path::new(dir).file_name().and_then(|s| s.to_str()) == Some("fuzz") {
         return of_seeds(out, dir, &now);
     }
@@ -56,15 +57,26 @@ impl Dumper<'_> {
         self.fact(rel, "dir", &s(&c.dir));
         self.fact(rel, "title", &s(&c.title));
         self.fact(rel, "description", &s(&c.description));
-        self.facts(rel, "tags", &c.tags.iter().map(|t| s(t)).collect::<Vec<_>>());
+        self.facts(
+            rel,
+            "tags",
+            &c.tags.iter().map(|t| s(t)).collect::<Vec<_>>(),
+        );
         self.fact(rel, "status", &s(&c.status));
         self.fact(rel, "current", &bool_(c.is_current()));
         self.fact(rel, "stale", &bool_(c.is_stale(self.now)));
         self.fact(rel, "stale_malformed", &bool_(c.stale_malformed));
         self.fact(rel, "superseded_by", &s(&c.superseded_by));
         self.fact(rel, "trust_tier", &s(c.trust_tier()));
-        self.facts(rel, "links", &c.links.iter().map(|t| s(t)).collect::<Vec<_>>());
-        let stale_after = c.stale_after.as_ref().map_or("null".to_string(), |t| t_rfc3339(t));
+        self.facts(
+            rel,
+            "links",
+            &c.links.iter().map(|t| s(t)).collect::<Vec<_>>(),
+        );
+        let stale_after = c
+            .stale_after
+            .as_ref()
+            .map_or("null".to_string(), |t| t_rfc3339(t));
         self.fact(rel, "stale_after", &stale_after);
         let generated = c.generated.as_ref().map_or("null".to_string(), event);
         self.fact(rel, "generated", &generated);
@@ -89,7 +101,11 @@ impl Dumper<'_> {
 /// The facts of a directory of Go fuzz corpora: every file of a family is one input, as the Go fuzz
 /// function reads its arguments (`okf/fuzz_test.go`, `okf/chunk_fuzz_test.go`).
 fn of_seeds(out: &mut String, dir: &str, now: &Time) -> Result<(), String> {
-    let mut d = Dumper { out, bundle: dir.to_string(), now: *now };
+    let mut d = Dumper {
+        out,
+        bundle: dir.to_string(),
+        now: *now,
+    };
     for fam in SEED_FAMILIES {
         let fam_dir = Path::new(dir).join(fam);
         let Ok(entries) = std::fs::read_dir(&fam_dir) else {
@@ -117,7 +133,9 @@ impl Dumper<'_> {
         match fam {
             "FuzzParseConcept" => {
                 if vals.len() != 2 || vals[0].kind != "[]byte" || vals[1].kind != "string" {
-                    return Err(format!("{name}: the arguments are a byte slice and a string"));
+                    return Err(format!(
+                        "{name}: the arguments are a byte slice and a string"
+                    ));
                 }
                 // The fuzz function reads a directory that is a clean local path, and the root otherwise.
                 let mut dir = String::from_utf8_lossy(&vals[1].bytes).to_string();
@@ -176,7 +194,9 @@ impl CorpusValue {
     /// The value as the Go program shows an input: an integer as `i:`, text as `s:`.
     fn shown(&self) -> String {
         if self.kind == "int" {
-            let n = String::from_utf8_lossy(&self.bytes).parse::<i64>().unwrap_or(0);
+            let n = String::from_utf8_lossy(&self.bytes)
+                .parse::<i64>()
+                .unwrap_or(0);
             format!("i:{n}")
         } else {
             s_quote(&self.bytes)
@@ -187,7 +207,11 @@ impl CorpusValue {
 /// Reads a Go fuzz corpus file: its first line names the version, every next line is one value as the
 /// corpus writes it — `string("…")`, `[]byte("…")` or `int(…)`.
 fn corpus(file: &Path) -> Result<Vec<CorpusValue>, String> {
-    let base = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let base = file
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     let data = std::fs::read_to_string(file).map_err(|e| format!("{base}: {e}"))?;
     let mut vals = Vec::new();
     for l in data.split('\n').skip(1) {
@@ -207,7 +231,10 @@ fn corpus(file: &Path) -> Result<Vec<CorpusValue>, String> {
             _ => return Err(bad_line(&base)),
         };
         let bytes = if kind == "int" {
-            text.parse::<i64>().map_err(|e| format!("{base}: {e}"))?.to_string().into_bytes()
+            text.parse::<i64>()
+                .map_err(|e| format!("{base}: {e}"))?
+                .to_string()
+                .into_bytes()
         } else {
             go_unquote(text).map_err(|e| format!("{base}: {e}"))?
         };
@@ -351,7 +378,9 @@ pub fn quote(s: &[u8]) -> String {
 /// The bytes of the character at the head of `s`, as Go's `DecodeRune` counts them; one when the bytes
 /// are not a character.
 fn utf8_size(s: &[u8]) -> usize {
-    (2..=4).find(|&n| s.len() >= n && std::str::from_utf8(&s[..n]).is_ok()).unwrap_or(1)
+    (2..=4)
+        .find(|&n| s.len() >= n && std::str::from_utf8(&s[..n]).is_ok())
+        .unwrap_or(1)
 }
 
 fn s_quote(s: &[u8]) -> String {
@@ -433,10 +462,8 @@ pub fn show(v: &Value) -> String {
         Value::Time(t) => format!("t:{}", t_rfc3339(t)),
         Value::Seq(items) => list(&items.iter().map(show).collect::<Vec<_>>()),
         Value::Map(pairs) => {
-            let mut shown: Vec<(String, &Value)> = pairs
-                .iter()
-                .map(|(k, v)| (show(k), v))
-                .collect();
+            let mut shown: Vec<(String, &Value)> =
+                pairs.iter().map(|(k, v)| (show(k), v)).collect();
             shown.sort_by(|a, b| a.0.cmp(&b.0));
             let parts: Vec<String> = shown
                 .iter()
