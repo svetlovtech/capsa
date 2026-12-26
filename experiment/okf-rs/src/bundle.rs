@@ -189,8 +189,14 @@ impl Scanner {
             return Ok(());
         }
         match parse_concept(&concept_id(rel), &path_dir(rel), &raw) {
-            Ok(None) => self.b.non_concepts.push(rel.to_string()),
-            Ok(Some(c)) => self.b.concepts.push(c),
+            Ok(None) => {
+                self.b.non_concepts.push(rel.to_string());
+                Ok(())
+            }
+            Ok(Some(c)) => {
+                self.b.concepts.push(c);
+                Ok(())
+            }
             Err(e) => {
                 let err = format!("okf: bundle file {rel}: {e}");
                 if self.opts.lenient {
