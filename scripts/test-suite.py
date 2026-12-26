@@ -296,21 +296,23 @@ def report(state: dict, found: list[tuple[str, str]]) -> str:
         lines.append("RED:")
         lines.extend(f"- {line}" for _, line in found)
         for package, result in sorted(state["packages"].items()):
+            # What this package printed decides what is printed for it, never
+            # what another package printed: a failed test's own lines first,
+            # and when none of them printed, the package's own output is its
+            # cause.
+            own = False
             for test in result["failed"]:
                 lines.append(f"--- {package} {test}")
                 chunks = failing_output(state, package, test)
                 lines.extend(chunks)
-                printed = printed or bool(chunks)
-            if not result["failed"] and result["ended"] != "pass":
-                # A package whose failure is its own end — a TestMain that
-                # died before any test: its own output is the only cause the
-                # stream holds, and it is printed whatever other packages
-                # printed before it.
+                own = own or bool(chunks)
+            if not own and (result["failed"] or result["ended"] != "pass"):
                 chunks = package_output(state, package)
                 if chunks:
                     lines.append(f"--- {package} (its own end)")
                     lines.extend(chunks)
-                    printed = True
+                    own = True
+            printed = printed or own
         if state["build_outputs"]:
             lines.append("--- a build's own output")
             lines.extend(line.rstrip("\n") for line in state["build_outputs"])
@@ -517,6 +519,25 @@ def self_test() -> int:
         return 1
     if "(its own end)" not in both_report:
         print("self-test: an own-end block is not named", file=sys.stderr)
+        return 1
+    # A failed test without output of its own - the package's own lines are
+    # its cause, printed beside another package's failed test.
+    race = both + [
+        '{"Action":"run","Package":"m/c","Test":"TestLost"}',
+        '{"Action":"fail","Package":"m/c","Test":"TestLost","Elapsed":0.3}',
+        '{"Action":"output","Package":"m/c","Output":"WARNING: DATA RACE\\n"}',
+        '{"Action":"fail","Package":"m/c"}',
+    ]
+    race_report = report(count(race), findings(count(race), {"TestC"}, strict))
+    if (
+        "WARNING: DATA RACE" not in race_report
+        or "boom in A" not in race_report
+        or "--- m/c TestLost" not in race_report
+    ):
+        print(
+            "self-test: a failed test without output of its own hides its package's own output",
+            file=sys.stderr,
+        )
         return 1
     cases = [
         ("a failed test", [ok, fail, end_a], 1),
