@@ -71,8 +71,10 @@ jobs:
       # The fidelity of the port: the same corpus read by both implementations, each fact of the Go side
       # set against the Rust side's; the first difference, if one stands, is named with its file and its
       # field. A fact the Rust side does not print yet is pending, never a difference: the port is made
-      # file by file, and the comparison only tightens.
+      # file by file, and the comparison only tightens. The step's shell is `bash` for its `pipefail`: the
+      # comparator's status is the step's, and `tee` — writing the table into the summary — masks no failure.
       - name: The fidelity of the port
+        shell: bash
         run: |
           go -C fidelity build -o "$RUNNER_TEMP/fidelity-go" .
           cargo build --locked --release --bin fidelity
