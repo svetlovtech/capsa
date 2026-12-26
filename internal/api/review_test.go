@@ -146,6 +146,7 @@ func TestReviewRoute(t *testing.T) {
 	one, _ := reasons[0].(map[string]any)
 	figures, _ := one["figures"].(map[string]any)
 	assert.Equal(t, "OKF-I005", one["rule"], r.raw)
+	assert.Equal(t, "stale", one["name"], "the rule's name beside its id: %s", r.raw)
 	assert.Equal(t, []string{"age_days"}, sortedKeys(figures), "a finding said once carries no count: %s", r.raw)
 	age, _ := figures["age_days"].(float64)
 	assert.GreaterOrEqual(t, age, float64(0), r.raw)
@@ -154,6 +155,7 @@ func TestReviewRoute(t *testing.T) {
 	assert.Equal(t, "run/deploy", last["path"], "the six's last, before the seventh's rows")
 	two, _ := last["reasons"].([]any)[0].(map[string]any)
 	assert.Equal(t, "OKF-I007", two["rule"], r.raw)
+	assert.Equal(t, "broken-link", two["name"], r.raw)
 	figured, _ := two["figures"].(map[string]any)
 	assert.EqualValues(t, 2, figured["findings"], r.raw)
 
@@ -344,6 +346,7 @@ func TestReviewSourceChangedRoute(t *testing.T) {
 	assert.Equal(t, map[string]any{"path": "services/joy", "type": "Service", "status": "stable", "version": float64(1)}, withoutKey(joy, "reasons"))
 	one, _ := joy["reasons"].([]any)[0].(map[string]any)
 	assert.Equal(t, "source_changed", one["rule"])
+	assert.NotContains(t, one, "name", "the seventh reason is made by no rule of the linter: it carries no name")
 	figures, err := json.Marshal(one["figures"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"age_days":0,"sources_changed":1,"certain":false,"sources":[{"path":"services/chat","version":1}],"digest":"`+reviewChatDigest+`"}`, string(figures),

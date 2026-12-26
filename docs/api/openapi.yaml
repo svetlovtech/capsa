@@ -2493,6 +2493,8 @@ paths:
                             properties:
                               rule:
                                 type: string
+                              name:
+                                type: string
                               figures:
                                 type: object
                                 properties:

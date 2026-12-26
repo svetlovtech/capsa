@@ -111,7 +111,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fresh.Candidates, 4)
 	deployed := ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I007"}}}
+		Reasons: []ReviewFinding{{Rule: "OKF-I007", Name: "broken-link"}}}
 	assert.Equal(t, deployed, fresh.Candidates[3], "the premise: one dangling link at version 1, and no count under two findings")
 	assert.Equal(t, 1, moved.listings, "one listing")
 	assert.Zero(t, moved.candidates, "and no read by candidate: the versions are the listing's")
@@ -139,7 +139,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, after.Candidates, 4)
 	assert.Equal(t, ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 2,
-		Reasons: []ReviewFinding{{Rule: "OKF-I007", Figures: ReviewFigure{Findings: 3}}}}, after.Candidates[3],
+		Reasons: []ReviewFinding{{Rule: "OKF-I007", Name: "broken-link", Figures: ReviewFigure{Findings: 3}}}}, after.Candidates[3],
 		"three dangling links at version 2: a finding of version 1 is never labelled 2")
 	assert.Equal(t, 3, moved.listings, "a lint under the new number")
 	_, once, err := again.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
@@ -179,7 +179,7 @@ func TestAReviewIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	_, rev, err := svc.ReviewHygiene(t.Context(), reader, "fresh-review", ReviewAll)
 	require.NoError(t, err)
 	assert.Equal(t, []ReviewCandidate{{Path: "services/joy", Type: "Service", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I005", Figures: ReviewFigure{AgeDays: rev.Candidates[0].Reasons[0].Figures.AgeDays}}}}},
+		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: ReviewFigure{AgeDays: rev.Candidates[0].Reasons[0].Figures.AgeDays}}}}},
 		rev.Candidates, "the base's stale concept alone: the other base's island stands in another database")
 	assert.Equal(t, map[ReviewReason]int{"stale": 1, "shared_title": 0, "superseded_loop": 0, "links_to_deprecated": 0, "island": 0, "dangling_link": 0}, rev.ByReason)
 	_, other, err := svc.ReviewHygiene(t.Context(), reader, "other-review", ReviewAll)
