@@ -720,6 +720,12 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rpControls, /4 a second/)
   assert.doesNotMatch(rpControls, /8 a second|32 a second/)
   assert.match(rpControls, /<p class="replay-length">The window plays in about a minute<\/p>/)
+  // The scrubber's strip is by event, and «Next empty search» stands where a search found nothing.
+  const withMisses = bundle.controls({ clock: { ...rpClock, k: 2, goTo: (k) => k }, events: [{ kind: 'write' }, { kind: 'row' }, { kind: 'write' }, { kind: 'search', results: 0 }, { kind: 'search', results: 4 }] })
+  assert.match(withMisses, /<button type="button" class="replay-miss">Next empty search<\/button>/)
+  const strip = withMisses.match(/<span class="replay-strip" aria-hidden="true">(.*?)<\/span>/)?.[1] ?? ''
+  assert.deepEqual([...strip.matchAll(/<i class="([a-z]+)" data-ahead="(true|false)"><\/i>/g)].map((m) => [m[1], m[2]]), [['write', 'false'], ['other', 'false'], ['write', 'false'], ['empty', 'true'], ['search', 'true']], `a column an event, the events not yet played dimmed: ${strip}`)
+  assert.doesNotMatch(rpControls, /Next empty search/, 'no empty search, no shortcut')
   const rpMany = bundle.controls({ clock: { ...rpClock, speed: 33 }, events: new Array(2000).fill(0), ...rpOnEngine })
   assert.match(rpMany, /16\.5 a second/)
   assert.match(rpMany, /33 a second/)

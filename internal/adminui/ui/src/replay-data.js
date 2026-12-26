@@ -606,3 +606,9 @@ export function eventStrip(events) {
   })
   return { bars, misses }
 }
+
+// nextMiss answers the first empty search after the event k, and the first of
+// all once the last is passed: the shortcut visits each one and wraps.
+export function nextMiss(misses, k) {
+  return misses.find((i) => i > k) ?? misses[0]
+}

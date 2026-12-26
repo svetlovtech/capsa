@@ -43,7 +43,7 @@ import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
 import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
+import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, eventStrip, nextMiss, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -1228,6 +1228,10 @@ function useClock(model, reduced, paintRef, places) {
 export function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit }) {
   const n = events.length
   const speeds = speedsOf(n)
+  // The strip under the scrubber is by event: a column a share of the log,
+  // green for the writes, blue for the searches, orange where a search found
+  // nothing — the misses «Next empty search» visits in turn.
+  const strip = useMemo(() => eventStrip(events), [events])
   return (
     <div className="replay-controls">
       <div className="replay-buttons">
@@ -1240,6 +1244,11 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
         <button type="button" onClick={clock.next} disabled={clock.k + 1 >= n}>
           Next
         </button>
+        {strip.misses.length > 0 && (
+          <button type="button" className="replay-miss" onClick={() => clock.goTo(nextMiss(strip.misses, clock.k))}>
+            Next empty search
+          </button>
+        )}
         {engine && (
           <button type="button" onClick={fit}>
             Fit
@@ -1267,6 +1276,13 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
       </fieldset>
       <label className="replay-scrub">
         <span>Event</span>
+        {strip.bars.length > 0 && (
+          <span className="replay-strip" aria-hidden="true">
+            {strip.bars.map((kind, i) => (
+              <i key={i} className={kind} data-ahead={(i + 0.5) * n > (clock.k + 1) * strip.bars.length} />
+            ))}
+          </span>
+        )}
         <input type="range" min={-1} max={Math.max(n - 1, 0)} step={1} value={Math.min(clock.k, Math.max(n - 1, 0))} aria-valuetext={at ? new Date(at).toLocaleString() : 'the start'} onChange={(e) => clock.goTo(Number(e.target.value))} />
       </label>
     </div>
