@@ -3,7 +3,7 @@
 // and the hit test on the places the still projected. Run by `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ASK_SAID, askSaid, BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, GLOW_HOLD, GLOW_MS, HALO_ALPHA, HOP_FADE, NEVER, OPEN, PULSE_FROM, PULSE_TO, REFINED, REFINED_INK, RING_ALPHA, TAIL, THREAD_ALPHA, THREADS, TURN_MS, WARM, WRITE, beamOf, beamStar, captionOf, flareOf, glowOf, haloAlpha, hitAt, newEvents, pulseInk, pulseOf, ringOf, tailOf, threadAlpha, turnOf, warmthOf } from '../src/replay-field.js'
+import { ASK_SAID, askSaid, BIRTH, CHANGE_MS, COOL, COMETS, DELETE, FLARE, FLIGHT_MS, GLOW_HOLD, GLOW_MS, HALO_ALPHA, HOP_FADE, NEVER, OPEN, PULSE_FROM, PULSE_TO, REFINED, REFINED_INK, RING_ALPHA, TAIL, THREAD_ALPHA, THREADS, TURN_MS, WARM, WRITE, beamOf, beamStar, captionOf, flareOf, glowOf, haloAlpha, hitAt, lightsHeld, newEvents, pulseInk, pulseOf, ringOf, tailOf, threadAlpha, turnOf, warmthOf } from '../src/replay-field.js'
 import { VIEW_ELEVATION } from '../src/graph3d/view.js'
 import { REST } from '../src/graph3d/still.js'
 import * as pace from '../src/replay-field.js'
@@ -343,4 +343,14 @@ test('what a camera following the action frames: a write’s, a delete’s or a 
   assert.strictEqual(followOf({ kind: 'search' }, [], [], has), null, 'a search with no linked stars')
   assert.strictEqual(followOf({ feed: 'bundle.import' }, ends, core, has), null, 'an import’s row')
   assert.strictEqual(followOf(null, ends, core, has), null)
+})
+
+test('a frame at rest holds the lights of the event it stands after, and under reduced motion through a play', () => {
+  // A pause, a scrub and the end of the events stand the clock: the star the event reached and the stars its search
+  // answered keep their light until a play begins; a play's own lights fade by the clock.
+  assert.equal(lightsHeld(false, false), true, 'a frame at rest holds them')
+  assert.equal(lightsHeld(true, false), false, 'a play lets them fade')
+  // Under reduced motion nothing fades by the clock: the hold lasts through a play.
+  assert.equal(lightsHeld(true, true), true, 'held through a play')
+  assert.equal(lightsHeld(false, true), true, 'held at rest')
 })

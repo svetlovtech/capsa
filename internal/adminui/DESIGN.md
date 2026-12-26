@@ -1222,7 +1222,7 @@ on the flat Map, and choosing the kind of line lays nothing out again; a bundle
 read again is laid out again.
 **The sky is the base's own, and the constellations are its links'.** A base
 draws its sky from its name alone — a hash, and no random source — so the same
-base gives the same sky to the bit and no other base shares its nebulae: two
+base gives the same sky. The backdrop starts with two
 soft hazes in OKLCH over the poster's colour, one at the sky's hue and a second
 at another hue, smaller and dimmer, never a sharp shape. In 3D it is the
 scene's own background, made once at a graph's load and in no frame; the flat
@@ -1671,6 +1671,29 @@ own sky is on it, its nebulae at their own lightness; the ground is made once fo
 a size and a scheme, and a frame draws it as it is. Nothing is laid out in the
 page's thread and nothing is painted at rest.
 
+Replay uses the same sky as the 3D graph, the base's galaxy: its spiral,
+dust and colour come from the base name alone. A card of the catalogue
+carries the base's sky under its stars as its cover, drawn as the card
+enters the viewport. The engine's stage draws its hazes under the bloom's
+threshold, whatever their count: a quieter texture behind the data. Dust
+has no hit targets. A smaller stage reduces star radii while the minimum
+hit area stays put.
+
+The player keeps the actor, event and event index together. The ruler
+advances by event. Green marks edits and deletions, blue marks searches,
+orange marks empty searches and short grey marks other rows. A column
+shared by several events keeps an empty search visible. Next empty search
+visits each such event in order and wraps. The native slider and the
+text table still give the exact positions. Full screen keeps the controls
+with the sky in browsers that support it.
+
+Pause, scrubbing and reduced motion hold the current result lights. The
+caption names the event begun — in words, until its comet is down — and the
+counters and the table follow the last event to land. A row that lands
+before an earlier flight is down is out of order: the frame is set in order
+when the flights are over. Only a query's mode and result count enter the
+caption alongside its actor.
+
 | what | where it comes from | what is drawn |
 |---|---|---|
 | a star, its lines | the bundle's link graph | the field at rest, seen from the rest view |
@@ -1942,6 +1965,13 @@ What no drive has run:
 - The Replay's 2D scene: no drive has run; the look at 390 and in the dark
   scheme, a frame's time of either scene and a real refusal of WebGL 2 are not
   measured.
+- Graph and Replay were checked in headless Chrome on 2026-12-15 with a
+  synthetic graph at 1440 in light mode and 390 in dark mode, including
+  reduced motion at 390. The fixture used 180 concepts and 96 events.
+  These screenshots cover the readability and the layout of the sky on both
+  pages. The Replay's player — full screen, the strip by event and the lights
+  a frame at rest holds — came later and has had no such look. Physical touch,
+  assistive technology and production logs remain untested.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on

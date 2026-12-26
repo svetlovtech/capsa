@@ -56,7 +56,8 @@ const mix = (h) => {
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0
   return (h ^ (h >>> 16)) >>> 0
 }
-const part = (word, lo, hi) => lo + ((hi - lo) * word) / 4294967296
+// Each sample is half a hash word, so scale by 2^16.
+const part = (word, lo, hi) => lo + ((hi - lo) * word) / 65536
 
 // skyOf answers a base's sky from its name: the hue, in degrees, and the two
 // nebulae — each its centre as a part of the canvas's width and height, its
@@ -88,7 +89,7 @@ export function skyOf(slug) {
         r: part(c >>> 16, ...B.radiusSecond),
         light: part(a & 0xffff, ...B.light),
         chroma: part(b & 0xffff, ...B.chroma),
-        hue: (hue + part(b >>> 16, ...B.hueApart)) % B.hue,
+        hue: (hue + Math.floor(part(b >>> 16, ...B.hueApart))) % B.hue,
         alpha: part(a >>> 16, ...B.alphaSecond),
       },
     ],

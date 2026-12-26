@@ -30,6 +30,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { isAdmin, levelOn, NO_BASE, notGiven } from './access.js'
+import { icon } from './icons.jsx'
 import { StarReader } from './map.jsx'
 import ReplayAsk from './replay-ask.jsx'
 import { ReplayExport } from './replay-export.jsx'
@@ -42,8 +43,8 @@ import { FLOOR, REST, frameOf, paintStill, sizesOf, stillOf } from './graph3d/st
 import { skyOf, skyPaint } from './graph3d/sky.js'
 import { Gallery } from './gallery.jsx'
 import { islandsOf, newLine } from './gallery-data.js'
-import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
-import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
+import { BEAM_WIDTH, BIRTH, CHANGE_MS, DELETE, FLIGHT_MS, GLOW_MS, HOP_FADE, NEVER, OPEN, TAIL_ALPHA, THREADS, WARM, WRITE, beamStar, captionOf, coreOf, endOf, flareOf, followOf, haloAlpha, hitAt, lengthOf, lightsHeld, nameOf, newEvents, pulseInk, pulseOf, ringOf as flareRing, saidOf, speedsOf, tailOf, threadAlpha, turnOf, warmthOf } from './replay-field.js'
+import { ASKED, HIT, askOf, endedOf, fetchedOf, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, eventStrip, nextMiss, readJournal, resetFrame, searchLanded, walksOf, agentChoices, agentModel, ALL_AGENTS, NO_AGENT } from './replay-data.js'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { flushSync } from 'react-dom'
 import './replay.css'
@@ -623,7 +624,7 @@ export function Caption({ model, k, ended, counts }) {
       <strong>{verb}</strong>
       {ask && <span className="replay-ask-said">«{ask}»</span>}
       {what && <span className="mono">{what}</span>}
-      {who ? ` · ${who}` : ''} · <When at={e.at} />
+      {who ? ` · ${who}` : ''} · <When at={e.at} /> · {k + 1} / {model.events.length}
     </p>
   )
 }
@@ -690,9 +691,11 @@ function ReplayHead({ me }) {
 // rest view — until an input stills it: a key of it, a control. «Turn»
 // starts it again. On the engine the turn is the engine's own: the clock
 // hands «Turn» and the inputs to it, and the pointer over the canvas holds
-// the galaxy still by itself. Under reduced motion nothing flies, nothing
-// fades and nothing turns: an event lands at once, and the star it reached
-// keeps a light until the next event.
+// the galaxy still by itself. A frame at rest — a pause, a scrub, the end —
+// holds the lights of the event it stands after until a play begins. Under
+// reduced motion nothing flies, nothing fades and nothing turns: an event
+// lands at once, and the star it reached keeps a light through a play until
+// the next event.
 function useClock(model, reduced, paintRef, places) {
   const [, setStamp] = useState(0)
   const ref = useRef(null)
@@ -721,6 +724,10 @@ function useClock(model, reduced, paintRef, places) {
       // star, landed before it: at rest, when the last comet lands, the frame
       // is built again in order.
       disordered: false,
+      // Whether the frame held its event's lights at the last settle, and of
+      // which event: a change of either marks the lights again.
+      held: null,
+      litK: -1,
       next: null,
       raf: 0,
       last: 0,
@@ -785,14 +792,14 @@ function useClock(model, reduced, paintRef, places) {
     const n = e.hits.length
     const stagger = hitStagger(n)
     // A refined ask: the hits it shares with the earlier search keep their
-    // light, the rest dim — and under reduced motion only the shared keep a light.
+    // light, the rest dim — and a still light keeps the shared alone.
     const shared = e.refined ? e.refined.shared : null
     let seen = 0
     for (let j = 0; j < n; j++) {
       const i = e.hits[j]
       if (!C.frame.visible[i]) continue
       const keep = !shared || shared.includes(j)
-      if (reduced) {
+      if (at === NEVER) {
         if (keep) E.lit[i] = 1
       } else {
         E.hit.at[i] = at + seen * stagger
@@ -807,12 +814,24 @@ function useClock(model, reduced, paintRef, places) {
     C.centreKind = !e.results ? EMPTY : seen ? 0 : COUNT
     C.centreCount = e.results
   }
-  // light marks the stars an event reached: under reduced motion they keep
-  // a light until the next event.
+  // light marks the stars an event reached, as a frame at rest holds them
+  // until the next event.
   const light = (e) => {
     E.lit.fill(0)
     if (e.star >= 0) E.lit[e.star] = 1
     if (e.kind === 'search') reach(e, NEVER)
+  }
+  // settle holds, on a frame that holds its lights, those of the event the
+  // frame stands after — the newest landed — and darkens all on a frame that
+  // does not. It is read where the clock stands or moves: at every step, and
+  // at a pause, a scrub and a hidden tab, where no step may follow.
+  const settle = () => {
+    const hold = lightsHeld(C.playing, reduced)
+    if (hold === C.held && C.litK === C.frame.k) return
+    C.held = hold
+    C.litK = C.frame.k
+    E.lit.fill(0)
+    if (hold && C.frame.k >= 0) light(events[C.frame.k])
   }
   // asked is a read landed: the star it asked for keeps a glow in the
   // actor's colour until the walk's next event, and a hop lights the link
@@ -988,6 +1007,7 @@ function useClock(model, reduced, paintRef, places) {
       C.holdAt = 0
       if (C.follow) back()
     }
+    settle()
     announce()
   }
   const busy = (now) => C.playing || C.turning || E.comets.live.indexOf(1) >= 0 || (C.holdAt > 0 && now - C.holdAt < HOLD_MS) || moving(now)
@@ -1056,13 +1076,11 @@ function useClock(model, reduced, paintRef, places) {
     resetFrame(model, C.frame, k)
     C.k = k
     C.centreKind = 0
-    // The frame is already after event k: under reduced motion only its
-    // light is marked, and the event is not stepped a second time.
-    if (reduced && k >= 0) {
-      light(events[k])
-      if (events[k].kind === 'read') asked(events[k], events[k].actor, performance.now(), k)
-    }
-    if (reduced && k >= 0) light(events[k])
+    // The frame is already after event k: its lights are held, and the event
+    // is not stepped a second time. Under reduced motion a read's glow is set
+    // as its landing sets it.
+    settle()
+    if (reduced && k >= 0 && events[k].kind === 'read') asked(events[k], events[k].actor, performance.now(), k)
     // A frame the scrubber or a button went to is followed as an event is;
     // the frame before the first event takes a following camera home.
     if (k >= 0) followTo(events[k])
@@ -1083,6 +1101,7 @@ function useClock(model, reduced, paintRef, places) {
     // A play at the end starts over.
     if (!C.playing && C.k + 1 >= events.length) drop(OPEN)
     play(!C.playing)
+    settle()
     if (C.playing) {
       unhold()
       C.next = null
@@ -1142,8 +1161,8 @@ function useClock(model, reduced, paintRef, places) {
       out.grow[i] = kind && p < 1 ? flareOf(kind, p) : 1
       out.warm[i] = kind && p < 1 ? 1 - p : 0
       // A search's light: the halo glows while the star lights, the first of
-      // a row the most; under reduced motion a star the event reached keeps
-      // its light.
+      // a row the most; a star the event reached keeps its light under
+      // reduced motion and on a frame at rest.
       if (E.hit.at[i] > NEVER && now - E.hit.at[i] < HIT) {
         const t = now - E.hit.at[i]
         const life = hitLife(E.hit.rank[i], E.hit.of[i])
@@ -1161,6 +1180,7 @@ function useClock(model, reduced, paintRef, places) {
     const hidden = () => {
       if (document.hidden) {
         play(false)
+        settle()
         announce()
       }
     }
@@ -1225,9 +1245,28 @@ function useClock(model, reduced, paintRef, places) {
 // it; and Follow, beside Turn on the engine and never under reduced motion,
 // which frames the action while the window plays. pressed and can are how
 // the engine's «Turn» stands.
-export function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit }) {
+export function Controls({ slug, clock, events, at, reduced, engine, pressed, can, fit, player }) {
   const n = events.length
   const speeds = speedsOf(n)
+  // The strip under the scrubber is by event: a column a share of the log,
+  // green for the writes, blue for the searches, orange where a search found
+  // nothing — the misses «Next empty search» visits in turn.
+  const strip = useMemo(() => eventStrip(events), [events])
+  // Full screen is the player's: the element `player` names holds the stage,
+  // the reader of a star and these controls, so none of them is left outside
+  // the browser's top layer. The button stands where the browser has the
+  // Fullscreen API; a second press leaves full screen.
+  const [expanded, setExpanded] = useState(false)
+  useEffect(() => {
+    if (!player) return undefined
+    const change = () => setExpanded(document.fullscreenElement === player.current)
+    document.addEventListener('fullscreenchange', change)
+    return () => document.removeEventListener('fullscreenchange', change)
+  }, [player])
+  const expand = () => {
+    if (expanded) document.exitFullscreen().catch(() => {})
+    else player.current.requestFullscreen().catch(() => {})
+  }
   return (
     <div className="replay-controls">
       <div className="replay-buttons">
@@ -1240,6 +1279,11 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
         <button type="button" onClick={clock.next} disabled={clock.k + 1 >= n}>
           Next
         </button>
+        {strip.misses.length > 0 && (
+          <button type="button" className="replay-miss" onClick={() => clock.goTo(nextMiss(strip.misses, clock.k))}>
+            Next empty search
+          </button>
+        )}
         {engine && (
           <button type="button" onClick={fit}>
             Fit
@@ -1267,8 +1311,20 @@ export function Controls({ slug, clock, events, at, reduced, engine, pressed, ca
       </fieldset>
       <label className="replay-scrub">
         <span>Event</span>
+        {strip.bars.length > 0 && (
+          <span className="replay-strip" aria-hidden="true">
+            {strip.bars.map((kind, i) => (
+              <i key={i} className={kind} data-ahead={(i + 0.5) * n > (clock.k + 1) * strip.bars.length} />
+            ))}
+          </span>
+        )}
         <input type="range" min={-1} max={Math.max(n - 1, 0)} step={1} value={Math.min(clock.k, Math.max(n - 1, 0))} aria-valuetext={at ? new Date(at).toLocaleString() : 'the start'} onChange={(e) => clock.goTo(Number(e.target.value))} />
       </label>
+      {player && document.fullscreenEnabled && (
+        <button type="button" className="replay-expand" onClick={expand} aria-label={expanded ? 'Exit full screen' : 'Full screen'} title={expanded ? 'Exit full screen' : 'Full screen'}>
+          {icon(expanded ? 'shrink' : 'expand')}
+        </button>
+      )}
     </div>
   )
 }
@@ -1356,6 +1412,7 @@ function Replay({ slug, admin }) {
   const canvasRef = useRef(null) // the still's canvas
   const stageRef = useRef(null) // the engine's canvas, over the still's
   const ringRef = useRef(null) // the actors' ring, a canvas over the stage
+  const player = useRef(null) // what full screen shows: the stage, the reader of a star and the controls
   const layer = useRef(null) // the engine's written layer
   const engineRef = useRef(null) // the engine, once its chunk stands
   const progressRef = useRef(null)
@@ -1806,63 +1863,65 @@ function Replay({ slug, admin }) {
           )}
           {drawn && !(layout && layout.failed && !three) && (
             <>
-              <div className="replay-bar">
-                <Clock at={at} />
-                <dl className="replay-counts">
-                  <Figure term="Writes" value={figures.writes} />
-                  <Figure term="Requests" value={figures.reads} />
-                  <Figure term="Searches" value={figures.searches} />
-                  <Figure term="Empty answers" value={figures.empty} />
-                </dl>
-              </div>
-              <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} engine={engineOn} pressed={turn.pressed} can={turn.can} fit={fit} />
-              {fallback && <ReplayFallback reason={fallback} />}
-              <div className={`map-split${star ? ' has-reader' : ''}`}>
-                <div className="replay-stage">
-                  <canvas ref={canvasRef} className="replay-canvas" role="img" tabIndex={engineOn ? -1 : 0} aria-label={label} onPointerMove={move} onPointerLeave={() => setUnder(null)} onClick={click} onKeyDown={key} />
-                  {three && (
-                    <canvas
-                      ref={stageRef}
-                      className={`replay-canvas graph-canvas replay-engine${engineOn ? ' is-on' : ''}`}
-                      role="img"
-                      tabIndex={engineOn ? 0 : -1}
-                      aria-label={label}
-                      onPointerMove={overStage}
-                      onPointerLeave={leaveStage}
-                      onKeyDown={key}
-                    />
-                  )}
-                  {three && <div ref={layer} className={clock.playing ? 'graph-labels is-playing' : 'graph-labels'} aria-hidden="true" />}
-                  {/* What a search left at the centre on the engine: its count when no star of its row is in the frame, a hollow ring when nothing was found. The still draws both into its canvas. */}
-                  {engineOn && clock.E.centre > NEVER && clock.C.centreKind === COUNT && (
-                    <span key={`count-${clock.applied}`} className="replay-centre is-count">
-                      <span className="num">{clock.C.centreCount}</span> answered
-                    </span>
-                  )}
-                  {engineOn && clock.E.centre > NEVER && clock.C.centreKind === EMPTY && <span key={`empty-${clock.applied}`} className="replay-centre is-empty" aria-hidden="true" />}
-                  <canvas ref={ringRef} className="replay-canvas replay-ring" aria-hidden="true" />
-                  <Caption model={model} k={clock.k} ended={clock.ended} counts={figures} />
-                  {(preparing || !laid) && (
-                    <p className="replay-progress" role="status">
-                      {preparing ? (
-                        loading ? (
-                          'Preparing the engine…'
-                        ) : phase === 'failed' ? (
-                          'The layout did not run on the engine; the still’s field is drawn.'
+              <div className="replay-player" ref={player}>
+                <div className="replay-bar">
+                  <Clock at={at} />
+                  <dl className="replay-counts">
+                    <Figure term="Writes" value={figures.writes} />
+                    <Figure term="Requests" value={figures.reads} />
+                    <Figure term="Searches" value={figures.searches} />
+                    <Figure term="Empty answers" value={figures.empty} />
+                  </dl>
+                </div>
+                <Controls slug={slug} clock={clock} events={events} at={at} reduced={reduced} engine={engineOn} pressed={turn.pressed} can={turn.can} fit={fit} player={player} />
+                {fallback && <ReplayFallback reason={fallback} />}
+                <div className={`map-split${star ? ' has-reader' : ''}`}>
+                  <div className="replay-stage">
+                    <canvas ref={canvasRef} className="replay-canvas" role="img" tabIndex={engineOn ? -1 : 0} aria-label={label} onPointerMove={move} onPointerLeave={() => setUnder(null)} onClick={click} onKeyDown={key} />
+                    {three && (
+                      <canvas
+                        ref={stageRef}
+                        className={`replay-canvas graph-canvas replay-engine${engineOn ? ' is-on' : ''}`}
+                        role="img"
+                        tabIndex={engineOn ? 0 : -1}
+                        aria-label={label}
+                        onPointerMove={overStage}
+                        onPointerLeave={leaveStage}
+                        onKeyDown={key}
+                      />
+                    )}
+                    {three && <div ref={layer} className={clock.playing ? 'graph-labels is-playing' : 'graph-labels'} aria-hidden="true" />}
+                    {/* What a search left at the centre on the engine: its count when no star of its row is in the frame, a hollow ring when nothing was found. The still draws both into its canvas. */}
+                    {engineOn && clock.E.centre > NEVER && clock.C.centreKind === COUNT && (
+                      <span key={`count-${clock.applied}`} className="replay-centre is-count">
+                        <span className="num">{clock.C.centreCount}</span> answered
+                      </span>
+                    )}
+                    {engineOn && clock.E.centre > NEVER && clock.C.centreKind === EMPTY && <span key={`empty-${clock.applied}`} className="replay-centre is-empty" aria-hidden="true" />}
+                    <canvas ref={ringRef} className="replay-canvas replay-ring" aria-hidden="true" />
+                    <Caption model={model} k={clock.k} ended={clock.ended} counts={figures} />
+                    {(preparing || !laid) && (
+                      <p className="replay-progress" role="status">
+                        {preparing ? (
+                          loading ? (
+                            'Preparing the engine…'
+                          ) : phase === 'failed' ? (
+                            'The layout did not run on the engine; the still’s field is drawn.'
+                          ) : (
+                            <>
+                              Laying out <span className="num">{nodes.length}</span> stars on the engine… <span ref={progressRef}>0 %</span>
+                            </>
+                          )
                         ) : (
                           <>
-                            Laying out <span className="num">{nodes.length}</span> stars on the engine… <span ref={progressRef}>0 %</span>
+                            Laying out <span className="num">{nodes.length}</span> stars…
                           </>
-                        )
-                      ) : (
-                        <>
-                          Laying out <span className="num">{nodes.length}</span> stars…
-                        </>
-                      )}
-                    </p>
-                  )}
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
                 </div>
-                {star && <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />}
               </div>
               <Hover model={model} frame={frame} under={under} />
               {ask && <ReplayAsk key={ask.search} slug={slug} model={model} ask={ask} fetched={fetched} />}

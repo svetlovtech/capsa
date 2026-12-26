@@ -2,7 +2,7 @@
 // by `npm test` (node --test, no dependency). Every row below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
+import { applyEvent, ASKED, askOf, buildReplay, CONSOLE, endedOf, fetchedOf, frameAt, GONE, HIT, hitAlpha, hitLife, hitStagger, holdsOf, landEvent, loadReplay, newFrame, nextMiss, NO_ACTOR, readJournal, resetFrame, searchLanded, searchOnStage, WALK_GAP, walksOf, agentChoices, agentModel, NO_AGENT } from '../src/replay-data.js'
 
 // The hours are the sixth of December; NOW is two days later.
 const NOW = Date.parse('2026-12-08T12:00:00Z')
@@ -835,4 +835,12 @@ test('with one agent chosen the card follows that agent\u2019s events alone: its
   const c = agentModel(mine, CONSOLE)
   assert.equal(searchLanded(c, c.events.length - 1, true), 0)
   assert.deepEqual(askOf(c, 0).rows.map((row) => row.path), ['run'])
+})
+
+test('the next empty search is the first search that found nothing after the event, and the first of all once the last is passed', () => {
+  const misses = [3, 17, 40]
+  assert.equal(nextMiss(misses, -1), 3)
+  assert.equal(nextMiss(misses, 3), 17)
+  assert.equal(nextMiss(misses, 18), 40)
+  assert.equal(nextMiss(misses, 40), 3, 'after the last the shortcut wraps to the first')
 })

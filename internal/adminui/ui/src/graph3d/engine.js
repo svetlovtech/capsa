@@ -47,9 +47,10 @@ import { hueOf, radiusOf, RING } from '../stars.js'
 import { ballOf, ballOfStars, dueThrough, extent, fitDistance, FOV, framedDistance, GLIDE_MS, glideStep, LONE, limitsOf, maskIsInput, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, TURN_FRAME, TURN_LABEL_FRAME, turnable, turned, VIEW_ELEVATION } from './view.js'
 import { CARD_HEIGHT, CARD_MIN_WIDTH, CONSTELLATION_RADIUS, placeLabels } from './labels.js'
 import { hazeOf, lightAt } from './explore.js'
-import { SKY_SIZE, skyOf, skyOffset, skyPaint, skyTurn } from './sky.js'
+import { SKY_SIZE, skyOf, skyOffset, skyTurn } from './sky.js'
 import { ARRIVAL_MS, arrivalStep, breath, FIELD_INK, FIELD_PARALLAX, FIELD_POINTS, FIELD_RADIUS, FIELD_SIZE, fieldCount, fieldPlaces, lineShare, planArrival } from './arrival.js'
 import { mountEffects, newEffects, stepEffects } from './effects.js'
+import { galaxyPaint, starScale } from './galaxy.js'
 
 export const BLOOM = { strength: 0.6, radius: 0.5, threshold: 0.85 }
 const QUAD = 1.6 // the quad's half-width, in radii: the halo's room
@@ -62,7 +63,7 @@ const INK_ALPHA = 0.28 // a link, in the page's ink
 const NEAR_ALPHA = 0.5 // a near edge, in the ice colour
 const LIT_ALPHA = 0.9 // a line of the neighbourhood lit
 export const LINE_FADE = { from: 0.1, to: 0.2 } // a line's alpha by its length against the graph's spread
-const HAZE = 0.2 // a haze's light at its centre: under the bloom's threshold, whatever the count
+const HAZE = 0.125 // a haze's light at its centre: under the bloom's threshold, whatever the count
 const HAZE_MIN = 3 // a community under three stars draws no haze
 const HAZE_SPAN = 4 / 3 // a haze's half-width against its community's radius: a third beyond the farthest star
 const HAZE_LIGHT = 0.75 // a haze's lightness and chroma in OKLCH; its hue is the sky's turned by the golden angle a rank
@@ -152,11 +153,12 @@ void main() {
   float trust = mod(floor(vFlag / 2.0), 2.0);
   float sel = mod(floor(vFlag / 4.0), 2.0);
   float edge = 1.0 - smoothstep(0.86, 1.0, d);
-  float body = mix(edge, edge * smoothstep(0.55, 0.66, d), hollow);
+  float body = mix(1.0 - smoothstep(0.38, 0.9, d), edge * smoothstep(0.55, 0.66, d), hollow);
   float light = 1.0 - smoothstep(0.0, 0.7, d);
   vec3 own = mix(vColor, vec3(1.0, 0.93, 0.82), vWarm);
   vec3 col = mix(own, vec3(1.0), 0.5 * light * (1.0 - hollow)) * (1.0 + 0.5 * light);
-  float halo = exp(-d * d * 1.8) * (1.0 - edge) * (1.0 - hollow) * (vLit >= 0.8 ? 1.0 : vLit >= 0.3 ? 0.5 : 0.0) * vGlow;
+  float ray = exp(-min(abs(vUv.x), abs(vUv.y)) * 19.0) * (1.0 - smoothstep(0.45, 1.58, d));
+  float halo = (exp(-d * d * 1.6) + ray * 0.64) * (1.0 - body) * (1.0 - hollow) * (vLit >= 0.8 ? 1.0 : vLit >= 0.3 ? 0.5 : 0.0) * vGlow;
   float r = 1.0 + 0.12 * uPulse;
   float rings = max(trust * band(d, 1.28, 1.34), sel * band(d * r, 1.5, 1.6));
   float k = mix(0.1, 1.0, vLit) * vDim;
@@ -199,7 +201,7 @@ varying float vLit;
 varying float vDim;
 void main() {
   float d = length(vUv);
-  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE.toFixed(1)} * vLit * vDim;
+  float a = exp(-d * d * 2.2) * (1.0 - smoothstep(0.75, 1.0, d)) * ${HAZE.toFixed(3)} * vLit * vDim;
   gl_FragColor = vec4(vColor * a, a);
 }`
 // The distant field: faint points on a sphere beyond the galaxy, one object
@@ -1021,10 +1023,10 @@ export function createGraph(canvas, layer, options) {
   }
   // sizeStars gives every star its world radius from the canvas's height and
   // the fitted distance, so a star covers on the canvas what its chunks say:
-  // a sixth more than on the flat Map, and less in a large graph. It is read
+  // less in a dense graph or a narrow view. It is read
   // again when the graph is at rest, whose extent the seed's did not know.
   const sizeStars = () => {
-    const shrink = Math.min(1, (300 / n) ** 0.25)
+    const shrink = starScale(n, width, height)
     for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * STAR * shrink * fit) / scaleOf(height)
     stars.attributes.iSize.needsUpdate = true
     sizeField() // the field is sized against the least star
@@ -1141,10 +1143,9 @@ export function createGraph(canvas, layer, options) {
       island[b] = 0
     }
     fit = fitDistance(6 * Math.sqrt(n), width / height)
-    const shrink = Math.min(1, (300 / n) ** 0.25)
+    const shrink = starScale(n, width, height)
     radii = new Float32Array(n)
-    const size = (radiusOf(nodes[0]) * STAR * shrink * fit) / scaleOf(height)
-    radii.fill(size)
+    for (let i = 0; i < n; i++) radii[i] = (radiusOf(nodes[i]) * STAR * shrink * fit) / scaleOf(height)
     positions = new Float32Array(n * 3)
     const colours = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) {
@@ -1234,7 +1235,7 @@ export function createGraph(canvas, layer, options) {
     canvas.height = SKY_SIZE[1]
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    skyPaint(ctx, canvas.width, canvas.height, skyOf(slug), tokens.poster)
+    galaxyPaint(ctx, slug, tokens.poster)
     sky = new THREE.CanvasTexture(canvas)
     sky.colorSpace = THREE.SRGBColorSpace
     sky.wrapS = THREE.MirroredRepeatWrapping // the dome's turn slides the texture beside its mirror: no seam is seen
@@ -1579,7 +1580,10 @@ export function createGraph(canvas, layer, options) {
     composer.setSize(width, height)
     camera.aspect = width / height
     writeField()
-    if (n) refit(moved, ball())
+    if (n) {
+      refit(moved, ball())
+      sizeStars()
+    }
     need()
   }
   const ro = new ResizeObserver(resize)
