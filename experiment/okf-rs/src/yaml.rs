@@ -163,7 +163,7 @@ pub fn parse(text: &str) -> Result<Node, YamlError> {
     let mut p = Parser::new_from_str(text);
     let mut next = || -> Result<(Event, usize), YamlError> {
         let (ev, mark) = p.next_token().map_err(|e| YamlError(format!("{e}")))?;
-        Ok((ev, mark.line + 1))
+        Ok((ev, mark.line() + 1))
     };
     let (ev, line) = next()?;
     let (ev, line) = match ev {

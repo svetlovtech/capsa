@@ -631,46 +631,44 @@ pub fn parse_concept(id: &str, dir: &str, content: &[u8]) -> Result<Option<Conce
         .map(|(k, v)| (as_str(&k).unwrap_or_default().to_string(), v))
         .collect();
     let lookup = |key: &str| fm_get(&fm, key);
-    if lookup("type")
-        .and_then(|v| as_str(v))
-        .map(|t| t.trim().is_empty())
-        != Some(false)
-    {
+    let typ = str(lookup("type"));
+    if typ.is_empty() {
         return Ok(None);
     }
-    let mut c = Concept {
+    let mut status = str(lookup("status"));
+    if status.is_empty() {
+        status = STATUS_STABLE.to_string();
+    }
+    let mut stale_after = None;
+    let mut stale_malformed = false;
+    if let Some(v) = lookup("stale_after").filter(|v| !is_null(v)) {
+        match parse_time(v) {
+            Some(t) => stale_after = Some(t),
+            None => stale_malformed = true,
+        }
+    }
+    let c = Concept {
         id: id.to_string(),
         dir: dir.to_string(),
-        typ: str(lookup("type")),
+        typ,
         title: str(lookup("title")),
         description: str(lookup("description")),
         tags: str_list(lookup("tags")),
-        status: STATUS_STABLE.to_string(),
-        stale_after: None,
-        stale_malformed: false,
+        status,
+        stale_after,
+        stale_malformed,
         superseded_by: str(lookup("superseded_by")),
-        frontmatter: fm,
-        generated: None,
-        verified: Vec::new(),
-        sources: Vec::new(),
+        frontmatter: Vec::new(),
+        generated: event_of(lookup("generated")),
+        verified: events_of(lookup("verified")),
+        sources: sources_of(lookup("sources")),
         links: Vec::new(),
         body: body.to_string(),
         content: raw,
     };
-    let s = str(lookup("status"));
-    if !s.is_empty() {
-        c.status = s;
-    }
-    if let Some(v) = lookup("stale_after").filter(|v| !is_null(v)) {
-        match parse_time(v) {
-            Some(t) => c.stale_after = Some(t),
-            None => c.stale_malformed = true,
-        }
-    }
-    c.generated = event_of(lookup("generated"));
-    c.verified = events_of(lookup("verified"));
-    c.sources = sources_of(lookup("sources"));
+    let mut c = c;
     c.links = links_of(&c.body);
+    c.frontmatter = fm;
     Ok(Some(c))
 }
 
