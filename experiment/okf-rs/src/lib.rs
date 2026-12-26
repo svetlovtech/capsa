@@ -36,6 +36,9 @@ const LOG_FILE: &str = "log.md";
 /// The module of the fidelity job: the facts of the Rust side, in the form the Go program writes them.
 pub mod fidelity;
 
+/// The YAML of a frontmatter: the node tree, go-yaml's resolver and the decoder (`okf/okf.go`'s YAML).
+pub mod yaml;
+
 fn is_reserved(file: &str) -> bool {
     file == INDEX_FILE || file == LOG_FILE
 }
@@ -521,5 +524,306 @@ mod tests {
         let (front, body) = split_frontmatter(content).expect("a concept");
         let text = front.text();
         (front.open, text, front.close, body.to_string())
+    }
+}
+
+/// A `generated` or `verified` entry (`okf/okf.go`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub by: String,
+    pub at: yaml::Time,
+    pub has_at: bool,
+}
+
+/// A `sources` entry (`okf/okf.go`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub resource: String,
+    pub id: String,
+    pub title: String,
+}
+
+/// One OKF concept document (`okf/okf.go`): the fields `ParseConcept` reads and the frontmatter as parsed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Concept {
+    pub id: String,
+    pub dir: String,
+    pub typ: String,
+    pub title: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    /// Never empty: `stable` when absent; an unknown value is kept raw.
+    pub status: String,
+    pub stale_after: Option<yaml::Time>,
+    pub stale_malformed: bool,
+    pub superseded_by: String,
+    pub frontmatter: Vec<(String, yaml::Value)>,
+    pub generated: Option<Event>,
+    pub verified: Vec<Event>,
+    pub sources: Vec<Source>,
+    pub links: Vec<String>,
+    pub body: String,
+    pub content: String,
+}
+
+/// `ErrNotConcept`: a Markdown file that is not a concept — no frontmatter or no `type`. Not a bundle
+/// error: the file is skipped.
+pub const ERR_NOT_CONCEPT: &str = "okf: not a concept";
+
+impl Concept {
+    /// The trust tier of the CURRENT verification events alone (§5.3).
+    pub fn trust_tier(&self) -> &'static str {
+        let has_generated = self.generated.as_ref().is_some_and(|g| g.has_at);
+        let generated = self.generated.as_ref().map(|g| g.at.unix()).unwrap_or(0);
+        let (mut human, mut machine) = (false, false);
+        for e in &self.verified {
+            if !e.has_at || (has_generated && e.at.unix() < generated) {
+                continue;
+            }
+            if e.by.starts_with("human:") {
+                human = true;
+            } else {
+                machine = true;
+            }
+        }
+        if human {
+            TRUST_HUMAN_REVIEWED
+        } else if machine {
+            TRUST_MACHINE_CONFIRMED
+        } else {
+            TRUST_UNVERIFIED
+        }
+    }
+
+    /// The staleness decision of §5.5: `now >= stale_after`, and a `stale_after` that did not parse is
+    /// never fresh.
+    pub fn is_stale(&self, now: yaml::Time) -> bool {
+        if self.stale_malformed {
+            return true;
+        }
+        self.stale_after.is_some_and(|t| now.unix() >= t.unix())
+    }
+
+    /// Draft and stable are current knowledge; deprecated and unknown statuses are not (§5.4).
+    pub fn is_current(&self) -> bool {
+        self.status == STATUS_STABLE || self.status == STATUS_DRAFT
+    }
+}
+
+/// Parses one concept document: `id` the concept id, `dir` the bundle-relative directory of the file.
+/// `Ok(None)` is a file that is not a concept; `Err` is malformed frontmatter of a file that claims to
+/// be one.
+pub fn parse_concept(id: &str, dir: &str, content: &[u8]) -> Result<Option<Concept>, String> {
+    let raw = String::from_utf8_lossy(content).trim_start_matches('\u{feff}').to_string();
+    let text = normalise_line_ends(&raw);
+    let Some((front, body)) = split_frontmatter(&text) else {
+        return Ok(None);
+    };
+    let node = yaml::parse(&front.text()).map_err(|e| format!("okf: {id}: frontmatter: {e}"))?;
+    let fm = match yaml::decode(&node).map_err(|e| format!("okf: {id}: frontmatter: {e}"))? {
+        yaml::Value::Map(pairs) => pairs,
+        _ => return Ok(None),
+    };
+    let lookup = |key: &str| fm_get(&fm, key);
+    if lookup("type").and_then(|v| as_str(v)).map(|t| t.trim().is_empty()) != Some(false) {
+        return Ok(None);
+    }
+    let mut c = Concept {
+        id: id.to_string(),
+        dir: dir.to_string(),
+        typ: str(lookup("type")),
+        title: str(lookup("title")),
+        description: str(lookup("description")),
+        tags: str_list(lookup("tags")),
+        status: STATUS_STABLE.to_string(),
+        stale_after: None,
+        stale_malformed: false,
+        superseded_by: str(lookup("superseded_by")),
+        frontmatter: fm,
+        generated: None,
+        verified: Vec::new(),
+        sources: Vec::new(),
+        links: Vec::new(),
+        body: body.to_string(),
+        content: raw,
+    };
+    let s = str(lookup("status"));
+    if !s.is_empty() {
+        c.status = s;
+    }
+    if let Some(v) = lookup("stale_after").filter(|v| !is_null(v)) {
+        match parse_time(v) {
+            Some(t) => c.stale_after = Some(t),
+            None => c.stale_malformed = true,
+        }
+    }
+    c.generated = event_of(lookup("generated"));
+    c.verified = events_of(lookup("verified"));
+    c.sources = sources_of(lookup("sources"));
+    c.links = links_of(&c.body);
+    Ok(Some(c))
+}
+
+/// The value under a key of the frontmatter.
+fn fm_get(fm: &[(String, yaml::Value)], key: &str) -> Option<&yaml::Value> {
+    fm.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn as_str(v: &yaml::Value) -> Option<&str> {
+    match v {
+        yaml::Value::Str(s) => Some(s.as_str()),
+        yaml::Value::Null => Some(""),
+        _ => None,
+    }
+}
+
+/// `str`: a string trimmed; anything else as Go prints it; an absent or null key is empty.
+fn str(v: Option<&yaml::Value>) -> String {
+    match v {
+        None | Some(yaml::Value::Null) => String::new(),
+        Some(yaml::Value::Str(s)) => s.trim().to_string(),
+        Some(other) => yaml::go_sprint(other).trim().to_string(),
+    }
+}
+
+/// `strList` (§11.2 rule 2): a list field takes one item as a list of one; a scalar is never split.
+fn str_list(v: Option<&yaml::Value>) -> Vec<String> {
+    match v {
+        Some(yaml::Value::Seq(items)) => {
+            items.iter().map(|it| str(Some(it))).filter(|s| !s.is_empty()).collect()
+        }
+        Some(yaml::Value::Str(s)) if !s.is_empty() => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+/// `isNull` (§11.2 rule 1): a null and an empty string are an absent key.
+fn is_null(v: &yaml::Value) -> bool {
+    matches!(v, yaml::Value::Null) || as_str(v) == Some("")
+}
+
+/// `parseTime`: a YAML-native timestamp and the two RFC 3339 forms of §5.
+fn parse_time(v: &yaml::Value) -> Option<yaml::Time> {
+    match v {
+        yaml::Value::Time(t) => Some(*t),
+        yaml::Value::Str(s) => yaml::parse_timestamp(s.trim(), true),
+        _ => None,
+    }
+}
+
+/// The value under a string key of a mapping value.
+fn m_get<'a>(pairs: &'a [(yaml::Value, yaml::Value)], key: &str) -> Option<&'a yaml::Value> {
+    pairs
+        .iter()
+        .find(|(k, _)| matches!(k, yaml::Value::Str(s) if s == key))
+        .map(|(_, v)| v)
+}
+
+fn event_of(v: Option<&yaml::Value>) -> Option<Event> {
+    let yaml::Value::Map(pairs) = v? else {
+        return None;
+    };
+    let by = str(m_get(pairs, "by"));
+    if by.is_empty() {
+        return None;
+    }
+    let at = m_get(pairs, "at").and_then(parse_time);
+    Some(Event {
+        by,
+        at: at.unwrap_or_else(day_zero),
+        has_at: at.is_some(),
+    })
+}
+
+/// Go's zero `time.Time`, the `at` of an event that has none: never compared, `has_at` is false.
+fn day_zero() -> yaml::Time {
+    yaml::Time {
+        year: 1,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        nano: 0,
+        offset_min: 0,
+    }
+}
+
+/// `listOf` (§11.2 rule 2): a list is itself, a bare mapping is a list of one item, anything else none.
+fn list_of(v: Option<&yaml::Value>) -> Vec<&yaml::Value> {
+    match v {
+        Some(yaml::Value::Seq(items)) => items.iter().collect(),
+        Some(m @ yaml::Value::Map(_)) => vec![m],
+        _ => Vec::new(),
+    }
+}
+
+/// `eventsOf` (§5.2): an entry without both `by` and `at` is ignored (§11.2 rule 3).
+fn events_of(v: Option<&yaml::Value>) -> Vec<Event> {
+    list_of(v)
+        .iter()
+        .filter_map(|it| event_of(Some(it)))
+        .filter(|e| e.has_at)
+        .collect()
+}
+
+/// `sourcesOf` (§5.1): the entries that carry a `resource`.
+fn sources_of(v: Option<&yaml::Value>) -> Vec<Source> {
+    list_of(v)
+        .iter()
+        .filter_map(|it| match it {
+            yaml::Value::Map(pairs) => {
+                let resource = str(m_get(pairs, "resource"));
+                if resource.is_empty() {
+                    return None;
+                }
+                Some(Source {
+                    resource,
+                    id: str(m_get(pairs, "id")),
+                    title: str(m_get(pairs, "title")),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod concept_tests {
+    use super::*;
+
+    fn doc() -> String {
+        let mut s = String::from("---\ntype: Note\ntitle: Joy\ntags: [a, b]\nstatus: draft\n");
+        s.push_str("stale_after: 2026-12-31\nverified:\n  - by: human:x\n");
+        s.push_str("    at: 2026-12-01T00:00:00Z\nsources:\n  - resource: r1\n    id: i1\n");
+        s.push_str("sources:\n  - resource: r1\n    id: i1\n---\nBody [l](x.md)\n");
+        s
+    }
+
+    #[test]
+    fn a_concept_and_its_fields() {
+        let c = parse_concept("concepts/joy", "concepts", doc().as_bytes()).unwrap().unwrap();
+        assert_eq!(c.typ, "Note");
+        assert_eq!(c.title, "Joy");
+        assert_eq!(c.tags, ["a", "b"]);
+        assert_eq!(c.status, "draft");
+        assert_eq!(c.stale_after.map(|t| t.day), Some(31));
+        assert!(!c.stale_malformed);
+        assert_eq!(c.trust_tier(), TRUST_HUMAN_REVIEWED);
+        assert_eq!(c.links, ["x.md"]);
+        assert_eq!(c.sources[0].resource, "r1");
+        assert_eq!(c.body, "Body [l](x.md)\n");
+    }
+
+    #[test]
+    fn not_a_concept_and_a_malformed_stale() {
+        assert_eq!(parse_concept("a", "", b"# Title\n").unwrap(), None);
+        assert_eq!(parse_concept("a", "", b"---\ntitle: x\n---\n").unwrap(), None);
+        let doc = "---\ntype: Note\nstale_after: soon\n---\n";
+        let c = parse_concept("a", "", doc.as_bytes()).unwrap().unwrap();
+        assert!(c.stale_malformed && c.is_stale(day_zero()));
+        assert!(c.is_current());
+        let bad = "---\ntype: [x\n---\n";
+        assert!(parse_concept("a", "", bad.as_bytes()).is_err());
     }
 }
