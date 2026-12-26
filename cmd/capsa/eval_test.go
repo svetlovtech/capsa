@@ -547,9 +547,15 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
 }
 
+// quotedPair is one quotation a document takes from the benchmark: how the
+// quoting document writes it, and how the benchmark's row does.
+type quotedPair struct {
+	readme, says string
+}
+
 // quoted is a figure the README takes from the benchmark document: how the
 // README writes it, and how the document does.
-var quoted = []struct{ readme, says string }{
+var quoted = []quotedPair{
 	// The word search through the product: its two rows, as the benchmark writes them.
 	{"| 25.7 % | 42.9 % | 52.9 % | 62.9 % | 0.375 |", "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
 	{"| 30.0 % | 52.9 % | 60.0 % | 64.3 % | 0.427 |", "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |"},
@@ -566,7 +572,7 @@ var decimalFigure = regexp.MustCompile(`\d+(?:[ ,]\d{3})*\.\d+`)
 // decimalsAgree holds, for one quoted figure, that every decimal of the
 // README's form is the benchmark's, found in order: the document may carry
 // decimals the README does not quote.
-func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
+func decimalsAgree(t *testing.T, q quotedPair) {
 	t.Helper()
 	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
 	next := 0
@@ -586,7 +592,7 @@ func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
 // design's form is, as a number, the benchmark's next one in order: 0.42 is
 // 0.420, and 60.0 is not 60.04 — the cell is never rounded anew. It answers
 // whether the pair agrees; the quoting test and TestDecimalsAreEqual assert.
-func decimalsAreEqual(t *testing.T, q struct{ readme, says string }) bool {
+func decimalsAreEqual(t *testing.T, q quotedPair) bool {
 	t.Helper()
 	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
 	next := 0
@@ -624,31 +630,62 @@ func TestReadmeQuotesTheBenchmark(t *testing.T) {
 }
 
 // designQuoted is a figure design.md §7 quotes from the benchmark document:
-// how the cell writes it, and how the benchmark's row does. The fields are
-// `quoted`'s: `readme` holds the cell of design.md, `says` the benchmark row.
-// The figures are read from that row alone: a figure of another row fails.
-var designQuoted = []struct{ readme, says string }{
+// `in` is the decision's words that name its row of §7, and `pair` is the
+// quotation — the cell as the row's reason writes it, and the benchmark's
+// row. The quotation is read from that row alone: a figure of another row
+// fails, and a quotation §7 carries in another row is not the row's.
+var designQuoted = []struct {
+	in   string
+	pair quotedPair
+}{
 	// The word search's row: the default since 2026-12-12, an earlier rule, an
 	// identifier whole, and the search over the text with the normalisation off.
-	{"60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem", "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |"},
-	{"58.6 % and 0.410 under an earlier rule, an identifier whole", "| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |"},
-	{"52.9 % and 0.375 with `CAPSA_FTS_NORM=0`", "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |"},
+	{
+		in: "Word search is BM25",
+		pair: quotedPair{
+			readme: "60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem",
+			says:   "| The word search, the default: the normalised words, an English word reduced to its stem — 2026-12-12 | 30.0 % | 52.9 % | **60.0 %** | 64.3 % | 0.427 |",
+		},
+	},
+	{
+		in: "Word search is BM25",
+		pair: quotedPair{
+			readme: "58.6 % and 0.410 under an earlier rule, an identifier whole",
+			says:   "| The word search over the normalised words, an identifier whole: the rule of every base made before | 27.1 % | 52.9 % | 58.6 % | 65.7 % | 0.410 |",
+		},
+	},
+	{
+		in: "Word search is BM25",
+		pair: quotedPair{
+			readme: "52.9 % and 0.375 with `CAPSA_FTS_NORM=0`",
+			says:   "| `CAPSA_FTS_NORM=0`: the word search over a chunk's text under `simple` | 25.7 % | 42.9 % | **52.9 %** | 62.9 % | 0.375 |",
+		},
+	},
 	// The hybrid's row, on the part of SciFact the CI gate asks.
-	{"89.0 % R@5, above the vector leg and the word leg", "| The product's hybrid | 74.3 % | 85.7 % | 89.0 % | 92.0 % | 0.806 | 82.8 % | 88.3 % | 89.2 % |"},
+	{
+		in: "The hybrid of the vectors and the words is",
+		pair: quotedPair{
+			readme: "89.0 % R@5, above the vector leg and the word leg",
+			says:   "| The product's hybrid | 74.3 % | 85.7 % | 89.0 % | 92.0 % | 0.806 | 82.8 % | 88.3 % | 89.2 % |",
+		},
+	},
 }
 
 // design.md §7 quotes the benchmark's rows: a figure its reasons carry is in
-// the row it names, written as it is there and never rounded anew, and read
-// from that row alone. §7 is read alone — the active rows of the section,
-// with the document's HTML comments out — so a quotation kept as a comment
-// fails the test. Files alone: no server, no configuration.
+// the reason cell of the row its decision names, written as it is there and
+// never rounded anew, and read from that row alone — a quotation §7 carries
+// in another row satisfies nothing. §7 is read alone — the active rows of the
+// section, with the document's HTML comments out — so a quotation kept as a
+// comment fails the test. Files alone: no server, no configuration.
 func TestDesignQuotesTheBenchmark(t *testing.T) {
-	design := squashed(designDecisions(readmeBytes(t, "../../docs/design.md")))
+	section := designDecisions(readmeBytes(t, "../../docs/design.md"))
 	benchmark := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "benchmark.md")))
 	for _, q := range designQuoted {
-		assert.Contains(t, design, squashed(q.readme), "docs/design.md, §7, against docs/benchmark.md")
-		assert.Contains(t, benchmark, squashed(q.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.readme)
-		assert.True(t, decimalsAreEqual(t, q), "docs/design.md §7, a figure of the row it names, never rounded anew: %s", q.readme)
+		row := designRow(section, q.in)
+		require.NotEmpty(t, row, "docs/design.md, §7: the decision %q names no row alone", q.in)
+		assert.Contains(t, squashed(row), squashed(q.pair.readme), "docs/design.md, §7, the row of %s, against docs/benchmark.md", q.in)
+		assert.Contains(t, benchmark, squashed(q.pair.says), "docs/benchmark.md, which design.md §7 quotes: %s", q.pair.readme)
+		assert.True(t, decimalsAreEqual(t, q.pair), "docs/design.md §7, a figure of the row it names, never rounded anew: %s", q.pair.readme)
 	}
 }
 
@@ -660,7 +697,7 @@ func TestDesignDecisions(t *testing.T) {
 	design := squashed(designDecisions(readmeBytes(t, "../../docs/design.md")))
 	require.NotEmpty(t, design)
 	for _, q := range designQuoted {
-		assert.Contains(t, design, squashed(q.readme), "docs/design.md, §7: %s", q.readme)
+		assert.Contains(t, design, squashed(q.pair.readme), "docs/design.md, §7: %s", q.pair.readme)
 	}
 	const row = "| 2026-12-12 | the row | 60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 |"
 	tests := []struct {
@@ -677,21 +714,58 @@ func TestDesignDecisions(t *testing.T) {
 	}
 }
 
+// designRow's table: the decision's words name the one row that carries
+// them, a name no row carries names nothing, and a name two rows carry names
+// nothing either. Files alone: no server, no configuration.
+func TestDesignRow(t *testing.T) {
+	named := "| 2026-12-04 | Word search is BM25 on the store's own index | its cell | rejected |"
+	other := "| 2026-12-10 | The hybrid of the vectors and the words is the default | its cell | rejected |"
+	section := designDecisions("## 7. Decisions\n\n" + named + "\n\n" + other + "\n\n## 8. Phases\n\n")
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"the row the decision names", "Word search is BM25", named},
+		{"the other row by its own words", "The hybrid of the vectors and the words is", other},
+		{"a name no row carries", "Word search over the normalised words", ""},
+		{"a name two rows carry", "its cell", ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, designRow(section, tt.in), tt.name)
+	}
+}
+
+// A quotation §7 carries in another row is not the row the decision names:
+// the check reads the named row's own cell, so a figure moved to another row
+// of the section fails the quoting test while the text stands in §7.
+func TestDesignRowHoldsAQuotationToItsRow(t *testing.T) {
+	named := "| 2026-12-04 | Word search is BM25 on the store's own index | 58.6 % and 0.410 under an earlier rule, an identifier whole | rejected |"
+	other := "| 2026-12-10 | The hybrid of the vectors and the words is the default | 60.0 % R@5 and MRR@10 0.427 under the default | rejected |"
+	section := designDecisions("## 7. Decisions\n\n" + named + "\n\n" + other + "\n\n## 8. Phases\n\n")
+	row := squashed(designRow(section, "Word search is BM25"))
+	require.NotEmpty(t, row)
+	assert.Contains(t, row, squashed("58.6 % and 0.410 under an earlier rule, an identifier whole"))
+	assert.NotContains(t, row, squashed("60.0 % R@5 and MRR@10 0.427 under the default"))
+}
+
 // decimalsAreEqual's table: the four rows design.md quotes agree figure for
 // figure, and a benchmark figure carried to another decimal is not the cell's
 // — 60.0 is not 60.04.
 func TestDecimalsAreEqual(t *testing.T) {
 	tests := []struct {
 		name string
-		q    struct{ readme, says string }
+		q    quotedPair
 		want bool
 	}{
-		{"the default's row", designQuoted[0], true},
-		{"an earlier rule, an identifier whole", designQuoted[1], true},
-		{"the search over the text", designQuoted[2], true},
-		{"the hybrid's row", designQuoted[3], true},
-		{"60.0 is not 60.04", struct{ readme, says string }{
-			"60.0 % R@5 and MRR@10 0.427", "| the word search, the default | 30.0 % | 52.9 % | 60.04 % | 64.3 % | 0.427 |"}, false},
+		{"the default's row", designQuoted[0].pair, true},
+		{"an earlier rule, an identifier whole", designQuoted[1].pair, true},
+		{"the search over the text", designQuoted[2].pair, true},
+		{"the hybrid's row", designQuoted[3].pair, true},
+		{"60.0 is not 60.04", quotedPair{
+			readme: "60.0 % R@5 and MRR@10 0.427",
+			says:   "| the word search, the default | 30.0 % | 52.9 % | 60.04 % | 64.3 % | 0.427 |",
+		}, false},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, decimalsAreEqual(t, tt.q), tt.name)
@@ -745,6 +819,24 @@ func designDecisions(text string) string {
 		}
 		seven = seven[open+shut+len("-->"):]
 	}
+}
+
+// designRow is the row of §7 that a decision names: the one line of the
+// section that carries the decision's words as a row of its own. Empty when
+// no line carries them, or when more than one does — a name two rows hold
+// names no row.
+func designRow(section, in string) string {
+	var row string
+	for line := range strings.SplitSeq(section, "\n") {
+		if !strings.Contains(line, in) {
+			continue
+		}
+		if row != "" {
+			return ""
+		}
+		row = line
+	}
+	return row
 }
 
 // A question set whose examples name their passage: `capsa eval run` judges every hit at run time —
