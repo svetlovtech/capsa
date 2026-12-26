@@ -28,6 +28,20 @@ func (r *staleCandidates) SearchFTS(_ context.Context, _ string, _ *store.Filter
 	return slices.Clone(r.hits[:min(limit, len(r.hits))]), nil
 }
 
+// BestScores: a test's base has no history of its words, so no search through it names a doubt.
+func (r *staleCandidates) BestScores(context.Context, time.Time, string) (map[string][]float32, error) {
+	return nil, nil
+}
+
+// ConceptMeta and LinkCounts answer the listing's reads with nothing: the test reads a hit's path and its stale flag alone.
+func (r *staleCandidates) ConceptMeta(context.Context, []string) ([]store.ConceptMeta, error) {
+	return nil, nil
+}
+
+func (r *staleCandidates) LinkCounts(context.Context, []string) ([]store.LinkCount, error) {
+	return nil, nil
+}
+
 func (r *staleCandidates) SearchVector(_ context.Context, _ []float32, _ *store.Filter, limit int) ([]store.Hit, error) {
 	r.vectors = append(r.vectors, limit)
 	return slices.Clone(r.hits[:min(limit, len(r.hits))]), nil
