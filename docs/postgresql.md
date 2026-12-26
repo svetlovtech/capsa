@@ -1057,7 +1057,11 @@ the word is sent to a stemmer by the letters it is written with and its
 accents are folded first (`fts_norm_lang.go`: `langOf`, `foldAccent`); a word
 of another language is left as it is, lower-cased — under
 `CAPSA_FTS_NORM`, on by default; the setting is the database's, alike on every
-process that writes into it. With the setting on, a write carries the column
+process that writes into it. A concept's title is among the words of its first
+chunk alone — the chunk of the least ordinal — before its heading and its text,
+so a title that stands in the frontmatter alone is found by the word search;
+the write and the pass make a chunk's words by one function, and the two give
+one `text_norm`. With the setting on, a write carries the column
 and the word search reads it, the query made by the same stemmer, once no
 chunk of the database
 waits for it: while one does, written with the setting off, the search reads a

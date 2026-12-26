@@ -50,7 +50,8 @@ setting), [docs/design.md](docs/design.md) (why it is built this way) and
      in the retrieval path.** The word search is **a BM25 by pg_textsearch,
      under `simple`**: every chunk is in its index from its write (no vector, no
      backfill), the terms ORed. **The normalised words are on by default**
-     (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — lower
+     (`CAPSA_FTS_NORM`): a chunk's heading and text are stored normalised — and,
+     for a concept's first chunk alone, its title before them — lower
      case, `ё` → `е`, a Russian, an English, a French, a Spanish or an Arabic
      word reduced to its stem by the product's own stemmers, and a Latin
      identifier cut at its case boundaries and where a digit meets a letter
