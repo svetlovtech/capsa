@@ -1,12 +1,13 @@
 ## [Unreleased]
 
 ### Added
+
 - **service** — a reason of a review carries the rule's name beside its id: `memory_health` with `review`, and the review's route, answer `reasons[{rule, name, figures}]` — `broken-link`, `concept-island`, `stale` — the word that tells a rule from another of a like number (`OKF-I015` is the link to a deprecated concept, `CAPSA-I015` the island), for a reader that has no table of the rules. The reason `source_changed`, which no rule of the linter makes, carries none.
 
 ### Fixed
 
 - **mcp** — `task_claim` takes its two forms as a client sends them: `next: false` beside a `path`, and an empty `path` beside `next: true`, are the path's form and the queue's. The input schema no longer carries a `oneOf` of the two: it refused both calls, and a call naming neither, with «oneOf … <anonymous schema>». A call naming neither, or a path with `next: true`, is refused with what to send.
-
+- **okf** — a broken link's finding (`OKF-I007`) says where the link resolves from and to: the path `missing_targets` names, which the message never carried, so a finding and a missing target could not be told for one link. A link written as a path from the bundle's root — the way an agent writes a concept's id — resolves into the concept's own folder; when the file it names is in the bundle, the finding says so and gives the link from the root to write. The store's rule and the README say a link is read from the concept's own folder, and one that starts with `/` from the bundle's root.
 
 ## [0.10.0] - 2026-12-26
 

@@ -988,12 +988,49 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 		}
 	case !l.exists(resolved) && !l.dirs[resolved]:
 		l.missing[resolved]++
-		l.emitf("OKF-I007", file, t.line, "the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
+		l.emitf("OKF-I007", file, t.line, "%s", l.brokenLinkMessage(c, t, resolved))
 	case t.key == "" && l.isConcept(resolved):
 		to := strings.TrimSuffix(resolved, ".md")
 		l.link(c.id, to)
 		l.toDeprecated(c, to, t.line, "a body link points at")
 	}
+}
+
+// brokenLinkMessage words OKF-I007 for a link that resolves to no file of the bundle (§6.1). A concept in a
+// folder says where the link resolves from and to — the path missing_targets names —; and when the link as
+// written names a file of the bundle read from the root, the message says so and gives the link from the
+// bundle's root to write: a link is read from the concept's own folder, and one that starts with / from the
+// root (ResolvePath), as on a file system.
+func (l *linter) brokenLinkMessage(c *conceptSummary, t pendingTarget, resolved string) string {
+	if c.dir == "" {
+		return fmt.Sprintf("the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
+	}
+	msg := fmt.Sprintf("the link target %q resolves from %s/ to %q, which is not in the bundle: knowledge that nobody has written yet (§6.1)",
+		t.target, c.dir, resolved)
+	if root, isDir, ok := l.readFromRoot(t.target); ok && root != resolved {
+		if isDir {
+			root += "/"
+		}
+		msg += fmt.Sprintf("; %q is in the bundle: a link is read from the concept's own folder, so write %q — one that starts with / is read from the bundle's root",
+			root, "/"+root)
+	}
+	return msg
+}
+
+// readFromRoot is the file or the directory of the bundle a target names when it is read from the bundle's
+// root — the way a path is written that is not a link; ok is false when it names none.
+func (l *linter) readFromRoot(target string) (p string, isDir, ok bool) {
+	p, in := ResolvePath("", target)
+	switch {
+	case !in:
+	case l.files[p]:
+		ok = true
+	case l.dirs[p]:
+		isDir, ok = true, true
+	case l.files[p+".md"]:
+		p, ok = p+".md", true
+	}
+	return p, isDir, ok
 }
 
 // toDeprecated reports a current concept's link or mapped field that resolves to a deprecated concept (OKF-I015).
