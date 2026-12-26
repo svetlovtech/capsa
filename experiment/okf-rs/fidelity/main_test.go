@@ -34,7 +34,7 @@ func TestQuoteKeepsEveryByte(t *testing.T) {
 	// A byte alone, and a byte beside a byte of every class of a UTF-8 sequence's first byte.
 	const tail = "A\xe6\xef\xc3\x80\xbf\xf0"
 	forms := map[string]string{}
-	for a := 0; a < 256; a++ {
+	for a := range 256 {
 		for _, b := range append([]byte{0}, []byte(tail)...) {
 			in := string([]byte{byte(a), b})
 			q := quote(in)
@@ -155,13 +155,13 @@ func TestTheLineOfDifferenceNamesNoValue(t *testing.T) {
 }
 
 // captureStdout runs fn with the standard output caught, as the job's log would see it.
-func captureStdout(t *testing.T, fn func() int) (string, int) {
+func captureStdout(t *testing.T, fn func() int) (out string, status int) {
 	t.Helper()
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 	saved := os.Stdout
 	os.Stdout = w
-	status := fn()
+	status = fn()
 	os.Stdout = saved
 	require.NoError(t, w.Close())
 	var buf bytes.Buffer
