@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strconv"
 	"testing"
@@ -103,14 +102,14 @@ func rowLines(rows []GrowthRow) []string {
 // base's own database, and nothing else does; a pass that runs again finds nothing. No row is written by it.
 func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
 	// A base made with the setting off lives in the home; the service with it on reads it there.
-	athome, err := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
+	athome, err := New(home, nil, slog.New(slog.DiscardHandler), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
 	require.NoError(t, err)
 	putNotes(t, svc, "ops", "notes/busy")
 	putNotes(t, svc, "athome", "notes/busy")
@@ -152,15 +151,15 @@ func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
 // base's alone.
 func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
 	counting := &growthCountingStore{Store: home}
-	svc := New(counting, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
+	svc := New(counting, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
 	// A base made with the setting off lives in the home; the service with it on reads it there.
-	athome, err := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
+	athome, err := New(home, nil, slog.New(slog.DiscardHandler), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
 	require.NoError(t, err)
 	putNotes(t, svc, "ops", "notes/busy", "notes/fresh", "notes/idle")
 	putNotes(t, svc, "athome", "notes/busy", "notes/fresh", "notes/idle")
@@ -210,15 +209,15 @@ func TestGrowthReadsEveryDatabaseWhereABaseLives(t *testing.T) {
 // database that cannot be opened, as every pass's does.
 func TestGrowthLeavesOutABaseWithoutTwoWeeksAndEndsWithAClosedDatabase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	ctx := t.Context()
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	var logs bytes.Buffer
 	svc := New(home, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
-	athome, err := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
+	athome, err := New(home, nil, slog.New(slog.DiscardHandler), Config{}).CreateBundle(ctx, "agent", "athome", "", "")
 	require.NoError(t, err, "a base in the home: the registry's row names no database")
 	putNotes(t, svc, "ops", "notes/busy")
 	putNotes(t, svc, "athome", "notes/home")
@@ -238,7 +237,7 @@ func TestGrowthLeavesOutABaseWithoutTwoWeeksAndEndsWithAClosedDatabase(t *testin
 	assert.Contains(t, logs.String(), "first_week=2026-12-07", "and the Monday its record began on")
 	assert.Contains(t, logs.String(), "database=ops", "and names the database")
 
-	dark := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
+	dark := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
 		if database == ops.Database {
 			return nil, errors.New("the database was dropped by hand")
 		}
@@ -292,7 +291,7 @@ func TestGrowthIsReadyByTheCoverageOfTheRecord(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			home, _, _ := teststore.StoreOnDB(t)
 			ctx := t.Context()
-			svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+			svc := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 			ops, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 			require.NoError(t, err)
 			putNotes(t, svc, "ops", "notes/read")
@@ -320,7 +319,7 @@ func TestGrowthIsReadyByTheCoverageOfTheRecord(t *testing.T) {
 func TestTheWeekOfAReadIsTheClocks(t *testing.T) {
 	home, _, _ := teststore.StoreOnDB(t)
 	ctx := t.Context()
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{})
 	_, err := svc.CreateBundle(ctx, "agent", "ops", "", "")
 	require.NoError(t, err)
 	putNotes(t, svc, "ops", "notes/early", "notes/late")

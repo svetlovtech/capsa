@@ -87,9 +87,10 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The agent's answer: what memory_search shapes from the service's Result (its explanation is
-	// `json:"-"`), before the tool's byte budget fits it — the same shaping the tool goes through. A
+	// `json:"-"`) — asked as the playground asks a search, with no fields and the bundle the query
+	// names — before the tool's byte budget fits it: the same shaping the tool goes through. A
 	// client's library orders the keys its own way.
-	agent, err := json.Marshal(searchshape.Answer(out, nil))
+	agent, err := json.Marshal(searchshape.Answer(out, nil, r.URL.Query().Get(keyBundle)))
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -230,7 +231,7 @@ func generatedRange(q url.Values) (after, before time.Time, err error) {
 	return after, before, nil
 }
 
-// searchPathBounds are the excluded paths' and the source's, as memory_search's are: a prefix and a source
+// The bounds of the excluded paths and the source are memory_search's: a prefix and a source
 // of 1 to 256 characters, at most 16 prefixes. The excluded paths are given once a prefix each; the source once.
 const (
 	maxExcludePrefixes = 16

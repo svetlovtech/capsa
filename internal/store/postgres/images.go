@@ -10,7 +10,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The pictures' pass (service.IndexImages): the chunks of an empty text — a picture's, one a picture — read with the
+// The pictures' pass (service.indexImages): the chunks of an empty text — a picture's, one a picture — read with the
 // asset's hash and media type, and the asset's state written by the pass alone. A picture's vector is never asked of
 // the text's page: its rule is the chunk's, its state the asset's.
 

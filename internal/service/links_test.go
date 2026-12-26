@@ -71,7 +71,7 @@ func TestImportLinksTheFieldsTheManifestMaps(t *testing.T) {
 // links the concept that named it.
 func TestAWriteRemakesTheEdgesOfAMappedField(t *testing.T) {
 	svc, _ := mappedSvc(t)
-	_, writer, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
+	_, writer, err := svc.tokens.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "notes/a", noteAbout("A", "about: ./c.md\n"))
 	require.NoError(t, err)

@@ -563,26 +563,109 @@ func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	assert.Contains(t, err.Error(), msgDoesNotParse)
 }
 
-// The retry waits for the provider's Retry-After (capped at 10 s) when that is longer than the backoff; a context that ends first ends the wait.
-func TestOpenAIHonoursRetryAfter(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Retry-After", "1")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
-	}))
-	t.Cleanup(srv.Close)
-	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
-	require.NoError(t, err)
-	p.backoff = time.Millisecond
+// The wait is the backoff doubled by the attempt, and never under a Retry-After the endpoint named: at most ten
+// seconds of it.
+func TestRetryWaitNeverUnderARetryAfter(t *testing.T) {
+	unavailable := &statusError{status: http.StatusServiceUnavailable, retryable: true}
+	for _, tc := range []struct {
+		name    string
+		lastErr error
+		backoff time.Duration
+		attempt int
+		want    time.Duration
+	}{
+		{"the backoff at the first retry", unavailable, time.Second, 1, time.Second},
+		{"the backoff doubled by the attempt", unavailable, time.Second, 3, 4 * time.Second},
+		{"a Retry-After under the backoff", rateLimited(time.Second), time.Second, 2, 2 * time.Second},
+		{"a backoff shorter than the Retry-After", rateLimited(3 * time.Second), time.Millisecond, 1, 3 * time.Second},
+		{"a Retry-After of sixty seconds, capped at ten", rateLimited(60 * time.Second), time.Millisecond, 1, 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, retryWait(tc.lastErr, tc.backoff, tc.attempt))
+		})
+	}
+}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	_, err = p.Embed(ctx, []string{"x"}, Query)
-	require.Error(t, err)
-	require.ErrorIs(t, err, context.DeadlineExceeded, "the wait for the retry outlived the context, which ended it")
-	assert.Equal(t, int32(1), calls.Load(), "no retry before the wait was over")
+// rateLimited stands for an answer of 429 with its Retry-After.
+func rateLimited(after time.Duration) error {
+	return &statusError{status: http.StatusTooManyRequests, retryable: true, retryAfter: after}
+}
+
+// The retry waits for the provider's Retry-After (capped at 10 s) when that is longer than the backoff, on a clock
+// the test holds: a context that ends first ends the wait, and a clock that fires lets the retry go. No timer, no
+// sleep: the count of the calls never stands on the speed of the machine.
+func TestOpenAIHonoursRetryAfter(t *testing.T) {
+	// limited stands for the endpoint: the first call is answered 429 with the Retry-After, the second with a vector.
+	limited := func(t *testing.T, retryAfter string) (*OpenAI, *atomic.Int32) {
+		t.Helper()
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) == 1 {
+				w.Header().Set("Retry-After", retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0,0]}]}`))
+		}))
+		t.Cleanup(srv.Close)
+		p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
+		require.NoError(t, err)
+		p.backoff = time.Millisecond // under every Retry-After below
+		return p, &calls
+	}
+
+	t.Run("a context that ends first ends the wait", func(t *testing.T) {
+		p, calls := limited(t, "1")
+		waiting := make(chan time.Duration, 1)
+		p.after = func(wait time.Duration) <-chan time.Time {
+			waiting <- wait
+			return nil // the clock does not fire
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := p.Embed(ctx, []string{"x"}, Query)
+			done <- err
+		}()
+		select {
+		case wait := <-waiting:
+			assert.Equal(t, time.Second, wait, "the wait asked of the clock is the Retry-After's")
+		case err := <-done:
+			t.Fatalf("the call ended before it waited: %v", err)
+		}
+		cancel()
+		err := <-done
+		require.ErrorIs(t, err, context.Canceled, "the caller's cancel ended the wait")
+		assert.Contains(t, err.Error(), "embeddings cancelled")
+		assert.Equal(t, int32(1), calls.Load(), "no retry before the wait was over")
+	})
+
+	for _, tc := range []struct {
+		name       string
+		retryAfter string
+		want       time.Duration
+	}{
+		{"the wait is the Retry-After's", "1", time.Second},
+		{"a Retry-After above ten seconds waits ten", "60", 10 * time.Second},
+	} {
+		t.Run("the clock fires: "+tc.name, func(t *testing.T) {
+			p, calls := limited(t, tc.retryAfter)
+			var waits []time.Duration
+			p.after = func(wait time.Duration) <-chan time.Time {
+				waits = append(waits, wait)
+				fired := make(chan time.Time, 1)
+				fired <- time.Time{}
+				return fired
+			}
+			vecs, err := p.Embed(t.Context(), []string{"x"}, Query)
+			require.NoError(t, err)
+			assert.Equal(t, [][]float32{{1, 0, 0}}, vecs, "the retry's answer is the call's")
+			assert.Equal(t, []time.Duration{tc.want}, waits, "the wait asked of the clock")
+			assert.Equal(t, int32(2), calls.Load(), "the retry went")
+		})
+	}
 }
 
 // What the client refuses in an answer, and what it says of a failure that is not an answer at all.

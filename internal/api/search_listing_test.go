@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,14 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Both HTTP doors answer the four keys of a hit that memory_search's listing
-// carries — a snippet, the links both ways, the tags and the time of the last
-// change: /api/v1's search in its hits, the admin route in its own view and
-// in the agent's answer it shows. They are the service's hit and the tool's
-// one shaping.
+// Both HTTP doors answer the four keys of a hit beside its chunk — a snippet,
+// the links both ways, the tags and the time of the last change — in their own
+// hits: /api/v1's search answers the service's, the admin route its view's. The
+// agent's answer the admin route shows is the tool's one shaping: a listing of
+// five keys, the four not among them, and the hit's bundle where the search
+// named none.
 func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 	f := newV1Fix(t)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	_, _, err = f.svc.PutConcept(t.Context(), tok, slugOps, "howto/harbor",
 		"---\ntype: How-to\ndescription: The harbor's deploy\ntags:\n  - run\n  - ops\n---\nДеплой порта\nПервый шаг.\n")
@@ -87,20 +90,40 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 		assert.Contains(t, hit, "snippet", "the admin view: "+at)
 		assert.Contains(t, hit, "tags", "the admin view: "+at+": the key is in every hit")
 	}
+	// The agent's copy is memory_search's default: the five keys — four here, a match under no heading leaving
+	// the fifth out, as the type's omitempty does — no bundle since the search named ops, and neither the
+	// passage nor the four keys nor the description.
+	keys := []string{"path", "title", "score", "snippet"}
 	var agent struct {
 		Hits []map[string]any `json:"hits"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(admin.obj()["agent_answer"].(string)), &agent))
 	require.NotEmpty(t, agent.Hits)
 	for _, hit := range agent.Hits {
-		tags, links, updated, at := of(hit)
-		assert.Equal(t, linksOf(at), links, "the agent's answer: "+at)
-		assert.False(t, updated.IsZero(), "the agent's answer: "+at)
-		assert.Contains(t, hit, "snippet", "the agent's answer: "+at)
+		at, _ := hit["path"].(string)
+		assert.ElementsMatch(t, keys, slices.Collect(maps.Keys(hit)), "the agent's answer: "+at)
 		if at == path {
 			assert.Equal(t, snippet, hit["snippet"])
-			assert.Equal(t, []string{"run", "ops"}, tags)
 		}
-		assert.NotContains(t, hit, "text", "the agent's answer is a listing")
+		for _, key := range []string{"text", "description", "tags", "links", "updated", "bundle", "type", "status"} {
+			assert.NotContains(t, hit, key, "the agent's answer: %s: %s is fields', not the default's", at, key)
+		}
+	}
+
+	// A search that names no bundle may answer hits of several bases — the fixture's second beside ops: every hit
+	// of the agent's copy says its own, the harbor's ops.
+	every := call(t, f.h, methodGET, Prefix+"/search?q="+url.QueryEscape("деплой порта"), f.admin, "")
+	require.Equal(t, http.StatusOK, every.status, every.raw)
+	var wide struct {
+		Hits []map[string]any `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(every.obj()["agent_answer"].(string)), &wide))
+	require.NotEmpty(t, wide.Hits)
+	for _, hit := range wide.Hits {
+		assert.NotEmpty(t, hit["bundle"], "the hit says its base")
+		if hit["path"] == path {
+			assert.Equal(t, slugOps, hit["bundle"], "the harbor's base")
+		}
+		assert.ElementsMatch(t, append([]string{"bundle"}, keys...), slices.Collect(maps.Keys(hit)))
 	}
 }

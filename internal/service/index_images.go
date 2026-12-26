@@ -126,6 +126,7 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 	if len(images) == 0 {
 		return nil
 	}
+	total.Sent += len(images) // the page's pictures, once: asked for alone below, they are not counted again
 	vecs, batchErr := ie.EmbedImage(ctx, images)
 	if ctx.Err() != nil {
 		return fmt.Errorf("embed pictures: %w", ctx.Err())

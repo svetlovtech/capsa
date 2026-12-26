@@ -128,6 +128,7 @@ var matrixOf = map[string]string{
 	"GET /bundles/{slug}/lint":                   aBaseAtRead,
 	"POST /bundles/{slug}/lint/fix":              aBaseAtWrite,
 	"GET /bundles/{slug}/hygiene":                aBaseAtRead,
+	"GET /bundles/{slug}/hygiene/duplicates":     aBaseAtRead,
 	"GET /bundles/{slug}/review":                 aBaseAtRead,
 	"POST /bundles/{slug}/review/seen":           anAdminOnABase,
 	"DELETE /bundles/{slug}/review/seen":         anAdminOnABase,
@@ -194,7 +195,7 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 		require.NoError(t, err)
 	}
 	member := func(login, slug, level string) string {
-		_, err := svc.AddUserAs(t.Context(), actor, login, alicePassword, service.RoleUser, []string{slug + ":" + level})
+		_, err := svc.Console().AddUserAs(t.Context(), actor, login, alicePassword, service.RoleUser, []string{slug + ":" + level})
 		require.NoError(t, err)
 		return signIn(t, h, login, peer)
 	}
@@ -206,7 +207,7 @@ func newMatrixCallers(t *testing.T, svc *service.Service, h http.Handler) []matr
 
 	// A live token's name is its own, and the fixture's admin token is named admin.
 	token := func(name string, scopes ...string) string {
-		plaintext, _, err := svc.CreateToken(t.Context(), "test", "matrix-"+name, scopes, nil)
+		plaintext, _, err := svc.Tokens().CreateToken(t.Context(), "test", "matrix-"+name, scopes, nil)
 		require.NoError(t, err)
 		return plaintext
 	}
@@ -361,11 +362,11 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		require.NoError(t, err)
 	}
 	// A member at write whose grant names the lint group alone on one base and every group on another.
-	_, err := svc.AddUserAs(t.Context(), actor, "notasks", alicePassword, service.RoleUser, []string{"door:write:lint", "free:write"})
+	_, err := svc.Console().AddUserAs(t.Context(), actor, "notasks", alicePassword, service.RoleUser, []string{"door:write:lint", "free:write"})
 	require.NoError(t, err)
 	session := signIn(t, server, "notasks", peer)
 	// A token with every scope that names the lint group alone: the same door, for a bearer.
-	plaintext, _, err := svc.CreateTokenWithGroups(t.Context(), actor, "door-lint",
+	plaintext, _, err := svc.Tokens().CreateTokenWithGroups(t.Context(), actor, "door-lint",
 		[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil, []string{"lint"})
 	require.NoError(t, err)
 

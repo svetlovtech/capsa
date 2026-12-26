@@ -44,7 +44,7 @@ func TestEvalCasesRoutes(t *testing.T) {
 	st := teststore.Store(t)
 	svc, h, admin := adminOver(t, st)
 	ctx := t.Context()
-	writer, _, err := svc.CreateToken(ctx, nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(ctx, nameTest, "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"kb","title":"KB"}`).status)
 	file := "---\ntype: Note\n---\n# Care\n\nRinse it weekly.\n\n## Descaling\n\nVinegar, then a rinse.\n"
@@ -123,7 +123,7 @@ func TestEvalCasesRoutes(t *testing.T) {
 
 	// A token restricted to another base: the base, the entry and the case are as unknown — and no slug leaks.
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Ops"}`).status)
-	restricted, _, err := svc.CreateToken(ctx, nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.Tokens().CreateToken(ctx, nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
 	id := strconv.FormatInt(int64(one["id"].(float64)), 10)
 	for _, c := range []struct{ method, path, body string }{
@@ -199,7 +199,7 @@ func TestAdminBundleEval(t *testing.T) {
 	st := teststore.Store(t)
 	svc, h, admin := adminOver(t, st)
 	ctx := t.Context()
-	_, holder, err := svc.CreateToken(ctx, nameTest, "eval-runner", []string{store.ScopeAdmin}, nil)
+	_, holder, err := svc.Tokens().CreateToken(ctx, nameTest, "eval-runner", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"kb","title":"KB"}`).status)
 	file := "---\ntype: Note\n---\n# Care\n\nRinse it weekly.\n\n## Descaling\n\nVinegar, then a rinse.\n"
@@ -304,10 +304,10 @@ func TestAdminBundleEval(t *testing.T) {
 
 	// The restriction holds as on every read, and the scope is the administrator's.
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/eval", admin, "").status)
-	writer, _, err := svc.CreateToken(ctx, nameTest, "writer", []string{store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(ctx, nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles/kb/eval", writer, "").status, "the eval of a base is the administrator's")
-	restricted, _, err := svc.CreateToken(ctx, nameTest, "kb-admin", []string{store.ScopeAdmin}, []string{"kb"})
+	restricted, _, err := svc.Tokens().CreateToken(ctx, nameTest, "kb-admin", []string{store.ScopeAdmin}, []string{"kb"})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/kb/eval", restricted, "").status, "its own base")
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)

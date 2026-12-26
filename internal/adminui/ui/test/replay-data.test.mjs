@@ -38,7 +38,8 @@ const rows = {
   queries: {
     rows: [
       search(9, 6, { bundle: 'id-guide', token_id: 't-agent', hits: ['guide/print', 'other/x', 'guide/nowhere'], results: 3 }),
-      search(8, 5, { results: 0 }),
+      // The console's search names the base, as the console's do: it asks within one.
+      search(8, 5, { bundle: 'id-guide', results: 0 }),
       search(7, 4, { bundle: 'id-other', results: 5 }),
       search(6, 3, { bundle: 'id-guide', token_id: 't-second', results: 2 }),
     ],
@@ -85,6 +86,66 @@ test('a search keeps this bundle alone, the console asks without a token, and a 
   assert.deepEqual([second.query, own.query, agent.query], ['not kept', 'not kept', 'not kept'])
   assert.deepEqual([agent.answered, agent.unlinked], [[1, -1], ['nowhere']])
   assert.deepEqual([second.answered, second.unlinked, own.answered, own.unlinked], [[], [], [], []])
+})
+
+test('a search that named no base is an event of a base alone where one of its hits is of that base: of the bases its hits are of and of no third, with no hit of none — and a search that names a base is drawn there alone', () => {
+  // The query log is the installation's. A row without a base is a search over every base the token is granted, and a
+  // hit's key names its base: the slug, a slash and the path. A row that names a base is that base's alone, whatever it hit.
+  const empty = { rows: [], cut: false }
+  const queries = {
+    cut: false,
+    rows: [
+      search(8, 3, { token_id: 't-zed', hits: ['guide/nowhere'], results: 1 }),
+      search(9, 4, { token_id: 't-zed', hits: ['other/x', 'third/y'], results: 2 }),
+      search(10, 5, { bundle: 'id-other', token_id: 't-agent', hits: ['guide/print'], results: 1 }),
+      search(11, 6, { token_id: 't-agent', results: 0 }),
+      search(12, 7, { token_id: 't-agent', hits: ['guide/print', 'other/x', 'third/y'], results: 3 }),
+    ],
+  }
+  const tokens = [...rows.tokens, { id: 't-zed', name: 'zed' }]
+  // The model of a base, its one star the document the rows above hit under that base.
+  const base = (slug, id, path) => buildReplay({ ...rows, slug, bundleId: id, graph: { nodes: [star(path, 'Concept', 1)], links: [], truncated: false }, changes: empty, journal: empty, queries, tokens, now: NOW })
+  // A search of a model: its actor, the row's own results, this base's stars it hit, its row among the base's documents and the paths the link graph does not hold.
+  const searches = (m) => m.events.filter((e) => e.kind === 'search').map((e) => [m.actors[e.actor].name, e.results, e.hits, e.answered, e.unlinked])
+  const guide = base('guide', 'id-guide', 'print')
+  const other = base('other', 'id-other', 'x')
+  const third = base('third', 'id-third', 'y')
+  // A hit the link graph does not hold is of its base still; results is the row's figure, not the count of this base's hits.
+  assert.deepEqual(
+    searches(guide),
+    [
+      ['zed', 1, [], [-1], ['nowhere']],
+      ['agent one', 3, [0], [0], []],
+    ],
+    'guide: the row that hit nowhere and the row of three bases — not the row that found nothing, nor the rows of other bases'
+  )
+  assert.deepEqual(
+    searches(other),
+    [
+      ['zed', 2, [0], [0], []],
+      ['agent one', 1, [], [], []],
+      ['agent one', 3, [0], [0], []],
+    ],
+    'other: the row that names it is drawn there with this base\u2019s hits alone, none'
+  )
+  assert.deepEqual(
+    searches(third),
+    [
+      ['zed', 2, [0], [0], []],
+      ['agent one', 3, [0], [0], []],
+    ]
+  )
+  // A token none of whose searches touched the base is no actor of its Replay, and the frame counts the searches drawn alone.
+  assert.deepEqual([guide, other, third].map((m) => m.actors.map((a) => a.name)), [
+    ['zed', 'agent one'],
+    ['zed', 'agent one'],
+    ['zed', 'agent one'],
+  ])
+  assert.deepEqual([guide, other, third].map((m) => frameAt(m, m.events.length - 1).counts.searches), [2, 3, 2])
+  // A base none of the rows touched plays no search and names no actor.
+  const apart = base('apart', 'id-apart', 'none')
+  assert.deepEqual(searches(apart), [])
+  assert.deepEqual(apart.actors, [])
 })
 
 test('a window opens on its own day: an event before it is not played, and no star is born', () => {
@@ -636,7 +697,7 @@ test('one agent’s model is the window’s with its events alone in their order
   const m = buildReplay({
     ...rows,
     changes: { rows: [change('concept.put', 'run', 1, 'api:alpha'), change('concept.edit', 'print', 2, 'beta'), change('concept.put', 'tasks/one', 3, ''), change('task.claim', 'tasks/one', 4, 'api:gamma'), change('bundle.import', '', 5, 'cli:user')], cut: false },
-    queries: { rows: [search(9, 5, { bundle: 'id-guide', token_id: 't-alpha', hits: ['guide/run'], results: 1 }), search(8, 5, { results: 0 }), search(7, 4, { bundle: 'id-guide', token_id: 't-beta', results: 0 }), search(6, 3, { bundle: 'id-guide', token_id: 't-gamma', results: 2 })], cut: false },
+    queries: { rows: [search(9, 5, { bundle: 'id-guide', token_id: 't-alpha', hits: ['guide/run'], results: 1 }), search(8, 5, { bundle: 'id-guide', results: 0 }), search(7, 4, { bundle: 'id-guide', token_id: 't-beta', results: 0 }), search(6, 3, { bundle: 'id-guide', token_id: 't-gamma', results: 2 })], cut: false },
     tokens: [{ id: 't-alpha', name: 'alpha' }, { id: 't-beta', name: 'beta' }, { id: 't-gamma', name: 'gamma' }],
     journal,
     now: NOW,

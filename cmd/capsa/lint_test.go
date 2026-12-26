@@ -295,7 +295,7 @@ func TestLintUsage(t *testing.T) {
 }
 
 // lintRules is the count of the linter's registry, as its documents name it.
-const lintRules = 62
+const lintRules = 63
 
 // lintRulesRead are rules of the registry — a date of record in the future, two headings of one body alike, a
 // document too long and personal data in a line — that every format is read for beside the count: an entry is
@@ -624,16 +624,16 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 
 	// A worker claims the task through the service the CLI runs on.
 	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	worker, err := svc.Authenticate(t.Context(), plain)
+	worker, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
 
 	_, err = cliRun(t, cmdLint, flagSlug, "kb", "--fix", "--yes")
 	assert.Equal(t, 1, exitCode(err), "the run stops at the claimed task")
-	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	require.ErrorIs(t, err, service.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), "lint: fix tasks/held: capsa: the task is held by another token: tasks/held is held by worker until ", "the command, the task, the holder and until when")
 	// The task is as its holder left it; the fix before it stands.
 	held, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")

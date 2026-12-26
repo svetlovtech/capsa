@@ -3,7 +3,6 @@ package capsa
 import (
 	"bytes"
 	"context"
-	"io"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -155,6 +154,62 @@ func TestARoleThatMayNotLeavesTheTemplateMissing(t *testing.T) {
 	assert.False(t, strings.Contains(buf.String(), p.URL))
 }
 
+// cutMaking is the home's store as a making of the template that is cut off meets it: the template is made for real,
+// and the context of the making ends there — a server stopped at its start, a making whose caller went away. It
+// stands for the moment between one making's CREATE DATABASE and its extensions.
+type cutMaking struct {
+	store.Store
+	cancel context.CancelFunc
+}
+
+func (c cutMaking) CreateDatabase(ctx context.Context, name, template string) error {
+	if err := c.Store.CreateDatabase(ctx, name, template); err != nil {
+		return err
+	}
+	if name == store.TemplateDatabase {
+		c.cancel()
+	}
+	return nil
+}
+
+// A making of the template that is cut off while its extensions are made drops what it made: the drop is a
+// cleanup with a time of its own, not the context that was cut. A template made half-way and left standing would
+// be refused at every later start, for the extension it lacks, until an administrator dropped it by hand; here a
+// later start stands it, at the head of the migrations.
+func TestATemplateCutHalfWayIsDroppedAndALaterStartStandsIt(t *testing.T) {
+	p := doorDatabase(t)
+	drop := func() {
+		_, err := p.DB(t).ExecContext(context.Background(), `DROP DATABASE IF EXISTS "capsa_template" WITH (FORCE)`)
+		require.NoError(t, err)
+	}
+	drop()
+	t.Cleanup(drop)
+
+	on := doorConfig(p.URL)
+	on.DatabasePerBase = true
+	home, _, _, err := on.NewStore(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = home.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logger, buf := templateLog(t)
+	on.EnsureTemplate(ctx, cutMaking{home, cancel}, logger)
+	assert.Contains(t, buf.String(), "context canceled", "the line names the cut-off making")
+	assert.NotContains(t, buf.String(), "its drop after that", "the drop was not refused with the making")
+	assert.False(t, strings.Contains(buf.String(), p.URL), "no address in the line")
+	assert.False(t, templateStands(t, home), "the template made half-way is dropped")
+
+	logger, buf = templateLog(t)
+	on.EnsureTemplate(t.Context(), home, logger)
+	assert.Empty(t, buf.String(), "a later start stands it: nothing of the cut-off making stands in the way")
+	dsn, err := postgres.InDatabase(p.URL, store.TemplateDatabase)
+	require.NoError(t, err)
+	_, state, err := InspectDatabase(t.Context(), dsn)
+	require.NoError(t, err)
+	assert.Equal(t, versions(t), state.Applied, "at the head of the migrations")
+}
+
 // lostRace is the home's store as a process that lost the race for the template meets it: its making of the template
 // stands — through the store, with the extensions — and answers then the error of a name another process made
 // meanwhile. It stands for the window between one making's CREATE DATABASE and its return.
@@ -206,7 +261,7 @@ func TestTheDoorStandsTheTemplateForAMaking(t *testing.T) {
 			`SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, store.TemplateDatabase).Scan(&holding))
 		assert.Zero(t, holding, "no session holds the template: a copy may be made of it")
 	}
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	discard := slog.New(slog.DiscardHandler)
 
 	t.Run("the setting off: no door, nothing asked", func(t *testing.T) {
 		off := doorConfig(p.URL)

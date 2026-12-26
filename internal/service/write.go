@@ -168,7 +168,8 @@ func (s *Service) writeAnswer(ctx context.Context, repo store.Store, tok *store.
 }
 
 // storedBundleOf is the bundle as stored: one the write itself created is a
-// draft no request knows the id of, so it is read again.
+// draft no request knows the id of, so it is read again. The draft's flag is
+// not carried over — whether the write made the bundle is the store's answer.
 func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bundle) *store.Bundle {
 	if !fresh(b) {
 		return b
@@ -308,8 +309,46 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 	v, err := s.view(ctx, b, row)
 	if v != nil {
 		v.Changed, v.Created = res.Changed, res.Created
+		// The base the service made itself, or the row this request inserted: a draft's flag says nothing — a write
+		// that finds the bundle another request made meanwhile did not make it.
+		v.BundleCreated, v.Dangling = b.Made || res.BundleCreated, s.danglingOf(ctx, repo, b, row)
 	}
 	return v, res.Created, err
+}
+
+// danglingOf answers the paths the links of a stored file name that lead nowhere: the links read as the relink
+// pass reads them, asked of the base's store by their keys in one request. A target that stands not, or stands in
+// the trash, leads nowhere, as it makes no edge; a URL and a path that leaves the base are no link to a concept and
+// are not asked. In the order of the file, each path once. A read that fails is a warning and answers nothing.
+func (s *Service) danglingOf(ctx context.Context, repo store.Store, b *store.Bundle, row *store.Concept) []string {
+	links, err := linksOfStored(store.RelinkSource{Path: row.Path, Content: row.Content}, bundleManifest(b))
+	if err != nil || len(links) == 0 {
+		return nil
+	}
+	var paths, keys []string
+	seen := make(map[string]bool, len(links))
+	for _, l := range links {
+		if !seen[l.Path] {
+			seen[l.Path] = true
+			paths, keys = append(paths, l.Path), append(keys, b.Slug+"/"+l.Path)
+		}
+	}
+	meta, err := repo.ConceptMeta(ctx, keys)
+	if err != nil {
+		s.logger.Warn("capsa: concept stored, the links that lead nowhere were not read", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
+		return nil
+	}
+	stands := make(map[string]bool, len(meta))
+	for _, m := range meta {
+		stands[m.Key] = true
+	}
+	var out []string
+	for i, k := range keys {
+		if !stands[k] {
+			out = append(out, paths[i])
+		}
+	}
+	return out
 }
 
 // oneLine keeps a value of the request on one line of the log: a line break in a path or in an
@@ -351,6 +390,9 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 		// what is being deprecated.
 		return nil, res, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
+	// The path is normalized once — by the read, and by the write over what the read was asked: each takes one
+	// suffix off. Normalized here first, the key `dir/two.md`, asked as its file's name `dir/two.md.md`, was read and
+	// written as `dir/two`. p names the key in the one error below.
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
@@ -358,7 +400,7 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 			supersededBy += ".md"
 		}
 	}
-	c, err := s.GetConcept(ctx, tok, slug, p)
+	c, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, res, err
 	}
@@ -366,6 +408,6 @@ func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, 
 	if err != nil {
 		return nil, res, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, res, err := s.putConceptResult(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
+	v, _, res, err := s.putConceptResult(ctx, tok, slug, conceptPath, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
 	return v, res, err
 }

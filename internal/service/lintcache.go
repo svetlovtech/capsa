@@ -142,9 +142,10 @@ func (c *lintCache) keep(snap *lintSnapshot) {
 	c.touch(snap.bundle)
 }
 
-// lint answers the bundle's lint under key: the one being made under it — the caller waits on it — or its own, by
-// run. A lint that failed is kept by nobody: the next caller makes its own. A caller whose context ends while it
-// waits answers that, and nothing of the lint.
+// lint answers the bundle's lint under key: the entry made under it — a late caller takes it, and reads the bundle
+// no second time —, the lint being made under it — the caller waits on it —, or its own, by run. A lint that
+// failed is kept by nobody: the next caller makes its own. A caller whose context ends while it waits answers
+// that, and nothing of the lint.
 func (c *lintCache) lint(ctx context.Context, key lintKey, run func(ctx context.Context) (*lintSnapshot, error)) (*lintSnapshot, error) {
 	c.mu.Lock()
 	if f := c.flights[key]; f != nil {
@@ -155,6 +156,13 @@ func (c *lintCache) lint(ctx context.Context, key lintKey, run func(ctx context.
 		case <-ctx.Done():
 			return nil, fmt.Errorf("wait for the bundle's lint: %w", ctx.Err())
 		}
+	}
+	// A late caller found no entry before the lint that made it ended, and comes here after that lint ended: no
+	// flight stands, and the entry the lint kept does. From the entry the bundle is read no second time.
+	if snap := c.entries[key.bundle]; snap != nil && snap.head == key.head {
+		c.touch(key.bundle)
+		c.mu.Unlock()
+		return snap, nil
 	}
 	f := &lintFlight{done: make(chan struct{})}
 	if c.flights == nil {

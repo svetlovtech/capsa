@@ -1,7 +1,6 @@
 package service
 
 import (
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -15,7 +14,7 @@ import (
 // A concept on its way into capsa is linted by the one registry: at the door of memory_store a document too long
 // trips CAPSA-I019, as the lint of a directory reports it.
 func TestServiceLintContentLongDocument(t *testing.T) {
-	svc := New(nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, nil, slog.New(slog.DiscardHandler), Config{})
 	body := "# A long fact\n\n" + strings.Repeat("word ", 397)
 	findings := svc.LintContent("concepts/long.md", "---\ntype: Fact\ntitle: A long fact\ndescription: Long.\n---\n"+body, okf.LintOptions{})
 	var long []okf.Finding

@@ -21,7 +21,7 @@ func TestSuiteBaseMove(t *testing.T) {
 	pg := testdb.NewPG(t)
 	db := pg.DB(t)
 	for _, extension := range []string{"vector", "pg_textsearch"} {
-		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension); err != nil {
+		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension); err != nil {
 			t.Fatalf("the extension %s: %v", extension, err)
 		}
 	}

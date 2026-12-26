@@ -60,7 +60,8 @@ func TestDoctorCommandOnPostgreSQL(t *testing.T) {
 	assert.Contains(t, check(t, got, "ledger")["detail"], "none pending")
 
 	// A database without the extensions: a failed check with the administrator's command, and the exit is 1.
-	t.Setenv(envDatabaseURL, testdb.NewPG(t).URL)
+	// A database from nothing: the stand's template stands the extensions in every copy of it.
+	t.Setenv(envDatabaseURL, testdb.BarePG(t).URL)
 	code, out = runArgs(t, "doctor")
 	assert.Equal(t, exitFail, code)
 	got = mustJSON(t, out)

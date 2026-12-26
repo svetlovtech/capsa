@@ -32,7 +32,7 @@ func TestQueryMissesRowCarriesTheNewestAsk(t *testing.T) {
 	st := teststore.Store(t)
 	_, h, admin := adminOver(t, st)
 	for _, query := range []string{"two", "two", "one"} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		time.Sleep(2 * time.Millisecond)
 	}
 	page := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses", admin, ""))
@@ -110,7 +110,8 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	low := true
 	asked := func(query, mode string, results int, weak *bool) {
 		t.Helper()
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, alpha.ID, mode, 7*time.Millisecond, results, nil, nil, weak))
+		marks := &store.QueryLogMarks{LowConfidence: *weak}
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, alpha.ID, mode, 7*time.Millisecond, results, nil, nil, marks))
 	}
 	// How often a line was asked is what orders the list under the empty ones: the counts tell the rows apart
 	// whatever the clock says of three asks a millisecond apart.
@@ -172,9 +173,9 @@ func TestQueryMissesReach(t *testing.T) {
 	for _, row := range []struct {
 		query, base string
 	}{{"in-alpha", alpha.ID}, {"in-beta", beta.ID}, {"every", ""}} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", row.query, row.base, "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", row.query, row.base, "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
-	reader, _, err := svc.CreateToken(t.Context(), "cli:test", "alpha-reader", []string{store.ScopeRead}, []string{"alpha"})
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), "cli:test", "alpha-reader", []string{store.ScopeRead}, []string{"alpha"})
 	require.NoError(t, err)
 
 	out := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
@@ -199,11 +200,11 @@ func TestQueryMissesRefusals(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/queries/misses?days=1&limit=500", admin, "").status, "a bound outside its limits is the nearest one")
 	// The object stands behind the scope the route needed before it: read alone lets a token read it.
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	empty := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
 	assert.Equal(t, attempts{WeakBy: "low_confidence"}, empty.Attempts, "no search in the window: every count and every share zero")
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/v1/queries/misses", writer, "").status)
 }
@@ -213,7 +214,7 @@ func TestQueryMissesCursor(t *testing.T) {
 	st := teststore.Store(t)
 	_, h, admin := adminOver(t, st)
 	for _, query := range []string{"three", "two", "two", "one", "one", "one"} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
 	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=2", admin, ""))
 	require.Len(t, first.Rows, 2)
@@ -238,7 +239,7 @@ func TestQueryMissesWindowEndsWithTheFirstPage(t *testing.T) {
 	st := teststore.Store(t)
 	_, h, admin := adminOver(t, st)
 	for _, query := range []string{"two", "two", "one"} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
 	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, ""))
 	require.Len(t, first.Rows, 1)
@@ -248,9 +249,9 @@ func TestQueryMissesWindowEndsWithTheFirstPage(t *testing.T) {
 	// stands first, and «new» is a line of its own.
 	time.Sleep(2 * time.Millisecond)
 	for range 3 {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "new", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "new", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 
 	second := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1&cursor="+first.NextCursor, admin, ""))
 	require.Len(t, second.Rows, 1)
@@ -289,7 +290,7 @@ func TestQueryMissesReadsARowThatCommittedAfterTheFirstPage(t *testing.T) {
 	_, h, admin := adminOver(t, st)
 	for query, times := range map[string]int{"six": 3, "two": 2} {
 		for range times {
-			require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+			require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		}
 	}
 	held := heldRow(t, db, "one")
@@ -319,8 +320,8 @@ func TestQueryMissesReadsARowThatCommittedAfterTheFirstPage(t *testing.T) {
 func TestQueryMissesLeavesToANewWalkARowThatLandsAheadOfTheCursor(t *testing.T) {
 	st, db, _ := teststore.StoreOnDB(t)
 	_, h, admin := adminOver(t, st)
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, new(true)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, &store.QueryLogMarks{LowConfidence: true}))
 	// Two milliseconds at least between the two asks, so that their times never tie: the late row is the newest by
 	// its instant, and the pause only ever grows.
 	time.Sleep(2 * time.Millisecond)
@@ -353,12 +354,12 @@ func TestQueryMissesOfADeletedBase(t *testing.T) {
 	// Two lines of the same words, the tool and the mode, each asked twice: their base alone tells them apart,
 	// and the deleted base's is asked later, so its line stands first.
 	for range 2 {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", beta.ID, "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", beta.ID, "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		time.Sleep(2 * time.Millisecond)
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", gone.ID, "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", gone.ID, "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		time.Sleep(2 * time.Millisecond)
 	}
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "every", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "every", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	require.NoError(t, svc.DeleteBundle(t.Context(), "cli:test", "gone"))
 
 	raw := call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, "")

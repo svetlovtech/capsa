@@ -37,7 +37,7 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 |---|---|---|---|
 | Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses`, `/recent`, every bundle's hygiene |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash; `/files`, `/files/<slug>` — Files, an administrator's alone; `/reads`, `/reads/<slug>` — Reads, an administrator's alone; `/eval`, `/eval/<slug>` — Eval, an administrator's alone | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back; a base's files and the connections that bring them; who read what, by token or by document; the quality of the search by a base's regression cases | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash; a base's assets by the listing, its connections; a base's reads by token or by document; a base's eval — its figures and a page of its cases |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>`, `/hygiene/<slug>/duplicates` — Hygiene, its page of duplicates; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash; `/files`, `/files/<slug>` — Files, an administrator's alone; `/reads`, `/reads/<slug>` — Reads, an administrator's alone; `/eval`, `/eval/<slug>` — Eval, an administrator's alone | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back; a base's files and the connections that bring them; who read what, by token or by document; the quality of the search by a base's regression cases | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash; a base's assets by the listing, its connections; a base's reads by token or by document; a base's eval — its figures and a page of its cases |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
 | Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed, the query log and the journal; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
@@ -141,7 +141,7 @@ days whose newest ask found nothing (`results` at zero) or found weakly — the
 search's own `low_confidence` on the row, never a threshold of the page's — the
 empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
 words, the base as a way to its catalogue — «a deleted base» for one that is
-gone, which is no way anywhere and is never read as every base —, «asked N
+gone, which is no way anywhere and is never read as every bundle —, «asked N
 times», what was found and how long ago. The line above the rows says the searches of the window and how
 many of them are on the list: the counts are of searches, so a wording asked
 five times is five of them behind one row, and the sentence reads true beside
@@ -502,6 +502,28 @@ are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
 `apply`; no other fix is made here, and the screen describes no rule (`capsa
 lint --rules` does).
 
+**Memory — Hygiene, the duplicates** (`/hygiene/<slug>/duplicates`). A
+page of Hygiene, not a screen beside it: one way in, the link
+«Duplicates» under the lint's line of the base's summary, and no figure
+beside it. The pairs of near documents of a base — two documents a near
+edge joins, the pass having found each near the other by the vectors of
+their chunks — are read by `GET /api/admin/bundles/{slug}/hygiene/duplicates`,
+a page of a hundred by the cursor. A row is one pair: the two directions
+of the edge folded into one, the two paths in path order, and the weight —
+the cosine between one document's mean vector and the other's nearest
+chunk, 1 the nearest. The weight is a figure, never a verdict: no
+threshold stands behind it and the page rules none; the heaviest pair
+stands first. Two actions, and no third: each path opens its document in
+Browse, and one document of a pair may be deprecated, superseded by the
+other, behind the console's confirm — one request, one document, the
+trash never taken: the request names the shown document — its key encoded
+segment by segment — with the version the page read, and the other by its
+file's address. A page asked for by «More» under a read that a write has
+reloaded is shown by nobody: the pairs it would bring back include the
+document just deprecated. Not built here, by choice: a merge (the curator's mode
+of Browse, or `memory_merge`), an automatic deprecation, a verdict, a
+bulk, a snippet or a title, a filter by weight.
+
 **Memory — Review** (`/review`, `/review/<slug>`). What is stale, doubled or
 broken. `/review` is one row a bundle the session is answered the review of —
 the slug, its candidates and the six counts. `/review/<slug>`: the six reasons
@@ -618,24 +640,25 @@ The texts and the fold stand in
 
 
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
-administrator's. `/base` is one row a base the session owns — the slug, the title,
-the description, the count; a user who owns none is told who gives `owner`, and an
-administrator with no base is led to Tokens. `/base/<slug>` is the base read whole
-once: its record (the title and the description; the slug never changes), the
-members with their levels and tool groups, the tokens restricted to it, and its
-life. The forms do what the bounds do (`ui/src/base-data.js`, pure): an owner
-gives `read` and `write` and the line says that `owner` is an administrator's to
-give; no grant at `owner` has a Level or a Take off under an owner, their own
-included; a token is offered for a member at `read` or at `write` alone, restricted
-to the base, and its plaintext is shown once in a dialog; nobody revokes a token
-here. The deletion asks for the slug to be typed again — an owner's hand must, an
-administrator's may leave it empty. A member below `owner` on a base is told in a
-line whose hand it is, a base not given is never asked, and a 409 of a member who
-would be left with no base is the server's detail as a sentence. The switcher's
-fourth name is in the rail for every member: a member below `owner` reads the page
-in the order of every screen — the heading, the sentence of whose hand it is, the
-switcher — and under it the way onward, the base's catalogue; a base not given is
-the sentence and the way back.
+administrator's. `/base` is one row a base the session owns — the slug under a
+column that says **Bundle**, the title, the description, the count; the screen's
+word is the base's, who may read it. A user who owns none is told who gives
+`owner`, and an administrator with no base is led to Tokens. `/base/<slug>` is the
+base read whole once: its record (the title and the description; the slug never
+changes), the members with their levels and tool groups, the tokens restricted to
+it, and its life. The forms do what the bounds do (`ui/src/base-data.js`, pure):
+an owner gives `read` and `write` and the line says that `owner` is an
+administrator's to give; no grant at `owner` has a Level or a Take off under an
+owner, their own included; a token is offered for a member at `read` or at `write`
+alone, restricted to the base, and its plaintext is shown once in a dialog; nobody
+revokes a token here. The deletion asks for the slug to be typed again — an
+owner's hand must, an administrator's may leave it empty. A member below `owner`
+on a base is told in a line whose hand it is, a base not given is never asked, and
+a 409 of a member who would be left with no base is the server's detail as a
+sentence. The switcher's fourth name is in the rail for every member: a member
+below `owner` reads the page in the order of every screen — the heading, the
+sentence of whose hand it is, the switcher — and under it the way onward, the
+base's catalogue; a base not given is the sentence and the way back.
 
 **Tasks** (`/board`, `/board/<slug>`). The Board answers what is moving, what is next
 and what needs a person. The server names the lane of every card and the page draws it:
@@ -964,7 +987,7 @@ Every screen has each of the five.
 |---|---|---|
 | Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them»; under the open work: «Nothing was first written in the last 7 days.», «No lease has run out.», «No concept is stale in the bases you reach.» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one»; the cards under the open work: five documents, three leases, every bundle with a stale concept |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
-| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.»; on `/reads`: «No document in this base yet», and «No call has read a document of this base in the journal's retention»; on `/eval`: «No regression case of this base yet», and under the figures «No run over the reviewed set yet»; a filter without a row: «No case of this base stands so at the last run» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
+| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.»; on `/reads`: «No document in this base yet», and «No call has read a document of this base in the journal's retention»; on `/eval`: «No regression case of this base yet», and under the figures «No run over the reviewed set yet»; on the page of duplicates: «No near edge yet — the pass makes them after the vectors», and the same line naming `CAPSA_EMBEDDINGS_BASE_URL` where no provider is configured; a filter without a row: «No case of this base stands so at the last run» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; the table, a lane chip or a find without a match: «No row matches», with «Clear» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked; on `/plugins`: «This build has no plugin: one comes with a release» | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them; a plugin's row wraps under its text and its switch stands — no narrow rule of its own |
@@ -1474,7 +1497,11 @@ view, with a hollow for a concept the window wrote and has lost since. The route
 loads the engine's chunk as the Graph does, and the stage is the engine's from the
 moment its layout is at rest; until then — and wherever WebGL 2 is refused, the
 context is lost or the chunk fails — the still's field is drawn, the events as on
-it, and one line says why, in the Graph's words. An event is the engine's own: a
+it, and one line says why, in the Graph's words. The «Scene» select chooses the
+stage: 3D, the engine, or 2D — the still's field with the same events over it,
+for a machine without WebGL, where the engine's chunk is not loaded and no
+context is asked, and Follow, Fit, the hubs' labels and the free camera are
+not. An event is the engine's own: a
 comet leaves its actor's mark on the ring over the stage, arcs a tenth of the way
 toward the camera and lands on its star as a tail of a dozen segments fading in
 the actor's colour; the star swells to 1.6 radii, turns white-warm, and a ring
@@ -1518,6 +1545,10 @@ at its first use, and that use is the load's, not the first event's of a play.
 A frame out of the view draws nothing, and the next at rest asks again: a
 canvas back in view under a play is warm at the first frame at rest after it,
 back in view in a turn at the next frame.
+The export saves the walk as a file: «Save a video» by the browser's own recorder, or «Save a GIF» of the
+whole window at the few frames its length allows — at most 120 frames and 120 seconds, a longer window cut
+there — the canvas that draws the stage, taken while the clock plays at the window's pace, and nothing else: what stands in no canvas (the ring, the hubs' labels, the
+Caption) is in no file, and under the CSP as it stands nothing is previewed.
 
 **The pulse** (`/pulse`). Is the memory alive — who writes, when, how much — and
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
@@ -1558,7 +1589,7 @@ its fill stand under a hatch and it says «counted in part» — its figures are
 the searches from the cut on, never of the day's whole. A click on a day filters the
 listings through `?day=`: the URL is the filter, and the changes' timeline does
 the same. Six tables carry the same numbers — the days, the bundles searched and
-the tokens that asked under the block, «every base» the name of a search of them
+the tokens that asked under the block, «every bundle» the name of a search of them
 all — three closed until a keyboard opens them. What it leaves out: a write that
 changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
@@ -1593,12 +1624,12 @@ listings above stand as they were. The share stands as a percentage beside its w
 37 of 412 documents past their stale_after», and «, 2 unreadable» only when some carry a
 `stale_after` that parses as no instant — counted apart, never among the stale). Under the
 words a bar of two inks: the stale part is a surface's muted ink over the track, and there is
-no colour of good or bad — as the trends' lines rule. Under the bar the bases, a row a base:
-its name over its slug, both one link to its Browse, then its share, its documents, the stale
-and the unreadable; the greatest share first, twenty named at the most, and a line says how
-many more are not listed. With no document the block says «No document to measure» and draws
-no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's `detail`
-with its status — and the block fails alone. A Task is not a document.
+no colour of good or bad — as the trends' lines rule. Under the bar the bundles, a row a
+bundle: its name over its slug, both one link to its Browse, then its share, its documents,
+the stale and the unreadable; the greatest share first, twenty named at the most, and a line
+says how many more are not listed. With no document the block says «No document to measure»
+and draws no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's
+`detail` with its status — and the block fails alone. A Task is not a document.
 
 **Growing fastest** is Pulse's fifth block, under the freshness: the documents
 read more in the last closed week than in the one before. It is measured, never
@@ -1650,6 +1681,11 @@ page's thread and nothing is painted at rest.
 | a hop, a refined ask | the link graph's links; the earlier search's hits of the same walk | a thread along the link, fading over the four events after; a smaller, brighter pulse, the hits the two searches do not share dimmed |
 | a task's row, an import | the change feed | the list alone |
 
+- A search is this base's alone: a row of the query log that names the base,
+  or one that names none — a search over every base the token is granted —
+  where one of its hits is of the base. A search that found nothing is an event
+  of no base; `results` is the row's own figure under each base, and the hits,
+  answered and unlinked are the base's.
 - An event is drawn to be seen over the galaxy: a comet's head is three and a
   half pixels, a flare's ring travels from the star to five radii and ten pixels
   beyond it, and a star the frame has written keeps its halo at three times its
@@ -1889,6 +1925,8 @@ What each drive covers, and what no drive has run:
 What no drive has run:
 
 - Search: a vector leg through a real model's endpoint.
+- The Replay's export: a look on a live instance on 2026-12-23 (the Later drives below);
+  the look at 1024 and 768, in the dark scheme and against a stub is not measured.
 - The state: the line after a model switch, the poll's pause in a hidden tab, the
   page without JavaScript.
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.
@@ -1896,10 +1934,14 @@ What no drive has run:
 - The pulse: the AA gate; a listing cut at its page against a live server.
 - Reads: no drive has run.
 - Eval: no drive has run.
+- Duplicates: no drive has run.
 - Plugins: no drive has run; the look at 1440 and 390, in both themes, is not
   measured.
 - The sky and the constellations: the look at 1440 and 390, in both schemes,
   and whether the names can be read, is not measured.
+- The Replay's 2D scene: no drive has run; the look at 390 and in the dark
+  scheme, a frame's time of either scene and a real refusal of WebGL 2 are not
+  measured.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
@@ -1908,7 +1950,10 @@ gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; th
 pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
 compare of the versions on 2026-12-12, 116 checks at 1440, 390, 360 and in
 the dark mode, with the reader's boxes the same to a tenth as `main`'s when the
-compare is closed.
+compare is closed; the Replay's export on 2026-12-23, a look with headless Chromium and
+swiftshader over the branch's binary, not a drive's assertions: a GIF of the 3D stage
+drawn frame by frame (66 frames, none blank, 54 of them distinct), a GIF of the 2D
+stage, a video vp9 written, the status lines, 1440 and 390.
 
 ## Visual checks
 

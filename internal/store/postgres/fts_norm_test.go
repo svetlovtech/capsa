@@ -93,8 +93,8 @@ func TestNormWords(t *testing.T) {
 	} {
 		assert.Equal(t, want, normWordsBy(text, NormRuleWhole), "%q", text)
 	}
-	assert.Equal(t, "заголовок текст", normChunkText("Заголовок", "текст", NormRuleWhole))
-	assert.Equal(t, "текст", normChunkText("", "текст", NormRuleWhole), "no heading: the text alone")
+	assert.Equal(t, "заголовок текст", normChunkText("", "Заголовок", "текст", 0, NormRuleWhole))
+	assert.Equal(t, "текст", normChunkText("", "", "текст", 0, NormRuleWhole), "no heading: the text alone")
 }
 
 // An identifier by the rules (normRule): whole under NormRuleWhole, cut at its case boundaries under

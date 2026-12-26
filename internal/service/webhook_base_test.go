@@ -28,9 +28,9 @@ import (
 func newDeliveryFixtureOn(t *testing.T, slugs ...string) (*deliveryFixture, *strings.Builder, *sql.DB) {
 	t.Helper()
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	lines := &strings.Builder{}
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	refusing := func(ctx context.Context, database string) (store.Store, error) {
 		// A database dropped by hand is refused by the opener, as the open of one that is not there is.
 		if stands, err := home.HasDatabase(ctx, database); err == nil && !stands {
@@ -50,7 +50,7 @@ func newDeliveryFixtureOn(t *testing.T, slugs ...string) (*deliveryFixture, *str
 		b, err := svc.CreateBundle(t.Context(), "agent", slug, "", "")
 		require.NoError(t, err)
 		require.NotEmpty(t, b.Database, "the base is made in a database of its own")
-		dropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
+		teststore.DropDatabases(t, db, store.DatabaseName(b.ID, b.Slug))
 	}
 	return f, lines, db
 }

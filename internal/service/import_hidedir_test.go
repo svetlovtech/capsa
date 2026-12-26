@@ -1,7 +1,6 @@
 package service
 
 import (
-	"io"
 	"log/slog"
 	"testing"
 
@@ -17,7 +16,7 @@ import (
 // a change of the whole bundle. A local import's row names its directory, as before.
 func TestImportHidingItsDirReadsAsAWholeBundleChange(t *testing.T) {
 	repo := teststore.Store(t)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(repo, nil, slog.New(slog.DiscardHandler), Config{})
 	root := writeFiles(t, map[string]string{"a.md": importNote("A", "Text A.")})
 	_, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
 	require.NoError(t, err)

@@ -256,7 +256,7 @@ func importRowCount(t *testing.T, f *v1Fix) int {
 // importRow is the bundle's import row in the change feed: a change of the whole bundle, naming no path.
 func importRow(t *testing.T, f *v1Fix, slug string) store.Change {
 	t.Helper()
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	cursor := int64(0)
 	for {
@@ -372,7 +372,7 @@ func exportOverHTTP(t *testing.T, f *v1Fix, slug string, since int64) rawResp {
 // name is no collision, and its archive is answered.
 func TestV1ExportRefusesACollision(t *testing.T) {
 	f := newV1Fix(t)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	content := []byte("# Deploy flow\n\nEverything deploys from the repo root.\n")
 	file, err := f.svc.PutFile(t.Context(), tok, slugOps, "docs/deploy.txt", "The deploy flow", "text/plain", int64(len(content)), bytes.NewReader(content))

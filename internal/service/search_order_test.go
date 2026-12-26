@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -41,7 +40,7 @@ func tieService(t *testing.T) *Service {
 	t.Helper()
 	repo := teststore.Store(t)
 	repo.SetNormalisedWords(true)
-	return New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 }
 
 // hitPathsOf is the answer's order as a client reads it: the bundle and the path of every hit.
@@ -100,8 +99,9 @@ func TestSearchBreaksATieByThePath(t *testing.T) {
 		{"vector", ModeVector, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
 		{"word", ModeWord, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
 		{"hybrid", ModeHybrid, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
-		// The nearest words: five at one similarity, the path's order whole.
-		{"similar", ModeWord, "harbour", []string{"kb/notes/alpha", "kb/notes/apart", "kb/notes/mid", "kb/notes/zeta", "zz/notes/aaaa"}},
+		// The nearest words: five at one similarity, the path's order — and an answer of them alone names the
+		// first three of it (nearestOnly).
+		{"similar", ModeWord, "harbour", []string{"kb/notes/alpha", "kb/notes/apart", "kb/notes/mid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := svc.Search(t.Context(), reader, &Query{Text: tc.text, Limit: 8, Mode: tc.mode})

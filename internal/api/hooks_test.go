@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -129,7 +128,7 @@ func TestDropboxWebhookNotificationWakesTheSignedAccounts(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "app-s")
 
 	// A token carried changes nothing: the route asks for none, and a read-only one is neither refused nor needed.
-	plaintext, _, err := f.svc.CreateToken(t.Context(), "cli:test", "reader-of-hooks", []string{store.ScopeRead}, nil)
+	plaintext, _, err := f.svc.Tokens().CreateToken(t.Context(), "cli:test", "reader-of-hooks", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	again := hook(t, f.h, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body, "Authorization", "Bearer "+plaintext)
 	assert.Equal(t, http.StatusOK, again.Code, again.Body.String())
@@ -172,16 +171,16 @@ func TestDropboxWebhookRefusesWhatNoSecretSigned(t *testing.T) {
 // again, the next notification is 200 and repeats the wake that stood beside the base's own.
 func TestDropboxWebhookAnswersUnavailableWhenABaseDatabaseCannotBeOpened(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	dark := ""
-	opener := baseOpener(t, dsn)
+	opener := teststore.BaseOpener(t, dsn)
 	closed := func(ctx context.Context, database string) (store.Store, error) {
 		if database == dark {
 			return nil, errors.New("the database was dropped by hand")
 		}
 		return opener(ctx, database)
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	svc := service.New(home, nil, logger, service.Config{DatabasePerBase: true, OpenDatabase: closed})
 	t.Cleanup(func() { _ = svc.CloseBaseStores() })
 	reg := &source.Registry{}

@@ -1,7 +1,6 @@
 package capsa
 
 import (
-	"io"
 	"log/slog"
 	"sync/atomic"
 	"testing"
@@ -35,7 +34,7 @@ func TestTheCompositionRootHandsTheHostToARegisteredExtension(t *testing.T) {
 	require.NoError(t, plugin.Register(plugin.Info{ID: "probe", Title: "Probe", Section: "/"}, probe))
 	t.Cleanup(func() { plugin.Unregister("probe") })
 
-	svc, err := (&Config{}).NewService(nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc, err := (&Config{}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, probe.hands.Load(), "handed once")
 	require.Equal(t, sdk.Host(svc), probe.host, "and it is the service")
@@ -45,7 +44,7 @@ func TestTheCompositionRootHandsTheHostToARegisteredExtension(t *testing.T) {
 // Extension, its one rule is the Task's — the core's rule spelled again — and the table of the types' rules
 // keeps the core's alone, a type named twice keeping its first rule.
 func TestNewServiceAttachesTheTasksExtension(t *testing.T) {
-	_, err := (&Config{}).NewService(nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	_, err := (&Config{}).NewService(nil, nil, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
 	ext, ok := plugin.Extension(plugin.Tasks.ID)

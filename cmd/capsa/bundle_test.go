@@ -489,10 +489,10 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	worker, err := svc.Authenticate(t.Context(), plain)
+	worker, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)

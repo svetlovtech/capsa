@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -169,7 +168,7 @@ func tokenWithoutWrite(t *testing.T, svc *Service, _ *store.Token) *store.Token 
 // tokenOfAnotherBase is a writer given one base that is not the fixture's.
 func tokenOfAnotherBase(t *testing.T, svc *Service, _ *store.Token) *store.Token {
 	t.Helper()
-	_, tok, err := svc.CreateToken(t.Context(), "agent", "move-other-base", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	_, tok, err := svc.tokens.CreateToken(t.Context(), "agent", "move-other-base", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	tok.BundleIDs = []string{"another-base"}
 	return tok
@@ -191,7 +190,7 @@ func (s staleLinkers) LinkersTo(ctx context.Context, conceptID int64) ([]store.I
 func TestMoveConceptStoppedThenTakenUp(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
 	seedRename(t, svc, writer, f.slug)
-	stale := New(staleLinkers{f.repo}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	stale := New(staleLinkers{f.repo}, nil, slog.New(slog.DiscardHandler), Config{})
 
 	_, err := stale.MoveConcept(t.Context(), writer, f.slug, fromPath, toPath)
 	require.ErrorIs(t, err, ErrVersionConflict)

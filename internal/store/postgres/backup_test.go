@@ -81,14 +81,16 @@ func wordHits(t *testing.T, s *Store, bundleID, text string, n int) []store.Hit 
 	return hits
 }
 
-// tableBytesOf reads a table's bytes of an archive from its file.
+// tableBytesOf reads a table's bytes of an archive as the copy wrote them: through the compression its entry names.
 func tableBytesOf(t *testing.T, path string, a *Archive, database, table int) []byte {
 	t.Helper()
 	file, err := os.Open(path)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
 	b := a.Bytes[database][table]
-	out, err := io.ReadAll(io.NewSectionReader(file, b.Off, b.Len))
+	r, _, err := tableReader(file, a.Manifest.Databases[database].Tables[table], b)
+	require.NoError(t, err)
+	out, err := io.ReadAll(r)
 	require.NoError(t, err)
 	return out
 }
@@ -132,11 +134,11 @@ func withChunk(t *testing.T, s *Store, b *store.Bundle, path, content, hash stri
 	return c
 }
 
-// emptyWithExtensions is a database of the test's own with the two extensions made in it and nothing else: what a
-// restore is pointed at.
+// emptyWithExtensions is a database of the test's own made from nothing, with the two extensions made in it and
+// nothing else — no ledger's table, which the stand's template carries: what a restore is pointed at.
 func emptyWithExtensions(t *testing.T) *testdb.PG {
 	t.Helper()
-	p := testdb.NewPG(t)
+	p := testdb.BarePG(t)
 	withExtensions(t, p.DB(t))
 	return p
 }
@@ -148,7 +150,7 @@ func home(p *testdb.PG) Source { return Source{Name: HomeName, URL: p.URL} }
 func withExtensions(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, extension := range []string{VectorExt, TextSearchExt} {
-		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension); err != nil {
+		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension); err != nil {
 			t.Fatalf("the extension %s: %v", extension, err)
 		}
 	}
@@ -401,7 +403,7 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	// A database as that capsa left it: its ledger alone — none of today's files — with a bundle and a concept,
 	// written as the older schema takes them: a write of today names what a later file adds to a bundle and to a
 	// chunk. No store is opened on it: New would bring the ledger to today's.
-	old := testdb.NewPG(t)
+	old := testdb.BarePG(t)
 	oldDB := old.DB(t)
 	withExtensions(t, oldDB)
 	require.NoError(t, Apply(t.Context(), oldDB, older))

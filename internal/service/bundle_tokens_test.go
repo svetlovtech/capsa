@@ -20,7 +20,7 @@ func TestTheTokensOfABase(t *testing.T) {
 	}
 	mint := func(name string, slugs ...string) *store.Token {
 		t.Helper()
-		_, tok, err := svc.CreateToken(ctx, "cli:test", name, []string{store.ScopeRead}, slugs)
+		_, tok, err := svc.tokens.CreateToken(ctx, "cli:test", name, []string{store.ScopeRead}, slugs)
 		require.NoError(t, err)
 		return tok
 	}
@@ -29,7 +29,7 @@ func TestTheTokensOfABase(t *testing.T) {
 	mint("two-bases", "ops", "docs")
 	mint("the-installation")
 	gone := mint("gone", "ops")
-	require.NoError(t, svc.RevokeToken(ctx, "cli:test", gone.ID))
+	require.NoError(t, svc.tokens.RevokeToken(ctx, "cli:test", gone.ID))
 
 	tokens, err := svc.BundleTokens(ctx, "ops")
 	require.NoError(t, err)

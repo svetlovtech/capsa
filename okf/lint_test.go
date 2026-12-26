@@ -299,6 +299,22 @@ func TestLintRules(t *testing.T) {
 			want: nil, noWant: []string{ruleCapsaW004}},
 		{name: "task without a rank", files: map[string]string{tName: concept(strings.Replace(titled("A task without a rank"), "type: Playbook", "type: Task", 1), "# T\n")},
 			want: nil, noWant: []string{ruleCapsaW004}},
+		{name: "task addressee that is a list", files: map[string]string{tName: concept(strings.Replace(titled("A task with two addressees"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: [alice, bob]\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee on a second line", files: map[string]string{tName: concept(strings.Replace(titled("A task with a folded addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: |\n  alice\n  bob\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee with an upper-case letter", files: map[string]string{tName: concept(strings.Replace(titled("A task with an addressee in upper case"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: Alice\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee with a space", files: map[string]string{tName: concept(strings.Replace(titled("A task with two addressees on one line"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: alice bob\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee past the grammar's length", files: map[string]string{tName: concept(strings.Replace(titled("A task with a long addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: "+strings.Repeat("a", 65)+"\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W013"}},
+		{name: "task addressee that is one login", files: map[string]string{tName: concept(strings.Replace(titled("A task with an addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign: alice\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW013}},
+		{name: "task addressee that is empty", files: map[string]string{tName: concept(strings.Replace(titled("A task with no addressee"), "type: Playbook", "type: Task", 1)+"x-capsa-assign:\n", "# T\n")},
+			want: nil, noWant: []string{ruleCapsaW013}},
+		{name: "an addressee on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with addressees")+"x-capsa-assign: [alice, bob]\n", "# T\n")},
+			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW013}},
 		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a rank")+"x-capsa-rank: five\n", "# T\n")},
 			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW004}},
 
@@ -652,6 +668,50 @@ func TestLintMissingTargets(t *testing.T) {
 	}}}, rep.MissingTargets)
 }
 
+// A broken link's finding says where the link resolves from and to — the path the missing targets name — and,
+// when the link as written names a file of the bundle read from its root, the link from the root to write
+// instead: a link is read from the concept's own folder, and one that starts with / from the root. A concept at
+// the root keeps the short wording.
+func TestLintBrokenLinkSaysWhereItResolves(t *testing.T) {
+	const root = "---\nokf_version: \"0.3\"\n---\n# KB\n"
+	files := map[string]string{
+		indexName:            root,
+		"readme.md":          concept(titled("Read me"), "# Read me\n\nSee [gone](gone.md).\n"),
+		"coffee/roasting.md": concept(titled("Roasting coffee"), "# Roasting\n\n Beans.\n"),
+		"tea/cup.md":         concept(titled("A cup of tea"), "# Cup\n\n Tea.\n"),
+		"coffee/brew.md": concept(titled("Brewing coffee"), "# Brew\n\n"+
+			"See [a](coffee/roasting.md), [b](../gone/deep.md), [c](grind.md), [d](coffee/), [e](tea/cup.md) and [f](roasting.md).\n"),
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	messages := func(p string) []string {
+		var out []string
+		for _, f := range rep.Findings {
+			if f.Path == p && f.Rule == "OKF-I007" {
+				out = append(out, f.Message)
+			}
+		}
+		return out
+	}
+	assert.Equal(t, []string{`the link target "gone.md" is not in the bundle: knowledge that nobody has written yet (§6.1)`}, messages("readme.md"),
+		"a concept at the root: the link is the path")
+	assert.Equal(t, []string{
+		`the link target "coffee/roasting.md" resolves from coffee/ to "coffee/coffee/roasting.md", which is not in the bundle: knowledge that nobody has written yet (§6.1); ` +
+			`"coffee/roasting.md" is in the bundle: a link is read from the concept's own folder, so write "/coffee/roasting.md" — one that starts with / is read from the bundle's root`,
+		`the link target "../gone/deep.md" resolves from coffee/ to "gone/deep.md", which is not in the bundle: knowledge that nobody has written yet (§6.1)`,
+		`the link target "grind.md" resolves from coffee/ to "coffee/grind.md", which is not in the bundle: knowledge that nobody has written yet (§6.1)`,
+		`the link target "coffee/" resolves from coffee/ to "coffee/coffee", which is not in the bundle: knowledge that nobody has written yet (§6.1); ` +
+			`"coffee/" is in the bundle: a link is read from the concept's own folder, so write "/coffee/" — one that starts with / is read from the bundle's root`,
+		`the link target "tea/cup.md" resolves from coffee/ to "coffee/tea/cup.md", which is not in the bundle: knowledge that nobody has written yet (§6.1); ` +
+			`"tea/cup.md" is in the bundle: a link is read from the concept's own folder, so write "/tea/cup.md" — one that starts with / is read from the bundle's root`,
+	}, messages("coffee/brew.md"), "in the order of the links: each with the path it resolves to, and the link from the root to write where the one written names a file of the bundle")
+	targets := make([]string, 0, len(rep.MissingTargets))
+	for _, m := range rep.MissingTargets {
+		targets = append(targets, m.Target)
+	}
+	assert.Equal(t, []string{"coffee/coffee", "coffee/coffee/roasting.md", "coffee/grind.md", "coffee/tea/cup.md", "gone.md", "gone/deep.md"}, targets,
+		"the paths the findings name are the targets the report ranks")
+}
+
 // Hygiene is never an error: a bundle may be a mess and still conformant.
 func TestLintHygieneIsNeverAnError(t *testing.T) {
 	rep := lintFiles(t, map[string]string{
@@ -688,7 +748,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 62)
+	require.Len(t, rules, 63)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

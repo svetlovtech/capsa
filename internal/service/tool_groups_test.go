@@ -30,7 +30,7 @@ func TestToolGroupsApplyTheServersRuleToAHandBuiltList(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			svc := New(nil, nil, nil, Config{Tools: c.tools})
-			assert.Equal(t, c.want, svc.ToolGroups())
+			assert.Equal(t, c.want, svc.tokens.ToolGroups())
 			assert.Equal(t, c.tools, svc.cfg.Tools, "Config.Tools is not rewritten")
 		})
 	}

@@ -312,7 +312,7 @@ export default function JournalScreen() {
                   <th scope="col">Kind</th>
                   <th scope="col">Name</th>
                   <th scope="col">Actor</th>
-                  <th scope="col">Base</th>
+                  <th scope="col">Bundle</th>
                   <th scope="col">Outcome</th>
                   <th scope="col" className="num">ms</th>
                 </tr>

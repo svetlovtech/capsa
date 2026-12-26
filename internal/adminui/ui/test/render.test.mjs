@@ -18,12 +18,13 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
 import { merge } from '../src/board-data.js'
+import { ENGINE } from '../src/replay-flat.js'
 import { agentModel, applyEvent, buildReplay, frameAt, newFrame, NO_AGENT } from '../src/replay-data.js'
 
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Every login and slug below is invented for the test.
-const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/browse/notes/howto/run', '/browse/notes/howto/run?curator=1', '/map', '/map/notes', '/tree', '/tree/notes', '/tree/notes?prefix=deploy&depth=3', '/tree/notes?after=guides%2F', '/tree/%FF', '/hygiene', '/hygiene/notes', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/files', '/files/notes', '/reads', '/reads/notes', '/reads/notes?by=token', '/reads/notes?by=document&path=deploy/run', '/eval', '/eval/notes', '/eval/notes?result=regressed', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
+const ROUTES = ['/', '/search', '/browse', '/browse/notes', '/browse/notes/howto/run', '/browse/notes/howto/run?curator=1', '/map', '/map/notes', '/tree', '/tree/notes', '/tree/notes?prefix=deploy&depth=3', '/tree/notes?after=guides%2F', '/tree/%FF', '/hygiene', '/hygiene/notes', '/hygiene/notes/duplicates', '/base', '/base/notes', '/review', '/review/notes', '/trash', '/trash/notes', '/files', '/files/notes', '/reads', '/reads/notes', '/reads/notes?by=token', '/reads/notes?by=document&path=deploy/run', '/eval', '/eval/notes', '/eval/notes?result=regressed', '/board', '/board/notes', '/board?view=table', '/board/notes?view=table', '/logs', '/pulse', '/replay', '/replay/notes', '/journal', '/state', '/tokens', '/users', '/plugins', '/api', '/nope']
 const SESSIONS = [
   ['an administrator', { login: 'ada', role: 'admin' }],
   ['an owner', { login: 'mia', role: 'user', bases: [{ slug: 'notes', level: 'owner' }] }],
@@ -64,7 +65,9 @@ import { addressOf, routeOf } from '../../src/router.jsx'
 import { drawMap, FallbackLine } from '../../src/map.jsx'
 import AskCard from '../../src/replay-ask.jsx'
 import { agentModel, askOf, buildReplay, fetchedOf, frameAt, searchLanded, searchOnStage } from '../../src/replay-data.js'
-import { AgentSelect, Caption, Controls, Hover, ReplayFallback, figuresOf } from '../../src/replay.jsx'
+import { AgentSelect, Caption, Controls, Hover, ReplayFallback, SceneSelect, figuresOf } from '../../src/replay.jsx'
+import { ReplayExport } from '../../src/replay-export.jsx'
+export { FLAT_SCENE, choseScene, stageOf } from '../../src/replay-flat.js'
 import { Reader, Source, sourceAnswer, sourceName, sourceView } from '../../src/reader.jsx'
 import { CuratorBar, MassBar, MassDialog } from '../../src/browse.jsx'
 import { nextOf } from '../../src/curator-data.js'
@@ -234,6 +237,12 @@ export const agentOf = agentModel
 export function agentSelect(props) {
   return renderToString(createElement(AgentSelect, props)).replaceAll('<!-- -->', '')
 }
+export function sceneSelect(props) {
+  return renderToString(createElement(SceneSelect, props)).replaceAll('<!-- -->', '')
+}
+export function replayExport(props) {
+  return renderToString(createElement(ReplayExport, props))
+}
 export function hover(props) {
   return renderToString(createElement(Hover, props)).replaceAll('<!-- -->', '')
 }
@@ -301,7 +310,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.doesNotMatch(freshEmpty, /NaN|undefined|null/, 'no share is guessed')
   const freshCut = bundle.freshness({ answer: { documents: 30, stale: 3, malformed: 0, share: 0.1, bases_total: 3,
     bases: [{ slug: 'a', title: 'A', documents: 10, stale: 1, share: 0.1 }, { slug: 'b', title: 'B', documents: 10, stale: 1, share: 0.1 }] } })
-  assert.match(freshCut, /1 more base is not listed\./)
+  assert.match(freshCut, /1 more bundle is not listed\./)
   const refusedFreshness = bundle.freshness({ error: { status: 403, detail: 'no' } })
   assert.match(refusedFreshness, /capsa answered 403 for the freshness: no/)
   assert.match(bundle.freshness({}), /The freshness is asked of capsa\./)
@@ -794,6 +803,63 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const row = replay.slice(replay.indexOf('className="state-actions replay-filters"'))
   assert.ok(row.indexOf('Window') < row.indexOf('<AgentSelect ') && row.indexOf('<AgentSelect ') < row.indexOf('</div>'), 'beside the Window select')
   assert.match(row, /<AgentSelect choices=\{choices\} value=\{choice\} onChange=\{chooseAgent\} \/>/)
+  // The Replay's first render at /replay/notes — the logs of the bundle not
+  // read yet — carries no filters row for any session: the row, and its
+  // «Scene» select with it, come with the model.
+  for (const [who, me] of SESSIONS) assert.doesNotMatch(bundle.rendered(me, '/replay/notes'), /replay-filters|replay-scene/, `${who}: the row comes with the model`)
+  // The «Scene» select stands after the Agent select in the same row: 3D,
+  // the engine — the default — or 2D, the still's field. It shows the scene
+  // that stands: «2D» while the engine's answer forces the still's field.
+  assert.ok(row.indexOf('<AgentSelect ') < row.indexOf('<SceneSelect ') && row.indexOf('<SceneSelect ') < row.indexOf('</div>'), 'after the Agent select')
+  assert.match(row, /<SceneSelect value=\{shownScene\(scene, fallback\)\} onChange=\{chooseScene\} \/>/)
+  const sceneHtml = (value) => bundle.sceneSelect({ value, onChange() {} })
+  assert.equal(sceneHtml('3d'), '<label class="replay-window replay-scene">Scene <select><option value="3d" selected="">3D</option><option value="2d">2D</option></select></label>')
+  assert.equal(sceneHtml('2d'), '<label class="replay-window replay-scene">Scene <select><option value="3d">3D</option><option value="2d" selected="">2D</option></select></label>')
+  assert.equal((sceneHtml('3d').match(/<option /g) || []).length, 2, 'the two scenes alone')
+  assert.match(replay, /export const SceneSelect = memo\(function SceneSelect\(/, 'the control is a memo with stable props, as the Agent’s')
+  // The export stands after the Scene select in the same row: a group of two
+  // buttons — «Save a video» where the browser answers a mime, «Save a GIF»
+  // always — and the row comes with the model, the export with it. The stage
+  // handed over is the one paintRef paints: the still's until the engine is on.
+  assert.ok(row.indexOf('<SceneSelect ') < row.indexOf('<ReplayExport ') && row.indexOf('<ReplayExport ') < row.indexOf('</div>'), 'after the Scene select')
+  assert.match(row, /<ReplayExport slug=\{slug\} days=\{days\} clock=\{clock\} stage=\{engineOn \? stageOf\(scene, fallback\) : null\} still=\{canvasRef\} engine=\{stageRef\} box=\{box\} events=\{events\.length\} \/>/)
+  const stage = { slug: 'notes', days: 30, clock: { C: { playing: false }, speed: 1 }, stage: ENGINE, still: { current: null }, engine: { current: null }, box: { w: 1200, h: 700 }, events: 12 }
+  const exportHtml = (props) => bundle.replayExport(props)
+  assert.equal(exportHtml({ ...stage, video: 'video/webm;codecs=vp9' }), '<div class="replay-export" role="group" aria-label="Export"><button type="button">Save a video</button><button type="button">Save a GIF</button></div>')
+  // Where the browser records no video, one button stands and one line says so.
+  assert.equal(exportHtml({ ...stage, video: null }), '<div class="replay-export" role="group" aria-label="Export"><button type="button">Save a GIF</button></div><p class="state replay-export-note">This browser records no video; a GIF stands.</p>')
+  // Nothing to record — no event in the window, or no stage measured: both stand disabled.
+  assert.equal(exportHtml({ ...stage, events: 0, video: 'video/webm' }), '<div class="replay-export" role="group" aria-label="Export"><button type="button" disabled="">Save a video</button><button type="button" disabled="">Save a GIF</button></div>')
+  assert.match(replay, /import \{ ReplayExport \} from '\.\/replay-export\.jsx'\n/, 'the import is one line')
+  // The export asks no route, keeps nothing and styles nothing in a source.
+  const exportSrc = readFileSync(path.join(ui, 'src', 'replay-export.jsx'), 'utf8')
+  assert.doesNotMatch(exportSrc, /localStorage|sessionStorage|indexedDB|\bfetch\(|\bapi\./)
+  assert.doesNotMatch(exportSrc, /\sstyle=/)
+  assert.match(readFileSync(path.join(ui, 'src', 'replay-export.css'), 'utf8'), /\.state-actions\.replay-filters > \.replay-export-status,\n\.state-actions\.replay-filters > \.replay-export-note \{\n  flex-basis: 100%;\n  margin: 0;\n\}/)
+  // The stage is derived by replay-flat.js from the choice and the engine's
+  // answer — the one place the engine is gated. In 2D three is false: the
+  // engine's effect returns before its import, and its canvas and its
+  // written layer leave the tree. The chunk is imported at one line alone.
+  assert.match(replay, /const three = drawn && stageOf\(scene, fallback\) === ENGINE/)
+  assert.ok(replay.indexOf('if (!three || !stageRef.current || !layer.current) return undefined') < replay.indexOf("import('./graph3d/engine.js')"), 'the engine is imported behind the gate alone')
+  assert.equal((replay.match(/import\('\.\/graph3d\/engine\.js'\)/g) || []).length, 1, 'the Replay imports the engine’s chunk at one line alone')
+  assert.match(replay, /\{three && \(\s*<canvas\s*ref=\{stageRef\}/)
+  assert.match(replay, /\{three && <div ref=\{layer\}/)
+  // The choice is the page's memory — a state, as the Window's and the
+  // Agent's are: no storage, no address. A choice forgets the engine's
+  // answer, so the line under the controls stands by an answer alone; the
+  // flat scene by choice is said by the Help, in one sentence.
+  assert.match(replay, /const \[scene, setScene\] = useState\(SCENE_3D\)/)
+  assert.match(replay, /const chooseScene = \(value\) => \{\s*const next = choseScene\(value\)\s*setScene\(next\.scene\)\s*setFallback\(next\.fallback\)\s*\}/)
+  assert.doesNotMatch(replay, /localStorage|sessionStorage|history\.(push|replace)State/)
+  assert.match(replay, /\{fallback && <ReplayFallback reason=\{fallback\} \/>/)
+  assert.match(replay, /const flat = scene === SCENE_2D/)
+  assert.match(replay, /const ReplayHelp = memo\(function ReplayHelp\(\{ reduced, engineOn, flat, tasks \}\)/)
+  assert.match(replay, /\{flat \? ` \$\{FLAT_SCENE\}` : ''\}/)
+  assert.match(replay, /<ReplayHelp reduced=\{reduced\} engineOn=\{engineOn\} flat=\{flat\} tasks=\{model\.tasks\} \/>/)
+  assert.match(bundle.FLAT_SCENE, /Scene 2D draws the still’s field with the same events over it and asks no WebGL; the 3D scene adds/)
+  assert.deepEqual([bundle.stageOf('3d', null), bundle.stageOf('3d', 'webgl'), bundle.stageOf('2d', null)], ['engine', 'flat', 'flat'])
+  assert.deepEqual(bundle.choseScene('3d'), { scene: '3d', fallback: null })
   // A token may be called «all agents»: it is one actor, and the option of no agent is empty.
   const named = bundle.agentSelect({ choices: [{ name: 'all agents', events: 9, hue: 10 }], value: NO_AGENT, onChange() {} })
   assert.match(named, /^<label class="replay-window replay-agent">Agent <select><option value="" selected="">all agents<\/option><option value="all agents">all agents<\/option><\/select>/)
@@ -807,6 +873,7 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   const replayCss = readFileSync(path.join(ui, 'src', 'replay.css'), 'utf8')
   assert.match(replayCss, /\.state-actions\.replay-filters \{\n  flex-wrap: wrap;/)
   assert.match(replayCss, /\.replay-window\.replay-agent select \{[^}]*max-width: 100%;/)
+  assert.match(replayCss, /\.replay-window\.replay-scene \{\n  white-space: nowrap;\n\}/)
   assert.match(replay, /const model = useMemo\(\(\) => agentModel\(q\.data, agent\), \[q\.data, agent\]\)/, 'the filter is the model’s, made for the choice alone')
   assert.match(replay, /const choices = useMemo\(\(\) => agentChoices\(q\.data\), \[q\.data\]\)/, 'the choices are made for the window’s model alone')
   assert.match(replay, /export const AgentSelect = memo\(function AgentSelect\(/, 'the control is a memo with stable props')
@@ -887,13 +954,13 @@ test('every screen renders for an administrator, an owner, a writer and a reader
   assert.match(rows, /<span class="miss-words"><a href="\/admin\/search">when do the proofs have to be checked<\/a><\/span>/)
   assert.match(rows, /<a href="\/admin\/browse\/guide" class="miss-bundle"><svg[\s\S]*?<\/svg>guide<\/a>/)
   assert.match(rows, /<span>asked <span class="num">4<\/span> times<\/span><span class="miss-outcome">found nothing<\/span>/)
-  assert.match(rows, /<span class="miss-bundle">every base<\/span>/)
+  assert.match(rows, /<span class="miss-bundle">every bundle<\/span>/)
   assert.match(rows, /<span>asked <span class="num">1<\/span> time<\/span><span class="miss-outcome">a weak answer · 3 hits<\/span>/)
   // A base deleted after the search was logged is said so: the row is not of
   // every base, and it is no way to a catalogue.
   const gone = misses({ ...window, empty: 0, weak: 0, words: 1, rows: [{ query: 'roll back', bundle_gone: true, mode: 'fts', times: 1, results: 0, last_at: '2026-01-07T09:00:00Z' }] })
   assert.match(gone, /<span class="miss-bundle">a deleted base<\/span>/)
-  assert.doesNotMatch(gone, /every base|href="\/admin\/browse\//)
+  assert.doesNotMatch(gone, /every bundle|href="\/admin\/browse\//)
   // Nothing of the page's own — a comment, a note of the code — is a row's text.
   assert.doesNotMatch(rows, /\/\//)
   // A row keeps no token's id, no hit and no latency: none is in the list.

@@ -15,7 +15,11 @@ import (
 // search's signal when it had one.
 func ask(t *testing.T, r store.Store, query, bundle string, results int, low *bool) {
 	t.Helper()
-	require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, query, bundle, modeFTS, time.Millisecond, results, nil, nil, low))
+	var marks *store.QueryLogMarks
+	if low != nil {
+		marks = &store.QueryLogMarks{LowConfidence: *low}
+	}
+	require.NoError(t, r.QueryLog(t.Context(), "", toolMemorySearch, query, bundle, modeFTS, time.Millisecond, results, nil, nil, marks))
 }
 
 // loggedAsk is one ask of a test's table: the words, what it answered and the search's signal when it had one.

@@ -32,7 +32,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
 	mint := func(name string, scopes, bundles []string) string {
-		plaintext, _, err := svc.CreateToken(t.Context(), "test", name, scopes, bundles)
+		plaintext, _, err := svc.Tokens().CreateToken(t.Context(), "test", name, scopes, bundles)
 		require.NoError(t, err)
 		return plaintext
 	}
@@ -42,7 +42,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		writer: mint("writer", []string{store.ScopeWrite}, nil),
 		other:  mint("other", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"}),
 	}
-	tok, err := svc.Authenticate(t.Context(), f.writer)
+	tok, err := svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	for _, slug := range []string{"ops", "else"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\nДеплой\nШаг один.\n")
@@ -269,7 +269,8 @@ func TestV1BundleRestriction(t *testing.T) {
 		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
 		"PUT /bundles/{slug}/files/{path...}", "GET /bundles/{slug}/files/{sha256}", "POST /bundles/{slug}/files",
 		"GET /bundles/{slug}/assets/{path...}",
-		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/review",
+		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/hygiene/duplicates",
+		"GET /bundles/{slug}/review",
 		"GET /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim",
 		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
 		"POST /bundles/{slug}/tasks/fail", "POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel",
@@ -277,7 +278,7 @@ func TestV1BundleRestriction(t *testing.T) {
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 33, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 34, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
@@ -305,15 +306,16 @@ func TestV1BundleRestriction(t *testing.T) {
 // every token alike: its credential is the signature, not a scope.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
-	// The tree's index of /api/v1: 19 reads and 18 writes of a scope, and two
+	// The tree's index of /api/v1: 20 reads and 18 writes of a scope, and two
 	// of none — the webhook's lines, GET and POST /hooks/dropbox. The trash's
-	// listing, GET /bundles/{slug}/trash, and an asset's read, GET
-	// /bundles/{slug}/assets/{path}, are among the reads; the upload of a file
-	// as an asset, POST /bundles/{slug}/files, among the writes.
+	// listing, GET /bundles/{slug}/trash, an asset's read, GET
+	// /bundles/{slug}/assets/{path}, and the page of duplicates, GET
+	// /bundles/{slug}/hygiene/duplicates, are among the reads; the upload of a
+	// file as an asset, POST /bundles/{slug}/files, among the writes.
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 19, 18}, {"reader", f.reader, 19, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 19, 18}} {
+	}{{"full", f.full, 20, 18}, {"reader", f.reader, 20, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 20, 18}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
@@ -356,7 +358,7 @@ func TestV1Actor(t *testing.T) {
 	f := newV1Fix(t)
 	r := call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.full, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг два.\n"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	page, err := f.svc.ConceptVersions(t.Context(), tok, "ops", "howto/x", 0, 0)
 	require.NoError(t, err)
