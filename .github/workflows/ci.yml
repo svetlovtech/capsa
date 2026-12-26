@@ -264,16 +264,13 @@ jobs:
   # Cross-platform compile gate: every platform the release ships.
   # -------------------------------------------------------------------------
   build:
-    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    # One job over the six targets: the matrix ran six jobs of about 0.7 minutes
+    # each, most of it checkout and setup-go; they ran beside each other, so the wall is unchanged.
+    name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        goos: [linux, darwin, windows]
-        goarch: [amd64, arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -286,11 +283,11 @@ jobs:
           cache: true
 
       - name: Build
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: go build ./...
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            echo "== $target"
+            GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -p 1 -o /dev/null ./... || exit 1
+          done
 
   # -------------------------------------------------------------------------
   # The packages tested without a server on the three systems the release
