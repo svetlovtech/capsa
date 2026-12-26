@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -14,7 +15,8 @@ import (
 // The word search's normalisation (CAPSA_FTS_NORM, on by default). The word search's plain index, over a chunk's
 // text as written, is without stemming and names no language, so a Russian question in another case than the
 // document finds it by the luck of an exact form.
-// With the setting on, a chunk's normalised heading and text stand in text_norm, under a BM25 index of its own, and
+// With the setting on, a chunk's normalised heading and text stand in text_norm — and its concept's title in those of
+// the first chunk alone —, under a BM25 index of its own, and
 // the word search asks of that column, the query made by the same normaliser — once no chunk of the database
 // waits for its column. A chunk written while the setting was off is found through its text until the pass has
 // reached it, so no search finds less than it did before the setting came on; one made by the rule before an
@@ -44,24 +46,43 @@ const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks k JOIN concepts c ON c.
 const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
 
 // chunksWithoutNormSQL is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
-// another rule's: their concept, ordinal, heading and text.
-const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(k.data->>'heading', ''), k.text
+// another rule's: their concept, ordinal, the concept's title, the heading and the text.
+const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(c.data->>'title', ''), COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
 	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.text_norm IS NULL OR k.norm_rule <> $2)
 	ORDER BY c.key, k.ord`
 
-// setTextNormSQL is one statement of a fill: each chunk named takes its normalised heading and text and the rule they
-// were made by, only while it has none or another rule's — and only while the row still holds the heading and the
-// text the pass read, sent back beside the words: a chunk a write put another text at, between the read and this
-// statement, is left as that write did — waiting — and the next pass reads it again. The count is the chunks it set.
+// setTextNormSQL is one statement of a fill, the second of its transaction (holdConceptsSQL is the first): each chunk
+// named takes its normalised words and the rule they were made by, only while it has none or another rule's — and only
+// while the row still holds the heading and the text the pass read, sent back beside the words, and its concept the title
+// the pass read: a chunk a write put another text at, or a concept another title, between the read and this statement, is
+// left as that write did — waiting — and the next pass reads it again. The concept's row is held FOR SHARE first: a
+// statement's snapshot is its own, and a row re-read after a wait is re-checked alone, so without that hold the title
+// compared would be the snapshot's. The count is the chunks it set.
 const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $6
-	FROM unnest($1::bigint[], $2::int[], $3::text[], $4::text[], $5::text[]) AS v(concept_id, ord, norm, heading, text)
-	WHERE k.concept_id = v.concept_id AND k.ord = v.ord AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text
-		AND (k.text_norm IS NULL OR k.norm_rule <> $6)`
+	FROM concepts c, unnest($1::bigint[], $2::int[], $3::text[], $4::text[], $5::text[], $7::text[]) AS v(concept_id, ord, norm, heading, text, title)
+	WHERE c.id = k.concept_id AND COALESCE(c.data->>'title', '') = v.title AND k.concept_id = v.concept_id AND k.ord = v.ord
+		AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text AND (k.text_norm IS NULL OR k.norm_rule <> $6)`
 
-// normChunkText is the text_norm of a chunk: its heading and its text, normalised by a rule. The heading is in it, although
-// the index over text never held it: the index over text_norm is this column's own.
-func normChunkText(heading, text string, rule NormRule) string {
+// holdConceptsSQL is the first statement of a fill's transaction: the rows of the batch's concepts, each once, in id
+// order, held FOR SHARE to the commit — the writer's order, a concept's row before its chunks (changeConcept). A write
+// that changed a title and holds its concept makes the fill wait, and the statement that follows takes its snapshot
+// after that commit; a write that comes after waits for the fill, and by its setting clears the words or makes the new
+// ones itself.
+const holdConceptsSQL = `SELECT id FROM concepts WHERE id = ANY($1::bigint[]) ORDER BY id FOR SHARE`
+
+// firstChunkOrd is the ordinal of a concept's first chunk: the chunker numbers a body's sections from 0.
+const firstChunkOrd = 0
+
+// normChunkText is the text_norm of a chunk: its heading and its text, normalised by a rule — and, for the first chunk
+// alone, the concept's title before them, as the frontmatter holds it: folded and cut by the normaliser as every word
+// is, and never beyond the first chunk, where the index would count a term it has already. The write (writeChunks) and
+// the pass (setTextNorm) make a chunk's words here and nowhere else, so the two give one text_norm. The heading is in
+// it, although the index over text never held it: the index over text_norm is this column's own.
+func normChunkText(title, heading, text string, ord int, rule NormRule) string {
+	if ord == firstChunkOrd {
+		return normWordsBy(title+"\n"+heading+"\n"+text, rule)
+	}
 	return normWordsBy(heading+"\n"+text, rule)
 }
 
@@ -116,6 +137,11 @@ const (
 	// rule before it was made with the article's letters counted in every length of the definition, and is made
 	// again by the pass.
 	NormRuleArArticle
+	// NormRuleFirstTitle is NormRuleArArticle, and a concept's title — the frontmatter's — is among the words of its
+	// first chunk alone, the one of the least ordinal: a title that stands in the frontmatter alone is in no
+	// chunk's text, and was found by no word search. It is the store's rule: a base made under the rule before it
+	// was made without the title, and is made again by the pass.
+	NormRuleFirstTitle
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
@@ -347,14 +373,14 @@ func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-// normColumns is a new chunk's text_norm and the rule it was made by: the heading and the text normalised under the
-// rule a write carries; under the zero rule — the normalisation off — the column is empty and the rule is the
-// first one's, the column's default: nothing was made.
-func normColumns(of NormRule, heading, text string) (norm *string, rule int16) {
+// normColumns is a new chunk's text_norm and the rule it was made by: the title, the heading and the text normalised
+// under the rule a write carries (normChunkText); under the zero rule — the normalisation off — the column is empty
+// and the rule is the first one's, the column's default: nothing was made.
+func normColumns(of NormRule, title, heading, text string, ord int) (norm *string, rule int16) {
 	if of == 0 {
 		return nil, int16(NormRuleWhole)
 	}
-	n := normChunkText(heading, text, of)
+	n := normChunkText(title, heading, text, ord, of)
 	return &n, int16(of)
 }
 
@@ -431,11 +457,12 @@ func (s *Store) fillPage(ctx context.Context, after string, limit int) (ids []in
 	return ids, last, mapErr(rows.Err())
 }
 
-// normChunk is a chunk a fill reads: where it is, and the heading and the text it normalises — and sends back, as
-// the proof that the row it writes on is the one it read.
+// normChunk is a chunk a fill reads: where it is, and its concept's title, the heading and the text it normalises —
+// and sends back, as the proof that the row it writes on is the one it read.
 type normChunk struct {
 	conceptID int64
 	ord       int
+	title     string
 	heading   string
 	text      string
 }
@@ -451,7 +478,7 @@ func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk
 	var out []normChunk
 	for rows.Next() {
 		var c normChunk
-		if err := rows.Scan(&c.conceptID, &c.ord, &c.heading, &c.text); err != nil {
+		if err := rows.Scan(&c.conceptID, &c.ord, &c.title, &c.heading, &c.text); err != nil {
 			return nil, fmt.Errorf("fill normalised words: %w", mapErr(err))
 		}
 		out = append(out, c)
@@ -459,23 +486,53 @@ func (s *Store) chunksWithoutNorm(ctx context.Context, ids []int64) ([]normChunk
 	return out, mapErr(rows.Err())
 }
 
-// setTextNorm is one statement of a fill on a batch of chunks: each takes the words of the heading and the text
-// read, and only a row that still holds them (setTextNormSQL). The count is the chunks it set — a chunk rewritten
-// meanwhile is not in it.
+// setTextNorm is one transaction of a fill on a batch of chunks: the rows of the batch's concepts are held FOR SHARE
+// first (holdConceptsSQL), then each chunk takes the words of the title, the heading and the text read, and only a
+// row that still holds them (setTextNormSQL). The count is the chunks it set — a chunk rewritten meanwhile, or whose
+// concept took another title, is not in it.
 func (s *Store) setTextNorm(ctx context.Context, batch []normChunk) (int, error) {
 	ids := make([]int64, len(batch))
 	ords := make([]int, len(batch))
 	norms := make([]string, len(batch))
 	headings := make([]string, len(batch))
 	texts := make([]string, len(batch))
+	titles := make([]string, len(batch))
+	held, seen := make([]int64, 0, len(batch)), make(map[int64]bool, len(batch))
 	for i, c := range batch {
-		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.heading, c.text, s.normRule)
-		headings[i], texts[i] = c.heading, c.text
+		ids[i], ords[i], norms[i] = c.conceptID, c.ord, normChunkText(c.title, c.heading, c.text, c.ord, s.normRule)
+		headings[i], texts[i], titles[i] = c.heading, c.text, c.title
+		if !seen[c.conceptID] {
+			seen[c.conceptID] = true
+			held = append(held, c.conceptID)
+		}
 	}
-	res, err := s.db.ExecContext(ctx, setTextNormSQL, ids, ords, norms, headings, texts, int16(s.normRule))
+	var set int64
+	err := s.transact(ctx, func(tx *sql.Tx) error {
+		if err := holdConcepts(ctx, tx, held); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, setTextNormSQL, ids, ords, norms, headings, texts, int16(s.normRule), titles)
+		if err != nil {
+			return mapErr(err)
+		}
+		set, err = res.RowsAffected()
+		return mapErr(err)
+	})
 	if err != nil {
-		return 0, fmt.Errorf("fill normalised words: %w", mapErr(err))
+		return 0, fmt.Errorf("fill normalised words: %w", err)
 	}
-	n, err := res.RowsAffected()
-	return int(n), mapErr(err)
+	return int(set), nil
+}
+
+// holdConcepts is the first statement of a fill's transaction: the rows of the concepts are taken FOR SHARE, each once
+// and in id order, and read to the statement's end — the share stands to the transaction's end, past the rows.
+func holdConcepts(ctx context.Context, tx *sql.Tx, ids []int64) error {
+	rows, err := tx.QueryContext(ctx, holdConceptsSQL, ids)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+	}
+	return mapErr(rows.Err())
 }
