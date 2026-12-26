@@ -86,8 +86,9 @@ jobs:
           exit 1
 
       # Cold: the modules are downloaded and everything is compiled. Warm: the
-      # same command again after one file of the main package is touched — its
-      # package compiled again and the binary linked.
+      # same command again after the main package's file changes by one empty
+      # line — the cache of Go is keyed by content, so a touch alone builds
+      # nothing — its package compiled again and the binary linked.
       - name: Build capsa — cold, then warm
         id: go
         run: |
@@ -98,15 +99,16 @@ jobs:
           build
           end=$(date +%s%N)
           echo "cold=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
-          touch cmd/capsa/main.go
+          printf '\n' >> cmd/capsa/main.go
           start=$(date +%s%N)
           build
           end=$(date +%s%N)
           echo "warm=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
 
       # Cold: the index, the crates and everything compiled. Warm: the same
-      # command again after the crate's source is touched. The committed lock
-      # must be the one the build used, and the crates are printed for the record.
+      # command again after the crate's source changes by one empty line, as
+      # capsa's does. The committed lock must be the one the build used, and
+      # the crates are printed for the record.
       - name: Build the skeleton — cold, then warm
         id: rs
         working-directory: experiment/serve-rs
@@ -117,7 +119,7 @@ jobs:
           cargo build --release
           end=$(date +%s%N)
           echo "cold=$(secs "$start" "$end")" >> "$GITHUB_OUTPUT"
-          touch src/main.rs
+          printf '\n' >> src/main.rs
           start=$(date +%s%N)
           cargo build --release
           end=$(date +%s%N)
