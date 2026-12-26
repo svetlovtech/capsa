@@ -38,22 +38,28 @@ const normRefreshEvery = 30 * time.Second
 
 // aChunkWaits is the one statement the store knows a waiting chunk by — no normalised words, or words made by
 // another rule than the store's: it stops at the first. It asks of the live concepts alone, as the fill does: a
-// chunk of the trash is nobody's to make, and is counted again when its concept is brought back.
+// chunk of the trash is nobody's to make, and is counted again when its concept is brought back. The search counts
+// a chunk of a newer rule as waiting too, and reads the text as written while one stands: an older binary never
+// ranks a newer rule's words with its own normaliser — the pass alone leaves them alone (chunksWithoutNormSQL).
 const aChunkWaits = `SELECT EXISTS (SELECT 1 FROM chunks k JOIN concepts c ON c.id = k.concept_id AND c.deleted_at IS NULL
 	WHERE k.text_norm IS NULL OR k.norm_rule <> $1)`
 
 // pageOfConcepts is the concepts of one page of a fill: their keys after the cursor, in key order.
 const pageOfConcepts = `SELECT c.id, c.key FROM concepts c WHERE c.key > $1 ORDER BY c.key LIMIT $2`
 
-// chunksWithoutNormSQL is the chunks of a page's concepts that wait for their normalised words under a rule — none, or
-// another rule's: their concept, ordinal, the concept's title, the heading and the text.
+// chunksWithoutNormSQL is the chunks of a page's concepts that the pass makes again — no normalised words, or words
+// made by an OLDER rule than the store's: their concept, ordinal, the concept's title, the heading and the text. A
+// chunk made by a newer rule is left as it is: were it taken, a server on the rule before would make again what a
+// newer binary wrote, and the two passes would undo each other for as long as both ran, each over the whole base.
+// The comparison holds while a new rule stands above the last, as each one has.
 const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(c.data->>'title', ''), COALESCE(k.data->>'heading', ''), k.text
 	FROM chunks k JOIN concepts c ON c.id = k.concept_id
-	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.text_norm IS NULL OR k.norm_rule <> $2)
+	WHERE c.id = ANY($1::bigint[]) AND c.deleted_at IS NULL AND (k.text_norm IS NULL OR k.norm_rule < $2)
 	ORDER BY c.key, k.ord`
 
 // setTextNormSQL is one statement of a fill, the second of its transaction (holdConceptsSQL is the first): each chunk
-// named takes its normalised words and the rule they were made by, only while it has none or another rule's — and only
+// named takes its normalised words and the rule they were made by, only while it has none or an older rule's — a chunk
+// of a newer rule's is left as it is (chunksWithoutNormSQL) — and only
 // while the row still holds the heading and the text the pass read, sent back beside the words, and its concept the title
 // the pass read: a chunk a write put another text at, or a concept another title, between the read and this statement, is
 // left as that write did — waiting — and the next pass reads it again. The concept's row is held FOR SHARE first: a
@@ -62,7 +68,7 @@ const chunksWithoutNormSQL = `SELECT k.concept_id, k.ord, COALESCE(c.data->>'tit
 const setTextNormSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $6
 	FROM concepts c, unnest($1::bigint[], $2::int[], $3::text[], $4::text[], $5::text[], $7::text[]) AS v(concept_id, ord, norm, heading, text, title)
 	WHERE c.id = k.concept_id AND COALESCE(c.data->>'title', '') = v.title AND k.concept_id = v.concept_id AND k.ord = v.ord
-		AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text AND (k.text_norm IS NULL OR k.norm_rule <> $6)`
+		AND COALESCE(k.data->>'heading', '') = v.heading AND k.text = v.text AND (k.text_norm IS NULL OR k.norm_rule < $6)`
 
 // holdConceptsSQL is the first statement of a fill's transaction: the rows of the batch's concepts, each once, in id
 // order, held FOR SHARE to the commit — the writer's order, a concept's row before its chunks (changeConcept). A write
@@ -98,9 +104,9 @@ func isTermRune(r rune) bool {
 func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
 
 // NormRule is the rule the normalised words are made by. A chunk's text_norm is made by one, the column
-// norm_rule says which, and the store asks it before its word search reads that column: a base made by another
-// rule is made again by the pass, and until then the search reads a chunk's text. The zero value is no rule: a
-// write carries no normalised words at all.
+// norm_rule says which, and the store asks it before its word search reads that column: a base made by an older
+// rule is made again by the pass, one made by a newer rule is left as it is, and until the pass has reached it the
+// search reads a chunk's text. The zero value is no rule: a write carries no normalised words at all.
 type NormRule int16
 
 const (
@@ -359,9 +365,11 @@ func (s *Store) broughtBack() {
 }
 
 // CountChunksWithoutNorm is how many chunks of the whole database wait for its normalised words under the store's
-// rule: those a write left while the normalisation was off, and those made by another rule — the pass has reached
-// neither. The live concepts' alone, as the fill reads them: a concept in the trash is not counted, and is again
-// when it is brought back. The store keeps the same answer for its searches.
+// rule: those a write left while the normalisation was off, and those made by another rule — the older ones the pass
+// has not reached, and the newer ones it leaves. It is the search's count (aChunkWaits), not the pass's: a chunk of a
+// newer rule is counted here and read through its text, and is never made again. The live concepts' alone, as the fill
+// reads them: a concept in the trash is not counted, and is again when it is brought back. The store keeps the same
+// answer for its searches.
 func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 	var n int64
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id AND c.deleted_at IS NULL
