@@ -137,7 +137,7 @@ test('a fold of the diff keeps its node when it opens: its key is its number, an
   assert.match(line, /aria-hidden="true"/)
   // The versions are compared by the two routes that exist: no other is asked.
   const versions = jsx.slice(jsx.indexOf('function Versions('), jsx.indexOf('// Facts are'))
-  assert.match(versions, /\/versions\/\$\{encPath\(view\.path\)\}/)
+  assert.match(versions, /\/versions\/\$\{encKey\(view\.path\)\}/)
   assert.equal((versions.match(/\/version\/\$\{/g) || []).length, 2)
   assert.match(versions, /\{may && one\.data\.version !== view\.version && \(/)
 })
@@ -152,10 +152,20 @@ test('the catalogue reads at its width: the filters are a row above the two pane
   assert.ok(page.indexOf('className="filters cat-filters"', bar) < panes, 'the filters are in the bar')
   assert.match(page, /className="filters cat-filters"[^>]*onSubmit/, 'the filters stay a form: Enter applies the prefix')
   // Path and Status share the first cell: the chip is never a column a narrow pane hides.
+  // The span is two in both modes: the curator's checkbox is its own column, in the head and in every row.
   assert.match(page, /<td colSpan=\{2\}[^>]*>\s*<div className="cat-cell">\s*<Link[^>]*>[\s\S]*?<Chip status=\{c\.status\} type=\{c\.type\} \/>\s*<span className="cat-path mono"/)
   const first = rule(css, '.catalogue-table td:first-child')
   assert.match(first, /min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\)/, 'the first cell holds thirty-six characters of the mono')
   assert.match(first, /font-family: var\(--font-mono\)/)
+  // In the curator's mode the checkbox's cell is the first of a row: it is compact and scrolls with the table,
+  // and the document's cell beside it takes the first cell's place — sticky at the edge, the same least width
+  // and mono. The rules are read by their text, the shared one first.
+  const curator = source('curator.css')
+  assert.match(rule(curator, '.catalogue-table.table td.curator-check'), /min-width: 2\.25rem/)
+  assert.match(rule(curator, '.catalogue-table.table td.curator-check'), /position: static/)
+  assert.match(curator, /th\.curator-check \+ th,\n\.catalogue-table\.table td\.curator-check \+ td \{\n  position: sticky;\n  left: 0;/, 'the Path header and the document cell stay at the edge')
+  assert.match(curator, /\.catalogue-table\.table td\.curator-check \+ td \{\n  min-width: calc\(36ch \+ 2 \* var\(--cell-pad\)\);\n  font-family: var\(--font-mono\);/, 'the path column’s least width, in the mono’s characters')
+  assert.match(curator, /@container \(width < 21rem\) \{\n  \.catalogue-table\.table td\.curator-check \+ td \{\n    min-width: 7rem;/, 'under 21rem the document cell gives its width back, as the first cell does outside the mode')
   assert.match(rule(css, '.catalogue-table .cat-cell > a'), /font-family: var\(--font-body\)[\s\S]*font-size: 1rem/, 'a title is in the sans at the root size')
   assert.match(rule(css, '.catalogue-table .cat-path'), /font-size: var\(--text-base\)[\s\S]*white-space: nowrap/, 'a path is in the mono, on one line')
   assert.match(rule(css, '.catalogue-table .cat-cell > .chip'), /justify-self: end/, 'the chip at the row\u2019s right')
@@ -176,9 +186,9 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   const page = source('browse.jsx')
   const css = source('browse.css')
   // The glance is the catalogue’s child: drawn for a base the session holds alone, as a function of the rows read.
-  const catalogue = page.indexOf('{given && <Catalogue')
-  assert.ok(catalogue >= 0 && /\{main\}<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
-  assert.match(page, /children\(q\.data \? read : null, goFolder, prefix\)/, 'the rows are null while the listing is unread or failed')
+  const catalogue = page.indexOf('{given &&')
+  assert.ok(catalogue >= 0 && /<Catalogue[\s\S]*?\{main\}\s*<\/Catalogue>/.test(page.slice(catalogue)), 'the pane is the catalogue’s child')
+  assert.match(page, /children\(q\.data \? read : null, goFolder, prefix, q\.data \? rows : null\)/, 'the rows are null while the listing is unread or failed')
   assert.match(page, /main = \(rows, goFolder, prefix\) => \(\s*<Glance/)
   // «Nothing open» is the line of a base the session is not given alone.
   assert.match(page, /else if \(!given\)\s*main = \(\s*<div className="doc-placeholder">/)
@@ -207,8 +217,171 @@ test('the base at a glance is the right pane on arrival: the record, the counts,
   assert.match(rule(css, '.glance h3'), /text-transform: uppercase/)
 })
 
-test('a candidate’s path in the review breaks between its segments alone: a segment is one line and scrolls inside its box', () => {
+test('a path in the review breaks between its segments alone: a segment is one line and scrolls inside its box, a source’s path too, and the list’s control is a class of its own', () => {
   const css = source('review.css')
+  const jsx = source('review.jsx')
   assert.match(rule(css, '.rev-seg'), /white-space: nowrap/)
   assert.match(rule(css, '.rev-seg'), /overflow-x: auto/)
+  assert.doesNotMatch(rule(css, '.rev-seg'), /display: grid/, 'the control’s grid is not a segment’s')
+  assert.match(rule(css, '.rev-switch'), /display: grid/)
+  // A source’s path in the list and in the dialog of a mark is drawn a segment a box, and the list cuts none of it.
+  assert.doesNotMatch(rule(css, '.rev-sources li'), /overflow-wrap: anywhere/)
+  const link = '<Link className="rev-path" to={`/browse/${enc(slug)}/${encPath(s.path)}`}>'
+  const at = jsx.indexOf(link)
+  assert.ok(at >= 0 && /^\s*\{pathSegments\(s\.path\)\}/.test(jsx.slice(at + link.length, at + link.length + 60)), 'a source’s path on a candidate is drawn a segment a box')
+  assert.match(jsx, /<span className="rev-path">\{pathSegments\(s\.path\)\}<\/span>/)
+  // A mark refused because a revision moved since the page was read (409) closes the dialog and reads the candidate again.
+  assert.match(jsx, /e\.status === 409[\s\S]{0,80}onStale\(\)/)
+  // A mark saved after one that was refused clears the conflict the page showed — that refusal alone: the
+  // success handler keeps the failure of a clear (review-data.test.mjs tries what errorAfterMark answers).
+  assert.match(jsx, /const marked = \(\) => \{[\s\S]{0,320}setMarkError\(errorAfterMark\)/)
+  assert.match(jsx, /setMarkError\(refusedMark\(\)\)/, 'a refusal of a mark is told apart by refusedMark')
+  assert.doesNotMatch(jsx, /setMarkError\(\{ status: 409/)
+})
+
+test('a card of the gallery is asked for when the session is given its base while the card is in view: the grant is in what re-runs the watch, and it is read before every read', () => {
+  const jsx = source('gallery.jsx')
+  const head = 'useEffect(() => watch(canvas.current, card.slug, index), '
+  const at = jsx.indexOf(head)
+  assert.ok(at >= 0, 'the canvas is watched by an effect')
+  const from = at + head.length
+  assert.equal(jsx.slice(from, jsx.indexOf(']', from) + 1), '[card.slug, index, failed, card.given]', 'a grant that moves watches the canvas again, and the observer tells at once whether the card is in view')
+  // And nothing is asked of a base the session is not given — by a card that
+  // comes into view or by a retry: both read the grant through the one function.
+  assert.match(jsx, /seenRef\.current = \(slug, index\) => \{\n\s+if \(!mayAsk\(cards, slug, index\)\) return\n\s+setSt/)
+  assert.match(jsx, /const retry = \(slug, index\) => \{\n\s+if \(!mayAsk\(cards, slug, index\)\) return\n\s+laid\.current\.delete\(slug\)/, 'a retry reads the grant before it clears the card and asks')
+  // A card not given is never a failed one, whatever its last read did: no retry is offered where it could only ask for the base.
+  assert.match(jsx, /const failed = card\.given && \(read\?\.status === 'failed' \|\| layout\?\.status === 'failed'\)/)
+  assert.match(jsx, /\{failed && \(\s*<button type="button" className="btn btn-quiet gallery-retry"/)
+})
+
+test('a card of the gallery whose observation ends takes its waiting read out of the line, in both of watch’s branches — and the call is the one a card leaving the view makes', () => {
+  const jsx = source('gallery.jsx')
+  const at = jsx.indexOf('const watch = (element, slug, index) => {')
+  assert.ok(at >= 0, 'watch is the gallery’s')
+  const watch = jsx.slice(at, jsx.indexOf('\n  return (\n    <ul className="gallery"', at))
+  // One call: unobserve tells nothing, so the end of an observation is what takes the read out.
+  assert.match(watch, /const drop = \(\) => queue\.current\.drop\(slug\)\n/)
+  assert.match(watch, /left: drop \}/, 'a card that leaves the view')
+  // Without the observer the cleanup is that call alone; with it, the cleanup ends by it.
+  assert.match(watch, /seenRef\.current\(slug, index\)\n\s+return drop\n/)
+  assert.match(watch, /watcher\.current\?\.unobserve\(element\)\n\s+drop\(\)\n/)
+})
+
+test('a card of the gallery keeps its slug on one line — cut with an ellipsis, never broken — and its title, its line and what capsa answered wrap', () => {
+  const css = source('map.css')
+  const slug = rule(css, '.gallery-slug')
+  assert.match(slug, /white-space: nowrap/)
+  assert.match(slug, /overflow: hidden/)
+  assert.match(slug, /text-overflow: ellipsis/)
+  assert.doesNotMatch(slug, /overflow-wrap/)
+  assert.match(css, /\.gallery-title,\n\.gallery-line,\n\.gallery-why \{\n  margin: 0 var\(--space-3\);\n  overflow-wrap: anywhere;\n\}/)
+  assert.doesNotMatch(css, /\.gallery-slug,\n/, 'the slug stands in no rule that wraps')
+})
+
+test('the tour’s caption keeps its counts under a long title: the title is cut on a row of its own, the counts stand under it and wrap', () => {
+  const css = source('map.css')
+  const caption = rule(css, '.graph-caption')
+  assert.match(caption, /overflow-wrap: anywhere/)
+  assert.doesNotMatch(caption, /nowrap/, 'the caption itself clips nothing on one line')
+  const title = rule(css, '.graph-caption strong')
+  assert.match(title, /display: block/)
+  assert.match(title, /white-space: nowrap/)
+  assert.match(title, /text-overflow: ellipsis/)
+  assert.match(title, /overflow: hidden/)
+  assert.match(source('map.jsx'), /<p className="graph-caption" role="status">\s*<strong>\{stop\.title\}<\/strong> — \{stop\.line\}\s*<\/p>/, 'the counts follow the title as text of their own')
+})
+
+test('the legend’s key of a path is the accent’s dot: its rule stands after .map-key, whose ink won when it stood before', () => {
+  const css = source('map.css')
+  assert.match(rule(css, '.map-key-path'), /background: var\(--color-accent\)/)
+  assert.ok(css.indexOf('\n.map-key-path {') > css.indexOf('\n.map-key {'), 'after the key’s own rule, of the same weight')
+  assert.match(source('map.jsx'), /<span className="map-key map-key-path" aria-hidden="true" \/>/, 'the key is a .map-key with the path’s class beside')
+})
+
+test('a path’s caption is never wider than the page: a title wraps where it must, and a star without a title is its path — breaking between its segments alone, a wide one scrolling inside its own hop, which the caption never clips', () => {
+  const css = source('map.css')
+  // The run of the hops may be narrower than what it says: a flex item shrinks to the caption.
+  const run = rule(css, '.map-path > span')
+  assert.match(run, /min-width: 0/)
+  assert.match(run, /max-width: 100%/)
+  assert.match(rule(css, '.map-path-hop'), /overflow-wrap: anywhere/, 'a long title wraps')
+  // A path breaks between its segments alone, as the reader’s does (.map-reader-path), and a wide one
+  // scrolls inside the hop — the hop is the scroll container, so its own ring is cut by nothing.
+  const path = rule(css, '.map-path-hop.is-path')
+  assert.match(path, /max-width: 100%/)
+  assert.match(path, /overflow-x: auto/)
+  assert.match(path, /overflow-wrap: normal/)
+  assert.match(path, /word-break: normal/)
+  assert.doesNotMatch(rule(css, '.map-path'), /overflow/, 'the caption is no scroll container: a hop’s ring is whole')
+  assert.match(source('map.jsx'), /const hopClass = \(star\) => `map-path-hop\$\{star\.title \? '' : ' is-path'\}`/, 'the class is the star’s: a path only where no title is')
+  // A path is its segments, each a box that cannot break inside: the break stands after a slash alone, whatever rule
+  // the browser has for a hyphen or a dot in a segment (measured in headless Chromium at 390, 2026-12-17).
+  const seg = rule(css, '.map-path-seg')
+  assert.match(seg, /display: inline-block/, 'a segment is a box')
+  assert.match(seg, /white-space: nowrap/, 'and nothing breaks inside it')
+  assert.match(seg, /text-decoration: inherit/, 'the hop’s underline reaches its segments: a decoration is not drawn in a box')
+  const page = source('map.jsx')
+  assert.match(page, /\{i > 0 && '\/'\}\s*<span className="map-path-seg">\{seg\}<\/span>/, 'the slash stands between the boxes, so a break is after it')
+  assert.match(page, /const hopSaid = \(star\) => star\.title \|\| pathSegments\(star\.path\)/, 'a hop says the title, or the path as its segments')
+  assert.match(page, /onClick=\{\(\) => openStar\(nodes\[toIndex\]\.path\)\}>\s*\{hopSaid\(nodes\[toIndex\]\)\}/, 'the second end of a path that was not found says its path as its segments too')
+})
+
+test('a title without a break wraps in the reader’s head, as it does in the caption: the heading may be narrower than what it says and the page is not widened (the head is no scroll container)', () => {
+  const css = source('map.css')
+  const head = rule(css, '.map-reader-head > h2')
+  assert.match(head, /min-width: 0/)
+  assert.match(head, /overflow-wrap: anywhere/)
+  assert.doesNotMatch(rule(css, '.map-reader-head'), /overflow/, 'the head is no scroll container')
+  assert.match(source('map.jsx'), /<h2 id="map-reader-title" tabIndex=\{-1\} ref=\{heading\}>/, 'the heading is the reader’s own')
+})
+
+test('a path cleared while the galaxy assembles takes no flight when the galaxy comes to rest', () => {
+  const page = source('map.jsx')
+  assert.match(page, /else pathFlight\.current = now\.path\.stars\n\s+\} else \{\n(?:\s+\/\/[^\n]*\n)+\s+pathFlight\.current = null\n\s+\}/, 'the flight queued is dropped with the path')
+})
+
+test('Esc in the «Path to» box closes its list and clears its query alone: the document’s handler leaves the box to its own', () => {
+  assert.match(source('map.jsx'), /e\.key === 'Escape' && t !== findRef\.current && t !== toRef\.current/, 'the document’s Esc leaves the «Path to» box to its own handler')
+})
+
+test('«Turn» is disabled where the galaxy would not turn, and disabled it takes no hover colour', () => {
+  const css = source('map.css')
+  const disabled = rule(css, '.graph-controls button:disabled')
+  assert.match(disabled, /opacity: 0\.55/, 'as a disabled .btn stands')
+  assert.match(disabled, /cursor: not-allowed/)
+  assert.match(css, /\.graph-controls button:not\(:disabled\):is\(:hover, :focus-visible\) \{/, 'the hover rule leaves a disabled button out')
+  assert.match(source('map.jsx'), /<button type="button" aria-pressed=\{turn\.pressed\} disabled=\{!turn\.can\} onClick=\{\(\) => scene\.current\?\.turn\(\)\}>/, 'the page disables the button where the engine says the galaxy would not turn')
+})
+
+test('a select, a button and the label of a box are targets of 24px or more by one base rule, whatever class rules them — and a link in a sentence stays at its line’s height', () => {
+  const css = source('styles.css')
+  const design = readFileSync(new URL('../../DESIGN.md', import.meta.url), 'utf8')
+  // The number is the console's rule: DESIGN.md names it, and the token carries it to the rules.
+  assert.match(css, /--target-min: 24px;/)
+  assert.match(design, /the targets 24px or more — a select, a button whatever its class, and the label of a checkbox's or a radio's box stand at it/)
+  assert.match(design, /a link in a sentence is exempt at its line's height/)
+  // The floor stands at the controls, a rule of neither colour scheme, and before the classes.
+  const controls = css.indexOf('/* ---------- controls ---------- */')
+  const floor = css.indexOf('\n:where(main select, main button) {')
+  assert.ok(controls >= 0 && floor > controls && floor < css.indexOf('\n.btn {'), 'the floor stands at the controls, before the classes')
+  const lastMedia = css.lastIndexOf('@media', floor)
+  assert.ok(lastMedia < 0 || css.lastIndexOf('\n}\n', floor) > lastMedia, 'the floor stands outside every media query: both schemes read it')
+  // A class's own min-height wins over the floor: the buttons stand as they did.
+  assert.match(rule(css, ':where(main select, main button)'), /min-height: var\(--target-min\)/)
+  assert.match(rule(css, '.btn'), /min-height: 38px/)
+  assert.match(rule(css, '.btn-sm'), /min-height: 24px/)
+  // What the sweep found under it — a window's select, the words of a row, a base's picker — carries no height of
+  // its own: the floor is what they stand at.
+  assert.doesNotMatch(rule(source('pulse.css'), '.pulse-window select'), /height/)
+  assert.doesNotMatch(rule(source('misses.css'), 'button.miss-words'), /height/)
+  assert.doesNotMatch(rule(source('misses.css'), '.cases-base'), /height/)
+  // A box's label is the target, and the box is the browser's own: the base gives an input no height.
+  const box = "input:is([type='checkbox'], [type='radio'])"
+  const label = `:where(main label:has(> ${box}), main .field:has(> ${box}) > label)`
+  assert.match(rule(css, label), /min-height: var\(--target-min\)/)
+  assert.doesNotMatch(rule(css, ':where(main input, main select, main textarea, main button)'), /height/)
+  assert.doesNotMatch(rule(css, '.check,\n.fields-row label'), /height/, 'the check’s label takes its height from the floor alone')
+  // A link in a sentence is exempt: no height at its base.
+  assert.doesNotMatch(rule(css, 'a'), /height/)
 })

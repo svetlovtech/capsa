@@ -13,11 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/source"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/updatecheck"
 )
@@ -90,8 +90,8 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
-	index := journaled(h.svc, "GET "+V1Prefix, false, http.HandlerFunc(h.v1Index))
-	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc, "", throughV1(index))))
+	index := journaled(h.svc, "GET "+V1Prefix, false, false, http.HandlerFunc(h.v1Index))
+	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc.Tokens(), "", throughV1(index))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
@@ -160,6 +160,9 @@ func (h *Handler) wrapped(next http.Handler) http.Handler {
 // (route.bearerScope). Inside each stands the door of the plugins, then the door of the tool groups, the
 // line's own.
 func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
+	if rt.open {
+		return nil, h.wrapped(rt.h) // a line a provider calls stands behind no gate: the signature is the credential
+	}
 	held := h.pluginsDoor(rt.group, h.holding(rt.group, rt.h)) // a plugin that is off is asked before the group
 	if rt.owners {
 		held = h.owning(held) // who the caller is on the base is asked before the door of the groups
@@ -169,10 +172,10 @@ func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 		if rt.console {
 			gate = bearer.WrapAdminEither // the line's own scope for a token, or the admin scope
 		}
-		onAdmin = gate(h.svc, rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
+		onAdmin = gate(h.svc.Tokens(), h.svc.Console(), rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc, rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
+		onAPI = bearer.Wrap(h.svc.Tokens(), rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
 	}
 	return onAdmin, onAPI
 }
@@ -189,7 +192,7 @@ func (h *Handler) holding(group string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r) // an administrator's session: every group, on every route
 			return
 		}
-		if !h.svc.HoldsGroup(tok, group) {
+		if !h.svc.Console().HoldsGroup(tok, group) {
 			httpx.WriteError(w, http.StatusForbidden, fmt.Sprintf("this caller (%s) has no %q tool group", tok.Name, group))
 			return
 		}
@@ -199,9 +202,9 @@ func (h *Handler) holding(group string, next http.Handler) http.Handler {
 
 // recorder is one route's door and handler inside the gate, under the journal's recorder: a row names the
 // method and the route's pattern as the table names it under the prefix. A route that keeps no row of its own
-// is marked so before its handler runs.
+// is marked so before its handler runs; a route kept whatever a session's switch says tells the recorder so.
 func (h *Handler) recorder(prefix string, rt *route, next http.Handler) http.Handler {
-	rec := journaled(h.svc, routeName(prefix, rt), rt.bundleQuery, next.ServeHTTP)
+	rec := journaled(h.svc, routeName(prefix, rt), rt.bundleQuery, rt.keptRow, next.ServeHTTP)
 	if rt.notJournaled {
 		rec = notJournaled(rec)
 	}
@@ -243,46 +246,14 @@ func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// allowed checks the token's bundle restriction against a bundle named by its slug for a write: a bundle
-// outside a restricted token's list answers ErrNoBundle, like an unknown one, so the token learns no slug
-// it was not given.
-func (h *Handler) allowed(r *http.Request, slug string) error {
-	tok := adminToken(r)
-	if tok == nil || len(tok.BundleIDs) == 0 {
-		return nil
-	}
-	bundles, err := h.svc.ListBundles(r.Context())
-	if err != nil {
-		return fmt.Errorf("check the bundle restriction: %w", err)
-	}
-	for i := range bundles {
-		if bundles[i].Slug == slug && tok.AllowsBundle(bundles[i].ID) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
-}
-
-// existingBundle checks the token's bundle restriction against a bundle named by its slug for a write
-// through the admin API, which does not create a bundle on first use: ErrNoBundle when there is no
-// such bundle, and the same for one outside a restricted token's list.
+// existingBundle is the door's one read of a bundle a route names by its slug, before a write and at the
+// door of an owner's line: the service's BundleForRow — the store's row under the token's restriction, never
+// the listing. ErrNoBundle when there is no such bundle — the admin API creates none on first use — and the
+// same for one outside a restricted token's list: 404 alike, so the token learns no slug it was not given.
+// A read whose service method takes the token (GetFile) asks the restriction itself and has no call here.
 func (h *Handler) existingBundle(r *http.Request, slug string) error {
-	if err := h.allowed(r, slug); err != nil {
-		return err
-	}
-	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
-		return nil // allowed found the bundle
-	}
-	bundles, err := h.svc.ListBundles(r.Context())
-	if err != nil {
-		return fmt.Errorf("check the bundle restriction: %w", err)
-	}
-	for i := range bundles {
-		if bundles[i].Slug == slug {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: %s", service.ErrNoBundle, slug)
+	_, err := h.svc.BundleForRow(r.Context(), adminToken(r), slug)
+	return err //nolint:wrapcheck // the service's refusal, answered as it came: respond maps it to its status, and its text is the detail
 }
 
 // adminToken is the token the request was authenticated with: it carries the
@@ -319,7 +290,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 // and 500 for one this package does not know, so add it here with the
 // method: ErrInvalidVersion is an expected_version that makes no sense
 // where it was given, ErrInvalidSection an edit that cannot be made,
-// ErrTaskBody a section edit of a task, ErrInvalidUsageDays a number of days the
+// ErrTaskBody a section edit of a task, ErrInvalidReview a page of the review or a mark asked for what is not
+// one, ErrInvalidUsageDays a number of days the
 // usage route does not answer, ErrInvalidSort a listing by reads asked to be
 // ordered by what is not one of its orders, or sent a cursor of another listing,
 // ErrInvalidJournalKind a page of the journal asked for a kind that is neither a
@@ -327,7 +299,11 @@ func respond(w http.ResponseWriter, v any, err error) {
 // secret, refused before anything is stored; ErrPruneNeedsYes is not here: the import answers it 200 with
 // its stats. ErrEnvAdmin — a hand's change to the administrator the environment names — is 403. The users'
 // refusals: a login, a password, a role, a level or a tool group outside its grammar is 400; a login taken,
-// the last admin and a user left with no base are 409; an unknown login is 404, as store.ErrNotFound.
+// the last admin and a user left with no base are 409; an unknown login is 404, as service.ErrNotFound.
+// ErrInvalidMerge — a merge that cannot be made as it was asked — and ErrNotVerifiable — a confirmation whose
+// frontmatter the guard cannot keep whole — are 400.
+// ErrInvalidDepth — a bundle's tree asked for a depth that is not a number from 1 to 8 — is 400, as
+// ErrInvalidLimit — a page of it asked over 500 rows.
 // ErrSectionNotFound — a heading the body
 // does not have — is 404, like a version that is no version. ErrSourcePath — an export of a bundle where a
 // concept stands under files/<sha256>/ and a Document's source goes to files/<sha256>, refused before the
@@ -337,45 +313,67 @@ func errorStatus(err error) int {
 	if code, ok := httpx.StatusCodeOf(err); ok {
 		status = code // 413 for an oversized body, 422 for a malformed one, 415 for another content type
 	}
+	var violated *store.UniqueViolationError
 	switch {
-	case errors.Is(err, store.ErrBlobTooLarge):
+	case errors.Is(err, service.ErrBlobTooLarge):
 		// A file over CAPSA_FILE_MAX_MB: refused whole, and the detail says the size and the bound.
 		status = http.StatusRequestEntityTooLarge
-	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
+	case errors.Is(err, service.ErrNoBundle), errors.Is(err, service.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden), errors.Is(err, service.ErrEnvAdmin),
-		errors.Is(err, service.ErrBelowOwner), errors.Is(err, service.ErrOwnersHand), errors.Is(err, service.ErrMemberIsAdmin):
+		errors.Is(err, service.ErrBelowOwner), errors.Is(err, service.ErrOwnersHand), errors.Is(err, service.ErrMemberIsAdmin),
+		errors.Is(err, service.ErrWakeRefused): // a notification no connection's secret signed: nothing was read past the body, nothing changed
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrSecrets),
 		errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
 		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady),
+		errors.Is(err, service.ErrBadTaskAssign), // a Task whose file carries its addressee in another form than one login
 		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup), errors.Is(err, service.ErrInvalidTokenName),
 		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
-		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays),
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidStale), errors.Is(err, service.ErrInvalidTime), errors.Is(err, service.ErrInvalidUsageDays), errors.Is(err, service.ErrInvalidReview),
 		errors.Is(err, service.ErrInvalidMissesDays),
+		errors.Is(err, service.ErrInvalidWebhook), // an address under the rule of a webhook (service.validWebhook)
 		errors.Is(err, service.ErrInvalidSort), errors.Is(err, service.ErrInvalidJournalKind), errors.Is(err, service.ErrUnknownReview),
-		errors.Is(err, service.ErrFeedRefusal), // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
+		errors.Is(err, service.ErrInvalidMerge), errors.Is(err, service.ErrNotVerifiable),
+		errors.Is(err, service.ErrInvalidDepth),      // a bundle's tree asked for a depth that is not a number from 1 to 8
+		errors.Is(err, service.ErrInvalidLimit),      // a page of a bundle's tree asked over 500 rows
+		errors.Is(err, service.ErrInvalidReadsBy),    // a page of a base's reads asked by a side that is not one of the two, or narrowed twice
+		errors.Is(err, service.ErrInvalidEvalResult), // a page of a base's eval asked for a result that is not one of the five, or with a cursor of another page
+		errors.Is(err, service.ErrFeedRefusal),       // a cursor the feed refuses: one that does not decode, beside since, or a bare number over several logs
 		errors.Is(err, service.ErrBadLoginName), errors.Is(err, service.ErrBadPassword), errors.Is(err, service.ErrBadRole),
 		errors.Is(err, service.ErrBadLevel), errors.Is(err, service.ErrBadToolGroup), errors.Is(err, service.ErrConfirmSlug),
-		errors.Is(err, service.ErrUnknownPlugin): // a plugin named by an id no plugin has
+		errors.Is(err, service.ErrUnknownPlugin),                                                                                        // a plugin named by an id no plugin has
+		errors.Is(err, service.ErrInvalidConnection), errors.Is(err, source.ErrInvalidSecret), errors.Is(err, source.ErrInvalidOptions), // a connection's facts, its secret or its settings
+		errors.Is(err, service.ErrEvalCaseNoBase): // a keep from a logged search that asked every base
 		status = http.StatusBadRequest
+	case errors.Is(err, source.ErrUnknownFile):
+		// A file the source has no longer: as unknown, until the next pass marks it gone.
+		status = http.StatusNotFound
+	case errors.Is(err, source.ErrTooLarge):
+		// A file over its connection's bound, said before a byte is stored.
+		status = http.StatusRequestEntityTooLarge
+	case errors.Is(err, source.ErrRefused), errors.Is(err, source.ErrCredential):
+		// The provider did not answer a fetch, or refused the connection's credential: nothing was stored, and
+		// the next ask comes again — the connection's own pass records the refusal.
+		status = http.StatusServiceUnavailable
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
-		errors.Is(err, store.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),
-		errors.Is(err, store.ErrLoginTaken), errors.Is(err, store.ErrLastAdmin), errors.Is(err, store.ErrUserNoBundle),
+		errors.Is(err, service.ErrLeaseHeld), errors.Is(err, service.ErrVersionConflict),
+		errors.Is(err, service.ErrLoginTaken), errors.Is(err, service.ErrLastAdmin), errors.Is(err, service.ErrUserNoBundle),
 		errors.Is(err, service.ErrSourcePath),
 		errors.Is(err, service.ErrPluginFixed): // CAPSA_PLUGINS names the plugins: the console cannot turn one
+		status = http.StatusConflict
+	case errors.As(err, &violated):
+		// A unique index refused a value: known by the store's type, which names the index alone — the driver's
+		// message, with the refused value in its detail, never leaves the store, so no words can be matched.
 		status = http.StatusConflict
 	case errors.Is(err, service.ErrBaseDatabase),
 		errors.Is(err, service.ErrNoCreatedB), errors.Is(err, service.ErrNoTemplate):
 		// A base in a database of its own whose database cannot be opened — its row stands; and one that cannot be
 		// made, for a right the role lacks or the template missing: the server's state, not the token's rights.
 		status = http.StatusServiceUnavailable
-	}
-	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
-		status = http.StatusConflict
 	}
 	return status
 }

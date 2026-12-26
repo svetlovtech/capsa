@@ -30,7 +30,25 @@ type Question struct {
 	Question string   `json:"question"`
 	Category string   `json:"category"`
 	Gold     []string `json:"gold"`
+	// Passage, when the example names its passage, is what the right excerpt of a gold file holds; it is
+	// asked of every gold file of the example. nil — or a judgment naming neither field — is a path-only
+	// example: it loads and scores by its file, and takes no part in the passage figures.
+	Passage *Judgment `json:"passage,omitempty"`
 }
+
+// Judgment is an example's passage judgment: the section a hit must stand under and the fact its text
+// must hold. Either names the right excerpt — a hit under the heading or containing the fact is right —
+// so a judgment may name one alone.
+type Judgment struct {
+	// Heading is the section's text as the file writes it: a hit stands under it when its breadcrumb is
+	// it or ends with it, letters' case and whitespace aside.
+	Heading string `json:"heading,omitempty"`
+	// Fact is a short verified fact the right excerpt contains, letters' case and whitespace aside.
+	Fact string `json:"fact,omitempty"`
+}
+
+// none: a judgment that names neither field judges nothing.
+func (j *Judgment) none() bool { return j == nil || j.Heading == "" && j.Fact == "" }
 
 // Hits is one answer in the runner's shape (evalrun.py, `capsa eval run --raw`): the files of a
 // `memory_search` answer in answer order — a path without the bundle and without ".md", as the tool spells
@@ -41,6 +59,10 @@ type Hits struct {
 	// OtherBundles maps zero-based positions outside the imported corpus to their slugs.
 	// Old hit lists have only paths, all relative to the corpus.
 	OtherBundles map[int]string `json:"other_bundles,omitempty"`
+	// Passage is a run's judgment, a flag a hit beside Paths: true when the hit is a gold file whose
+	// excerpt was judged right. A flag alone, never a text. A hit list the run did not judge has none,
+	// and scores by its file alone.
+	Passage []bool `json:"passage,omitempty"`
 }
 
 // CategoryScore is R@5 over the answerable questions of one category.
@@ -66,6 +88,24 @@ type Metrics struct {
 	ByCategory []CategoryScore `json:"R@5_by_category"`
 	// NegativesReturned is how many of the negatives got an answer.
 	NegativesReturned int `json:"negative_returned"`
+	// Passage is the figures by passage over the examples judged by passage: nil when there is none,
+	// and then the file figures are all there are.
+	Passage *PassageFigures `json:"passage,omitempty"`
+}
+
+// PassageFigures are the figures by passage: over the examples judged by passage — those that carry a
+// judgment and whose hit list a run judged — the recall at the four cuts and MRR@10, where a hit is a
+// gold file whose first hit carries a right excerpt, and the place of that hit by id, 0 when none does.
+// Judged, how many examples they are read over, stands beside them. They are apart from the figures by
+// file and move none of them.
+type PassageFigures struct {
+	Judged int            `json:"judged"`
+	R1     float64        `json:"R@1"`
+	R3     float64        `json:"R@3"`
+	R5     float64        `json:"R@5"`
+	R10    float64        `json:"R@10"`
+	MRR10  float64        `json:"MRR@10"`
+	Rank   map[string]int `json:"rank"`
 }
 
 // Result is one arm over a question set: the metrics, and the rank of the gold file of every
@@ -124,8 +164,80 @@ func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 	m.MRR10 = rounded(reciprocal/float64(m.Answerable), 3)
 	m.ByCategory = recallByCategory(answerable, s.Ranks)
 	m.NegativesReturned = negativesReturned(qs, arm)
+	if m.Passage, err = passageFigures(answerable, arm); err != nil {
+		return nil, err
+	}
 	s.Metrics = m
 	return s, nil
+}
+
+// passageFigures are the figures by passage over the examples judged by passage, in the set's order as
+// the file figures are — a sum of reciprocals depends on it at the last digit. None judged: nil.
+func passageFigures(answerable []Question, arm map[string]Hits) (*PassageFigures, error) {
+	p := &PassageFigures{Rank: map[string]int{}}
+	cut := make([]int, 0, len(answerable))
+	reciprocal := 0.0
+	for _, q := range answerable {
+		hits := arm[q.ID]
+		if q.Passage.none() || !hits.judged() {
+			continue
+		}
+		want, err := goldFilesOf(q)
+		if err != nil {
+			return nil, err
+		}
+		r := hits.passageRank(want)
+		p.Rank[q.ID] = r
+		cut = append(cut, r)
+		if r >= 1 && r <= 10 {
+			reciprocal += 1 / float64(r)
+		}
+	}
+	if len(cut) == 0 {
+		return nil, nil
+	}
+	p.Judged = len(cut)
+	p.R1, p.R3, p.R5, p.R10 = recall(cut, 1), recall(cut, 3), recall(cut, 5), recall(cut, 10)
+	p.MRR10 = rounded(reciprocal/float64(p.Judged), 3)
+	return p, nil
+}
+
+// judged says a run judged the hit list: a flag for every hit. An answer with no hit is judged.
+func (h Hits) judged() bool { return len(h.Passage) == len(h.Paths) }
+
+// passageRank is the 1-based place, among the first distinct files, of the first gold file whose hit —
+// the file's first, the excerpt an answer opens on — was judged right; 0 when none is.
+func (h Hits) passageRank(gold map[scoredFile]struct{}) int {
+	seen := make(map[scoredFile]struct{}, len(h.Paths))
+	place := 0
+	for i, path := range h.Paths {
+		f := scoredFile{other: h.OtherBundles[i], path: path}
+		if _, ok := seen[f]; ok {
+			continue
+		}
+		seen[f] = struct{}{}
+		place++
+		if _, ok := gold[f]; ok && h.Passage[i] {
+			return place
+		}
+	}
+	return 0
+}
+
+// WrongExcerpt is the ids, sorted, of the judged questions whose right file is among the first five of
+// the answer and opens a wrong excerpt there: the file's place is not a passage hit's. Nil for a
+// document that was not judged by passage.
+func WrongExcerpt(doc *Scored) []string {
+	if doc.Passage == nil {
+		return nil
+	}
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(doc.Passage.Rank)) {
+		if r := doc.Rank[id]; r >= 1 && r <= 5 && doc.Passage.Rank[id] != r {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // answerables is the set's questions with a gold file, in the set's order; a question id twice is

@@ -12,6 +12,7 @@ export const CLOSEST_FIT = 0.08 // the nearest the wheel brings the camera
 export const FARTHEST_FIT = 3 // and the farthest it takes it
 export const FRAMED = 0.75 // the part of the canvas's smaller dimension the linked stars fill at rest
 export const VIEW_ELEVATION = Math.PI / 6 // at rest the camera stands a third of the way up from the plane
+export const LONE = 0.1 // a star with no line is framed alone, as a ball of this share of the graph's spread
 const FLOOR = 12 // a star's reach on the canvas, in pixels, when it is smaller
 const FLOOR_TOUCH = 9 // the same under a finger
 
@@ -161,6 +162,19 @@ export function framedDistance(radius, width, height, fov = FOV, framed = FRAMED
   return (Math.max(radius, 1) * (height / Math.max(1, Math.min(width, height)))) / (half * framed)
 }
 
+// hazeLight is what a haze is drawn at, as its vertex shader says: the light
+// it has at the rest view — the depth it stands at from the camera's place
+// there — whole beyond half the fitted distance and as the square nearer; and
+// nearer than its rest place, the share of it by the square of the depths:
+// the quad covers more of the stage, and its light is spread over it, never
+// grown. At the rest view the two depths are one and the light is as it was.
+export function hazeLight(depth, rest, fit) {
+  const atRest = Math.min(1, Math.max(0.35, 1.3 - (0.5 * rest) / fit))
+  const atHand = Math.min(1, Math.max(0, rest / (0.5 * fit)))
+  const nearer = Math.min(1, Math.max(0, depth / Math.max(rest, 1e-6)))
+  return atRest * atHand * atHand * nearer * nearer
+}
+
 // limitsOf are the camera's near and far planes, and the nearest and the
 // farthest the controls bring it, about the fitted distance.
 export const limitsOf = (fit) => ({
@@ -190,6 +204,19 @@ export function starAt(screen, x, y, lit, touch = false) {
     }
   }
   return best
+}
+
+// How long the camera takes to glide to a star, and how far the wheel and
+// the keys may take it.
+export const GLIDE_MS = 700
+
+// glideStep is where a glide stands at the share `t` of its span: eased in
+// and out — a cubic that leaves its start and reaches its end with no speed,
+// the same from either end. 0 is the start and 1 the end; a share out of the
+// span is the nearer end.
+export function glideStep(t) {
+  const x = Math.max(0, Math.min(1, t))
+  return x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2
 }
 
 // moveOf is what a key of the canvas does. An arrow is a drag of `step`
@@ -226,6 +253,62 @@ export function dueThrough(posts, head, elapsed, span = ASSEMBLY_MS) {
   let k = head
   while (k < last && posts[k + 1].tick <= due) k++
   return k
+}
+
+export const TURN_SECONDS = 240 // the turn at rest: one turn in four minutes
+export const TURN_FRAME = 1000 / 30 // the least time between two of the turn's rendered frames: thirty a second at the most
+export const TURN_LABEL_FRAME = 1000 / 10 // the least time between two placements of the written layer while the galaxy turns: ten a second at the most
+
+// turned is the azimuth after `seconds` of the turn from `azimuth`: a quarter
+// of the period is a quarter of a turn, and the angle is wrapped into a
+// full turn.
+export function turned(azimuth, seconds, period = TURN_SECONDS) {
+  const full = 2 * Math.PI
+  const at = (azimuth + full * (seconds / period)) % full
+  return at < 0 ? at + full : at
+}
+
+// newTurn keeps whether the galaxy turns at rest of itself — until the first
+// input, and never again of itself — and whether «Turn» stands pressed: the
+// button starts the turn again, and any input ends it with the button
+// unpressed. Whether it turns now is the engine's: at rest, nothing opened
+// and the pointer not over the canvas.
+export function newTurn() {
+  let first = true
+  let pressed = false
+  return {
+    get on() {
+      return first || pressed
+    },
+    get pressed() {
+      return pressed
+    },
+    press() {
+      first = false // it turned of itself until now: from here the button alone says whether it turns
+      pressed = !pressed
+      return pressed
+    },
+    input() {
+      first = false
+      pressed = false
+      return false
+    },
+  }
+}
+
+// turnable says whether «Turn» can start the turn where the page stands: the
+// graph at rest with its layout shown, nothing opened and no search — what
+// the engine reads of the page. The pointer is not the page's: over the
+// canvas it holds the turn and leaves it off it.
+export function turnable({ rest, shown, selected, chosen, match }) {
+  return Boolean(rest && shown && selected < 0 && !chosen && !match)
+}
+
+// maskIsInput says whether a mask the page hands the scene is an input: the
+// first is the page's own — none —, the same again none either, and another
+// one an input: a search begun, changed or cleared ends a tour and the turn.
+export function maskIsInput(taken, before, after) {
+  return Boolean(taken && after !== before)
 }
 
 // newCurtain keeps whether what is written over the canvas is hidden: while

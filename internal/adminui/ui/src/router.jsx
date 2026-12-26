@@ -22,6 +22,14 @@ export function routeOf(pathname) {
   return route.replace(/([^/])\.md$/, '$1')
 }
 
+// addressOf is a concept's key as a link or a read names it, so that it reads
+// back as that key: itself — no suffix comes off a name that has none — unless
+// the key ends in `.md`. Such a key — a concept whose file is `one.md.md` —
+// named as it stands reads the concept `one`: the router, and the server, take
+// one suffix off. Named by its file's address, `one.md.md`, one comes off and
+// the key stays, `one.md`.
+export const addressOf = (key) => (/(^|\/)[^/]*\.md$/.test(key) ? `${key}.md` : key)
+
 export function useRoute() {
   const [route, setRoute] = useState(() => routeOf(window.location.pathname))
   useEffect(() => {
@@ -62,7 +70,7 @@ export function setLeaveGuard(fn) {
 
 // Link is a link first — it works without the router's JavaScript path — and
 // a route change under the normal click. A modified click is the browser's.
-export function Link({ to, children, ...rest }) {
+export function Link({ to, children, onNavigate, ...rest }) {
   const navigate = useContext(NavContext)
   return (
     <a
@@ -71,6 +79,9 @@ export function Link({ to, children, ...rest }) {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
         if (leaveGuard && !leaveGuard()) return
+        // onNavigate is the accepted-navigation signal: a caller hands something over here and nowhere
+        // earlier — a modified click is the browser's, and a refused navigation leaves it be.
+        if (onNavigate) onNavigate(to)
         navigate(to)
       }}
       {...rest}

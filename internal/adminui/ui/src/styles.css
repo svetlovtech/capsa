@@ -53,6 +53,10 @@
   --radius: 12px;
   --radius-pill: 999px;
 
+  /* The least height of a target — DESIGN.md, «Checking the page»: a select,
+     a button and the label of a box stand at it or taller. */
+  --target-min: 24px;
+
   /* The palette. Text keeps 4.5:1 on the page, a card and a wash, in both
      themes; a control's edge keeps 3:1 on every light surface. */
   --color-bg: #f7f8fa;
@@ -580,6 +584,21 @@ code {
 :where(main input, main select, main textarea, main button) {
   font-family: inherit;
   font-size: var(--type-control);
+}
+
+/* A select and a button are targets whatever class rules them: the words of a
+   row in the list of what was not found, a window's choice, a segment. The
+   floor is `:where`, so a class's own `min-height` wins over it. */
+:where(main select, main button) {
+  min-height: var(--target-min);
+}
+
+/* A checkbox's and a radio's box is the browser's own size: its label is the
+   target — the label that holds the box, and the label a field gives a box
+   beside it. A link in a sentence is not a target of its own: it stands at
+   its line's height, and nothing here reaches it. */
+:where(main label:has(> input:is([type='checkbox'], [type='radio'])), main .field:has(> input:is([type='checkbox'], [type='radio'])) > label) {
+  min-height: var(--target-min);
 }
 
 .btn {
@@ -1164,6 +1183,21 @@ code {
 
 .hit-body {
   min-width: 0;
+}
+
+.hit-text mark {
+  background: var(--color-warning-soft);
+  color: inherit;
+  border-radius: var(--radius-sm);
+  padding: 0 1px;
+}
+
+.hit-reads {
+  color: var(--color-muted);
+}
+
+.hit-more summary {
+  cursor: pointer;
 }
 
 .hit-heading {

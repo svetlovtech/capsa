@@ -80,6 +80,7 @@ func TestANotFoundPathNamesItsNearest(t *testing.T) {
 		{toolMemoryGet, `{"bundle":"ops","path":"Beacon"}`, "Beacon", "notes/beacon", pathsHint},
 		{toolMemoryEdit, `{"bundle":"ops","path":"notes/beaconx","section":"X","content":"x"}`, "notes/beaconx", "notes/beacon", pathsHint},
 		{toolMemoryDeprecate, `{"bundle":"ops","path":"notes/beaconx"}`, "notes/beaconx", "notes/beacon", pathsHint},
+		{toolMemoryRestore, `{"bundle":"ops","path":"notes/beaconx"}`, "notes/beaconx", "notes/beacon", "the trash holds what a delete took; " + pathsHint},
 		{toolMemoryStore, `{"bundle":"ops","path":"notes/beaconx","content":"---\ntype: Note\n---\nX.\n","expected_version":3}`, "notes/beaconx", "notes/beacon", "put without expected_version, or 0, to create it"},
 		{toolOKFLint, `{"bundle":"ops","path":"notes/beaconx"}`, "notes/beaconx", "notes/beacon", pathsHint},
 		{toolTaskUpdate, `{"bundle":"ops","path":"tasks/thirdx","action":"release"}`, "tasks/thirdx", "tasks/third", "task_list shows the tasks of ops"},
@@ -120,7 +121,7 @@ func TestANotFoundPathNamesNoForeignBundle(t *testing.T) {
 	f := newFixture(t)
 	f.put(t, opsBundle, "notes/beacon", "---\ntype: Note\n---\nA note.\n")
 	f.put(t, "beta", "notes/beacon", "---\ntype: Note\n---\nAnother note.\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	e := f.endpoint(t, restricted)
 	for _, row := range []struct{ tool, args string }{

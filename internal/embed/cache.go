@@ -87,6 +87,49 @@ func (c *Cached) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 	return out, nil
 }
 
+// Modalities is the wrapped provider's declaration.
+func (c *Cached) Modalities() Modality { return ModalitiesOf(c.p) }
+
+// EmbedImage answers the pictures it has seen from the cache and asks the wrapped provider for the rest, when it takes
+// them. A picture's vector is a document's — under one model the same bytes are the same vector — so every picture is
+// cached, where a text's documents pass through. The key is the model's name, the media type and the bytes' hash: the
+// cache holds a key and a vector, never the bytes and never a text. With the cache disabled everything goes to p.
+func (c *Cached) EmbedImage(ctx context.Context, images []Image) ([][]float32, error) {
+	inner, ok := ImageEmbedderOf(c.p)
+	if !ok {
+		return nil, ErrNoImage
+	}
+	if c.n <= 0 || len(images) == 0 {
+		return inner.EmbedImage(ctx, images) //nolint:wrapcheck // the provider's error, as the caller would have had it without the cache
+	}
+	model := c.p.Name()
+	out := make([][]float32, len(images))
+	var missing []int
+	var ask []Image
+	for i, img := range images {
+		if v, ok := c.lookup(imageKey(model, img)); ok {
+			out[i] = v
+			continue
+		}
+		missing = append(missing, i)
+		ask = append(ask, img)
+	}
+	if len(missing) == 0 {
+		requests.With(outcomeCached).Inc()
+	}
+	if len(missing) > 0 {
+		vecs, err := inner.EmbedImage(ctx, ask)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // the provider's error, as the caller would have had it without the cache
+		}
+		for j, v := range vecs {
+			out[missing[j]] = fromFP16(toFP16(v))
+			c.remember(imageKey(model, ask[j]), v)
+		}
+	}
+	return out, nil
+}
+
 // lookup returns a copy of a cached vector, since a caller may change what it was given, and marks it recently used.
 func (c *Cached) lookup(key [sha256.Size]byte) ([]float32, bool) {
 	c.mu.Lock()
@@ -140,6 +183,19 @@ func cacheKey(model, text string, kind Kind) [sha256.Size]byte {
 	h.Write([]byte{kindCode(kind)})
 	h.Write([]byte{0})
 	h.Write([]byte(normaliseQuery(text)))
+	var key [sha256.Size]byte
+	copy(key[:], h.Sum(nil))
+	return key
+}
+
+// imageKey is what a cached picture's vector answers to: the model, the media type and the bytes, hashed.
+func imageKey(model string, img Image) [sha256.Size]byte {
+	h := sha256.New()
+	h.Write([]byte(model))
+	h.Write([]byte{0, 2})
+	h.Write([]byte(img.MediaType))
+	h.Write([]byte{0})
+	h.Write(img.Data)
 	var key [sha256.Size]byte
 	copy(key[:], h.Sum(nil))
 	return key

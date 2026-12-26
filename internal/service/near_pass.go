@@ -25,7 +25,7 @@ func (s *Service) NearPass(ctx context.Context, after string, page int) (made in
 }
 
 // nearPassOn is NearPass on the store given: the database the key is read in.
-func (s *Service) nearPassOn(ctx context.Context, repo store.Store, after string, page int) (made int, next string, err error) {
+func (s *Service) nearPassOn(ctx context.Context, repo store.Near, after string, page int) (made int, next string, err error) {
 	identity := s.chunkIdentity()
 	if identity == "" {
 		// Without a provider no vector is the configured identity's: nothing can be made.

@@ -406,3 +406,63 @@ func TestWrapSource(t *testing.T) {
 	require.Len(t, secs, 1)
 	assert.Equal(t, []string{"Heading"}, secs[0].breadcrumb)
 }
+
+// A concept written with bare returns parses as its twin of line feeds — the type, the title, the links, the body —:
+// a line end is read in one pass before the frontmatter is found. Content is the file as it was given, so an
+// export writes it byte for byte.
+func TestConceptWithBareReturns(t *testing.T) {
+	cr := "---\rtype: Note\rtitle: A note\rstatus: draft\r---\r\r# A note\r\rSee [the other](other.md) and [one][one].\r\r[one]: foot.md\r"
+	a, err := ParseConcept("notes/one", "notes", []byte(cr))
+	require.NoError(t, err, "a lone return is a line break")
+	b, err := ParseConcept("notes/one", "notes", []byte(strings.ReplaceAll(cr, "\r", "\n")))
+	require.NoError(t, err)
+	assert.Equal(t, "Note", a.Type)
+	assert.Equal(t, "A note", a.Title)
+	assert.Equal(t, StatusDraft, a.Status)
+	assert.Equal(t, []string{"other.md", "foot.md"}, a.Links)
+	assert.Equal(t, b.Body, a.Body)
+	assert.Equal(t, b.Links, a.Links)
+	assert.Equal(t, b.Frontmatter, a.Frontmatter)
+	assert.Equal(t, cr, a.Content)
+}
+
+// A plain file written with bare returns is a Document whose title is its first heading and whose description its
+// first prose line, as the same file of line feeds is.
+func TestWrapDocumentWithBareReturns(t *testing.T) {
+	now := time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC)
+	cr := []byte("# Read me\r\rThe text as it is.\r")
+	a := WrapDocument("readme", "", cr, now)
+	b := WrapDocument("readme", "", []byte(strings.ReplaceAll(string(cr), "\r", "\n")), now)
+	assert.Equal(t, "Read me", a.Title)
+	assert.Equal(t, "The text as it is.", a.Description)
+	assert.Equal(t, b.Title, a.Title)
+	assert.Equal(t, b.Description, a.Description)
+	assert.Equal(t, b.Body, a.Body)
+}
+
+func TestFirstProseLine(t *testing.T) {
+	long := strings.Repeat("a", 250)
+	cases := []struct {
+		name, text, want string
+	}{
+		{"the first text line", "# Title\n\nWhat the document is about.\n\nMore.\n", "What the document is about."},
+		{"a body of a fence alone", "```go\nfmt.Println(1)\n```\n", ""},
+		{"headings alone", "# A\n## B\n", ""},
+		{"a table alone", "| a | b |\n|---|---|\n| 1 | 2 |\n", ""},
+		{"an image alone", "![a chart](chart.png)\n", ""},
+		{"a fence is skipped, what follows is read", "```\ncode\n```\nAfter the fence.\n", "After the fence."},
+		{"a list's marker is trimmed", "- First item.\n- Second.\n", "First item."},
+		{"an ordered list's marker is trimmed", "12. Twelfth step.\n", "Twelfth step."},
+		{"a quote's marker is trimmed", "> Quoted words.\n", "Quoted words."},
+		{"a bare marker is no prose", "- \n* \n---\nReal prose.\n", "Real prose."},
+		{"carriage returns", "line one\r\nline two\r\n", "line one"},
+		{"cut to 200 runes", long + "\n", long[:200]},
+		{"empty", "", ""},
+		{"spaces alone", "   \n\t\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, FirstProseLine(c.text))
+		})
+	}
+}

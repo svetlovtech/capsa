@@ -34,7 +34,7 @@ func TestWrapRejects(t *testing.T) {
 	svc := newService(t)
 	reader := mint(t, svc, "reader", store.ScopeRead)
 	revoked := mint(t, svc, "revoked", store.ScopeRead, store.ScopeWrite)
-	require.NoError(t, svc.RevokeToken(t.Context(), "admin", revoked.token.ID))
+	require.NoError(t, svc.Tokens().RevokeToken(t.Context(), "admin", revoked.token.ID))
 
 	tests := []struct {
 		name       string
@@ -57,7 +57,7 @@ func TestWrapRejects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var reached bool
 			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
-			rec := call(t, Wrap(svc, tt.scope, next), tt.header)
+			rec := call(t, Wrap(svc.Tokens(), tt.scope, next), tt.header)
 			assert.False(t, reached, "the wrapped handler must not run")
 			assertRefusal(t, rec, tt.wantStatus, tt.wantDetail)
 		})
@@ -87,7 +87,7 @@ func TestWrapAccepts(t *testing.T) {
 				got = From(r.Context())
 				_, _ = io.WriteString(w, "through")
 			})
-			rec := call(t, Wrap(svc, tt.scope, next), tt.header)
+			rec := call(t, Wrap(svc.Tokens(), tt.scope, next), tt.header)
 			require.NotNil(t, got, "the wrapped handler ran, with the token in the context")
 			assert.Equal(t, tt.want.token.ID, got.ID)
 			assert.Equal(t, tt.want.token.Name, got.Name)
@@ -108,19 +108,19 @@ func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
 	tok, err := repo.CreateToken(t.Context(), "legacy", hex.EncodeToString(sum[:]), plaintext[:12],
 		[]string{store.ScopeRead, store.ScopeWrite, "skills"}, nil, nil)
 	require.NoError(t, err)
-	got, err := svc.Authenticate(t.Context(), plaintext)
+	got, err := svc.Tokens().Authenticate(t.Context(), plaintext)
 	require.NoError(t, err, "a stored scope that no longer exists refuses nothing")
 	assert.Equal(t, tok.ID, got.ID)
 	assert.Equal(t, []string{store.ScopeRead, store.ScopeWrite, "skills"}, got.Scopes, "the scopes as they were stored")
 
 	var through *store.Token
-	h := Wrap(svc, store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+	h := Wrap(svc.Tokens(), store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 		through = From(req.Context())
 	}))
 	rec := call(t, h, "Bearer "+plaintext)
 	require.NotNil(t, through, "its other scopes hold")
 	assert.Equal(t, http.StatusOK, rec.Code)
-	none := Wrap(svc, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	none := Wrap(svc.Tokens(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("a scope the token never had is refused")
 	}))
 	assertRefusal(t, call(t, none, "Bearer "+plaintext), http.StatusForbidden, `this token (legacy) has no "admin" scope`)
@@ -144,7 +144,7 @@ func TestWrapAdmitsAStoredTokenWhateverItsPrefix(t *testing.T) {
 		require.NoError(t, err)
 	}
 	var through *store.Token
-	h := Wrap(svc, store.ScopeRead, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+	h := Wrap(svc.Tokens(), store.ScopeRead, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 		through = From(req.Context())
 	}))
 	for _, s := range stored {
@@ -170,7 +170,7 @@ func TestWrapStoreUnavailable(t *testing.T) {
 
 	var reached bool
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
-	rec := call(t, Wrap(dead, store.ScopeWrite, next), "Bearer "+writer.plaintext)
+	rec := call(t, Wrap(dead.Tokens(), store.ScopeWrite, next), "Bearer "+writer.plaintext)
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
 }

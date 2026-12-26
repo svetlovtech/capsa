@@ -18,7 +18,7 @@ import (
 // pair. Without a provider no chunk is indexed: every one is pending.
 func TestAdminStatusCountsChunks(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, slug := range []string{slugOps, "empty"} {
 		r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"`+slug+`","title":"`+slug+`"}`)
@@ -97,7 +97,7 @@ func TestBundlesCarryTheirLinksOnBothDoors(t *testing.T) {
 	}
 
 	// The door of the automations asks `read`; a bearer unrestricted reads every bundle.
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for path, tok := range map[string]string{"/api/admin/bundles": admin, "/api/v1/bundles": reader} {
 		r := call(t, h, methodGET, path, tok, "")
@@ -117,7 +117,7 @@ func TestBundlesCarryTheirLinksOnBothDoors(t *testing.T) {
 		assert.NotContains(t, obj, key, "the status's totals add no edges up")
 	}
 
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin, store.ScopeRead}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin, store.ScopeRead}, []string{slugOps})
 	require.NoError(t, err)
 	for _, path := range []string{"/api/admin/bundles", "/api/v1/bundles"} {
 		r := call(t, h, methodGET, path, restricted, "")
@@ -133,7 +133,7 @@ func TestAdminBundlesCarryTheIndexingRow(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"ops"}`)
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
 	r = call(t, h, methodGET, "/api/admin/bundles", restricted, "")

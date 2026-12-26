@@ -27,6 +27,18 @@ type Stats struct {
 	// normalisation (CAPSA_FTS_NORM) was off and not reached by the worker's pass or `capsa index` yet; found
 	// through their text meanwhile. Zero with the setting off, when no pass runs.
 	WordsWaiting int64 `json:"words_waiting"`
+	// BlobsWaiting counts the blobs that still carry their bytes in the column — waiting for the worker's pass or
+	// `capsa index` to move them to the file store, and every blob where no file store is set. Over every
+	// database, as NearWaiting.
+	BlobsWaiting int64 `json:"blobs_waiting"`
+	// AssetsUnread counts the assets at read with no chunk — a format no reader took, stored with its
+	// facts alone. ImagesUnembedded counts the assets whose chunk is a picture's, of an empty text, with
+	// no vector: made by a multimodal model, not a text's. Both over every database, as NearWaiting.
+	AssetsUnread     int64 `json:"assets_unread"`
+	ImagesUnembedded int64 `json:"image_unembedded"`
+	// ImagesUnembeddedBy is that count a reason (store.AssetUnembedded), and "waiting" for a picture the pass has
+	// not judged: the detail of the counter.
+	ImagesUnembeddedBy map[string]int64 `json:"image_unembedded_by,omitempty"`
 	// Blobs is what the databases hold of blobs — how many, and their bytes. A blob no concept cites stays:
 	// no prune of blobs is built.
 	Blobs store.BlobSizes `json:"blobs"`
@@ -43,12 +55,12 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.foldQueryLogAt(ctx, time.Now())
+	s.queryLog.foldQueryLogAt(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
 	}
-	tokens, err := s.ListTokens(ctx)
+	tokens, err := s.tokens.ListTokens(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -64,12 +76,55 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
+	blobsWaiting, err := sum(ctx, s, "blobs_waiting", func(ctx context.Context, repo store.Store) (int64, error) {
+		return repo.CountBlobsWaiting(ctx)
+	})
+	if err != nil {
+		return nil, wrap("blobs waiting", err)
+	}
+	unread, err := sum(ctx, s, "assets_unread", func(ctx context.Context, repo store.Store) (int64, error) {
+		return repo.CountAssetsUnread(ctx)
+	})
+	if err != nil {
+		return nil, wrap("assets unread", err)
+	}
+	images, imagesBy, err := s.imagesUnembedded(ctx)
+	if err != nil {
+		return nil, wrap("images unembedded", err)
+	}
 	blobs, err := s.blobSizes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, NearWaiting: waiting,
-		WordsWaiting: words, Blobs: blobs, Resends: s.repo.Resends()}, nil
+		WordsWaiting: words, BlobsWaiting: blobsWaiting, AssetsUnread: unread, ImagesUnembedded: images,
+		ImagesUnembeddedBy: imagesBy, Blobs: blobs,
+		Resends: s.repo.Resends()}, nil
+}
+
+// imagesUnembedded is the count of the pictures without a vector for the configured model over every database — the
+// home's first, and the sum — with its detail: the count a reason, and waiting for a picture the pass has not judged.
+// One statement a database answers the counter and its detail.
+func (s *Service) imagesUnembedded(ctx context.Context) (total int64, by map[string]int64, err error) {
+	by = map[string]int64{}
+	err = s.walkDatabases(ctx, "image_unembedded", func(ctx context.Context, repo store.Store, _ string) error {
+		m, err := repo.CountImagesUnembeddedBy(ctx, s.chunkIdentity())
+		if err != nil {
+			return fmt.Errorf("count the pictures without a vector: %w", err)
+		}
+		for reason, n := range m {
+			if reason == "" {
+				reason = "waiting"
+			}
+			by[reason] += n
+			total += n
+		}
+		return nil
+	})
+	if err != nil {
+		by = nil
+	}
+	return total, by, err
 }
 
 // blobSizes is what every database holds of blobs — one count a database, the home's first, and the sum of the two

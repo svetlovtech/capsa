@@ -155,7 +155,7 @@ func (s *Service) feedFromCursor(ctx context.Context, tok *store.Token, since *i
 
 // feedRows reads one page of the feed after the cursor from the store that holds its log: a path named
 // is one concept's rows.
-func feedRows(ctx context.Context, st store.Store, since int64, limit int, bundleIDs []string, path string) (rows []Change, head int64, err error) {
+func feedRows(ctx context.Context, st store.AuditLog, since int64, limit int, bundleIDs []string, path string) (rows []Change, head int64, err error) {
 	if path == "" {
 		rows, head, err = st.Changes(ctx, since, limit, bundleIDs)
 	} else {

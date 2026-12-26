@@ -17,16 +17,17 @@ import (
 // dependsOnKind is the one kind of a task edge the store keeps: `blocks` is its reverse, computed from it and never stored.
 const dependsOnKind = "depends_on"
 
-// ListNeighbors returns the concepts linked to and from a concept: each with the kind of its link and whether it leaves
-// the concept (Out) or reaches it. In path order, then by kind, with the link that reaches before the one that leaves.
-// A link the concept made to itself is both ways, as it was. An unknown concept has no neighbours.
+// ListNeighbors returns the concepts linked to and from a concept: each with the kind of its link and
+// whether it leaves the concept (Out) or reaches it, and its title and its type beside the edge. In
+// path order, then by kind, with the link that reaches before the one that leaves. A link the concept
+// made to itself is both ways, as it was. An unknown concept has no neighbours.
 func (s *Store) ListNeighbors(ctx context.Context, conceptID int64) ([]store.Neighbor, error) {
 	// One statement over the two directions, each on its own index: the primary key of links serves the edges that
 	// leave, links_to_concept the edges that reach.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT n.path, l.kind, true AS out FROM links l JOIN concepts n ON n.id = l.dst_id WHERE l.src_id = $1
+		SELECT n.path, `+neighborTitle+`, n.type, l.kind, true AS out FROM links l JOIN concepts n ON n.id = l.dst_id WHERE l.src_id = $1 AND n.deleted_at IS NULL
 		UNION ALL
-		SELECT n.path, l.kind, false AS out FROM links l JOIN concepts n ON n.id = l.src_id WHERE l.dst_id = $1
+		SELECT n.path, `+neighborTitle+`, n.type, l.kind, false AS out FROM links l JOIN concepts n ON n.id = l.src_id WHERE l.dst_id = $1 AND n.deleted_at IS NULL
 		ORDER BY path, kind, out`, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list neighbors: %w", mapErr(err))
@@ -35,12 +36,104 @@ func (s *Store) ListNeighbors(ctx context.Context, conceptID int64) ([]store.Nei
 	out := []store.Neighbor{}
 	for rows.Next() {
 		var n store.Neighbor
-		if err := rows.Scan(&n.Path, &n.Kind, &n.Out); err != nil {
+		if err := rows.Scan(&n.Path, &n.Title, &n.Type, &n.Kind, &n.Out); err != nil {
 			return nil, fmt.Errorf("list neighbors: %w", mapErr(err))
 		}
 		out = append(out, n)
 	}
 	return out, mapErr(rows.Err())
+}
+
+// neighborTitle is a linked concept's title as a read beside an edge answers it: the stored one, never
+// null — a door answers a title never empty by its own rule.
+const neighborTitle = `COALESCE(n.data->>'title', '')`
+
+// bothWays is a concept's links read both ways — each on its own index, the primary key of links for the
+// edges that leave it and links_to_concept for those that reach it — with the id of the concept it leads to
+// and whether it leaves (out) or reaches.
+const bothWays = `SELECT dst_id AS other_id, kind, true AS out FROM links WHERE src_id = $1
+		UNION ALL
+		SELECT src_id AS other_id, kind, false AS out FROM links WHERE dst_id = $1`
+
+// ListLinks is one page of a concept's links: the concepts one edge away, each with its title and its
+// type, in a stable order a cursor walks — the links that leave the concept first, then those that
+// reach it, by kind, then by the path of the concept the link leads to — after the position, at most
+// limit rows. total is how many the direction names before the page, by the same statement and
+// wherever the position stands: a page that holds no link answers the count alone. An unknown
+// concept, and a direction that names none of its links, answer an empty page and zero. A concept in the trash
+// is no neighbour: the count and the page name the live concepts alone.
+func (s *Store) ListLinks(ctx context.Context, conceptID int64, dir store.LinkDirection, after *store.LinkPos, limit int) ([]store.Neighbor, int, error) {
+	if limit <= 0 {
+		return []store.Neighbor{}, 0, nil
+	}
+	pos := store.LinkPos{Out: true}
+	if after != nil {
+		pos = *after
+	}
+	// The count is the row every page is read from, left-joined to the links after the position: the page
+	// holds what stands after it — the links of the other way, and of the same way past the kind and the
+	// path — and, when none does, the one row of the count.
+	rows, err := s.db.QueryContext(ctx, `
+		WITH l AS (SELECT e.* FROM (`+bothWays+`) e JOIN concepts n ON n.id = e.other_id AND n.deleted_at IS NULL
+			WHERE ($2 = 'both' OR e.out = ($2 = 'out'))),
+			counted AS (SELECT count(*) AS total FROM l)
+		SELECT n.path, `+neighborTitle+`, n.type, l.kind, l.out, counted.total
+		FROM counted
+		LEFT JOIN (l JOIN concepts n ON n.id = l.other_id)
+			ON NOT $3 OR (l.out = $4 AND (l.kind, n.path) > ($5, $6)) OR ($4 AND NOT l.out)
+		ORDER BY l.out DESC NULLS LAST, l.kind, n.path
+		LIMIT $7`, conceptID, string(dir), after != nil, pos.Out, pos.Kind, pos.Path, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list links: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out, total := []store.Neighbor{}, 0
+	for rows.Next() {
+		var (
+			path, title, typ, kind sql.NullString
+			way                    sql.NullBool
+			count                  int64
+		)
+		if err := rows.Scan(&path, &title, &typ, &kind, &way, &count); err != nil {
+			return nil, 0, fmt.Errorf("list links: %w", mapErr(err))
+		}
+		total = int(count)
+		if !path.Valid {
+			continue // the row of a page that holds no link: the count alone
+		}
+		out = append(out, store.Neighbor{Path: path.String, Title: title.String, Type: typ.String, Kind: kind.String, Out: way.Bool})
+	}
+	if err := mapErr(rows.Err()); err != nil {
+		return nil, 0, fmt.Errorf("list links: %w", err)
+	}
+	return out, total, nil
+}
+
+// LinkersTo lists the live concepts whose edges reach the concept, each once by the kind of its edge, with the version and
+// the file the read saw: who names it, for a rename that carries every link to it. In path order, then by kind. A concept
+// in the trash links nothing; an unknown concept has no linkers. The index links_to_concept answers the reach.
+func (s *Store) LinkersTo(ctx context.Context, conceptID int64) ([]store.Inbound, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT n.id, n.path, n.version, l.kind, COALESCE(n.data->>'content', '')
+		FROM links l JOIN concepts n ON n.id = l.src_id
+		WHERE l.dst_id = $1 AND n.deleted_at IS NULL
+		ORDER BY n.path, l.kind`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("linkers to: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.Inbound{}
+	for rows.Next() {
+		var v store.Inbound
+		if err := rows.Scan(&v.ID, &v.Path, &v.Version, &v.Kind, &v.Content); err != nil {
+			return nil, fmt.Errorf("linkers to: %w", mapErr(err))
+		}
+		out = append(out, v)
+	}
+	if err := mapErr(rows.Err()); err != nil {
+		return nil, fmt.Errorf("linkers to: %w", err)
+	}
+	return out, nil
 }
 
 // ListDependsOn returns the depends_on links that leave the concepts, each with the path and the status of its
@@ -55,7 +148,7 @@ func (s *Store) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]store.
 		FROM links l
 		JOIN concepts s ON s.id = l.src_id
 		JOIN concepts d ON d.id = l.dst_id
-		WHERE l.src_id = ANY($1::bigint[]) AND l.kind = $2
+		WHERE l.src_id = ANY($1::bigint[]) AND l.kind = $2 AND s.deleted_at IS NULL AND d.deleted_at IS NULL
 		ORDER BY s.path, d.path`, conceptIDs, dependsOnKind)
 	if err != nil {
 		return nil, fmt.Errorf("list dependencies: %w", mapErr(err))
@@ -76,7 +169,7 @@ func (s *Store) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]store.
 func (s *Store) CountLinks(ctx context.Context, bundleID string) (int, error) {
 	var n int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = $1`, bundleID).Scan(&n)
+		SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = $1 AND c.deleted_at IS NULL`, bundleID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count links: %w", mapErr(err))
 	}
@@ -108,7 +201,7 @@ func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.R
 		return key, nil
 	}
 	if path == "" {
-		err := s.listBundle(ctx, slug, "", "", "", nil, nil, 0, columns, take, func() int { return len(out) })
+		err := s.listBundle(ctx, slug, "", "", "", nil, "", nil, 0, columns, take, func() int { return len(out) })
 		if err != nil {
 			return nil, fmt.Errorf("relink sources: %w", err)
 		}
@@ -116,7 +209,7 @@ func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.R
 	}
 	// This read follows every stored concept, in a write's path: the index on the expression answers it, and the
 	// files of the bundle's other concepts are not detoasted.
-	query, args := listingQuery(columns, namingCond, []any{slug + "/", bundleEnd(slug), path}, "", nil, nil)
+	query, args := listingQuery(columns, namingCond, []any{slug + "/", bundleEnd(slug), path}, "", nil, nil, nil)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("relink sources: %w", mapErr(err))
@@ -187,7 +280,7 @@ func (s *Store) RelinkTo(ctx context.Context, src store.RelinkSource, links []st
 			return nil
 		}
 		made, err := tx.ExecContext(ctx, `INSERT INTO links (src_id, dst_id, kind)
-			SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target`, id, targets, kinds)
+			SELECT $1, t.id, x.kind FROM unnest($2::text[], $3::text[]) AS x(target, kind) JOIN concepts t ON t.key = x.target AND t.deleted_at IS NULL`, id, targets, kinds)
 		n, err := rowsMoved(made, err)
 		if err != nil {
 			return err

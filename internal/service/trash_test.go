@@ -1,0 +1,405 @@
+package service
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// A file whose concept the prune put in the trash is written by the next import, the same file as a changed
+// one: the concept is live again, at a new version. The plan of that import counts it an update, never unchanged.
+func TestImportBringsAFileOfTheTrashBack(t *testing.T) {
+	f := newServiceFixture(t)
+	reader := token(t, f.svc, store.ScopeRead)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+
+	// The prune takes the second back: it is in the trash, and a read answers as an unknown one.
+	require.NoError(t, os.Remove(filepath.Join(root, notePath(1)+".md")))
+	_, err = f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true, Yes: true})
+	require.NoError(t, err)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash")
+
+	// The file comes back as it was: the plan says updated, the import writes it, and the concept is live.
+	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(noteAt(1)), 0o600))
+	plan, err := f.svc.PlanImport(t.Context(), root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{notePath(1)}, plan.Paths.Updated.Paths, "a file of the trash is an update, whatever it says")
+	assert.Equal(t, []string{notePath(0)}, plan.Paths.Unchanged.Paths, "the other file says what its concept stores")
+	assert.Equal(t, 1, plan.Updated)
+	st, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Updated)
+	v, err := f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	require.NoError(t, err, "live again")
+	assert.Equal(t, 2, v.Version)
+	assert.Contains(t, v.Content, "Text 001.")
+	// A prune with the file back among the directory's takes nothing.
+	_, err = f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true})
+	require.NoError(t, err)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	assert.NoError(t, err)
+}
+
+// The restore through the service: the concept comes back as it was with its version grown, its audit row
+// stands, and a path that is live is the write's conflict. The token's restriction holds as on every write.
+func TestServiceRestoresAConcept(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(root, notePath(1)+".md")))
+	_, err = f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true, Yes: true})
+	require.NoError(t, err)
+
+	v, err := f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+	assert.Equal(t, 2, v.Version)
+	assert.True(t, v.Changed, "the restore stores a version: the view says so, as a changed write's does")
+	assert.Contains(t, v.Content, "Text 001.")
+	restored := 0
+	for _, e := range auditEntries(t, f.repo) {
+		if e.Action == store.ActionConceptRestore && e.Path == notePath(1) {
+			restored++
+			assert.JSONEq(t, `{"restored": true, "changed": true, "version": 2}`, string(e.Detail))
+		}
+	}
+	assert.Equal(t, 1, restored, "one row, in the same request")
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
+	assert.ErrorIs(t, err, store.ErrVersionConflict, "a path that is live")
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(9))
+	assert.ErrorIs(t, err, store.ErrNotFound, "a path not in the trash")
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "nowhere", notePath(1))
+	assert.ErrorIs(t, err, ErrNoBundle, "an unknown bundle")
+}
+
+// The delete through the service: a concept goes to the trash and its audit row stands in the same request; the
+// version the caller expected is judged — another one is the write's conflict, 0 is invalid — and the scope and
+// the token's restriction hold as on every write.
+func TestServicePutsAConceptInTheTrash(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+
+	// Another version than the stored one is the write's conflict, and 0 is invalid: nothing is written.
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), ExpectVersion(7)), store.ErrVersionConflict)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), MustNotExist()), ErrInvalidVersion, "0 creates only")
+	_, err = f.svc.GetConcept(t.Context(), writer, "kb", notePath(0))
+	require.NoError(t, err, "a refused delete writes nothing")
+
+	// The stored version: the trash. A read answers as an unknown one from then on, on the service's own reads.
+	require.NoError(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), ExpectVersion(1)))
+	_, err = f.svc.GetConcept(t.Context(), writer, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "a concept in the trash answers as an unknown one")
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0)), store.ErrNotFound, "in the trash already")
+	deleted := 0
+	for _, e := range auditEntries(t, f.repo) {
+		if e.Action == store.ActionConceptDelete && e.Path == notePath(0) {
+			deleted++
+			assert.JSONEq(t, `{"expected_version": 1, "deleted": true, "changed": true, "version": 1}`, string(e.Detail))
+		}
+	}
+	assert.Equal(t, 1, deleted, "one row, in the same request")
+
+	// The scope, the restriction and the policy: as on every write. A live concept stands under a refused delete.
+	reader := token(t, f.svc, store.ScopeRead)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), reader, "kb", notePath(1)), ErrForbidden, "no write scope")
+	_, err = f.svc.CreateBundle(t.Context(), "test", "other", "", "")
+	require.NoError(t, err)
+	_, restricted, err := f.svc.tokens.CreateToken(t.Context(), "test", "elsewhere", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	require.NoError(t, err)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), restricted, "kb", notePath(1)), ErrNoBundle, "a base the token was not given")
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "nowhere", notePath(1)), ErrNoBundle, "an unknown bundle")
+	_, err = f.svc.GetConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+
+	// A Task a live lease sits on is not trashed, whoever holds it.
+	_, err = f.svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "tasks/t", Title: "T", Body: "do it"})
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), writer, "kb", "tasks/t", "")
+	require.NoError(t, err)
+	assert.ErrorIs(t, f.svc.TrashConcept(t.Context(), writer, "kb", "tasks/t"), store.ErrLeaseHeld)
+}
+
+// A concept brought back is a row of the feed, as its delete is: a mirror that consumed the delete writes the
+// restored file again from an export since its cursor.
+func TestExportSinceWritesAConceptBroughtBack(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+
+	// A mirror as it stands after the delete, and the head it consumed up to.
+	mirror := t.TempDir()
+	_, err = f.svc.ExportBundle(t.Context(), "kb", mirror, false)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(mirror, notePath(1)+".md"))
+	head, err := f.svc.FeedHead(t.Context(), "kb")
+	require.NoError(t, err)
+
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+
+	page, err := f.svc.Changes(t.Context(), writer, &head, "kb", 0)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1, "the restore is a change of the feed")
+	assert.Equal(t, store.ActionConceptRestore, page.Changes[0].Kind)
+	assert.Equal(t, notePath(1), page.Changes[0].Path)
+
+	d, err := f.svc.ExportBundleSince(t.Context(), "kb", mirror, head, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, d.Changed, "one concept: the one brought back")
+	assert.Equal(t, 2, d.Written, "its file and index.md, which lists it again")
+	assert.Zero(t, d.Removed)
+	body, err := os.ReadFile(filepath.Join(mirror, notePath(1)+".md"))
+	require.NoError(t, err, "the restored file is written again")
+	assert.Equal(t, noteAt(1), string(body))
+}
+
+// An unchecked write of a path in the trash makes the concept live again, as the store's lanes do: the write's
+// read meets the row in the trash and carries its version. A creation alone is still refused, and a read of the
+// path still answers as an unknown one.
+func TestAWriteOfAPathInTheTrashMakesItLive(t *testing.T) {
+	f := newServiceFixture(t)
+	reader := token(t, f.svc, store.ScopeRead)
+	writer := token(t, f.svc, store.ScopeWrite)
+	files := map[string]string{notePath(0) + ".md": noteAt(0)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0))
+	require.NoError(t, err)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash")
+
+	// No expected version: the write meets the row and lands over it.
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), noteAt(0))
+	require.NoError(t, err, "an unchecked write of a path in the trash")
+	v, err := f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	require.NoError(t, err, "live again")
+	assert.Equal(t, 2, v.Version)
+
+	// A creation alone is refused on a path in the trash, as on one that stands.
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0))
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), noteAt(0), MustNotExist())
+	var conflict *store.VersionConflictError
+	assert.ErrorAs(t, err, &conflict, "a creation alone")
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+}
+
+// A source rewritten while its target was in the trash loses the edge, which its file still names: the restore
+// links the source again, and the two are neighbours as before.
+func TestARestoreLinksAgainWhatLinksToTheConcept(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	source := "---\ntype: Note\ntitle: The source\n---\nSee [the target](n001.md).\n"
+	files := map[string]string{notePath(0) + ".md": source, notePath(1) + ".md": noteAt(1)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	links := func() int {
+		page, err := f.svc.ConceptLinks(t.Context(), writer, "kb", notePath(0), store.LinksOut, nil, 10)
+		require.NoError(t, err)
+		return page.Total
+	}
+	require.Equal(t, 1, links(), "the source links to the target")
+
+	err = f.svc.TrashConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+	_, _, err = f.svc.PutConcept(t.Context(), writer, "kb", notePath(0), source)
+	require.NoError(t, err, "the source is written again over the trash: no edge reaches the target")
+	assert.Zero(t, links())
+
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(1))
+	require.NoError(t, err)
+	assert.Equal(t, 1, links(), "the restore links the source again")
+}
+
+// The listing of the trash through the service: the deleted concepts, the newest deletion first, each with the
+// days left to the purge from the setting and restorable; a limit cuts the page and the cursor continues it. The
+// token's restriction holds as on every read: a base it is not given answers as an unknown one.
+func TestServiceListsTheTrash(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TrashDays: 30})
+	writer := token(t, f.svc, store.ScopeWrite)
+	reader := token(t, f.svc, store.ScopeRead)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1), notePath(2) + ".md": noteAt(2)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	for _, i := range []int{1, 0} {
+		require.NoError(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(i)))
+	}
+	// The first delete is twenty-nine days and a half old: a day stands to the purge.
+	_, err = f.db.ExecContext(t.Context(), `UPDATE concepts SET deleted_at = now() - interval '29 days 12 hours' WHERE key = $1`, "kb/"+notePath(1))
+	require.NoError(t, err)
+
+	page, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Concepts, 2)
+	assert.Equal(t, notePath(0), page.Concepts[0].Path, "the newest deletion first")
+	assert.Equal(t, 30, page.Concepts[0].DaysLeft, "deleted a moment ago: the setting's days stand")
+	assert.True(t, page.Concepts[0].Restorable)
+	assert.Empty(t, page.Concepts[0].Reason)
+	assert.Equal(t, 1, page.Concepts[0].Version, "the version it was deleted at")
+	assert.Equal(t, notePath(1), page.Concepts[1].Path)
+	assert.Equal(t, 1, page.Concepts[1].DaysLeft, "twenty-nine days and a half: one whole day stands")
+	assert.Equal(t, store.TrashCursor{}, page.Next, "one page holds all of it")
+	assert.Equal(t, 30, page.Days, "the setting the purge runs by, as the process holds it")
+
+	first, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 1)
+	require.NoError(t, err)
+	require.Len(t, first.Concepts, 1)
+	require.NotEqual(t, store.TrashCursor{}, first.Next, "a row stands after the page")
+	rest, err := f.svc.ListTrash(t.Context(), reader, "kb", first.Next, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{notePath(1)}, trashedPathsOf(rest.Concepts), "the page after the cursor: the rest, once")
+	assert.Equal(t, store.TrashCursor{}, rest.Next)
+
+	_, err = f.svc.ListTrash(t.Context(), reader, "nowhere", store.TrashCursor{}, 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "an unknown bundle")
+	_, err = f.svc.ImportBundleWith(t.Context(), "import", root, "elsewhere", ImportOptions{})
+	require.NoError(t, err)
+	other := restrictedToken(t, f.svc, "other", []string{"elsewhere"})
+	_, err = f.svc.ListTrash(t.Context(), other, "kb", store.TrashCursor{}, 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "a base outside the token's list answers as an unknown one")
+
+	// A Config built by hand names no day: nothing is purged, and every row answers zero days left.
+	bare := newServiceFixture(t)
+	_, err = bare.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	require.NoError(t, bare.svc.TrashConcept(t.Context(), token(t, bare.svc, store.ScopeWrite), "kb", notePath(0)))
+	page, err = bare.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Concepts, 1)
+	assert.Zero(t, page.Concepts[0].DaysLeft)
+	assert.Zero(t, page.Days, "and the answer names no day")
+}
+
+// trashedPathsOf is the paths of a page of the trash, in its order.
+func trashedPathsOf(rows []TrashedView) []string {
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Path
+	}
+	return out
+}
+
+// The purge through the service: the worker's pass over the home's store takes the concepts older than the
+// bound — the setting's days back from the clock — and nothing younger, each with its audit row under the
+// pass's actor; a second pass over the same bound is idle.
+func TestServicePurgesTheTrash(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TrashDays: 30})
+	writer := token(t, f.svc, store.ScopeWrite)
+	reader := token(t, f.svc, store.ScopeRead)
+	files := map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1), notePath(2) + ".md": noteAt(2)}
+	root := writeFiles(t, files)
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	// The bound is read before the deletes are dated, so a delete of thirty days is not older than it by the
+	// clock's march: only the one of thirty-one days is.
+	before := time.Now().Add(-30 * 24 * time.Hour)
+	for i := range 3 {
+		require.NoError(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(i)))
+		_, err := f.db.ExecContext(t.Context(), `UPDATE concepts SET deleted_at = now() - $1 * interval '1 day' WHERE key = $2`, 31-i, "kb/"+notePath(i))
+		require.NoError(t, err)
+	}
+
+	gone, more, err := f.svc.PurgeTrash(t.Context(), before)
+	require.NoError(t, err)
+	assert.Equal(t, []TrashPurge{{Slug: "", Purged: 1}}, gone, "the home's store: the one of thirty-one days")
+	assert.False(t, more)
+	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(0))
+	assert.ErrorIs(t, err, store.ErrNotFound, "purged for good: as an unknown one")
+	for _, i := range []int{1, 2} {
+		_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(i))
+		require.NoError(t, err, "the younger stand, restorable")
+	}
+	purged := 0
+	for _, e := range auditEntries(t, f.repo) {
+		if e.Action == store.ActionConceptPurge {
+			purged++
+			assert.Equal(t, notePath(0), e.Path)
+			assert.Equal(t, PurgeActor, e.Actor)
+		}
+	}
+	assert.Equal(t, 1, purged, "one row, under the pass's actor")
+	deletes := 0
+	for _, e := range auditEntries(t, f.repo) {
+		if e.Action == store.ActionConceptDelete {
+			deletes++
+		}
+	}
+	assert.Equal(t, 3, deletes, "the audit log keeps its rows: the three deletes stand")
+
+	gone, more, err = f.svc.PurgeTrash(t.Context(), before)
+	require.NoError(t, err)
+	assert.Empty(t, gone, "the same bound again: nothing stands, nothing is counted")
+	assert.False(t, more)
+	page, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Empty(t, page.Concepts, "the two younger were brought back: the trash is empty")
+}
+
+// A base in a database of its own (CAPSA_DATABASE_PER_BASE on): the trash is listed through the base's own store,
+// and the purge's pass reaches the base's database — a delete older than the bound goes there, row and all, and
+// a newer one stays; nothing of the base stands in the home's trash, and a second pass is idle. The old day is
+// written by hand: no door writes a day of the past.
+func TestTheTrashOfABaseOfItsOwnIsListedAndPurgedThere(t *testing.T) {
+	svc, home, dsn, b, _ := ownBase(t, "own")
+	ctx := t.Context()
+	writer := &store.Token{Name: "agent", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	for _, p := range []string{"notes/one", "notes/three"} {
+		require.NoError(t, svc.TrashConcept(ctx, writer, "own", p))
+	}
+	own, err := sql.Open("pgx", mustInDatabase(t, dsn, store.DatabaseName(b.ID, b.Slug)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = own.Close() })
+	_, err = own.ExecContext(ctx, `UPDATE concepts SET deleted_at = now() - interval '40 days' WHERE key = 'own/notes/one'`)
+	require.NoError(t, err)
+
+	page, err := svc.ListTrash(ctx, reader, "own", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/three", "notes/one"}, trashedPathsOf(page.Concepts), "the base's own trash, the newest first")
+	inHome, err := home.ListTrash(ctx, b.ID, store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Empty(t, inHome.Rows, "nothing of the base stands in the home's database")
+
+	before := time.Now().Add(-30 * 24 * time.Hour)
+	gone, more, err := svc.PurgeTrash(ctx, before)
+	require.NoError(t, err)
+	assert.False(t, more, "one page held everything")
+	assert.Equal(t, []TrashPurge{{Slug: "own", Purged: 1}}, gone, "the count is the base's, from its own database")
+	page, err = svc.ListTrash(ctx, reader, "own", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/three"}, trashedPathsOf(page.Concepts), "the younger one stays")
+	var rows int
+	require.NoError(t, own.QueryRowContext(ctx, `SELECT count(*) FROM concepts WHERE key = 'own/notes/one'`).Scan(&rows))
+	assert.Zero(t, rows, "the old one is gone from the base's database")
+
+	idle, more, err := svc.PurgeTrash(ctx, before)
+	require.NoError(t, err)
+	assert.Empty(t, idle, "a second pass is idle")
+	assert.False(t, more)
+}

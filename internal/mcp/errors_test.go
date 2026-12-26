@@ -22,7 +22,7 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 	f.put(t, opsBundle, "tasks/third", "---\ntype: Task\ntitle: Third\n---\nThree.\n")
 	reader := f.endpoint(t, f.plain[tokenReader])
 	writer := f.endpoint(t, f.plain[tokenWriter])
-	one, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
+	one, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 
 	const paths = "memory_search or memory_list shows the paths of ops"
@@ -38,6 +38,10 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 			"Error: memory_edit: not found: ops/notes/ghost; " + paths, writer},
 		{"a deprecate of a missing path", toolMemoryDeprecate, `{"bundle":"ops","path":"notes/ghost"}`,
 			"Error: memory_deprecate: not found: ops/notes/ghost; " + paths, writer},
+		{"a restore of a path not in the trash", toolMemoryRestore, `{"bundle":"ops","path":"notes/ghost"}`,
+			"Error: memory_restore: not found: ops/notes/ghost; the trash holds what a delete took; memory_search or memory_list shows the paths of ops", writer},
+		{"stays: a live path is the conflict", toolMemoryRestore, `{"bundle":"ops","path":"notes/beacon"}`,
+			"Error: memory_restore: notes/beacon is live, at version 1: nothing to bring back — memory_get reads it", writer},
 		{"a task this token does not hold", toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"complete"}`,
 			"Error: task_update: ops/tasks/third is not claimed by this token; task_claim it first", writer},
 		{"a task that is not there", toolTaskUpdate, `{"bundle":"ops","path":"tasks/ghost","action":"release"}`,
@@ -49,7 +53,7 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 		{"stays: a version conflict", toolMemoryStore, `{"bundle":"ops","path":"notes/beacon","content":"---\ntype: Note\n---\nB.\n","expected_version":0}`,
 			"Error: memory_store: notes/beacon exists, at version 1; memory_get it, then memory_store it with expected_version 1 — or another path", writer},
 		{"stays: a token without the scope", toolMemoryStore, `{"bundle":"ops","path":"notes/x","content":"---\ntype: Note\n---\nX.\n"}`,
-			`Error: this token (reader) has no "write" scope`, reader},
+			`Error: this token (reader) has no "write" scope; memory_whoami shows its rights, the operator grants the scope`, reader},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			assert.Equal(t, row.want, row.by.fails(row.tool, row.args))
@@ -72,6 +76,7 @@ func TestForeignBundleIsUnknownOnWrites(t *testing.T) {
 		{"a put", toolMemoryStore, `{"bundle":` + bearer + `,"path":"notes/x","content":"---\ntype: Note\n---\nX.\n"}`},
 		{"an edit", toolMemoryEdit, `{"bundle":` + bearer + `,"path":"notes/a","section":"One","content":"x","append":true}`},
 		{"a deprecate", toolMemoryDeprecate, `{"bundle":` + bearer + `,"path":"notes/a"}`},
+		{"a restore", toolMemoryRestore, `{"bundle":` + bearer + `,"path":"notes/a"}`},
 		{"a lint fix", toolOKFLint, `{"bundle":` + bearer + `,"fix":"apply"}`},
 		{"a task's creation", toolTaskCreate, `{"bundle":` + bearer + `,"path":"tasks/new","title":"New"}`},
 		{"a claim", toolTaskClaim, `{"bundle":` + bearer + `,"path":"tasks/t"}`},
@@ -87,7 +92,7 @@ func TestForeignBundleIsUnknownOnWrites(t *testing.T) {
 	asks := func(c struct{ name, tool, args string }, slug string) string {
 		return strings.ReplaceAll(c.args, bearer, `"`+slug+`"`)
 	}
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-writer", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-writer", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	e := f.endpoint(t, restricted)
 	reader := f.endpoint(t, f.plain[tokenReader])

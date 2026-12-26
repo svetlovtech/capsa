@@ -3,11 +3,12 @@ package mcp
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/fetch"
+	"github.com/svetlovtech/capsa/internal/filestore"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -87,6 +89,17 @@ func fileOf(t *testing.T, got map[string]any) map[string]any {
 	return file
 }
 
+// takeMs takes the reading's milliseconds out of the figures of a text, after asking that they are there: a
+// whole count, not negative. Two readings are never the same, so two are compared by every other figure.
+func takeMs(t *testing.T, figures map[string]any) {
+	t.Helper()
+	ms, ok := figures["ms"].(float64)
+	require.True(t, ok, "the figures of a text carry ms: %v", figures)
+	require.GreaterOrEqual(t, ms, float64(0), "the figures of a text carry ms: %v", figures)
+	require.False(t, ms != math.Trunc(ms), "ms is a whole count: %v", ms)
+	delete(figures, "ms")
+}
+
 // seed makes the fixture's bundle stand: a file goes into a bundle that stands.
 func (f *fixture) seed(t *testing.T) {
 	t.Helper()
@@ -121,6 +134,12 @@ func TestAttachIsTheDoor(t *testing.T) {
 	require.NoError(t, err)
 	var text map[string]any
 	require.NoError(t, json.Unmarshal(raw, &text))
+	// The figures of a text carry its reading's milliseconds — a clock's, never the same twice: each side is asked
+	// for its own, and the door and the tool are compared by every other figure.
+	takeMs(t, text)
+	figures, ok := file["text"].(map[string]any)
+	require.True(t, ok, "the answer carries file.text: %v", file)
+	takeMs(t, figures)
 	assert.Equal(t, text, file["text"])
 
 	// The concept: a Document with the two keys of its source.
@@ -131,25 +150,81 @@ func TestAttachIsTheDoor(t *testing.T) {
 	assert.Equal(t, "Document", c.Type)
 }
 
-// `url` and `path` together, and neither, are invalid: the schema could not refuse the two.
+// `url` and `path` together, and none of the three, are invalid: the schema could not refuse them; bytes
+// under no name are too — the path is the file's name under the bundle.
 func TestAttachOneSourceAlone(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	srv, opened := f.attachServer(t, "", t.TempDir())
 	e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenWriter]}
 	root := t.TempDir()
+	encoded := base64.StdEncoding.EncodeToString(attachBytes)
 
 	for args, want := range map[string]string{
-		`{"bundle":"` + testCompany + `","url":"https://example.com/a.txt","path":"` + filepath.Join(root, "a.txt") + `"}`: "url and path together",
-		`{"bundle":"` + testCompany + `"}`: "neither url nor path",
+		`{"bundle":"` + testCompany + `","url":"https://example.com/a.txt","path":"` + filepath.Join(root, "a.txt") + `"}`: "url and path together: a file comes in by one of the three",
+		`{"bundle":"` + testCompany + `","url":"https://example.com/a.txt","content_base64":"` + encoded + `"}`:            "url and content_base64 together: a file comes in by one of the three",
+		`{"bundle":"` + testCompany + `"}`:                                    "neither url, path nor content_base64: a file comes in by one of the three",
+		`{"bundle":"` + testCompany + `","content_base64":"` + encoded + `"}`: "content_base64 without path: the file's name under the bundle is required",
 	} {
 		text := e.fails(toolAttach, args)
-		assert.Contains(t, text, "Error: "+toolAttach+": "+want+": a file comes in by one of the two")
+		assert.Contains(t, text, "Error: "+toolAttach+": "+want, args)
 	}
 	assert.EqualValues(t, 0, opened.Load(), "no path is resolved on an invalid call")
 	// Nothing was stored.
 	_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "a")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	assert.ErrorIs(t, err, service.ErrNotFound)
+}
+
+// Bytes are an asset, by the service's one way: the same figures under `file`, the asset's row beside them,
+// the concept of the type Asset with the file's facts in its frontmatter. With bytes the path is the file's
+// name under the bundle: no file is opened under a root. A body that is not base64 is invalid, no store set
+// refuses by name, and a token restricted to another bundle writes nothing — nothing is stored on either.
+func TestAttachBytesAreAnAsset(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	f.svc.SetFileDir(t.TempDir())
+	srv, opened := f.attachServer(t, "", t.TempDir())
+	e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenWriter]}
+	encoded := base64.StdEncoding.EncodeToString(attachBytes)
+	sum := sha256.Sum256(attachBytes)
+	hash := hex.EncodeToString(sum[:])
+
+	got := e.must(toolAttach, `{"bundle":"`+testCompany+`","path":"harbour/notes.txt","content_base64":"`+encoded+`","mime_type":"text/plain","title":"The notes"}`)
+	file := fileOf(t, got)
+	assert.Equal(t, "harbour/notes", file["path"])
+	assert.EqualValues(t, 1, file["version"])
+	assert.Nil(t, file["sha256"], "the hash of a source is a Document's alone: %v", file)
+	row, ok := file["asset"].(map[string]any)
+	require.True(t, ok, "the answer carries the asset's row: %v", file)
+	assert.Equal(t, hash, row["sha256"])
+	assert.Equal(t, store.AssetRead, row["state"])
+	assert.Equal(t, store.AssetUpload, row["kind"])
+	assert.EqualValues(t, len(attachBytes), row["size"])
+	assert.EqualValues(t, 0, opened.Load(), "the path of bytes is their name: no file is opened under a root")
+	c, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "harbour/notes")
+	require.NoError(t, err)
+	assert.Equal(t, okf.AssetType, c.Type)
+	assert.Equal(t, "The notes", c.Title)
+	assert.Contains(t, c.Content, okf.AssetSHAKey+": "+hash)
+
+	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"odd.txt","content_base64":"%%% not base64"}`)
+	assert.Contains(t, text, "Error: "+toolAttach+": content_base64 is not base64")
+
+	bare := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	none := &endpoint{t: t, url: served(t, New(bare, &Options{Version: testVersion})), token: f.plain[tokenWriter]}
+	text = none.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"bare.txt","content_base64":"`+encoded+`"}`)
+	assert.Contains(t, text, "Error: "+toolAttach+": "+filestore.ErrNoStore.Error())
+
+	f.put(t, opsBundle, "ops/one", "---\ntype: Note\n---\nOne")
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	require.NoError(t, err)
+	foreign := &endpoint{t: t, url: served(t, srv), token: restricted}
+	text = foreign.fails(toolAttach, `{"bundle":"`+testCompany+`","path":"odd.txt","content_base64":"`+encoded+`"}`)
+	assert.Contains(t, text, "memory_whoami lists the bundles")
+	for _, p := range []string{"odd", "bare"} {
+		_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, p)
+		assert.ErrorIs(t, err, service.ErrNotFound, "nothing of a refused call is stored: %s", p)
+	}
 }
 
 // The rights are asked before a path is resolved: a read-scoped token is refused and the path is never
@@ -229,7 +304,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 	})
 	t.Run("over the bound", func(t *testing.T) {
 		big := fileServer(t, "big.txt", bytes.Repeat([]byte("a"), 2048))
-		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{FileMaxBytes: 1024})
+		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: 1024})
 		allow, err := bearer.ParseTrustedProxies(hostOf(big))
 		require.NoError(t, err)
 		srv := New(svc, &Options{Version: testVersion, FetchAllow: allow})
@@ -238,7 +313,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 		assert.Contains(t, text, "CAPSA_FILE_MAX_MB is the bound")
 	})
 	_, err := f.svc.GetConcept(t.Context(), f.token(t, tokenWriter), testCompany, "harbour")
-	assert.True(t, errors.Is(err, store.ErrNotFound), "nothing of a refused call is stored: %v", err)
+	assert.True(t, errors.Is(err, service.ErrNotFound), "nothing of a refused call is stored: %v", err)
 }
 
 // A token restricted to another bundle writes nothing, as on every write: the bundle answers as unknown.
@@ -248,7 +323,7 @@ func TestAttachBundleRestriction(t *testing.T) {
 	f.put(t, opsBundle, "ops/one", "---\ntype: Note\n---\nOne")
 	src := fileServer(t, "harbour.txt", attachBytes)
 	srv, _ := f.attachServer(t, hostOf(src))
-	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
+	restricted, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead, store.ScopeWrite}, []string{opsBundle})
 	require.NoError(t, err)
 	e := &endpoint{t: t, url: served(t, srv), token: restricted}
 	text := e.fails(toolAttach, `{"bundle":"`+testCompany+`","url":"`+src.URL+`/harbour.txt"}`)

@@ -12,6 +12,10 @@ type VersionSummary struct {
 	ContentHash string    `json:"content_hash"`
 }
 
+// VersionPrunePage bounds a pass of the versions' retention: one statement in a database deletes at most this
+// many versions — a thousand rows, each a concept's whole content as it was written. The next pass goes on.
+const VersionPrunePage = 1000
+
 // ImportBase is what a concept's versions say of the imports: whether its
 // newest version is one, and the content the newest of them stored.
 type ImportBase struct {
@@ -28,4 +32,7 @@ type ImportBase struct {
 type StoredConcept struct {
 	ID   int64
 	Hash string
+	// Trashed says the concept stands in the trash: a file of its path is
+	// written, whatever it says, and the concept is live again.
+	Trashed bool
 }

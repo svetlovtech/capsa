@@ -17,14 +17,14 @@ import (
 )
 
 // vectorsPage is how many concepts a page of the export's walk reads: the
-// listing's own figure, a native read with one bound.
+// listing's own figure.
 const vectorsPage = 100
 
 // sidecarVectorsPage is how many vectors a request of the import's
 // sequence carries at most — the indexer's own figure for a request (the
 // store's embedBatch): a vector is 4 KB at the width 1024, and a request
-// has its size bounded (doc.go, "The size of one request"). The requests
-// are sent unawaited and the last awaited, as the indexer's are.
+// has its size bounded. The requests are sent unawaited and the last
+// awaited, as the indexer's are.
 const sidecarVectorsPage = 200
 
 // ExportVectors writes the sidecar beside the files of dir: every concept
@@ -92,7 +92,7 @@ func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, err
 // hashAsExported sets a task's hash to the bytes its export writes: its
 // file carries the rank as x-capsa-rank, a line the stored content may
 // lack, and the import hashes what it stores. One read for the page's tasks.
-func (s *Service) hashAsExported(ctx context.Context, repo store.Store, lines []*conceptVectors, keys []string) error {
+func (s *Service) hashAsExported(ctx context.Context, repo store.Chunks, lines []*conceptVectors, keys []string) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -226,8 +226,8 @@ func vectorsSkipped(why string) VectorsOutcome {
 // more vectors than its figure; its requests do not). The requests of the page
 // matched last wait for the page behind them: unawaited while that page has
 // vectors to store, awaited when it has none or the reading ended — the last
-// write of the sequence is awaited (doc.go). A run that stops leaves what it
-// stored; the rest is pending, and the next import or `capsa index` finishes it.
+// write of the sequence is awaited. A run that stops leaves what it stored;
+// the rest is pending, and the next import or `capsa index` finishes it.
 func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, identity string, vr *vectorsReader) (st VectorStats, err error) {
 	send := func(reqs [][]store.ConceptVectorsIn, awaited bool) error {
 		for i := range reqs {
@@ -317,7 +317,7 @@ func splitVectorPage(in []store.ConceptVectorsIn) (out [][]store.ConceptVectorsI
 // one read — and says of each record whether it is the stored chunk's: the
 // vectors to store, and the counts. A concept the bundle does not have is
 // stale, as one whose content moved is.
-func (s *Service) matchVectorPage(ctx context.Context, repo store.Store, slug, identity string, page []*conceptVectors) (in []store.ConceptVectorsIn, st VectorStats, err error) {
+func (s *Service) matchVectorPage(ctx context.Context, repo store.Chunks, slug, identity string, page []*conceptVectors) (in []store.ConceptVectorsIn, st VectorStats, err error) {
 	keys := make([]string, len(page))
 	for i := range page {
 		keys[i] = slug + "/" + page[i].Path

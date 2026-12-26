@@ -23,6 +23,8 @@ type consoleAsk struct {
 var consoleAsks = []consoleAsk{
 	{http.MethodGet, "/search", "q=zephyr", ""},
 	{http.MethodGet, "/pulse", "", ""},
+	{http.MethodGet, "/pulse/freshness", "", ""},
+	{http.MethodGet, "/pulse/growth", "", ""},
 	{http.MethodGet, "/bundles/{slug}/graph", "", ""},
 	{http.MethodGet, "/bundles/{slug}/lease/{path...}", "", ""},
 	{http.MethodGet, "/bundles/{slug}/tasks/board", "", ""},
@@ -62,7 +64,7 @@ func consolePath(a consoleAsk, slug string) string {
 func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	add(t, svc, userAlice)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, slug := range []string{"own", "out"} {
 		require.Equal(t, http.StatusCreated, get(t, h, from(t, http.MethodPost, "/api/admin/bundles", `{"slug":"`+slug+`"}`,
@@ -91,7 +93,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 
 	const peer = "127.0.0.2:4000"
 	give := func(login string, grants ...string) string {
-		_, err := svc.AddUserAs(t.Context(), "cli", login, alicePassword, service.RoleUser, grants)
+		_, err := svc.Console().AddUserAs(t.Context(), "cli", login, alicePassword, service.RoleUser, grants)
 		require.NoError(t, err)
 		return signIn(t, h, login, peer)
 	}
@@ -149,7 +151,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 	// A bearer with read alone, restricted to one base: answered by every line behind read on its base, 404 on
 	// another and on an unknown one; by no line behind write, naming the scope; and by no other line of the
 	// admin API, which stands behind the admin scope.
-	readonly, _, err := svc.CreateToken(t.Context(), nameTest, "ops-read", []string{store.ScopeRead}, []string{"own"})
+	readonly, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-read", []string{store.ScopeRead}, []string{"own"})
 	require.NoError(t, err)
 	for _, a := range consoleAsks {
 		r := call(t, h, a.method, consolePath(a, "own"), readonly, a.body)
@@ -180,7 +182,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 	// line behind read: write is not read. Its base is one no session has touched: the task is free for its writes.
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles", admin, `{"slug":"two"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, h, http.MethodPost, "/api/admin/bundles/two/tasks", admin, `{"path":"tasks/one","title":"One"}`).status)
-	writerToken, _, err := svc.CreateToken(t.Context(), nameTest, "two-write", []string{store.ScopeWrite}, []string{"two"})
+	writerToken, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "two-write", []string{store.ScopeWrite}, []string{"two"})
 	require.NoError(t, err)
 	for _, a := range consoleAsks {
 		r := call(t, h, a.method, consolePath(a, "two"), writerToken, a.body)

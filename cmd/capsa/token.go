@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -35,13 +36,13 @@ const (
 
 // newTokenCmd is `capsa token create|list|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
-	var tokenName, tokenScopes, tokenBundles, tokenTools, tokenExpires, tokenFor string
+	var tokenName, tokenScopes, tokenBundles, tokenTools, tokenExpires, tokenFor, tokenWebhook string
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Create, list and revoke bearer tokens",
 		Args:  cobra.NoArgs,
 	}
-	var clientName, transport, mcpURL string
+	var clientName, transport, mcpURL, hubName string
 	var apply bool
 	create := &cobra.Command{
 		Use:   "create",
@@ -51,7 +52,10 @@ func newTokenCmd(c *cli) *cobra.Command {
 			"http://<host>:<port>/mcp from CAPSA_HTTP_ADDR), or as a process (--transport stdio:\n" +
 			"`capsa mcp`, the bridge to this machine's server at its address from CAPSA_HTTP_ADDR, carrying\n" +
 			"no secret of the configuration and naming no env file). With --apply the client's own command\n" +
-			"adds the entry: the answer says what ran and how it ended.",
+			"adds the entry: the answer says what ran and how it ended.\n" +
+			"With --hub NAME the answer carries hub instead: this server's line for the hub's file\n" +
+			"(docs/hub.md) — the name, the address from --url or CAPSA_HTTP_ADDR without /mcp's path, and\n" +
+			"the variable the token is set to before the line is pasted under servers.",
 		Args: cobra.NoArgs,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			return c.tokenCreatePreRun(cmd, &clientName, &transport, mcpURL, tokenTools, tokenExpires, apply)
@@ -66,6 +70,15 @@ func newTokenCmd(c *cli) *cobra.Command {
 				}
 				entry = e
 			}
+			var line *mcp.HubLine
+			if cmd.Flags().Changed(hubFlag) {
+				// Nor for a line the hub's file would refuse — a name supplied and empty among them.
+				l, err := planHubLine(hubName, mcpURL, c)
+				if err != nil {
+					return fmt.Errorf("token create: %w", err)
+				}
+				line = l
+			}
 			svc, err := c.service()
 			if err != nil {
 				return err
@@ -77,8 +90,9 @@ func newTokenCmd(c *cli) *cobra.Command {
 				at := time.Now().Add(life).UTC()
 				expiresAt = &at
 			}
-			plaintext, tok, err := svc.MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
+			plaintext, tok, err := svc.Tokens().MintToken(cmd.Context(), nil, "cli", &service.MintRequest{
 				For: tokenFor, Name: tokenName, Scopes: splitCommas(tokenScopes), Bundles: splitCommas(tokenBundles), Tools: splitCommas(tokenTools), ExpiresAt: expiresAt,
+				Webhook: tokenWebhook,
 			})
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
@@ -93,7 +107,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 				defer stop()
 				ap, note, applyErr = applyEntry(ctx, entry, plaintext)
 			}
-			printTokenCreated(entry, plaintext, tok, ap, note, apply)
+			printTokenCreated(entry, plaintext, tok, ap, note, apply, line)
 			if applyErr != nil {
 				return fmt.Errorf("token create: %w", applyErr)
 			}
@@ -103,13 +117,15 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenName, "name", "n", "", "token name (shown in logs)")
 	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
-	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups, ", ")+
+	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups(), ", ")+
 		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")
 	create.Flags().StringVarP(&tokenExpires, "expires", "e", "", "how long the token lives: a number and one of the clock's units — 30d, 12h, 90m (empty: until it is revoked)")
 	create.Flags().StringVarP(&tokenFor, "for", "f", "", "make the token for this account, by its login: within what it holds, never admin, never for another administrator (empty: the installation's token)")
+	create.Flags().StringVarP(&tokenWebhook, "webhook", "w", "", "the https address of a webhook: a change the token may read is posted to it, signed, identifiers alone — a public host, 443 or no port (SECURITY.md); its secret is shown once")
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
 	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
-	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
+	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http, or with --hub: the server's address")
+	create.Flags().StringVar(&hubName, "hub", "", "also print this server's line for the hub's file, under this name: its address and the variable to set the token to (docs/hub.md)")
 	create.Flags().BoolVarP(&apply, "apply", "a", false, "run the client's own command to add the entry (with --client: "+strings.Join(appliedNames(), ", ")+")")
 
 	var revokeName string
@@ -122,7 +138,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := svc.RevokeTokenByName(cmd.Context(), "cli", revokeName); err != nil {
+			if err := svc.Tokens().RevokeTokenByName(cmd.Context(), "cli", revokeName); err != nil {
 				return fmt.Errorf("token revoke: %w", err)
 			}
 			printJSON(map[string]string{"revoked": revokeName})
@@ -140,7 +156,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			tokens, err := svc.ListTokens(cmd.Context())
+			tokens, err := svc.Tokens().ListTokens(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("token list: %w", err)
 			}
@@ -166,6 +182,9 @@ type tokenLine struct {
 	// UserID and UserLogin name the account a token is made for; both are absent on the installation's.
 	UserID    string `json:"user_id,omitempty"`
 	UserLogin string `json:"user_login,omitempty"`
+	// Webhook is the token's webhook — the host of its address alone and the delivery's state; absent on a token
+	// that names none, and never the secret.
+	Webhook *store.TokenWebhook `json:"webhook,omitempty"`
 }
 
 // allBundles is what an unrestricted token's `bundles` says in the listing.
@@ -178,7 +197,7 @@ func tokenLines(tokens []store.Token) []tokenLine {
 		line := tokenLine{
 			Name: t.DisplayName(), ID: t.ID, Scopes: t.Scopes, Bundles: t.BundleIDs, ToolGroups: t.ToolGroups,
 			CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, RevokedAt: t.RevokedAt, ExpiresAt: t.ExpiresAt,
-			UserID: t.UserID, UserLogin: t.UserLogin,
+			UserID: t.UserID, UserLogin: t.UserLogin, Webhook: t.Webhook,
 		}
 		if t.AllBundles {
 			line.Bundles = allBundles
@@ -188,9 +207,20 @@ func tokenLines(tokens []store.Token) []tokenLine {
 	return out
 }
 
-// tokenCreatePreRun answers a mistake in the flags before any configuration is read.
+// hubFlag is the flag that asks for a server's line for the hub's file. It is read by its presence:
+// a name supplied and empty is the file's refusal, never an ordinary token.
+const hubFlag = "hub"
+
+// tokenCreatePreRun answers a mistake in the flags before any configuration is read. The two documents
+// are asked apart: a client's entry (--client) and a server's line for the hub's file (--hub), whose
+// --url is the server's address. --hub is asked by its presence: an empty name is no way to ask for an
+// ordinary token.
 func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *string, mcpURL, tokenTools, tokenExpires string, apply bool) error {
-	if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
+	if !cmd.Flags().Changed(hubFlag) {
+		if err := checkClientFlags(clientName, transport, mcpURL); err != nil {
+			return err
+		}
+	} else if err := checkHubFlags(*clientName, *transport, mcpURL); err != nil {
 		return err
 	}
 	if err := checkApplyFlag(apply, *clientName); err != nil {
@@ -205,9 +235,14 @@ func (c *cli) tokenCreatePreRun(cmd *cobra.Command, clientName, transport *strin
 	return c.load()
 }
 
-// printTokenCreated prints a minted token, its secret shown once, as one document.
-func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, ap *applied, note string, apply bool) {
-	out := map[string]any{"token": plaintext, "note": strings.Join(nonEmpty("shown once; store it now", note), "; "),
+// printTokenCreated prints a minted token, its secret shown once, as one document. A client's entry
+// (entry) and a server's line for the hub's file (line) are each printed beside the token when asked.
+func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, ap *applied, note string, apply bool, line *mcp.HubLine) {
+	notes := nonEmpty("shown once; store it now", note)
+	if line != nil {
+		notes = append(notes, hubNote(*line)) // the variable the token goes into: the token itself stands in the document once
+	}
+	out := map[string]any{"token": plaintext, "note": strings.Join(notes, "; "),
 		"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
 	if tok.ToolGroups != nil {
 		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
@@ -215,11 +250,17 @@ func printTokenCreated(entry *clientEntry, plaintext string, tok *store.Token, a
 	if tok.ExpiresAt != nil {
 		out["expires_at"] = tok.ExpiresAt // absent: the token lives until it is revoked
 	}
+	if tok.WebhookSecret != "" {
+		out["webhook"], out["webhook_secret"] = tok.Webhook, tok.WebhookSecret // the secret beside the value, the once
+	}
 	if tok.UserID != "" {
 		out["user_id"], out["user_login"] = tok.UserID, tok.UserLogin // absent: the installation's token
 	}
 	if entry != nil {
 		out["client_config"] = entry.forToken(plaintext)
+	}
+	if line != nil {
+		out["hub"] = line
 	}
 	if apply {
 		out["applied"] = ap // a nil *applied prints as null
@@ -425,7 +466,63 @@ func (e *clientEntry) forToken(token string) clientConfig {
 // without its path, which a stdio entry hands `capsa mcp` as CAPSA_SERVER_URL.
 func bridgeAddress(addr string) string {
 	u, _ := mcpAddress("", addr)
-	return strings.TrimSuffix(u, "/"+mcpCommand)
+	return baseAddress(u)
+}
+
+// baseAddress is the address of /mcp without its path: the base address a server is named by — as a
+// stdio entry hands it the bridge, and as the hub's file wants it. /mcp is taken off the path alone, so
+// a host called mcp keeps its name; any other path stays, and an address that does not parse is given
+// on as it came — the file's rules and the bridge's check refuse it there.
+func baseAddress(u string) string {
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return u
+	}
+	if path := strings.TrimSuffix(parsed.Path, "/"); path == "/"+mcpCommand {
+		parsed.Path, parsed.RawPath = "", ""
+	}
+	return parsed.String()
+}
+
+// hubNote is what the document's note says of a server's line: the variable to set the token to, and
+// where the line goes.
+func hubNote(line mcp.HubLine) string {
+	return fmt.Sprintf("set %s to this token where the hub reads its settings, and paste hub under servers of the file %s names",
+		line.TokenEnv, mcp.ServersFileEnv)
+}
+
+// planHubLine settles a server's line for the hub's file: the address is --url's, else this machine's
+// server as CAPSA_HTTP_ADDR names it — warned of as a client's entry is — without /mcp's path, as the
+// file wants it. The line is the hub's package's own, read back by the file's rules; one the file would
+// refuse is a usage error, so no token is minted for it.
+func planHubLine(name, flag string, c *cli) (*mcp.HubLine, error) {
+	u, warnings := mcpAddress(flag, c.cfg.HTTPAddr)
+	for _, w := range warnings {
+		c.logger.Warn(w)
+	}
+	line, err := mcp.NewHubLine(name, baseAddress(u))
+	if err != nil {
+		return nil, usagef("--hub: the hub's file would refuse this line — %v", err)
+	}
+	return &line, nil
+}
+
+// checkHubFlags refuses the flags of a client's entry beside --hub — it is asked when --hub stands: a
+// client's entry and a server's line for the hub's file are two documents, and a line is carried by no
+// transport. --url is the line's address there, under the client's rule: an http(s) URL — a scheme, a
+// host, a port that parses — so a malformed one is a usage error before it reaches a warning. The value
+// is never quoted back, here or in clientFlagsUsage: an address may carry a password, and a usage error
+// reaches stderr and every log that captures it.
+func checkHubFlags(clientName, transport, mcpURL string) error {
+	switch {
+	case clientName != "":
+		return usagef("--hub goes alone: a client's entry (--client) and a server's line for the hub's file are two documents")
+	case transport != "":
+		return usagef("--hub goes alone: --transport goes with --client")
+	case mcpURL != "" && !httpURL(mcpURL):
+		return usagef("--url must be an http(s) URL")
+	}
+	return nil
 }
 
 // planClientEntry settles what the entry needs from this machine: the URL over HTTP and what the
@@ -485,7 +582,7 @@ func clientFlagsUsage(cl *client, transport, mcpURL string) error {
 	case cl.stdioOnly && transport == transportHTTP:
 		return usagef("%s runs stdio servers from its configuration file; a remote server is a connector added in its settings — pass --transport stdio", cl.name)
 	case mcpURL != "" && !httpURL(mcpURL):
-		return usagef("--url must be an http(s) URL, got %q", mcpURL)
+		return usagef("--url must be an http(s) URL")
 	}
 	return nil
 }
@@ -543,9 +640,10 @@ func tokenLife(flag string) (time.Duration, error) {
 
 // checkToolGroups refuses an unknown tool group as a usage error, before a token is minted.
 func checkToolGroups(flag string) error {
+	names := service.TokenGroups() // the registry's: a registered plugin's group is a token's too
 	for _, name := range splitCommas(flag) {
-		if !slices.Contains(service.TokenGroups, name) {
-			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(service.TokenGroups, ", "), name)
+		if !slices.Contains(names, name) {
+			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(names, ", "), name)
 		}
 	}
 	return nil
@@ -569,7 +667,10 @@ func clientNames() []string {
 }
 
 // mcpAddress is the URL a remote client reaches the server on: --url, or
-// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as 127.0.0.1.
+// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as 127.0.0.1. The
+// address built here is warned of as --url's is: a concrete host over plain http gets
+// the cleartext line, and the token is minted as to-day — a wildcard bind and a loopback
+// name are loopback, and keep their own warning alone.
 func mcpAddress(flag, addr string) (u string, warnings []string) {
 	if flag != "" {
 		return flag, urlWarnings(flag)
@@ -592,13 +693,19 @@ func mcpAddress(flag, addr string) (u string, warnings []string) {
 	case bearer.LoopbackName(host):
 		warnings = append(warnings, fmt.Sprintf("the server listens on %s: a client on another machine cannot reach it at this URL — pass --url with an address it can reach, behind TLS", addr))
 	}
-	return "http://" + target + "/mcp", warnings
+	u = "http://" + target + "/mcp"
+	return u, append(warnings, urlWarnings(u)...)
 }
 
-// urlWarnings warns of a plain http address to a host that is not loopback.
+// urlWarnings warns of a plain http address to a host that is not loopback. An address that does not
+// parse warns of nothing: both paths ask httpURL before it, and what reaches the hub's line from
+// CAPSA_HTTP_ADDR is refused there by the file's rules — never a dereference of a nil URL.
 func urlWarnings(flag string) []string {
 	var warnings []string
-	parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
+	parsed, err := url.Parse(flag) // the client's and the hub's paths refused what does not parse
+	if err != nil {
+		return nil
+	}
 	if parsed.Scheme == httpScheme && !bearer.LoopbackName(parsed.Hostname()) {
 		warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
 	}

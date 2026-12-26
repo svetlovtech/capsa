@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -17,7 +17,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// A bundle's lint between two of its writes, over the store on the server.
+// A bundle's lint between two of its writes, over the store on the server; its last test asks the cache alone.
 
 // countingStore is a store as the cache asks of it: the listings of a bundle's files and the readings of a
 // bundle's number, each counted. Every other method is the store's own.
@@ -70,7 +70,7 @@ func storeLintAnswers(t *testing.T, svc *Service, reader *store.Token, before fu
 // write and after one: the new state at once. Five reads are one listing; a write of another bundle is no miss.
 func TestTheCachedLintIsByteForByteTheLint(t *testing.T) {
 	st := teststore.Store(t)
-	seeded := New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	seeded := New(st, nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, seeded, store.ScopeWrite)
 	for _, f := range hygieneFiles {
 		_, _, err := seeded.PutConcept(t.Context(), writer, "kb", f.path, f.content)
@@ -78,8 +78,8 @@ func TestTheCachedLintIsByteForByteTheLint(t *testing.T) {
 	}
 	counted := &countingStore{Store: st}
 	plain := &countingStore{Store: st}
-	cached := New(counted, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	uncached := New(plain, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	cached := New(counted, nil, slog.New(slog.DiscardHandler), Config{})
+	uncached := New(plain, nil, slog.New(slog.DiscardHandler), Config{})
 	fixed := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC) // an age is counted at the same day by both
 	cached.now, uncached.now = func() time.Time { return fixed }, func() time.Time { return fixed }
 	reader := token(t, cached, store.ScopeRead)
@@ -131,7 +131,7 @@ func bareFindings(t *testing.T, svc *Service, reader *store.Token) int {
 // lint that stands.
 func TestAFixingLintDropsTheBundleSLint(t *testing.T) {
 	counted := &countingStore{Store: teststore.Store(t)}
-	svc := New(counted, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(counted, nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, content := range map[string]string{
 		"notes/bare":   "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
@@ -168,14 +168,14 @@ func TestAFixingLintDropsTheBundleSLint(t *testing.T) {
 // home's. A write in the home moves nothing: the base's lint stands. A write of the base is a miss.
 func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
-	standTemplate(t, db, dsn)
+	teststore.StandTemplate(t, db, dsn)
 	var (
 		mu    sync.Mutex
 		bases []*countingStore // the stores of the bases' databases, as the registry opened them
 	)
-	open := baseOpener(t, dsn)
+	open := teststore.BaseOpener(t, dsn)
 	inHome := &countingStore{Store: home}
-	svc := New(inHome, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(inHome, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: func(ctx context.Context, database string) (store.Store, error) {
 			st, err := open(ctx, database)
 			if err != nil {
@@ -209,7 +209,7 @@ func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	assert.Equal(t, 1, base.listings)
 	assert.Zero(t, inHome.heads, "and never of the home")
 
-	_, _, err = svc.CreateToken(t.Context(), "admin", "beside", []string{store.ScopeRead}, nil)
+	_, _, err = svc.tokens.CreateToken(t.Context(), "admin", "beside", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	_, err = svc.Hygiene(t.Context(), reader, "fresh-head")
 	require.NoError(t, err)
@@ -223,4 +223,58 @@ func TestABaseSHeadIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	assert.Equal(t, 2, base.listings, "a write of the base is a miss: its lint is made again in its own database")
 	assert.Equal(t, 3, base.heads)
 	assert.Zero(t, inHome.heads)
+}
+
+// A caller that comes for a lint after the one it missed ended takes the entry that lint kept, and reads the
+// bundle no second time: it asked the cache before that lint ended and found no entry, and finds no flight
+// after — the entry is read again under the lock —, and its run is not called. The entry answers under its own
+// number alone, and makes the bundle the latest use, as a get does. A flight that stands is waited on still: the
+// answer is the wait's own, and the caller's run is not called either. No server is asked: the cache alone.
+func TestALateCallerOfALintIsAnsweredFromTheEntry(t *testing.T) {
+	var c lintCache
+	never := func(context.Context) (*lintSnapshot, error) {
+		t.Error("the lint was made again")
+		return nil, errors.New("the lint was made again")
+	}
+	key := lintKey{bundle: "kb", head: 3}
+	entry := &lintSnapshot{bundle: key.bundle, head: key.head}
+	c.keep(entry)
+	c.keep(&lintSnapshot{bundle: "other", head: 0})
+	require.Equal(t, []string{"kb", "other"}, c.held)
+
+	snap, err := c.lint(t.Context(), key, never)
+	require.NoError(t, err)
+	assert.Same(t, entry, snap, "a late caller takes the cache's answer")
+	assert.Equal(t, []string{"other", "kb"}, c.held, "and the bundle is the latest use, as a get makes it")
+	assert.Nil(t, c.flights[key], "no flight was made")
+
+	// Under another number no entry stands: the lint is made.
+	next := lintKey{bundle: "kb", head: 4}
+	made := &lintSnapshot{bundle: "kb", head: 4}
+	snap, err = c.lint(t.Context(), next, func(context.Context) (*lintSnapshot, error) { return made, nil })
+	require.NoError(t, err)
+	assert.Same(t, made, snap, "the entry of another number answers nothing")
+
+	// A flight that stands is waited on: the caller answers the wait's own error, a context that ended. No entry
+	// stands under this key, so the lint is a flight; it is held until the caller has answered, so it stood for
+	// the whole of the wait — no timing stands for that.
+	ctx := t.Context()
+	inFlight := lintKey{bundle: "kb", head: 5}
+	entered, release := make(chan struct{}), make(chan struct{})
+	flight := make(chan error, 1)
+	go func() {
+		_, err := c.lint(ctx, inFlight, func(context.Context) (*lintSnapshot, error) {
+			close(entered)
+			<-release
+			return made, nil
+		})
+		flight <- err
+	}()
+	<-entered
+	late, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = c.lint(late, inFlight, never)
+	assert.ErrorIs(t, err, context.Canceled, "a caller of a flight that stands waits on it")
+	close(release)
+	require.NoError(t, <-flight)
 }

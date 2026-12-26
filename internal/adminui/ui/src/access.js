@@ -91,6 +91,16 @@ export function roleInWords(me) {
   return isAdmin(me) ? 'administrator' : 'member'
 }
 
+// seesNotifications says whether the session's rail names the three screens
+// the notification centre leads to — the feed, the journal and the misses
+// page (Search) — so every row it shows has its way open. The routes answer
+// each session what it may read: an administrator the installation's, a
+// member their own calls and the rows of the bases they own.
+export function seesNotifications(me, sections, groups) {
+  const mine = sectionsFor(me, sections, groups)
+  return ['/logs', '/journal', '/search'].every((path) => within(path, mine))
+}
+
 // mayUse says whether the session is answered the routes of a screen on a
 // base: the level they need, and the tool group they are of — a grant may
 // name groups that leave one out, and its route is 403, naming the group.

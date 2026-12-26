@@ -18,10 +18,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
-	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
 
@@ -40,7 +41,7 @@ func adminOver(t *testing.T, st store.Store) (*service.Service, http.Handler, st
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	plaintext, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	plaintext, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	return svc, mux, plaintext
 }
@@ -77,7 +78,7 @@ func TestAdminRoutes(t *testing.T) {
 	// Fail closed: no token, a bad token, and a token without the admin scope.
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, methodGET, "/api/admin/bundles", "", "").status)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles", "not-a-token", "").status)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles", reader, "").status)
 
@@ -99,7 +100,7 @@ func TestAdminRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, r.status)
 
 	// The agent writes a concept through the service (the MCP path is tested in mcp).
-	tok, err := svc.Authenticate(t.Context(), plaintext)
+	tok, err := svc.Tokens().Authenticate(t.Context(), plaintext)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "howto/x", "---\ntype: How-to\n---\nДеплой\n")
 	require.NoError(t, err)
@@ -141,7 +142,7 @@ func TestAdminRoutes(t *testing.T) {
 
 	r = call(t, h, "DELETE", "/api/admin/tokens/"+id, jwt, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	_, err = svc.Authenticate(t.Context(), plaintext)
+	_, err = svc.Tokens().Authenticate(t.Context(), plaintext)
 	require.ErrorIs(t, err, service.ErrForbidden)
 
 	// The revoked token is listed under the name it was called, under `name`.
@@ -173,7 +174,7 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 		r := call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q,"title":%q}`, slug, slug))
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
 	r := call(t, h, methodGET, "/api/admin/bundles", restricted, "")
@@ -207,17 +208,17 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"`+con+`"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/"+con+"/tasks", admin, `{"path":"tasks/first","title":"First"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles/"+con+"/tasks", admin, `{"path":"tasks/second","title":"Second"}`).status)
-	adm, err := svc.Authenticate(t.Context(), admin)
+	adm, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, base := range []string{con, slugBeta} {
 		_, _, err := svc.PutConcept(t.Context(), adm, base, "howto/x", "---\ntype: How-to\n---\nzephyr\n")
 		require.NoError(t, err)
 	}
-	conAdmin, _, err := svc.CreateToken(t.Context(), nameTest, "con-admin", []string{store.ScopeAdmin}, []string{con})
+	conAdmin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "con-admin", []string{store.ScopeAdmin}, []string{con})
 	require.NoError(t, err)
-	opsRead, _, err := svc.CreateToken(t.Context(), nameTest, "con-read", []string{store.ScopeRead}, []string{con})
+	opsRead, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "con-read", []string{store.ScopeRead}, []string{con})
 	require.NoError(t, err)
-	opsWrite, _, err := svc.CreateToken(t.Context(), nameTest, "con-write", []string{store.ScopeWrite}, []string{con})
+	opsWrite, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "con-write", []string{store.ScopeWrite}, []string{con})
 	require.NoError(t, err)
 	type onBase struct{ own, other, unknown int }
 	board := func(tok, slug string) int {
@@ -273,9 +274,9 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug)).status)
 	}
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, `{"path":"tasks/first","title":"First"}`).status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 
 	adminPath := func(pattern, slug string) string {
@@ -310,7 +311,7 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 		"POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete", "POST /bundles/{slug}/tasks/fail",
 		"POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel", "POST /bundles/{slug}/tasks/reopen",
 		"POST /bundles/{slug}/tasks/reorder", "POST /bundles/{slug}/tasks/notes", "POST /bundles/{slug}/tasks/edit",
-		"POST /bundles/{slug}/tasks/move",
+		"POST /bundles/{slug}/tasks/move", "POST /bundles/{slug}/restore/{path...}",
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
@@ -361,9 +362,9 @@ func TestAdminSearchPlayground(t *testing.T) {
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
-	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, c := range []struct{ slug, path, body string }{
 		{slugOps, pathDeploy, "Деплой canary first"},
@@ -374,7 +375,7 @@ func TestAdminSearchPlayground(t *testing.T) {
 		require.NoError(t, err)
 	}
 	// A restricted token names bundles that exist.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-only", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-only", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
 	hits := func(res map[string]any) []map[string]any {
@@ -475,9 +476,9 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 	st := teststore.Store(t)
 	fake := embedtest.NewFake(store.VectorDim)
 	off := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
-	admin, _, err := off.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := off.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
-	tok, err := off.Authenticate(t.Context(), admin)
+	tok, err := off.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nДеплой canary first\n")
 	require.NoError(t, err)
@@ -521,7 +522,7 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 	st := teststore.Store(t)
 	plain := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	admin, _, err := plain.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	admin, _, err := plain.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	for _, c := range []struct{ variable, want string }{
 		{"", "memory,tasks,lint"},
@@ -529,7 +530,7 @@ func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 		{"core", "core"},
 		{"tasks,literal", "memory,tasks,literal"},
 	} {
-		groups, err := mcp.ParseGroups(c.variable)
+		groups, err := plugin.ParseGroups(c.variable)
 		require.NoError(t, err)
 		svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
 		h := http.NewServeMux()
@@ -551,7 +552,7 @@ func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 // request names a bundle.
 func TestAdminSearchPreview(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for slug, body := range map[string]string{slugOps: "Деплой canary first", slugBeta: "canary in beta too"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, pathDeploy, "---\ntype: How-to\n---\n"+body+"\n")
@@ -559,9 +560,9 @@ func TestAdminSearchPreview(t *testing.T) {
 	}
 	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "howto/rollback", "---\ntype: How-to\n---\nRollback only\n")
 	require.NoError(t, err)
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 
 	for _, c := range []struct {
@@ -610,7 +611,7 @@ func TestAdminSearchPreview(t *testing.T) {
 	}
 
 	// A restricted admin token searches its bundles only.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	r = call(t, h, methodGET, "/api/admin/search?q=canary", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -652,6 +653,8 @@ func TestAdminPutConcept(t *testing.T) {
 		{"expected an existing concept", "/api/admin/bundles/ops/concepts/howto/missing", fmt.Sprintf(`{"content":%q,"expected_version":1}`, second), "does not exist", http.StatusConflict},
 		{"not a concept", path, `{"content":"no frontmatter here"}`, "", http.StatusBadRequest},
 		{"reserved path", "/api/admin/bundles/ops/concepts/index", fmt.Sprintf(`{"content":%q}`, second), "", http.StatusBadRequest},
+		{"a task's addressee with an upper-case letter", "/api/admin/bundles/ops/concepts/tasks/assigned", `{"content":"---\ntype: Task\nstatus: open\nx-capsa-assign: Ada\n---\ndo it\n"}`, "addressee", http.StatusBadRequest},
+		{"a task's addressee as a list", "/api/admin/bundles/ops/concepts/tasks/assigned", `{"content":"---\ntype: Task\nstatus: open\nx-capsa-assign: [alice, bob]\n---\ndo it\n"}`, "addressee", http.StatusBadRequest},
 		{"malformed body", path, `{"content":`, "", http.StatusUnprocessableEntity},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -665,6 +668,8 @@ func TestAdminPutConcept(t *testing.T) {
 	r = call(t, h, methodGET, path, admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.InDelta(t, float64(2), r.obj()["version"], 0, "a refused write changed nothing")
+	// A task whose addressee is not one login as the accounts are named is an invalid request, and nothing is stored.
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ops/concepts/tasks/assigned", admin, "").status, "the refused task is not stored")
 
 	r = call(t, h, "PUT", "/api/admin/bundles/ghost/concepts/howto/x", admin, fmt.Sprintf(`{"content":%q}`, second))
 	assert.Equal(t, http.StatusNotFound, r.status, "an unknown bundle is not created by a write")
@@ -676,7 +681,7 @@ func TestAdminPutConcept(t *testing.T) {
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	assert.InDelta(t, float64(1), r.obj()["version"], 0, "expected_version 0 on a new path creates it")
 
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, "PUT", path, reader, fmt.Sprintf(`{"content":%q}`, second)).status)
 
@@ -701,7 +706,7 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 		r := call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug))
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	body := fmt.Sprintf(`{"content":%q}`, "---\ntype: How-to\n---\nДеплой\n")
 	assert.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/howto/deploy", restricted, body).status, "its own bundle")
@@ -715,7 +720,7 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 // many chunks carry a stale vector.
 func TestAdminStatus(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nДеплой\n")
 	require.NoError(t, err)
@@ -727,10 +732,10 @@ func TestAdminStatus(t *testing.T) {
 	for _, gone := range []string{"key", "encrypted", "sealing", "content_key", "sealed_values", "plaintext_values"} {
 		assert.NotContains(t, r.raw, "\""+gone+"\"", "no field of the status speaks of sealing: %s", gone)
 	}
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/status", restricted, "").status, "whole-installation data")
-	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/status", reader, "").status)
 }
@@ -834,7 +839,7 @@ func TestAdminTasks(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.InDelta(t, float64(6), r.obj()["version"], 0)
 	// The holder is another admin token here: the route needs the admin scope.
-	rivalKey, rival, err := svc.CreateToken(t.Context(), nameTest, "rival", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
+	rivalKey, rival, err := svc.Tokens().CreateToken(t.Context(), nameTest, "rival", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), rival, slugOps, "tasks/first", "")
 	require.NoError(t, err)
@@ -853,7 +858,7 @@ func TestAdminTasks(t *testing.T) {
 	r = call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"notes/plain"}`)
 	assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "not a task: notes/plain")
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks", restricted, "").status, "a foreign bundle reads as not found")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks", restricted, `{"title":"x"}`).status)
@@ -950,7 +955,7 @@ func TestAdminTaskNotes(t *testing.T) {
 
 	// A worker holds tasks/second: the admin's note is refused, the holder
 	// and the end named; the journal is still read.
-	_, worker, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
+	_, worker, err := svc.Tokens().CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, slugOps, "tasks/second", "")
 	require.NoError(t, err)
@@ -965,7 +970,7 @@ func TestAdminTaskNotes(t *testing.T) {
 
 	// The restriction: a foreign bundle is not found, on a read as on a
 	// write; its own bundle it may note.
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/tasks/notes?path=tasks/first", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/notes", restricted, `{"path":"tasks/x","text":"x"}`).status)
@@ -996,7 +1001,7 @@ func TestAdminTaskNotes(t *testing.T) {
 // the rank, identifiers only.
 func TestAdminReorderTaskByRank(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	adminTok, err := svc.Authenticate(t.Context(), admin)
+	adminTok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
 	for _, body := range []string{`{"title":"First"}`, bodyTaskSecond} {
@@ -1046,7 +1051,7 @@ func TestAdminReorderTaskByRank(t *testing.T) {
 // column is renumbered by the step first, and the answer counts the moves.
 func TestAdminReorderTaskBefore(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	adminTok, err := svc.Authenticate(t.Context(), admin)
+	adminTok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
 	for _, body := range []string{
@@ -1121,7 +1126,7 @@ func TestAdminReorderTaskUnderALease(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, `{"title":"First"}`).status)
-	holderKey, holder, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
+	holderKey, holder, err := svc.Tokens().CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), holder, slugOps, "tasks/first", "")
 	require.NoError(t, err)
@@ -1143,7 +1148,7 @@ func TestAdminReorderTaskBundleRestriction(t *testing.T) {
 		require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug)).status)
 	}
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, urlTasks, admin, `{"title":"First"}`).status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/beta/tasks/reorder", restricted, `{"path":"tasks/x","rank":1}`).status)
@@ -1186,7 +1191,7 @@ func TestAdminLint(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/lint", admin, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/bundles/ghost/lint/fix", admin, `{"apply":true}`).status)
 	assert.Equal(t, http.StatusUnprocessableEntity, call(t, h, methodPOST, "/api/admin/bundles/ops/lint/fix", admin, `{"apply":"yes"}`).status)
-	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
+	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/lint", restricted, "").status, "its own bundle")
 	require.Equal(t, http.StatusCreated, call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
@@ -1278,4 +1283,150 @@ func TestAdminTokenNameTakenIs409(t *testing.T) {
 	r = call(t, h, methodGET, "/api/admin/tokens", jwt, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Len(t, r.obj()["tokens"], 2, "the admin's and the agent's: no third")
+}
+
+// An inspected read over the HTTP doors: the GET of one concept with inspect=true answers the concept
+// with its reads as they stand — no opening counted, no row in the journal — on /api/admin and on /api/v1
+// alike; inspect=false and an absent parameter are to-day's, and another value is a 400. The search with
+// inspect=true is not logged and counts no show, and leaves no row in the journal either.
+func TestAdminInspectedReadCountsNothing(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Operations"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "notes/a", "---\ntype: Note\n---\nA note with the word quuxbow in it.\n")
+	require.NoError(t, err)
+	// One token for both doors: /api/v1 asks the read scope of its own, and the admin door admits it.
+	door, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "doors", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	reads := func(r resp) map[string]any {
+		m, ok := r.obj()["reads"].(map[string]any)
+		require.True(t, ok, "the GET answers reads: %s", r.raw)
+		return m
+	}
+	searchRows := func() int {
+		page, err := svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+		require.NoError(t, err)
+		n := 0
+		for _, row := range page.Journal {
+			if row.Name == "GET /api/admin/search" || row.Name == "GET /api/v1/search" {
+				n++
+			}
+		}
+		return n
+	}
+	logged := func() int {
+		r := call(t, h, methodGET, "/api/admin/queries?limit=50", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		q, _ := r.obj()["queries"].([]any)
+		return len(q)
+	}
+	const adminPath, v1Path = "/api/admin/bundles/ops/concepts/notes/a", "/api/v1/bundles/ops/concepts/notes/a"
+
+	// The concept: an inspected GET counts nothing on either door.
+	before := reads(call(t, h, methodGET, adminPath, door, ""))
+	require.Contains(t, before, "last_opened_at")
+	require.Equal(t, float64(1), before["opened"])
+	page, err := svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	had := len(page.Journal)
+	for _, path := range []string{adminPath + "?inspect=true", v1Path + "?inspect=true"} {
+		r := call(t, h, methodGET, path, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Equal(t, before, reads(r), "the reads as they stand: %s", path)
+	}
+	page, err = svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, page.Journal, had, "an inspected call leaves no row in the journal")
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ops/concepts/notes/gone?inspect=true", door, "").status, "a concept that is not stored is 404, as on any read")
+	page, err = svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, page.Journal, had, "and inspected it leaves no row either")
+
+	// inspect=false and an absent parameter are to-day's; another value is a 400.
+	for _, suffix := range []string{"?inspect=false", ""} {
+		r := call(t, h, methodGET, v1Path+suffix, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+	}
+	assert.Equal(t, float64(4), reads(call(t, h, methodGET, adminPath, door, ""))["opened"], "each counts an opening")
+	page, err = svc.JournalPage(t.Context(), &[]int64{0}[0], "", "", "", 1000)
+	require.NoError(t, err)
+	assert.Len(t, page.Journal, had+3, "and leaves a row")
+	for _, path := range []string{adminPath + "?inspect=maybe", "/api/v1/search?q=quuxbow&inspect=maybe"} {
+		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, path, door, "").status, path)
+	}
+
+	// The search: not logged, no show counted, no row in the journal.
+	hadLog, hadSearch := logged(), searchRows()
+	for _, path := range []string{"/api/admin/search?q=quuxbow&inspect=true", "/api/v1/search?q=quuxbow&inspect=true"} {
+		r := call(t, h, methodGET, path, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		hits, ok := r.obj()["hits"].([]any)
+		require.True(t, ok, r.raw)
+		assert.Len(t, hits, 1, "answered as any search: %s", path)
+	}
+	assert.Equal(t, hadLog, logged(), "an inspected search is not logged")
+	assert.Equal(t, hadSearch, searchRows(), "and leaves no row in the journal")
+	stand := reads(call(t, h, methodGET, adminPath+"?inspect=true", door, ""))
+	assert.Equal(t, float64(0), stand["shown_word"], "no show is counted")
+	assert.NotContains(t, stand, "last_shown_at")
+	r = call(t, h, methodGET, "/api/admin/search?q=quuxbow", door, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, hadLog+1, logged(), "a search of to-day's is logged")
+	assert.Equal(t, hadSearch+1, searchRows(), "and is a row")
+	shown := reads(call(t, h, methodGET, adminPath+"?inspect=true", door, ""))
+	assert.Equal(t, float64(1), shown["shown_word"], "and counts a show")
+}
+
+// A neighbour on the HTTP doors: the GET of one concept answers each neighbour with its title and its
+// type beside its path, its kind and its way — in that order — on /api/admin and on /api/v1 alike.
+func TestAdminConceptAnswersTitledNeighbors(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	r := call(t, h, methodPOST, "/api/admin/bundles", admin, `{"slug":"ops","title":"Operations"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	for _, f := range []struct{ path, file string }{
+		{"notes/b", "---\ntype: Note\ntitle: B\n---\nB.\n"},
+		{"notes/a", "---\ntype: Note\ntitle: A\n---\nA, see [B](/notes/b.md).\n"},
+	} {
+		_, _, err = svc.PutConcept(t.Context(), tok, slugOps, f.path, f.file)
+		require.NoError(t, err)
+	}
+	// One token for both doors: /api/v1 asks the read scope of its own, and the admin door admits it.
+	door, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "doors", []string{store.ScopeRead, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	want := `{"path":"notes/b","title":"B","type":"Note","kind":"link","out":true}`
+	for _, path := range []string{"/api/admin/bundles/ops/concepts/notes/a", "/api/v1/bundles/ops/concepts/notes/a"} {
+		r := call(t, h, methodGET, path, door, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		assert.Equal(t, []any{map[string]any{"path": "notes/b", "title": "B", "type": "Note", "kind": "link", "out": true}}, r.obj()["neighbors"], path)
+		assert.Contains(t, r.raw, want, "%s: path, title, type, kind, out", path)
+	}
+}
+
+// A unique index's refusal is 409 by the store's type — store.UniqueViolationError, as mapErr makes it for any
+// index — alone and under a wrap that keeps the chain (%w: the store's own, the service's wrap). The arm once
+// matched the words "unique constraint" of a message, and no error of the store carries them: the driver's message
+// is dropped at the boundary, so the refusal answered 500. An error of another class stays 500, and the words
+// alone — an error that says them without the type — match nothing.
+func TestErrorStatusAUniqueViolationIs409ByItsType(t *testing.T) {
+	violation := &store.UniqueViolationError{Index: "token.hash", Err: &postgres.Error{SQLState: "23505", Constraint: "token.hash"}}
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"the store's error alone", violation, http.StatusConflict},
+		{"under a wrap that keeps the chain", fmt.Errorf("create token: %w", violation), http.StatusConflict},
+		{"under two wraps", fmt.Errorf("mint: %w", fmt.Errorf("create token: %w", violation)), http.StatusConflict},
+		{"another class of the server's refusal", &postgres.Error{SQLState: "23503", Constraint: "tokens_user_id_fkey"}, http.StatusInternalServerError},
+		{"the words without the type", errors.New("ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)"), http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, errorStatus(tc.err))
+		})
+	}
 }

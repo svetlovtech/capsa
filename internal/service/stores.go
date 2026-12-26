@@ -289,6 +289,7 @@ func (p *baseStores) setWake(sig *feedsignal.Signal) {
 // reader of the feed — an events/stream of this process — as a write in the home does; a write of another process
 // stays the heartbeat's. The server calls it once, before a request is served.
 func (s *Service) SetWake(sig *feedsignal.Signal) {
+	s.wake = sig
 	s.repo.SetWake(sig)
 	if s.baseStores != nil {
 		s.baseStores.setWake(sig)

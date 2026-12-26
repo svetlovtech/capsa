@@ -21,20 +21,14 @@ type bundleRow struct {
 	Groups []string `json:"groups,omitempty"`
 }
 
+// listBundles answers the bases: a restricted token's own alone — the service leaves the others out — each
+// with the caller's level and tool groups under a session's cookie, and the base alone under a bearer: a
+// token holds neither a level nor a grant.
 func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.ListBundles(r.Context())
+	out, err := h.svc.ListBundlesFor(r.Context(), adminToken(r))
 	if err != nil {
 		respond(w, nil, err)
 		return
-	}
-	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
-		visible := out[:0]
-		for i := range out {
-			if tok.AllowsBundle(out[i].ID) {
-				visible = append(visible, out[i])
-			}
-		}
-		out = visible
 	}
 	if sess := bearer.SessionOf(r.Context()); sess != nil {
 		rows := make([]bundleRow, 0, len(out))

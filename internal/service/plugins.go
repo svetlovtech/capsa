@@ -142,7 +142,7 @@ func (s *Service) Plugins(ctx context.Context) ([]PluginStatus, error) {
 	}
 	out := make([]PluginStatus, 0, len(plugin.All))
 	for i := range plugin.All {
-		out = append(out, held.status(&plugin.All[i]))
+		out = append(out, held.status(&plugin.All[i].Info))
 	}
 	return out, nil
 }

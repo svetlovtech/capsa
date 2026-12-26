@@ -2,9 +2,10 @@
 // of their time. A frame of the Replay is «the memory after event k», so
 // the screen needs one list: a write, a delete, a search — and the rows
 // that are the list's alone (a task's, an import's). What is read is
-// identifiers and counters. A query's text is on its row and is not kept
-// here: the Replay never draws it.
+// identifiers and counters, and — on a search alone — its query's text: for
+// the card under the stage and the caption, drawn nowhere else.
 import { api } from './api.js'
+import { targetsOf } from './journal-data.js'
 import { hueOf } from './stars.js'
 
 const PAGE = 1000
@@ -63,14 +64,36 @@ async function readQueries() {
   return { rows, cut: true }
 }
 
+// readJournal reads the journal of one base — the calls that read a concept, identifiers alone —
+// oldest first: from the beginning while it fits in PAGES pages, else the pages that end at the
+// journal's head. The cursor walks forward alone, so the pages before the window's start are
+// turned and their rows left out by the window. cut says whether older rows are left out.
+export async function readJournal(slug) {
+  const q = `bundle=${enc(slug)}&limit=${PAGE}`
+  const first = await api.get(`/api/admin/journal?since=0&${q}`)
+  if (!first.has_more) return { rows: first.journal || [], cut: false }
+  const head = await api.get(`/api/admin/journal?${q}`)
+  const start = Math.max(0, (head.next || 0) - PAGES * PAGE)
+  const rows = start > 0 ? [] : first.journal || []
+  let since = start > 0 ? start : first.next
+  for (let pages = 1; pages < PAGES; pages++) {
+    const page = await api.get(`/api/admin/journal?since=${since}&${q}`)
+    rows.push(...(page.journal || []))
+    if (!page.has_more) return { rows, cut: false }
+    since = page.next
+  }
+  return { rows, cut: true }
+}
+
 // loadReplay reads the routes and answers the model. With `searches` false — a user's session, which the query log
-// refuses — no search is read and the model plays the writes alone: noSearches says so. The token names are
+// refuses — no search is read and the model plays the writes alone: noSearches says so. A journal the session
+// is not answered leaves no read, and noJournal says so. The token names are
 // the installation's: a token the listing no longer names is drawn under
 // its id. A logged search names its bundle by id, so the bundle's id is
 // read from the listing of bundles.
 export async function loadReplay(slug, days, { searches = true } = {}) {
   const base = `/api/admin/bundles/${enc(slug)}`
-  const [graph, changes, queries, tokens, listed] = await Promise.all([
+  const [graph, changes, queries, tokens, listed, journal] = await Promise.all([
     api.get(`${base}/graph`),
     readChanges(slug),
     searches ? readQueries() : { rows: [], cut: false },
@@ -81,15 +104,18 @@ export async function loadReplay(slug, days, { searches = true } = {}) {
     api
       .get('/api/admin/bundles')
       .then((l) => (Array.isArray(l) ? l.find((b) => b.slug === slug) : null), () => null),
+    readJournal(slug).catch(() => ({ rows: [], cut: false, refused: true })),
   ])
-  return { ...buildReplay({ slug, bundleId: listed ? listed.id || '' : '', days, graph, changes, queries, tokens }), noSearches: !searches }
+  return { ...buildReplay({ slug, bundleId: listed ? listed.id || '' : '', days, graph, changes, queries, journal, tokens }), noSearches: !searches, noJournal: Boolean(journal.refused) }
 }
 
 // buildReplay is the model from what the routes answered: the field (the
 // link graph's stars, and a star for each concept written in the window and
 // gone from the link graph since), the actors, the events in the order of
-// their time, and what was cut. days is the window's length; 0 is all of it.
-export function buildReplay({ slug, bundleId = '', days, graph, changes, queries, tokens, now = Date.now() }) {
+// their time, the walks, and what was cut. days is the window's length; 0 is
+// all of it.
+export function buildReplay({ slug, bundleId = '', days, graph, changes, queries, journal, tokens, now = Date.now() }) {
+  const reads = journal || { rows: [], cut: false }
   const from = days ? now - days * DAY : 0
   const names = new Map((tokens || []).map((t) => [t.id, t.name]))
   const known = new Set(names.values())
@@ -140,16 +166,44 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
       events.push({ t: ms(r.at), at: r.at, kind: 'row', actor: r.actor ? actor(actorOf(r.actor)) : -1, path: r.path || '', feed: r.kind })
     }
   }
+  // The query log is the installation's. A row that names a base is that base's alone, and a row that
+  // names none — a search over every base the token is granted — is an event of a base alone where one
+  // of its hits is of that base: that search touched no other. A search that found nothing is an
+  // event of none. results stays the row's own figure; hits, answered and unlinked are this base's.
   for (const q of queries.rows || []) {
     if (q.bundle && q.bundle !== bundleId) continue
     const t = ms(q.created_at)
     if (!(t >= from)) continue
     const prefix = `${slug}/`
-    const hits = (q.hits || []).filter((k) => k.startsWith(prefix)).map((k) => at.get(k.slice(prefix.length))).filter((i) => i !== undefined)
-    events.push({ t, at: q.created_at, kind: 'search', actor: actor(q.token_id ? names.get(q.token_id) || q.token_id : CONSOLE), mode: q.mode, results: q.results, hits, id: q.id })
+    // answered is the search's row among this base's documents, in its order: a star's index, or -1 for a concept the
+    // link graph does not hold — unlinked keeps the path of each, in its order. hits is the stars alone: what the field lights.
+    const keys = (q.hits || []).filter((k) => k.startsWith(prefix))
+    if (!q.bundle && keys.length === 0) continue
+    const answered = keys.map((k) => at.get(k.slice(prefix.length)) ?? -1)
+    const hits = answered.filter((i) => i >= 0)
+    const unlinked = keys.filter((k, j) => answered[j] < 0).map((k) => k.slice(prefix.length))
+    events.push({ t, at: q.created_at, kind: 'search', actor: actor(q.token_id ? names.get(q.token_id) || q.token_id : CONSOLE), mode: q.mode, results: q.results, hits, answered, unlinked, query: q.query || '', id: q.id })
+  }
+  // A read is a call that asked for one concept, or for several in one list: the journal's row keeps
+  // the key of every document its read answered — `targets`, in the order answered, the first of them
+  // `target`; a row of the shape before the list keeps the one key alone — and each key of this base
+  // is an event of its own. A key of another base is none of the Replay's, as a call that read no
+  // concept. The actor is the token's, named as a search's; the star is the concept's when the link
+  // graph holds it, and -1 when it does not: born later, or gone.
+  const keyPrefix = `${slug}/`
+  for (const r of reads.rows || []) {
+    const t = ms(r.at)
+    if (!(t >= from)) continue
+    for (const key of targetsOf(r)) {
+      if (!key.startsWith(keyPrefix)) continue
+      const path = key.slice(keyPrefix.length)
+      const star = at.get(path)
+      events.push({ t, at: r.at, kind: 'read', actor: actor(r.token_id ? names.get(r.token_id) || r.token_id : NO_ACTOR), star: star === undefined ? -1 : star, path, key, id: r.seq })
+    }
   }
   const key = (e) => `${e.feed || e.kind}`
   events.sort((a, b) => a.t - b.t || key(a).localeCompare(key(b)) || (a.id || 0) - (b.id || 0))
+  const walks = walksOf(events, ends)
 
   // born is the event a star is born at: -1 for one the feed has no row
   // for in the window. lastWrite is the event of its last write.
@@ -167,19 +221,239 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
     ends,
     actors,
     events,
+    walks,
     born,
     lastWrite,
-    cut: { changes: Boolean(changes.cut), queries: Boolean(queries.cut) },
+    cut: { changes: Boolean(changes.cut), queries: Boolean(queries.cut), journal: Boolean(reads.cut) },
     truncated: Boolean(graph.truncated),
     leftOut: graph.left_out || 0,
     tasks: graph.tasks || 0,
   }
 }
 
+// A walk is a token's events with gaps under five minutes: its writes, its searches and the
+// concepts it asked for. walksOf marks each event with its walk and keeps, on the events, what
+// the walk makes of them — a read's hop: the concept is linked to one the same token read before
+// in the same walk, and the link between them (its index in ends); a search's refined ask: the
+// earlier search of the same walk and the hits the two share; and until when a read's star keeps
+// its glow: the walk's next event. A walk with no ask — no search, no read — is no walk of the
+// list, and its events keep none. ends is the link graph's lines, by the stars' indices.
+export const WALK_GAP = 5 * 60000
+export function walksOf(events, ends) {
+  const linked = new Map()
+  const line = new Map()
+  ;(ends || []).forEach(([a, b], j) => {
+    for (const [x, y] of [
+      [a, b],
+      [b, a],
+    ]) {
+      if (!linked.has(x)) linked.set(x, new Set())
+      if (!linked.get(x).has(y)) {
+        linked.get(x).add(y)
+        line.set(`${x},${y}`, j)
+      }
+    }
+  })
+  const all = []
+  const open = new Map()
+  events.forEach((e, i) => {
+    if (!(e.kind === 'search' || e.kind === 'read' || e.kind === 'write' || e.kind === 'delete') || !(e.actor >= 0)) return
+    let w = open.get(e.actor)
+    if (!w || !(e.t - w.lastT < WALK_GAP)) {
+      w = { actor: e.actor, index: all.length, first: i, last: i, lastT: e.t, searches: 0, reads: 0, hops: 0, refined: 0, readStars: [], lastSearch: -1 }
+      all.push(w)
+    } else if (events[w.last].kind === 'read') events[w.last].glowUntil = i
+    open.set(e.actor, w)
+    e.walk = w.index
+    w.last = i
+    w.lastT = e.t
+    if (e.kind === 'search') {
+      w.searches++
+      if (w.lastSearch >= 0) {
+        const before = new Set(events[w.lastSearch].hits)
+        e.refined = { of: w.lastSearch, shared: e.hits.map((s, j) => (before.has(s) ? j : -1)).filter((j) => j >= 0) }
+        w.refined++
+      }
+      w.lastSearch = i
+    } else if (e.kind === 'read') {
+      w.reads++
+      // The hop: the most recent of the walk's reads whose concept is linked to this one's.
+      if (e.star >= 0 && linked.has(e.star)) {
+        for (let r = w.readStars.length - 1; r >= 0; r--) {
+          const t = w.readStars[r]
+          if (linked.get(e.star).has(t)) {
+            e.hop = { from: t, link: line.get(`${e.star},${t}`) }
+            w.hops++
+            break
+          }
+        }
+        w.readStars.push(e.star)
+      }
+    }
+  })
+  const walks = []
+  const kept = new Map()
+  all.forEach((w, i) => {
+    delete w.index
+    if (w.searches + w.reads > 0) kept.set(i, walks.push(w) - 1)
+  })
+  for (const e of events) {
+    if (e.walk === undefined) continue
+    if (kept.has(e.walk)) e.walk = kept.get(e.walk)
+    else delete e.walk
+  }
+  for (const e of events) if (e.kind === 'read' && e.glowUntil === undefined) e.glowUntil = events.length
+  return walks
+}
+
+// ASKED bounds the ask card's list: the first ASKED of a search's hits, and
+// how many more stand after them.
+export const ASKED = 20
+
+// searchOnStage is the search whose card stands under the stage while event
+// k is on stage: the latest search at or before it in the event's walk — none
+// (-1) for an event of no walk, one before the first search of its walk, or
+// before the first event; at the end of the window, k past its last event,
+// the window's last search. A search's card stays while the walk's next
+// events land, until another search of the walk or an event of another walk
+// comes on stage.
+export function searchOnStage(model, k) {
+  const { events, walks } = model
+  if (!(k >= 0) || events.length === 0) return -1
+  if (k >= events.length) {
+    for (let i = events.length - 1; i >= 0; i--) if (events[i].kind === 'search') return i
+    return -1
+  }
+  const walk = events[k].walk
+  if (walk === undefined) return -1
+  const first = walks && walks[walk] ? walks[walk].first : 0
+  for (let i = k; i >= first; i--) if (events[i].kind === 'search' && events[i].walk === walk) return i
+  return -1
+}
+
+// searchLanded is the search on stage for the event that landed last — the
+// frame's own record of the event, never the count of the events it has
+// taken: a row applied while a search's comet is in flight steps the count to
+// the search, whose card waits for its landing. At the end of the window —
+// ended, as the caption over the stage says it — it is the window's last
+// search: the last walk's card stays beside the summary when the window ends
+// with a row of another kind, which on stage has no card.
+export const searchLanded = (model, landed, ended) => searchOnStage(model, ended ? model.events.length : landed)
+
+const lastOf = (path) => String(path || '').split('/').pop() || ''
+// NONE is the reads of a row the walk never read.
+const NONE = []
+
+// askOf is a search's card — what was asked and the documents the search was
+// answered with, in their order: search is the event's index, query its text.
+// A row is a hit: its rank; the concept's title from the link graph, or the
+// last segment of its path for one without a title; its path as its id; and
+// reads, the events of the walk's every read of it after the search, in their
+// order (none: the walk never read it). A read finds its row by the star for
+// a concept the link graph holds and by the path for one it does not — the
+// row and the read are without a star both, and the same document still. A
+// read of another walk, or one before the search, marks nothing. A hit whose concept
+// the link graph does not hold is a row of its path alone, marked missing; a
+// ghost — written in the window and gone since — is marked gone. The list is
+// bounded to the first ASKED hits; more says how many stand after them.
+export function askOf(model, i) {
+  const e = model.events[i]
+  if (!e || e.kind !== 'search') return null
+  const row = e.answered || e.hits || []
+  const rows = []
+  let lost = 0
+  row.forEach((s, j) => {
+    if (s < 0) {
+      const path = (e.unlinked || [])[lost++]
+      if (rows.length < ASKED && path !== undefined) rows.push({ rank: j + 1, star: -1, path, title: '', missing: true, gone: false, reads: NONE })
+      return
+    }
+    if (rows.length >= ASKED) return
+    const n = model.nodes[s]
+    rows.push({ rank: j + 1, star: s, path: n.path, title: n.title || lastOf(n.path), missing: false, gone: Boolean(n.ghost) || n.type === GONE, reads: NONE })
+  })
+  const walk = model.walks && model.walks[e.walk]
+  if (walk) {
+    const listed = new Set(rows.filter((hit) => !hit.missing).map((hit) => `s${hit.star}`))
+    for (const hit of rows) if (hit.missing) listed.add(`p${hit.path}`)
+    const every = new Map()
+    for (let r = i + 1; r <= walk.last; r++) {
+      const x = model.events[r]
+      if (x.kind !== 'read' || x.walk !== e.walk) continue
+      const key = x.star >= 0 ? `s${x.star}` : `p${x.path}`
+      if (!listed.has(key)) continue
+      if (every.has(key)) every.get(key).push(r)
+      else every.set(key, [r])
+    }
+    for (const hit of rows) hit.reads = every.get(hit.missing ? `p${hit.path}` : `s${hit.star}`) || NONE
+  }
+  return { search: i, query: e.query || '', results: e.results, rows, more: Math.max(0, row.length - ASKED) }
+}
+
+// fetchedOf says for each of a card's rows whether a read of it has landed —
+// any of the walk's reads of the document after the search: the first read's
+// beam may be in flight while a later one, finding no comet free, landed at
+// once, and the mark stands; while every read of the document is in flight
+// it marks nothing. The frame's record of the reads that have landed, by each
+// read's event.
+export const fetchedOf = (ask, frame) => ask.rows.map((row) => row.reads.some((r) => frame.fetched[r] === 1))
+
+// The filter by agent is the model's, never the scene's: «all agents» — the
+// default — or one of the model's actors, a token by its name, the console's
+// own searches or the writes without an actor. One agent's model is the
+// window's with its events alone, in their order: its walks made among them,
+// each star born and last written by its writes alone, and the ring's one
+// mark. The field is the window's own — its stars and their lines stand as
+// they were — so a star another agent wrote in the window is drawn from the
+// first frame, as one written before it. agentChoices is the actors busiest
+// first, the window's order among equals; agentModel answers the model
+// itself for «all agents» and for a name the window does not carry.
+export const ALL_AGENTS = 'all agents'
+// NO_AGENT is the value of the choice «all agents»: empty, which no token's
+// name takes — a token may be called «all agents», and it is then one actor.
+export const NO_AGENT = ''
+export const agentChoices = (model) => [...(model ? model.actors : [])].sort((a, b) => b.events - a.events)
+export function agentModel(model, name) {
+  if (!model || !name) return model
+  const i = model.actors.findIndex((a) => a.name === name)
+  if (i < 0) return model
+  const events = []
+  for (const e of model.events) {
+    if (e.actor !== i) continue
+    // A copy, without the marks of the window's walks: they are made again
+    // below, by the agent's own order.
+    const c = { ...e }
+    delete c.walk
+    delete c.refined
+    delete c.hop
+    delete c.glowUntil
+    c.actor = 0
+    events.push(c)
+  }
+  const born = new Int32Array(model.nodes.length).fill(-1)
+  const lastWrite = new Int32Array(model.nodes.length).fill(-1)
+  // A star the agent deletes before it writes it existed from the first frame,
+  // as one written before the window — hollow from its delete on — and a later
+  // write of it is no birth: only a write is, when no delete came before it.
+  const deleted = new Uint8Array(model.nodes.length)
+  events.forEach((e, k) => {
+    if (e.kind !== 'write' && e.kind !== 'delete') return
+    if (e.kind === 'delete') deleted[e.star] = 1
+    else if (!deleted[e.star] && born[e.star] < 0) born[e.star] = k
+    lastWrite[e.star] = k
+  })
+  return { ...model, actors: [model.actors[i]], events, walks: walksOf(events, model.ends), born, lastWrite, agent: model.actors[i].name }
+}
+
 // A frame is the memory after event k: which stars are drawn and which are
 // hollow rings (deleted, and not written since), the version of each star
-// and the event of its last write (-1: before the log), and the frame's
-// counts. A star the feed has no row for in the window is drawn at every
+// and the event of its last write (-1: before the log), the frame's
+// counts, which reads have landed — for the ask card's «fetched» marks, which
+// are each read's landing and never the frame's count: a row applied while a
+// read's beam is in flight steps the count past the read — and event, the
+// event that landed last, for the card's search by the same rule: the count
+// stands for a search whose comet is in flight, whose card waits for its
+// landing. A star the feed has no row for in the window is drawn at every
 // frame. k is -1 before the first event.
 //
 // The clock makes a frame once (newFrame) and moves it: applyEvent steps it
@@ -188,48 +462,105 @@ export function buildReplay({ slug, bundleId = '', days, graph, changes, queries
 // history. Both fill the arrays in place; nothing is made while the clock
 // runs.
 export function newFrame(model) {
-  const { nodes } = model
+  const { nodes, events } = model
   return {
     k: -1,
     visible: new Uint8Array(nodes.length),
     hollow: new Uint8Array(nodes.length),
     version: new Int32Array(nodes.length),
     written: new Int32Array(nodes.length),
-    counts: { writes: 0, searches: 0, empty: 0 },
+    counts: { writes: 0, searches: 0, reads: 0, empty: 0 },
+    // fetched, for each event, is whether it is a read that has landed;
+    // landings is grown at each change of it.
+    fetched: new Uint8Array((events || []).length),
+    landings: 0,
+    event: -1,
   }
 }
 
 export function resetFrame(model, frame, k) {
   const { nodes, events, born } = model
-  const { visible, version, written, counts } = frame
+  const { visible, version, written, counts, fetched } = frame
   written.fill(-1)
-  counts.writes = counts.searches = counts.empty = 0
+  counts.writes = counts.searches = counts.reads = counts.empty = 0
   for (let i = 0; i < nodes.length; i++) {
     visible[i] = born[i] < 0 ? 1 : 0
     version[i] = nodes[i].version || 0
   }
+  fetched.fill(0)
+  for (let i = 0; i <= k && i < events.length; i++) if (events[i].kind === 'read') fetched[i] = 1
+  frame.landings++
   frame.k = -1
+  frame.event = k
   for (let i = 0; i <= k && i < events.length; i++) applyEvent(model, frame, events[i])
   return frame
 }
 
-export function applyEvent(model, frame, e) {
+// applyEvent steps the frame forward by one event. outrun — a later event of
+// the star has landed already, as at the top speed, where an event that finds
+// no comet free lands at once — counts the event and changes no star: a write
+// landing after its star's delete does not make it solid, and a delete landing
+// after a later write does not hollow it. The newest event a star has reached
+// wins a landing.
+export function applyEvent(model, frame, e, outrun = false) {
   const { counts } = frame
   frame.k++
   if (e.kind === 'write') {
     counts.writes++
     frame.visible[e.star] = 1
+    if (outrun) return
     frame.version[e.star] = e.version || frame.version[e.star]
     frame.written[e.star] = frame.k
     frame.hollow[e.star] = 0
   } else if (e.kind === 'delete') {
+    if (outrun) return
     frame.written[e.star] = frame.k
     frame.hollow[e.star] = 1
   } else if (e.kind === 'search') {
     counts.searches++
     if (!e.results) counts.empty++
-  }
+  } else if (e.kind === 'read') counts.reads++
 }
+
+// landEvent is the frame's step by event i as its comet lands, and says
+// whether the landing was out of order. landed is, for each star, the newest
+// event that has landed on it (-1: none); a landing that a later event of its
+// star has outrun counts and changes no star. The landing is out of order when
+// the frame had stepped past its event — a later one landed first, of its star
+// or of none: a feed row's, a search's — whatever the star: the event of a
+// star's last write (written) is then a step of the landed events, not the
+// event's own. While comets fly the frame is the landed events'; at rest it is
+// built again in order (resetFrame), so the glow of a star is by its last
+// write as the scrubber shows it. The event is the frame's last landed one,
+// whatever the count of the events it has taken.
+export function landEvent(model, frame, e, i, landed) {
+  const s = e.star
+  const outrun = s !== undefined && landed[s] > i
+  if (s !== undefined && landed[s] < i) landed[s] = i
+  applyEvent(model, frame, e, outrun)
+  frame.event = i
+  if (e.kind === 'read' && !frame.fetched[i]) {
+    frame.fetched[i] = 1
+    frame.landings++
+  }
+  return i < frame.k
+}
+
+// The Replay has ended — its caption is the window's summary — when the clock
+// stands still after the last event, the frame has taken every event and no
+// comet is in flight: a Next on the last event waits for its landing. Under
+// reduced motion an event lands at once, so nothing waits.
+export const endedOf = (events, playing, applied, flying) => !playing && events > 0 && applied >= events && !flying
+
+// The end holds — the frame stays its two seconds with its glow cooling, and
+// a camera that followed the action goes back to the rest view — from the
+// landing of the last event, whether the clock's play reached it or a Next
+// began it: a Next on the last event ends the window as a play does, and a
+// camera left on its star would stay there. A scrubber's frame is the
+// scrubber's and holds nothing; k is the clock's event. While the last comet
+// flies the end waits — under reduced motion, where an event lands at once,
+// at once.
+export const holdsOf = (events, k, playing, begun, flying) => events > 0 && k + 1 >= events && (playing || begun) && !flying
 
 // A search's light on a star its row kept: the row lights in its order, each
 // this long after the one before; the first is the brightest and the longest,
@@ -238,7 +569,10 @@ export const HIT = 1400
 const rank = (j, n) => j / Math.max(n - 1, 1)
 export const hitStagger = (n) => Math.min(90, 600 / Math.max(n, 1))
 export const hitLife = (j, n) => HIT * (1 - 0.65 * rank(j, n))
-export const hitAlpha = (j, n) => 0.95 - 0.55 * rank(j, n)
+// A hit a refined ask does not share with the earlier search keeps a share
+// DIM of its light: the shared ones keep theirs.
+export const DIM = 0.35
+export const hitAlpha = (j, n, dim = false) => (0.95 - 0.55 * rank(j, n)) * (dim ? DIM : 1)
 
 export function frameAt(model, k) {
   return resetFrame(model, newFrame(model), k)

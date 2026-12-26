@@ -15,7 +15,7 @@ import (
 // only widen the gaps a slow machine keeps.
 func TestAdminSearchTakesTheUpdatedRange(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
+	tok, err := svc.Tokens().Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	for _, c := range []struct{ slug, path, body string }{
 		{slugOps, pathDeploy, "Деплой canary first"},

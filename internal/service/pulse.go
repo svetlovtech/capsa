@@ -118,6 +118,19 @@ type QueryHours struct {
 	Oldest  string        `json:"oldest,omitempty"`
 }
 
+// clampDays is a window's width inside the pulse's bounds: below one day it is one day, above MaxPulseDays it
+// is MaxPulseDays, otherwise what it was. It is written as comparisons, not as min and max: code scanning reads
+// a comparison as the bound of an allocation and min and max as none.
+func clampDays(days int) int {
+	if days < 1 {
+		return 1
+	}
+	if days > MaxPulseDays {
+		return MaxPulseDays
+	}
+	return days
+}
+
 // pulseWindow is the window the pulse counts: the token's bundles — a bundle outside its list is in
 // no count — and the window's first day: the UTC calendar's, whatever zone the server keeps. No token
 // is no count: ErrForbidden.
@@ -128,7 +141,8 @@ func pulseWindow(tok *store.Token, days int, now time.Time) (bundleIDs []string,
 	if days == 0 {
 		days = DefaultPulseDays
 	}
-	days = min(max(days, 1), MaxPulseDays)
+	// The clamp is read here and again in each count. Here the window needs the width it counts since back from.
+	days = clampDays(days)
 	u := now.UTC()
 	today := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	return tok.BundleIDs, today.AddDate(0, 0, -(days - 1)), days, nil
@@ -233,6 +247,9 @@ func newestFirst(a, b store.ChangeTick) int { return b.At.Compare(a.At) }
 // the empty days among them; a day by its kinds, in the feed's order; who wrote, the busiest first,
 // PulseActors at most. A tick of a day the window does not hold is not drawn, and is counted all the same.
 func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *ChangeDays {
+	// The clamp is read here and again in the window. Here it is the allocation's own: the slices are sized by
+	// n, whatever a caller passes.
+	n = clampDays(n)
 	out := &ChangeDays{
 		From:  since.Format(pulseDay),
 		Days:  make([]ChangeDay, n),
@@ -317,6 +334,9 @@ func oneMore(c nameCount, empty bool) nameCount {
 // alone — and, by bundle and by token, the busiest first. A tick of a day the window does not hold is in no
 // day's row, and is in the heat map and the two lists all the same.
 func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *QueryHours {
+	// The clamp is read here and again in the window. Here it is the allocation's own: the slices are sized by
+	// n, whatever a caller passes.
+	n = clampDays(n)
 	out := &QueryHours{
 		From:    since.Format(pulseDay),
 		Cells:   make([]HourCell, 7*24),

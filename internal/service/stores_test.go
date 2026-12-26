@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"slices"
@@ -25,7 +24,7 @@ import (
 // countedStore stands for a database of a base in the tests of the registry: it counts its closes, and nothing else
 // is asked of it.
 type countedStore struct {
-	store.Store
+	listingStore
 	closeCount int
 }
 
@@ -107,7 +106,7 @@ func TestTheRegistryKeepsSixteenStoresAndClosesTheLeastRecentlyUsed(t *testing.T
 // walk with the bundles it was narrowed to, the closes. The home's answers the registry — by its databases and as
 // the listing —, takes the query log and says of a database that it stands.
 type baseStore struct {
-	store.Store
+	listingStore
 	bundle    string
 	rows      []store.BundleWithCount
 	ticks     []store.ChangeTick
@@ -145,7 +144,7 @@ func (b *baseStore) leg(score float32) ([]store.Hit, error) {
 	return []store.Hit{{BundleID: b.bundle, ConceptID: 1, Path: "one", Score: score}}, nil
 }
 
-func (b *baseStore) GrowReads(context.Context, []store.ReadDelta, ...store.SendOption) error {
+func (b *baseStore) GrowReads(context.Context, []store.ReadDelta, time.Time, ...store.SendOption) error {
 	b.grown.Add(1)
 	if b.onCount != nil {
 		b.onCount()
@@ -221,8 +220,13 @@ func (b *baseStore) BundleDatabases(_ context.Context, ids []string, after strin
 
 func (b *baseStore) HasDatabase(context.Context, string) (bool, error) { return true, nil }
 
-func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *bool, ...store.SendOption) error {
+func (b *baseStore) QueryLog(context.Context, string, string, string, string, string, time.Duration, int, *float32, []string, *store.QueryLogMarks, ...store.SendOption) error {
 	return nil
+}
+
+// BestScores: a test's base has no history of its words, so no search through it names a doubt.
+func (b *baseStore) BestScores(context.Context, time.Time, string) (map[string][]float32, error) {
+	return map[string][]float32{}, nil
 }
 
 func (b *baseStore) QueryMisses(context.Context, time.Time, time.Time, []string, *store.QueryMissCursor, int) (*store.QueryMisses, error) {
@@ -300,7 +304,7 @@ func everyBaseOf(t *testing.T, rows ...store.Bundle) *everyBaseFixture {
 		f.all = append(f.all, b)
 		return b, nil
 	}
-	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{DatabasePerBase: true, OpenDatabase: open})
+	f.svc = New(f.home, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: open})
 	t.Cleanup(func() { _ = f.svc.CloseBaseStores() })
 	return f
 }
@@ -839,7 +843,7 @@ func TestWithTheSettingOffEveryStoreIsTheHome(t *testing.T) {
 // wokenStore stands for a database of a base in the tests of the wake: it keeps the signal it was given, and
 // nothing else is asked of it.
 type wokenStore struct {
-	store.Store
+	listingStore
 	wake *feedsignal.Signal
 }
 

@@ -62,7 +62,9 @@ func chunksWithVectors(t *testing.T, s *Store, concepts int) []float32 {
 
 // With a sequential scan refused, the statement of the vector search walks its index: the expression it orders by
 // is the one the index is over, and its WHERE repeats the index's predicate. Were either another expression, the
-// index would not serve the order, and the plan would be a sort. The three settings of the search's transaction are
+// index would not serve the order, and the plan would be a sort of every row. The second key — the path's — is
+// sorted in step with the index's order and above the scan alone: an incremental sort, the distance its presorted
+// key, so no row beyond a tie at the page's edge is read for it. The three settings of the search's transaction are
 // the ones the document names, inside that transaction and not after it.
 func TestTheVectorSearchWalksItsIndexUnderItsSettings(t *testing.T) {
 	s, db := opened(t)
@@ -74,6 +76,7 @@ func TestTheVectorSearchWalksItsIndexUnderItsSettings(t *testing.T) {
 	defer func() { _ = conn.Close() }()
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }() // before any assertion can end the test with the transaction open
 	require.NoError(t, setVectorSettings(ctx, tx))
 	for setting, want := range map[string]string{
 		"hnsw.ef_search":       "100",
@@ -89,7 +92,9 @@ func TestTheVectorSearchWalksItsIndexUnderItsSettings(t *testing.T) {
 	plan, err := explain(ctx, tx, s.vectorStatement(unit, &store.Filter{EmbeddingModel: "m"}, nil, 10))
 	require.NoError(t, err)
 	require.Contains(t, plan, "Index Scan using "+vectorIndex+" on chunks k")
-	require.NotContains(t, plan, "Sort", "the order is the index's")
+	require.Contains(t, plan, "Incremental Sort", "the second key is sorted in step with the index's order")
+	require.Contains(t, plan, "Presorted Key: (((k.embedding)::vector(", "the index serves the order's first key")
+	require.NotRegexp(t, `(?m)^\s*->\s+Sort\s+\(`, plan, "the order of equals is sorted in step with the index, never over every row")
 	require.NoError(t, tx.Rollback())
 
 	var after string

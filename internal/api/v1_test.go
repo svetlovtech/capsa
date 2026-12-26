@@ -32,7 +32,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
 	mint := func(name string, scopes, bundles []string) string {
-		plaintext, _, err := svc.CreateToken(t.Context(), "test", name, scopes, bundles)
+		plaintext, _, err := svc.Tokens().CreateToken(t.Context(), "test", name, scopes, bundles)
 		require.NoError(t, err)
 		return plaintext
 	}
@@ -42,7 +42,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		writer: mint("writer", []string{store.ScopeWrite}, nil),
 		other:  mint("other", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"}),
 	}
-	tok, err := svc.Authenticate(t.Context(), f.writer)
+	tok, err := svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	for _, slug := range []string{"ops", "else"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\nДеплой\nШаг один.\n")
@@ -89,6 +89,9 @@ func (f *v1Fix) path(pattern, slug string) string {
 // 403.
 func TestV1Routes(t *testing.T) {
 	f := newV1Fix(t)
+	// The upload stores into a file store: one is set for the walk — unset, the door answers 503 by name
+	// (TestPostFileIsAnAsset holds that).
+	f.svc.SetFileDir(t.TempDir())
 	// The seeded flow's statuses where the task's state decides: the claim
 	// takes the task, the renewal and the completion follow; a fail, a
 	// release and a cancel of what is done answer 409, and the reopen 200.
@@ -99,8 +102,16 @@ func TestV1Routes(t *testing.T) {
 		"PUT /bundles/{slug}/concepts/{path...}": http.StatusOK,
 		// the walk's path is no hash: a stored file is asked for by 64 hex characters
 		"GET /bundles/{slug}/files/{sha256}": http.StatusBadRequest,
+		// the seeded concept is no asset: a path that is not one answers the not-found of a concept
+		"GET /bundles/{slug}/assets/{path...}": http.StatusNotFound,
 		// a task that is done is neither open nor in progress: an invalid request
 		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
+		// the seeded concept is live: a restore is the write's conflict
+		"POST /bundles/{slug}/restore/{path...}": http.StatusConflict,
+		// without superseded_by the delete puts the seeded concept in the trash: no body
+		"DELETE /bundles/{slug}/concepts/{path...}": http.StatusNoContent,
+		// the walk's body carries no signature: the provider's notification is refused, and nothing changed
+		"POST /hooks/dropbox": http.StatusForbidden,
 	}
 	for _, rt := range (&Handler{}).routes() {
 		if !rt.v1 {
@@ -122,6 +133,9 @@ func TestV1Routes(t *testing.T) {
 			path += v1Query(rt.pattern)
 		}
 		r := call(t, f.h, rt.method, path, f.full, v1Body(rt))
+		if rt.doc.multipartDoc != "" {
+			r = multipartCall(t, f.h, path, f.full)
+		}
 		if rt.doc.archive {
 			r = archiveCall(t, &f, rt, path)
 		}
@@ -133,6 +147,11 @@ func TestV1Routes(t *testing.T) {
 		}
 		if rt.doc.answer == nil {
 			continue // a file by its hash answers bytes; there is no schema to check against
+		}
+		if status == http.StatusNoContent {
+			// The trash answers no body; the scope alone is asked.
+			assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, f.reader, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
+			continue
 		}
 		derived, err := schemaType(rt.doc.answer)
 		require.NoError(t, err)
@@ -158,12 +177,19 @@ func TestV1Routes(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, call(t, f.h, "PUT", V1Prefix+"/bundles/ghost/concepts/a", f.full, `{"content":"x"}`).status, "the admin API's rule: no bundle is created here")
 		}
 
+		if rt.open {
+			continue // a line a provider calls asks no scope: its credential is the signature (TestDropboxWebhook)
+		}
 		// Without the scope: a read needs read, a write needs write.
 		without := f.writer
 		if rt.method != http.MethodGet {
 			without = f.reader
 		}
-		assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, without, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
+		denied := call(t, f.h, rt.method, path, without, v1Body(rt))
+		if rt.doc.multipartDoc != "" {
+			denied = multipartCall(t, f.h, path, without)
+		}
+		assert.Equal(t, http.StatusForbidden, denied.status, "%s %s without the scope", rt.method, rt.pattern)
 	}
 }
 
@@ -183,6 +209,15 @@ func archiveCall(t *testing.T, f *v1Fix, rt route, path string) resp {
 	var body any
 	_ = json.Unmarshal(in.body, &body)
 	return resp{status: in.status, raw: string(in.body), body: body}
+}
+
+// multipartCall is the call of the upload's line for TestV1Routes: a Markdown note as one part under its
+// name and type — a name no Document of the walk holds, else the asset's concept stands over it.
+func multipartCall(t *testing.T, h http.Handler, path, jwt string) resp {
+	t.Helper()
+	contentType, body := uploadBody(t, "harbour.md", "text/markdown", []byte("# The harbour\n\nThe harbour lights are on from the first of November.\n"))
+	out := callReader(t, h, http.MethodPost, path, jwt, contentType, body)
+	return resp{status: out.status, raw: string(out.body)}
 }
 
 // seededX is the concept newV1Fix stores in each bundle.
@@ -229,9 +264,13 @@ func TestV1BundleRestriction(t *testing.T) {
 		"GET /bundles/{slug}/concepts", "GET /bundles/{slug}/concepts/{path...}", "PUT /bundles/{slug}/concepts/{path...}",
 		"PATCH /bundles/{slug}/concepts/{path...}", "DELETE /bundles/{slug}/concepts/{path...}",
 		"GET /bundles/{slug}/versions/{path...}", "GET /bundles/{slug}/version/{n}/{path...}", "GET /bundles/{slug}/chunks/{path...}",
+		"GET /bundles/{slug}/succession/{path...}",
+		"POST /bundles/{slug}/restore/{path...}", "GET /bundles/{slug}/trash",
 		"GET /bundles/{slug}/export", "POST /bundles/{slug}/import",
-		"PUT /bundles/{slug}/files/{path...}", "GET /bundles/{slug}/files/{sha256}",
-		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/review",
+		"PUT /bundles/{slug}/files/{path...}", "GET /bundles/{slug}/files/{sha256}", "POST /bundles/{slug}/files",
+		"GET /bundles/{slug}/assets/{path...}",
+		"GET /bundles/{slug}/lint", "POST /bundles/{slug}/lint/fix", "GET /bundles/{slug}/hygiene", "GET /bundles/{slug}/hygiene/duplicates",
+		"GET /bundles/{slug}/review",
 		"GET /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim",
 		"POST /bundles/{slug}/tasks/claim-next", "POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete",
 		"POST /bundles/{slug}/tasks/fail", "POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel",
@@ -239,7 +278,7 @@ func TestV1BundleRestriction(t *testing.T) {
 	} {
 		assert.True(t, walked[name], "%s was walked", name)
 	}
-	assert.Len(t, walked, 28, "every route of /api/v1 that takes a slug is in the list above")
+	assert.Len(t, walked, 34, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
@@ -263,21 +302,32 @@ func TestV1BundleRestriction(t *testing.T) {
 
 // TestV1Index: the index answers every active token — whatever its scopes —
 // the routes it may call, and no planned ones: every line is built; no
-// token is 401.
+// token is 401. A line a provider calls carries no scope and is named to
+// every token alike: its credential is the signature, not a scope.
 func TestV1Index(t *testing.T) {
 	f := newV1Fix(t)
+	// The tree's index of /api/v1: 20 reads and 18 writes of a scope, and two
+	// of none — the webhook's lines, GET and POST /hooks/dropbox. The trash's
+	// listing, GET /bundles/{slug}/trash, an asset's read, GET
+	// /bundles/{slug}/assets/{path}, and the page of duplicates, GET
+	// /bundles/{slug}/hygiene/duplicates, are among the reads; the upload of a
+	// file as an asset, POST /bundles/{slug}/files, among the writes.
 	for _, tok := range []struct {
 		name, plaintext string
 		reads, writes   int
-	}{{"full", f.full, 16, 16}, {"reader", f.reader, 16, 0}, {"writer", f.writer, 0, 16}, {"other", f.other, 16, 16}} {
+	}{{"full", f.full, 20, 18}, {"reader", f.reader, 20, 0}, {"writer", f.writer, 0, 18}, {"other", f.other, 20, 18}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
 		routes, _ := r.obj()["routes"].([]any)
-		reads, writes := 0, 0
+		reads, writes, open := 0, 0, []string{}
 		for _, line := range routes {
 			m := line.(map[string]any)
 			require.True(t, strings.HasPrefix(m["path"].(string), "/api/v1/"), tok.name)
+			if _, scoped := m["scope"]; !scoped {
+				open = append(open, m["method"].(string)+" "+strings.TrimPrefix(m["path"].(string), V1Prefix))
+				continue
+			}
 			if m["method"] == http.MethodGet {
 				reads++
 				assert.Equal(t, store.ScopeRead, m["scope"], tok.name)
@@ -288,6 +338,7 @@ func TestV1Index(t *testing.T) {
 		}
 		assert.Equal(t, tok.reads, reads, "%s: the reads it may call", tok.name)
 		assert.Equal(t, tok.writes, writes, "%s: the writes it may call", tok.name)
+		assert.ElementsMatch(t, []string{"GET /hooks/dropbox", "POST /hooks/dropbox"}, open, "%s: the open lines, named to every token whatever its scopes", tok.name)
 		_, planned := r.obj()["planned"]
 		assert.False(t, planned, "%s: nothing is planned; the two writes are among the routes", tok.name)
 	}
@@ -307,7 +358,7 @@ func TestV1Actor(t *testing.T) {
 	f := newV1Fix(t)
 	r := call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.full, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг два.\n"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	tok, err := f.svc.Tokens().Authenticate(t.Context(), f.full)
 	require.NoError(t, err)
 	page, err := f.svc.ConceptVersions(t.Context(), tok, "ops", "howto/x", 0, 0)
 	require.NoError(t, err)

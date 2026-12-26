@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
@@ -103,6 +104,45 @@ func TestOpenAPIDocumentNamesTheArchiveOfABundle(t *testing.T) {
 	require.NotContains(t, content, mimeJSON)
 }
 
+// A delete answers 204 with no body when it puts a concept in the trash, and
+// the concept when it deprecates it: the document declares both answers.
+func TestOpenAPIDocumentNamesTheEmptyAnswerOfADelete(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	path, _ := doc["paths"].(map[string]any)["/api/v1/bundles/{slug}/concepts/{path}"].(map[string]any)
+	del, _ := path["delete"].(map[string]any)
+	require.NotNil(t, del)
+	responses, _ := del["responses"].(map[string]any)
+	empty, ok := responses["204"].(map[string]any)
+	require.True(t, ok, "the trash's answer is declared")
+	assert.NotContains(t, empty, "content", "and carries no body")
+	kept, ok := responses["200"].(map[string]any)
+	require.True(t, ok, "the deprecation's answer is declared")
+	assert.Contains(t, kept, "content", "and carries the concept")
+}
+
+// An asset's door answers its row as JSON and, with content=1, its bytes: the document declares the two
+// under one status, and its path is the concept's — not a file's name, which the Document's put takes alone.
+func TestOpenAPIDocumentNamesTheBytesBesideTheRow(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	paths := doc["paths"].(map[string]any)
+	asset, _ := paths["/api/v1/bundles/{slug}/assets/{path}"].(map[string]any)["get"].(map[string]any)
+	require.NotNil(t, asset, "the asset's door is in the document")
+	content := asset["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	require.Contains(t, content, mimeJSON, "the row")
+	require.Contains(t, content, mimeOctetStream, "the bytes beside it")
+	for _, p := range asset["parameters"].([]any) {
+		if param := p.(map[string]any); param["name"] == "path" {
+			assert.Contains(t, param["description"], "the concept's path")
+		}
+	}
+	file, _ := paths["/api/v1/bundles/{slug}/files/{sha256}"].(map[string]any)["get"].(map[string]any)
+	content = file["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)
+	assert.Contains(t, content, mimeOctetStream, "a stored file answers bytes alone")
+	assert.NotContains(t, content, mimeJSON)
+}
+
 // TestRouteTable pins the table against the two APIs: every line is under
 // /api/admin; a line of /api/v1 carries the least scope that fits it —
 // read for a read, write for a write — and a document with an answer; a
@@ -149,6 +189,9 @@ func TestRouteTable(t *testing.T) {
 		if rt.method == http.MethodGet {
 			want = store.ScopeRead
 		}
+		if rt.open {
+			want = "" // a line a provider calls stands behind no scope: the signature is the credential
+		}
 		require.Equal(t, want, rt.scope, "%s %s: the least scope that fits it", rt.method, rt.pattern)
 		require.NotNil(t, rt.doc, "%s %s: the document of the line", rt.method, rt.pattern)
 		// An export answers an archive and a file by its hash answers bytes: the document names the media type,
@@ -162,8 +205,11 @@ func TestRouteTable(t *testing.T) {
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
-	require.Equal(t, 32, v1, "the lines of /api/v1")
-	require.Len(t, ids, 32, "an operation id a line")
+	// 40 is the tree's count: every line of /api/v1, among them the trash's listing on both doors, the
+	// upload of a file as an asset, the asset's read door, the page of duplicates and Dropbox's webhook —
+	// the two open lines.
+	require.Equal(t, 40, v1, "the lines of /api/v1")
+	require.Len(t, ids, 40, "an operation id a line")
 }
 
 // mustDocument is the document as the table builds it.

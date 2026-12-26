@@ -60,6 +60,9 @@ type healthOutput struct {
 	// Review is the page of the bundle's review: the concepts that carry a
 	// finding of one of its reasons, the rare and the grave first.
 	Review *reviewPage `json:"review,omitempty"`
+	// Embeddings is the embeddings provider's state: whether one is configured and the breaker of its
+	// failures that time can change — open while a search answers by the words without asking it.
+	Embeddings *service.EmbeddingsHealth `json:"embeddings,omitempty"`
 	// Truncated says rows went to the byte budget, and RestIn says where the
 	// whole of them is read.
 	Truncated bool   `json:"truncated,omitempty"`
@@ -102,6 +105,8 @@ func (s *Server) health(ctx context.Context, _ *gomcp.CallToolRequest, in health
 	if res != nil {
 		return res, out, nil
 	}
+	embeddings := s.svc.Embeddings()
+	out.Embeddings = &embeddings
 	if in.Review == "" && (in.Cursor != "" || in.Limit != 0) {
 		return invalid("memory_health", "cursor and limit are a review's page; name a reason in review, or all"), out, nil
 	}

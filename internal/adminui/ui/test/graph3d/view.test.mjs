@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ASSEMBLY_MS, FRAMED, VIEW_ELEVATION, ballOf, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, moveOf, newCurtain, project, projectBall, rimOf, scaleOf, starAt } from '../../src/graph3d/view.js'
+import { ASSEMBLY_MS, FRAMED, GLIDE_MS, TURN_SECONDS, TURN_FRAME, VIEW_ELEVATION, ballOf, glideStep, hazeLight, ballOfStars, dueThrough, extent, fitDistance, framedDistance, limitsOf, maskIsInput, moveOf, newCurtain, newTurn, project, projectBall, rimOf, scaleOf, starAt, turnable, turned } from '../../src/graph3d/view.js'
 
 // A camera on the z axis looking at the centre: the matrix three would give
 // it — column-major, for the field of view.js and the canvas's aspect — with
@@ -252,6 +252,26 @@ test('a queue still filling waits for the clock: a post that is the last to have
   assert.ok(shown[99] * ms > ASSEMBLY_MS - ms, `at rest at frame ${shown[99]}`)
 })
 
+test('a glide starts at 0, ends at 1, never turns back and is the same from either end', () => {
+  assert.equal(glideStep(0), 0)
+  assert.equal(glideStep(1), 1)
+  assert.equal(glideStep(-1), 0, 'out of the span: the nearer end')
+  assert.equal(glideStep(2), 1)
+  assert.equal(glideStep(0.5), 0.5)
+  let last = -1
+  for (let k = 0; k <= 100; k++) {
+    const at = glideStep(k / 100)
+    assert.ok(at > last, `the step ${k} does not turn back`)
+    last = at
+    // Symmetric in its ease: the second half mirrors the first.
+    near(1 - glideStep(1 - k / 100), at)
+  }
+  // Eased in: the first tenth of the span moves little, the middle much.
+  assert.ok(glideStep(0.1) < 0.01, `a tenth of the span is ${glideStep(0.1)}`)
+  assert.ok(glideStep(0.6) - glideStep(0.4) > 0.4, 'the middle of the span moves the most')
+  assert.equal(GLIDE_MS, 700)
+})
+
 test('the written layer is hidden while the graph assembles and while the camera is moved, and shown at rest', () => {
   const c = newCurtain()
   assert.equal(c.hidden, true)
@@ -303,4 +323,78 @@ test("a constellation's outermost star is the one farthest from the linked centr
   // The centre of the linked stars, not of the constellation, decides.
   assert.equal(rimOf(positions, Int32Array.from([0, 2]), [-2, 0, 0]), 2)
   assert.equal(rimOf(positions, Int32Array.from([0, 2]), [2, 4, 0]), 0)
+})
+
+test('a haze keeps at most the light it has at the rest view, wherever the camera stands', () => {
+  const fit = 100
+  // At the rest view the two depths are one: the light is the rule as it stood.
+  for (const rest of [50, 62, 80, 150, 400]) {
+    const whole = Math.min(1, Math.max(0.35, 1.3 - (0.5 * rest) / fit))
+    const atHand = Math.min(1, Math.max(0, rest / (0.5 * fit))) ** 2
+    assert.equal(hazeLight(rest, rest, fit), whole * atHand)
+  }
+  // The light over the stage is the light times the quad's area, as the
+  // square of the inverse depth: nearer than its rest place a haze spreads
+  // its light and never grows it; farther, it is drawn as at the rest view.
+  for (const rest of [55, 70, 120, 300]) {
+    const restLight = hazeLight(rest, rest, fit) / (rest * rest)
+    for (const depth of [1, 5, 20, rest / 3, rest / 2, (3 * rest) / 4, rest - 1e-6]) {
+      assert.ok(hazeLight(depth, rest, fit) / (depth * depth) <= restLight + 1e-12, `nearer at ${depth} of ${rest}`)
+    }
+    assert.equal(hazeLight(rest * 2, rest, fit), hazeLight(rest, rest, fit))
+    // And it is never nothing: a faint nebula, not a hole in the ground.
+    assert.ok(hazeLight(rest / 4, rest, fit) > 0)
+  }
+  // A haze behind the rest camera is nowhere at the rest view, and nearer too.
+  assert.equal(hazeLight(30, -20, fit), 0)
+  assert.equal(hazeLight(30, 0, fit), 0)
+})
+
+test('a quarter of the period is a quarter of a turn, and the angle wraps', () => {
+  near(turned(0, TURN_SECONDS / 4), Math.PI / 2)
+  assert.ok(Math.abs(turned(0, TURN_SECONDS)) < 1e-9)
+  assert.ok(Math.abs(turned(0, TURN_SECONDS) - 0) < 1e-9)
+  near(turned(0, TURN_SECONDS / 8), Math.PI / 4)
+  assert.ok(Math.abs(turned((3 * Math.PI) / 2, TURN_SECONDS / 4)) < 1e-9 || Math.abs(turned((3 * Math.PI) / 2, TURN_SECONDS / 4) - 2 * Math.PI) < 1e-9, 'three quarters and a quarter is a full turn')
+  assert.ok(turned(-0.5, 0) > 0 && turned(-0.5, 0) < 2 * Math.PI, 'a negative azimuth is wrapped into the turn')
+  assert.ok(turned(1, -1) >= 0, 'as one turned back')
+  near(turned(1, 5, 20), turned(1, TURN_SECONDS / 4), "a period of its own: five seconds of twenty is a quarter")
+  assert.equal(TURN_FRAME, 1000 / 30, 'the turn renders thirty frames a second at the most')
+})
+
+test('the galaxy turns of itself until the first input, and Turn starts it again', () => {
+  const turn = newTurn()
+  assert.equal(turn.on, true, 'no input yet: it turns at rest of itself')
+  assert.equal(turn.pressed, false)
+  assert.equal(turn.press(), true, 'Turn pressed')
+  assert.equal(turn.on, true)
+  assert.equal(turn.press(), false, 'Turn again: unpressed')
+  assert.equal(turn.input(), false, 'the first input ends it')
+  assert.equal(turn.on, false, 'and it stays still')
+  assert.equal(turn.press(), true, 'Turn starts it again')
+  turn.input()
+  assert.equal(turn.pressed, false, 'any input ends it with the button unpressed')
+  assert.equal(turn.on, false)
+  const fresh = newTurn()
+  assert.equal(fresh.press(), true, 'Turn pressed before any input: the galaxy turns on')
+  assert.equal(fresh.press(), false, 'Turn again')
+  assert.equal(fresh.on, false, 'two presses and no input: the galaxy stands still, the button unpressed')
+})
+
+test('Turn is pressed only where the page lets the galaxy turn: at rest with its layout shown, nothing opened and no search', () => {
+  const page = { rest: true, shown: true, selected: -1, chosen: null, match: null }
+  assert.equal(turnable(page), true)
+  for (const held of [{ rest: false }, { shown: false }, { selected: 3 }, { chosen: new Uint8Array(4) }, { match: new Uint8Array(4) }]) {
+    assert.equal(turnable({ ...page, ...held }), false, Object.keys(held)[0])
+  }
+})
+
+test('the page\'s first search mask is no input, the same again neither, and another one an input: a search begun, changed or cleared', () => {
+  const mask = new Uint8Array(4)
+  assert.equal(maskIsInput(false, null, mask), false, 'the first mask is the page\'s')
+  assert.equal(maskIsInput(true, mask, mask), false, 'the page asks again at every render: the same mask changes nothing')
+  assert.equal(maskIsInput(true, null, mask), true, 'a search begun during a tour ends it')
+  assert.equal(maskIsInput(true, mask, new Uint8Array(4)), true, 'a search changed')
+  assert.equal(maskIsInput(true, mask, null), true, 'a search cleared')
+  assert.equal(maskIsInput(true, null, null), false)
 })

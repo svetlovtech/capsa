@@ -24,7 +24,7 @@ const (
 func newV1WriteFix(t *testing.T) v1Fix {
 	t.Helper()
 	f := newV1Fix(t)
-	w, err := f.svc.Authenticate(t.Context(), f.writer)
+	w, err := f.svc.Tokens().Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
 	_, _, err = f.svc.PutConcept(t.Context(), w, slugOps, "howto/deploy", v1ContentDeploy)
 	require.NoError(t, err)
@@ -125,15 +125,15 @@ func TestV1Deprecate(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodDelete, v1PathDeploy+"?expected_version=x", f.writer, "").status, "a version that is not a number")
 	assert.Equal(t, http.StatusConflict, call(t, f.h, http.MethodDelete, v1PathDeploy+"?expected_version=7", f.writer, "").status, "n must match")
 
-	// Without a replacement.
-	r = call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/x", f.writer, "")
+	// Without a replacement: the parameter is there, its value empty.
+	r = call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/x?superseded_by=", f.writer, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "deprecated", r.obj()["status"])
 	assert.Empty(t, r.obj()["superseded_by"])
 
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/none", f.writer, "").status, "a concept that is not there")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ghost/concepts/a", f.writer, "").status, "an unknown bundle")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/else/concepts/howto/x", f.other, "").status, "a bundle outside the token's list")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/none?superseded_by=", f.writer, "").status, "a concept that is not there")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ghost/concepts/a?superseded_by=", f.writer, "").status, "an unknown bundle")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/else/concepts/howto/x?superseded_by=", f.other, "").status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodDelete, v1PathDeploy, f.reader, "").status, "no write scope")
 
 	// A deprecation that changed nothing is still a write: its row is there, with the two that changed
@@ -141,6 +141,14 @@ func TestV1Deprecate(t *testing.T) {
 	rows := doorRows(auditRows(t, &f, "concept.deprecate"))
 	require.Len(t, rows, 3)
 	assert.Equal(t, "api:writer", rows[0].Actor)
+
+	// Without the parameter the route is the trash: 204 and no body, and the concept answers 404 from then on,
+	// with its own row.
+	gone := call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/x", f.writer, "")
+	require.Equal(t, http.StatusNoContent, gone.status, gone.raw)
+	assert.Empty(t, gone.raw)
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, V1Prefix+"/bundles/ops/concepts/howto/x", f.reader, "").status, "in the trash")
+	require.Len(t, doorRows(auditRows(t, &f, "concept.delete")), 1)
 }
 
 // TestV1WriteIndex: a token of the write scope alone sees the two among

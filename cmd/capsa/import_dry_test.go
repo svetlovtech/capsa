@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -305,10 +304,10 @@ func TestImportDryRunCountsAClaimedTask(t *testing.T) {
 	}
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
+	plain, _, err := svc.Tokens().CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	worker, err := svc.Authenticate(t.Context(), plain)
+	worker, err := svc.Tokens().Authenticate(t.Context(), plain)
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
@@ -374,7 +373,9 @@ func TestImportDryRunDocumentIsTheImportsShape(t *testing.T) {
 		"pending_chunks", "removed", "unchanged", "updated"}
 	for key, value := range imported {
 		switch key {
-		case "vectors", "analyzed", "embedded":
+		// The indexing step is not run, and the plan names no endpoint: where the chunks' text would go is the
+		// import's to say, at its end.
+		case "vectors", "analyzed", "embedded", "embeddings":
 			assert.NotContains(t, plan, key, "the indexing step is not run")
 			continue
 		case "created", "unchanged", "updated":

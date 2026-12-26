@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +76,7 @@ func serviceOf(t *testing.T, withVectors bool) *service.Service {
 	if withVectors {
 		provider = embedtest.NewFake(store.VectorDim)
 	}
-	return service.New(teststore.Store(t), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	return service.New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // stored seeds the bundle through the service, as an agent's writes would.
@@ -166,9 +167,9 @@ func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			svc := serviceOf(t, tc.vectors)
 			stored(t, svc)
-			plain, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+			plain, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 			require.NoError(t, err)
-			srv := httptest.NewServer(mcp.New(svc, &mcp.Options{Version: nameTest, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+			srv := httptest.NewServer(mcp.New(svc, &mcp.Options{Version: nameTest, Logger: slog.New(slog.DiscardHandler)}).Handler())
 			t.Cleanup(srv.Close)
 			want := map[string][]string{}
 			for _, q := range set {
@@ -242,7 +243,7 @@ func (r *ftsRecorder) SearchFTS(ctx context.Context, text string, f *store.Filte
 // bundle's restriction, as it is over `/mcp` to such a token.
 func TestRunRestrictsItsSearchToTheBundle(t *testing.T) {
 	rec := &ftsRecorder{Store: teststore.Store(t)}
-	svc := service.New(rec, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(rec, nil, slog.New(slog.DiscardHandler), service.Config{})
 	dir := corpusDir(t)
 	// The same files under another slug, beside the corpus: the same words.
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
@@ -318,7 +319,7 @@ var answerable = []Question{set[0], set[1]}
 // reranker behind the two switches of the modes.
 func reranked(t *testing.T, rr rerank.Provider, words, vector bool) *service.Service {
 	t.Helper()
-	return service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)),
+	return service.New(teststore.Store(t), embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler),
 		service.Config{Reranker: rr, RerankWords: words, RerankVector: vector})
 }
 
@@ -484,4 +485,188 @@ func TestErrorsNameNoQuestion(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrNoBundle)
 	assert.NotContains(t, err.Error(), set[0].Question)
+}
+
+// A run over the reviewed set asks each case in the mode it was kept in, judges it by its file and
+// writes its result on the case; a case whose section left its file is target missing and is not
+// asked; a case solved at the run before and not at this one is listed as regressed. The run asks
+// one hit a question, so a file that stands second is not solved. The questions are invented for
+// this test.
+func TestRunOverTheReviewedSetWritesEachCaseResult(t *testing.T) {
+	st := teststore.Store(t)
+	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	stored(t, svc)
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	admin := &store.Token{ID: "tok-admin", Name: "admin", Scopes: []string{store.ScopeAdmin}}
+	keep := func(query, mode, path, section string) service.EvalCaseView {
+		t.Helper()
+		require.NoError(t, st.QueryLog(t.Context(), "tok-reader", "memory_search", query, bundles[0].ID, mode, time.Millisecond, 0, nil, nil, nil))
+		entries, err := svc.RecentQueries(t.Context(), 10)
+		require.NoError(t, err)
+		for i := range entries {
+			if entries[i].Query == query {
+				view, _, err := svc.KeepEvalCase(t.Context(), admin, "admin:ada", entries[i].ID, path, section)
+				require.NoError(t, err)
+				return *view
+			}
+		}
+		t.Fatalf("the search is not logged")
+		return service.EvalCaseView{}
+	}
+	bells := "---\ntype: Note\n---\n# The harbour\n\nFerries and bells.\n\n## Bells\n\nThe bell rings at noon.\n"
+	_, _, err = svc.PutConcept(t.Context(), &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}, slugEvaltest, "harbour", bells)
+	require.NoError(t, err)
+	solved := keep("WHERE DOES THE LIGHTHOUSE KEEP ITS OARS", ModeFTS, "lighthouse", "")
+	lost := keep("which oar is the longest one", ModeFTS, "ledger", "")
+	byVector := keep("which oar is the longest one", ModeVector, "oars", "")
+	gone := keep("a question about the bells", ModeFTS, "harbour", "Bells")
+	// The section is renamed in its file: the case's target is gone from the base.
+	_, _, err = svc.PutConcept(t.Context(), &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}, slugEvaltest, "harbour", strings.Replace(bells, "## Bells", "## Whistles", 1))
+	require.NoError(t, err)
+	// The run before solved the case this one does not: by the words the lighthouse stands first.
+	_, err = st.SetEvalCaseResults(t.Context(), bundles[0].ID, []store.EvalCaseResultWrite{{ID: lost.ID, Result: store.EvalCaseSolved}}, time.Now().UTC())
+	require.NoError(t, err)
+
+	opts := &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1}
+	rep, err := Run(t.Context(), svc, opts)
+	require.NoError(t, err)
+	require.NotNil(t, rep.Cases, "the cases block")
+	assert.Equal(t, slugEvaltest, rep.Cases.Bundle)
+	assert.Equal(t, 4, rep.Cases.Cases)
+	assert.Equal(t, 1, rep.Cases.TargetMissing)
+	assert.Equal(t, 2, rep.Cases.Solved)
+	assert.Equal(t, 1, rep.Cases.NotSolved)
+	assert.Equal(t, []int64{lost.ID}, rep.Cases.Regressed, "solved before, not now")
+	assert.Equal(t, 3, rep.SearchN, "the case whose target is gone is not asked")
+	assert.Equal(t, map[string]int{ModeFTS: 2, ModeVector: 1}, rep.Arm.Modes, "each in the mode it was kept in")
+	assert.Equal(t, 1, rep.Rank[strconv.FormatInt(byVector.ID, 10)], "the vector case is asked of the vectors")
+	assert.Equal(t, 1, rep.Rank[strconv.FormatInt(solved.ID, 10)])
+	assert.NotContains(t, rep.Rank, strconv.FormatInt(gone.ID, 10))
+
+	cases, err := svc.EvalCases(t.Context(), admin, slugEvaltest)
+	require.NoError(t, err)
+	byID := map[int64]service.EvalCaseView{}
+	for _, c := range cases {
+		byID[c.ID] = c
+	}
+	assert.Equal(t, store.EvalCaseSolved, byID[solved.ID].Result)
+	assert.Equal(t, store.EvalCaseNotSolved, byID[lost.ID].Result)
+	assert.True(t, byID[lost.ID].Regressed)
+	assert.Equal(t, store.EvalCaseTargetMissing, byID[gone.ID].Result)
+	assert.False(t, byID[gone.ID].Regressed, "a target gone is no regression")
+	assert.Equal(t, store.EvalCaseSolved, byID[byVector.ID].Result)
+	assert.NotNil(t, byID[byVector.ID].ResultAt)
+
+	// The document carries ids and counts alone: no question and no path.
+	doc, err := json.Marshal(rep)
+	require.NoError(t, err)
+	for _, text := range []string{"LIGHTHOUSE", "longest one", "bells", "lighthouse", "ledger", "harbour"} {
+		assert.NotContains(t, string(doc), text)
+	}
+	// A case regressed once is not regressed again by the run after it.
+	again, err := Run(t.Context(), svc, &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{}, again.Cases.Regressed)
+}
+
+// loggedCase keeps a case from a logged search of the base: the search is written to the log, and the
+// case is kept from its entry.
+func loggedCase(t *testing.T, st store.Store, svc *service.Service, admin *store.Token, bundleID, query, mode, path, section string) service.EvalCaseView {
+	t.Helper()
+	require.NoError(t, st.QueryLog(t.Context(), "tok-reader", "memory_search", query, bundleID, mode, time.Millisecond, 0, nil, nil, nil))
+	entries, err := svc.RecentQueries(t.Context(), 10)
+	require.NoError(t, err)
+	for i := range entries {
+		if entries[i].Query == query {
+			view, _, err := svc.KeepEvalCase(t.Context(), admin, "admin:ada", entries[i].ID, path, section)
+			require.NoError(t, err)
+			return *view
+		}
+	}
+	t.Fatalf("the search is not logged")
+	return service.EvalCaseView{}
+}
+
+// casesOf is the base's reviewed set by the id of a case.
+func casesOf(t *testing.T, svc *service.Service, admin *store.Token) map[int64]service.EvalCaseView {
+	t.Helper()
+	cases, err := svc.EvalCases(t.Context(), admin, slugEvaltest)
+	require.NoError(t, err)
+	byID := map[int64]service.EvalCaseView{}
+	for i := range cases {
+		byID[cases[i].ID] = cases[i]
+	}
+	return byID
+}
+
+// A split that names no case fails the run before any result is written, so the comparison the next
+// run makes is the one the run before left. A base whose every case lost its target is refused
+// nothing: nothing is asked, each case is written target missing and the run answers the counts.
+// The questions are invented for this test.
+func TestRunOverTheReviewedSetWritesNoResultOfAFailedSplitAndEveryTargetMissing(t *testing.T) {
+	st := teststore.Store(t)
+	svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	stored(t, svc)
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	admin := &store.Token{ID: "tok-admin", Name: "admin", Scopes: []string{store.ScopeAdmin}}
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	bells := "---\ntype: Note\n---\n# The harbour\n\n\n## Bells\n\nThe bell rings at noon.\n\n## Whistles\n\nThe whistle sounds at dawn.\n"
+	put := func(body string) {
+		t.Helper()
+		_, _, err := svc.PutConcept(t.Context(), writer, slugEvaltest, "harbour", body)
+		require.NoError(t, err)
+	}
+	put(bells)
+	still := loggedCase(t, st, svc, admin, bundles[0].ID, "a question about the bells", ModeFTS, "harbour", "Bells")
+	gone := loggedCase(t, st, svc, admin, bundles[0].ID, "a question about the whistles", ModeFTS, "harbour", "Whistles")
+	// The second section is renamed in its file: its case's target is gone from the base.
+	put(strings.Replace(bells, "## Whistles", "## Horns", 1))
+
+	_, err = Run(t.Context(), svc, &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1,
+		Split: &Split{Set: "cases", Dev: []string{"q1"}, Holdout: []string{"q2"}}})
+	require.ErrorIs(t, err, ErrNotInSplit)
+	byID := casesOf(t, svc, admin)
+	assert.Equal(t, store.EvalCaseUnrun, byID[still.ID].Result, "a split that names no case leaves the result as it stood")
+	assert.Equal(t, store.EvalCaseUnrun, byID[gone.ID].Result)
+
+	// The first section is renamed too: no case has a target, and the run writes each of them.
+	put(strings.Replace(strings.Replace(bells, "## Whistles", "## Horns", 1), "## Bells", "## Chimes", 1))
+	rep, err := Run(t.Context(), svc, &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1})
+	require.NoError(t, err)
+	require.NotNil(t, rep.Cases, "the cases block")
+	assert.Equal(t, 2, rep.Cases.Cases)
+	assert.Equal(t, 2, rep.Cases.TargetMissing)
+	assert.Equal(t, 0, rep.Cases.Solved+rep.Cases.NotSolved)
+	assert.Empty(t, rep.Cases.Regressed)
+	assert.Equal(t, 0, rep.SearchN, "nothing is asked")
+	byID = casesOf(t, svc, admin)
+	for _, id := range []int64{still.ID, gone.ID} {
+		assert.Equal(t, store.EvalCaseTargetMissing, byID[id].Result)
+		require.NotNil(t, byID[id].ResultAt)
+		assert.False(t, byID[id].Regressed, "a target gone is no regression")
+	}
+}
+
+// A run over the reviewed set is refused beside a question file, a baseline, a fusion or a prior,
+// and over a base that keeps no case — before anything is asked.
+func TestRunOverTheReviewedSetIsRefusedAlone(t *testing.T) {
+	svc := serviceOf(t, false)
+	stored(t, svc)
+	for _, tc := range []struct {
+		name string
+		opts *Options
+		want error
+	}{
+		{"a question file", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Questions: set}, ErrCasesWithQuestions},
+		{"a baseline", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Baseline: BaselineNone}, ErrCasesOwnArm},
+		{"a prior", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Prior: &Prior{}}, ErrCasesOwnArm},
+		{"no case", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true}, ErrNoCases},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Run(t.Context(), svc, tc.opts)
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

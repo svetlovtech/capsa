@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -22,13 +21,13 @@ import (
 // the vectors, the rest by the words. The concept twice counts once, at its first place, by the leg that
 // placed that hit; the discount is the formula at the first, third, fifth and tenth place.
 func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
-	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
 	st := searchState{mode: ModeHybrid, hits: []store.Hit{
 		{ConceptID: 7, Ord: 1}, {ConceptID: 20}, {ConceptID: 9, Ord: 0}, {ConceptID: 11}, {ConceptID: 24},
 		{ConceptID: 7, Ord: 0}, {ConceptID: 9, Ord: 2}, {ConceptID: 25}, {ConceptID: 26}, {ConceptID: 27},
 	}}
 	st.vecScore = map[hitKey]float32{{concept: 7, ord: 1}: 0.9, {concept: 11}: 0.8, {concept: 26}: 0.7}
-	res := svc.hitsView(&st, time.Now())
+	res := svc.search.hitsView(&st, time.Now())
 	require.Len(t, res.Hits, 10)
 	batches := shownBatches(&st, res)
 	require.Len(t, batches, 1, "one database answered")
@@ -143,7 +142,7 @@ func TestReadsSumAndCountNothingOfWhatWasNotAsked(t *testing.T) {
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err = svc.PutConcept(t.Context(), writer, "another", "note", "---\ntype: Note\n---\nelsewhere\n")
 	require.NoError(t, err)
-	_, stranger, err := svc.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
+	_, stranger, err := svc.tokens.CreateToken(t.Context(), "agent", "another-bundle", []string{store.ScopeRead}, []string{"another"})
 	require.NoError(t, err)
 	_, err = svc.Search(t.Context(), stranger, &Query{Text: "backup", Bundle: "kb", Mode: ModeWord})
 	require.Error(t, err, "a foreign bundle answers as an unknown one")

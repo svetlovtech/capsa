@@ -24,10 +24,22 @@ func doorConfig(url string) *Config { return &Config{DatabaseURL: url} }
 // made them.
 func doorDatabase(t *testing.T) *testdb.PG {
 	t.Helper()
-	p := testdb.NewPG(t)
+	return withDoorExtensions(t, testdb.NewPG(t))
+}
+
+// bareDoorDatabase is doorDatabase's made from nothing: no ledger's table and no index in it, as an administrator
+// leaves one before any start — for a test that is about what a doctor's run or a restore leaves. The stand's
+// template carries the ledger, so a copy of it is not this.
+func bareDoorDatabase(t *testing.T) *testdb.PG {
+	t.Helper()
+	return withDoorExtensions(t, testdb.BarePG(t))
+}
+
+func withDoorExtensions(t *testing.T, p *testdb.PG) *testdb.PG {
+	t.Helper()
 	db := p.DB(t)
 	for _, extension := range []string{postgres.VectorExt, postgres.TextSearchExt} {
-		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION `+extension); err != nil {
+		if _, err := db.ExecContext(t.Context(), `CREATE EXTENSION IF NOT EXISTS `+extension); err != nil {
 			t.Fatalf("the extension %s: %v", extension, err)
 		}
 	}
@@ -43,9 +55,10 @@ func appliedMigrations(t *testing.T, db *sql.DB) int {
 }
 
 // The door: the database is brought to the schema this binary carries and the store answers on it. A second
-// pass changes nothing.
+// pass changes nothing. The database is made from nothing: a copy of the stand's template may carry the ledger
+// already, and would show nothing of what a start applies.
 func TestNewStoreBringsTheDatabaseToTheSchemaAndAnswers(t *testing.T) {
-	p := doorDatabase(t)
+	p := bareDoorDatabase(t)
 	ctx := t.Context()
 	db := p.DB(t)
 
@@ -79,7 +92,8 @@ func mustSchema(t *testing.T) (f fs.FS) {
 // What a start cannot run with is capsa's own error under the setting's name, reached by its type.
 func TestNewStoreNamesWhatAStartCannotRunWith(t *testing.T) {
 	t.Run("an extension that is not installed", func(t *testing.T) {
-		p := testdb.NewPG(t)
+		// A database from nothing: the stand's template stands the extensions in every copy of it.
+		p := testdb.BarePG(t)
 		_, _, _, err := doorConfig(p.URL).NewStore(t.Context())
 		var missing *postgres.ExtensionMissingError
 		require.ErrorAs(t, err, &missing)

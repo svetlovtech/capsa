@@ -16,10 +16,11 @@ import (
 )
 
 // staleColumns reads one of the janitor's lists: the task, where it is, the holder of its lease and the lease's token
-// (empty for a task without one), lowest id first, at most limit.
+// (empty for a task without one), lowest id first, at most limit. A task in the trash is in none of the lists: the
+// service could do nothing with it, and it would take the place of a live one in the batch.
 const staleColumns = `SELECT c.id, c.path, c.bundle_id, b.slug, COALESCE(c.lease_holder, ''), c.lease_token
 	FROM concepts c JOIN bundles b ON b.id = c.bundle_id
-	WHERE c.type = 'Task' AND `
+	WHERE c.type = 'Task' AND c.deleted_at IS NULL AND `
 
 // The three lists: in_progress with a lease that ran out, in_progress with none, and another status with a lease
 // that ran out. The first two are read by their indexes: the leases by their end, the others among the in_progress.
@@ -30,9 +31,9 @@ const (
 )
 
 // clearGuard clears the leases read while each still holds the lease that was read and it has run out. The statement
-// names the status the task must still have.
+// names the status the task must still have, and a task trashed since the read is left as it stands.
 const clearGuard = ` FROM unnest($1::bigint[], $2::text[]) AS k(id, token)
-	WHERE concepts.id = k.id AND concepts.type = 'Task' AND concepts.lease_token = k.token AND concepts.lease_until <= now() AND `
+	WHERE concepts.id = k.id AND concepts.type = 'Task' AND concepts.deleted_at IS NULL AND concepts.lease_token = k.token AND concepts.lease_until <= now() AND `
 
 const (
 	clearStale = `UPDATE concepts SET ` + leaseClear + clearGuard + `concepts.status = 'in_progress' RETURNING concepts.id`
@@ -46,9 +47,9 @@ type staleTask struct {
 	token                        string
 }
 
-// staleRows reads one of the janitor's lists.
-func staleRows(ctx context.Context, q querier, statement string, limit int) ([]staleTask, error) {
-	rows, err := q.QueryContext(ctx, statement, limit)
+// staleRows reads one of the janitor's lists; args are the statement's parameters, the limit first.
+func staleRows(ctx context.Context, q querier, statement string, args ...any) ([]staleTask, error) {
+	rows, err := q.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, mapErr(err)
 	}

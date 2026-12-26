@@ -7,8 +7,9 @@
 // and a hub is named only while its star is larger than six pixels on the
 // canvas and no labelled star stands within a label's height of it: the core
 // is not crowded. The most linked star is the one hub named whatever the
-// crowd around it: a graph at rest names its centre. A star a search dimmed is
-// named by no label. A constellation is named after the hubs, at rest alone:
+// crowd around it: a graph at rest names its centre. A star drawn dim — by a
+// search, by the hops of an opened star, by a constellation chosen — is named
+// by no label. A constellation is named after the hubs, at rest alone:
 // the six biggest, each beside its outermost star — on the side away from
 // the centre of the linked stars, as an atlas writes its figures at the rim
 // — and only while its radius on the canvas is forty pixels or more and its
@@ -55,15 +56,17 @@ const constellationBoxes = (c) => {
 // placeLabels takes the stars as the canvas sees them (x, y, the radius on
 // the canvas and the distance from the camera, four a star), the stars by
 // links — the most linked first — and what is lit: the hovered star, the
-// selected one and its neighbours, and the search's matches. measure gives a
-// title's width; card is the hovered star's box when one is hovered. It
+// selected one and its neighbours, and the search's matches; dim marks every
+// star drawn under a half. measure gives a title's width; card is the hovered
+// star's box when one is hovered. pinned is a star named whatever dims it —
+// the opened star at one hop or two. It
 // answers the labels that stand, in their order of claim, and the card's
 // place. A star behind the camera is nowhere. constellations are the
 // communities as the canvas sees them — their hub, their outermost star's
 // x, y and radius, the linked centre's x and y, the radius of the community,
 // the distance of the star and the width of the name — the biggest first;
 // their labels come last, at rest alone.
-export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, width, height, measure, card = null, constellations = [] }) {
+export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, kin = [], match = null, dim = null, pinned = -1, width, height, measure, card = null, constellations = [] }) {
   const taken = []
   let box = null
   if (hovered >= 0 && card && screen[hovered * 4 + 3] > 0) {
@@ -73,9 +76,10 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
   const labels = []
   const named = new Uint8Array(screen.length / 4)
   const placed = [] // the stars a label stands on
-  // claim names a star: lead is the most linked, which no crowd keeps unnamed.
-  const claim = (i, kind, lead = false) => {
-    if (i < 0 || named[i] || (match && !match[i])) return
+  // claim names a star: lead is the most linked, which no crowd keeps unnamed;
+  // whatever says a dimmed star is named all the same.
+  const claim = (i, kind, lead = false, whatever = false) => {
+    if (i < 0 || named[i] || (!whatever && ((match && !match[i]) || (dim && dim[i])))) return
     const o = i * 4
     if (!(screen[o + 3] > 0) || screen[o + 2] < LABEL_MIN) return
     if (kind === 'hub' && !lead && placed.some((j) => Math.hypot(screen[j * 4] - screen[o], screen[j * 4 + 1] - screen[o + 1]) < LABEL_HEIGHT)) return
@@ -94,7 +98,7 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
     }
   }
   if (selected >= 0) {
-    claim(selected, 'kin')
+    claim(selected, 'kin', false, selected === pinned)
     for (const j of kin) claim(j, 'kin')
   }
   if (hovered < 0 && selected < 0)
@@ -107,7 +111,7 @@ export function placeLabels({ screen, hubs = [], hovered = -1, selected = -1, ki
     for (const c of constellations) {
       if (named >= CONSTELLATION_LABELS) break
       if (!(c.d > 0) || !(c.rad >= CONSTELLATION_RADIUS)) continue
-      if (match && !match[c.hub]) continue
+      if ((match && !match[c.hub]) || (dim && dim[c.hub])) continue
       for (const b of constellationBoxes(c)) {
         if (!inside(b, width, height) || taken.some((t) => over(b, t))) continue
         taken.push(b)

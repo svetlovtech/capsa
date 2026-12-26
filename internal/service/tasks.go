@@ -51,6 +51,9 @@ type TaskInput struct {
 	DependsOn []string `json:"depends_on"`
 	// Body is the work, as markdown.
 	Body string `json:"body"`
+	// Assign is the addressee: the login of an account of the installation, or empty for nobody — whoever asks
+	// may claim the task.
+	Assign string `json:"assign"`
 }
 
 // TaskFilter narrows ListTasks.
@@ -64,6 +67,12 @@ type TaskFilter struct {
 	Limit int `json:"limit"`
 	// Cursor is the path the previous page ended at.
 	Cursor string `json:"cursor"`
+	// CursorBundle is the bundle Cursor's path is in, for a listing over every bundle: the page goes on from
+	// that bundle's place in the order of the slugs.
+	CursorBundle string `json:"cursor_bundle"`
+	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
+	// named. Empty asks for every task, whoever it is addressed to.
+	Assignee string `json:"assignee"`
 }
 
 // Unknown is what a view says of an identifier no source named: never guessed, and never an empty cell on the board.
@@ -78,11 +87,14 @@ type LeaseView struct {
 	Machine   string    `json:"machine"`
 	ClaimedAt time.Time `json:"claimed_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Warned says the janitor announced the lease as about to run out (task.lease_soon): the server said it, and the
+	// page words it from here — never from its own clock.
+	Warned bool `json:"warned"`
 }
 
 func leaseView(l *store.TaskLease) LeaseView {
 	return LeaseView{Holder: l.Holder, Session: known(l.Session), Harness: known(l.Harness), Machine: known(l.Machine),
-		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil}
+		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil, Warned: l.Announced}
 }
 
 // withLease is d with one entry more: when a lease runs out, why it went.
@@ -119,6 +131,11 @@ type TaskView struct {
 	// Rank is the task's place in the board's order (`x-capsa-rank`): the lowest ready one is
 	// task_claim next's.
 	Rank int64 `json:"rank"`
+	// Assign is the task's addressee — a login — and absent when the task is addressed to nobody.
+	Assign string `json:"assign,omitempty"`
+	// Bundle is the bundle the task is in, named by a listing over every bundle alone: one bundle's listing
+	// and the board's cards know it already.
+	Bundle string `json:"bundle,omitempty"`
 }
 
 // ClaimedTask is a task together with the lease that holds it; the view is the concept, content

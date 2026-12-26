@@ -42,8 +42,8 @@ type IndexingRow struct {
 	Links int64 `json:"links"`
 }
 
-// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request. Its groupCounts
-// walk every chunk, so a screen asks it on a refresh, never on a poll.
+// IndexingRows is the indexing of each bundle, a row a bundle, by slug: one request a database — `ListBundles`,
+// whose counts walk every chunk — so a screen asks it on a refresh, never on a poll.
 func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
@@ -127,6 +127,11 @@ const defaultBatch = 256
 // IndexResult is what an attempt to embed the pending chunks did. A chunk the provider refused is not
 // an error of the attempt: it stays pending, and the next pass tries it again.
 type IndexResult struct {
+	// Sent is how many distinct chunks the pass handed the provider: a batch's texts, each once however many
+	// times a refused batch asked for its own alone, and a page's pictures. Counted as it is handed, whatever
+	// became of its vector — stored, refused, or lost to a write that moved the concept on meanwhile: a text
+	// handed over has left this host. It is the import's `embeddings.sent`, and stands in no document here.
+	Sent int `json:"-"`
 	// Embedded is how many chunks were stored.
 	Embedded int `json:"embedded"`
 	// AnotherWidth is how many of the stored took the place of a vector at a width other than the store's: a
@@ -138,6 +143,12 @@ type IndexResult struct {
 	First  error `json:"-"`
 	// FailedPaths are the concepts whose chunks were refused, each once: identifiers for a log line, never a text.
 	FailedPaths []string `json:"-"`
+	// Images is how many pictures were stored — by the model's image path, as a text's vector is.
+	Images int `json:"images,omitempty"`
+	// ImagesUnembedded is how many pictures were put at embedded without a vector in this pass, by a reason
+	// (store.AssetUnembedded): the model takes none, or refused one by name, or the store holds not its bytes. The
+	// counter of `capsa stats` (image_unembedded) says how many stand so, a figure a reason.
+	ImagesUnembedded int `json:"images_unembedded,omitempty"`
 }
 
 // Class is why the first refused chunk was refused: one of the classes the client names its failures
@@ -158,12 +169,15 @@ func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 
 // add sums another step's outcome into r.
 func (r *IndexResult) add(o IndexResult) {
+	r.Sent += o.Sent
 	r.Embedded += o.Embedded
 	r.AnotherWidth += o.AnotherWidth
 	r.Failed += o.Failed
 	if r.First == nil {
 		r.First = o.First
 	}
+	r.Images += o.Images
+	r.ImagesUnembedded += o.ImagesUnembedded
 	// A concept's chunks can straddle two batches: its path once.
 	if n := len(r.FailedPaths); n > 0 && len(o.FailedPaths) > 0 && r.FailedPaths[n-1] == o.FailedPaths[0] {
 		o.FailedPaths = o.FailedPaths[1:]
@@ -190,8 +204,8 @@ type indexStep struct {
 }
 
 // IndexPass is one pass over the pending chunks of every database — the home's first, then every base
-// that has a database, one after another (walkDatabases): batch by batch until the end of them there, and
-// the vectors are stored in the database the chunks wait in. A chunk's key is its database's own, so the
+// that has a database, one after another (walkDatabases): batch by batch until the end of them there, then the
+// pictures' step (indexImages), and the vectors are stored in the database the chunks wait in. A chunk's key is its database's own, so the
 // cursor starts again in each. What the pass answers is the sum. A chunk the provider refused is still
 // pending behind the pass, and the next pass tries it again. The error is nil unless the pass ended
 // before the end; then the result holds what the pass had done.
@@ -208,11 +222,22 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 			if step.result.Embedded > 0 {
 				s.logger.Info("capsa: embedded pending chunks", "count", step.result.Embedded)
 			}
-			if err != nil || step.listed < batch {
+			if err != nil {
 				return err
+			}
+			if step.listed < batch {
+				break
 			}
 			after = step.last
 		}
+		// The texts are through: the pictures' step, on the same database.
+		if err := s.indexImages(ctx, repo, batch, &total); err != nil {
+			return err
+		}
+		if total.Images > 0 {
+			s.logger.Info("capsa: embedded pictures", "count", total.Images)
+		}
+		return nil
 	})
 	s.rememberPass(ctx, total, err)
 	return total, err
@@ -261,7 +286,7 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 
 // normalisedWordsOf is the words' pass on one database: the chunks that wait for their normalised words, page by
 // awaited page until the end of them. A database that cannot be opened is left out by the walk.
-func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Store, page int) (int, error) {
+func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Chunks, page int) (int, error) {
 	waiting, err := repo.CountChunksWithoutNorm(ctx)
 	if err != nil || waiting == 0 {
 		return 0, wrap("count the chunks without normalised words", err)
@@ -302,6 +327,7 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	for i := range pending {
 		texts[i] = s.chunkInput(&pending[i])
 	}
+	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
 		n, again, err := s.storeVectors(ctx, repo, pending, vecs)
@@ -367,7 +393,7 @@ func (s *Service) embedChunk(ctx context.Context, repo store.Store, chunk *store
 // of a vector at another width: counted for a concept whose chunks were all
 // stored — a part stored means another pass made the rest meanwhile, and this
 // pass cannot say which.
-func (s *Service) storeVectors(ctx context.Context, repo store.Store, pending []store.PendingChunk, vecs [][]float32) (stored, again int, err error) {
+func (s *Service) storeVectors(ctx context.Context, repo store.Chunks, pending []store.PendingChunk, vecs [][]float32) (stored, again int, err error) {
 	if len(vecs) != len(pending) {
 		// A provider answers one vector per text or an error; one that answers
 		// less is refused here, not read past its end.

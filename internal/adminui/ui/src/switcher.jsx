@@ -8,13 +8,18 @@ import './switcher.css'
 // Journal; System is four — State, Tokens, Users and Plugins. A section's route is its first screen's;
 // the others stand beside it, and the rail marks the section on any of them
 // (shell.jsx reads these). No path moved: a bookmark of any opens its section.
-// Memory is five — Catalogue, Graph, Hygiene, Bases and Review (DESIGN.md, «Review»).
+// Memory is ten — Catalogue, Graph, Tree, Hygiene, Bases, Review (DESIGN.md, «Review»), Trash, Files, Reads and Eval.
 export const MEMORY_SCREENS = [
   { path: '/browse', label: 'Catalogue' },
   { path: '/map', label: 'Graph' },
+  { path: '/tree', label: 'Tree' },
   { path: '/hygiene', label: 'Hygiene' },
   { path: '/base', label: 'Bases' },
   { path: '/review', label: 'Review' },
+  { path: '/trash', label: 'Trash' },
+  { path: '/files', label: 'Files' },
+  { path: '/reads', label: 'Reads' },
+  { path: '/eval', label: 'Eval' },
 ]
 export const ACTIVITY_SCREENS = [
   { path: '/logs', label: 'The feed' },
@@ -30,7 +35,7 @@ export const SYSTEM_SCREENS = [
 ]
 
 // isScreen says whether a route is a screen's own or runs under it
-// (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>, /base/<slug>).
+// (/browse/<slug>/<path…>, /map/<slug>, /hygiene/<slug>, /base/<slug>, /trash/<slug>).
 const isScreen = (route, path) => route === path || route.startsWith(path + '/')
 
 // ScreenSwitch is a section's switcher: its screens by name, the current one

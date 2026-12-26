@@ -25,6 +25,58 @@ type missWord struct {
 	Times      int    `json:"times"`
 }
 
+// A line of the list carries the id of its newest ask alone with the rest: `entry` — what a keep of the
+// reviewed set sends. Every other key of a row is pinned here, and the list, its lines, its counts and its
+// cursor are what they were.
+func TestQueryMissesRowCarriesTheNewestAsk(t *testing.T) {
+	st := teststore.Store(t)
+	_, h, admin := adminOver(t, st)
+	for _, query := range []string{"two", "two", "one"} {
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
+		time.Sleep(2 * time.Millisecond)
+	}
+	page := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses", admin, ""))
+	require.Len(t, page.Rows, 2)
+	assert.Equal(t, []string{"two", "one"}, []string{page.Rows[0].Query, page.Rows[1].Query}, "the list and its order are what they were")
+	assert.Equal(t, [3]int{page.Searches, page.Empty, page.Words}, [3]int{3, 3, 2})
+	var object struct {
+		Rows []struct {
+			Query string `json:"query"`
+			Entry int64  `json:"entry"`
+		} `json:"rows"`
+	}
+	raw := call(t, h, http.MethodGet, "/api/admin/queries/misses", admin, "").raw
+	require.NoError(t, json.Unmarshal([]byte(raw), &object))
+	require.Len(t, object.Rows, 2)
+	queries, err := st.RecentQueries(t.Context(), 10)
+	require.NoError(t, err)
+	for _, row := range object.Rows {
+		for _, q := range queries {
+			if q.ID == row.Entry {
+				assert.Equal(t, row.Query, q.Query, "a line's entry is an ask of its own words")
+			}
+		}
+	}
+	assert.Equal(t, queries[1].ID, object.Rows[0].Entry, "«two», asked twice: the id of its newer ask, not the older one's")
+	assert.Equal(t, queries[0].ID, object.Rows[1].Entry)
+	var shaped struct {
+		Rows []map[string]json.RawMessage `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &shaped))
+	assert.ElementsMatch(t, []string{"query", "tool", "mode", "times", "results", "top_score", "low_confidence", "first_at", "last_at", "entry"}, keysOfMap(shaped.Rows[0]))
+}
+
+// attempts is the counts by attempt of the answer, as the route names them.
+type attempts struct {
+	Searches  int     `json:"searches"`
+	Empty     int     `json:"empty"`
+	Weak      int     `json:"weak"`
+	EmptyRate float64 `json:"empty_rate"`
+	WeakRate  float64 `json:"weak_rate"`
+	Recovered int     `json:"recovered"`
+	WeakBy    string  `json:"weak_by"`
+}
+
 // misses is the list's answer, as the route names it.
 type misses struct {
 	Days       int        `json:"days"`
@@ -35,6 +87,7 @@ type misses struct {
 	Empty      int        `json:"empty"`
 	Weak       int        `json:"weak"`
 	Words      int        `json:"words"`
+	Attempts   attempts   `json:"attempts"`
 	Rows       []missWord `json:"rows"`
 	NextCursor string     `json:"next_cursor"`
 }
@@ -57,7 +110,8 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	low := true
 	asked := func(query, mode string, results int, weak *bool) {
 		t.Helper()
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, alpha.ID, mode, 7*time.Millisecond, results, nil, nil, weak))
+		marks := &store.QueryLogMarks{LowConfidence: *weak}
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, alpha.ID, mode, 7*time.Millisecond, results, nil, nil, marks))
 	}
 	// How often a line was asked is what orders the list under the empty ones: the counts tell the rows apart
 	// whatever the clock says of three asks a millisecond apart.
@@ -74,6 +128,9 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	assert.Equal(t, 5, out.Empty, "the searches behind the empty lines, not the lines")
 	assert.Equal(t, 1, out.Weak)
 	assert.Equal(t, 3, out.Words, "the lines of the list in the window")
+	// Every ask is a search of its own: the five empty asks and the weak one, their shares at three decimals
+	// of the six searches; nothing was asked again with hits after an empty ask.
+	assert.Equal(t, attempts{Searches: 6, Empty: 5, Weak: 1, EmptyRate: 0.833, WeakRate: 0.167, WeakBy: "low_confidence"}, out.Attempts)
 	assert.Equal(t, []missWord{
 		{Query: "rollback", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 3},
 		{Query: "deploys", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 2},
@@ -87,6 +144,11 @@ func TestQueryMissesAnswersTheList(t *testing.T) {
 	for _, kept := range []string{"token_id", "latency", "hits"} {
 		assert.NotContains(t, raw, kept)
 	}
+	var object struct {
+		Attempts map[string]json.RawMessage `json:"attempts"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &object))
+	assert.ElementsMatch(t, []string{"searches", "empty", "weak", "empty_rate", "weak_rate", "recovered", "weak_by"}, keysOfMap(object.Attempts))
 }
 
 // TestQueryMissesOfAnEmptyWindow: no search in the window is no row, no count and no since.
@@ -111,13 +173,14 @@ func TestQueryMissesReach(t *testing.T) {
 	for _, row := range []struct {
 		query, base string
 	}{{"in-alpha", alpha.ID}, {"in-beta", beta.ID}, {"every", ""}} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", row.query, row.base, "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", row.query, row.base, "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
-	reader, _, err := svc.CreateToken(t.Context(), "cli:test", "alpha-reader", []string{store.ScopeRead}, []string{"alpha"})
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), "cli:test", "alpha-reader", []string{store.ScopeRead}, []string{"alpha"})
 	require.NoError(t, err)
 
 	out := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
 	assert.Equal(t, 1, out.Searches, "a search of every base may have asked one outside the list: nobody's here")
+	assert.Equal(t, attempts{Searches: 1, Empty: 1, EmptyRate: 1, WeakBy: "low_confidence"}, out.Attempts, "the counts by attempt are of the caller's reach alone")
 	assert.Equal(t, []missWord{{Query: "in-alpha", Bundle: "alpha", Mode: "fts", Tool: "memory_search", Times: 1}}, out.Rows)
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/queries/misses?bundle=beta", reader, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, http.MethodGet, "/api/v1/queries/misses?bundle=none", reader, "").status)
@@ -136,7 +199,12 @@ func TestQueryMissesRefusals(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, http.MethodGet, "/api/admin/queries/misses"+path, admin, "").status, path)
 	}
 	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/api/admin/queries/misses?days=1&limit=500", admin, "").status, "a bound outside its limits is the nearest one")
-	writer, _, err := svc.CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
+	// The object stands behind the scope the route needed before it: read alone lets a token read it.
+	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	empty := missesOf(t, call(t, h, http.MethodGet, "/api/v1/queries/misses", reader, ""))
+	assert.Equal(t, attempts{WeakBy: "low_confidence"}, empty.Attempts, "no search in the window: every count and every share zero")
+	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/api/v1/queries/misses", writer, "").status)
 }
@@ -146,7 +214,7 @@ func TestQueryMissesCursor(t *testing.T) {
 	st := teststore.Store(t)
 	_, h, admin := adminOver(t, st)
 	for _, query := range []string{"three", "two", "two", "one", "one", "one"} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
 	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=2", admin, ""))
 	require.Len(t, first.Rows, 2)
@@ -171,7 +239,7 @@ func TestQueryMissesWindowEndsWithTheFirstPage(t *testing.T) {
 	st := teststore.Store(t)
 	_, h, admin := adminOver(t, st)
 	for _, query := range []string{"two", "two", "one"} {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
 	first := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, ""))
 	require.Len(t, first.Rows, 1)
@@ -181,9 +249,9 @@ func TestQueryMissesWindowEndsWithTheFirstPage(t *testing.T) {
 	// stands first, and «new» is a line of its own.
 	time.Sleep(2 * time.Millisecond)
 	for range 3 {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	}
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "new", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "new", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 
 	second := missesOf(t, call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1&cursor="+first.NextCursor, admin, ""))
 	require.Len(t, second.Rows, 1)
@@ -222,7 +290,7 @@ func TestQueryMissesReadsARowThatCommittedAfterTheFirstPage(t *testing.T) {
 	_, h, admin := adminOver(t, st)
 	for query, times := range map[string]int{"six": 3, "two": 2} {
 		for range times {
-			require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+			require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", query, "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		}
 	}
 	held := heldRow(t, db, "one")
@@ -252,8 +320,8 @@ func TestQueryMissesReadsARowThatCommittedAfterTheFirstPage(t *testing.T) {
 func TestQueryMissesLeavesToANewWalkARowThatLandsAheadOfTheCursor(t *testing.T) {
 	st, db, _ := teststore.StoreOnDB(t)
 	_, h, admin := adminOver(t, st)
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, new(true)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "one", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "secrets", "", "fts", time.Millisecond, 2, nil, nil, &store.QueryLogMarks{LowConfidence: true}))
 	// Two milliseconds at least between the two asks, so that their times never tie: the late row is the newest by
 	// its instant, and the pause only ever grows.
 	time.Sleep(2 * time.Millisecond)
@@ -286,12 +354,12 @@ func TestQueryMissesOfADeletedBase(t *testing.T) {
 	// Two lines of the same words, the tool and the mode, each asked twice: their base alone tells them apart,
 	// and the deleted base's is asked later, so its line stands first.
 	for range 2 {
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", beta.ID, "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", beta.ID, "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		time.Sleep(2 * time.Millisecond)
-		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", gone.ID, "fts", time.Millisecond, 0, nil, nil, new(false)))
+		require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "deploys", gone.ID, "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 		time.Sleep(2 * time.Millisecond)
 	}
-	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "every", "", "fts", time.Millisecond, 0, nil, nil, new(false)))
+	require.NoError(t, st.QueryLog(t.Context(), "", "memory_search", "every", "", "fts", time.Millisecond, 0, nil, nil, &store.QueryLogMarks{}))
 	require.NoError(t, svc.DeleteBundle(t.Context(), "cli:test", "gone"))
 
 	raw := call(t, h, http.MethodGet, "/api/admin/queries/misses?limit=1", admin, "")
@@ -354,6 +422,15 @@ func TestQueryMissesRefusesACursorOutsideItsWindow(t *testing.T) {
 	assert.Equal(t, anHourAgo, out.Until)
 	assert.Empty(t, out.Rows)
 	assert.Empty(t, out.NextCursor)
+}
+
+// keysOfMap is the names of an object's keys.
+func keysOfMap(m map[string]json.RawMessage) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 // missWords is a page as the words of its rows.

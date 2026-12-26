@@ -29,7 +29,7 @@ const listBundle = "notes"
 
 // listMarked is the text no row of the journal, no error and no log line may hold: it goes into the
 // content of a stored item and of a refused one.
-const listMarked = "WRT1-MARK-4c9e1b-d7a3"
+const listMarked = "MARK-4c9e1b-d7a3"
 
 // listItem is one concept of a list as the tool takes it.
 type listItem struct {
@@ -231,13 +231,15 @@ func TestStoreListStoresAllInOneRequest(t *testing.T) {
 	require.Len(t, a.Stored, 3)
 	for i, path := range []string{"list/a", "list/b", "list/c"} {
 		// An item is the single write's answer without its bundle — near on the created path, read after
-		// the request: the concepts of the list are near one another.
+		// the request: the concepts of the list are near one another. The near asks the vector search by
+		// name, whatever the service's default is.
 		if n, ok := a.Stored[i]["near"].(map[string]any); assert.True(t, ok, "item %d answers near", i) {
-			assert.Equal(t, "hybrid", n["mode"])
+			assert.Equal(t, "vector", n["mode"])
 			assert.Len(t, n["related"], 2, "the other two of the list")
 			delete(a.Stored[i], "near")
 		}
-		assert.Equal(t, map[string]any{"path": path, "version": float64(1), "created": true, "changed": true, "status": "stable", "trust_tier": "unverified"},
+		// The list made the bundle: each item says so.
+		assert.Equal(t, map[string]any{"path": path, "version": float64(1), "created": true, "changed": true, "status": "stable", "trust_tier": "unverified", "bundle_created": true},
 			a.Stored[i], "item %d", i)
 		assert.Equal(t, 1, versionOf(t, e, path), "%s is stored at version 1", path)
 	}

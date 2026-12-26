@@ -525,6 +525,198 @@ func TestTheBaseScreenAsksItsRoutesAlone(t *testing.T) {
 	assert.NotContains(t, text, "?confirm=")
 }
 
+// TestTheReadsScreenAsksItsRoutesAlone: the Reads screen asks an administrator's line alone — the listing of the
+// bases and a base's reads, under the slug and the filter — and nothing else: the journal's and the queries'
+// routes are never asked by name, no absolute address is in its sources and no door but the admin API's. The page
+// reads the administrator's rule before its request — a member is told so and nothing is asked — and asks every
+// read inspected while the switch is on (DESIGN.md, «Memory — Reads»). The addresses are the pure module's, so
+// the page writes none itself.
+func TestTheReadsScreenAsksItsRoutesAlone(t *testing.T) {
+	all := sources(t, ".jsx")
+	text := all["ui/src/reads.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/reads-data.js"]
+	require.NotEmpty(t, data)
+	// The comments are prose and may name a route; the code alone is read.
+	stripped := regexp.MustCompile(`(?m)//.*$`)
+	for name, source := range map[string]string{"ui/src/reads.jsx": text, "ui/src/reads-data.js": data} {
+		for _, part := range strings.Split(stripped.ReplaceAllString(source, ""), "/api/admin")[1:] {
+			call := part
+			if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+				call = call[:i]
+			}
+			switch call {
+			case "/bundles", "/bundles/":
+			default:
+				t.Errorf("%s asks %q", name, "/api/admin"+call)
+			}
+		}
+		// No other door, no other screen's route and no other origin: a figure of a document's use is never read
+		// from the query log, and no caller's name from the journal's own listing.
+		for _, forbidden := range []string{"/journal", "/queries", "/api/v1", "/mcp", "http://", "https://", "fetch("} {
+			assert.NotContains(t, source, forbidden)
+		}
+	}
+	// A token's prefix and hash never reach the page: the route answers neither, and the page's code names neither.
+	code := stripped.ReplaceAllString(data, "")
+	assert.NotRegexp(t, regexp.MustCompile(`prefix|hash`), code)
+	for _, needle := range []string{
+		"const admin = isAdmin(me)",
+		"if (!admin) return",
+		"useInspect()",
+		"api.get(url)",
+		"api.get(readsURL(slug, filter, { cursor: next, inspect }))",
+		"levelOn(me, slug) === null",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "withInspect(")
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}/reads?")
+	// The screen is Memory's, and the shell knows it by the switcher's line alone.
+	assert.Contains(t, all["ui/src/switcher.jsx"], "{ path: '/reads', label: 'Reads' }")
+	assert.Contains(t, all["ui/src/shell.jsx"], "'/reads': ReadsScreen")
+}
+
+// TestTheEvalScreenAsksItsRoutesAlone: the Eval screen asks an administrator's line alone — the listing of the
+// bases and a base's eval, under the slug and the filter — and nothing else: the reviewed set's own route, which
+// answers a question's text, is never asked by name, no absolute address is in its sources and no door but the
+// admin API's. The page reads the administrator's rule before its request — a member is told so and nothing is
+// asked —, asks every read inspected while the switch is on (DESIGN.md, «Memory — Eval»), sends no write and
+// starts no run, and its code names no field of a question. The addresses are the pure module's, so the page
+// writes none itself.
+func TestTheEvalScreenAsksItsRoutesAlone(t *testing.T) {
+	all := sources(t, ".jsx")
+	text := all["ui/src/eval.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/eval-data.js"]
+	require.NotEmpty(t, data)
+	// The comments are prose and may name a route; the code alone is read.
+	stripped := regexp.MustCompile(`(?m)//.*$`)
+	for name, source := range map[string]string{"ui/src/eval.jsx": text, "ui/src/eval-data.js": data} {
+		for _, part := range strings.Split(stripped.ReplaceAllString(source, ""), "/api/admin")[1:] {
+			call := part
+			if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+				call = call[:i]
+			}
+			switch call {
+			case "/bundles", "/bundles/":
+			default:
+				t.Errorf("%s asks %q", name, "/api/admin"+call)
+			}
+		}
+		// No other door, no other screen's route and no other origin: the reviewed set's own listing carries a
+		// question's text, and no run's figures come from anywhere but the base's eval.
+		for _, forbidden := range []string{"/eval/cases", "/queries", "/journal", "/api/v1", "/mcp", "http://", "https://", "fetch("} {
+			assert.NotContains(t, source, forbidden)
+		}
+		// The screen reads what stands: no write is sent and no run is started from the console.
+		for _, write := range []string{"api.post(", "api.put(", "api.patch(", "api.delete("} {
+			assert.NotContains(t, source, write)
+		}
+		// A question's text is neither on the page nor in its answer: the sources name no such field, comments
+		// included.
+		assert.NotContains(t, source, ".query")
+	}
+	for _, needle := range []string{
+		"const admin = isAdmin(me)",
+		"if (!admin) return",
+		"useInspect()",
+		"api.get(url)",
+		"api.get(evalURL(slug, filter, { cursor: next, inspect }))",
+		"levelOn(me, slug) === null",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "withInspect(")
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}/eval?")
+	// The screen is Memory's, and the shell knows it by the switcher's line alone.
+	assert.Contains(t, all["ui/src/switcher.jsx"], "{ path: '/eval', label: 'Eval' }")
+	assert.Contains(t, all["ui/src/shell.jsx"], "'/eval': EvalScreen")
+}
+
+// TestTheDuplicatesPageAsksItsRoutesAlone: Hygiene's page of duplicates asks one line alone — a base's pairs of near
+// documents, under the slug — and nothing else: no other door, no other origin, no screen's write. The one write is
+// the standing DELETE route of a concept, made by the curator's one spelling (requestOf of curator-data.js,
+// imported and not copied): `superseded_by` is always on it and `expected_version` beside — the trash is never taken
+// from the page, and no merge, no verify and no fix is asked. The addressed path is the shown document's, each
+// segment encoded on its own — unencoded, a `#` in a key asked for another document with no parameter on it, which is
+// the trash's request — and the deprecation carries the shown document's version. A page asked for by «More» under a
+// read that a reload has left is taken by nobody: the page keeps the generation of its read, and a late answer would
+// put back the pairs of the document just deprecated. The page reads the `lint` group at read before its
+// request — another is told so and nothing is asked —, asks every read inspected while the switch is on
+// (DESIGN.md, «Memory — Hygiene, the duplicates»), and its two sources name no title, no body and no content: identifiers and
+// figures alone are on the page. Hygiene draws the page where the rest's second segment names it, and the
+// switcher's count stands as it was. The addresses are the pure module's, so the page writes none itself.
+func TestTheDuplicatesPageAsksItsRoutesAlone(t *testing.T) {
+	all := sources(t, ".jsx")
+	text := all["ui/src/hygiene-duplicates.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/duplicates-data.js"]
+	require.NotEmpty(t, data)
+	curator := sources(t, ".js")["ui/src/curator-data.js"]
+	require.NotEmpty(t, curator)
+	// The comments are prose and may name a route; the code alone is read.
+	stripped := regexp.MustCompile(`(?m)//.*$`)
+	for name, source := range map[string]string{"ui/src/hygiene-duplicates.jsx": text, "ui/src/duplicates-data.js": data} {
+		for _, part := range strings.Split(stripped.ReplaceAllString(source, ""), "/api/admin")[1:] {
+			call := part
+			if i := strings.IndexAny(call, "'`$\" \n"); i >= 0 {
+				call = call[:i]
+			}
+			switch call {
+			case "/bundles", "/bundles/":
+			default:
+				t.Errorf("%s asks %q", name, "/api/admin"+call)
+			}
+		}
+		// No other door, no other origin, and no other screen's write: a merge, a verify and the safe fixes are not
+		// the page's.
+		for _, forbidden := range []string{"/merge/", "/verify/", "/lint/fix", "/api/v1", "/mcp", "http://", "https://", "fetch("} {
+			assert.NotContains(t, source, forbidden)
+		}
+		// One write, the standing route's — a DELETE of a concept (api.del); no other method is sent from the page.
+		for _, write := range []string{"api.post(", "api.put(", "api.patch(", "api.delete("} {
+			assert.NotContains(t, source, write)
+		}
+		// Identifiers and figures alone are on the page: the sources name no field of a text, comments included.
+		for _, field := range []string{".title", ".body", ".content"} {
+			assert.NotContains(t, source, field)
+		}
+	}
+	// The write is the curator's spelling, imported and not copied: requestOf of curator-data.js, whose deprecation
+	// carries `superseded_by` — always present — and `expected_version`, and never a body.
+	assert.Contains(t, data, "import { DUPLICATE, requestOf } from './curator-data.js'")
+	assert.Contains(t, data, "requestOf(DUPLICATE, slug, doc.path, { keyOf, version: doc.version, keep: fileOf(doc.other) })")
+	// The key is encoded as requestOf's own default encodes it — each segment on its own, over the file's address.
+	assert.Contains(t, data, "const keyOf = (key) => encPath(fileOf(key))")
+	assert.Contains(t, data, "const encPath = (p) => String(p).split('/').map(enc).join('/')")
+	assert.Contains(t, curator, "q.set('superseded_by', String(replacement || '').trim())")
+	assert.Contains(t, curator, "q.set('expected_version', String(version))")
+	assert.Contains(t, text, "api.del(req.url)")
+	for _, needle := range []string{
+		"useInspect()",
+		"api.get(url)",
+		"readMore(api.get, duplicatesURL(slug, { cursor: next, inspect }), {",
+		"current: () => read.current === mine",
+		"read.current += 1",
+		"mayUse(me, slug, 'write', 'memory')",
+		"refused(me, slug, 'read', 'lint', 'the page of duplicates')",
+		"browseTo(slug, doc.path)",
+		"<Dialog",
+		"autoFocus",
+	} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "withInspect(")
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}/hygiene/duplicates?")
+	// Hygiene draws the page where the rest's second segment names it, with one way in from the base's summary; the
+	// page is no screen of its own.
+	hygiene := all["ui/src/hygiene.jsx"]
+	assert.Contains(t, hygiene, "if (rest.split('/')[1] === 'duplicates') return <HygieneDuplicates slug={name} me={me} />")
+	assert.Contains(t, hygiene, "<Link to={`/hygiene/${enc(slug)}/duplicates`}>Duplicates</Link>")
+	assert.NotContains(t, all["ui/src/switcher.jsx"], "duplicates")
+}
+
 // TestAWriteOfABaseIsAWriters: the Board and the reader write into a base by a
 // writer's hand alone — the session's level and the grant's tool group are read
 // before a request is made (access.js: mayUse at write), a card the session may
@@ -559,7 +751,7 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	// base asks it — each answers the line — and the console reads the session
 	// again on a 404 as on a 403, so the rail follows a grant taken.
 	assert.Contains(t, sources(t, ".js")["ui/src/api.js"], "(res.status === 403 || res.status === 404) && session")
-	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "board.jsx", "hygiene.jsx", "review.jsx"} {
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "board.jsx", "hygiene.jsx", "review.jsx", "files.jsx"} {
 		assert.Contains(t, all["ui/src/"+name], "notGiven(")
 	}
 	// The screens that name a base in their address ask nothing of one the
@@ -585,9 +777,81 @@ func TestAWriteOfABaseIsAWriters(t *testing.T) {
 	// reasons and the two ways stand on the page answered last.
 	assert.Contains(t, all["ui/src/review.jsx"], "<Reasons by={known.by_reason || {}}")
 	assert.Contains(t, all["ui/src/review.jsx"], "(mine.at > 0 || (data || last)?.next_cursor) && (")
-	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx", "review.jsx"} {
+	for _, name := range []string{"map.jsx", "replay.jsx", "browse.jsx", "hygiene.jsx", "review.jsx", "files.jsx"} {
 		assert.Contains(t, all["ui/src/"+name], "levelOn(me, ")
 	}
+}
+
+// TestTheFilesScreenAsksItsRoutesAlone: the Files screen asks a base's files and its connections — the
+// listing, the connections' listing, a connection's own line and its sync — and the list of the bases, and
+// no other route; never a byte of a file, never the MCP door. The addresses stand in files-data.js: the
+// screen writes none of its own. A secret is typed unseen in the one field, sent in a body and dropped
+// with the answer: no address carries it, and a base the session is not given is never asked.
+func TestTheFilesScreenAsksItsRoutesAlone(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/files.jsx"]
+	require.NotEmpty(t, text)
+	data := sources(t, ".js")["ui/src/files-data.js"]
+	require.NotEmpty(t, data)
+	assert.Contains(t, text, "api.get(withInspect('/api/admin/bundles', inspect))")
+	// Every address the screen names is the list of the bases — a comment may quote the two listings.
+	for _, part := range strings.Split(text, "/api/admin")[1:] {
+		call := part
+		if i := strings.IndexAny(call, "'`$\" {\n"); i >= 0 {
+			call = call[:i]
+		}
+		assert.True(t, call == "/bundles" || strings.HasPrefix(call, "/bundles/"), "the Files screen asks %q", "/api/admin"+call)
+	}
+	plain := regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(data, "")
+	for _, needle := range []string{"assetsURL(", "connectionsURL(slug", "connectionURL(slug, row.id)", "syncURL(slug, row.id)"} {
+		assert.Contains(t, text, needle)
+	}
+	assert.Contains(t, data, "`/api/admin/bundles/${enc(slug)}`")
+	for _, suffix := range []string{"}/assets?${q}`", "}/connections`", "}/connections/${enc(id)}`", "}/sync`"} {
+		assert.Contains(t, data, suffix)
+	}
+	// The page's own address under /admin (`filesTo`) is no address the page asks: files-data.test.mjs
+	// holds the module free of the files door.
+	for _, forbidden := range []string{"content=1", "/mcp", "?secret=", "secret=", "/api/v1/"} {
+		assert.NotContains(t, plain, forbidden)
+	}
+	for _, forbidden := range []string{"content=1", "/mcp", "secret=", "localStorage", "sessionStorage"} {
+		assert.NotContains(t, text, forbidden)
+	}
+	assert.Equal(t, 1, strings.Count(text, `type="password"`), "the one field a secret is typed into")
+	assert.Equal(t, 1, strings.Count(text, `autoComplete="new-password"`))
+	assert.Equal(t, 2, strings.Count(text, "setSecret('')"), "a secret is dropped with the answer, in the dialog that sent it")
+	// A refused row's new secret goes by the module's body — the secret and the state active: without the
+	// state the store keeps the row refused.
+	assert.Contains(t, text, "newSecretBody(s.value)")
+	assert.Contains(t, data, "({ secret: value, state: 'active' })")
+	assert.Contains(t, text, "if (!isAdmin(me))")
+	assert.Contains(t, text, "notGiven(")
+	assert.Contains(t, text, "levelOn(me, name) === null")
+}
+
+// TestTheFilesScreenKeepsItsListCurrent: what a review found on the page, each held by its line — the
+// document's link names the concept's key to browseTo alone, which makes the address of it once (twice, a key
+// ending in `.md` reached another concept); a new secret's dialog closes on the row and stays on a refusal; a
+// sync's row is read again, for the counts do not say where the pass left it; a read that was in flight while
+// a write landed is dropped for a read again, never shown over the write; and the bases' read is asked
+// inspected while the switch is on, as every read of the console — through inspect.js, the module of it.
+func TestTheFilesScreenKeepsItsListCurrent(t *testing.T) {
+	text := sources(t, ".jsx")["ui/src/files.jsx"]
+	require.NotEmpty(t, text)
+	code := regexp.MustCompile(`(?m)//.*$`).ReplaceAllString(text, "")
+	assert.Contains(t, code, "browseTo(slug, row.concept_path)")
+	assert.NotContains(t, code, "browseTo(slug, addressOf(")
+	assert.Regexp(t, `onChanged\(await api\.patch\(connectionURL\(slug, row\.id\), newSecretBody\(s\.value\)\)\)\s*onClose\(\)`, code)
+	assert.Regexp(t, `if \(counts\) setSynced\(syncWords\(counts\)\)\s*onSynced\(row\.id\)`, code)
+	assert.Contains(t, code, "onSynced={reread}")
+	assert.Regexp(t, `const fresh = connectionsOf\(a\)\.find\(\(c\) => c\.id === id\)\s*if \(!fresh\) return`, code)
+	assert.Contains(t, code, "if (writes.current !== asked) {")
+	assert.Regexp(t, `const upsert = \(row\) => \{\s*writes\.current \+= 1`, code)
+	assert.Regexp(t, `const remove = \(row\) => \{\s*writes\.current \+= 1`, code)
+	assert.Contains(t, code, "api.get(withInspect('/api/admin/bundles', inspect))")
+	assert.Regexp(t, `const inspect = useInspect\(\)`, code)
+	assert.Regexp(t, `\}, \[revision, inspect\]\)`, code)
+	assert.Contains(t, text, "import { withInspect } from './inspect.js'")
 }
 
 // TestEveryNameOfAccessIsImported: a source that uses a name of access.js imports it — or declares its own
@@ -743,7 +1007,7 @@ func TestBundleCarriesItsLicences(t *testing.T) {
 			require.Greater(t, end, 0, "the notice is a comment the script begins with")
 			notice := script[:end]
 			assert.True(t, strings.HasPrefix(script, "/*! @license "), "the notice stands at the top")
-			for _, pkg := range []string{"react", "react-dom", "scheduler", "three"} {
+			for _, pkg := range []string{"gifenc", "react", "react-dom", "scheduler", "three"} {
 				assert.Contains(t, notice, "@license "+pkg+" ")
 			}
 			assert.Contains(t, notice, "Permission is hereby granted, free of charge")

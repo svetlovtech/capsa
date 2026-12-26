@@ -22,7 +22,7 @@ to paths, titles, changes and controls.
 | (a) is the search any good for Y | Search |
 | (b) find what is stored about X | Search: the concepts, which the agent's tool answers |
 | (c) what is moving, what is next and what needs a person | Tasks: `/board` is every bundle's tasks in one Board, a bundle's own under it |
-| (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles |
+| (d) a token, the least scope | System — Tokens: a preset («reads only», «reads and writes»); the tool groups a field after Bundles; a webhook's address a field in the mint form and in the Webhook dialog — an administrator's alone, refused under its field as given when the rule refuses it |
 | (e) is it healthy; what did the last query cost | Today's sentence of health; System, one cause and one remedy; the last query is the first row of Activity's «What was asked» |
 | (f) who called which tool and route, with which token, and what answered | Journal |
 | (g) which feature is on; turning one | System — Plugins: a switch a plugin; one turned off keeps its data |
@@ -35,11 +35,11 @@ in `ui/src/shell.jsx`; the switcher is `ui/src/switcher.jsx`.
 
 | section | routes, and the heading a screen keeps | the task | what it reads |
 |---|---|---|---|
-| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses` |
+| Today | `/` — Today | what happened since I was here; which task is open and who holds it | `/healthz`, `/status`, `/changes`, `/bundles`, every bundle's board, `/queries/misses`, `/recent`, every bundle's hygiene |
 | Search | `/search` — Search | is the search any good for Y; what the agent gets; what was asked and not found | `/search?mode=…`, `/status`, `/bundles`, `/queries`, `/queries/misses` |
-| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/hygiene`, `/hygiene/<slug>` — Hygiene; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review | what is in it: find a concept, read it, fix it; a bundle at a glance; where its mess is; an owner's hand on a base; what is stale, doubled or broken | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map; `/tree`, `/tree/<slug>` — Tree; `/hygiene`, `/hygiene/<slug>`, `/hygiene/<slug>/duplicates` — Hygiene, its page of duplicates; `/base`, `/base/<slug>` — Bases; `/review`, `/review/<slug>` — Review; `/trash`, `/trash/<slug>` — Trash; `/files`, `/files/<slug>` — Files, an administrator's alone; `/reads`, `/reads/<slug>` — Reads, an administrator's alone; `/eval`, `/eval/<slug>` — Eval, an administrator's alone | what is in it: find a concept, read it, fix it; a bundle at a glance; where its weight stands by folder; where its mess is; an owner's hand on a base; what is stale, doubled or broken; what was deleted, and bring it back; a base's files and the connections that bring them; who read what, by token or by document; the quality of the search by a base's regression cases | a bundle's concepts, a concept with its chunks, versions and lease; a bundle's link graph; a bundle's tree — its folders with their documents and bytes; the hygiene and the lint report; a base's members, its record, its tokens and its deletion; a bundle's review, its candidates by reason; a base's trash; a base's assets by the listing, its connections; a base's reads by token or by document; a base's eval — its figures and a page of its cases |
 | Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | what is moving, what is next and what needs a person; who holds which task | the bundles, every bundle's board, the transitions, `/audit` for the poll |
-| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed and the query log; `/journal` |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse; `/replay`, `/replay/<slug>` — Replay; `/journal` — Journal | who changed what, when; what the agents asked; is the memory alive; how does the memory work; who called which tool and route, and what answered | `/changes`, `/audit`, `/queries`; `/pulse`; for Replay a bundle's link graph, its change feed, the query log and the journal; `/journal` |
 | System | `/state` — State; `/tokens` — Tokens; `/users` — Users; `/plugins` — Plugins | is it healthy; a token; a bundle; who signs in as what; which plugin is on | `/healthz`, `/status`, `/stats`, `/usage`, `/update`; `/tokens`, `/bundles`; `/users`; `/plugins` |
 | API | `/api` — API | what a route of the HTTP API takes and answers; send a call | `/api/openapi.json`, the document as the server answers it; the call goes to `/api/admin` with the session |
 
@@ -72,8 +72,8 @@ states lead an administrator to «New bundle» and tell a user who gives a base.
 
 The rail groups sections by task, marks the current section and keeps the
 account, role, sign-out and release information close together. The top bar
-offers Find on every screen. A switcher below the introduction connects
-sibling routes and marks the route's own: **Catalogue · Graph · Hygiene · Bases · Review**,
+offers Find on every screen, and the bell beside it. A switcher below the introduction connects
+sibling routes and marks the route's own: **Catalogue · Graph · Tree · Hygiene · Bases · Review · Trash · Files · Reads · Eval**,
 **The feed · Pulse · Replay · Journal**, **State · Tokens · Users · Plugins**. A route change moves focus to the view heading. An unknown
 route offers a way home.
 
@@ -90,6 +90,33 @@ and on the other keyboard's layout (кгт is `run`). The index is kept in memor
 sixty seconds and nothing in the browser. The arrows walk the rows, Enter opens,
 Escape closes and returns the focus; a choice goes through the leave guard, as
 every link does.
+
+**The bell** gathers what an administrator should see first, from three routes
+that stand and over the last seven days: a task whose lease ran out and the
+janitor put back to open (the change feed's newest page), an import that
+answered an error (the journal's rows of the import route whose status is an
+error — a status, never a claim that something changed) and a question the
+agents keep asking that finds little or nothing (the misses' first page). It stands in the top bar for a session whose rail
+names the three screens it leads to. The count is of the rows not yet seen —
+none, and the bell is quiet; the label names the count either way. The panel is
+the browser's own dialog: the focus stays in it, Escape closes it and it
+returns to the bell. Each row says what happened and when, with identifiers and
+the misses' words alone, and links to its screen — the task on the board, the
+journal, the misses page; a page that was cut inside the window says «more».
+The journal's cursor runs one way, so its window is read by widening the start
+step by step, five pages at most; when the cap stops the read inside the
+window the group is cut and keeps its notice — the empty state, which stands
+for three whole groups alone, never covers a window the read did not reach. A
+link the console takes closes the panel; a click the browser takes elsewhere,
+and one the leave guard refuses, leaves it open. A miss's words go to the
+Search screen through the page's memory alone: a screen already open takes them
+as they arrive and runs the search at once, over a result it restores from the
+way back as over none. A cut group that kept no row says what it read — the
+part of the window — never that the window is empty.
+The routes are read once when the shell mounts and again when the panel opens,
+never on a timer. Seen is the browser's memory alone — a key by the login and
+the row's key, never a miss's words — and «Mark all seen» empties the count;
+nothing is written to the server. The empty state names the window.
 
 ## The screens
 
@@ -114,16 +141,78 @@ days whose newest ask found nothing (`results` at zero) or found weakly — the
 search's own `low_confidence` on the row, never a threshold of the page's — the
 empty first, at most five, from `GET /api/admin/queries/misses`. A row: the
 words, the base as a way to its catalogue — «a deleted base» for one that is
-gone, which is no way anywhere and is never read as every base —, «asked N
+gone, which is no way anywhere and is never read as every bundle —, «asked N
 times», what was found and how long ago. The line above the rows says the searches of the window and how
 many of them are on the list: the counts are of searches, so a wording asked
 five times is five of them behind one row, and the sentence reads true beside
-the hook's. The words are the way to read what the search answered: Search
+the hook's. Over the list stands a line of the counts by attempt — the searches
+of the window, how many found nothing and how many weakly with their shares, and
+the recoveries, a search with hits after an empty ask of the same words, base,
+tool and mode — for the list's counts are of its lines and each ask is a search
+of its own; under it, when the counts hold a recovery, that a later result can
+reflect changed filters and does not prove relevance. The words are the way to read what the search answered: Search
 opens with them in its field and runs them there — the words travel in the
 page's memory, never in the address. «Every one» goes to the whole list, whose
 one home is Search. On Today the card stands third in the first row, beside
 the changes, in sight at 1440×900 without a scroll; a session is answered
 the bases it is given, and a failure of the read is the card's own line.
+
+**The cards under the open work** (`ui/src/home-widgets.jsx`; what each keeps
+of an answer and the addresses of the reads are in `home-widgets.js`, pure)
+are the week in four looks. **The week's misses** is the card above as it
+stands — the counts and the newest rows of `GET /api/admin/queries/misses`
+over seven days; it is not drawn twice. **New documents** stand first in a
+row of three under the open work: the concepts first written in the last
+seven days, from `GET /api/admin/recent?days=7` — the count, the count by
+bundle and the newest five, a row the title (the path when the file has none),
+the bundle, the path and the day, each a way to the concept; «Catalogue» is
+the way out. The route is the whole installation's, an administrator's alone:
+a session without the admin scope is never asked, and the card says whose
+read it is. **Leases that ran out** stand second: every bundle's board is
+read, and a card is kept whose lease the board names `ran_out` — a task in
+progress that holds no lease is not one —, the count over the cards the
+boards answered and the newest three, the latest to run out first: the title,
+the bundle, held by whom since when and when the lease ran out, each a way to
+its bundle's board. A lane of Needs a look — where such a task stands — that
+holds more cards than the card reads is named in a line under the rows, for
+the count may be short of the lane's — and the line stands alone when no row
+is among the cards answered: a board read in part never says that no lease ran
+out. **Stale concepts** stand third: every
+bundle's hygiene is read, the bundles with a stale concept are named, the
+worst first, with the count over them, each a way to its hygiene, and
+«Review» goes to the review. Each card loads on its own; a mount reads and
+nothing is polled — the page's Refresh reads again; a failure is the card's
+own line with «Try again» and the others stand, and a bundle whose board or
+hygiene was not read is named in one line inside its card. **The reads of
+Home count nothing:** every request of the page carries `inspect` as the
+console's switch stands, and a session's GET with `inspect=true` leaves no
+row in the journal.
+
+**The trend's line under a number** (`Trend` of `home-widgets.jsx`; its words
+are in `home-trends.js`, pure). Each number of Home that `GET
+/api/admin/trends?days=7` answers with a pair stands beside last week's: the
+bundles and the concepts of the summary, the count of the new documents and
+the card of the misses. One small line under the number: an arrow — up, down
+or flat — and the difference, `+12`, `−3`, `±0`, in the muted ink of the
+surface it stands on; **the arrow says the direction and nothing more, and no
+colour says good or bad** — what a number means is the reader's. The line is
+read as «12 this week, 9 last week, up by 3» by a text out of sight
+(`.sr-only`), the glyph hidden from a reader, never by the arrow alone; at
+390 px it wraps under its number and widens nothing. A number whose last week
+the store cannot answer — the edges, the indexed chunks, the tasks in
+progress and open, the stale concepts, the leases that ran out — is absent
+from the route with a why and shows the number alone, with no line and no
+word of why; before the route answers, and for a session without the admin
+scope, which is never asked, every number stands as it did. The line of
+Concepts compares the figure above it: the pair counts every live concept of
+the installation, a Task among them, as the summary's figure does — while the
+count of the new documents leaves a Task out, for a Task is not a document.
+The card of the misses has its line under the counts of its list: it counts
+the searches of the window that answered nothing, not the weak ones the counts
+name beside them, and a window with no row on the list — no counts — draws no
+line. **A document's path** in the new documents breaks between its segments and never
+inside one — a segment a box of its own, as the Journal draws one — and its
+day is a stamp through `When`, as on every screen where a stamp does.
 
 **The login.** A labelled login and password form with a password visibility
 control and help for the first administrator. The wide layout places the brand
@@ -131,13 +220,25 @@ illustration next to the form. Keep the form in view on a phone.
 
 **Search** (`/search`). The legs — vector and word — are chosen side by side,
 with the limit and the bundle, and a leg without its provider is named and
-cannot be chosen. The reranker is a control only while `/status` names one,
+cannot be chosen. Each hit stands by its **snippet with the query's terms
+marked** — a term is a run of letters and digits, marked where it stands whole,
+whatever its case, with no prefix and no stemming (`status` does not mark
+`statuses`), the rule the word search's tokeniser is documented by; the marks
+are children of the text, never a markup string, and the whole passage stands
+under «More». Beside the path the hit shows the document's **counters of use**
+in words — opened, shown by both legs, use — «never opened» where the
+document was never read and «Counters unavailable» where the read failed:
+the console's own read of them after the search, which writes nothing. The reranker is a control only while `/status` names one,
 with three choices: Default, which sends no `rerank` and leaves each leg to
 the server's switch, and whose words are the switches as `/status` gives them
 («Default — on for the words, off for the vectors»); On; Off. The choice stays
 with the screen's last state. A search run again from the log runs with the
 reranker it was logged with, and the control follows it — On or Off — so the
-next search sends the same. One table a leg, never merged or sorted across:
+next search sends the same. **Inspect** is a switch of this page and of the
+reader's, one state for both, kept in the page's memory alone as the Journal's
+«Live» keeps its own: on, a search is asked with `inspect=true` — no show is
+counted and the query log keeps no row — and a badge says so; off, a search
+counts as it always did. One table a leg, never merged or sorted across:
 the legs' scores are not comparable.
 A table's head names the mode, the reranker and the latency, and says when the
 answer is a fallback or is flagged low confidence. A hit: its place, its score
@@ -156,8 +257,22 @@ its own base — the picker shows the row's —; its base is a way to the catalo
 The block is asked when the screen opens, beside the screen's own reads; «More»
 carries the continuation of the page the list ends with, so no page is read
 twice and the last one ends the control; the counts stay the first page's, and
-every page is read in the window the first page fixed. A failure of the block is
-its own line and the screen stands.
+every page is read in the window the first page fixed — so the line of the
+counts by attempt over the list is the first page's, in the same window. A
+failure of the block is its own line and the screen stands.
+A line of one standing base offers an administrator — and nobody else —
+**«Keep as a regression case»** (`ui/src/eval-cases.jsx`): a dialog finds the
+line's newest ask in the query log, chooses the file among the base's concepts
+by path or title, a section among the file's headings when it has any, and
+shows exactly what will be kept — the question, the base, the tool and the
+mode from the log, the file, the section — before «Save» sends the entry's id,
+the file and the section alone: a question's text is never sent by the console.
+The dialog stays, locked, while the save is in flight. A case is a row of the
+database (`eval_cases`), kept by an administrator and never sent as text; its
+result — solved, not solved, or the target gone from the base — is written by
+`capsa eval run --cases <base>`. Under the list **the regression cases** of
+one base — chosen among the session's — say how the last run found each, a
+case that regressed first, with the drop asked on its row.
 
 ```
 Search
@@ -173,7 +288,9 @@ Word   fts · 6 ms · 4 hits
      #2   0.404   Cover design …
 ▸ What the agent gets · 1,618 bytes
 WHAT THEY ASKED AND DID NOT FIND       [7 days] 30 days
-12 searches · 2 found nothing · 1 weakly
+12 searches in the last 7 days · 3 found nothing (25.0 %) · 1 answered weakly (8.3 %) · 2 answered again with hits after an empty ask
+A later result can reflect changed filters and does not prove relevance.
+12 searches · 2 with nothing or a weak answer
 when do the proofs have to be checked
 guide · asked 4 times · found nothing · 3 min ago    More
 ```
@@ -233,7 +350,13 @@ another way has no line.
 
 **The reader and the editor** (`reader.jsx`). The body is drawn through a
 reading subset of CommonMark, as DOM nodes only; two headings or more earn a
-table of contents. «Raw file» is the verbatim content. Under the facts: the
+table of contents. «Raw file» is the verbatim content. Beside the two, **Inspect** — a
+look, not a use, for a cleanup of a bundle: on, the concept is asked with
+`inspect=true`, its reads stand as they are and no opening is counted, no row
+is written in the journal, and a badge says so; the switch is the Search page's
+own. The facts under it are asked the same way while the switch is on — the
+chunks and a next page of them, the versions and the two of the compare: no row
+in the journal — and asked again when the switch moves. Under the facts: the
 chunks (a number, a heading, a size, the model or «pending» — never the text,
 never the vector) and the versions, newest first. The compare of the versions
 answers what moved between two of them: a version chosen in the list is «from»
@@ -254,11 +377,26 @@ fails is said in its column and the other column stands; two versions with no
 line between them say «No line changed between v2 and v3»; a version picked
 twice asks for another. «Restore this version» asks once and writes «from» as
 a new version through the editor's path. A task in progress carries a `Lease` fact (who holds it, since
-when, until when; never the token's id). The editor is the whole file in a
-`textarea`; Save and Ctrl+S send `expected_version`, the version the editor
-opened. A 409 is answered in place with two ways out, each asking once: load the
-stored version, or overwrite anyway. Leaving an edited concept asks through the
+when, until when; never the token's id). Leaving an edited concept asks through the
 browser's own confirm.
+
+**The editor** (`browse.jsx`, `markdown-tokens.js`). The whole file is a monospace
+`textarea`, and over it the highlight of its Markdown: the text is read by a
+tokenizer of the console's own — no dependency, no model, no call — into the
+tokens of a reading subset of CommonMark (the frontmatter block, ATX and setext
+headings, emphasis and strong, code spans, fenced and indented code, links and
+images, list markers, block quotes, a thematic break), a token holding the ones
+inside it, and each is drawn as a span of its class in a `pre` over the
+`textarea`, in the palette's colours. The `textarea` alone holds the text — its
+glyphs transparent, its caret its own — and the overlay never edits, selects or
+receives a key: it follows the `textarea`'s scroll and is hidden from a screen
+reader. It stands over the `textarea`, not under it, so a selection stays
+readable under the coloured text (the console's `::selection` is an opaque
+wash). The two share one font, size, line height, padding, border and the
+scrollbar's gutter, so a glyph stands over its glyph whether the text scrolls
+or not. Save and Ctrl+S send `expected_version`, the version the editor opened;
+a 409 is answered in place with two ways out, each asking once: load the stored
+version, or overwrite anyway.
 
 **«The original»** (`reader.jsx`, `Source`). Under the body of a `type: Document`
 concept: one link to the source by its hash — opened in a new tab where a
@@ -273,8 +411,84 @@ server parsed the frontmatter; the console reads no key of a file — so the
 door of files is the reader's one request: «Try again» asks it again, and its
 401 ends the session as on every route.
 
+**«Superseded by»** (`browse.jsx`, `Succession`; `succession-data.js`). The
+facts of a deprecated concept carry a line of their own: the way into the
+successor the walk over `superseded_by` reached — a link, and the chain in one
+line when it is longer («via …», the three concepts nearest the one read) — or
+the sentence of a walk that stopped, saying which and why: a concept the
+session is not given, a replacement no longer in the base, one outside current
+knowledge, a cycle — from the concept the chain repeats, the way into it left
+out —, two ways — alternatives, naming the concept that named them —, or the
+limit of the walk — which says that the walk could not tell a unique
+successor, never that the chain is longer than it read.
+Every string of the answer is a text node and every concept the line names is a
+link; a read that waits or fails is said in the line, at the cell's size, as
+the reader says any other. A current concept gains nothing.
+
 **Memory — Graph** (`/map`, `/map/<slug>`): «The views». It is reached from the
 switcher and from the catalogue's head, never from the rail on its own.
+
+**Memory — Tree** (`/tree`, `/tree/<slug>`). A bundle by its folders: the path
+prefixes under the one asked, each level down to the depth asked, with the
+count of the documents under each, their bytes in words and a bar of the row's
+share among the rows of its level — where the weight of a base stands, before
+any search. It stands beside the Graph in the switcher and is reached from
+there alone. The address is the filter, as the catalogue's: `?prefix=` names
+the folder and `?depth=` (1 to 8) how deep; a row opens the level under it, a
+history row stands behind it, and the way up stands beside the lede. A
+document is what the catalogue shows — live, of a current status, never a
+Task — and its bytes are its content's as the database holds them; an asset's
+are its file's own. The read is the administrator's alone (`GET …/tree`, on
+the admin API): a member is told so and nothing is asked; a base the session
+is not given says so with the way to the list, and an unknown one the same. A
+base with no document says so. The bar's width and the row's indent come
+through custom properties the style object sets, never a style attribute.
+
+**Memory — Reads** (`/reads`, `/reads/<slug>`). Who read what in a base, by
+token or by document — an administrator's alone: every route the page asks is
+the admin API's (`GET …/reads`), and a session that is not one is told so in
+one line and the page asks nothing. The views are the address's: `?by=token`
+lists the callers that read the base's documents — the name as the journal
+spells it and the token's id, never a prefix or a hash —, the documents each
+read, the reads and the last read, the most reads first, then the latest, then
+the id, and **a token that read nothing of the base last**, at zero;
+`?by=document` (absent: this one) is the listing that stands, by the last read
+ascending — **a document nobody read is the oldest and stands first** —, each
+row with the document's own figures, `opened` and `shown`, and one figure from
+the journal: its readers, a count; a document with none says «never read by a
+named caller» beside its figures. `?token=<id>` narrows the callers' page to
+the documents one caller read — a path, a link to Browse —, and `?path=<path>`
+the documents' page to one document's readers; a link stands back to the whole
+side. The page says what it counts: **a read is an answered call of the journal
+that names the document, within the retention**; a document's shows in answers
+to searches name no caller — they are its `shown`. A page is a hundred and
+more by the cursor, which stays in the page's memory. A base with no document,
+and a journal with no caller that read the base, each say so.
+
+**Memory — Eval** (`/eval`, `/eval/<slug>`). The quality of the search in a
+base, as the last run over its reviewed set left it — an administrator's
+alone, as the Reads': every route the page asks is the admin API's
+(`GET …/eval`), a session that is not one is told so and nothing is asked,
+and `/eval` is the list of the bases. **A figure is the mark the last
+`capsa eval run --cases <base>` left on each regression case of the base:**
+solved when its file is among the first five under its section. The base's
+figures stand as five links, a count over the words of its result — a case
+that regressed (solved at the run before, not at the last; among the ones not
+solved), not solved, a target gone from the base, not run yet (kept since the
+last run, or never answered), solved —, **the address is the filter**
+(`?result=…`, absent: every case) and a link to a view survives a reload.
+Under them the rows, identifiers alone: a case's path — a link to Browse —
+over its id, its section, its tool, the mode it was kept in and is asked in,
+who kept it and when, and the words of its result over its stamp. **The
+order:** a case that regressed first, then the ones not solved, a target gone,
+the ones no run answered, the solved; each by its id. A page is a hundred and
+more by the cursor, which stays in the page's memory. **No run before the last
+is kept** — one line says so where a history would stand and names the command
+— and **the page computes nothing and starts no run**: no button, no write, no
+model. **A question's text is neither on the page nor in the route's answer:**
+the page's one way to a question is the Search page, by the base's slug, whose
+Misses block draws it. A base with no case says so with that way; cases and no
+run say so under the figures.
 
 **Memory — Hygiene** (`/hygiene`, `/hygiene/<slug>`). Where the mess of a bundle
 is. `/hygiene` is one row a bundle the token may read — the slug, its concepts,
@@ -288,6 +502,28 @@ are one button behind the dialog, `POST /api/admin/bundles/{slug}/lint/fix` with
 `apply`; no other fix is made here, and the screen describes no rule (`capsa
 lint --rules` does).
 
+**Memory — Hygiene, the duplicates** (`/hygiene/<slug>/duplicates`). A
+page of Hygiene, not a screen beside it: one way in, the link
+«Duplicates» under the lint's line of the base's summary, and no figure
+beside it. The pairs of near documents of a base — two documents a near
+edge joins, the pass having found each near the other by the vectors of
+their chunks — are read by `GET /api/admin/bundles/{slug}/hygiene/duplicates`,
+a page of a hundred by the cursor. A row is one pair: the two directions
+of the edge folded into one, the two paths in path order, and the weight —
+the cosine between one document's mean vector and the other's nearest
+chunk, 1 the nearest. The weight is a figure, never a verdict: no
+threshold stands behind it and the page rules none; the heaviest pair
+stands first. Two actions, and no third: each path opens its document in
+Browse, and one document of a pair may be deprecated, superseded by the
+other, behind the console's confirm — one request, one document, the
+trash never taken: the request names the shown document — its key encoded
+segment by segment — with the version the page read, and the other by its
+file's address. A page asked for by «More» under a read that a write has
+reloaded is shown by nobody: the pairs it would bring back include the
+document just deprecated. Not built here, by choice: a merge (the curator's mode
+of Browse, or `memory_merge`), an automatic deprecation, a verdict, a
+bulk, a snippet or a title, a filter by weight.
+
 **Memory — Review** (`/review`, `/review/<slug>`). What is stale, doubled or
 broken. `/review` is one row a bundle the session is answered the review of —
 the slug, its candidates and the six counts. `/review/<slug>`: the six reasons
@@ -295,7 +531,30 @@ of the review as figures, each a filter (`?reason=<one>`: the URL is the
 filter), over the candidates, twenty a page and more by the cursor the route
 answers; every path is a way to the concept in the catalogue, and under it a
 line a reason — the rule, its name and its figures. `age_days` is «last written
-N days ago»: a figure, never a verdict. Nothing is edited here; the line edits
+N days ago»: a figure, never a verdict. A seventh reason stands after the six,
+the numerous last — `source_changed`: a note whose source of the same base was
+written after the note's last write, once a note however many of its sources
+changed, with how many and the oldest change in days; its line says whether the
+link history is certain or incomplete («link history incomplete»). Nothing is
+inferred from a title or a body, and nothing of it is in `memory_health`. An
+administrator marks a candidate **Reviewed** — confirmed or dismissed — in a
+dialog that stays while its request is in flight; the mark is for the revisions
+seen alone — the note's revision and a digest of its sources' (`digest` on the
+candidate: the list is shown to be read, the digest alone is sent), compared
+again at the write: a revision that moved since is refused (409), the dialog
+closes and the candidate is read again — and the marked notes are a list of
+their own (`?list=reviewed`), apart from the open candidates, until a source
+is written after the note or a changed source is deleted: a source written
+stands the candidate again, and a changed source deleted ends the mark — the
+note stands a candidate while other changed sources remain and leaves the
+review when none remains. The note written leaves the review too — no source
+of it is newer than it — until one is written after it. Newer is by the stamp
+of a write, the start of its transaction, and not by the order two commits
+stand in: a source whose transaction began after the note's and ended before
+it is stamped later, and the note stands a candidate until it is written
+again. No
+note is rewritten or deprecated by the review: it suggests, a person decides.
+Nothing is edited here; the line edits
 and the safe fixes stay on Hygiene, and the screen says so. The answer of
 `GET /api/admin/bundles/{slug}/review` is identifiers and figures alone — no
 title, no description and no line of a body. A screen of its own, and not a
@@ -303,25 +562,103 @@ block on Hygiene: Hygiene reads the lint once and cuts its pages on the page,
 and the review's pages are the server's, by a cursor under a filter of six; on
 a phone Hygiene's tables are cards already.
 
+**Memory — Trash** (`/trash`, `/trash/<slug>`). What a base lost, and the way
+back. `/trash` is one row a base the session may read; `/trash/<slug>` is the
+base's trash as `GET /api/admin/bundles/{slug}/trash` answers it — the deleted
+documents, the newest deletion first, a page of a hundred and more by the
+cursor. A row is a name over its path, the version it was deleted at, the day
+of its deletion with its age, and its days left to the purge; a day left is the
+route's figure (`days_left`), never one the page counts. **Restore** is one
+click and no confirmation — a restore loses nothing — through the standing
+route, `POST …/restore/{path}`: the row leaves the list, a line says what came
+back with a way to the document, and the focus, on a button that is gone, goes
+to that line. A document the restore would not take shows its reason and no
+button: a live concept stands on its path, or a task's live lease sits on it. A
+session below `write` reads the list and is told in one line who restores. One
+line says what the purge will do, by the days the route answers (`days`, the
+setting `CAPSA_TRASH_DAYS` as the server holds it): the pass takes a document
+for good — its chunks, its links and its versions — about once an hour. **No
+button purges**: the purge is the worker's, behind the setting. The reads carry
+`inspect=true` while the switch is on. A list, never a table: a row is a block
+on every width, and the button stands beside the facts where the width allows
+and under them where it does not.
+
+**Memory — Files** (`/files`, `/files/<slug>`). A base's files and the
+connections that bring them — an administrator's alone: every route the page
+asks is the admin API's, and a session that is not one is told so in one line
+and the page asks nothing. `/files` is one line a base; `/files/<slug>` is two
+panels. The files are as `GET /api/admin/bundles/{slug}/assets` answers them —
+the newest row first, a page of a hundred and more by the cursor, which stays
+in the page's memory; the filter (`?state=`, `?connection=`) is the address's.
+A row is the file's path as its source knows it, the state as the store names
+it — a chip of no colour of good or bad, and a state the page does not know is
+drawn as it came — the size in bytes, tabular, the media type, the connection
+it came through, the ref, the day it was first seen and the day it changed,
+and the document it made: a link to Browse by the concept's path the listing
+carries, and none for a file the source lost. The page reads rows alone: never
+a byte of a file, never a host path, never the cursor's value. The connections
+are as `GET …/connections` answers them, in one read: the provider, the title,
+the root as the provider names it, the mime types and the bound, the state as
+the API names it, the backoff and the cursor's place. The actions are the
+admin API's and no more — **Sync now** for an active row alone, with its counts
+said in a line under it; **Pause** and **Resume**; **Forget** behind a
+destructive dialog that says the assets stay and lose their connection; a new
+secret for a refused one; and **Add a connection**, its provider chosen from
+the list the server names. A secret is typed unseen, sent in a body and dropped
+with the answer: no state keeps it, no address carries it, no line says it.
+A panel fails alone and the other stands; a refusal is told inside its dialog,
+which stays. The reads carry `inspect=true` while the switch is on. A list,
+never a table: the actions stand beside the facts where the width allows and
+under them where it does not.
+
+**Memory — Browse, the curator's mode** (`/browse/<slug>?curator=1`). A
+checklist over a bundle's catalogue, for an administrator alone: the toggle
+«Curator» stands at the right of the catalogue's filters, and a reader is shown
+no trace of it. In the mode the open document carries a bar — its standing
+(stale, deprecated, current) and three verdicts, each one click. **Current**
+confirms the document at once: `POST /api/admin/bundles/{slug}/verify/{path}`,
+a `verified` event under the console's login, a stale document given a year.
+**Stale** opens a dialog with a field over the catalogue's paths —
+`DELETE …/concepts/{path}?superseded_by=…`, deprecated and kept readable, never
+the trash. **Duplicate** names the kept one (the review's `shared_title`
+candidates first) and offers **Merge into it** (`POST …/merge/{path}`) or
+**Supersede by it**; the dialog names both paths and says what each does. A
+verdict written, the walk goes to the catalogue's next document: the list is the
+checklist, and a stale list loses the document a verdict made current. The rows
+gain a checkbox (never a Task's) and a bar, «N checked» with **Current** and
+**Stale** — never Duplicate, which names its kept one; a mass opens one
+confirmation with the count and the first five paths, then writes each document
+its own request in the catalogue's order — under that dialog, which stays,
+locked, until the run stops or ends: a modal, so no way off the page drops the
+run, and its body the live figures. At a stop the dialog names the first
+failure's path and reason with **Continue with the rest** and **Close**; Close
+is enabled only at a stop or at the end. The bar keeps the summary of the last
+run — written / already / failed, the documents gone or changed since, the
+first failure — and its **Continue with the rest** opens the dialog on the rest.
+The texts and the fold stand in
+`curator-data.js`; the style is `curator.css`, the type table's tokens alone.
+
+
 **Memory — Bases** (`/base`, `/base/<slug>`). An owner's hand on a base, and an
-administrator's. `/base` is one row a base the session owns — the slug, the title,
-the description, the count; a user who owns none is told who gives `owner`, and an
-administrator with no base is led to Tokens. `/base/<slug>` is the base read whole
-once: its record (the title and the description; the slug never changes), the
-members with their levels and tool groups, the tokens restricted to it, and its
-life. The forms do what the bounds do (`ui/src/base-data.js`, pure): an owner
-gives `read` and `write` and the line says that `owner` is an administrator's to
-give; no grant at `owner` has a Level or a Take off under an owner, their own
-included; a token is offered for a member at `read` or at `write` alone, restricted
-to the base, and its plaintext is shown once in a dialog; nobody revokes a token
-here. The deletion asks for the slug to be typed again — an owner's hand must, an
-administrator's may leave it empty. A member below `owner` on a base is told in a
-line whose hand it is, a base not given is never asked, and a 409 of a member who
-would be left with no base is the server's detail as a sentence. The switcher's
-fourth name is in the rail for every member: a member below `owner` reads the page
-in the order of every screen — the heading, the sentence of whose hand it is, the
-switcher — and under it the way onward, the base's catalogue; a base not given is
-the sentence and the way back.
+administrator's. `/base` is one row a base the session owns — the slug under a
+column that says **Bundle**, the title, the description, the count; the screen's
+word is the base's, who may read it. A user who owns none is told who gives
+`owner`, and an administrator with no base is led to Tokens. `/base/<slug>` is the
+base read whole once: its record (the title and the description; the slug never
+changes), the members with their levels and tool groups, the tokens restricted to
+it, and its life. The forms do what the bounds do (`ui/src/base-data.js`, pure):
+an owner gives `read` and `write` and the line says that `owner` is an
+administrator's to give; no grant at `owner` has a Level or a Take off under an
+owner, their own included; a token is offered for a member at `read` or at `write`
+alone, restricted to the base, and its plaintext is shown once in a dialog; nobody
+revokes a token here. The deletion asks for the slug to be typed again — an
+owner's hand must, an administrator's may leave it empty. A member below `owner`
+on a base is told in a line whose hand it is, a base not given is never asked, and
+a 409 of a member who would be left with no base is the server's detail as a
+sentence. The switcher's fourth name is in the rail for every member: a member
+below `owner` reads the page in the order of every screen — the heading, the
+sentence of whose hand it is, the switcher — and under it the way onward, the
+base's catalogue; a base not given is the sentence and the way back.
 
 **Tasks** (`/board`, `/board/<slug>`). The Board answers what is moving, what is next
 and what needs a person. The server names the lane of every card and the page draws it:
@@ -332,8 +669,10 @@ beside the same chips, on one row. A card is read in one second: the title on tw
 path on one line cut in the middle, one line of state and the newest note of the journal on
 one muted line, with the count of notes. The line of state is the holder with a roundel and
 the session short, the time as a person reads it («held 12 min · 23 min left», «4 min left,
-running out», «lease ran out 4 min ago») and the health of the lease in a word and a
-colour; a card under Needs a look says its reason. The absolute moments of its times stand
+running out», «4 min left, running out — announced», «lease ran out 4 min ago») and the health
+of the lease in a word and a colour. «Announced» is the server's word — the janitor told of the
+lease, a third of its length or less left (`lease.warned`) — and the page's own clock decides
+nothing of it; a card under Needs a look says its reason. The absolute moments of its times stand
 in a drawer under the card while it is hovered or holds the focus. The drawer is an overlay
 of the card's width: the card keeps its height and nothing under it moves. The first card of
 Ready carries «Next»: what
@@ -406,6 +745,20 @@ installation's own (sessions, tokens, imports), which the feed does not carry.
 
 **Activity — Pulse** (`/pulse`) and **Activity — Replay** (`/replay`, `/replay/<slug>`):
 «The views».
+
+**Activity — Journal** (`/journal`). The calls of the tools and of the routes as
+the journal answers them, newest first, filtered by kind, token and bundle, and
+«Live» polling from the head while the tab is shown. A row is identifiers alone:
+the time, the kind, the call's name, the token, the base, the status and the
+wall time. A row whose call read one concept — `memory_get`, or the GET of one
+concept's file — shows the key of the concept its read found under the call's
+name, a link to the concept: the path's segments a box each (text nodes, each
+segment encoded on its own), breaking between the segments alone and never
+inside one — `pathSegments`, the helper the growth rows of Pulse import too. A key ending in `.md` — a concept whose file is `one.md.md` —
+opens that concept: the link names its file's address, the route that stays
+is the key, and the browser's reads name it the same way (`addressOf`); a row
+whose call found none shows nothing there. No row carries a
+query, an argument or a request's raw path.
 
 ```
 Activity ◀
@@ -632,9 +985,9 @@ Every screen has each of the five.
 
 | the screen | empty | long |
 |---|---|---|
-| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one» |
+| Today | «Nothing has changed since the bundle was made»; «No task is open», naming the Board; on the card of what was not found: «No search of the agents in the last 7 days yet», and «Every search of the last 7 days found something — N of them»; under the open work: «Nothing was first written in the last 7 days.», «No lease has run out.», «No concept is stale in the bases you reach.» | five changes before expansion, up to eight tasks; the card of what was not found: five rows and «Every one»; the cards under the open work: five documents, three leases, every bundle with a stale concept |
 | Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle»; the block of what was not found: Today's card's two lines, in the window chosen, and a wider window for a narrow one's | a hit's text is the chunk as the agent gets it; the block: twenty rows and «More» |
-| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
+| Memory | «This bundle has no concept yet. New concept is the way in.», and the base at a glance says «Nothing to count yet: the base has no concept.»; a filter without a match: «Nothing matches these filters. Clear them to see the whole bundle.»; on `/base`: «No member yet. Add one: a user at read or at write.», and «No token is restricted to this base alone.»; on `/reads`: «No document in this base yet», and «No call has read a document of this base in the journal's retention»; on `/eval`: «No regression case of this base yet», and under the figures «No run over the reviewed set yet»; on the page of duplicates: «No near edge yet — the pass makes them after the vectors», and the same line naming `CAPSA_EMBEDDINGS_BASE_URL` where no provider is configured; a filter without a row: «No case of this base stands so at the last run» | the list scrolls inside its pane; the folder lines of the base at a glance stop at twelve with «More folders (12 of N)»; a read of the glance that fails is one line, the pane standing; the reader's measure is 72ch; the versions newest first; on `/base/<slug>` the record, the members, the tokens and the life of the base stand in that order |
 | Tasks | on `/board`: «No bundle holds a task yet», naming the way to a bundle's board; on `/board/<slug>`: «No task in this bundle yet — New task makes the first»; the table, a lane chip or a find without a match: «No row matches», with «Clear» | a lane shows its first fifty cards (ten of a bundle on `/board`) and says «First N of M»; the rail lists the newest six and names the catalogue; a title stops at two lines, a path and a note at one |
 | Activity | no change in the window: the window named, «Widen»; «No search in the log yet» | the feed pages by its cursor; the query log the newest fifty |
 | System | «No search in the log yet» where «Latency by tool» has no row; «Use of the models» says that no provider is configured and no model was asked; on `/plugins`: «This build has no plugin: one comes with a release» | nine figures in rows of three under 1024; a figure of «Use of the models» never breaks, its name breaks at the dash and its model and its host between them; a plugin's row wraps under its text and its switch stands — no narrow rule of its own |
@@ -735,12 +1088,15 @@ admin API), `router.jsx` (the History API; a route is the path under `/admin`),
 `icons.jsx`, `ui.jsx` (the shared pieces: the view, the dialog, the alert, the
 loading and the failure states, the two panes), `switcher.jsx` (a section's screens
 and the switcher), `palette.jsx` with `locator.js`, `app.jsx` (the session and the
-shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today),
+shell), and a file a screen — `login.jsx`, `shell.jsx`, `home.jsx` (Today) with
+`home-widgets.jsx` and `home-widgets.js` (the cards under the open work),
 `search.jsx`, `browse.jsx` with `reader.jsx` (the catalogue, the reader and the
 editor) and `diff.js` (the line diff of two texts, drawn by the compare of the
 versions), `map.jsx`, `hygiene.jsx`, `review.jsx`, `board.jsx`, `logs.jsx`, `misses.jsx` (what the agents
 asked and did not find: a card on Today, the whole list on Search) with
-`misses-data.js` (its pages joined in one list, and a row's ask),
+`misses-data.js` (its pages joined in one list, a row's ask, and the pure
+parts of a keep), `eval-cases.jsx` (the reviewed set: the keep's dialog and a
+base's cases under the list),
 `pulse.jsx`, `state.jsx`, `tokens.jsx`; the Board's table is `board-table.jsx`, its rules —
 the rows, the sorts, the address's query — in `board-table.js`, pure, as `board-data.js` is the
 Board's. The tokens are the `:root` of
@@ -799,6 +1155,41 @@ mark whose meaning is not written here is not drawn.
   No dependency without a reason; the app ships as an entry, a lazy chunk and a
   worker, each under a hash.
 
+**The gallery** (`/map`) is the section's first screen: every base is a galaxy
+of its own, and the screen is a gallery of stills — a base a card, in the order
+the list of bases answers, with a still of its graph, its title (its slug when
+the title is empty), its slug in the mono face, on one line, and a line of
+counts: stars, lines and islands, and «the N most linked of M» when the read
+was cut. The whole card is the way into the base, named by its title; the list
+of the bases stands under the gallery as text, the second way in. The still is
+Canvas 2D — no WebGL context a card, printable, both schemes — and it is the
+graph as the 3D view frames it at rest: laid out by the house's own layout in
+the module worker, one worker for the whole gallery and one graph at a time,
+asked for the positions at rest alone; the linked stars' ball in three quarters
+of the canvas, seen from a third of the way up; a star sized by the engine's
+rule and finer — a still is a miniature: at the engine's own size its stars
+touch and its lines are lost — and coloured as the engine colours it, a line in
+the poster's ink, each star one soft halo. The camera's matrix is made by the
+page's own arithmetic, so `three` stays in the graph's chunk. A card's
+graph is read when the card comes into view —
+`GET /api/admin/bundles/{slug}/graph?limit=240`, two reads
+at a time across the gallery, the cards' order kept, a read once kept while
+the page stands and nothing polled. Under the pointer the still turns — the
+azimuth either way by its x, the elevation by its y, the centre of the card
+the rest view — at most one paint a frame and thirty a second, and it stays
+where it was when the pointer leaves; under reduced motion it does not turn.
+A read that fails leaves the card its name, says «Not read» and under it what
+capsa answered — the API's status and its detail — with a retry, and the card
+is not a link until then: no button stands inside one. A layout that fails
+says «Not drawn» alone: a worker's message is not shown. A base the session is
+not given is not asked for — by a card that comes into view or by a retry —
+and its card is never a failed one, whatever its last read did: no retry is
+offered for it, it says «Not given to you» alone and is the way into it, as
+every card not given; given while its card is in view, it is asked for
+at once. A read that waits is taken out of the line when its card's
+observation ends — the grant moved, the card made anew, the gallery gone —
+as when the card leaves the view; a read that began is kept.
+
 **The graph in 3D** (`/map/<slug>`) is what the route opens. The bundle's
 concepts are stars in three dimensions: a force layout of the house's own lays
 them out in a module worker, and the scene is drawn on the GPU — the house's on
@@ -848,19 +1239,178 @@ communities it finds, as Louvain runs it: over the stars alone a chain stands
 in pairs. A community of three stars and more is a haze — one faint, additive
 quad at the centre of its stars, a third beyond the farthest, tinted at the
 sky's hue turned by the golden angle a rank — drawn under the lines and the
-stars, under the bloom's threshold, at the share of its stars that match under
-a search. At rest, after the hubs, the six biggest are named by their hub —
+stars, under the bloom's threshold: whole, under a search at the share of its
+stars that match, out under an opened star's hops and, under a constellation
+chosen, its own alone. A haze keeps at most the light it has at the rest view,
+wherever the camera stands and under every state of the hops: whole where the
+rest view's hazes stand and as the square of its depth nearer; flown nearer
+than its rest place, its quad covers more of the stage and its light is spread
+over it as the square of the depths — a faint nebula of the ground, never the
+ground itself. A hover is read again when the engine moves the camera under a
+pointer that did not move. At rest, after the hubs, the six biggest are named by their hub —
 its title and its count of stars, «Deploy · 12» — beside the outermost of
 their stars, the one farthest from the centre of the linked stars, on the side
 away from it, as an atlas writes its figures at the rim: the core is the
 hubs', and a name at a centre is a name over a hub's label. A constellation is
 named only while its radius on the canvas is forty pixels or more, and its
 name keeps clear of every label, of the card and of the edge, or is dropped.
-The legend carries their number and the three biggest names on a row of its
-own — «… and N more» for the rest — so it keeps its height. The figures are pinned on the three
+The legend carries a haze's swatch; its constellations are a list under the
+legend — every constellation of the base, ten at the most, the biggest first —
+one row, «Constellations · 10», until its summary opens it into a row of
+buttons that wraps, never a scroll of its own on a page that scrolls. Beside
+it stand the hubs: the eight most linked stars of the base, a title and its
+count of links, «Northern Vessel note 093 · 12», each opening its star and
+flying to it, as a match of the finder does; a base with fewer shows what it
+has, and one with no linked star shows no list and says nothing. The figures are pinned on the three
 graphs: purity over 0.9 on the communities, with twenty to twenty-eight
 communities of twenty stars and more, and over 0.95 on the chains, with one
 community to a chain.
+**A galaxy is explored, not only seen.** A star opened is flown to: the
+camera glides from where it stands to the ball of the star and its one-hop
+neighbours — their centre, the farthest of them — framed as the rest fit
+frames the linked stars, in three quarters of the canvas's smaller dimension;
+the direction it looks from is kept, the target and the distance are eased in
+and out over 700 ms, the distance on its own scale as a zoom is, and the
+written layer is hidden while it moves, as after a drag. A star with no line
+is framed alone, as a ball of a tenth of the graph's spread. Under reduced
+motion the camera jumps; a drag or a control ends a glide where it stands. The
+one way that does not move the camera is a click on a star: the reader opens
+where the person stands. Every other way flies — a match of the finder, a row
+of the list, the picker in full screen, an end in the reader («Links to»,
+«Linked from», «Nearest by meaning»), a place read from the address, Back and
+Forward. Nothing is made in a glide's frame.
+**An opened star lights its neighbourhood.** At one hop the star and its
+neighbours over the lines on the canvas are lit and the rest is dimmed to a
+tenth, as a hover dims them, with every line among them in the accent; at two
+the neighbours' neighbours are lit too, at a half, with the lines out to them.
+Every way a star is opened by hand — a click on the canvas among them — puts
+the hops at one; a place read from the address stands as the address says. A
+hover keeps its own rule over the hops, and `All` in the bar returns to none
+and changes nothing else — the camera moves only when a constellation was
+chosen. The query that found a star stands after its pick: the search dims
+what the hops leave, never the neighbourhood itself, in the 3D view and on the
+flat Map alike. A star's light sets its size in the 3D view — a star outside
+the lit set is a point, a third of its radius and no halo, so near the camera
+it does not cover the lit neighbourhood; the second ring is two thirds of its
+radius with half its halo; the lit keep both; the hover's dim and the search's
+take the same rule. A star drawn dim is named by no label — the opened star
+alone is named whatever dims it, after Back as after Forward. The flat Map
+takes the same masks — the search, the hops, a constellation — and its view
+does not move: the flight is the 3D view's.
+**Two stars chosen give the shortest path between them.** `Path to` beside
+the finder lists the stars drawn as the finder does, and its choice stands in
+the address as `to`, beside `star`: the path survives a reload and is shared
+as every place is. The path is the shortest along the links the page holds —
+breadth-first, each line walked both ways, a tie in the order of the lines —
+looked for within eight hops (`PATH_HOPS`). A path found is named «N hops,
+within 8»; one not found «No path within 8 hops», never «no path», for the map
+may be cut and the bound ends the walk — with the map cut, the caption says
+so. Its stars and its lines are lit whole, as a constellation chosen lights
+its stars, and the rest is at a tenth: in 3D by the focus a constellation
+takes, flying to its stars unless motion is reduced; on the flat Map with its
+lines and its second end's ring in the accent, its key in the legend the
+accent's dot. A caption under the canvas counts the hops and names each of
+its stars as a link that opens it — a long title wraps where it must, and a
+star without a title is its path, each segment a box that cannot break
+inside — a hyphen in a segment is no break — so the path breaks after its
+slashes alone: the caption is never wider than the page. Near edges are not links: under Near no path is
+walked, and the control says so.
+The bound is eight, and it stands by a measurement (2026-12-17): on a
+base of 2 300 concepts whose map draws the 2 000 most linked, joined by
+5 114 lines, a thousand pairs taken by a seed have their shortest path at
+six hops at the longest — 1, 31, 238, 499, 222 and 9 pairs at one to six
+hops — and no two stars drawn stand more than seven apart. On the public
+corpus (capsa-eval `v0.1.0`, SciFact: 5 183 documents, no link among
+them) no two stars are joined at any bound, and it moves nothing. The
+bound moves only by a measurement written here.
+**The finder lists, the trail walks, the address remembers.** `Find` keeps
+dimming the stars that do not match and lists up to eight under the box, the
+title and the path, the most linked first, ties in path order: ↑ and ↓ move
+the choice, Enter opens it, Esc closes the list and clears the query; the box
+keeps the focus, and a line says «No star matches» when nothing does. Typing
+alone moves nothing. `Back` and `Forward` walk the stars opened in turn as a
+browser's history does: a cursor, an opening forward of it drops what stood
+after it, the same star twice in a row is one entry, and a button is disabled
+when there is nowhere to go. The place is in the address —
+`/map/<slug>?star=<path>&near=1&hop=1` — written in place as the Board's table
+writes its queries, read on load and on popstate: on load the reader opens at
+once and the flight waits for the graph's rest, and a star the base no longer
+draws is dropped. A constellation of the legend's list is a button: it frames
+the constellation and lights its stars, the rest dimmed, until `All` or Esc.
+`/` focuses
+the finder when no field has the focus; Esc clears a constellation, then the
+hops, then the query, then the kinds. No request is made by any of it: the finder, the trail
+and the constellations read what the page holds.
+**A kind in the legend is a filter.** Each kind's swatch is a button, and a
+pressed one — `All kinds` when no kind is — sits on the accent wash in the
+accent's colour, as a pressed segment of the controls beside the legend, its
+dot keeping its own: pressed,
+the stars of the other kinds are dimmed to a tenth, as a search leaves them,
+and the lines among the stars kept stay as they were; several kinds stand
+pressed at once, and `All kinds`, Esc — when nothing else holds it — or the
+last kind pressed again let them go. The search's mask and the kinds' are one
+mask by the time the scene and the flat Map take it: a hover, an opened star's
+hops and a constellation chosen keep their rule over it as over a search — the
+lit set is what all of them keep, and the choice's own is never dimmed. The
+set is in the address, `kind=Note,Decision`, read on load and on popstate, a
+kind the base lacks dropped; the flat Map takes the same mask and its view
+does not move; the list under the canvas follows the filter, its caption says
+which kinds stand pressed, and so does the canvas's accessible name. The
+finder lists what the query finds whatever the kinds pressed, and a star
+opened from it is lit as an opened star is.
+**A galaxy arrives.** When the layout stands, the galaxy does not stand whole
+at once: its stars start at the centre of the linked stars — each a little off
+it, on a spiral of its index over the count, never a random number — and
+travel to their places over 1.2 seconds with an ease-out, the nearest arriving
+first and the farthest landing last; the lines fade in over the last half, and
+the names come after the landing. Any input — a pointer down, a key, a
+control — lands the galaxy at once, the stars at their places, and an input
+before the layout's rest stands it whole. The turn at rest begins when the
+arrival is over. Behind the galaxy a distant field gives it a depth: four
+hundred faint points — a fifth of the least star's size at the rest view and a
+tenth of its ink — on a sphere three times the sky's radius, their places a
+Fibonacci sphere turned by the base's hue, one object made once at a load; on
+a stage under 300 pixels wide, or a device pixel ratio under 1.5, a hundred
+and fifty. The field turns with the camera at a tenth of the orbit, so a drag
+reads as depth; the sky is behind it. While frames are drawn the named stars
+breathe — their halos swell by a tenth over four seconds, each in the phase
+of its index — and the sky's dome turns by a degree a minute; at perfect rest
+no frame is asked for and nothing of this moves. Under reduced motion none of
+it happens: the galaxy stands whole at its first frame, nothing breathes and
+the dome never turns.
+**A galaxy shows itself around.** At rest, with nothing opened — no star, no
+constellation, no search — and the pointer off the canvas, the galaxy turns
+about the centre of its linked stars, one turn in four minutes, until the
+first input: a pointer down, a wheel, a key on the canvas, a control or a
+button of the page ends it, and it stays still. `Turn`, among the graph's
+controls, starts it again where the page holds nothing — no search, no star
+opened, no constellation chosen; there it stands pressed, and pressed again the
+galaxy stands still. Under a search or with something opened the button is
+disabled, for the galaxy would not turn — and before the galaxy is at rest,
+while it assembles; under a tour it stays pressable, for a press ends the tour.
+Any input ends the turn with the button unpressed. While it turns at most
+thirty frames are rendered a second,
+and the written layer is placed at most ten times a second — a placement makes
+what it writes, as a hover's does, so the turn's frames make nothing but the
+layer's places — and once more where an input stops it, so the names stay
+beside their stars. The finder hands every star when no query stands; the
+scene is given no search then, or it would read one and never turn. `Show me
+around`, in the bar, visits the
+constellations of three stars and more — the biggest first, ten at the most; a
+galaxy with fewer than three is shown by the neighbourhoods of its six most
+linked stars — each as a flight frames it, a glide of 700 ms and 2.6 s at rest
+with a caption over the canvas, a line under `role="status"`: «the hub's title
+— 12 stars · 40 lines within», «the title — 6 links» for a star. A
+constellation is lit as one chosen is and a star as an opened star's
+neighbourhood at one hop — the page's own constellation keeps its choice, lit
+again when the tour ends; nothing is opened — no reader, no address. At the
+end the whole galaxy is shown again as Fit shows it. Any input — a pointer on
+the canvas, a wheel, a key, a control, the button pressed anew, a search
+begun, reduced motion switched on — ends the tour where the input took it; Esc
+ends it as its end does, with the canvas focused as without it. The caption's
+title is cut on a row of its own and its counts stand under it. The tour asks
+nothing of the API, and under reduced motion neither the turn nor the tour is
+there and neither button is shown.
 **Three objects, and nothing made in a frame.** The stars are one instanced mesh
 of camera-facing quads under a shader of the house: a bright core in the type's
 hue and the status's lightness — the canvas's tokens, read once —, a halo by a
@@ -902,8 +1452,12 @@ hovered or the selected star. While the camera moves or the graph assembles the
 layer is hidden: nothing is placed until rest, and a drag that begins before
 the rest keeps it hidden until it ends.
 **Frames on demand.** A frame is rendered when a control changes, on a hover,
-on a layout post and for the pulse of a selected star — and never at rest,
-never while the tab is hidden or the canvas is out of view. Everything is
+on a layout post, for the arrival of a galaxy and for the pulse of a selected
+star — and while the galaxy
+turns at rest (thirty a second at the most, its written layer placed at ten) or
+a tour flies from stop to
+stop — and never otherwise at rest, never while the tab is hidden or the
+canvas is out of view. Everything is
 disposed on unmount: the worker, the geometries, the materials, the composer,
 the renderer, the controls and every listener. A browser without WebGL 2, a
 lost graphics context, a chunk or a worker that fails all send the page back to
@@ -913,7 +1467,8 @@ All interactive stars correspond to concepts in the response. No demo records
 enter the application.
 
 **The flat Map** (`/map/<slug>`, the second view) is cheap and printable, and
-the Replay's field shares its code. A bundle as a field of stars: what is in
+the Replay's still — the field it draws where the engine cannot stand — shares
+its code. A bundle as a field of stars: what is in
 it, how it is connected, where the islands are. One read,
 `GET /api/admin/bundles/{slug}/graph`:
 in path order while the bundle fits the view's limit, the most linked first when it
@@ -936,13 +1491,77 @@ the same data. The stars' colours are the canvas's tokens (`.map-canvas`), so th
 dark mode is drawn, not inverted. The read is one scan of a bundle's concepts: the
 map is not promised at a glance past a few thousand concepts.
 
+**The Replay's stage** (`/replay/<slug>`) is the engine the Graph draws on: the
+bloom, the depth and the base's own sky behind the link graph's stars, at the rest
+view, with a hollow for a concept the window wrote and has lost since. The route
+loads the engine's chunk as the Graph does, and the stage is the engine's from the
+moment its layout is at rest; until then — and wherever WebGL 2 is refused, the
+context is lost or the chunk fails — the still's field is drawn, the events as on
+it, and one line says why, in the Graph's words. The «Scene» select chooses the
+stage: 3D, the engine, or 2D — the still's field with the same events over it,
+for a machine without WebGL, where the engine's chunk is not loaded and no
+context is asked, and Follow, Fit, the hubs' labels and the free camera are
+not. An event is the engine's own: a
+comet leaves its actor's mark on the ring over the stage, arcs a tenth of the way
+toward the camera and lands on its star as a tail of a dozen segments fading in
+the actor's colour; the star swells to 1.6 radii, turns white-warm, and a ring
+leaves it to five radii over the change's time — a birth grows from nothing, a
+delete shrinks to its hollow. A star the frame has written keeps a warm halo,
+cooling over the eight events after, by the frame and never by the clock. A search
+lands at the linked stars' centre: a pulse crosses the plane to the core's width, a
+ray reaches each star its row kept, lighting in their order, and where no star of
+the row is in the frame the centre carries the count — a hollow ring for an empty
+answer. The camera is the Graph's — a drag orbits, Shift-drag or the right button
+pans, the wheel zooms, «Fit» shows the whole galaxy again — and the pointer does
+not turn it: a star under it stands still, is named by the engine's picking, and a
+click opens the reader beside the stage. The hover is quiet here: no card, nothing
+dimmed; the page writes its line under the stage. The hubs' labels are the Graph's:
+they stand at rest and hide while the events play — a comet and a star's change are
+the picture then. The turn at rest is the engine's
+— one turn in four minutes until the first input, «Turn» again — and a comet's end
+is its star's place at every frame, so the turn never misses. Under reduced motion
+nothing flies or fades: an event lands at once and the star it reached keeps a
+light. Nothing is made in a frame's path: the effects' objects — the tails, the
+heads, the rings, the rays and the pulse — are made once for a graph and written
+into, and a frame makes no request and lays nothing out. The actors' ring is a
+canvas of its own over the stage, painted on a change alone — its box, its
+actors, the mark under the pointer, the scheme. The figures, the
+scrubber and the canvas's name are the frame's, drawn by the step that moves
+it: their render is flushed where the step stands, so a busy thread never holds
+them a frame behind the stage. That render reaches no list again: a row of the
+events is rendered again for another event alone, and the walks and the help
+paragraph for another model or setting. A shader of the engine takes every
+number as GLSL reads a float — the glow of a star a read asked for, three radii
+about it, is written `3.0`. The frame after the first at rest — the layout's
+own rest: while the graph still assembles, before the worker's first post and
+between two of its batches, no frame asks — is one where no play runs: the
+Replay's clock says so in the record it hands the engine; the galaxy turning of
+itself is a rest, and a pointer over the canvas holds the turn, not the warm.
+It shows the effects once with nothing to draw, and then the frame at rest
+again: what stood in the effects — the glow a read asked for, the thread of a
+walk — is on the canvas after the warm, under reduced motion too, where no
+frame of a turn follows to draw it. A program is linked and read by the driver
+at its first use, and that use is the load's, not the first event's of a play.
+A frame out of the view draws nothing, and the next at rest asks again: a
+canvas back in view under a play is warm at the first frame at rest after it,
+back in view in a turn at the next frame.
+The export saves the walk as a file: «Save a video» by the browser's own recorder, or «Save a GIF» of the
+whole window at the few frames its length allows — at most 120 frames and 120 seconds, a longer window cut
+there — the canvas that draws the stage, taken while the clock plays at the window's pace, and nothing else: what stands in no canvas (the ring, the hubs' labels, the
+Caption) is in no file, and under the CSP as it stands nothing is previewed.
+
 **The pulse** (`/pulse`). Is the memory alive — who writes, when, how much — and
 what do the queries fail to find? The last 7, 30 or 90 days, in UTC. No request
 of its own while its two listings hold their rows: the page counts
 `/api/admin/audit` and `/api/admin/queries` (a page of 1,000 each) and asks
-`GET /api/admin/pulse?days=` only when a listing is cut at its page or answers
-403 to a bundle-restricted admin token — with one exception, below. Identifiers
-and counters only, never a query's text. The timeline is a lane a kind and a column
+`GET /api/admin/pulse?days=` only when a listing is cut at its page, opens at
+the heads of several logs (a base in a database of its own: no row and a
+`next_cursor` — the answer that says a baseline, never an error) or answers 403
+to a bundle-restricted admin token — with one exception, below. Identifiers
+and counters only, never a query's text. **The timeline's number is the server's
+whenever the listing cannot count the window**, and the listing's rows alone when
+they are the window's whole: the page never shows no write beside a server that
+counted them. The timeline is a lane a kind and a column
 a day on a square-root scale; the heat map is weekday × hour, the count as the fill
 and the share that came back empty as the danger ink from the top of the cell;
 under them two lines, the latency's p50 and p95 an hour, with the empty share on
@@ -959,7 +1578,7 @@ the window with its searches, the empty ones and the two latencies of that day
 alone; `bundles`, the busiest ten and one row for the rest; `tokens`, the busiest
 eight and one row for the rest. **The block's one exception to the page's
 economy:** when the page does not hold the route's answer — both listings held
-their rows — the block asks `GET /api/admin/pulse?days=` once, when the section
+the window's rows — the block asks `GET /api/admin/pulse?days=` once, when the section
 mounts; a cut listing or a user's session already has it. Until the answer comes
 the block says it is counting; a refusal is one line — the API's `detail` with its
 status — and the rest of the page stands. A day before the answer's `oldest` — the
@@ -970,27 +1589,202 @@ its fill stand under a hatch and it says «counted in part» — its figures are
 the searches from the cut on, never of the day's whole. A click on a day filters the
 listings through `?day=`: the URL is the filter, and the changes' timeline does
 the same. Six tables carry the same numbers — the days, the bundles searched and
-the tokens that asked under the block, «every base» the name of a search of them
+the tokens that asked under the block, «every bundle» the name of a search of them
 all — three closed until a keyboard opens them. What it leaves out: a write that
 changed nothing, a kind the feed does not carry, an import's concepts (an import
 is one `bundle.import` row), and a lone hour of searches, which draws no line.
 
+**Days that stand out** is Pulse's third block, under the two sections that carry
+its marks: the last week's days whose writes, or whose empty answers, stand out
+against the four weeks before. The rule is arithmetic and nothing else — a day
+stands out when its count is at least 5 and more than 3 times the mean of the same
+weekday in the four weeks before it (a week against the mean of the four before:
+the week is the rhythm of a team's work, and four weeks make a mean one busy week
+cannot carry alone); with a mean of 0 the day stands out as «none the four weeks
+before». No score, no probability and no rate is computed, named or claimed: a
+count, a mean and the ratio, to one decimal. The block asks
+`GET /api/admin/pulse?days=35` once more when the page loads and again with
+«Refresh» — four whole weeks and the week they judge; the page's own listings and
+their window are kept as they are, and no route and no statement changes. Only the
+last seven days are judged, the newest first; a window shorter than 35 days judges
+nothing, and a listing the walk cut is not judged and says so. The words are a
+`role="status"` line a series: «Writes — Thu 17 Dec: 312 against a mean of 41
+(7.6×)», «Misses — Fri 18 Dec: 44, none the four weeks before»; with nothing
+standing out, «No day stands out against the four weeks before»; with a window too
+short, «Four weeks before are needed to judge a week». A day that stands out
+carries a ring on its cell in the timeline (`pulse-ring`) and a tick on its point
+in the day lines (`pulse-mark`), in a surface's muted ink — no colour of good or
+bad, as the trends' lines rule; the marks are `aria-hidden`, and the block's lines
+are their text. A refusal is one line in the block, and the rest of the page stands.
+
+**Freshness** is Pulse's fourth block, under the three: what share of the documents
+stand past their `stale_after`. It is measured, never counted on the page — the block asks
+`GET /api/admin/pulse/freshness` once when the page loads, and again with «Refresh»; the two
+listings above stand as they were. The share stands as a percentage beside its words («9% —
+37 of 412 documents past their stale_after», and «, 2 unreadable» only when some carry a
+`stale_after` that parses as no instant — counted apart, never among the stale). Under the
+words a bar of two inks: the stale part is a surface's muted ink over the track, and there is
+no colour of good or bad — as the trends' lines rule. Under the bar the bundles, a row a
+bundle: its name over its slug, both one link to its Browse, then its share, its documents,
+the stale and the unreadable; the greatest share first, twenty named at the most, and a line
+says how many more are not listed. With no document the block says «No document to measure»
+and draws no bar — a share of nothing is neither 0 nor 100. A refusal is one line — the API's
+`detail` with its status — and the block fails alone. A Task is not a document.
+
+**Growing fastest** is Pulse's fifth block, under the freshness: the documents
+read more in the last closed week than in the one before. It is measured, never
+counted on the page — a record of the weeks, each read writing its own week's row,
+stands behind every figure, and the block asks `GET /api/admin/pulse/growth` once when the page loads
+and again with «Refresh»; the blocks above stand as they were. A line names the two
+weeks — «Reads of the week of Mon 7 Dec against the week before; a document stands
+here from five reads» — and under it a row a document, in the route's order, twenty
+at the most: its name over its path, both one link to the document in Browse, the
+base's slug under them, and at the row's end the reads in words — «31 reads against
+12 (×2.6)»; «7 reads, new in the last closed week» where the week before had
+none, and no ratio is dressed against nothing; «6 reads; the week before is not
+measured» for a week before the record's first. The path — and the name where it
+stands for a missing title — is the Journal's: a segment a box, breaking after a
+slash alone and never inside one, a segment wider than the row scrolling inside
+its box; the slug never breaks. The words name the last closed
+week, never «this week»: the week still open is not measured. Where no database's
+record covers the two closed weeks — it began in the last closed week or later, or
+holds no row — the block says «Two closed weeks are needed»; a record that began
+earlier covers a week with no read, and ready with nothing the block says «No
+document was read five times in the last closed week».
+A refusal is one line — the API's `detail` with its status — and the block fails
+alone. The name's column gives way to a long path; the reads stay whole, and the
+page widens by nothing at 390.
+
 **The replay** (`/replay`, `/replay/<slug>`). Activity's third screen: `/admin/replay`
-lists the bundles, and `/admin/replay/<slug>` plays one. It answers «how does the
-memory work» by playing a bundle's logs as events over the map's stars.
+is the gallery — every base a card with a still of its own galaxy, the whole card
+the way into its replay, the bases as a list under it — and `/admin/replay/<slug>`
+plays one. It answers «how does the memory work» by playing a bundle's logs as
+events over the base's galaxy.
+
+The field is the still's, as the gallery's card and the 3D view show it: the
+link graph's stars — and a ghost for each concept written in the window and gone
+since — laid out by the house's own layout in the module worker, projected at the
+rest view, the linked stars' ball framed as the 3D view frames it. The stars are
+the still's, each with one soft halo; the lines are the poster's ink, a pixel wide,
+in two bands by depth. The stage is the poster's in both schemes, and the base's
+own sky is on it, its nebulae at their own lightness; the ground is made once for
+a size and a scheme, and a frame draws it as it is. Nothing is laid out in the
+page's thread and nothing is painted at rest.
 
 | what | where it comes from | what is drawn |
 |---|---|---|
-| a star, its lines | the bundle's link graph, as the map draws it | the field at rest before the first event |
-| a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | an orb from the actor's mark to the star; the star is born at its first write |
-| a delete | the change feed: `concept.delete` | the star fades to a hollow ring that stays |
-| a search | the query log: `created_at`, `hits`, `results` | an orb from the asking token's mark to the centre; there the concepts its row kept light up in their order, the first brightest and the longest |
+| a star, its lines | the bundle's link graph | the field at rest, seen from the rest view |
+| a write | the change feed: `concept.put`, `concept.edit`, `concept.deprecate` | a comet from the actor's mark to the star: a head in the actor's colour, a tail fading behind it; the star flares as the comet lands — it swells and a ring leaves it — and is born at its first write, growing from nothing |
+| a delete | the change feed: `concept.delete` | a comet, then the star shrinks to nothing and leaves its hollow ring |
+| a search | the query log: `created_at`, `hits`, `results` | a comet from the asking token's mark to the centre — where the rest view's camera looks; a pulse leaves it, and there the concepts its row kept light up in their order, the first brightest and the longest, each with its ray and its ring |
+| a read | the journal: `at`, `token_id`, `target` — the key of the concept its read found | a beam from the asking token's mark straight to the concept's star, and the star glows in the actor's colour; to the centre alone when the star is not drawn |
+| a hop, a refined ask | the link graph's links; the earlier search's hits of the same walk | a thread along the link, fading over the four events after; a smaller, brighter pulse, the hits the two searches do not share dimmed |
 | a task's row, an import | the change feed | the list alone |
 
+- A search is this base's alone: a row of the query log that names the base,
+  or one that names none — a search over every base the token is granted —
+  where one of its hits is of the base. A search that found nothing is an event
+  of no base; `results` is the row's own figure under each base, and the hits,
+  answered and unlinked are the base's.
+- An event is drawn to be seen over the galaxy: a comet's head is three and a
+  half pixels, a flare's ring travels from the star to five radii and ten pixels
+  beyond it, and a star the frame has written keeps its halo at three times its
+  alpha, cooling to one over the eight events after — where the memory was written
+  lately reads warm. The glow is the frame's, not the clock's: a step back or a
+  jump shows what the frame says.
+- The screen opens on the frame before the first event: the counters at zero and
+  the scrubber at its left end. Play plays from the first event.
+- While the page stands and nothing moves, the field turns about the linked
+  stars' centre, one turn in four minutes, until the first input — the pointer
+  over the canvas, a key of it or a control — and then it stays still; «Turn»
+  starts it again. The pointer does not turn the field: a star under it stands
+  still to be read and clicked. Under reduced motion it never turns, and the
+  button is not there.
 - The clock walks the events, not the hours: the frame is «the memory after event
   k», and the date beside the scrubber is that event's.
-- No model is called and no embeddings are read. A query's text is never kept by
-  the screen and never drawn.
+- The pace is cinematic: the window plays in about a minute. The events a second
+  are the greater of one and the count of the events over sixty — fifty events at
+  one a second, two thousand at thirty-three — and that is the default speed; the
+  control offers its half, it and four times it, each named by its events a second,
+  and says the window's length at the speed chosen in words: about a minute, two
+  minutes, a quarter of a minute.
+- A control «Agent» stands in the row of the Window select: «all agents» — the
+  default — or one of the model's actors, the busiest first: a token by its
+  name, and two entries of their own — the console's own searches and the
+  writes without an actor. With one chosen the stage's timeline is that
+  agent's events alone: the clock walks them, the figures count them, the
+  caption and the ask card keep their rules among them, and the ring shows that
+  agent's mark alone. The filter is the model's, never the scene's: the galaxy,
+  its layout and the engine stand as they were — a star another agent wrote in
+  the window is drawn from the first frame, as one written before it. No read
+  is added and none is asked again: the events are in memory after the load,
+  and the choice lives in the page's memory — no storage, no address. A window
+  that does not carry the agent chosen shows «all agents». On a narrow page
+  the row wraps and each select takes a line of its own.
+- Over the stage an event is said in words, one line replaced at each event, in the
+  page's display type at an `h2`'s size on a wash of the poster: what happened —
+  born, written, deleted, searched, or no answer to a search —, the concept's title
+  or its path, the actor and the time. A search says what was asked: the first
+  forty characters of its query, an ellipsis where it was cut, before the mode
+  and the count. A long title is cut with an ellipsis; the list under the stage
+  has it whole.
+- The end holds: when the last event lands the frame stays two seconds with its glow
+  cooling, and the caption says «The end of the window · N events · M writes · K
+  searches». Play at the end starts over. The end waits for the last landing: a Next on
+  the last event, or a pause in its flight, says the event in words until its comet is
+  down — under reduced motion, where an event lands at once, at once. A Next on the
+  last event ends the window as a play does: the hold begins at its landing, and a
+  camera that followed goes home. A scrub to the last event holds nothing — its frame
+  is the scrubber's, and the camera stays.
+- The frame at rest is the in-order one, as the scrubber builds it. At the top speed,
+  where the 96 comets are all in flight, an event lands at once; a write or a delete
+  whose comet lands after a later event of its star changes no star — the star stays
+  hollow, or written — and a landing after any later event, a feed row's too, is out
+  of order: the frame is built again in order, in one pass, when the last comet lands
+  at rest. The comets and the flares are kept.
+- «Follow», beside «Turn», is the engine's alone and off by default: on, the camera
+  glides to each event's star with its neighbourhood — as a star opened is framed,
+  without the reader — and a search frames the centre; it returns to the rest view
+  when the play ends — by a Next on the last event too — or a pause lasts two seconds.
+  A clock that is replaced takes its pending return with it: nothing reframes the
+  engine that comes next. The glide is the engine's own, 700 ms. Under reduced motion
+  the toggle is not there, and nothing follows; on the still's field it is not there
+  either. When the preference turns on while it follows, it goes off: the camera is
+  back at the rest view and the return of a pause is forgotten.
+- A search is said in the console's words — «Searched · word · 8 answered», «vector»,
+  and «word and vector» for the hybrid — never in the log's names; a reranker's
+  `+rerank` says who ordered the answer and is no leg — the words are the base mode's.
+- No model is called and no embeddings are read. A query's text is drawn in the
+  ask card and the caption alone — a text node, its whole text in the card's
+  `title` — and reaches no log, no error and no other screen of the Replay.
+- The ask card stands under the stage while a search is on stage: what capsa
+  sent and what the agent asked for, on one card. It is the latest search at or
+  before the event that landed, in that event's walk — the event as the frame
+  recorded its landing, never the count of the events it has taken, so a
+  search whose comet is in flight waits for its landing — and a search's card
+  stays while the walk's next events land, until another search of the walk
+  or an event of another walk comes on stage; an event of no walk, or one
+  before the first search of its walk, has none, and at the end of the window
+  the last search's card stays beside the summary. The head is the ask — the whole text,
+  cut at two lines with an ellipsis —, and under it a line of its own: the
+  mode's word, «N answered», the actor and the time, a time never broken in
+  two; under them the documents the search was answered with, in their order: the
+  rank, the title from the link graph (the last segment of the path for a
+  concept without one) and the path as its id, in segments as the Journal draws
+  it; the row is a link to the concept in Browse for a document the link graph
+  holds that is not deleted, and a row without a link for any other. «fetched»
+  marks a document the same walk read after the search — by its star, or by its
+  path when the graph does not hold it — as any of its reads lands: the mark
+  is a read's landing and never the frame's count, so a document whose every
+  read is still in flight marks nothing, and a later read landing marks it
+  while the first is in flight. A concept the link graph
+  does not hold — gone, or left out of a truncated graph — is a row of its path
+  alone, marked, and links nothing; a ghost is marked deleted. The list is
+  bounded to its first twenty hits, «+N more» after them; at 390 the card is the
+  stage's width and its list scrolls inside a bounded height. The card is a
+  memo component: it renders when the search on stage changes and when a read
+  of a listed document lands, never per frame; its one short fade is the page's
+  rule's, none under reduced motion.
 - A search is placed by the bundle's id, since that is what a logged search names;
   a row that searched every bundle is every screen's.
 - A search with no concept of its row in the frame lights the centre alone, with
@@ -1002,6 +1796,36 @@ memory work» by playing a bundle's logs as events over the map's stars.
   nothing fades. A hidden tab pauses the clock.
 - The list under the canvas is the same frame as text: the last twenty events,
   oldest first, so the screen reads without a canvas.
+- An agent's walk is drawn over the same events. A read — a call that asked for
+  one document, kept by the journal as the key of the concept its read found —
+  is an event of the model, counted in REQUESTS beside WRITES and SEARCHES: no
+  write and no search, counted as a write is: the frame takes a read when its
+  beam lands. It is a beam, a thin bright stroke from the actor's mark
+  straight to the star asked for (the arc toward the camera is a comet's, a
+  write's), and to the centre when the frame has not drawn the star — born
+  later, or gone. The star lights in the actor's colour and keeps a soft glow
+  until the walk's next event or five seconds of the clock, whichever comes
+  first. A walk is a token's events with gaps under five minutes. When the same
+  token reads a concept linked to one it read before in the same walk, the link
+  between the two stars lights: a thread brighter than the lines, fading over
+  the four events after. A search by the same token after an earlier one in the
+  walk is a refined ask — a smaller, brighter pulse — and the hits it shares
+  with the earlier search keep their light while the rest dim.
+- The journal is read as the feed is: by its cursor, oldest first, twenty pages
+  at most, the pages that end at the head when more wait. A session it is not
+  answered to plays no read, and one line says so.
+- The event is said in words over the stage — asked for a document, read along a
+  link, searched again refined —, identifiers alone: a query's text is on no
+  event, and a search's mode is said as the Search page names its legs, a
+  refined ask's too. Under the events' list a line a walk: the agent, its span, its
+  searches, its documents, its hops and its refined asks — the newest twenty.
+- Under reduced motion a read lights its star and a hop its link with no flight,
+  as the events do: the glow keeps until the walk's next event and does not fade.
+
+- A card of `/replay`'s gallery carries a cover — the Replay's own mark: the base's
+  sky under its stars and three comets on their way to three stars, in colours made
+  from the sky's hue — drawn by the still's painter through one flag of its state
+  (`cover`, the base's name); a card of `/map` is unchanged.
 
 Its empty states: a log with no event says «No event in the window»; a bundle with
 no current or deprecated concept says there is nothing to draw and where its tasks
@@ -1074,7 +1898,7 @@ Every drive checks:
 - dark mode;
 - the AA contrast over every text against its effective background in both modes,
   4.5:1 and 3:1 for large text;
-- one `h1`, no skipped heading, every button named, the targets 24px or more;
+- one `h1`, no skipped heading, every button named, the targets 24px or more — a select, a button whatever its class, and the label of a checkbox's or a radio's box stand at it by one base rule of `styles.css` (the token `--target-min`), and a link in a sentence is exempt at its line's height;
 - no storage holding anything sensitive;
 - no console error beyond the failures a check provokes;
 - that every check is an assertion, a failure saving a screenshot;
@@ -1101,15 +1925,23 @@ What each drive covers, and what no drive has run:
 What no drive has run:
 
 - Search: a vector leg through a real model's endpoint.
+- The Replay's export: a look on a live instance on 2026-12-23 (the Later drives below);
+  the look at 1024 and 768, in the dark scheme and against a stub is not measured.
 - The state: the line after a model switch, the poll's pause in a hidden tab, the
   page without JavaScript.
 - Tokens and bundles: a 400 on a delete; a copy a browser writes.
 - The map: a stub of the routes; the keyboard alone.
 - The pulse: the AA gate; a listing cut at its page against a live server.
+- Reads: no drive has run.
+- Eval: no drive has run.
+- Duplicates: no drive has run.
 - Plugins: no drive has run; the look at 1440 and 390, in both themes, is not
   measured.
 - The sky and the constellations: the look at 1440 and 390, in both schemes,
   and whether the names can be read, is not measured.
+- The Replay's 2D scene: no drive has run; the look at 390 and in the dark
+  scheme, a frame's time of either scene and a real refusal of WebGL 2 are not
+  measured.
 
 Later drives, each on its own stand and apart from the counts above, all on a
 loaded host (upper bounds, not latencies): the palette at 1440, 820 and 390 on
@@ -1118,7 +1950,10 @@ gate, 898 stars and 534 lines settling in 1.59–1.63 s after the navigation; th
 pulse on 2026-12-06, 122 checks, drawn 215–271 ms after the navigation; the
 compare of the versions on 2026-12-12, 116 checks at 1440, 390, 360 and in
 the dark mode, with the reader's boxes the same to a tenth as `main`'s when the
-compare is closed.
+compare is closed; the Replay's export on 2026-12-23, a look with headless Chromium and
+swiftshader over the branch's binary, not a drive's assertions: a GIF of the 3D stage
+drawn frame by frame (66 frames, none blank, 54 of them distinct), a GIF of the 2D
+stage, a video vp9 written, the status lines, 1440 and 390.
 
 ## Visual checks
 

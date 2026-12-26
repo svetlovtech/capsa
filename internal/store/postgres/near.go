@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/okf"
 )
 
 // The near edges: for each concept, the three concepts of its bundle nearest to it by the meaning of their chunks.
@@ -200,12 +199,22 @@ func nearTargetsOf(rows *sql.Rows, src int64) (targets []nearTarget, read int, e
 
 // nearStatement is the pass's second statement for one concept: its text and its parameters. key is the vector the
 // first statement read, as the server printed it — nil when the concept has none — and own its chunk count.
+//
+// The key is asked whether it is the zero vector by the sum of its squares, in double precision: in float4 the
+// square of a tiny component underflows and that of a large one overflows, and the server refuses the statement
+// (SQLSTATE 22003). Every component a stored vector can hold squares in double precision. The key is then made
+// a unit vector in double precision before the distance is taken, by pgvector's l2_normalize: the sum of the
+// squares and the division are its own, in double precision. The cosine distance over vector accumulates the
+// squared norms in float4: the norm of a key with a large component overflows there, and every neighbour got the
+// score 0 (measured 2026-12-16 on pgvector 0.8.7, where l2_normalize makes [1, 1e30, 0] into [1e-30, 1, 0]).
 func (s *Store) nearStatement(c nearWaiting, model string, key sql.Null[string], own int) *stmt {
-	q := &stmt{args: []any{c.id, c.version, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}}
+	current, neverCurrent := s.currentLists()
+	q := &stmt{args: []any{c.id, c.version, model, current, neverCurrent}}
 	k := q.param(keyOrNull(key))
-	dist, wide, keyed, vector := `k.embedding <=> `+k+`::vector`, ``, ``, k+`::vector`
+	// dist is taken from the unit key of the CTE `unit` — m.key — never from the key as it was read.
+	dist, wide, keyed, vector := `k.embedding <=> m.key`, ``, ``, k+`::vector`
 	if s.dim > 0 {
-		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> %s::vector`, s.dim, k)
+		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> m.key`, s.dim)
 		wide = fmt.Sprintf(` AND vector_dims(k.embedding) = %d`, s.dim)
 		keyed = fmt.Sprintf(` AND vector_dims(%s::vector) = %d`, k, s.dim)
 	}
@@ -217,14 +226,20 @@ ready AS (
 	FROM chunks k JOIN src ON k.concept_id = src.id
 ),
 keyed AS (
-	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AND (SELECT sum(x * x) > 0 FROM unnest(` + k + `::vector::real[]) AS x) AS yes
+	SELECT ` + vector + ` IS NOT NULL` + keyed + ` AS stands,
+		(SELECT sum(x::double precision * x::double precision) FROM unnest(` + k + `::vector::real[]) AS x) AS square
+),
+unit AS (
+	SELECT l2_normalize(` + k + `::vector) AS key
+	FROM keyed m
+	WHERE m.stands AND m.square > 0
 ),
 hits AS (
 	SELECT t.id, 1 - (` + dist + `) AS score
-	FROM keyed m CROSS JOIN src s
+	FROM unit m CROSS JOIN src s
 	JOIN concepts t ON t.bundle_id = s.bundle_id
 	JOIN chunks k ON k.concept_id = t.id
-	WHERE m.yes AND t.status = ANY($4::text[]) AND t.type <> $5 AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
+	WHERE t.status = ANY($4::text[]) AND t.type <> ALL($5::text[]) AND k.embedding IS NOT NULL AND k.embedding_model = $3` + wide + `
 	ORDER BY ` + dist + `
 	LIMIT ` + strconv.Itoa(own+nearAsk) + `
 ),
@@ -321,10 +336,11 @@ func (s *Store) NearOf(ctx context.Context, conceptID int64, model string, limit
 	q := `SELECT c.near_queued IS NOT NULL OR c.near_model IS DISTINCT FROM $2, t.path, t.data->>'title', e.score
 		FROM concepts c
 		LEFT JOIN near_edges e ON e.src_id = c.id AND e.embedding_model = $2
-		LEFT JOIN concepts t ON t.id = e.dst_id AND t.status = ANY($3::text[]) AND t.type <> $4
-		WHERE c.id = $1
+		LEFT JOIN concepts t ON t.id = e.dst_id AND t.status = ANY($3::text[]) AND t.type <> ALL($4::text[]) AND t.deleted_at IS NULL
+		WHERE c.id = $1 AND c.deleted_at IS NULL
 		ORDER BY e.score DESC, t.path`
-	args := []any{conceptID, model, []string{okf.StatusDraft, okf.StatusStable}, okf.TaskType}
+	current, neverCurrent := s.currentLists()
+	args := []any{conceptID, model, current, neverCurrent}
 	if limit > 0 {
 		q += ` LIMIT $5`
 		args = append(args, limit)
@@ -369,4 +385,93 @@ func (s *Store) CountNearWaiting(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("count near waiting: %w", mapErr(err))
 	}
 	return n, nil
+}
+
+// nearPairsSQL is the one statement of a page of a base's duplicates: the base's near edges the identity made,
+// joined to both ends — neither in the trash, both asked the store's lists, as NearOf asks them —, folded by the
+// pair of their ids into one row a pair with the better of the two weights and whether the edge stands each way;
+// the figures in the same read, over every pair whatever the page; and the page's rows under the bound after the
+// cursor, one more than the limit to learn whether a page follows. The order is the weight descending, then the two
+// paths. It selects no data: no title and no line of a body is read. The score is answered twice — as the real the
+// row holds and as the server prints it, for the cursor. The page joins the figures' one row on true: they stand on
+// every row the statement answers, and on one row alone where the page is empty. Each path is answered with its own
+// version and status — the two are chosen by the path's order, never by the edge's ids, which order otherwise: a
+// pair's ids are the lower first, and the path that orders first may be the higher id's. The parameters: the base,
+// the identity, the two lists, whether a cursor stands (without one the page starts at the head), and then its
+// score, its two paths, and the limit.
+const nearPairsSQL = `WITH edges AS (
+	SELECT LEAST(e.src_id, e.dst_id) AS lo, GREATEST(e.src_id, e.dst_id) AS hi, e.score
+	FROM near_edges e
+	JOIN concepts s ON s.id = e.src_id
+	JOIN concepts t ON t.id = e.dst_id
+	WHERE s.bundle_id = $1 AND e.embedding_model = $2 AND s.deleted_at IS NULL AND t.deleted_at IS NULL
+		AND s.status = ANY($3::text[]) AND s.type <> ALL($4::text[])
+		AND t.status = ANY($3::text[]) AND t.type <> ALL($4::text[])
+), pairs AS (
+	SELECT lo, hi, MAX(score) AS score, COUNT(*) = 2 AS mutual FROM edges GROUP BY lo, hi
+), ranked AS (
+	SELECT p.score, p.mutual, LEAST(a.path, b.path) AS a, GREATEST(a.path, b.path) AS b,
+		CASE WHEN a.path <= b.path THEN a.version ELSE b.version END AS a_version,
+		CASE WHEN a.path <= b.path THEN a.status ELSE b.status END AS a_status,
+		CASE WHEN a.path <= b.path THEN b.version ELSE a.version END AS b_version,
+		CASE WHEN a.path <= b.path THEN b.status ELSE a.status END AS b_status
+	FROM pairs p JOIN concepts a ON a.id = p.lo JOIN concepts b ON b.id = p.hi
+), page AS (
+	SELECT * FROM ranked
+	WHERE NOT $5::boolean OR score < $6::text::real OR (score = $6::text::real AND (a > $7 OR (a = $7 AND b > $8)))
+	ORDER BY score DESC, a, b LIMIT $9
+)
+SELECT f.total, f.mutual, p.a, p.b, p.score, p.score::text, p.mutual, p.a_version, p.a_status, p.b_version, p.b_status
+FROM (SELECT COUNT(*)::bigint AS total, (COUNT(*) FILTER (WHERE mutual))::bigint AS mutual FROM pairs) f
+LEFT JOIN page p ON true
+ORDER BY p.score DESC, p.a, p.b`
+
+// NearPairs answers one page of a base's duplicates in one read: the pairs of near documents, the heaviest first,
+// with how many pairs stand and how many both ways. The two directions of an edge are folded into one row; a
+// concept in the trash is at neither end; an end is a current concept by the store's lists. A cursor of the page's
+// own is followed — its score as the server printed it — and one row more than the limit says where the next page
+// starts. Nothing is written: no audit row and no query log. The answer's rows are never nil.
+func (s *Store) NearPairs(ctx context.Context, q store.NearPairsQuery) (*store.NearPairsPage, error) {
+	const op = "near pairs"
+	limit := q.Limit
+	if limit <= 0 || limit > store.NearPairsLimit {
+		limit = store.NearPairsLimit
+	}
+	current, neverCurrent := s.currentLists()
+	after, score, a, b := false, "", "", ""
+	if q.After != nil {
+		after, score, a, b = true, q.After.Score, q.After.A, q.After.B
+	}
+	rows, err := s.db.QueryContext(ctx, nearPairsSQL, q.BundleID, q.Model, current, neverCurrent, after, score, a, b, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	out := &store.NearPairsPage{Pairs: []store.NearPair{}}
+	for rows.Next() {
+		var p struct {
+			a, b, scoreText, aStatus, bStatus sql.Null[string]
+			score                             sql.Null[float64]
+			mutual                            sql.Null[bool]
+			aVersion, bVersion                sql.Null[int64]
+		}
+		if err = rows.Scan(&out.Total, &out.Mutual, &p.a, &p.b, &p.score, &p.scoreText, &p.mutual, &p.aVersion, &p.aStatus, &p.bVersion, &p.bStatus); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+		}
+		if !p.a.Valid {
+			continue // the page is empty: the figures' row alone
+		}
+		out.Pairs = append(out.Pairs, store.NearPair{A: p.a.V, B: p.b.V, Score: float32(p.score.V), Both: p.mutual.V,
+			VersionA: int(p.aVersion.V), StatusA: p.aStatus.V, VersionB: int(p.bVersion.V), StatusB: p.bStatus.V, ScoreText: p.scoreText.V})
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
+	}
+	if len(out.Pairs) > limit {
+		// One row more than the limit stood: another page follows, from the last row kept.
+		last := out.Pairs[limit-1]
+		out.Next = &store.NearPairsCursor{Score: last.ScoreText, A: last.A, B: last.B}
+		out.Pairs = out.Pairs[:limit]
+	}
+	return out, nil
 }

@@ -38,7 +38,7 @@ func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug
 }
 
 // task returns the concept at path, which must be a Task; the concept is read by its key, alone.
-func (s *Service) task(ctx context.Context, repo store.Store, b *store.Bundle, conceptPath string) (*store.Concept, error) {
+func (s *Service) task(ctx context.Context, repo store.Concepts, b *store.Bundle, conceptPath string) (*store.Concept, error) {
 	c, err := repo.GetConceptOf(ctx, b, NormalizePath(conceptPath))
 	if err != nil {
 		return nil, wrap("get task", err)
@@ -62,6 +62,11 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 		c, err := s.task(ctx, repo, b, conceptPath)
 		if err != nil {
 			return nil, err
+		}
+		// A task addressed to an account is its addressee's and nobody's else: the caller's account is the one
+		// the token was made for, and a token of the installation has none.
+		if c.Assignee != "" && c.Assignee != tok.UserLogin {
+			return nil, fmt.Errorf("%w: %s is addressed to %s", ErrForbidden, c.Path, c.Assignee)
 		}
 		lease, has, err := repo.GetTaskLease(ctx, c.ID)
 		if err != nil {
@@ -119,7 +124,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 		if err != nil {
 			return nil, err
 		}
-		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
+		got, ok, err := repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.UserLogin, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 		if err != nil {
 			return nil, wrap("claim next task", err)
 		}
@@ -152,7 +157,7 @@ func claimable(c *store.Concept, lease *store.TaskLease) error {
 }
 
 // checkReady refuses a task whose dependencies are not all done.
-func (s *Service) checkReady(ctx context.Context, repo store.Store, c *store.Concept) error {
+func (s *Service) checkReady(ctx context.Context, repo store.Links, c *store.Concept) error {
 	deps, err := repo.ListDependsOn(ctx, []int64{c.ID})
 	if err != nil {
 		return wrap("check dependencies", err)
@@ -189,6 +194,12 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
+	// The addressee is judged again on this read, made under the lease: a task assigned to another account between
+	// the caller's read and the lease is not the caller's, and the claim is undone as a task no longer claimable is.
+	if c.Assignee != "" && c.Assignee != tok.UserLogin {
+		s.undoClaim(ctx, repo, b, c.ID, c.Path, tok)
+		return nil, fmt.Errorf("%w: %s is addressed to %s", ErrForbidden, c.Path, c.Assignee)
+	}
 	v, _, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
 		inBundle(b), justRead(c), auditAs(store.ActionTaskClaim, withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
@@ -204,7 +215,7 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 // failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation. The
 // base may have moved between the lease's taking and the status write — the task is gone from the home's rows
 // then —: the home's store answers ErrMoved and the lease is released in the base's database.
-func (s *Service) undoClaim(ctx context.Context, repo store.Store, b *store.Bundle, conceptID int64, conceptPath string, tok *store.Token) {
+func (s *Service) undoClaim(ctx context.Context, repo store.Tasks, b *store.Bundle, conceptID int64, conceptPath string, tok *store.Token) {
 	ctx = context.WithoutCancel(ctx)
 	_, err := repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
 	if errors.Is(err, store.ErrMoved) {
@@ -365,14 +376,14 @@ func (e taskHeldError) Error() string {
 func (e taskHeldError) Is(target error) bool { return target == ErrForbidden }
 
 // leaseLost explains why a renewal found no live lease of this token.
-func (s *Service) leaseLost(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+func (s *Service) leaseLost(ctx context.Context, repo store.Tasks, c *store.Concept, tok *store.Token) error {
 	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return wrap("get task lease", err)
 	}
 	switch {
 	case !has:
-		return fmt.Errorf("%w: %s", ErrTaskNotClaimed, c.Path)
+		return fmt.Errorf("%w: %s; claim it again", ErrTaskNotClaimed, c.Path)
 	case lease.TokenID != tok.ID:
 		return heldByAnother(c.Path, lease.Holder)
 	default:
@@ -385,7 +396,7 @@ func (s *Service) leaseLost(ctx context.Context, repo store.Store, c *store.Conc
 // the reason that released it. The status may have been written in the base's database — the base was
 // moved after the task was read, or while the write waited — while repo is the home's: the home answers ErrMoved
 // at the registry's row, found by the base's id, and the lease is released there (releaseMoved).
-func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, b *store.Bundle, c *store.Concept, tok *store.Token, reason string) {
+func (s *Service) releaseQuietly(ctx context.Context, repo store.Tasks, b *store.Bundle, c *store.Concept, tok *store.Token, reason string) {
 	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), b.ID, c.ID, tok.ID)
 	if errors.Is(err, store.ErrMoved) {
 		gone, err = s.releaseMoved(ctx, b, c.ID, tok)
@@ -400,7 +411,7 @@ func (s *Service) releaseQuietly(ctx context.Context, repo store.Store, b *store
 
 // leaseTaken explains a task write refused because another token held the lease when it ran: the
 // row names the holder — or is gone, and the task is free again.
-func (s *Service) leaseTaken(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+func (s *Service) leaseTaken(ctx context.Context, repo store.Tasks, c *store.Concept, tok *store.Token) error {
 	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil {
 		return fmt.Errorf("%w: %s; the lease could not be read: %w", ErrLeaseExpired, c.Path, err)

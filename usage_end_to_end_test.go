@@ -3,7 +3,6 @@ package capsa
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +44,7 @@ func TestAProvidersCallsReachTheUsageRoute(t *testing.T) {
 	t.Cleanup(embeddings.Close)
 
 	st := teststore.StoreDim(t, dim)
-	m := usage.NewMeter(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := usage.NewMeter(nil, slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { _ = m.Close(context.Background()) })
 	cfg := &Config{EmbeddingsBaseURL: embeddings.URL, EmbeddingsModel: "m", EmbeddingsDim: dim, Meter: m}
 	m.Bind(st)
@@ -65,7 +64,7 @@ func TestAProvidersCallsReachTheUsageRoute(t *testing.T) {
 	assert.Equal(t, int64(1), calls, "the pass asked the endpoint once")
 
 	// The query: a search embeds what it was asked — one exchange more.
-	plaintext, tok, err := svc.CreateToken(t.Context(), "cli:admin", "e2e", []string{store.ScopeAdmin, store.ScopeRead}, nil)
+	plaintext, tok, err := svc.Tokens().CreateToken(t.Context(), "cli:admin", "e2e", []string{store.ScopeAdmin, store.ScopeRead}, nil)
 	require.NoError(t, err)
 	_, err = svc.Search(t.Context(), tok, &service.Query{Text: "the colour of the flag", Bundle: "usage-e2e", Limit: 3})
 	require.NoError(t, err)

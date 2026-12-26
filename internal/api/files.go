@@ -75,10 +75,8 @@ func (h *Handler) putFile(w http.ResponseWriter, r *http.Request) {
 // answer — a file cut short must not read as a whole one.
 func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 	slug, sum := r.PathValue("slug"), r.PathValue("sha256")
-	if err := h.existingBundle(r, slug); err != nil {
-		respond(w, nil, err)
-		return
-	}
+	// No read of the door before the service's: GetFile takes the token and asks the restriction itself
+	// (visible), so the bundle is read once, there — an unknown base and a foreign one 404 alike.
 	meta, rc, err := h.svc.GetFile(r.Context(), adminToken(r), slug, sum)
 	if err != nil {
 		respond(w, nil, fileError(err, 0))
@@ -132,9 +130,9 @@ func fileError(err error, limit int64) error {
 	switch {
 	case errors.As(err, &over):
 		return err
-	case errors.Is(err, store.ErrBlobHash), errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, service.ErrBlobHash), errors.Is(err, io.ErrUnexpectedEOF):
 		return &httpx.StatusError{Code: http.StatusBadRequest, Message: "the stream ended before the length it declared, or gave other bytes than its hash names; nothing was stored"}
-	case errors.Is(err, store.ErrBlobInvalid):
+	case errors.Is(err, service.ErrBlobInvalid):
 		return &httpx.StatusError{Code: http.StatusBadRequest, Message: err.Error()}
 	case errors.Is(err, service.ErrUnsupportedFile):
 		return &httpx.StatusError{Code: http.StatusUnsupportedMediaType, Message: err.Error()}

@@ -63,7 +63,8 @@ func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore Factory) {
 	require.Len(t, page, 2)
 	assert.Equal(t, []string{pathA1, pathA2}, listed(page))
 	assert.Equal(t, store.ConceptSummary{BundleID: kb.ID, Path: pathA1, Type: typeNote, Title: pathA1, Description: "note a/1",
-		Status: okf.StatusStable, Version: 3, UpdatedAt: page[0].UpdatedAt}, page[0], "the bundle's uuid is the concept's own property")
+		Status: okf.StatusStable, Version: 3, UpdatedAt: page[0].UpdatedAt, BodyHead: "body " + pathA1}, page[0],
+		"the bundle's uuid is the concept's own property, and the head is the row's: the body as the seed stores it")
 	assert.False(t, page[0].UpdatedAt.IsZero(), "the write's time")
 
 	for _, tc := range []struct {
@@ -137,6 +138,38 @@ func listConceptsShowCurrentKnowledgeInByteOrder(t *testing.T, newStore Factory)
 	rows, err = r.ListConceptsPage(ctx, "kb", pathOld, "", nil, 0, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{pathOld}, listed(rows))
+}
+
+// A type whose concepts are never current knowledge is left out of the listing's default, whatever status one
+// stands at: a Task stored at stable — which an absent status reads as — is not current knowledge, and the
+// listing's statuses alone let it through. Asked for the not-current, the listing shows every type — the export
+// walks that page. The twin of the Tasks — a Note beside them — is listed, so an answer without a Task is the
+// type's doing.
+//
+//nolint:thelper // a test lifted as it was, run as the body of its own subtest
+func aTaskIsLeftOutOfTheDefaultListing(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	specs := []conceptSpec{
+		{path: "tasks/open", typ: okf.TaskType, status: okf.TaskOpen},
+		{path: "tasks/stable", typ: okf.TaskType, status: okf.StatusStable},
+		{path: "notes/twin", typ: typeNote, status: okf.StatusStable},
+		{path: "notes/old", typ: typeNote, status: okf.StatusDeprecated},
+	}
+	for i := range specs {
+		seedFull(t, r, kb, &specs[i])
+	}
+	rows, err := r.ListConceptsPage(ctx, "kb", "", "", nil, 0, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/twin"}, listed(rows), "the default: the twin alone")
+	assert.Empty(t, mustList(t, r, "kb", "tasks/"), "under the Tasks' own prefix too")
+	rows, err = r.ListConceptsPage(ctx, "kb", "", "", nil, 0, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/old", "notes/twin", "tasks/open", "tasks/stable"}, listed(rows), "the not-current asked: every type, the export's door")
+	typed, err := r.ListConceptsByType(ctx, "kb", okf.TaskType, store.TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, typed, 2, "a type named is asked positively")
 }
 
 // A listing without a limit of its own reads page after page until the

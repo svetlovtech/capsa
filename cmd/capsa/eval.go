@@ -75,7 +75,7 @@ func newEvalScoreCmd(_ *cli) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
+	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold[, passage: {heading, fact}]}")
 	f.StringVarP(&out, "out", "o", "", "also write the document to this file")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	return cmd
@@ -244,7 +244,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&in.corpus, "corpus", "", "the bundle's directory, imported under --slug (optional with --no-import: --slug names what is stored)")
-	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
+	f.StringVar(&in.questions, "questions", "", "the question set: a JSON list of {id, question, category, gold[, passage: {heading, fact}]}")
 	f.StringVar(&in.slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>; required with --no-import and no --corpus)")
 	f.StringVarP(&in.mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model), "+eval.ModeHybrid+" (both, fused by reciprocal rank — the server's default) or "+eval.ModeFTS+" (the words, no endpoint)")
 	f.StringVar(&in.rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL, asked for on every question whatever CAPSA_RERANK_VECTOR says; "+noRerank+" for none (default: as configured)")
@@ -261,13 +261,14 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&in.baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/benchmark.md, \"What these figures are\")")
 	f.IntVar(&in.contextTokens, "context-tokens", 0, "with --baseline "+eval.BaselineFull+": the answering model's context window, in tokens — the concepts are taken longest first until it is full")
 	f.StringVar(&in.raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
+	f.StringVar(&in.cases, "cases", "", "the reviewed set of the base, by its slug: its stored cases are the questions, each asked in the mode it was kept in and judged by its file and section, in place of --questions; each case's result is written back and the regressed are listed; with no --corpus the bundle is asked as it stands")
 	return cmd
 }
 
 type evalRunFlags struct {
-	corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, prior, baseline string
-	limit, contextTokens                                                               int
-	wrap, noImport, allowSecrets, restrict                                             bool
+	corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, prior, baseline, cases string
+	limit, contextTokens                                                                      int
+	wrap, noImport, allowSecrets, restrict                                                    bool
 }
 
 // evalRun is one `eval run` in progress.
@@ -312,6 +313,10 @@ func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, f
 		return nil, nil, err
 	}
 	r.base = base
+	if r.flags.cases != "" && r.flags.corpus == "" {
+		// The reviewed set names the base: with no directory the bundle is asked as it stands.
+		r.flags.noImport = true
+	}
 	if err := r.readInputs(c); err != nil {
 		return nil, nil, err
 	}
@@ -330,6 +335,9 @@ func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, f
 }
 
 func (in *evalRunFlags) checkFlags(base string, changed func(string) bool) error {
+	if err := in.checkCases(base, changed); err != nil {
+		return err
+	}
 	if err := in.checkBaseline(base, changed); err != nil {
 		return err
 	}
@@ -337,6 +345,25 @@ func (in *evalRunFlags) checkFlags(base string, changed func(string) bool) error
 		return err
 	}
 	return in.checkSearch()
+}
+
+// checkCases: the reviewed set is asked in place of a question file, each case in the mode it was
+// kept in, and measures the product's own arm; it names the base, so --slug is not given with it.
+func (in *evalRunFlags) checkCases(base string, changed func(string) bool) error {
+	if in.cases == "" {
+		return nil
+	}
+	switch {
+	case in.questions != "":
+		return usagef("--cases asks the reviewed set in place of --questions")
+	case changed("mode"):
+		return usagef("each case is asked in the mode it was kept in: --mode is not given with --cases")
+	case in.arm != "" || in.prior != "" || base != "":
+		return usagef("--cases measures the product's own arm: it takes no --arm, --prior or --baseline")
+	case changed("slug"):
+		return usagef("--cases names the base by its slug: --slug is not given with it")
+	}
+	return nil
 }
 
 func (in *evalRunFlags) checkBaseline(base string, changed func(string) bool) error {
@@ -359,14 +386,15 @@ func (in *evalRunFlags) shapesSearch(changed func(string) bool) bool {
 	return in.arm != "" || in.prior != "" || in.rerank != "" && in.rerank != noRerank || changed("mode") || changed("limit")
 }
 
-const evalRunNeedsCorpus = "eval run needs --corpus and --questions; with --no-import, --questions and --slug ask a bundle that is stored already"
+const evalRunNeedsCorpus = "eval run needs --corpus and --questions; with --no-import, --questions and --slug ask a bundle that is stored already; --cases asks a base's reviewed set, with --corpus or as it stands"
 
-// checkInputs: without a directory there is no default name for the bundle.
+// checkInputs: without a directory there is no default name for the bundle — and the reviewed set
+// names its base.
 func (in *evalRunFlags) checkInputs(base string) error {
 	switch {
-	case in.questions == "":
+	case in.questions == "" && in.cases == "":
 		return usagef("%s", evalRunNeedsCorpus)
-	case base != eval.BaselineNone && in.corpus == "" && (!in.noImport || in.slug == ""):
+	case in.cases == "" && base != eval.BaselineNone && in.corpus == "" && (!in.noImport || in.slug == ""):
 		return usagef("%s", evalRunNeedsCorpus)
 	}
 	return nil
@@ -449,10 +477,15 @@ func (r *evalRun) readInputs(c *cli) error {
 	if err := c.checkEmbeddingsEndpoint(&r.flags, r.base); err != nil {
 		return err
 	}
-	if r.questions, err = eval.LoadQuestions(r.flags.questions); err != nil {
-		return fmt.Errorf("eval run: %w", err)
+	if r.flags.cases == "" {
+		if r.questions, err = eval.LoadQuestions(r.flags.questions); err != nil {
+			return fmt.Errorf("eval run: %w", err)
+		}
 	}
-	if r.slug == "" && r.base != eval.BaselineNone {
+	switch {
+	case r.flags.cases != "":
+		r.slug = r.flags.cases
+	case r.slug == "" && r.base != eval.BaselineNone:
 		r.slug = eval.Slug(r.flags.corpus)
 	}
 	if r.split, err = loadSplit(r.flags.split); err != nil {
@@ -461,8 +494,10 @@ func (r *evalRun) readInputs(c *cli) error {
 	return checkGateSets(r.gates, r.split)
 }
 
+// A reviewed set asks each case in the mode it was kept in: the words answer a word case with no
+// embeddings endpoint, so the endpoint is asked of a vector arm alone.
 func (c *cli) checkEmbeddingsEndpoint(in *evalRunFlags, base string) error {
-	if base == "" && in.mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
+	if in.cases == "" && base == "" && in.mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
 		return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
 	}
 	return nil
@@ -505,7 +540,7 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
 		return nil, nil, nil
 	}
-	st, _, _, err := c.cfg.NewStore(cmd.Context())
+	st, _, _, err := c.openStore(cmd.Context(), &c.cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the database: %w", err)
 	}
@@ -595,7 +630,7 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 		Corpus: in.corpus, Questions: r.questions, Slug: r.slug, Mode: in.mode, Limit: in.limit, NoImport: noImport, Wrap: in.wrap,
 		AllowSecrets: in.allowSecrets, Restrict: in.restrict,
 		Actor: "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
-		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Shape: shape,
+		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Shape: shape, Cases: in.cases,
 		// The chunks the import left pending are embedded before a question is asked;
 		// the word search waits for no vector, so its note is not printed.
 		IndexStep: func(ctx context.Context) (eval.IndexStep, error) {
@@ -713,7 +748,7 @@ func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
 		cfg.RerankModel = rerank
 	}
 	ctx := context.Background()
-	st, _, _, err := cfg.NewStore(ctx)
+	st, _, _, err := c.openStore(ctx, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}

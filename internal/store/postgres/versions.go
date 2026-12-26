@@ -19,9 +19,11 @@ import (
 var importActors = []string{"cli", "cli:init"}
 
 // ListVersions lists the versions of a concept, newest first: each the write that made it, its content as
-// written. A concept that is not there has none.
+// written. A concept that is not there has none; one in the trash keeps them and shows none — a restore brings
+// the concept back with the versions the retention left it.
 func (s *Store) ListVersions(ctx context.Context, conceptID int64) ([]store.Version, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT version, actor, data, created_at FROM versions WHERE concept_id = $1 ORDER BY version DESC`, conceptID)
+	rows, err := s.db.QueryContext(ctx, `SELECT version, actor, data, created_at FROM versions v WHERE v.concept_id = $1
+		AND EXISTS (SELECT 1 FROM concepts c WHERE c.id = v.concept_id AND c.deleted_at IS NULL) ORDER BY version DESC`, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list versions: %w", mapErr(err))
 	}
@@ -72,7 +74,8 @@ func (s *Store) ListVersionsPage(ctx context.Context, conceptID int64, before, l
 // versionsPageHead is a page of the versions: the number, the actor, the size of the content, its hash and the
 // instant. The three bounds below are the page's: below a version, at most a count, both.
 const versionsPageHead = `SELECT version, actor, octet_length(data->>'content'), data->>'content_hash', created_at
-	FROM versions WHERE concept_id = $1`
+	FROM versions v WHERE v.concept_id = $1
+		AND EXISTS (SELECT 1 FROM concepts c WHERE c.id = v.concept_id AND c.deleted_at IS NULL)`
 
 const (
 	versionsPageAll     = versionsPageHead + ` ORDER BY version DESC`
@@ -81,11 +84,11 @@ const (
 	versionsPageBounded = versionsPageHead + ` AND version < $2 ORDER BY version DESC LIMIT $3`
 )
 
-// GetVersion returns one version of a concept, n, as it was written. A concept that is not there, or a version it
-// never had, is ErrNotFound.
+// GetVersion returns one version of a concept, n, as it was written. A concept that is not there, in the trash,
+// or a version it never had, is ErrNotFound.
 func (s *Store) GetVersion(ctx context.Context, conceptID int64, n int) (*store.Version, error) {
-	v, err := scanVersion(s.db.QueryRowContext(ctx,
-		`SELECT version, actor, data, created_at FROM versions WHERE concept_id = $1 AND version = $2`, conceptID, n).Scan)
+	v, err := scanVersion(s.db.QueryRowContext(ctx, `SELECT version, actor, data, created_at FROM versions v WHERE v.concept_id = $1 AND v.version = $2
+		AND EXISTS (SELECT 1 FROM concepts c WHERE c.id = v.concept_id AND c.deleted_at IS NULL)`, conceptID, n).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: version %d", store.ErrNotFound, n)
 	}
@@ -136,10 +139,51 @@ func (s *Store) ImportBases(ctx context.Context, conceptIDs []int64) (map[int64]
 	return bases, nil
 }
 
-// StoredHashes answers each concept of the bundle by path with its id and the content hash it stores: one read,
-// every row. An unknown bundle has none.
+// PruneVersions deletes at most limit versions that stand under keep, a concept at a time from its oldest: of
+// every concept the versions whose number is under version − keep + 1 go, and its newest keep stay, the current one
+// among them. Three stay besides, wherever they stand under the line: a version the newest an import wrote of its
+// concept — the next import decides by its content —, the version a review mark was left on, and a version a mark's
+// sources name. One statement, no audit row and no counter: a deleted version was not a change. keep under 1, or a
+// limit under 1, deletes nothing. The answer is how many went: a full page may leave more to the next pass.
+func (s *Store) PruneVersions(ctx context.Context, keep, limit int) (int, error) {
+	if keep < 1 || limit < 1 {
+		return 0, nil
+	}
+	out, err := s.db.ExecContext(ctx, pruneVersionsSQL, keep, limit)
+	if err != nil {
+		return 0, fmt.Errorf("prune versions: %w", mapErr(err))
+	}
+	gone, err := out.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("prune versions: %w", mapErr(err))
+	}
+	return int(gone), nil
+}
+
+// pruneVersionsSQL is the retention's one statement: the candidates ordered by the concept and its oldest first, cut
+// at a page. A concept with no version under the line gives none, and the walk of the index stops at the page.
+const pruneVersionsSQL = `DELETE FROM versions
+WHERE (concept_id, version) IN (
+	SELECT v.concept_id, v.version
+	FROM versions v
+	JOIN concepts c ON c.id = v.concept_id
+	WHERE v.version < c.version - $1 + 1
+	  AND NOT (v.imported AND NOT EXISTS (
+			SELECT 1 FROM versions i WHERE i.concept_id = v.concept_id AND i.imported AND i.version > v.version))
+	  AND NOT EXISTS (
+			SELECT 1 FROM review_marks m
+			WHERE m.bundle_id = c.bundle_id AND m.path = c.path AND m.note_version = v.version)
+	  AND NOT EXISTS (
+			SELECT 1 FROM review_marks m, jsonb_array_elements(m.sources) s
+			WHERE m.bundle_id = c.bundle_id AND s->>'path' = c.path AND (s->>'version')::integer = v.version)
+	ORDER BY v.concept_id, v.version
+	LIMIT $2)`
+
+// StoredHashes answers each concept of the bundle by path with its id, the content hash it stores and whether it
+// stands in the trash: one read, every row — a concept in the trash among them, since an import's file of its path
+// is written. An unknown bundle has none.
 func (s *Store) StoredHashes(ctx context.Context, bundleID string) (map[string]store.StoredConcept, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, path, content_hash FROM concepts WHERE bundle_id = $1`, bundleID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, path, content_hash, deleted_at IS NOT NULL FROM concepts WHERE bundle_id = $1`, bundleID)
 	if err != nil {
 		return nil, fmt.Errorf("stored hashes: %w", mapErr(err))
 	}
@@ -148,7 +192,7 @@ func (s *Store) StoredHashes(ctx context.Context, bundleID string) (map[string]s
 	for rows.Next() {
 		var c store.StoredConcept
 		var path string
-		if err := rows.Scan(&c.ID, &path, &c.Hash); err != nil {
+		if err := rows.Scan(&c.ID, &path, &c.Hash, &c.Trashed); err != nil {
 			return nil, fmt.Errorf("stored hashes: %w", mapErr(err))
 		}
 		out[path] = c

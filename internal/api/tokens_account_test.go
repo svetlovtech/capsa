@@ -23,7 +23,7 @@ func TestTheTokensRowsOfTheMatrix(t *testing.T) {
 		require.NoError(t, err)
 	}
 	member := func(login string, grants ...string) string {
-		_, err := svc.AddUserAs(t.Context(), actor, login, alicePassword, service.RoleUser, grants)
+		_, err := svc.Console().AddUserAs(t.Context(), actor, login, alicePassword, service.RoleUser, grants)
 		require.NoError(t, err)
 		return signIn(t, h, login, peer)
 	}
@@ -160,7 +160,7 @@ func TestTheTokensRowsOfTheMatrix(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, concepts("rea"), only, "").status, "restricted to the base named")
 	assert.Equal(t, http.StatusOK, call(t, h, methodGET, concepts("own"), both, "").status)
 
-	require.NoError(t, svc.SetUserBundles(t.Context(), actor, "reader", []string{"rea:read"}))
+	require.NoError(t, svc.Console().SetUserBundles(t.Context(), actor, "reader", []string{"rea:read"}))
 
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, concepts("own"), only, "").status, "the very next request: no base is left in view")
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, concepts("own"), both, "").status, "the base the account lost is as an unknown one")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/sdk"
 )
 
 // Staleness is checked after retrieval. A small page must still see matches
@@ -75,10 +76,10 @@ func TestStaleSearchSeesBeyondTheFirstPagePool(t *testing.T) {
 
 func TestStalePoolIsBoundedByTheConfiguredPage(t *testing.T) {
 	svc := New(nil, nil, nil, Config{MaxLimit: 12})
-	for _, keep := range []store.StaleFilter{store.StaleAny, store.StaleNamedAny} {
-		assert.Equal(t, 32, svc.candidateWidth(modeFTS, &Query{Stale: keep}, 8))
+	for _, keep := range []store.StaleFilter{sdk.StaleAny, sdk.StaleNamedAny} {
+		assert.Equal(t, 32, svc.search.candidateWidth(modeFTS, &Query{Stale: keep}, 8))
 	}
 	for _, keep := range []store.StaleFilter{store.StaleExclude, store.StaleOnly} {
-		assert.Equal(t, 48, svc.candidateWidth(modeFTS, &Query{Stale: keep}, 8))
+		assert.Equal(t, 48, svc.search.candidateWidth(modeFTS, &Query{Stale: keep}, 8))
 	}
 }

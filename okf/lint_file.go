@@ -11,7 +11,7 @@ import (
 )
 
 // fileDoc is one file opened for linting. Its lines are read as ParseConcept reads them (byte order mark
-// stripped, CRLF normalized); the frontmatter is kept twice, as the YAML tree (a file line for every key) and
+// stripped, every line end a line feed); the frontmatter is kept twice, as the YAML tree (a file line for every key) and
 // as the decoded mapping (the values as the consumer reads them).
 type fileDoc struct {
 	path, dir      string
@@ -47,7 +47,7 @@ func (l *linter) openDoc(p, dir string, raw []byte) *fileDoc {
 	if strings.Contains(text, "\r\n") {
 		d.bomOrCRLF = strings.TrimSpace(d.bomOrCRLF + " and uses CRLF line endings")
 	}
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	norm := normaliseLineEnds(text)
 	d.lines = strings.Split(norm, "\n")
 	if sp, ok := findFrontmatter(norm); ok {
 		d.hasFrontmatter = true
@@ -223,7 +223,9 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	}
 	// Before the parse: a block that never closes (OKF-E001) is stored by --wrap all the same, and a key in it is a key.
 	l.secrets(d)
-	if !l.parse(d) {
+	parsed := l.parse(d)
+	l.personal(d) // after the parse: a frontmatter line is placed by the key the tree gives it
+	if !parsed {
 		return
 	}
 	if !d.hasFrontmatter {
@@ -246,6 +248,8 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	f := &fileLint{l: l, d: d, c: c, s: s, p: p, sc: scanBody(d.bodyLines(), d.bodyLine())}
 	f.frontmatter()
 	f.body()
+	f.whole()
+	l.requiredFields(d, c)
 }
 
 // fileLint is one concept being linted.
@@ -303,7 +307,7 @@ func (f *fileLint) identifiers() {
 	}
 	if c.Description == "" {
 		fix := ""
-		if prose := firstProseLine(d.body()); prose != "" {
+		if prose := FirstProseLine(d.body()); prose != "" {
 			fix = "add description from the first prose line"
 		}
 		l.emit("OKF-I002", p, d.typeLine(), "no description: search snippets and index entries have nothing to show (§4.1)", fix)
@@ -320,6 +324,7 @@ func (f *fileLint) status() {
 			l.emitf("CAPSA-W002", p, d.keyLine("status"), "task status %s is not one of open, in_progress, done, failed, cancelled", quoteValue(c.Status))
 		}
 		f.rank()
+		f.assign()
 	} else if c.Status != StatusStable && c.Status != StatusDraft && c.Status != StatusDeprecated {
 		l.emitf("OKF-W006", p, d.keyLine("status"), "status %s is not draft, stable or deprecated; capsa excludes the concept from current knowledge (§5.4)", quoteValue(c.Status))
 	}
@@ -329,6 +334,16 @@ func (f *fileLint) status() {
 func (f *fileLint) rank() {
 	if _, v := f.d.key(RankKey); v != nil && f.c.TaskRank() == nil {
 		f.l.emitf("CAPSA-W004", f.p, f.d.keyLine(RankKey), "task rank %s is not an integer", RankKey)
+	}
+}
+
+// assign lints a Task's addressee (x-capsa-assign): one login on one line, as the accounts are named (ValidLogin
+// judges the value as written). A list, a second line or another form — an upper-case letter, a space, another
+// character, past the grammar's length — warns here, and a write refuses the file. Whether the installation has
+// the account is the write's to judge.
+func (f *fileLint) assign() {
+	if f.c.TaskAssignMalformed() {
+		f.l.emitf("CAPSA-W013", f.p, f.d.keyLine(AssignKey), "task addressee %s is not one login as the accounts are named: a list, a second line, an upper-case letter, a space, another character or past %d bytes", AssignKey, loginMaxBytes)
 	}
 }
 
@@ -369,23 +384,26 @@ func (f *fileLint) generated() {
 		l.emit("OKF-W004", p, d.fileLine(gk), "generated needs `by`; consumers ignore it (§5.2)", "")
 	} else {
 		f.actor(gm["by"], "generated.by", sub(gv, "by"), d.fileLine(gk))
-		f.timestamp(gm["at"], "generated.at", sub(gv, "at"), d.fileLine(gk))
+		f.timestamp(gm["at"], "generated.at", datedValue(gv).field("at"), d.fileLine(gk))
 	}
 }
 
 // verified lints every `verified` event (§5.2); an entry without both `by` and `at` is ignored by a consumer (§11.2 rule 3).
+// A list and an event reached through a YAML alias are read as the consumer reads them, and a finding is on the
+// alias-use line, as OKF-W025's is.
 func (f *fileLint) verified() {
 	l, d, p := f.l, f.d, f.p
 	_, vv := d.key("verified")
 	events := mappingsOf(d.fm["verified"])
-	for i, item := range items(vv) {
-		m := at(events, i)
+	for i, item := range datedValue(vv).entries() {
+		m, n := at(events, i), item.node
+		line := item.line(d, d.keyLine("verified"))
 		if m == nil || str(m["by"]) == "" || isNull(m["at"]) {
-			l.emitf("OKF-W004", p, d.fileLine(item), "verified[%d] needs `by` and `at`; consumers ignore it (§5.2)", i)
+			l.emitf("OKF-W004", p, line, "verified[%d] needs `by` and `at`; consumers ignore it (§5.2)", i)
 			continue
 		}
-		f.actor(m["by"], fmt.Sprintf("verified[%d].by", i), sub(item, "by"), d.fileLine(item))
-		f.timestamp(m["at"], fmt.Sprintf("verified[%d].at", i), sub(item, "at"), d.fileLine(item))
+		f.actor(m["by"], fmt.Sprintf("verified[%d].by", i), sub(n, "by"), line)
+		f.timestamp(m["at"], fmt.Sprintf("verified[%d].at", i), item.field("at"), line)
 	}
 }
 
@@ -409,34 +427,38 @@ func (f *fileLint) provenance() {
 	_, sv := d.key("sources")
 	f.ids = map[string]bool{}
 	sources := mappingsOf(d.fm["sources"])
-	for i, item := range items(sv) {
+	for i, item := range datedValue(sv).entries() {
 		m := at(sources, i)
 		if m == nil || str(m["resource"]) == "" {
-			l.emitf("OKF-W004", p, d.fileLine(item), "sources[%d] needs `resource`; consumers ignore it (§5.1)", i)
+			l.emitf("OKF-W004", p, item.line(d, d.keyLine("sources")), "sources[%d] needs `resource`; consumers ignore it (§5.1)", i)
 			continue
 		}
-		f.source(i, item, m)
+		f.source(i, item, item.line(d, d.keyLine("sources")), m)
 	}
+	f.askURL(str(d.fm["resource"]), "resource", d.keyLine("resource"))
 	if r := str(d.fm["resource"]); looksLikePath(r) {
 		f.target(r, "resource", d.keyLine("resource"), false)
 	}
 }
 
-// source lints one `sources` entry (§5.1) and remembers its id for the footnotes of the body.
-func (f *fileLint) source(i int, item *yaml.Node, m map[string]any) {
+// source lints one `sources` entry (§5.1) and remembers its id for the footnotes of the body. e is the entry on
+// the way to its values — an alias is followed —, and line the file line it is read on: the alias-use line when it
+// came through one.
+func (f *fileLint) source(i int, e dated, line int, m map[string]any) {
 	l, d, p := f.l, f.d, f.p
 	if id := str(m["id"]); id != "" {
 		if f.ids[id] {
-			l.emitf("OKF-W022", p, d.subLine(item, "id", d.fileLine(item)), "two sources entries share the id %q: a footnote cannot tell them apart (§5.1)", id)
+			l.emitf("OKF-W022", p, e.field("id").line(d, line), "two sources entries share the id %q: a footnote cannot tell them apart (§5.1)", id)
 		}
 		f.ids[id] = true
 	}
 	if a := m["author"]; !isNull(a) && !actorOK(str(a)) {
-		l.emitf("OKF-W005", p, d.subLine(item, "author", d.fileLine(item)), "sources[%d].author is not an actor: write <scheme>:<id> (human:alice) or <tool>/<model> (§7)", i)
+		l.emitf("OKF-W005", p, e.field("author").line(d, line), "sources[%d].author is not an actor: write <scheme>:<id> (human:alice) or <tool>/<model> (§7)", i)
 	}
-	f.timestamp(m["last_modified"], fmt.Sprintf("sources[%d].last_modified", i), sub(item, "last_modified"), d.fileLine(item))
+	f.timestamp(m["last_modified"], fmt.Sprintf("sources[%d].last_modified", i), e.field("last_modified"), line)
+	f.askURL(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), e.field("resource").line(d, line))
 	if looksLikePath(str(m["resource"])) {
-		f.target(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), d.subLine(item, "resource", d.fileLine(item)), false)
+		f.target(str(m["resource"]), fmt.Sprintf("sources[%d].resource", i), e.field("resource").line(d, line), false)
 	}
 }
 
@@ -505,12 +527,14 @@ func (f *fileLint) actor(v any, field string, n *yaml.Node, fallback int) {
 	}
 }
 
-// timestamp checks one timestamp (§5) against its scalar as written, not against the parsed value.
-func (f *fileLint) timestamp(v any, field string, n *yaml.Node, fallback int) {
-	if isNull(v) || timestampOK(n) {
+// timestamp checks one timestamp (§5) against its scalar as written, not against the parsed value. An alias is
+// read as the consumer reads it — the value it stands for —, and the finding is on the alias-use line, as
+// OKF-W025's is.
+func (f *fileLint) timestamp(v any, field string, w dated, fallback int) {
+	if isNull(v) || timestampOK(w.node) {
 		return
 	}
-	f.l.emitf("OKF-W002", f.p, nodeLine(f.d, n, fallback), "%s is not an RFC 3339 date-time with an offset (2026-06-30T14:00:00Z), nor a full-date (2026-06-30); capsa reads it as absent (§5)", field)
+	f.l.emitf("OKF-W002", f.p, w.line(f.d, fallback), "%s is not an RFC 3339 date-time with an offset (2026-06-30T14:00:00Z), nor a full-date (2026-06-30); capsa reads it as absent (§5)", field)
 }
 
 func nodeLine(d *fileDoc, n *yaml.Node, fallback int) int {
@@ -587,6 +611,7 @@ func (f *fileLint) body() {
 	f.footnoteRules()
 	for _, ln := range sc.links {
 		f.target(ln.target, "", ln.line, false)
+		f.askURL(ln.target, "", ln.line)
 	}
 }
 

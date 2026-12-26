@@ -46,9 +46,12 @@ func Core(t *testing.T, newStore Factory) {
 		test func(*testing.T, Factory)
 	}{
 		{"a listing is a keyset on the key", listConceptsPageIsAKeysetOnTheKey},
+		{"a listing's rows carry the body's head", listingsCarryTheBodyHead},
 		{"a listing shows the current knowledge in byte order", listConceptsShowCurrentKnowledgeInByteOrder},
+		{"a listing's default leaves a Task out, whatever its status", aTaskIsLeftOutOfTheDefaultListing},
 		{"a listing reads past one page", listConceptsReadPastOnePage},
 		{"a listing by type lists every status of a type", listConceptsByTypeListsEveryStatusOfAType},
+		{"a listing by a filter answers paths and their count, never a Task", listConceptPathsIsTheFiltersListing},
 		{"the whole files of a bundle are listed", listConceptContents},
 		{"the write creates its bundle, and a refused one leaves none", theWriteCreatesItsBundle},
 		{"an audit detail that does not marshal refuses the write", anAuditDetailThatDoesNotMarshalRefusesTheWrite},

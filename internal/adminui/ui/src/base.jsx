@@ -647,7 +647,7 @@ function BaseTable({ mine }) {
       <table className="table">
         <thead>
           <tr>
-            <th scope="col">Base</th>
+            <th scope="col">Bundle</th>
             <th scope="col">Title</th>
             <th scope="col">Description</th>
             <th scope="col">Concepts</th>

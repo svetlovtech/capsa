@@ -44,11 +44,24 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 	}
 	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o)
 	if err != nil {
-		return nil, false, res, err
+		// The store's call failed — it refused, or its answer did not arrive: the commit's outcome is the error's to
+		// say — and a result is read only where the store answered without one.
+		return nil, false, store.UpsertConceptResult{}, err
 	}
-	v, created, err := s.written(ctx, b, row, res)
-	return v, created, res, err
+	v, created, err := s.written(ctx, b, row, res, o.noIndex)
+	if err != nil {
+		// The store committed the write and the view read after it failed: said apart, the view's error carried.
+		return v, created, res, &viewUnreadError{err}
+	}
+	return v, created, res, nil
 }
+
+// viewUnreadError is the failure of the view read after a write the store committed: the write stands, the result
+// beside the error is the store's own, and the error carries the view's — its words, its sentinels.
+type viewUnreadError struct{ err error }
+
+func (e *viewUnreadError) Error() string { return e.err.Error() }
+func (e *viewUnreadError) Unwrap() error { return e.err }
 
 // writeAttempts bounds the optimistic write: a pre-read that went stale is read
 // again and decided again this many times, then it answers the conflict.
@@ -91,7 +104,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 	attempts, moved := 0, false
 	for attempts < writeAttempts {
 		attempts++
-		next, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, parsed, known, knownNow)
+		next, row, stored, err = s.decideConcept(ctx, tok, repo, b, p, parsed, known, knownNow, o.keepGeneration)
 		known, knownNow = nil, false
 		if err != nil {
 			// The home may hold nothing of the concept because the base moved since the store was chosen: the
@@ -123,7 +136,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		// An unchecked write that met another: read again, decide again.
 	}
 	if err != nil {
-		return nil, nil, res, s.writeAnswer(ctx, repo, tok, stored, err)
+		return nil, nil, store.UpsertConceptResult{}, s.writeAnswer(ctx, repo, tok, stored, err)
 	}
 	return s.storedBundleOf(ctx, slug, b), row, res, nil
 }
@@ -155,7 +168,8 @@ func (s *Service) writeAnswer(ctx context.Context, repo store.Store, tok *store.
 }
 
 // storedBundleOf is the bundle as stored: one the write itself created is a
-// draft no request knows the id of, so it is read again.
+// draft no request knows the id of, so it is read again. The draft's flag is
+// not carried over — whether the write made the bundle is the store's answer.
 func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bundle) *store.Bundle {
 	if !fresh(b) {
 		return b
@@ -169,7 +183,7 @@ func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bund
 // decideConcept reads what a write meets — the concept it overwrites, nil for a new path — and judges
 // it: the type rule, the trust rule. It answers the concept to store, the row to
 // write and what the write met. What the caller read a moment ago (known, when knownNow) is the read.
-func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, p string, c *okf.Concept, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, p string, c *okf.Concept, known *store.Concept, knownNow, keepGeneration bool) (next *okf.Concept, row, stored *store.Concept, err error) {
 	stored, err = s.metConcept(ctx, repo, b, p, known, knownNow)
 	if err != nil {
 		return nil, nil, nil, err
@@ -177,7 +191,7 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo stor
 	if err := mayVerify(tok, stored, c); err != nil {
 		return nil, nil, nil, err
 	}
-	c, row, err = s.rowToWrite(tok, b, p, c, stored)
+	c, row, err = s.rowToWrite(tok, b, p, c, stored, keepGeneration)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -186,14 +200,16 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, repo stor
 
 // metConcept is what a write meets — the concept it overwrites, nil for a new path — read now, or
 // the caller's read when known.
-func (s *Service) metConcept(ctx context.Context, repo store.Store, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
+func (s *Service) metConcept(ctx context.Context, repo store.Concepts, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
 	switch {
 	case knownNow:
 		return known, nil
 	case fresh(b):
 		stored, err = repo.GetConcept(ctx, b.ID, p)
 	default:
-		stored, err = repo.GetConceptOf(ctx, b, p)
+		// A write meets a concept in the trash too: a write of its path makes it live again, and an unchecked
+		// write must reach the store with the row's version — a creation alone is still refused there.
+		stored, err = repo.StoredConceptOf(ctx, b, p)
 	}
 	switch {
 	case err == nil:
@@ -205,10 +221,14 @@ func (s *Service) metConcept(ctx context.Context, repo store.Store, b *store.Bun
 	return stored, nil
 }
 
-// rowToWrite is the concept to store and its row, under the generation rule of PutConcept.
-func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept) (next *okf.Concept, row *store.Concept, err error) {
+// rowToWrite is the concept to store and its row, under the generation rule of PutConcept. keepGeneration is the
+// write whose body is the stored one's (keepingGeneration): the frontmatter changed alone, and no stamp is made.
+func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept, keepGeneration bool) (next *okf.Concept, row *store.Concept, err error) {
 	row = s.conceptRow(b.ID, c)
 	if stored == nil {
+		return c, row, nil
+	}
+	if keepGeneration && sameBody(stored.Content, row.Content) {
 		return c, row, nil
 	}
 	content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
@@ -223,6 +243,13 @@ func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf
 		row = s.conceptRow(b.ID, c)
 	}
 	return c, row, nil
+}
+
+// sameBody says whether two files carry the same text under the badge: their bodies, byte for byte.
+func sameBody(a, b string) bool {
+	_, bodyA, okA := okf.SplitFrontmatter(a)
+	_, bodyB, okB := okf.SplitFrontmatter(b)
+	return okA && okB && bodyA == bodyB
 }
 
 // storeWrite is the repository's view of the write: the caller's options,
@@ -260,7 +287,7 @@ func storeWrite(tok *store.Token, o *writeOptions, c *okf.Concept, stored *store
 // written is what comes after a write committed: a write that created the path links the concepts
 // that linked to it while it was missing (a failure there is a warning), and the concept is indexed
 // when it changed.
-func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
+func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult, noIndex bool) (*ConceptView, bool, error) {
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
 		return nil, false, err
@@ -273,7 +300,7 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
 		}
 	}
-	if res.Changed {
+	if res.Changed && !noIndex {
 		if err := s.indexConcept(ctx, repo, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", oneLine(row.Path), "error", oneLine(err.Error()))
 		}
@@ -282,8 +309,46 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 	v, err := s.view(ctx, b, row)
 	if v != nil {
 		v.Changed, v.Created = res.Changed, res.Created
+		// The base the service made itself, or the row this request inserted: a draft's flag says nothing — a write
+		// that finds the bundle another request made meanwhile did not make it.
+		v.BundleCreated, v.Dangling = b.Made || res.BundleCreated, s.danglingOf(ctx, repo, b, row)
 	}
 	return v, res.Created, err
+}
+
+// danglingOf answers the paths the links of a stored file name that lead nowhere: the links read as the relink
+// pass reads them, asked of the base's store by their keys in one request. A target that stands not, or stands in
+// the trash, leads nowhere, as it makes no edge; a URL and a path that leaves the base are no link to a concept and
+// are not asked. In the order of the file, each path once. A read that fails is a warning and answers nothing.
+func (s *Service) danglingOf(ctx context.Context, repo store.Store, b *store.Bundle, row *store.Concept) []string {
+	links, err := linksOfStored(store.RelinkSource{Path: row.Path, Content: row.Content}, bundleManifest(b))
+	if err != nil || len(links) == 0 {
+		return nil
+	}
+	var paths, keys []string
+	seen := make(map[string]bool, len(links))
+	for _, l := range links {
+		if !seen[l.Path] {
+			seen[l.Path] = true
+			paths, keys = append(paths, l.Path), append(keys, b.Slug+"/"+l.Path)
+		}
+	}
+	meta, err := repo.ConceptMeta(ctx, keys)
+	if err != nil {
+		s.logger.Warn("capsa: concept stored, the links that lead nowhere were not read", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
+		return nil
+	}
+	stands := make(map[string]bool, len(meta))
+	for _, m := range meta {
+		stands[m.Key] = true
+	}
+	var out []string
+	for i, k := range keys {
+		if !stands[k] {
+			out = append(out, paths[i])
+		}
+	}
+	return out
 }
 
 // oneLine keeps a value of the request on one line of the log: a line break in a path or in an
@@ -296,7 +361,7 @@ func oneLine(s string) string {
 
 // leaseHeldOn words a put refused because another token holds the lease of the task it writes: the
 // holder and until when. When the lease moved on between the refusal and this read, the bare answer is the true one.
-func (s *Service) leaseHeldOn(ctx context.Context, repo store.Store, c *store.Concept, tok *store.Token) error {
+func (s *Service) leaseHeldOn(ctx context.Context, repo store.Tasks, c *store.Concept, tok *store.Token) error {
 	lease, has, err := repo.GetTaskLease(ctx, c.ID)
 	if err != nil || !has || lease.TokenID == tok.ID {
 		return store.ErrLeaseHeld
@@ -309,11 +374,25 @@ func (s *Service) leaseHeldOn(ctx context.Context, repo store.Store, c *store.Co
 // and stores that as a new version. ExpectVersion is checked as on PutConcept. Deprecating a concept
 // that is deprecated already changes nothing (Changed false).
 func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
+	v, _, err := s.deprecateConceptResult(ctx, tok, slug, conceptPath, supersededBy, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// deprecateConceptResult is DeprecateConcept with the store's result beside the view: a write the store committed
+// is known by that result when the view read after it fails, never by a later read (DeprecateMany counts by it).
+func (s *Service) deprecateConceptResult(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, store.UpsertConceptResult, error) {
+	var res store.UpsertConceptResult
 	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 1 {
 		// "Must not exist" on a deprecation is a contradiction: the concept is
 		// what is being deprecated.
-		return nil, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
+		return nil, res, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
+	// The path is normalized once — by the read, and by the write over what the read was asked: each takes one
+	// suffix off. Normalized here first, the key `dir/two.md`, asked as its file's name `dir/two.md.md`, was read and
+	// written as `dir/two`. p names the key in the one error below.
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
@@ -321,17 +400,14 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 			supersededBy += ".md"
 		}
 	}
-	c, err := s.GetConcept(ctx, tok, slug, p)
+	c, err := s.GetConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
-		return nil, err
+		return nil, res, err
 	}
 	content, err := setFrontmatterKeys(c.Content, map[string]string{"status": "deprecated", "superseded_by": supersededBy})
 	if err != nil {
-		return nil, fmt.Errorf("deprecate %s: %w", p, err)
+		return nil, res, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
-	if err != nil {
-		return nil, err
-	}
-	return v, nil
+	v, _, res, err := s.putConceptResult(ctx, tok, slug, conceptPath, content, append(orExpected(opts, c.Version), auditAs(store.ActionConceptDeprecate, nil))...)
+	return v, res, err
 }

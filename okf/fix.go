@@ -116,7 +116,7 @@ func fixDescriptionFromProse(content []byte, _ *Finding) (after []byte, what str
 	if d.close < 0 {
 		return nil, "", false
 	}
-	prose := firstProseLine(strings.Join(d.lines[d.close+1:], "\n"))
+	prose := FirstProseLine(strings.Join(d.lines[d.close+1:], "\n"))
 	if prose == "" {
 		return nil, "", false // nothing to take it from: the fix is not invented
 	}

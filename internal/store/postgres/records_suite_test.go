@@ -15,6 +15,10 @@ func TestSuiteTokens(t *testing.T) {
 	storetest.Tokens(t, newEmptyStore)
 }
 
+func TestSuiteWebhook(t *testing.T) {
+	storetest.Webhook(t, newEmptyStore)
+}
+
 func TestSuiteAudit(t *testing.T) {
 	storetest.Audit(t, newEmptyStore)
 }
@@ -33,4 +37,5 @@ func TestSuiteChangeTicks(t *testing.T) {
 
 func TestSuiteQueryLogRow(t *testing.T) {
 	storetest.QueryLogRow(t, newEmptyStore)
+	storetest.QueryLogScores(t, newEmptyStore)
 }

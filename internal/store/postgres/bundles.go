@@ -200,13 +200,13 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 		pending = `(` + fmt.Sprintf(chunkPending, "k", len(args)) + ` OR ` + fmt.Sprintf(adoptedFlag, len(args)) + `)`
 	}
 	chunksWhere := func(rule string) string {
-		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND (` + rule + `))`
+		return `(SELECT count(*) FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.bundle_id = b.id AND c.deleted_at IS NULL AND (` + rule + `))`
 	}
 	//nolint:gosec // G202: the statement is the package's own text; a value travels as a parameter
 	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.data, b.created_at, b.updated_at, b.database,
-		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id),
+		(SELECT count(*) FROM concepts c WHERE c.bundle_id = b.id AND c.deleted_at IS NULL),
 		`+chunksWhere("true")+`, `+chunksWhere(pending)+`, `+chunksWhere("NOT ("+pending+")")+`,
-		(SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = b.id)
+		(SELECT count(*) FROM links l JOIN concepts c ON c.id = l.src_id WHERE c.bundle_id = b.id AND c.deleted_at IS NULL)
 		FROM bundles b ORDER BY b.slug LIMIT $1`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, mapErr(err))

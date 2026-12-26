@@ -67,6 +67,26 @@ func TestParseManifest(t *testing.T) {
 			problems: []string{"x-capsa-vectors?"}},
 		{name: "an unknown key beside a wrong value", index: index("x-capsa-write: nope\nx-capsa-: 1\n"),
 			problems: []string{"x-capsa-?", ManifestWriteKey}},
+
+		// ---- the fields a type requires ----
+		{name: "the three keys", index: index("x-capsa-links: { related: related }\nx-capsa-required: { Run: [owner, service] }\nx-capsa-write: read_only\n"),
+			want: Manifest{Links: map[string]string{"related": "related"}, Write: WriteReadOnly, Required: map[string][]string{"Run": {"owner", "service"}}}},
+		{name: "a type that names no field is not named", index: index("x-capsa-required: { Run: [] }\n"), want: Manifest{}},
+		{name: "a null mapping of required fields is an absent key", index: index("x-capsa-required:\n"), want: Manifest{}},
+		{name: "an empty mapping of required fields is an absent key", index: index("x-capsa-required: {}\n"), want: Manifest{}},
+		{name: "required fields that are a string", index: index("x-capsa-required: owner\n"), problems: []string{ManifestRequiredKey}},
+		{name: "required fields that are a list", index: index("x-capsa-required:\n  - owner\n"), problems: []string{ManifestRequiredKey}},
+		{name: "a type that is not a name", index: index("x-capsa-required: { \"Run Type\": [owner] }\n"),
+			problems: []string{ManifestRequiredKey + "/Run Type"}},
+		{name: "a type mapped to a string, not a list", index: index("x-capsa-required: { Run: owner }\n"),
+			problems: []string{ManifestRequiredKey + "/Run"}},
+		{name: "a type mapped to nothing, not a list", index: index("x-capsa-required: { Run: }\n"),
+			problems: []string{ManifestRequiredKey + "/Run"}},
+		{name: "a field that is not a name", index: index("x-capsa-required: { Run: [owner, \"re lated\"] }\n"),
+			want:     Manifest{Required: map[string][]string{"Run": {"owner"}}}, // what could be read; the problem says it is not to be stored
+			problems: []string{ManifestRequiredKey + "/Run"}},
+		{name: "a field that is a number", index: index("x-capsa-required: { Run: [3] }\n"),
+			problems: []string{ManifestRequiredKey + "/Run"}},
 		{name: "an empty manifest", index: index("okf_version: \"0.3\"\n"), want: Manifest{}},
 		{name: "no frontmatter", index: []byte("# KB\n\n- [Deploy](c.md) - How to deploy.\n"), want: Manifest{}},
 		{name: "an empty block", index: index(""), want: Manifest{}},
@@ -103,15 +123,72 @@ func TestManifestRoundTripsThroughFrontmatter(t *testing.T) {
 	assert.False(t, m.IsDefault())
 }
 
+// The required fields travel as written: the types sorted, a type's fields in their order, one a line; and a
+// manifest that names none puts no key on the wire, so one stored before the key existed reads whole.
+func TestManifestRequiredRoundTrips(t *testing.T) {
+	m := Manifest{Required: map[string][]string{"Run": {"service", "owner"}, "Document": {"source"}}}
+	lines := m.Frontmatter()
+	assert.Equal(t, "x-capsa-required:\n  Document:\n    - source\n  Run:\n    - service\n    - owner\n", lines)
+	back, problems, err := ParseManifest(index(lines))
+	require.NoError(t, err)
+	assert.Empty(t, problems)
+	assert.Equal(t, m, back)
+	assert.False(t, m.IsDefault())
+
+	raw, err := json.Marshal(m)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"required":{"Document":["source"],"Run":["service","owner"]}}`, string(raw))
+
+	// A manifest stored before the key existed: the two keys as they were written, nothing required.
+	stored := []byte(`{"links":{"related":"related"},"write":"read_only"}`)
+	var old Manifest
+	require.NoError(t, json.Unmarshal(stored, &old))
+	assert.Equal(t, Manifest{Links: map[string]string{"related": "related"}, Write: WriteReadOnly}, old)
+	assert.Nil(t, old.Required)
+
+	none, err := json.Marshal(Manifest{Links: map[string]string{"related": "related"}, Required: map[string][]string{}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"links":{"related":"related"}}`, string(none), "no required field, no key on the wire")
+}
+
+// A name the YAML decoder would read as another scalar — a number, a boolean, a null — is quoted on the way out,
+// so the manifest an export writes reads back whole, the write policy with it; an ordinary name is written as it
+// stands. Written bare, such a name made the re-import answer CAPSA-W008 and store no manifest.
+func TestManifestRequiredQuotesAmbiguousNames(t *testing.T) {
+	m := Manifest{Required: map[string][]string{"null": {"owner"}, "Run": {"123", "true", "service"}}, Write: WriteReadOnly}
+	lines := m.Frontmatter()
+	assert.Equal(t, "x-capsa-required:\n  Run:\n    - \"123\"\n    - \"true\"\n    - service\n  \"null\":\n    - owner\n"+
+		"x-capsa-write: read_only\n", lines)
+	back, problems, err := ParseManifest(index(lines))
+	require.NoError(t, err)
+	assert.Empty(t, problems)
+	assert.Equal(t, m, back)
+}
+
+// The links' names take the same rule: a field the YAML decoder would read as a number or as a null, and a kind
+// it would read as a boolean, are quoted on the way out, so the mapping an export writes reads back whole; an
+// ordinary field and kind are written as they stand. Written bare, the mapping did not survive the re-import.
+func TestManifestLinksQuoteAmbiguousNames(t *testing.T) {
+	m := Manifest{Links: map[string]string{"123": "related", "null": "related", "related": "true"}, Write: WriteReadOnly}
+	lines := m.Frontmatter()
+	assert.Equal(t, "x-capsa-links:\n  \"123\": related\n  \"null\": related\n  related: \"true\"\n"+
+		"x-capsa-write: read_only\n", lines)
+	back, problems, err := ParseManifest(index(lines))
+	require.NoError(t, err)
+	assert.Empty(t, problems)
+	assert.Equal(t, m, back)
+}
+
 // The defaults are nothing in a file and nothing on the wire.
 func TestDefaultManifestIsNothing(t *testing.T) {
-	for _, m := range []Manifest{{}, {Links: map[string]string{}}, {Write: WriteWritable}} {
+	for _, m := range []Manifest{{}, {Links: map[string]string{}}, {Write: WriteWritable}, {Required: map[string][]string{}}} {
 		assert.True(t, m.IsDefault(), "writable, written or not, is the default")
 		assert.Empty(t, m.Frontmatter())
 	}
 	assert.False(t, Manifest{Links: map[string]string{"a": "b"}}.IsDefault())
 	assert.False(t, Manifest{Write: WriteReadOnly}.IsDefault())
-	for _, m := range []Manifest{{}, {Links: map[string]string{}}} {
+	assert.False(t, Manifest{Required: map[string][]string{"Run": {"owner"}}}.IsDefault())
+	for _, m := range []Manifest{{}, {Links: map[string]string{}}, {Required: map[string][]string{}}} {
 		raw, err := json.Marshal(m)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{}`, string(raw), "the defaults are an empty object on the wire")

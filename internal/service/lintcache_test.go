@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -22,8 +21,9 @@ import (
 // what it asks of a store as a lint sees it alone.
 
 // lintStore is a store as a lint sees it: the bundles by slug, the number of each one's audit rows, and their
-// files. Every reading of the files is counted, and one is held until hold closes when it is set; held closes when
-// a reading has come. Every other method is nobody's here.
+// files. Every reading of the files is counted, and one is held until hold closes when it is set; held closes
+// once, when the first reading has come; replace, when set, runs inside a reading — after the bundle's number
+// was read, before its files are answered. Every other method is nobody's here.
 type lintStore struct {
 	store.Store
 	bundles    map[string]*store.Bundle // by slug
@@ -32,7 +32,9 @@ type lintStore struct {
 	listings   atomic.Int64
 	numbers    atomic.Int64
 	hold, held chan struct{}
+	heldOnce   sync.Once
 	refused    bool
+	replace    func()
 }
 
 func newLintStore(slugs ...string) *lintStore {
@@ -63,10 +65,13 @@ func (s *lintStore) BundleAuditHead(_ context.Context, bundleID string) (int64, 
 func (s *lintStore) ListConceptContents(_ context.Context, slug string) ([]store.ConceptContent, error) {
 	s.listings.Add(1)
 	if s.held != nil {
-		close(s.held)
+		s.heldOnce.Do(func() { close(s.held) })
 	}
 	if s.hold != nil {
 		<-s.hold
+	}
+	if s.replace != nil {
+		s.replace()
 	}
 	if s.refused {
 		return nil, errors.New("the listing is refused")
@@ -80,7 +85,7 @@ func (s *lintStore) write(slug string) {
 }
 
 func lintService(st store.Store) *Service {
-	return New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return New(st, nil, slog.New(slog.DiscardHandler), Config{})
 }
 
 // Between two of a bundle's writes its lint is answered from the cache: the hygiene, the review and a lint read
@@ -123,7 +128,10 @@ func TestALintIsAnsweredOnceBetweenTwoWritesOfItsBundle(t *testing.T) {
 }
 
 // N callers of one lint wait on it: the bundle is read once. The first reading is held by a channel until the
-// callers have come — no sleep stands for the proof — and the readings are counted.
+// callers have come — no sleep stands for the proof — and the readings are counted. The release is no proof by
+// itself: a caller may come to the cache after the first lint ended, its reading of the entry made before — and
+// the fake closes held at the first reading alone, so it says nothing of a second. The count is what is asked:
+// such a caller takes the entry the first lint kept, because lintCache.lint reads it again under its lock.
 func TestConcurrentCallsWaitOnOneLint(t *testing.T) {
 	st := newLintStore("kb")
 	st.hold, st.held = make(chan struct{}), make(chan struct{})
@@ -154,6 +162,58 @@ func TestConcurrentCallsWaitOnOneLint(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, int64(1), st.listings.Load(), "N callers, one reading of the bundle")
+}
+
+// A bundle deleted after a read resolved it, and its slug taken by another before its files were listed, is
+// linted by nobody: the listing answers the other's files, and the read is made again under the bundle that
+// stands — its candidates alone, never the other's files under the first's number. The bundle that took the
+// slug is admitted again: a token that may not read it has an unknown bundle. A bundle deleted with its slug
+// left to nobody is unknown too.
+func TestABundleThatLeftItsSlugIsLintedByNobody(t *testing.T) {
+	st := newLintStore("kb")
+	aNote := func(at, title string) []store.ConceptContent {
+		return []store.ConceptContent{{Path: at, Version: 1, UpdatedAt: time.Unix(0, 0).UTC(),
+			Content: "---\ntype: Note\ntitle: " + title + "\n---\n# " + title + "\n"}}
+	}
+	// take is what happens between the reading of a bundle's number and the answer of its listing: the bundle
+	// under the slug is deleted, and another is made there.
+	take := func(files ...store.ConceptContent) *store.Bundle {
+		next := store.DraftBundle("kb", "kb", "", "0.3", nil)
+		st.heads[next.ID] = 0
+		st.files["kb"] = files
+		st.replace = func() {
+			st.replace = nil
+			st.bundles["kb"] = next
+		}
+		return next
+	}
+	reader := &store.Token{Name: "reader"}
+
+	second := take(aNote("notes/second", "Second")...)
+	svc := lintService(st)
+	_, rev, err := svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
+	require.NoError(t, err)
+	require.Len(t, rev.Candidates, 1)
+	assert.Equal(t, "notes/second", rev.Candidates[0].Path, "the candidates are the bundle's that stands under the slug")
+	assert.Equal(t, int64(2), st.listings.Load(), "the listing that answered another's files is no lint: the bundle is listed again")
+	_, err = svc.Hygiene(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), st.listings.Load(), "and the lint that stands is kept: a hit reads no more")
+
+	take(aNote("notes/third", "Third")...)
+	st.write("kb") // a write of the second: its lint is a miss, and the listing of the new one answers the third's
+	ofSecond := &store.Token{Name: "second-only", BundleIDs: []string{second.ID}}
+	_, _, err = svc.ReviewHygiene(t.Context(), ofSecond, "kb", ReviewAll)
+	require.ErrorIs(t, err, ErrNoBundle, "the bundle that took the slug is admitted again, and is not this token's")
+	assert.Equal(t, int64(3), st.listings.Load(), "one listing answered the third's files; the second read refused before any")
+
+	st.replace = func() {
+		st.replace = nil
+		delete(st.bundles, "kb")
+		st.files["kb"] = nil
+	}
+	_, _, err = svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
+	require.ErrorIs(t, err, ErrNoBundle, "a bundle deleted, its slug left to nobody, is unknown")
 }
 
 // A lint that failed is kept by nobody: the next caller makes its own.

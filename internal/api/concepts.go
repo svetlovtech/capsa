@@ -95,10 +95,52 @@ func encodeConceptReadsCursor(next store.ReadCursor, q store.ReadQuery) string {
 }
 
 // getConcept answers one concept with its reads: the GET of one concept on either door is a direct
-// read, and its opening is counted.
+// read, and its opening is counted. With inspect=true the read is a look, not a use: the reads are
+// answered as they stand, no opening is counted and the journal keeps no row. The concept the read
+// found is the journal's key, whatever the answer.
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.OpenConcept(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	inspect, ok := queryInspect(w, r)
+	if !ok {
+		return
+	}
+	if inspect {
+		markUnjournaled(r)
+	}
+	slug, conceptPath := r.PathValue("slug"), r.PathValue("path")
+	var out *service.ConceptView
+	var err error
+	if inspect {
+		out, err = h.svc.InspectConcept(r.Context(), adminToken(r), slug, conceptPath)
+	} else {
+		out, err = h.svc.OpenConcept(r.Context(), adminToken(r), slug, conceptPath)
+	}
+	readFound(r, out)
 	respond(w, out, err)
+}
+
+// factsInspect is the three routes under the reader's facts — the chunks and
+// the versions of a concept — reading inspect as the concept's GET does
+// (queryInspect): absent or false is a read of to-day, and a row of the
+// journal; true marks the call unjournaled. The answer is the same either way:
+// these routes count no opening and no show. A value refused has its 400
+// written, and the handler is at an end (false).
+func factsInspect(w http.ResponseWriter, r *http.Request) bool {
+	inspect, ok := queryInspect(w, r)
+	if ok && inspect {
+		markUnjournaled(r)
+	}
+	return ok
+}
+
+// queryInspect reads inspect: absent or false is a read of to-day, true an inspected one — a look, not
+// a use. Any other value is refused as a 400 naming the parameter, never its value.
+func queryInspect(w http.ResponseWriter, r *http.Request) (inspect, ok bool) {
+	v := r.URL.Query().Get(paramInspect)
+	if v != "" && v != "true" && v != "false" {
+		httpx.WriteError(w, http.StatusBadRequest, "inspect: true or false")
+		return false, false
+	}
+	return v == "true", true
 }
 
 // putConcept stores a concept's whole file, the way the console's editor
@@ -123,7 +165,7 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 	if req.ExpectedVersion != nil {
 		current, err := h.svc.GetConcept(r.Context(), tok, slug, conceptPath)
 		switch {
-		case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound):
+		case errors.Is(err, service.ErrNoBundle), errors.Is(err, service.ErrNotFound):
 			if *req.ExpectedVersion != 0 {
 				httpx.WriteError(w, http.StatusConflict, fmt.Sprintf("concept %s does not exist; the editor expected version %d", conceptPath, *req.ExpectedVersion))
 				return
@@ -157,19 +199,30 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 // actor, the time and the size of each, never the content — one version is
 // getVersion. before is the lowest version the last page showed; limit 0 is
 // the default page. A bundle outside the token's restriction, or a concept
-// that is not there, answers 404, through the service.
+// that is not there, answers 404, through the service. While CAPSA_VERSIONS_KEEP
+// is set an old version may be gone, and the list is shorter by it. inspect is
+// read as the concept's GET reads it (factsInspect): true leaves no row in the
+// journal — the facts under the reader are asked inspected with it.
 func (h *Handler) listVersions(w http.ResponseWriter, r *http.Request) {
+	if !factsInspect(w, r) {
+		return
+	}
 	out, err := h.svc.ConceptVersions(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"),
 		max(httpx.QueryInt(r, "before", 0), 0), httpx.QueryInt(r, "limit", 0))
 	respond(w, out, err)
 }
 
 // getVersion answers one version of a concept as it was written. A number
-// that is no version answers 404, like a concept that is not there.
+// that is no version answers 404, like a concept that is not there — a version
+// the retention deleted while CAPSA_VERSIONS_KEEP was set among them. inspect
+// is read as the concept's GET reads it (factsInspect).
 func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
+	if !factsInspect(w, r) {
+		return
+	}
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if err != nil || n < 1 {
-		respond(w, nil, fmt.Errorf("%w: version %q", store.ErrNotFound, r.PathValue("n")))
+		respond(w, nil, fmt.Errorf("%w: version %q", service.ErrNotFound, r.PathValue("n")))
 		return
 	}
 	out, err := h.svc.ConceptVersion(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"), n)
@@ -179,8 +232,12 @@ func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
 // listChunks lists a concept's chunks in ordinal order: the place, the
 // heading, the size of the text, a hash of it and the state of its vector.
 // after is the last ordinal the previous page showed (absent: from the
-// first); limit 0 is the default page.
+// first); limit 0 is the default page. inspect is read as the concept's GET
+// reads it (factsInspect).
 func (h *Handler) listChunks(w http.ResponseWriter, r *http.Request) {
+	if !factsInspect(w, r) {
+		return
+	}
 	after := -1
 	if r.URL.Query().Has("after") {
 		after = httpx.QueryInt(r, "after", -1)

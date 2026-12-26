@@ -1,7 +1,6 @@
 package service
 
 import (
-	"io"
 	"log/slog"
 	"testing"
 
@@ -34,7 +33,7 @@ func TestVectorIdentityCarriesTheWidth(t *testing.T) {
 // at the same width is refused, counted, made again.
 func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 	client := teststore.StoreDim(t, 768)
-	svc := New(client, embedtest.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(client, embedtest.NewFake(768), slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{fixtureDeploy, "restore"} {

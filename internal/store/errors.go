@@ -20,6 +20,22 @@ var ErrVersionConflict = errors.New("capsa: version conflict")
 // lease when the write ran.
 var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 
+// ErrListingMoved marks an asset's write refused because the connection stood at another listing than the
+// write named (AssetInput.UnderListing): a reconciliation's gone-write under a listing begun again. Nothing
+// of the write landed.
+var ErrListingMoved = errors.New("capsa: the connection's listing moved under the write")
+
+// ErrAssetNamed marks a reconciliation's gone-write refused because the asset's row carries the mark of the
+// listing the write names (AssetInput.UnderListing): a live change named the file under the listing since the
+// selection, so it is not absent. The listing stands where it did; nothing of the write landed.
+var ErrAssetNamed = errors.New("capsa: a change named the asset under the listing since the selection")
+
+// ErrAssetMoved marks a bring-back refused (AssetInput.BringBack) because the asset's row is no longer gone with
+// the source hash the write read: another write set it since — a change of the file, another replica's
+// bring-back — and the hash read before it is never written over what that write wrote. Nothing of the write
+// landed.
+var ErrAssetMoved = errors.New("capsa: the asset's row was set again since the write read it")
+
 // ErrConflict marks a write that was sent again, the bounded number of times,
 // and kept answering a transaction conflict. Nothing of it committed.
 var ErrConflict = errors.New("capsa: the write kept conflicting")

@@ -68,6 +68,8 @@ var configSettings = []setting{
 		note: "whether a base made from now on lives in a database of its own in the instance; on by default"},
 	{name: "CAPSA_SERVER_URL", value: func(c *capsa.Config) string { return c.ServerURL }, address: true, scope: shared,
 		note: "the capsa server this binary is the client of: set alone, `capsa mcp` carries stdio to its /mcp and no database is opened"},
+	{name: "CAPSA_SERVERS_FILE", value: func(c *capsa.Config) string { return c.ServersFile }, scope: local,
+		note: "the file of the capsa servers `capsa hub` carries a client's stdio to: a path of this machine, naming each server and the variable its token is read from — a token is never in the file"},
 	{name: "CAPSA_ADMIN_LOGIN", value: func(c *capsa.Config) string { return c.AdminLogin }, scope: shared,
 		note: "the login of the first administrator: with CAPSA_ADMIN_PASSWORD set, the start asserts the account and no hand may change it"},
 	{name: "CAPSA_ADMIN_PASSWORD", value: func(c *capsa.Config) string { return c.AdminPassword }, secret: true, scope: shared},
@@ -103,6 +105,16 @@ var configSettings = []setting{
 		note: "the addresses and ranges memory_attach may fetch a file from although they are not on the public Internet; empty: every one is refused"},
 	{name: "CAPSA_FILE_ROOTS", value: func(c *capsa.Config) string { return strings.Join(c.FileRoots, ",") }, scope: shared,
 		note: "the absolute paths, apart by commas, memory_attach may read a file from by its path; empty: by URL alone"},
+	{name: "CAPSA_FILES_DIR", value: func(c *capsa.Config) string { return c.FilesDir }, scope: local,
+		note: "the directory of the file store, where the bytes of a bundle's assets live by their SHA-256; empty: no store, and an upload of bytes is refused by name"},
+	{name: "CAPSA_S3_BUCKET", value: func(c *capsa.Config) string { return c.S3Bucket }, scope: local,
+		note: "the one bucket of the file store, an object under aa/bb/<sha256>; set, it serves and CAPSA_FILES_DIR must be empty: one store an installation"},
+	{name: "CAPSA_S3_ENDPOINT", value: func(c *capsa.Config) string { return c.S3Endpoint }, address: true, scope: local,
+		note: "the S3 API's address, a stand-in or another host, the bucket in the path; empty: the service's own"},
+	{name: "CAPSA_S3_REGION", value: func(c *capsa.Config) string { return c.S3Region }, scope: local,
+		note: "the region the signature names; required beside the bucket"},
+	{name: "CAPSA_S3_ACCESS_KEY_ID", value: func(c *capsa.Config) string { return c.S3AccessKeyID }, secret: true, scope: local},
+	{name: "CAPSA_S3_SECRET_ACCESS_KEY", value: func(c *capsa.Config) string { return c.S3SecretAccessKey }, secret: true, scope: local},
 	{name: "CAPSA_INDEX_BUILD_MEM", value: func(c *capsa.Config) string { return c.IndexBuildMem }, scope: shared,
 		note: "the memory the build of the vector index takes for itself alone, a size with its unit; empty: the server's own value stands"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
@@ -112,6 +124,10 @@ var configSettings = []setting{
 		note: "how many days the query log keeps a logged search; 0 keeps every row"},
 	{name: "CAPSA_JOURNAL_RETENTION_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.JournalRetentionDays) }, scope: shared,
 		note: "how many days the journal keeps a call of a tool or of the API; 0 keeps every row"},
+	{name: "CAPSA_TRASH_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.TrashDays) }, scope: shared,
+		note: "how many days a deleted concept stays in the trash before the worker purges it; 1 to 3650"},
+	{name: "CAPSA_VERSIONS_KEEP", value: func(c *capsa.Config) string { return strconv.Itoa(c.VersionsKeep) }, scope: shared,
+		note: "how many versions of a concept are kept, the current one among them; 0 keeps every version"},
 	{name: "CAPSA_RERANK_BASE_URL", value: func(c *capsa.Config) string { return c.RerankBaseURL }, address: true, scope: shared,
 		note: "reranking: the order a search answers in"},
 	{name: "CAPSA_RERANK_API_KEY", value: func(c *capsa.Config) string { return c.RerankAPIKey }, secret: true, scope: shared},
@@ -123,6 +139,7 @@ var configSettings = []setting{
 		note: "reranking: whether a configured reranker orders the answer of the vector search"},
 	{name: "CAPSA_RERANK_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.RerankTimeout) }, scope: shared},
 	{name: "CAPSA_RERANK_CANDIDATES", value: func(c *capsa.Config) string { return strconv.Itoa(c.RerankCandidates) }, scope: shared},
+	{name: "CAPSA_CONNECTION_PAGE", value: func(c *capsa.Config) string { return strconv.Itoa(c.ConnectionPage) }, scope: shared},
 	{name: "CAPSA_RERANK_MIN_SCORE", value: func(c *capsa.Config) string {
 		return strconv.FormatFloat(float64(c.RerankMinScore), 'g', -1, 32)
 	}, scope: shared},
@@ -701,7 +718,8 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			if c.cfg.EmbeddingsAPIKey != "" {
 				r.Embeddings.APIKey = "set"
 			}
-			report, err := capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger)
+			report, err := capsa.DoctorDatabase(cmd.Context(), c.cfg.DatabaseURL, false, c.logger,
+				capsa.WithPlugins(c.cfg.Plugins))
 			if err != nil {
 				r.Error = err.Error()
 				return r.finish()

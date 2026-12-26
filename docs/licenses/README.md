@@ -71,19 +71,33 @@ under a module. It exits non-zero on a licence it does not recognise and on a
 `NOTICE` file be reproduced with a derivative work when there is one; the
 script is how the repository knows when there is.
 
-What it finds today, on this tree (2026-12-11, 23 modules):
+What it finds today, on this tree (2026-12-22, 36 modules):
 
 | Bundled | Module | Version | Licence | NOTICE |
 | --- | --- | --- | --- | --- |
-| direct | `github.com/google/jsonschema-go` | v0.4.3 | MIT | none |
+| direct | `github.com/aws/aws-sdk-go-v2` (the AWS SDK's core) | v1.51.1 | Apache-2.0 | one (reproduced) |
+| direct | `github.com/aws/aws-sdk-go-v2/service/s3` (the file store of a bucket) | v1.119.2 | Apache-2.0 | none |
+| direct | `github.com/aws/smithy-go` | v1.31.2 | Apache-2.0 | one (reproduced) |
+| direct | `github.com/fsnotify/fsnotify` | v1.10.1 | BSD-3-Clause | none |
+| direct | `github.com/google/jsonschema-go` | v0.4.4 | MIT | none |
 | direct | `github.com/jackc/pgx/v5` (the PostgreSQL driver) | v5.13.0 | MIT | none |
 | direct | `github.com/joho/godotenv` | v1.5.1 | MIT | none |
-| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.0 | Apache-2.0 and MIT | none |
+| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.1 | Apache-2.0 and MIT | none |
 | direct | `github.com/pgvector/pgvector-go` (the vector type) | v0.4.1 | MIT | none |
 | direct | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 | none |
-| direct | `go.yaml.in/yaml/v3` | v3.0.6 | Apache-2.0 and MIT, by file | one (reproduced) |
-| direct | `golang.org/x/term` | v0.48.0 | BSD-3-Clause | none |
 | direct, tests only | `github.com/stretchr/testify` | v1.12.1 | MIT | — |
+| direct | `go.yaml.in/yaml/v3` | v3.0.6 | Apache-2.0 and MIT, by file | one (reproduced) |
+| direct | `golang.org/x/image` | v0.49.0 | BSD-3-Clause | none |
+| direct | `golang.org/x/net` | v0.65.0 | BSD-3-Clause | none |
+| direct | `golang.org/x/term` | v0.49.0 | BSD-3-Clause | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream` | v1.8.1 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/internal/configsources` | v1.5.19 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/internal/endpoints/v2` | v2.8.19 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/internal/v4a` | v1.5.19 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding` | v1.13.31 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/service/internal/checksum` | v1.11.20 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/service/internal/presigned-url` | v1.14.19 | Apache-2.0 | none |
+| indirect | `github.com/aws/aws-sdk-go-v2/service/internal/s3shared` | v1.21.1 | Apache-2.0 | none |
 | indirect | `github.com/inconshreveable/mousetrap` | v1.1.0 | Apache-2.0 | none |
 | indirect | `github.com/jackc/pgpassfile` | v1.0.0 | MIT | none |
 | indirect | `github.com/jackc/pgservicefile` | v0.0.0-20240606120523-5a60cdf6a761 | MIT | none |
@@ -93,9 +107,9 @@ What it finds today, on this tree (2026-12-11, 23 modules):
 | indirect | `github.com/spf13/pflag` | v1.0.9 | BSD-3-Clause | none |
 | indirect | `github.com/yosida95/uritemplate/v3` | v3.0.2 | BSD-3-Clause | none |
 | indirect | `golang.org/x/oauth2` | v0.36.0 | BSD-3-Clause | none |
-| indirect | `golang.org/x/sync` | v0.22.0 | BSD-3-Clause | none |
-| indirect | `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | none |
-| indirect | `golang.org/x/text` | v0.41.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/sync` | v0.25.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/sys` | v0.51.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/text` | v0.45.0 | BSD-3-Clause | none |
 | indirect | `golang.org/x/time` | v0.15.0 | BSD-3-Clause | none |
 
 The PostgreSQL driver serves the store on PostgreSQL:
@@ -103,14 +117,27 @@ The PostgreSQL driver serves the store on PostgreSQL:
 Christensen`, the module's `LICENSE`; no `NOTICE`), read on 2026-12-10; its
 indirect modules `pgpassfile`, `pgservicefile` and `puddle` ride with it, MIT.
 
-The one NOTICE file is `go.yaml.in/yaml/v3`'s. That module is not a dual
-licence: its `LICENSE` splits by file — the files ported from libyaml are under
-MIT (Copyright © 2006–2011 Kirill Simonov), the rest under Apache-2.0
-(Copyright © 2011–2019 Canonical Ltd) — and it ships a `NOTICE` with the
-Canonical line. capsa distributes the whole package, so both apply. The NOTICE
-is reproduced at [`notices/go.yaml.in/yaml/v3/NOTICE`](notices/go.yaml.in/yaml/v3/NOTICE),
-and a release carries it twice: the file itself in every archive, and inside
+Three NOTICE files travel with the tree, each reproduced under `notices/`
+and, in a release, twice: the file itself in every archive, and inside
 `THIRD-PARTY.md` in the archives, the Linux packages and the image.
+
+- `go.yaml.in/yaml/v3`'s `NOTICE`. That module is not a dual licence: its
+  `LICENSE` splits by file — the files ported from libyaml are under MIT
+  (Copyright © 2006–2011 Kirill Simonov), the rest under Apache-2.0
+  (Copyright © 2011–2019 Canonical Ltd) — and it ships a `NOTICE` with the
+  Canonical line. capsa distributes the whole package, so both apply. Reproduced
+  at [`notices/go.yaml.in/yaml/v3/NOTICE`](notices/go.yaml.in/yaml/v3/NOTICE).
+- The AWS SDK for Go v2's — the file store of a bucket
+  ([files.md](../files.md) §2): the core module's `NOTICE.txt`, with Amazon's
+  line and Stripe's, at
+  [`notices/github.com/aws/aws-sdk-go-v2/NOTICE.txt`](notices/github.com/aws/aws-sdk-go-v2/NOTICE.txt),
+  and `smithy-go`'s `NOTICE`, with Amazon's line, at
+  [`notices/github.com/aws/smithy-go/NOTICE`](notices/github.com/aws/smithy-go/NOTICE).
+  capsa requires the SDK's `service/s3` module, and the core and `smithy-go`
+  with it; eight modules more ride with them. Every one is Apache-2.0, read on
+  its own licence file on 2026-12-20; the script knows the licence by the words
+  of the Apache License, Version 2.0, which each file carries, so no signature
+  was added for them.
 
 `THIRD-PARTY.md` is not committed. GoReleaser's `before` hook and the image
 job of `release.yml` generate it (`scripts/thirdparty.sh --notices`) for the

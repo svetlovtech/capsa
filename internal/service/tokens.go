@@ -15,8 +15,34 @@ import (
 	"strings"
 	"time"
 
+	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/store"
 )
+
+// bundleResolver is the one bundle a token is restricted to, by its slug: the service's bundle. The tokens
+// ask for that one method.
+type bundleResolver interface {
+	bundle(ctx context.Context, slug string) (*store.Bundle, error)
+}
+
+// tokens is the agent tokens. It holds what its methods read: the tokens' family of the store, the account a
+// token is made for, the bundle it names, the rule of its webhook's address, the tool groups as New was given
+// them, and the clock. Nothing of it is *Service: the account's reader is the console, and the bundle and the
+// rule are fed to it as one-method interfaces.
+type tokens struct {
+	repo     store.Tokens
+	accounts accountReader
+	bundles  bundleResolver
+	rule     webhookRule
+	tools    []string
+	// now is the clock a token's life is read against: time.Now, and a test's own.
+	now func() time.Time
+}
+
+// newTokens makes the agent tokens.
+func newTokens(repo store.Tokens, accounts accountReader, bundles bundleResolver, rule webhookRule, tools []string) *tokens {
+	return &tokens{repo: repo, accounts: accounts, bundles: bundles, rule: rule, tools: tools, now: time.Now}
+}
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
 
@@ -32,8 +58,8 @@ var ErrInvalidTokenName = errors.New("invalid token name")
 var revokedNameForm = regexp.MustCompile(regexp.QuoteMeta(store.RevokedMark) + `[0-9a-f]{8}$`)
 
 // CreateToken is a seam the tests read: the installation's token, of every tool group and with no life of its own.
-func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
-	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles})
+func (t *tokens) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
+	return t.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles})
 }
 
 // The two names the server's rule reads in a tool group list: core is within memory, and memory
@@ -43,10 +69,13 @@ const (
 	groupCore   = "core"
 )
 
-// TokenGroups is every name a token's own tool groups may hold: the groups of CAPSA_TOOLS — the three that
-// are on by default and `literal`, which is not — and `core`, the tools every agent needs (docs/mcp.md
-// §3). The MCP package cannot be imported here — it imports this one — so a test there holds the lists equal.
-var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
+// TokenGroups is every name a token's own groups and an account's grant may hold, in the catalog's order:
+// the registry's names as the registry stands (plugin.GroupNames) — the three groups on by default, `core`,
+// the tools every agent needs, `literal`, which is not on by default (docs/mcp.md §3), and the group of every
+// registered plugin. Every door that reads a group list reads it here: a token made with `--tools`, an
+// account's grant, the meet of a token's groups with its account's. The MCP package cannot be imported
+// here — it imports this one — so a test there holds the lists equal.
+func TokenGroups() []string { return plugin.GroupNames() }
 
 // ToolGroups is the installation's tool groups: every group that is on, as the MCP server has them, in the
 // order the README documents them — which is not a parsed list's. Config.Tools is what CAPSA_TOOLS left
@@ -55,16 +84,16 @@ var TokenGroups = []string{groupMemory, "tasks", "lint", groupCore, "literal"}
 // memory on. A name that is no group's is not added, and Config.Tools itself is never rewritten. The MCP
 // package cannot be imported here — a test there holds the two equal. A token's own groups narrow its
 // catalog and are never among them.
-func (s *Service) ToolGroups() []string {
-	on := toolGroupsOn(s.cfg.Tools)
+func (t *tokens) ToolGroups() []string {
+	on := toolGroupsOn(t.tools)
 	if len(on) == 0 {
-		on = TokenGroups[:3]
+		on = plugin.DefaultGroups()
 	}
 	if !slices.Contains(on, groupCore) && !slices.Contains(on, groupMemory) {
 		on = append(on, groupMemory) // memory is always on, unless the list narrows it to core
 	}
 	var out []string
-	for _, name := range TokenGroups {
+	for _, name := range plugin.GroupNames() {
 		if slices.Contains(on, name) {
 			out = append(out, name)
 		}
@@ -88,19 +117,19 @@ func toolGroupsOn(list []string) []string {
 var ErrInvalidToolGroup = errors.New("invalid tool group")
 
 // CreateTokenWithGroups is a seam the tests read: CreateToken with the token's own tool groups.
-func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
-	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools})
+func (t *tokens) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
+	return t.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools})
 }
 
 // CreateTokenWithExpiry is a seam the tests read: CreateToken with the token's own tool groups and its life.
-func (s *Service) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
-	return s.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools, ExpiresAt: expiresAt})
+func (t *tokens) CreateTokenWithExpiry(ctx context.Context, actor, name string, scopes, bundles, tools []string, expiresAt *time.Time) (string, *store.Token, error) {
+	return t.mintInstalled(ctx, actor, &MintRequest{Name: name, Scopes: scopes, Bundles: bundles, Tools: tools, ExpiresAt: expiresAt})
 }
 
 // mintInstalled reads a token as asked for and makes the installation's token. The row is written in the token's
 // request: the value exists once, so a token that could not be recorded is not minted at all.
-func (s *Service) mintInstalled(ctx context.Context, actor string, asked *MintRequest) (string, *store.Token, error) {
-	req, err := s.readTokenRequest(ctx, asked)
+func (t *tokens) mintInstalled(ctx context.Context, actor string, asked *MintRequest) (string, *store.Token, error) {
+	req, err := t.readTokenRequest(ctx, asked)
 	if err != nil {
 		return "", nil, err
 	}
@@ -109,12 +138,16 @@ func (s *Service) mintInstalled(ctx context.Context, actor string, asked *MintRe
 		return "", nil, err
 	}
 	prefix := plaintext[:mintPrefixLen]
-	tok, err := s.mintUnderName(ctx, req.name, func() (*store.Token, error) {
-		return s.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
+	tok, err := t.mintUnderName(ctx, req.name, func() (*store.Token, error) {
+		return t.repo.CreateTokenWithExpiry(ctx, req.name, hashToken(plaintext), prefix, req.scopes, req.bundles, req.tools, req.expiresAt,
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: req.auditDetail(prefix)})
 	})
 	if err != nil {
 		return "", nil, mintRefused(req.name, err)
+	}
+	tok, err = t.attachWebhook(ctx, actor, tok, req.webhook)
+	if err != nil {
+		return "", nil, err
 	}
 	return plaintext, tok, nil
 }
@@ -127,11 +160,12 @@ type tokenRequest struct {
 	tools     []string
 	expiresAt *time.Time
 	bundles   []string
+	webhook   string
 }
 
 // readTokenRequest reads a token as asked for, in the order a client reads the first refusal: the name, the
-// scopes, the tool groups, the moment, the bases.
-func (s *Service) readTokenRequest(ctx context.Context, asked *MintRequest) (*tokenRequest, error) {
+// scopes, the tool groups, the moment, the bases, the webhook.
+func (t *tokens) readTokenRequest(ctx context.Context, asked *MintRequest) (*tokenRequest, error) {
 	name, err := validTokenName(asked.Name)
 	if err != nil {
 		return nil, err
@@ -144,15 +178,19 @@ func (s *Service) readTokenRequest(ctx context.Context, asked *MintRequest) (*to
 	if err != nil {
 		return nil, err
 	}
-	expiresAt, err := s.tokenExpiry(asked.ExpiresAt)
+	expiresAt, err := t.tokenExpiry(asked.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := s.tokenBundles(ctx, asked.Bundles)
+	ids, err := t.tokenBundles(ctx, asked.Bundles)
 	if err != nil {
 		return nil, err
 	}
-	return &tokenRequest{name: name, scopes: scopes, tools: tools, expiresAt: expiresAt, bundles: ids}, nil
+	webhook, err := t.tokenWebhook(ctx, asked.Webhook)
+	if err != nil {
+		return nil, err
+	}
+	return &tokenRequest{name: name, scopes: scopes, tools: tools, expiresAt: expiresAt, bundles: ids, webhook: webhook}, nil
 }
 
 // auditDetail is the row's detail of a mint: identifiers and a moment, never the value — the prefix alone,
@@ -169,11 +207,11 @@ func (r *tokenRequest) auditDetail(prefix string) map[string]any {
 }
 
 // tokenExpiry reads a token's life: nil is none; a moment that has passed is ErrInvalidTime.
-func (s *Service) tokenExpiry(expiresAt *time.Time) (*time.Time, error) {
+func (t *tokens) tokenExpiry(expiresAt *time.Time) (*time.Time, error) {
 	if expiresAt == nil {
 		return nil, nil
 	}
-	if expiresAt.Before(s.now()) {
+	if expiresAt.Before(t.now()) {
 		return nil, fmt.Errorf("%w: a token's expires_at must be a moment still to come", ErrInvalidTime)
 	}
 	at := expiresAt.UTC()
@@ -198,12 +236,12 @@ func validTokenName(name string) (string, error) {
 // revoked before the revoke freed names — its node still has the plain name — the holder is renamed and the
 // create is sent once more. A live holder keeps the name: ErrTokenNameTaken stands. A create refused twice
 // is an error, never a loop.
-func (s *Service) mintUnderName(ctx context.Context, name string, mint func() (*store.Token, error)) (*store.Token, error) {
+func (t *tokens) mintUnderName(ctx context.Context, name string, mint func() (*store.Token, error)) (*store.Token, error) {
 	tok, refused := mint()
 	if !errors.Is(refused, store.ErrTokenNameTaken) {
 		return tok, refused
 	}
-	holder, err := s.repo.GetTokenByName(ctx, name)
+	holder, err := t.repo.GetTokenByName(ctx, name)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, wrap("create token", err)
 	}
@@ -211,7 +249,7 @@ func (s *Service) mintUnderName(ctx context.Context, name string, mint func() (*
 		return nil, refused // a live token: the refusal stands
 	}
 	if holder != nil {
-		freed, err := s.repo.ReleaseTokenName(ctx, holder.ID)
+		freed, err := t.repo.ReleaseTokenName(ctx, holder.ID)
 		if err != nil {
 			return nil, wrap("create token", err)
 		}
@@ -257,10 +295,10 @@ func tokenScopes(scopes []string) ([]string, error) {
 
 // tokenBundles is the ids of the bundles a token is restricted to, each
 // looked up by its slug: an unknown one answers as any unknown bundle does.
-func (s *Service) tokenBundles(ctx context.Context, bundles []string) ([]string, error) {
+func (t *tokens) tokenBundles(ctx context.Context, bundles []string) ([]string, error) {
 	ids := make([]string, 0, len(bundles))
 	for _, slug := range bundles {
-		b, err := s.bundle(ctx, slug)
+		b, err := t.bundles.bundle(ctx, slug)
 		if err != nil {
 			return nil, err
 		}
@@ -297,9 +335,10 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 	out := toolGroupsOn(tools)
 	slices.Sort(out)
 	out = slices.Compact(out)
+	names := plugin.GroupNames() // the registry's: a registered plugin's group is a token's too
 	for _, name := range out {
-		if !slices.Contains(TokenGroups, name) {
-			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(TokenGroups, ", "))
+		if !slices.Contains(names, name) {
+			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(names, ", "))
 		}
 	}
 	return out, nil
@@ -311,19 +350,19 @@ func normalizeToolGroups(tools []string) ([]string, error) {
 // store's one statement and is never above it (cutToAccount): a disabled
 // account's is refused as a revoked one is, and one whose cut leaves it no
 // base is refused the same way — never a window into a base the account lost.
-func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
+func (t *tokens) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
 		return nil, store.ErrNotFound
 	}
-	tok, err := s.repo.GetTokenByHash(ctx, hashToken(plaintext))
+	tok, err := t.repo.GetTokenByHash(ctx, hashToken(plaintext))
 	if err != nil {
 		return nil, wrap("authenticate", err)
 	}
 	if !tok.Active() {
 		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.DisplayName())
 	}
-	if tok.Expired(s.now()) {
+	if tok.Expired(t.now()) {
 		return nil, fmt.Errorf("%w: token %s has run out", ErrForbidden, tok.DisplayName())
 	}
 	if tok.Account != nil {
@@ -339,8 +378,8 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.To
 
 // ListTokens returns every token. A revoked one is under the name it was
 // called: Token.DisplayName.
-func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
-	tokens, err := s.repo.ListTokens(ctx)
+func (t *tokens) ListTokens(ctx context.Context) ([]store.Token, error) {
+	tokens, err := t.repo.ListTokens(ctx)
 	return tokens, wrap("list tokens", err)
 }
 
@@ -348,8 +387,8 @@ func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 // session at all, the command line's and a bearer's — sees every token; any other account its own alone. A
 // token an owner made for a member is the member's: not the owner's to see, as it is not the owner's to
 // revoke.
-func (s *Service) ListTokensAs(ctx context.Context, sess *store.Session) ([]store.Token, error) {
-	tokens, err := s.ListTokens(ctx)
+func (t *tokens) ListTokensAs(ctx context.Context, sess *store.Session) ([]store.Token, error) {
+	tokens, err := t.ListTokens(ctx)
 	if err != nil || sess == nil || sess.Role == store.RoleAdmin {
 		return tokens, err
 	}
@@ -357,15 +396,15 @@ func (s *Service) ListTokensAs(ctx context.Context, sess *store.Session) ([]stor
 }
 
 // RevokeToken is a seam the tests read: RevokeTokenAs with no session, an administrator's.
-func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	return s.RevokeTokenAs(ctx, nil, actor, id)
+func (t *tokens) RevokeToken(ctx context.Context, actor, id string) error {
+	return t.RevokeTokenAs(ctx, nil, actor, id)
 }
 
 // RevokeTokenAs revokes a token as the session the request came with: an account revokes its own tokens, and
 // nobody revokes another's but an administrator — minter nil is one. The installation's tokens are an
 // administrator's alone to revoke. The audit row carries the account's id, never a value.
-func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
-	tok, err := s.repo.GetToken(ctx, id)
+func (t *tokens) RevokeTokenAs(ctx context.Context, minter *store.Session, actor, id string) error {
+	tok, err := t.repo.GetToken(ctx, id)
 	if err != nil {
 		return wrap("revoke token", err)
 	}
@@ -376,23 +415,23 @@ func (s *Service) RevokeTokenAs(ctx context.Context, minter *store.Session, acto
 	if tok.UserID != "" {
 		extra = map[string]any{"user_id": tok.UserID}
 	}
-	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
+	return wrap("revoke token", t.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: store.ActionTokenRevoke, Extra: extra}))
 }
 
 // RevokeTokenByName revokes the live token with that name. A name a token was revoked under is a
 // success that writes nothing, so a script that runs twice stays right; an unknown name is ErrNotFound.
-func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) error {
-	tok, err := s.repo.GetTokenByName(ctx, name)
+func (t *tokens) RevokeTokenByName(ctx context.Context, actor, name string) error {
+	tok, err := t.repo.GetTokenByName(ctx, name)
 	switch {
 	case err == nil:
 		if !tok.Active() {
 			return nil // revoked before the revoke freed names: nothing to write
 		}
-		return s.RevokeTokenAs(ctx, nil, actor, tok.ID)
+		return t.RevokeTokenAs(ctx, nil, actor, tok.ID)
 	case !errors.Is(err, store.ErrNotFound):
 		return wrap("revoke token", err)
 	}
-	revoked, err := s.revokedUnderName(ctx, name)
+	revoked, err := t.revokedUnderName(ctx, name)
 	if err != nil {
 		return wrap("revoke token", err)
 	}
@@ -404,8 +443,8 @@ func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) err
 
 // revokedUnderName says whether a token was revoked under that name: the
 // revoke keeps it in `called`, which has no index — the listing is the read.
-func (s *Service) revokedUnderName(ctx context.Context, name string) (bool, error) {
-	tokens, err := s.repo.ListTokens(ctx)
+func (t *tokens) revokedUnderName(ctx context.Context, name string) (bool, error) {
+	tokens, err := t.repo.ListTokens(ctx)
 	if err != nil {
 		return false, wrap("list tokens", err)
 	}

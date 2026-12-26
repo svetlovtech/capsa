@@ -33,11 +33,24 @@ ON CONFLICT (concept_id) DO UPDATE SET
 	last_shown_at = GREATEST(concept_reads.last_shown_at, EXCLUDED.last_shown_at),
 	last_opened_at = GREATEST(concept_reads.last_opened_at, EXCLUDED.last_opened_at)`
 
-// GrowReads adds each delta to the row of its concept, every row in one statement. A statement may not touch one row
-// twice, so the deltas of one concept are summed before they are sent; a delta of nothing makes no row. The send
-// options change nothing: a statement is always awaited. The rows grow no counter and write no audit row, so the
-// change feed never shows them.
-func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, _ ...store.SendOption) error {
+// growReadsWeeklySQL grows the same rows of the record of the weeks, in the week the caller names: a row that stands
+// is grown where it stands, and one that does not is made with its delta. The read writes its own week; two writers
+// of one row leave the sum of their deltas. No stamps: the week is the row's.
+const growReadsWeeklySQL = `INSERT INTO concept_reads_weekly (concept_id, week, shown_vector, shown_word, shown_w, opened)
+SELECT u.id, $6, u.v, u.w, u.d, u.o FROM unnest($1::bigint[], $2::bigint[], $3::bigint[], $4::bigint[], $5::bigint[]) AS u(id, v, w, d, o)
+	JOIN concepts c ON c.id = u.id
+ON CONFLICT (concept_id, week) DO UPDATE SET
+	shown_vector = concept_reads_weekly.shown_vector + EXCLUDED.shown_vector,
+	shown_word = concept_reads_weekly.shown_word + EXCLUDED.shown_word,
+	shown_w = concept_reads_weekly.shown_w + EXCLUDED.shown_w,
+	opened = concept_reads_weekly.opened + EXCLUDED.opened`
+
+// GrowReads adds each delta to the row of its concept, every row in one statement — and, in the same transaction and
+// under the same guard, to the concept's row of the record of the weeks for the week the caller names: each read
+// writes its own week. A statement may not touch one row twice, so the deltas of one concept are summed before they
+// are sent; a delta of nothing makes no row, in either table. The send options change nothing: a statement is always
+// awaited. The rows grow no counter and write no audit row, so the change feed never shows them.
+func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, week time.Time, _ ...store.SendOption) error {
 	merged := make(map[int64]store.ReadDelta, len(deltas))
 	for _, d := range deltas {
 		if d.ConceptID <= 0 || d == (store.ReadDelta{ConceptID: d.ConceptID}) {
@@ -62,12 +75,16 @@ func (s *Store) GrowReads(ctx context.Context, deltas []store.ReadDelta, _ ...st
 	}
 	// A count is a write of a base's rows, and takes the guard of one: the registry's rows of the concepts' bases
 	// are held FOR SHARE to the commit, so a move waits for a count in flight — its rows are in the copy — and a
-	// count that waits for a move answers ErrMoved and grows nothing in the home. The service counts it as lost.
+	// count that waits for a move answers ErrMoved and grows nothing in the home — neither the counters nor the
+	// record of the weeks. The service counts it as lost.
 	err := s.transact(ctx, func(tx *sql.Tx) error {
 		if err := holdConceptsBase(ctx, tx, ids); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, growReadsSQL, ids, vectors, words, weights, opened); err != nil {
+			return mapErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, growReadsWeeklySQL, ids, vectors, words, weights, opened, week); err != nil {
 			return mapErr(err)
 		}
 		return nil
@@ -103,14 +120,58 @@ func scanReads(scan func(dest ...any) error) (int64, store.Reads, error) {
 	return id, r, nil
 }
 
+// pathReadsSQL is the one statement of PathReads: the rows of a bundle's live concepts at the paths asked. The join
+// reads concepts by the bundle and the path, and concept_reads by the concept's id.
+const pathReadsSQL = `SELECT c.path, r.shown_vector, r.shown_word, r.shown_w, r.opened, r.last_shown_at, r.last_opened_at
+FROM concept_reads r JOIN concepts c ON c.id = r.concept_id AND c.deleted_at IS NULL WHERE c.bundle_id = $1 AND c.path = ANY($2)`
+
+// PathReads is ConceptReads by the path: the reads of each live concept of the bundle at a path of the list that has
+// a row, by the path as the store keeps it — one statement, however many paths are asked. A concept without a row —
+// never read —, one in the trash and a path of another bundle are absent: the caller reads no row as never read.
+func (s *Store) PathReads(ctx context.Context, bundleID string, paths []string) (map[string]store.Reads, error) {
+	out := make(map[string]store.Reads, len(paths))
+	if len(paths) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.QueryContext(ctx, pathReadsSQL, bundleID, paths)
+	if err != nil {
+		return nil, fmt.Errorf("concept reads: %w", mapErr(err))
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var (
+			path          string
+			r             store.Reads
+			shown, opened sql.Null[time.Time]
+		)
+		if err := rows.Scan(&path, &r.ShownVector, &r.ShownWord, &r.ShownW, &r.Opened, &shown, &opened); err != nil {
+			return nil, fmt.Errorf("concept reads: %w", mapErr(err))
+		}
+		if shown.Valid {
+			at := utc(shown.V)
+			r.LastShownAt = &at
+		}
+		if opened.Valid {
+			at := utc(opened.V)
+			r.LastOpenedAt = &at
+		}
+		out[path] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("concept reads: %w", mapErr(err))
+	}
+	return out, nil
+}
+
 // ConceptReads returns the reads of each concept of the list that has a row, by its id. A concept without a row —
-// never read — is absent from the answer.
+// never read — is absent from the answer, and so is one in the trash.
 func (s *Store) ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64]store.Reads, error) {
 	out := make(map[int64]store.Reads, len(conceptIDs))
 	if len(conceptIDs) == 0 {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+readsColumns+` FROM concept_reads WHERE concept_id = ANY($1)`, conceptIDs)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+readsColumns+` FROM concept_reads r
+	JOIN concepts c ON c.id = r.concept_id AND c.deleted_at IS NULL WHERE r.concept_id = ANY($1)`, conceptIDs)
 	if err != nil {
 		return nil, fmt.Errorf("concept reads: %w", mapErr(err))
 	}
@@ -130,7 +191,7 @@ func (s *Store) ConceptReads(ctx context.Context, conceptIDs []int64) (map[int64
 
 // readsListingColumns is what a listing with reads selects: the listing's columns and the key, then the four figures
 // and the two stamps — 0 and absent where no row stands.
-const readsListingColumns = `c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, c.key,
+const readsListingColumns = `c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, ` + bodyHead + `, c.key,
 	COALESCE(r.shown_vector, 0), COALESCE(r.shown_word, 0), COALESCE(r.shown_w, 0), COALESCE(r.opened, 0), r.last_shown_at, r.last_opened_at`
 
 // sortExpr is the expression a listing by reads orders by, and whether it is a stamp — absent for a concept never
@@ -155,8 +216,11 @@ func sortExpr(sort store.ReadSort) (expr string, stamp bool) {
 // in the database, in one statement over the bundle's concepts and their rows: the figure is not sorted in the
 // process. The key is the second column of every order, so the cursor is a place that repeats no row and skips none
 // that stood still. By the stamp, a concept never read is the oldest: the first in the ascending order and the last
-// in the descending, and the cursor of one is told from the cursor of a stamped row by its zero time.
-func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limit int) (query string, args []any) {
+// in the descending, and the cursor of one is told from the cursor of a stamped row by its zero time. The
+// listing's default — no type asked, the current statuses alone — leaves out a type whose concepts are never
+// current knowledge (neverCurrent), whatever status one stands at: the rule of the listing by path
+// (listingQuery), and memory_list's door. Asked for the not-current, the page names every type, a Task too.
+func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limit int, current, neverCurrent []string) (query string, args []any) {
 	var conds []string
 	bind := func(v any) string {
 		args = append(args, v)
@@ -191,12 +255,11 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 		keyCond = fmt.Sprintf(`c.key >= %s AND c.key < %s`, bind(base), bind(hi))
 	}
 	conds = append(conds, keyCond)
-	var statuses []string
 	if !q.IncludeNotCurrent {
-		statuses = currentStatuses
-	}
-	if len(statuses) > 0 {
-		conds = append(conds, fmt.Sprintf(`c.status = ANY(%s::text[])`, bind(statuses)))
+		conds = append(conds, fmt.Sprintf(`c.status = ANY(%s::text[])`, bind(current)))
+		if len(neverCurrent) > 0 {
+			conds = append(conds, fmt.Sprintf(`c.type <> ALL(%s::text[])`, bind(neverCurrent)))
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(q.Where)) {
 		conds = append(conds, strings.TrimPrefix(frontmatterIs(bind, k, q.Where[k]), ` AND `))
@@ -223,14 +286,15 @@ func readsStatement(slug string, q store.ReadQuery, after store.ReadCursor, limi
 		// would hold of its first arm alone.
 		conds = append(conds, `(`+cursorCond(q, after, expr, stamp, bind(slug+"/"+after.Path), bind)+`)`)
 	}
-	query = `SELECT ` + readsListingColumns + ` FROM concepts c LEFT JOIN concept_reads r ON r.concept_id = c.id WHERE ` +
+	query = `SELECT ` + readsListingColumns + ` FROM concepts c LEFT JOIN concept_reads r ON r.concept_id = c.id WHERE c.deleted_at IS NULL AND ` +
 		strings.Join(conds, ` AND `) + fmt.Sprintf(` ORDER BY %s%s%s, c.key LIMIT %d`, expr, way, nulls, limit)
 	return query, args
 }
 
 // readsListing runs one page of a listing with reads.
 func (s *Store) readsListing(ctx context.Context, slug string, q store.ReadQuery, after store.ReadCursor, limit int) ([]store.ConceptWithReads, error) {
-	query, args := readsStatement(slug, q, after, limit)
+	current, never := s.currentLists()
+	query, args := readsStatement(slug, q, after, limit, current, never)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapErr(err)
@@ -243,7 +307,7 @@ func (s *Store) readsListing(ctx context.Context, slug string, q store.ReadQuery
 			key           string
 			shown, opened sql.Null[time.Time]
 		)
-		if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &key,
+		if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.BodyHead, &key,
 			&v.Reads.ShownVector, &v.Reads.ShownWord, &v.Reads.ShownW, &v.Reads.Opened, &shown, &opened); err != nil {
 			return nil, mapErr(err)
 		}
@@ -296,7 +360,9 @@ func cursorCond(q store.ReadQuery, after store.ReadCursor, expr string, stamp bo
 
 // ListConceptsByReads lists up to limit concepts of the bundle under the path prefix, each with its reads, after the
 // cursor — ordered and filtered as the query asks, in one statement a page. A limit of zero or less is every one of
-// them, read a page at a time. Not-current concepts are listed only on request.
+// them, read a page at a time. Not-current concepts are listed only on request, and a type whose concepts are
+// never current knowledge — a Task — alike: left out of the default whatever status one stands at, and listed
+// with the not-current asked.
 func (s *Store) ListConceptsByReads(ctx context.Context, slug string, q store.ReadQuery, after store.ReadCursor, limit int) ([]store.ConceptWithReads, error) {
 	var out []store.ConceptWithReads
 	for {

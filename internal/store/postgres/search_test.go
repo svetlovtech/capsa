@@ -14,11 +14,12 @@ import (
 // this is the external test package.
 const wordsIndex = "chunks_by_words"
 
-// databaseWithoutWords is an empty database of the test's with pgvector alone: the ledger brings the tables to it,
-// and the word search's extension is not there.
+// databaseWithoutWords is an empty database of the test's with pgvector alone — made from nothing, for the stand's
+// template carries the word search's extension in every copy: the ledger brings the tables to it, and the word
+// search's extension is not there.
 func databaseWithoutWords(t *testing.T) *sql.DB {
 	t.Helper()
-	db := testdb.NewPG(t).DB(t)
+	db := testdb.BarePG(t).DB(t)
 	_, err := db.ExecContext(t.Context(), `CREATE EXTENSION vector`)
 	require.NoError(t, err)
 	return db
