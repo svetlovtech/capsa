@@ -111,7 +111,9 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
   alone, unlogged, fitted to 2 000 bytes. A renewal answers no context.
 - A task may carry an addressee: `task_create` takes `assign`, the login of
   an account of the installation that holds a grant on the bundle; `task_update` with `action: assign` sets it,
-  and an empty `assign` clears it. An open task is assigned by any token with
+  and an empty `assign` clears it. The answers of `task_create` and of every action of `task_update` carry
+  `assign` too — the addressee the task stands with after the write, the value a row of `task_list` answers;
+  absent when the task is addressed to nobody. An open task is assigned by any token with
   `write`, a claimed one by its holder alone; a login the installation has
   not, or an account without a grant on the bundle, is refused, naming it, and
   nothing is written. A login is given as the
