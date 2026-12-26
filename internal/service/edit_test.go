@@ -463,6 +463,46 @@ func TestEditConceptAppendRetryAsTheFirstOneWroteIt(t *testing.T) {
 	assert.Len(t, f.versions(t, "retry/sibling-changed"), 2, "nothing of the refusal was written")
 }
 
+// A retried append is read by the block the first one wrote, under the heading the append names: an append
+// that landed before another one is still the no-op on its retry, the later section below its block; a text
+// that carries a heading the body shares under another name is the refusal, never a silent success.
+func TestEditConceptAppendRetryUnderItsOwnHeading(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const note = "---\ntype: Note\ntitle: Guide note\n---\n# Guide\n\n## Steps\n\nstep one\n"
+	for name, nl := range map[string]string{"LF": "\n", "CRLF": "\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			// History, then Other, then the retry of History — the name written bare and with its hashes.
+			for form, section := range map[string]string{"leveled": "## History", "bare": "History"} {
+				path := "retry/own-" + strings.ToLower(name) + "-" + form
+				_, _, err := svc.PutConcept(t.Context(), writer, f.slug, path, strings.ReplaceAll(note, "\n", nl))
+				require.NoError(t, err)
+				first := &Edit{Section: section, Append: true, Content: "first"}
+				_, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, first)
+				require.NoError(t, err)
+				require.True(t, changed)
+				_, changed, err = svc.EditConcept(t.Context(), writer, f.slug, path, &Edit{Section: "## Other", Append: true, Content: "second"})
+				require.NoError(t, err)
+				require.True(t, changed)
+				v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, path, first)
+				require.NoError(t, err, form)
+				assert.False(t, changed, "%s: the retry of the first append", form)
+				assert.Equal(t, 3, v.Version, "%s: no second version", form)
+				assert.Equal(t, 1, strings.Count(strings.ToLower(v.Content), "history"), "written once")
+				assert.Len(t, f.versions(t, path), 3)
+			}
+		})
+	}
+
+	// A body that holds a heading twice: a text carrying that heading under another name is refused, never
+	// answered the no-op of the first one's block.
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "retry/own-shared", "---\ntype: Note\n---\n# Day\n\n# Day\n\none\n")
+	require.NoError(t, err)
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "retry/own-shared", &Edit{Section: "## History", Append: true, Content: "# Day\n\none"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `the text you append carries the heading "Day", which exists at the top of the body`)
+	assert.Len(t, f.versions(t, "retry/own-shared"), 1, "nothing was written")
+}
+
 // An edit never doubles a heading and never guesses: an append or a rename whose
 // breadcrumb is taken is refused with the heading and its parent; a name that
 // addresses several sections is refused with the count; a retried append is a no-op.

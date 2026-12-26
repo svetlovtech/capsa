@@ -4,6 +4,7 @@
 
 - **service** — `memory_edit` with `append` takes a text that opens with its own section's heading line: the line is the section's own and the heading is written once, where the append was refused with «the heading exists» of a heading the body never had. A heading the text doubles — inside the text, or one the body has — is refused naming the text as the carrier and the place; the heading line alone is no text.
 - **service** — a retried append is the no-op a retried append is, as the first one wrote it: by the title at any level when `section` carries none — a body without headings gave the first one the first level and gives the retry one deeper, and a second copy was written where the no-op belonged; with the indentation of its first content line, which the comparison trimmed; and with the sibling sections its text carries, which were cut out of the block compared. Three cases beside the first ones in the service's tests.
+- **service** — the retry of an append is read by the block the first one wrote, under the heading the append names: an append that landed before another one was refused on its retry, the later section read into the block compared; a text carrying a heading the body shares under another name was answered the no-op success and nothing was written where the refusal belonged. Two cases beside the others in the service's tests.
 
 
 ## [0.10.0] - 2026-12-26
