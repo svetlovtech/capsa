@@ -155,7 +155,7 @@ fn days_in_month(y: i32, m: u32) -> u32 {
     }
 }
 
-/// The next event of the parser and its line, from one as go-yaml counts it.
+/// The next event of the parser and its line: the crate's marker counts lines from one, as go-yaml.
 type Next<'a> = dyn FnMut() -> Result<(Event, usize), YamlError> + 'a;
 
 /// Parses the one document of a text into the node tree.
@@ -163,7 +163,7 @@ pub fn parse(text: &str) -> Result<Node, YamlError> {
     let mut p = Parser::new_from_str(text);
     let mut next = || -> Result<(Event, usize), YamlError> {
         let (ev, mark) = p.next_token().map_err(|e| YamlError(format!("{e}")))?;
-        Ok((ev, mark.line() + 1))
+        Ok((ev, mark.line()))
     };
     let (ev, line) = next()?;
     let (ev, line) = match ev {
@@ -253,10 +253,6 @@ fn node_from(
             }
         }
         other => return Err(YamlError(format!("line {line}: unexpected {other:?}"))),
-    }
-    // go-yaml dates a block collection from its first key or item: the crate's marker is later.
-    if let Some(first) = n.content.first() {
-        n.line = first.line;
     }
     if n.anchor != 0 {
         anchors.insert(n.anchor, n.clone());
