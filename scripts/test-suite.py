@@ -15,7 +15,11 @@ job the four store packages hold the strictest rule, because their server is
 configured there and a skip would be a hidden failure. On a red run the
 failing tests' own output is printed. The counts, the skips and the ten
 slowest tests and packages go to the job's summary too when the runner set
-GITHUB_STEP_SUMMARY.
+GITHUB_STEP_SUMMARY. A package the stream holds no test of, whose own run
+ended in a skip, has no test files: it is named under its own line, never
+red; "ran none of its tests" stays red for a package the stream holds tests
+of, where none passed and none failed (every one skipped — a hidden
+failure).
 
 --self-test feeds the reader streams it builds itself and checks the answers:
 the gate proves it can fail.
@@ -137,11 +141,18 @@ def reason_of(state: dict, package: str, test: str) -> str:
 
 def findings(state: dict, allow: set[str], strict: list[str]) -> list[tuple[str, str]]:
     """Why the gate is red, a (kind, line) a finding; nothing when green.
-    Kinds: empty, torn, fail, end, no_tests, build, skip, strict_skip."""
+    Kinds: empty, fail, end, no_tests, build, skip, strict_skip."""
     found: list[tuple[str, str]] = []
     if state["events"] == 0:
         found.append(("empty", "the stream holds no event: the run wrote nothing"))
     for package, result in sorted(state["packages"].items()):
+        if (
+            result["pass"] + result["fail"] + result["skip"] == 0
+            and result["ended"] == "skip"
+        ):
+            # No test files: the package's own skip is the answer, and it is
+            # named in the report, never red.
+            continue
         if result["failed"]:
             found.append(
                 (
@@ -238,6 +249,17 @@ def report(state: dict, found: list[tuple[str, str]]) -> str:
         lines.append(f"{package}  {result['pass']}  {result['fail']}  {result['skip']}")
     skipped = sum(result["skip"] for result in state["packages"].values())
     lines.append(f"tests skipped: {skipped} (a skip is not a pass)")
+    no_files = [
+        package
+        for package, result in sorted(state["packages"].items())
+        if result["pass"] + result["fail"] + result["skip"] == 0
+        and result["ended"] == "skip"
+    ]
+    if no_files:
+        lines.append(
+            "packages with no test files (a package-level skip, never red): "
+            + " ".join(no_files)
+        )
     for package, result in sorted(state["packages"].items()):
         for test in result["skipped"]:
             lines.append(
@@ -389,6 +411,32 @@ def self_test() -> int:
         )
         return 1
     # A failed test, a run that did not end in a pass, a build that failed, an empty stream.
+    # A helper package with no test files: its stream holds no test-level
+    # event and its own run ends in a skip - named, never red.
+    helper = [
+        '{"Action":"start","Package":"m/helper"}',
+        '{"Action":"output","Package":"m/helper","Output":"?   m/helper [no test files]\n"}',
+        '{"Action":"skip","Package":"m/helper"}',
+    ]
+    if verdict(green + helper):
+        print("self-test: a package with no test files is refused", file=sys.stderr)
+        return 1
+    if "no test files" not in report(count(green + helper), []):
+        print("self-test: a package with no test files is not named", file=sys.stderr)
+        return 1
+    # A package the stream holds tests of, where none passed and none failed:
+    # still red.
+    all_skipped = [
+        '{"Action":"run","Package":"m/allskip","Test":"TestS"}',
+        '{"Action":"skip","Package":"m/allskip","Test":"TestS"}',
+        '{"Action":"pass","Package":"m/allskip"}',
+    ]
+    if not verdict(green + all_skipped):
+        print(
+            "self-test: a package whose every test skipped is not refused",
+            file=sys.stderr,
+        )
+        return 1
     cases = [
         ("a failed test", [ok, fail, end_a], 1),
         ("a run that did not end in a pass", [ok, fail], 2),
