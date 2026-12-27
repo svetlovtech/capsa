@@ -60,6 +60,11 @@ type ConceptView struct {
 	// it where it belongs, as a row of task_list does; every write answers through view, so the view of a write
 	// carries the addressee the write stored.
 	Assignee string `json:"-"`
+	// Receipt is a Task's answer to its assign as its file names it — seen, or declined — and empty without one;
+	// ReceiptReason is why it was declined, with a decline alone. Read from the file at the view, never a column.
+	// Never answered — a task tool's answer says it where it belongs.
+	Receipt       string `json:"-"`
+	ReceiptReason string `json:"-"`
 	// Dangling is the paths the links of the stored file name that lead nowhere — no concept of the base stands at
 	// them — as the relink pass resolves them; nil when every link resolves. Never answered — a tool's answer says
 	// it where it belongs.
@@ -76,10 +81,14 @@ func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (
 		return nil, fmt.Errorf("neighbors of %s: %w", c.Path, err)
 	}
 	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
+	receipt, receiptReason := receiptOf(c.Frontmatter)
+	if c.Type != okf.TaskType {
+		receipt, receiptReason = "", ""
+	}
 	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: shownDescription(c.Description, c.Body),
 		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
 		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb,
-		Source: sourceAnswered(c), Assignee: c.Assignee, id: c.ID, base: repo}, nil
+		Source: sourceAnswered(c), Assignee: c.Assignee, Receipt: receipt, ReceiptReason: receiptReason, id: c.ID, base: repo}, nil
 }
 
 // GetConcept returns a concept.

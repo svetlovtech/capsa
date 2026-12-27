@@ -1,0 +1,84 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// taskReasonMax is the longest reason of a decline and the longest handoff of a release: the bound of a note's text.
+const taskReasonMax = 2000
+
+// ReceiptTask is the addressee's answer to an assign: okf.ReceiptSeen, or okf.ReceiptDeclined with its reason. The
+// addressee alone answers — the account of the token equals the task's x-capsa-assign; another account's token and
+// a token of the installation are refused with ErrForbidden, a task addressed to nobody with ErrInvalidTask, and
+// nothing is written. A decline needs its reason (one to taskReasonMax characters after trimming); a seen carries
+// none. The receipt is two lines of the file's frontmatter, written as a new version through PutConcept under the
+// lease's rule as every write of a Task is; the lifecycle status is not the receipt's to move. The audit row carries
+// identifiers alone — the kind, never the reason.
+func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conceptPath, kind, reason string) (*ConceptView, error) {
+	reason = strings.TrimSpace(reason)
+	switch {
+	case kind == okf.ReceiptDeclined && (reason == "" || !utf8.ValidString(reason) || utf8.RuneCountInString(reason) > taskReasonMax):
+		return nil, errors.New("capsa: invalid task request: a declined receipt needs its reason, one to 2000 characters")
+	case kind != okf.ReceiptSeen && kind != okf.ReceiptDeclined:
+		return nil, errors.New("capsa: invalid task request: the receipt is seen or declined")
+	case kind == okf.ReceiptSeen && reason != "":
+		return nil, errors.New("capsa: invalid task request: a seen receipt carries no reason")
+	}
+	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, repo, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	if c.Assignee == "" {
+		return nil, errors.New("capsa: invalid task request: the task is addressed to nobody")
+	}
+	if tok.UserLogin == "" || tok.UserLogin != c.Assignee {
+		return nil, errors.New("capsa: forbidden: the receipt is the addressee's alone")
+	}
+	// The keys are edited line by line, never re-marshalled, as the editor does; an empty value removes the line.
+	content, err := setFrontmatterKeys(c.Content, map[string]string{okf.ReceiptKey: yamlValue(kind), okf.ReceiptReasonKey: yamlValue(reason)})
+	if err != nil {
+		return nil, err
+	}
+	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content,
+		append(orExpected(nil, c.Version), auditAs(store.ActionTaskReceipt, taskReceiptDetail(kind)), inBundle(b), justRead(c))...)
+	if errors.Is(err, store.ErrLeaseHeld) {
+		return nil, s.leaseTaken(ctx, repo, c, tok)
+	}
+	return v, err
+}
+
+// taskReceiptDetail is what the audit row of a receipt carries: the kind — an identifier — and never the reason.
+func taskReceiptDetail(kind string) map[string]any {
+	return map[string]any{"receipt": kind}
+}
+
+// receiptOf reads a receipt from a stored row's frontmatter — the JSON the write keeps — as okf.Concept.TaskReceipt
+// reads it from a parsed file: the kind, and the reason with a decline alone.
+func receiptOf(fm []byte) (kind, reason string) {
+	if len(fm) == 0 {
+		return "", ""
+	}
+	var m map[string]any
+	if err := json.Unmarshal(fm, &m); err != nil {
+		return "", ""
+	}
+	k, _ := m[okf.ReceiptKey].(string)
+	if k != okf.ReceiptSeen && k != okf.ReceiptDeclined {
+		return "", ""
+	}
+	if k == okf.ReceiptDeclined {
+		reason, _ = m[okf.ReceiptReasonKey].(string)
+	}
+	return k, reason
+}

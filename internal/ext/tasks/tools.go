@@ -14,6 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 	"github.com/svetlovtech/capsa/sdk"
 )
 
@@ -49,8 +50,8 @@ var (
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "When the work is done, fails or changes hands, close or address the task: complete, fail, cancel, assign, " +
-			"release to open with a handoff; reopen a closed task. A claimed task is its holder's alone; an open one is cancelled or assigned, a closed one reopened, by any writer.",
+		Description: "Close, address or answer the task: complete, fail, cancel, assign, seen or declined (the addressee's receipt; " +
+			"declined takes a reason), release with a handoff; reopen a closed task. A claimed task is its holder's alone; an open one is cancelled or assigned, a closed one reopened, by any writer.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
@@ -278,6 +279,10 @@ type taskUpdateOutput struct {
 	// Assign is the addressee the task stands with after the action — the one an assign stored, or the one every
 	// other action leaves as it was; absent when the task is addressed to nobody.
 	Assign string `json:"assign,omitempty"`
+	// Receipt is the addressee's answer to the assign — seen or declined — as the task stands after the action;
+	// ReceiptReason why it was declined, with a decline alone. Absent without a receipt.
+	Receipt       string `json:"receipt,omitempty"`
+	ReceiptReason string `json:"receipt_reason,omitempty"`
 }
 
 func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
@@ -540,11 +545,15 @@ func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *ta
 		// The schema cannot refuse the mix of two optional properties.
 		return t.door.Invalid("task_update", "handoff goes with action release alone: a %s writes no handoff", in.Action), out, nil
 	}
+	if in.Reason != "" && in.Action != "fail" && in.Action != "declined" {
+		return t.door.Invalid("task_update", "reason goes with action fail or declined alone: a %s writes no reason", in.Action), out, nil
+	}
 	v, note, res := t.taskTransition(ctx, tok, in)
 	if res != nil {
 		return res, out, nil
 	}
-	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note, Assign: v.Assignee}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note, Assign: v.Assignee,
+		Receipt: v.Receipt, ReceiptReason: v.ReceiptReason}
 	return nil, out, nil
 }
 
@@ -574,6 +583,14 @@ func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUp
 			return nil, nil, t.door.Invalid("task_update", "action assign needs assign: the addressee's login, or an empty string to clear it")
 		}
 		v, err = t.door.Service().AssignTask(ctx, tok, in.Bundle, in.Path, *in.Assign)
+	case "seen":
+		v, err = t.door.Service().ReceiptTask(ctx, tok, in.Bundle, in.Path, okf.ReceiptSeen, "")
+	case "declined":
+		if strings.TrimSpace(in.Reason) == "" {
+			// The schema cannot refuse an action that needs a property.
+			return nil, nil, t.door.Invalid("task_update", "action declined needs reason: why you decline, one to 2000 characters")
+		}
+		v, err = t.door.Service().ReceiptTask(ctx, tok, in.Bundle, in.Path, okf.ReceiptDeclined, in.Reason)
 	default:
 		return nil, nil, t.door.Invalid("task_update", "unknown action %q", in.Action)
 	}

@@ -206,6 +206,7 @@ func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, liv
 		v.Rank = *r.Rank
 	}
 	v.Assign = r.Assignee
+	v.Receipt, v.ReceiptReason = receiptOf(r.Frontmatter)
 	for _, d := range deps {
 		if d.SrcPath != r.Path {
 			continue
