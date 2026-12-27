@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,10 +72,14 @@ type streamFrame struct {
 	} `json:"result"`
 }
 
-// streamClient is one open events/stream: its frames, and the request's end.
+// streamClient is one open events/stream: its frames, the request's end, and how the body ended.
 type streamClient struct {
 	frames <-chan string
 	cancel context.CancelFunc
+	// err is the error the body ended with when the server did not close it: the client's bound
+	// cutting a stream the server held open. It is set before the frames end, so a reader that
+	// takes the stream for closed reads it.
+	err error
 }
 
 // head is the feed's head, as a baseline poll answers it.
@@ -104,13 +111,16 @@ func openStream(t *testing.T, e *endpoint, params string) *streamClient {
 		t.Fatalf("no stream: %d %s: %s", resp.StatusCode, resp.Header.Get("Content-Type"), raw)
 	}
 	c := &streamClient{cancel: cancel}
-	c.frames = sseData(resp.Body, ctx.Done())
+	c.read(resp.Body, ctx.Done())
 	return c
 }
 
-// sseData reads an SSE body and hands on the data of each frame, until the body ends or done closes.
-func sseData(body io.Reader, done <-chan struct{}) <-chan string {
+// read hands on the data of each frame of the SSE body until the body ends or done closes. A body
+// that ends by an error — the client's bound cutting a stream the server held open, a frame too
+// long — is kept in err: never the server's close, which ends the body cleanly.
+func (c *streamClient) read(body io.Reader, done <-chan struct{}) {
 	out := make(chan string, 1024)
+	c.frames = out
 	go func() {
 		defer close(out)
 		sc := bufio.NewScanner(body)
@@ -130,8 +140,8 @@ func sseData(body io.Reader, done <-chan struct{}) <-chan string {
 				data = nil
 			}
 		}
+		c.err = sc.Err() // before the frames end: who sees them end sees the error
 	}()
-	return out
 }
 
 // next waits for the next frame.
@@ -139,7 +149,9 @@ func (c *streamClient) next(t *testing.T) streamFrame {
 	t.Helper()
 	select {
 	case raw, ok := <-c.frames:
-		require.True(t, ok, "the stream ended before its frame")
+		if !ok {
+			t.Fatalf("the stream ended before its frame: %v", c.err)
+		}
 		var f streamFrame
 		require.NoError(t, json.Unmarshal([]byte(raw), &f), raw)
 		return f
@@ -164,7 +176,7 @@ func (c *streamClient) until(t *testing.T, method string) streamFrame {
 	}
 }
 
-// all reads the stream to its end.
+// all reads the stream to its end — the server's close; a stream the client's bound cut fails here.
 func (c *streamClient) all(t *testing.T) []streamFrame {
 	t.Helper()
 	var out []streamFrame
@@ -172,6 +184,7 @@ func (c *streamClient) all(t *testing.T) []streamFrame {
 		select {
 		case raw, ok := <-c.frames:
 			if !ok {
+				require.NoError(t, c.err, "the stream was cut, not closed by the server")
 				return out
 			}
 			var f streamFrame
@@ -485,21 +498,42 @@ func TestAStreamThatCannotTakeAFrameIsClosed(t *testing.T) {
 	require.True(t, w.deadlined, "the deadline was set before the write")
 }
 
+// servedCounting is served, and counts the connections the server takes: a test asks that a request
+// was served by a connection that stood before it, and not by a new one.
+func servedCounting(t *testing.T, srv *Server) (url string, taken *atomic.Int32) {
+	t.Helper()
+	taken = &atomic.Int32{}
+	server := httptest.NewUnstartedServer(srv.Handler())
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			taken.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.URL + "/mcp", taken
+}
+
 // A connection that carried a stream serves what is asked of it after: the last frame's write deadline does not
-// outlive the stream.
+// outlive the stream. The stream is read to the server's own close — a stream the client's bound cut fails the
+// test — and the request after it is served by the connection the stream took, counted: a new one would pass
+// the request and test nothing.
 func TestAConnectionServesAfterAStream(t *testing.T) {
 	f := newFixture(t)
 	f.srv.frameDeadline, f.srv.heartbeat = testDeadline, testHeartbeat
-	e := f.endpoint(t, f.plain[tokenReader])
+	url, taken := servedCounting(t, f.srv)
+	e := &endpoint{t: t, url: url, token: f.plain[tokenReader]}
 	s := openStream(t, e, `{"name":"memory.changed"}`)
 	s.next(t)
 	require.NoError(t, f.svc.Tokens().RevokeToken(t.Context(), testCompany, f.token(t, tokenReader).ID))
 	s.ended(t)                    // the handler returned on the connection the next request takes
 	time.Sleep(10 * testDeadline) // the wait is the test's subject: a deadline left set must have run out before the next request
+	require.Equal(t, int32(1), taken.Load(), "the stream took one connection")
 	e.token = f.plain[tokenWriter]
 	status, list := e.rpc("events/list", "{}")
 	assert.Equal(t, http.StatusOK, status)
 	assert.Nil(t, list.Error)
+	assert.Equal(t, int32(1), taken.Load(), "the request after the stream was served by the stream's connection, not by a new one")
 }
 
 // stalledWriter is a ResponseWriter that cannot take a frame: its Write answers with an error at the deadline it

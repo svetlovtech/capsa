@@ -34,9 +34,10 @@ const revision = "2026-07-28"
 
 // testClient is the client of every request the tests send to their own server, under a bound of a
 // minute: a handler that takes the request and never answers fails its test inside the minute, by
-// name, where the suite's timeout would end the binary naming no test. A stream (events/stream)
-// is held under the same bound: no test reads one for a minute — a frame is waited for under
-// frameWait — so a live stream is never cut by the client.
+// name, where the suite's timeout would end the binary naming no test. A stream (events/stream) is
+// held under the same bound, and a frame is waited for under frameWait; a stream the bound cuts —
+// one the server did not close — fails the test that reads its end by the client's error, and never
+// passes as a stream the server closed.
 var testClient = &http.Client{Timeout: time.Minute}
 
 type fixture struct {
