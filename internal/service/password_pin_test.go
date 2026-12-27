@@ -15,14 +15,14 @@ const testIterations = 1_000
 var (
 	productionIterations int
 	productionHash       string
-	productionHashErr    error
+	errProductionHash    error
 )
 
 // pinPasswordCount reads the count and hashes under it while nothing has lowered it. The TestMain
 // calls it first: a test that hashed under the count would hash under the lowered one.
 func pinPasswordCount() {
 	productionIterations = passwordIterations
-	productionHash, productionHashErr = hashPassword(testPassword)
+	productionHash, errProductionHash = hashPassword(testPassword)
 }
 
 // lowerPasswordIterations sets the count for the tests of this package and answers what restores it.
@@ -37,7 +37,7 @@ func lowerPasswordIterations(n int) (restore func()) {
 // under it carries: the one place the production count is asserted, read from values taken before the
 // TestMain lowered the count, so no lowering reaches them.
 func TestThePasswordCountIsTheProductionOne(t *testing.T) {
-	require.NoError(t, productionHashErr)
+	require.NoError(t, errProductionHash)
 	require.Equal(t, 600_000, productionIterations, "the count as the package loads it")
 	parts := strings.Split(productionHash, "$")
 	require.Len(t, parts, 4)

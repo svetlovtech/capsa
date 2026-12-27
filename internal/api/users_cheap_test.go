@@ -23,7 +23,8 @@ import (
 const cheapIterations = 1_000
 
 // storesOf lends each service the store it was built over: the fixture keeps the store to itself, and
-// cheapUser reaches it through here. adminOver fills it; a fixture that builds its own service does too.
+// cheapUser reaches it through here. adminOver and newFileFix fill it; a fixture that builds its own
+// service and then makes a user cheap through add or addAs fills it too (owner_test.go, users_test.go).
 var storesOf = map[*service.Service]store.Store{}
 
 // addAs makes a user of the role user with grants through the service, as the console does, then makes
