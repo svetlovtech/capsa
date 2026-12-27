@@ -20,8 +20,11 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 	f.put(t, opsBundle, "notes/beacon", "---\ntype: Note\ntitle: Beacon\n---\nA note.\n")
 	f.put(t, "beta", "a", "---\ntype: Note\n---\nbeta\n")
 	f.put(t, opsBundle, "tasks/third", "---\ntype: Task\ntitle: Third\n---\nThree.\n")
+	f.put(t, opsBundle, "tasks/held", "---\ntype: Task\ntitle: Held\n---\nHeld.\n")
 	reader := f.endpoint(t, f.plain[tokenReader])
 	writer := f.endpoint(t, f.plain[tokenWriter])
+	admin := f.endpoint(t, f.plain[tokenAdmin])
+	admin.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/held"}`)
 	one, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 
@@ -43,7 +46,9 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 		{"stays: a live path is the conflict", toolMemoryRestore, `{"bundle":"ops","path":"notes/beacon"}`,
 			"Error: memory_restore: notes/beacon is live, at version 1: nothing to bring back — memory_get reads it", writer},
 		{"a task this token does not hold", toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"complete"}`,
-			"Error: task_update: ops/tasks/third is not claimed by this token; task_claim it first", writer},
+			"Error: task_update: ops/tasks/third has no claim of this token (never claimed, released, or run out); task_claim ops/tasks/third, then repeat the call with the same token", writer},
+		{"a task another token's lease holds", toolTaskUpdate, `{"bundle":"ops","path":"tasks/held","action":"complete"}`,
+			"Error: task_update: tasks/held is held by another token (admin) — its holder renews or releases it; task_claim takes the task once the lease runs out", writer},
 		{"a task that is not there", toolTaskUpdate, `{"bundle":"ops","path":"tasks/ghost","action":"release"}`,
 			"Error: task_update: not found: ops/tasks/ghost; task_list shows the tasks of ops", writer},
 		{"an unknown bundle", toolMemorySearch, `{"query":"x","bundle":"ghost"}`,

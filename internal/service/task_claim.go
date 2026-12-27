@@ -375,6 +375,13 @@ func (e taskHeldError) Error() string {
 // Is answers ErrForbidden alone.
 func (e taskHeldError) Is(target error) bool { return target == ErrForbidden }
 
+// TaskHeldByAnother says a task write was refused because another token's lease held the task:
+// the sentence names the holder, and the task answers a claim once the lease ends.
+func TaskHeldByAnother(err error) bool {
+	var held taskHeldError
+	return errors.As(err, &held)
+}
+
 // leaseLost explains why a renewal found no live lease of this token.
 func (s *Service) leaseLost(ctx context.Context, repo store.Tasks, c *store.Concept, tok *store.Token) error {
 	lease, has, err := repo.GetTaskLease(ctx, c.ID)
