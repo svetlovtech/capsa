@@ -50,8 +50,9 @@ var (
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "Close, address or answer the task: complete, fail, cancel, assign, seen or declined (the addressee's receipt; " +
-			"declined takes a reason), release with a handoff; reopen a closed task. A claimed task is its holder's alone; an open one is cancelled or assigned, a closed one reopened, by any writer.",
+		Description: "When the work is done, fails or changes hands, close, address or answer the task: complete, fail, cancel, " +
+			"assign, seen or declined (the addressee's receipt, with a reason), release with a handoff; reopen a closed one. " +
+			"A claimed task is its holder's alone; an open one is any writer's.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
