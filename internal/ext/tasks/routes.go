@@ -15,8 +15,8 @@ const (
 	tasksOffDoc = "404 while the tasks plugin is off"
 )
 
-// Routes answers the plugin's seventeen rows for the door that mounts them, in the order the admin
-// API lists them: twelve both APIs have and five the console's alone. The handlers are the door's
+// Routes answers the plugin's eighteen rows for the door that mounts them, in the order the admin
+// API lists them: thirteen both APIs have and five the console's alone. The handlers are the door's
 // own — they stay with their helpers in internal/api until the handlers' move — and the rows name
 // them as method values, never a call. The door sets the group: no row says it.
 func (*Plugin) Routes(door *api.Handler) []api.Route {

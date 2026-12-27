@@ -32,13 +32,13 @@ func (d *doorSession) as(tok *store.Token) *doorSession {
 	return &doorSession{t: d.t, svc: d.svc, cs: cs}
 }
 
-// refused asks a tool and answers its text: the call is an error, as the door answers a refusal.
-func (d *doorSession) refused(tool, args string) string {
+// refused asks task_update and answers its text: the call is an error, as the door answers a refusal.
+func (d *doorSession) refused(args string) string {
 	d.t.Helper()
-	res, err := d.cs.CallTool(d.t.Context(), &gomcp.CallToolParams{Name: tool, Arguments: json.RawMessage(args)})
+	res, err := d.cs.CallTool(d.t.Context(), &gomcp.CallToolParams{Name: "task_update", Arguments: json.RawMessage(args)})
 	require.NoError(d.t, err)
 	require.Len(d.t, res.Content, 1)
-	require.True(d.t, res.IsError, "%s answered no error: %v", tool, res.Content[0])
+	require.True(d.t, res.IsError, "task_update answered no error: %v", res.Content[0])
 	return res.Content[0].(*gomcp.TextContent).Text
 }
 
@@ -64,13 +64,13 @@ func TestTaskUpdateCarriesTheReceipt(t *testing.T) {
 	anyone := d.call("task_create", `{"bundle":"kb","title":"For anyone","path":"tasks/anyone"}`)["path"].(string)
 
 	// A reason beside another action is refused before anything is read; a decline without one too.
-	assert.Contains(t, d.refused("task_update", `{"bundle":"kb","path":"`+path+`","action":"cancel","reason":"no"}`), "reason goes with action fail or declined alone")
-	assert.Contains(t, d.refused("task_update", `{"bundle":"kb","path":"`+path+`","action":"seen","reason":"no"}`), "reason goes with action fail or declined alone")
-	assert.Contains(t, d.refused("task_update", `{"bundle":"kb","path":"`+path+`","action":"declined"}`), "action declined needs reason")
+	assert.Contains(t, d.refused(`{"bundle":"kb","path":"`+path+`","action":"cancel","reason":"no"}`), "reason goes with action fail or declined alone")
+	assert.Contains(t, d.refused(`{"bundle":"kb","path":"`+path+`","action":"seen","reason":"no"}`), "reason goes with action fail or declined alone")
+	assert.Contains(t, d.refused(`{"bundle":"kb","path":"`+path+`","action":"declined"}`), "action declined needs reason")
 
 	// The installation's token and another account's are refused: the receipt is the addressee's alone.
-	assert.Contains(t, d.refused("task_update", `{"bundle":"kb","path":"`+path+`","action":"seen"}`), "addressee's alone")
-	assert.Contains(t, d.as(adasTok).refused("task_update", `{"bundle":"kb","path":"`+path+`","action":"seen"}`), "addressee's alone")
+	assert.Contains(t, d.refused(`{"bundle":"kb","path":"`+path+`","action":"seen"}`), "addressee's alone")
+	assert.Contains(t, d.as(adasTok).refused(`{"bundle":"kb","path":"`+path+`","action":"seen"}`), "addressee's alone")
 	assert.NotContains(t, d.row(path), "receipt", "nothing was written")
 
 	// The addressee: seen — the answer and the row carry it, the status is untouched.
@@ -96,6 +96,6 @@ func TestTaskUpdateCarriesTheReceipt(t *testing.T) {
 	assert.Contains(t, got.Content, "x-capsa-receipt-reason: no time before Friday\n", "and its reason beside it")
 
 	// A task addressed to nobody takes no receipt.
-	assert.Contains(t, bob.refused("task_update", `{"bundle":"kb","path":"`+anyone+`","action":"seen"}`), "addressed to nobody")
+	assert.Contains(t, bob.refused(`{"bundle":"kb","path":"`+anyone+`","action":"seen"}`), "addressed to nobody")
 	assert.NotContains(t, d.row(anyone), "receipt")
 }
