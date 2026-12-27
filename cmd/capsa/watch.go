@@ -186,7 +186,7 @@ type snapshot struct {
 
 // movedUnder walks the folder again and names a file of the snapshot that is gone or holds other bytes
 // now; "" when each stands as it was hashed. A file new since the walk is nobody's: the next pass sends it.
-func (s snapshot) movedUnder(dir string) string {
+func (s *snapshot) movedUnder(dir string) string {
 	now, err := walkFolder(dir, s.cache)
 	if err != nil {
 		return "" // the pack's own walk says why
