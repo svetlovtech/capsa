@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
 )
@@ -21,7 +21,7 @@ import (
 // header it sends, and no other route reads the header — not /mcp, not the gate of the loopback-only routes.
 func TestATrustedProxyMovesTheThrottleAlone(t *testing.T) {
 	st := teststore.Store(t)
-	trusted, err := bearer.ParseTrustedProxies("127.0.0.1, 192.0.2.1")
+	trusted, err := httpx.ParseTrustedProxies("127.0.0.1, 192.0.2.1")
 	require.NoError(t, err)
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake, TrustedProxies: trusted}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(t.Context(), st, quietLogger()))

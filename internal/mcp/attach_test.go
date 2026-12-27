@@ -24,10 +24,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/fetch"
 	"github.com/svetlovtech/capsa/internal/filestore"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -70,7 +70,7 @@ func hostOf(srv *httptest.Server) string {
 // and the roots it may read from. The seam counts the paths it is asked to open.
 func (f *fixture) attachServer(t *testing.T, allowed string, roots ...string) (*Server, *atomic.Int32) {
 	t.Helper()
-	allow, err := bearer.ParseTrustedProxies(allowed)
+	allow, err := httpx.ParseTrustedProxies(allowed)
 	require.NoError(t, err)
 	srv := New(f.svc, &Options{Version: testVersion, FetchAllow: allow, FileRoots: roots})
 	var opened atomic.Int32
@@ -305,7 +305,7 @@ func TestAttachRefusalsAreCarried(t *testing.T) {
 	t.Run("over the bound", func(t *testing.T) {
 		big := fileServer(t, "big.txt", bytes.Repeat([]byte("a"), 2048))
 		svc := service.New(f.repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{FileMaxBytes: 1024})
-		allow, err := bearer.ParseTrustedProxies(hostOf(big))
+		allow, err := httpx.ParseTrustedProxies(hostOf(big))
 		require.NoError(t, err)
 		srv := New(svc, &Options{Version: testVersion, FetchAllow: allow})
 		e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenWriter]}
