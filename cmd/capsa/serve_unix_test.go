@@ -17,9 +17,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/usage"
 )
 
-// answers reports whether the server at url answers /healthz with 200.
+// answers reports whether the server at url answers /healthz with 200. The client carries a Timeout: a
+// server that takes the connection and never answers makes the call return false inside the minute, where
+// without a bound it would hang until the suite's timeout ended the binary, naming no test.
 func answers(url string) bool {
-	resp, err := http.Get(url)
+	resp, err := (&http.Client{Timeout: time.Minute}).Get(url)
 	if err != nil {
 		return false
 	}

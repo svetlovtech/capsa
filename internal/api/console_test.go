@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -93,8 +92,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 
 	const peer = "127.0.0.2:4000"
 	give := func(login string, grants ...string) string {
-		_, err := svc.Console().AddUserAs(t.Context(), "cli", login, alicePassword, service.RoleUser, grants)
-		require.NoError(t, err)
+		addAs(t, svc, login, grants)
 		return signIn(t, h, login, peer)
 	}
 	as := func(cookie, method, path, body string) resp {

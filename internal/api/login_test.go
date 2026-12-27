@@ -71,11 +71,12 @@ func carrying(req *http.Request, token string) *http.Request {
 	return req
 }
 
-// add makes a user through the service, as `capsa user add` does.
+// add makes a user through the service, as `capsa user add` does, and makes its stored hash a cheap one.
 func add(t *testing.T, svc *service.Service, login string) {
 	t.Helper()
 	_, err := svc.Console().AddUser(t.Context(), "cli", login, alicePassword)
 	require.NoError(t, err)
+	cheapUser(t, svc, login, alicePassword)
 }
 
 // sessionCookie reads the one cookie a response set.
@@ -576,8 +577,7 @@ func TestAUserSessionIsATokenOfTheirBundles(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\n"+slug+"\n")
 		require.NoError(t, err)
 	}
-	_, err = svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{slugOps})
-	require.NoError(t, err)
+	addAs(t, svc, "worker", []string{slugOps})
 
 	const worker, peerWorker = "worker", "127.0.0.2:4000"
 	cookie := signIn(t, h, worker, peerWorker)
@@ -723,7 +723,7 @@ func TestAUserWithNoBundleIsClosedOut(t *testing.T) {
 // malformed or that names trusted addresses alone leaves them one caller — the proxy, as they are when no proxy
 // is named.
 func TestTheThrottleBehindATrustedProxy(t *testing.T) {
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), service.Config{})
+	svc, _, _ := adminAPI(t)
 	trusted, err := httpx.ParseTrustedProxies("127.0.0.1")
 	require.NoError(t, err)
 	behind, plain := http.NewServeMux(), http.NewServeMux()

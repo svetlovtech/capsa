@@ -40,7 +40,9 @@ func threeOf(m map[string]any) map[string]any {
 // no error and no answer.
 func TestTheRoutesOfTheUsers(t *testing.T) {
 	var logs bytes.Buffer
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
+	st := teststore.Store(t)
+	svc := service.New(st, nil, slog.New(slog.NewTextHandler(&logs, nil)), service.Config{})
+	storesOf[svc] = st
 	mux := http.NewServeMux()
 	NewHandler(svc).Register(mux)
 	add(t, svc, userAlice)

@@ -115,7 +115,9 @@ func mcpSearch(t *testing.T, url, token, query, mode string) []string {
 	req.Header.Set("Mcp-Method", "tools/call")
 	req.Header.Set("Mcp-Name", "memory_search")
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	// The client carries a Timeout: a handler that never answers fails the test inside the minute, by
+	// name, where the suite's timeout would end the binary naming no test.
+	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
 	require.NoError(t, err)
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)

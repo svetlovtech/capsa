@@ -35,6 +35,15 @@ type ImportStats struct {
 	// Kept is how many files were not stored: the stored concept changed since the last import and the file
 	// did not, so what capsa holds stands.
 	Kept int `json:"kept,omitempty"`
+	// KeptTrashed is how many files were not stored: their concepts are in the trash and the files say what
+	// the concepts store, so the delete stands. A file that differs is decided as any differing file is, by the
+	// base's rule: a kept or a conflicting one writes nothing, and a stored one brings its concept back, an update.
+	KeptTrashed int `json:"kept_trashed,omitempty"`
+	// KeptTrashedPaths names the files counted KeptTrashed, the first twenty in path order and how many more there
+	// are: a client that sends a folder again asks nothing of the concept's door for them — their being in the
+	// trash is the rule, not a failure. The counts and the paths are as the import read the bundle: a restore or a
+	// delete that lands after a file's way was decided is answered by the write's own rule.
+	KeptTrashedPaths CappedPaths `json:"kept_trashed_paths,omitzero"`
 	// Conflicts is how many files were not stored: the stored concept changed since the last import by
 	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
 	Conflicts int `json:"conflicts,omitempty"`
@@ -424,6 +433,9 @@ type importRun struct {
 	// base on record; over, those Yes stored over what capsa held; noSource, the Documents met whose source
 	// is in neither the directory nor the store.
 	conflicts, noBase, over, noSource []string
+	// keptTrashed names, by path, the files left in the trash: the way leaveTrashed chose, and a write the store
+	// answered LeftTrashed — a delete that landed between the read and the write.
+	keptTrashed []string
 	// record says the run wrote the bundle's own record, and became how many links it made edges.
 	// Neither is printed: with the concepts they say whether the run is a change.
 	record bool
@@ -477,6 +489,10 @@ const (
 	keep
 	// conflict stores nothing without Yes: the concept and the file both changed, or no import wrote it.
 	conflict
+	// leaveTrashed stores nothing: the concept is in the trash and its file says what it stores. A delete in
+	// capsa is a decision an import does not undo in silence; a file that differs is decided by the base's
+	// rule, as any differing file is, and the write that stores it makes the concept live again.
+	leaveTrashed
 )
 
 // wayOf decides by the base, the content of the concept's newest version an import wrote. An import
@@ -520,12 +536,18 @@ func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]im
 // the import's write would change.
 func fileDiffers(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
 
-// waysUnder is ways over the bundle's stored concepts as StoredHashes answers them.
+// waysUnder is ways over the bundle's stored concepts as StoredHashes answers them. A concept in the trash
+// whose file says what it stores is left there: the one decision the import's write and its plan read.
 func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
 	for i, row := range rows {
-		if s, ok := stored[row.Path]; ok && fileDiffers(s, row) {
+		s, ok := stored[row.Path]
+		switch {
+		case !ok:
+		case s.Trashed && !fileDiffers(s, row):
+			ways[i] = leaveTrashed
+		case fileDiffers(s, row):
 			changed = append(changed, changedFile{row: i, id: s.ID, fileHash: row.ContentHash, storedHash: s.Hash})
 		}
 	}
@@ -547,8 +569,15 @@ func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store
 // durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
 // write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
-// A file whose way is keep or conflict is not sent; yes takes a conflict.
+// A file whose way is keep, leaveTrashed or conflict is not sent; yes takes a conflict.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
+	// The answer names the files left in the trash as the run ends, failed or not: the counts and the paths
+	// collected before a failed write stand in the answer a client reads.
+	defer func() {
+		if len(r.keptTrashed) > 0 {
+			r.st.KeptTrashedPaths = capPaths(r.keptTrashed)
+		}
+	}()
 	rows := r.s.importRows(r.bundle.ID, concepts, sourceHashes)
 	paths = make([]string, 0, len(concepts))
 	for _, c := range concepts {
@@ -565,6 +594,10 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		switch ways[i] {
 		case keep:
 			r.st.Kept++
+			continue
+		case leaveTrashed:
+			r.st.KeptTrashed++
+			r.keptTrashed = append(r.keptTrashed, row.Path)
 			continue
 		case takeNoBase:
 			noBase = true
@@ -587,6 +620,13 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		case err != nil:
 			return nil, nil, fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
 				row.Path, err, r.st.Created+r.st.Updated, len(concepts))
+		}
+		if res.LeftTrashed {
+			// The concept was deleted between the read that chose the way and the write: the store left it in the
+			// trash, and the file counts as one left there.
+			r.st.KeptTrashed++
+			r.keptTrashed = append(r.keptTrashed, row.Path)
+			continue
 		}
 		if !res.Changed {
 			r.st.Unchanged++
@@ -728,6 +768,9 @@ func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	}
 	if r.st.Prune != nil && r.st.Prune.KeptNative > 0 {
 		args = append(args, "kept_native", r.st.Prune.KeptNative)
+	}
+	if r.st.KeptTrashed > 0 {
+		args = append(args, "kept_trashed", r.st.KeptTrashed)
 	}
 	if n := r.st.SourcesStored + r.st.SourcesMissing; n > 0 {
 		args = append(args, "sources_stored", r.st.SourcesStored, "sources_missing", r.st.SourcesMissing)

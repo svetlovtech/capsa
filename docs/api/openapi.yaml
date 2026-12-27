@@ -626,6 +626,19 @@ paths:
                     type: boolean
                   kept:
                     type: integer
+                  kept_trashed:
+                    type: integer
+                  kept_trashed_paths:
+                    type: object
+                    properties:
+                      paths:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: string
+                      more:
+                        type: integer
                   conflicts:
                     type: integer
                   taken_unknown_base:
@@ -830,6 +843,19 @@ paths:
                     type: boolean
                   kept:
                     type: integer
+                  kept_trashed:
+                    type: integer
+                  kept_trashed_paths:
+                    type: object
+                    properties:
+                      paths:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: string
+                      more:
+                        type: integer
                   conflicts:
                     type: integer
                   taken_unknown_base:

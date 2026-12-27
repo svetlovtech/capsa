@@ -127,8 +127,11 @@ closes on merge.
    - `lint` — `go mod tidy` leaves no diff, `go vet`, `gofmt` and `goimports`
      through `golangci-lint fmt`, then the linter: run `make lint` and fix what
      it names.
-   - `test` — the whole suite with `-race -shuffle=on` against the database
-     image built from the tree, no test of the stores skipped, and the coverage
+   - `test` — the whole suite with `-race -shuffle=on -timeout 15m` against
+     the database image built from the tree: a package may run fifteen minutes
+     before `go test` gives up, prints every goroutine's stack and names the
+     test that ran, and the job itself is bounded at thirty minutes
+     (`timeout-minutes: 30`); no test of the stores skipped, and the coverage
      gate at 70 %: run the test it names with a server configured, and add a
      test when the total fell.
    - `console` — the console's own tests, `npm ci` and `npm test` in
@@ -143,10 +146,11 @@ closes on merge.
    - `build` — a build of every release target, linux, darwin and windows on
      amd64 and arm64: build again with that `GOOS` and `GOARCH`.
    - `cli-platforms` — the packages that need no server, tested on Windows,
-     macOS and Linux as the release builds them (what needs a server, or what
-     cannot stand on that system's filesystem, skips there and is counted,
-     never passed): the runner names the test — make it skip by what it calls,
-     or move it to a package that needs a server.
+     macOS and Linux as the release builds them, under the same
+     `-timeout 15m` (what needs a server, or what cannot stand on that
+     system's filesystem, skips there and is counted, never passed): the
+     runner names the test — make it skip by what it calls, or move it to a
+     package that needs a server.
    - `smoke` — the binary built and run end to end against a throwaway
      container (`scripts/smoke.sh`): run `make smoke`.
    - `scripts` — shellcheck over `scripts/*.sh` at every severity: fix the
