@@ -40,7 +40,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	limit = min(limit, maxTaskPage)
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), After: in.Cursor, Limit: limit + 1,
-		Assignee: normalizeLogin(in.Assignee),
+		Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned,
 	})
 	if err != nil {
 		return nil, "", wrap("list tasks", err)
@@ -59,12 +59,13 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 // cursor is that bundle and the path it stopped after (CursorBundle, Cursor), and the next page goes on from
 // there — the rest of that bundle, then the bundles after it. Each row names its bundle. A page no row was cut
 // from is ended by a cursor all the same when it is full: the bundles after the last row's may hold more. The
-// token's restriction by base holds as on every read: a bundle outside it is not among them.
+// token's restriction by base holds as on every read: a bundle outside it is not among them. Unassigned takes
+// the tasks addressed to nobody the same way, asked alone — never beside an addressee.
 func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in *TaskFilter) (views []TaskView, nextBundle, next string, err error) {
 	if err := validateTaskFilter(*in); err != nil {
 		return nil, "", "", err
 	}
-	if in.Assignee == "" {
+	if in.Assignee == "" && !in.Unassigned {
 		return nil, "", "", fmt.Errorf("%w: a listing over every bundle is asked by the addressee", ErrInvalidTask)
 	}
 	bundles, err := s.repo.ListBundles(ctx, s.chunkIdentity())
@@ -95,7 +96,7 @@ func (s *Service) ListTasksAddressed(ctx context.Context, tok *store.Token, in *
 			return nil, "", "", err
 		}
 		room := limit - len(views)
-		q := store.TypedQuery{Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), Assignee: normalizeLogin(in.Assignee), Limit: room + 1}
+		q := store.TypedQuery{Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned, Limit: room + 1}
 		// The path the cursor names is a place in the cursor's own bundle alone: a bundle that is gone, or a bundle the
 		// listing reaches after it, starts from its first row — the cursor's path would cut its tasks away.
 		if i == from && in.Cursor != "" && b.Slug == in.CursorBundle {
@@ -238,6 +239,9 @@ func validateTaskFilter(in TaskFilter) error {
 	}
 	if in.Assignee != "" && !ValidLogin(in.Assignee) {
 		return fmt.Errorf("%w: the addressee is not a login: %q", ErrInvalidTask, in.Assignee)
+	}
+	if in.Unassigned && in.Assignee != "" {
+		return fmt.Errorf("%w: the tasks addressed to nobody are asked by unassigned alone, never beside an addressee", ErrInvalidTask)
 	}
 	return nil
 }

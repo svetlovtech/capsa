@@ -2,6 +2,7 @@
 
 ### Added
 
+- **tasks** — `task_list` names the tasks of no addressee: `assignee: unassigned` lists the tasks addressed to nobody — in one bundle with `bundle`, or over every bundle the token reads without it, as `mine` does; no account is consulted, so a token of the installation asks by it too, and its page's cursor is bound to the word as to an addressee's.
 - **service** — a reason of a review carries the rule's name beside its id: `memory_health` with `review`, and the review's route, answer `reasons[{rule, name, figures}]` — `broken-link`, `concept-island`, `stale` — the word that tells a rule from another of a like number (`OKF-I015` is the link to a deprecated concept, `CAPSA-I015` the island), for a reader that has no table of the rules. The reason `source_changed`, which no rule of the linter makes, carries none.
 - **okf** — a missing target names where its links stand: `LintReport.MissingTargets[]` and the hygiene's `most_wanted[]` carry `from` — the concept's id and the line of each link that points at the target, the first `okf.MostLinkPlaces` in path and line order, while `references` counts them all. `okf_lint` and `memory_health` answer it as the linter does, and the text format names the first: `gone.md (2 references, from wants.md:6 and 1 more)`.
 - **adminui** — Graph and Replay share a spiral sky derived from the base name. Replay has illustrated covers, a full-screen player and an event strip with a shortcut to empty searches. Pausing keeps the matching stars lit.
