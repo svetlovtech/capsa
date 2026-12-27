@@ -173,7 +173,7 @@ func TestLoopbackHost(t *testing.T) {
 		{"localhost@console.example.test", false},
 		{"console.example.test@127.0.0.1", false},
 	} {
-		assert.Equal(t, tt.want, LoopbackHost(&http.Request{Host: tt.host}), "Host=%q", tt.host)
+		assert.Equal(t, tt.want, loopbackHost(&http.Request{Host: tt.host}), "Host=%q", tt.host)
 	}
 }
 

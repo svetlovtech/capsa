@@ -69,12 +69,12 @@ func TestRRFDocRanksEachFileOncePerLeg(t *testing.T) {
 		vector = append(vector, legHit(p, .8))
 		word = append(word, legHit(p, 3))
 	}
-	chunks, err := Fuse(Fusion{Fusion: ArmRRF60}, vector, word, 0)
+	chunks, err := fuse(Fusion{Fusion: ArmRRF60}, vector, word, 0)
 	require.NoError(t, err)
 	require.Len(t, chunks, 10)
 	assert.Equal(t, "plan", chunks[8].Path)
 
-	byFile, err := Fuse(Fusion{Fusion: ArmRRFDoc}, vector, word, 0)
+	byFile, err := fuse(Fusion{Fusion: ArmRRFDoc}, vector, word, 0)
 	require.NoError(t, err)
 	require.Len(t, byFile, 9)
 	assert.Equal(t, "plan", byFile[0].Path)
@@ -82,7 +82,7 @@ func TestRRFDocRanksEachFileOncePerLeg(t *testing.T) {
 	// Extra chunks do not add votes or push the next distinct file down.
 	vector = append(vector, second, other)
 	word = append(word, first)
-	files, err := Fuse(Fusion{Fusion: ArmRRFDoc}, vector, word, 0)
+	files, err := fuse(Fusion{Fusion: ArmRRFDoc}, vector, word, 0)
 	require.NoError(t, err)
 	require.Len(t, files, 10)
 	assert.Equal(t, "plan", files[0].Path)
@@ -132,7 +132,7 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 	} {
 		for _, arm := range Arms {
 			t.Run(tc.name+"/"+arm, func(t *testing.T) {
-				out, err := Fuse(Fusion{Fusion: arm}, tc.vector, tc.word, tc.bound)
+				out, err := fuse(Fusion{Fusion: arm}, tc.vector, tc.word, tc.bound)
 				require.NoError(t, err)
 				assert.Equal(t, tc.want[arm], paths(out))
 				// Best first, and a tie keeps the vector leg's order.
@@ -159,7 +159,7 @@ func TestFuseScoresByTheFormula(t *testing.T) {
 		{arm: ArmW06, want: map[string]float64{"c": .6*(.5/.9) + .4, "a": .6, "b": .6*(.8/.9) + .4*.075, "d": .1}},
 		{arm: ArmMaxMin03, want: map[string]float64{"c": 1 + .3*.5, "a": .9, "b": .8 + .3*.075, "d": .25}},
 	} {
-		out, err := Fuse(Fusion{Fusion: tc.arm}, vector, word, tc.bound)
+		out, err := fuse(Fusion{Fusion: tc.arm}, vector, word, tc.bound)
 		require.NoError(t, err, tc.arm)
 		require.Len(t, out, 4)
 		for _, h := range out {
@@ -175,7 +175,7 @@ func TestFuseScoresByTheFormula(t *testing.T) {
 // one — and a score that is no number is none.
 func TestFuseReadsACosineInUnit(t *testing.T) {
 	vector := []service.Hit{legHit("high", 1.05), legHit("low", -.2), legHit("nan", float32(math.NaN()))}
-	out, err := Fuse(Fusion{Fusion: ArmFusionAbs}, vector, nil, 50)
+	out, err := fuse(Fusion{Fusion: ArmFusionAbs}, vector, nil, 50)
 	require.NoError(t, err)
 	require.Len(t, out, 3)
 	assert.Equal(t, []string{"high", "low", "nan"}, paths(out))
@@ -190,19 +190,19 @@ func TestFuseReadsACosineInUnit(t *testing.T) {
 func TestFuseRefusesWhatItCannotScore(t *testing.T) {
 	legs := []service.Hit{legHit("a", .9)}
 	for _, bound := range []float64{0, -1, math.NaN(), math.Inf(1)} {
-		out, err := Fuse(Fusion{Fusion: ArmFusionAbs}, legs, legs, bound)
+		out, err := fuse(Fusion{Fusion: ArmFusionAbs}, legs, legs, bound)
 		require.ErrorIs(t, err, ErrNoBM25Max, "bound %v", bound)
 		assert.Nil(t, out)
 	}
-	_, err := Fuse(Fusion{}, legs, legs, 50)
+	_, err := fuse(Fusion{}, legs, legs, 50)
 	require.ErrorIs(t, err, ErrUnknownArm)
 	// The other fusions read no bound.
 	for _, arm := range []string{ArmRRF60, ArmW06, ArmMaxMin03} {
-		_, err := Fuse(Fusion{Fusion: arm}, legs, legs, 0)
+		_, err := fuse(Fusion{Fusion: arm}, legs, legs, 0)
 		require.NoError(t, err, arm)
 	}
 	// No leg answered: nothing is ranked.
-	out, err := Fuse(Fusion{Fusion: ArmRRF60, Cut: true}, nil, nil, 0)
+	out, err := fuse(Fusion{Fusion: ArmRRF60, Cut: true}, nil, nil, 0)
 	require.NoError(t, err)
 	assert.Empty(t, out)
 }
@@ -216,15 +216,15 @@ func TestCutKeepsHalfTheBestInsideTen(t *testing.T) {
 	for i, s := range scores {
 		hits = append(hits, legHit(string(rune('a'+i)), s))
 	}
-	out := Cut(hits, CutTop, CutShare)
+	out := cut(hits, CutTop, CutShare)
 	assert.Equal(t, []string{"a", "b", "d", "e"}, paths(out))
 	// Everything else is far below the best: the first one stays.
-	out = Cut([]service.Hit{legHit("a", 1), legHit("b", .1)}, CutTop, CutShare)
+	out = cut([]service.Hit{legHit("a", 1), legHit("b", .1)}, CutTop, CutShare)
 	assert.Equal(t, []string{"a"}, paths(out))
 	// Fewer than the window, and nothing at all.
-	out = Cut([]service.Hit{legHit("a", 1), legHit("b", .9)}, CutTop, CutShare)
+	out = cut([]service.Hit{legHit("a", 1), legHit("b", .9)}, CutTop, CutShare)
 	assert.Equal(t, []string{"a", "b"}, paths(out))
-	assert.Empty(t, Cut(nil, CutTop, CutShare))
+	assert.Empty(t, cut(nil, CutTop, CutShare))
 }
 
 // answerBytes is the heading's and the text's bytes, and a mean of no sample

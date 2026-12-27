@@ -185,7 +185,7 @@ func fileConceptPath(name string) (string, error) {
 		return "", fmt.Errorf("%w: the file's name %q", ErrInvalidPath, name)
 	}
 	p := path.Join(path.Dir(name), stem)
-	if err := ValidatePath(p); err != nil {
+	if err := validatePath(p); err != nil {
 		return "", err
 	}
 	return NormalizePath(p), nil

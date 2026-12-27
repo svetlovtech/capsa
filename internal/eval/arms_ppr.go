@@ -57,7 +57,7 @@ var (
 )
 
 // IsPPR says whether an arm name is a PPR arm's.
-func IsPPR(name string) bool { return slices.Contains(PPRArms, name) }
+func isPPR(name string) bool { return slices.Contains(PPRArms, name) }
 
 // PPRWordsOnly says whether every arm of a list is one over the word leg's candidates: such a
 // list needs no embeddings endpoint — `--mode fts` is its search mode too.
@@ -153,9 +153,9 @@ func (g *pprGraph) ppr(seed []float64) []float64 {
 // Passage ranks a leg's candidates by Personalized PageRank seeded with each
 // chunk's own score: min–max inside the candidates — a leg of one score seeds
 // every chunk as its best — times PPRPassageSeed; the terms only receive. The
-// hits are the leg's own, Score the chunk's PPR, best first; a tie keeps the
+// hits are the leg's own, score the chunk's PPR, best first; a tie keeps the
 // leg's order.
-func Passage(hits []service.Hit) []service.Hit {
+func passage(hits []service.Hit) []service.Hit {
 	if len(hits) == 0 {
 		return nil
 	}
@@ -180,7 +180,7 @@ func Passage(hits []service.Hit) []service.Hit {
 // the bipartite graph: a chunk's score is the sum over its terms of the
 // term's PPR times 1 / the number of candidates carrying it. A query whose
 // terms no candidate carries leaves the leg's order; so does a tie.
-func Term(hits []service.Hit, query string) []service.Hit {
+func term(hits []service.Hit, query string) []service.Hit {
 	if len(hits) == 0 {
 		return nil
 	}
@@ -201,7 +201,7 @@ func Term(hits []service.Hit, query string) []service.Hit {
 	return rankPPR(hits, score)
 }
 
-// rankPPR is hits in the order of score, best first, a tie in the leg's order; Score is the rank's.
+// rankPPR is hits in the order of score, best first, a tie in the leg's order; score is the rank's.
 func rankPPR(hits []service.Hit, score []float64) []service.Hit {
 	order := make([]int, len(hits))
 	for i := range order {
@@ -234,11 +234,11 @@ func askPPR(ctx context.Context, svc *service.Service, tok *store.Token, text st
 	answer := PPRWordMode
 	switch arm {
 	case ArmPPRPassage:
-		answer, res.Hits = PPRPassageMode, Passage(res.Hits)
+		answer, res.Hits = PPRPassageMode, passage(res.Hits)
 	case ArmPPRPassageFTS:
-		res.Hits = Passage(res.Hits)
+		res.Hits = passage(res.Hits)
 	case ArmPPRTerm:
-		res.Hits = Term(res.Hits, text)
+		res.Hits = term(res.Hits, text)
 	default:
 		return nil, fmt.Errorf("%w: %q — %s", ErrUnknownArm, arm, strings.Join(PPRArms, ", "))
 	}

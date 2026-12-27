@@ -79,9 +79,9 @@ func TestTheBodyIsTheTextFormatAndTheCountsMove(t *testing.T) {
 
 	requests.With("/healthz", "2xx").Inc()
 	requests.With("/healthz", "2xx").Inc()
-	requests.With("/healthz", "2xx").Add(3)
-	requests.With("/healthz", "2xx").Add(0)
-	requests.With("/healthz", "2xx").Add(-1)
+	requests.With("/healthz", "2xx").add(3)
+	requests.With("/healthz", "2xx").add(0)
+	requests.With("/healthz", "2xx").add(-1)
 	requests.With("other", "4xx").Inc()
 	for _, v := range []float64{0.0078125, 0.25, 3.125} {
 		durations.With("/healthz", "2xx").Observe(v)
@@ -114,7 +114,7 @@ func TestASeriesIsDeclaredOrRefused(t *testing.T) {
 	undelivered := tools.With("memory_store")
 	require.Nil(t, undelivered, "a tool the catalog does not hold")
 	undelivered.Inc()
-	undelivered.Add(2)
+	undelivered.add(2)
 	tools.With("memory_search", "once more").Inc()
 	tools.With().Inc()
 
@@ -124,7 +124,7 @@ func TestASeriesIsDeclaredOrRefused(t *testing.T) {
 	assert.Equal(t, 1.0, samples[`capsa_mcp_tool_calls_total{tool="memory_search"}`].value)
 	assert.NotContains(t, body, "memory_store")
 	assert.Equal(t, 3.0, samples["capsa_metrics_undeclared_total"].value)
-	assert.Equal(t, int64(0), undelivered.Value())
+	assert.Equal(t, int64(0), undelivered.value())
 }
 
 // The rule of the document: a slug, a token's value and a login that reach a label never stand in a body.

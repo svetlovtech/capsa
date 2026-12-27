@@ -80,7 +80,7 @@ type RestoreOptions struct {
 // Databases are restored one after the other — the home's first —, so a failure at the second of two leaves the
 // first restored: the error names both.
 func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOptions) (Manifest, error) {
-	a, err := ReadArchive(file)
+	a, err := readArchive(file)
 	if err != nil {
 		return Manifest{}, err
 	}

@@ -38,7 +38,7 @@ func TestAnArchiveHoldsItsTablesInGzip(t *testing.T) {
 	from, _, _, _ := seeded(t)
 	path, m := backupOf(t, Source{Name: HomeName, URL: from.URL})
 	assert.Equal(t, archiveFormat, m.Format)
-	a, err := ReadArchive(mustOpen(t, path))
+	a, err := readArchive(mustOpen(t, path))
 	require.NoError(t, err)
 	d := m.Databases[0]
 	var plain int64
@@ -59,7 +59,7 @@ func TestAnArchiveHoldsItsTablesInGzip(t *testing.T) {
 // them, a manifest whose entries name no compression, and the digest over it all.
 func asFormatBefore(t *testing.T, path string) string {
 	t.Helper()
-	src, err := ReadArchive(mustOpen(t, path))
+	src, err := readArchive(mustOpen(t, path))
 	require.NoError(t, err)
 	m := src.Manifest
 	m.Format = archiveFormatBefore
@@ -124,10 +124,10 @@ func TestAnArchiveOfTheFormatBeforeIsReadAsItWas(t *testing.T) {
 	old := asFormatBefore(t, path)
 	assert.NotContains(t, string(manifestBody(t, old)), "compression")
 
-	a, err := ReadArchive(mustOpen(t, old))
+	a, err := readArchive(mustOpen(t, old))
 	require.NoError(t, err)
 	assert.Equal(t, 1, a.Manifest.Format)
-	newer, err := ReadArchive(mustOpen(t, path))
+	newer, err := readArchive(mustOpen(t, path))
 	require.NoError(t, err)
 	d := a.Manifest.Databases[0]
 	for i, tb := range d.Tables {
@@ -153,7 +153,7 @@ func TestAnArchiveOfTheFormatBeforeIsReadAsItWas(t *testing.T) {
 func TestARestoreRefusesACorruptedCompressedTable(t *testing.T) {
 	from, _, _, _ := seeded(t)
 	path, _ := backupOf(t, Source{Name: HomeName, URL: from.URL})
-	a, err := ReadArchive(mustOpen(t, path))
+	a, err := readArchive(mustOpen(t, path))
 	require.NoError(t, err)
 	big := a.Bytes[0][0]
 	for _, b := range a.Bytes[0] {

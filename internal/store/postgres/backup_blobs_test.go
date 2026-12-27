@@ -121,13 +121,13 @@ func TestAPartChangedIsDamaged(t *testing.T) {
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
-	a, err := ReadArchive(file)
+	a, err := readArchive(file)
 	require.NoError(t, err)
 	changed := rewrite(t, path, func(raw []byte) []byte {
 		raw[len(raw)-1] ^= 0xff
 		return raw
 	})
-	_, err = ReadArchive(mustOpen(t, changed))
+	_, err = readArchive(mustOpen(t, changed))
 	require.ErrorIs(t, err, ErrDamaged)
 	_ = a
 	_ = m

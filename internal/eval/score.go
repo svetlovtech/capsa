@@ -131,7 +131,7 @@ var (
 // gold file among the first k distinct files of the answer, in answer order; MRR counts the ranks 1 to 10
 // over the answerable questions; a negative is left out of the recall and counted when its answer
 // returned anything. A gold file is matched as the tool spells it: the bundle dropped, ".md" removed.
-func Score(qs []Question, arm map[string]Hits) (*Result, error) {
+func score(qs []Question, arm map[string]Hits) (*Result, error) {
 	m := Metrics{Questions: len(qs)}
 	answerable, err := answerables(qs)
 	if err != nil {
@@ -227,7 +227,7 @@ func (h Hits) passageRank(gold map[scoredFile]struct{}) int {
 // WrongExcerpt is the ids, sorted, of the judged questions whose right file is among the first five of
 // the answer and opens a wrong excerpt there: the file's place is not a passage hit's. Nil for a
 // document that was not judged by passage.
-func WrongExcerpt(doc *Scored) []string {
+func wrongExcerpt(doc *Scored) []string {
 	if doc.Passage == nil {
 		return nil
 	}

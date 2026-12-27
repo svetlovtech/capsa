@@ -50,7 +50,7 @@ func madeUp() (set []Question, arm map[string]Hits) {
 
 func TestScoreOnAMadeUpSet(t *testing.T) {
 	qs, arm := madeUp()
-	s, err := Score(qs, arm)
+	s, err := score(qs, arm)
 	require.NoError(t, err)
 
 	// The ranks: q1 2, q2 1, q3 4, q4 6, q5 0 — of five answerable questions.
@@ -75,7 +75,7 @@ func TestScoreOnAMadeUpSet(t *testing.T) {
 // The figures print as the script's do: to one decimal, and the MRR to three.
 func TestScoreRoundsAsTheScriptDoes(t *testing.T) {
 	qs, arm := madeUp()
-	s, err := Score(qs, arm)
+	s, err := score(qs, arm)
 	require.NoError(t, err)
 	assert.Equal(t, "20.0", strconv.FormatFloat(s.R1, 'f', 1, 64))
 	assert.Equal(t, "60.0", strconv.FormatFloat(s.R5, 'f', 1, 64))
@@ -109,17 +109,17 @@ func TestRoundedIsPythonsRound(t *testing.T) {
 func TestScoreRefusesWhatTheScriptWouldNotRead(t *testing.T) {
 	qs, arm := madeUp()
 	t.Run("an id twice", func(t *testing.T) {
-		_, err := Score(append(qs, qs[0]), arm)
+		_, err := score(append(qs, qs[0]), arm)
 		require.ErrorIs(t, err, ErrDuplicateID)
 	})
 	t.Run("a gold file with no bundle", func(t *testing.T) {
 		odd := append([]Question(nil), qs...)
 		odd[0].Gold = []string{"a.md"}
-		_, err := Score(odd, arm)
+		_, err := score(odd, arm)
 		require.ErrorIs(t, err, ErrGoldPath)
 	})
 	t.Run("no answerable question", func(t *testing.T) {
-		_, err := Score(qs[5:], arm)
+		_, err := score(qs[5:], arm)
 		require.ErrorIs(t, err, ErrNoAnswerable)
 	})
 	t.Run("an answer missing", func(t *testing.T) {
@@ -129,7 +129,7 @@ func TestScoreRefusesWhatTheScriptWouldNotRead(t *testing.T) {
 				short[id] = h
 			}
 		}
-		_, err := Score(qs, short)
+		_, err := score(qs, short)
 		require.ErrorIs(t, err, ErrIncompleteArm)
 		assert.Contains(t, err.Error(), "2 of 5")
 	})
@@ -143,7 +143,7 @@ func TestANegativeMissingFromTheArmReturnedNothing(t *testing.T) {
 		{ID: "n1", Category: categoryNegative},
 		{ID: "n2", Category: categoryNegative},
 	}
-	s, err := Score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "n2": {Paths: []string{"x"}}})
+	s, err := score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "n2": {Paths: []string{"x"}}})
 	require.NoError(t, err)
 	assert.Equal(t, 2, s.Negative)
 	assert.Equal(t, 1, s.NegativesReturned)
@@ -158,7 +158,7 @@ func TestScoreOrdersNewCategoriesAfterTheOriginalCategories(t *testing.T) {
 		{ID: "q3", Category: "1", Gold: []string{"made/c.md"}},
 		{ID: "q4", Category: "5"},
 	}
-	s, err := Score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "q2": {Paths: []string{"x"}}, "q3": {}})
+	s, err := score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "q2": {Paths: []string{"x"}}, "q3": {}})
 	require.NoError(t, err)
 	assert.InDelta(t, 33.3, s.R1, 1e-9)
 	assert.Equal(t, []CategoryScore{{categoryExact, 0, 1}, {"1", 0, 1}, {"2", 100, 1}}, s.ByCategory)
@@ -217,7 +217,7 @@ func TestLoadRefusesWithoutQuotingTheFile(t *testing.T) {
 // NaN, which is not JSON — and the ranks are the answerable questions' alone.
 func TestScoreMarshals(t *testing.T) {
 	qs, arm := madeUp()
-	s, err := Score(qs, arm)
+	s, err := score(qs, arm)
 	require.NoError(t, err)
 	assert.False(t, math.IsNaN(s.MRR10))
 	raw, err := json.Marshal(s.Metrics)
@@ -263,7 +263,7 @@ func judgedSet() (set []Question, arm map[string]Hits) {
 // gold is nothing.
 func TestScoreCountsTheFileAndThePassageApart(t *testing.T) {
 	set, arm := judgedSet()
-	s, err := Score(set, arm)
+	s, err := score(set, arm)
 	require.NoError(t, err)
 	// By file: q1 2, q2 1, q3 4, q4 2.
 	assert.Equal(t, map[string]int{"q1": 2, "q2": 1, "q3": 4, "q4": 2}, s.Ranks)
@@ -287,18 +287,18 @@ func TestScoreCountsTheFileAndThePassageApart(t *testing.T) {
 // list of a scored document; a document not judged by passage has no list.
 func TestWrongExcerptIsListedById(t *testing.T) {
 	set, arm := judgedSet()
-	s, err := Score(set, arm)
+	s, err := score(set, arm)
 	require.NoError(t, err)
 	doc, err := ScoreKept(set, arm, "kept.json", time.Time{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"q3", "q4"}, WrongExcerpt(doc))
+	assert.Equal(t, []string{"q3", "q4"}, wrongExcerpt(doc))
 	assert.Equal(t, s.Passage, doc.Passage, "the scored document carries the figures by passage")
 
 	plain, plainArm := madeUp()
 	doc, err = ScoreKept(plain, plainArm, "kept.json", time.Time{})
 	require.NoError(t, err)
 	assert.Nil(t, doc.Passage)
-	assert.Nil(t, WrongExcerpt(doc))
+	assert.Nil(t, wrongExcerpt(doc))
 }
 
 // A path-only set scores as it did — the same digits, rounding included — and its document has no
@@ -306,7 +306,7 @@ func TestWrongExcerptIsListedById(t *testing.T) {
 // set with no flag score by file alone too.
 func TestAPathOnlySetScoresAsBefore(t *testing.T) {
 	plain, plainArm := madeUp()
-	before, err := Score(plain, plainArm)
+	before, err := score(plain, plainArm)
 	require.NoError(t, err)
 	assert.Nil(t, before.Passage)
 	raw, err := json.Marshal(before)
@@ -319,7 +319,7 @@ func TestAPathOnlySetScoresAsBefore(t *testing.T) {
 	for id, h := range arm {
 		unflagged[id] = Hits{Paths: h.Paths}
 	}
-	s, err := Score(set, unflagged)
+	s, err := score(set, unflagged)
 	require.NoError(t, err)
 	assert.Nil(t, s.Passage)
 	// A flag short of the paths is no judgment of the answer.
@@ -327,7 +327,7 @@ func TestAPathOnlySetScoresAsBefore(t *testing.T) {
 	for id, h := range arm {
 		short[id] = Hits{Paths: h.Paths, Passage: h.Passage[:len(h.Paths)-1]}
 	}
-	s, err = Score(set, short)
+	s, err = score(set, short)
 	require.NoError(t, err)
 	assert.Nil(t, s.Passage)
 }
@@ -348,7 +348,7 @@ func TestPublicSplitsStillLoadAndScoreAsToday(t *testing.T) {
 			set = append(set, Question{ID: id, Category: categoryExact, Gold: []string{gold}})
 			arm[id] = Hits{Paths: []string{"doc-" + strconv.Itoa(i)}}
 		}
-		s, err := Score(set, arm)
+		s, err := score(set, arm)
 		require.NoError(t, err, file)
 		assert.Nil(t, s.Passage, file)
 		assert.InDelta(t, 100.0, s.R1, 1e-9, file)

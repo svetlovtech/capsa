@@ -110,7 +110,7 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 // (onMoved).
 func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, prefix, holder string) (*ClaimedTask, error) {
 	if prefix = strings.TrimSpace(prefix); prefix != "" {
-		if err := ValidatePath(prefix); err != nil {
+		if err := validatePath(prefix); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidTask, err)
 		}
 		prefix = NormalizePath(prefix)
@@ -325,7 +325,7 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 // and the write.
 func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, handoff string) (*ReleasedTask, error) {
 	v, res, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
-		auditAs(store.ActionTaskRelease, leaseDetail(lease)), WithHandoff(handoff))
+		auditAs(store.ActionTaskRelease, leaseDetail(lease)), withHandoff(handoff))
 	if err != nil {
 		return nil, err
 	}

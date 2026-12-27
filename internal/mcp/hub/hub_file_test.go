@@ -48,7 +48,7 @@ func TestHubFileRead(t *testing.T) {
 	servers, err := ReadHubServers(path, hubVars(map[string]string{"CAPSA_TOKEN_WORK": " a token ", "CAPSA_HOME_2": "another"}))
 	require.NoError(t, err)
 	require.Len(t, servers, 2)
-	assert.Equal(t, []string{"work", "home-2"}, Names(servers), "the file's order")
+	assert.Equal(t, []string{"work", "home-2"}, names(servers), "the file's order")
 	assert.Equal(t, "https://capsa.work.example.com", servers[0].URL)
 	assert.Equal(t, "CAPSA_TOKEN_WORK", servers[0].TokenEnv)
 	assert.Equal(t, "a token", servers[0].Token, "the spaces around a token are not the token")

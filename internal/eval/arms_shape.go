@@ -82,7 +82,7 @@ type ShapeFigures struct {
 	// many were read.
 	Folders2Top5 float64 `json:"folders2_top5"`
 	Answers      int     `json:"answers"`
-	// All is the all arm's counts; KwMin the kw-min arm's.
+	// All is the all arm's counts; kwMin the kw-min arm's.
 	All   *AllFigures   `json:"all,omitempty"`
 	KwMin *KwMinFigures `json:"kw_min,omitempty"`
 }
@@ -158,7 +158,7 @@ func Cap(hits []service.Hit, most int) []service.Hit {
 // carries every term of the query, cut as the engine's tokeniser cuts them.
 // ok is false when no chunk does: the caller answers the `any` list and
 // counts the fallback. A query of no term is carried by every chunk.
-func All(hits []service.Hit, query string) (kept []service.Hit, ok bool) {
+func all(hits []service.Hit, query string) (kept []service.Hit, ok bool) {
 	terms := termsOf(query)
 	for i := range hits {
 		if carries(hits[i].Text, terms) {
@@ -207,7 +207,7 @@ func rareTerms(query string, candidates []service.Hit, n int) []string {
 // first; a chunk some returned is scored 0 and follows, the most keywords
 // first; a tie keeps the order of first appearance. A chunk no keyword
 // returned is no candidate.
-func KwMin(answers [][]service.Hit) []service.Hit {
+func kwMin(answers [][]service.Hit) []service.Hit {
 	type chunk struct {
 		hit      service.Hit
 		min      float64
@@ -312,7 +312,7 @@ func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 		return nil, err
 	}
 	leg := res.Hits
-	if kept, ok := All(leg, q.Question); ok {
+	if kept, ok := all(leg, q.Question); ok {
 		res.Hits, res.Mode = kept, AllMode
 	} else {
 		sh.fallback++
@@ -341,7 +341,7 @@ func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Q
 	if len(answers) == 0 {
 		sh.none++
 	}
-	return &service.Result{Mode: KwMinMode, Hits: KwMin(answers)}, nil
+	return &service.Result{Mode: KwMinMode, Hits: kwMin(answers)}, nil
 }
 
 // rare asks a question's rare words apart — two, then three — of the words
@@ -376,7 +376,7 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 		if res.Mode != ModeFTS {
 			return fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
 		}
-		kept, ok := All(res.Hits, text)
+		kept, ok := all(res.Hits, text)
 		if !ok {
 			kept = res.Hits
 		}

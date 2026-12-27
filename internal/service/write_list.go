@@ -135,7 +135,7 @@ func parseList(list []ConceptWrite) ([]*listItem, error) {
 		if it.o.versionChecked && it.o.expectedVersion < 0 {
 			return nil, &ItemError{i, list[i].Path, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, it.o.expectedVersion)}
 		}
-		if err := ValidatePath(list[i].Path); err != nil {
+		if err := validatePath(list[i].Path); err != nil {
 			return nil, &ItemError{Index: i, Path: list[i].Path, Err: err}
 		}
 		it.p = NormalizePath(list[i].Path)

@@ -45,7 +45,7 @@ func TestSnippet(t *testing.T) {
 		{"no query: the head", "Just a line.\n", "", "Just a line."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Snippet(tc.text, tc.query)
+			got := snippet(tc.text, tc.query)
 			assert.Equal(t, tc.want, got)
 			assert.LessOrEqual(t, utf8.RuneCountInString(got), SnippetMaxRunes, "never over the bound")
 			assert.True(t, utf8.ValidString(got), "never a character in two")
@@ -177,7 +177,7 @@ func TestSearchHitCarriesTheListingKeys(t *testing.T) {
 
 // The query's terms are read once a search, never again for a line of a hit: a page of hits — one of them
 // with many lines before the one that holds a term — tokenizes the query once, counted through the seam, and
-// every snippet is what Snippet answers under those terms.
+// every snippet is what snippet answers under those terms.
 func TestASearchReadsItsQuerysTermsOnce(t *testing.T) {
 	calls := 0
 	read := queryTermsOf
@@ -204,7 +204,7 @@ func TestASearchReadsItsQuerysTermsOnce(t *testing.T) {
 	require.Len(t, res.Hits, 4)
 	assert.Equal(t, 1, calls, "one tokenization of the query serves every hit of the page and every line of a hit")
 	for _, h := range res.Hits {
-		assert.Equal(t, Snippet(h.Text, listingQuery), h.Snippet, "%s: the snippet is the same as under a terms map of its own", h.Path)
+		assert.Equal(t, snippet(h.Text, listingQuery), h.Snippet, "%s: the snippet is the same as under a terms map of its own", h.Path)
 	}
 	assert.Equal(t, listingQuery+" at the end.", hitByPath(res.Hits)["notes/long"].Snippet, "the last line of a long chunk is found under the same map")
 

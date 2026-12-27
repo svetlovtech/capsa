@@ -104,7 +104,7 @@ func TestAWriteTakesTheRoundAgainFromACycleWithAnAdoption(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			var err error
-			res, err = s.UpsertConceptIf(ctx, note(b, "a", content), "editor",
+			res, err = s.upsertConceptIf(ctx, note(b, "a", content), "editor",
 				store.WriteOptions{Chunks: []store.ChunkInput{{Ord: 0, Heading: "a", Text: content}}})
 			done <- err
 		}()
@@ -173,7 +173,7 @@ func TestAWriteTakesTheRoundAgainFromACycleWithADeletion(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			var err error
-			res, err = s.UpsertConceptIf(ctx, note(b, "b", content), "editor", store.WriteOptions{Links: toFirst})
+			res, err = s.upsertConceptIf(ctx, note(b, "b", content), "editor", store.WriteOptions{Links: toFirst})
 			done <- err
 		}()
 		//nolint:contextcheck // the helper waits on a state the server reports and reads t.Context() itself

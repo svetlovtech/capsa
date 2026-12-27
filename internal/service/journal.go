@@ -122,7 +122,7 @@ func (j *journal) journalPageIn(ctx context.Context, since *int64, limit int, f 
 
 // JournalPage is the journal after the cursor since — the calls, oldest first — of the kind, the token and the
 // bundle named, each left out when empty: every row, an administrator's read. since nil is a baseline at the
-// head: no rows, and Next the head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of
+// head: no rows, and next the head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of
 // DefaultChangesLimit, at most MaxChangesLimit. The token is named by its id.
 func (j *journal) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
 	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {

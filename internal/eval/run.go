@@ -290,7 +290,7 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	// The gate is recorded before anything is asked of the store.
 	if opts.Gate != nil {
-		rep.Gate = opts.Gate.Record()
+		rep.Gate = opts.Gate.record()
 	}
 	// No memory returns here: nothing of the corpus is its to read.
 	if opts.Baseline == BaselineNone {
@@ -471,7 +471,7 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	if err := rerankerOrdered(opts, rep); err != nil {
 		return nil, err
 	}
-	s, err := Score(opts.Questions, a.arm)
+	s, err := score(opts.Questions, a.arm)
 	if err != nil {
 		return nil, err
 	}
@@ -761,7 +761,7 @@ func runBaseline(ctx context.Context, svc *service.Service, opts *Options, rep *
 		arm[q.ID] = Hits{Paths: paths, Mode: opts.Baseline}
 		rep.Arm.Modes[opts.Baseline]++
 	}
-	s, err := Score(opts.Questions, arm)
+	s, err := score(opts.Questions, arm)
 	if err != nil {
 		return nil, err
 	}

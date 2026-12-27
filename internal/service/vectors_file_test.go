@@ -65,18 +65,18 @@ func TestVectorsFileRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = vr.Close() }()
 	require.Equal(t, vectorsHeader{Format: "capsa-vectors", Version: 1, Identity: "fake@v2", Dim: 4, Concepts: 2, Chunks: 4}, vr.header)
-	c, err := vr.Next()
+	c, err := vr.next()
 	require.NoError(t, err)
 	require.Equal(t, "guide/print-run.md", c.Path)
 	require.Equal(t, "h1", c.Hash)
 	require.Equal(t, []int{0, 1, 2}, []int{c.Chunks[0].Ord, c.Chunks[1].Ord, c.Chunks[2].Ord})
 	require.Equal(t, []string{"a", "b", "c"}, []string{c.Chunks[0].InputHash, c.Chunks[1].InputHash, c.Chunks[2].InputHash})
 	require.Equal(t, [][]float32{v1, v2, v3}, [][]float32{c.Chunks[0].vec, c.Chunks[1].vec, c.Chunks[2].vec}, "a line carries its vectors")
-	c, err = vr.Next()
+	c, err = vr.next()
 	require.NoError(t, err)
 	require.Equal(t, "guide/z.md", c.Path)
 	require.Equal(t, [][]float32{v3}, [][]float32{c.Chunks[0].vec})
-	_, err = vr.Next()
+	_, err = vr.next()
 	require.ErrorIs(t, err, io.EOF)
 	require.Equal(t, 0, vr.refused)
 }
@@ -128,7 +128,7 @@ func TestVectorsFileRefused(t *testing.T) {
 			defer func() { _ = vr.Close() }()
 			n := 0
 			for {
-				c, err := vr.Next()
+				c, err := vr.next()
 				if err != nil {
 					break
 				}
@@ -184,7 +184,7 @@ func TestVectorsFileTruncated(t *testing.T) {
 	defer func() { _ = vr.Close() }()
 	n := 0
 	for {
-		c, err := vr.Next()
+		c, err := vr.next()
 		if err != nil {
 			require.ErrorIs(t, err, io.EOF, "the end, not the damage: %v", err)
 			break
@@ -196,7 +196,7 @@ func TestVectorsFileTruncated(t *testing.T) {
 	require.Equal(t, 2, n, "the lines that were read whole are answered")
 	require.Equal(t, 0, vr.refused, "nothing was known to be left out")
 	require.Contains(t, vr.note, "the reading failed")
-	_, err = vr.Next()
+	_, err = vr.next()
 	require.ErrorIs(t, err, io.EOF)
 }
 

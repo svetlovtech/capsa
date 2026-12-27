@@ -78,12 +78,12 @@ func TestTheFeedThatNamesABaseReadsItsOwnLog(t *testing.T) {
 		{"the page from the beginning", func() (*ChangePage, error) { return svc.Changes(ctx, reader, &from, "ops", 0) }, all, false},
 		{"the baseline", func() (*ChangePage, error) { return svc.Changes(ctx, reader, nil, "ops", 0) }, []string{}, false},
 		{"the seek from before the first row", func() (*ChangePage, error) {
-			return svc.ChangesAt(ctx, reader, time.Unix(0, 0), "ops", 0)
+			return svc.changesAt(ctx, reader, time.Unix(0, 0), "ops", 0)
 		}, all, false},
 		{"the seek from a time no row is at or after", func() (*ChangePage, error) {
-			return svc.ChangesAt(ctx, reader, nobody, "ops", 0)
+			return svc.changesAt(ctx, reader, nobody, "ops", 0)
 		}, []string{}, false},
-		{"the newest page", func() (*ChangePage, error) { return svc.RecentChanges(ctx, reader, "ops", 2) }, []string{"notes/three", "notes/two"}, true},
+		{"the newest page", func() (*ChangePage, error) { return svc.recentChanges(ctx, reader, "ops", 2) }, []string{"notes/three", "notes/two"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, err := tc.read()
@@ -166,8 +166,8 @@ func TestTheFeedOfABaseWhoseDatabaseIsClosedAnswersErrBaseDatabase(t *testing.T)
 	for name, read := range map[string]func() (*ChangePage, error){
 		"the page":     func() (*ChangePage, error) { return dark.Changes(ctx, reader, &from, "closed", 0) },
 		"the baseline": func() (*ChangePage, error) { return dark.Changes(ctx, reader, nil, "closed", 0) },
-		"the seek":     func() (*ChangePage, error) { return dark.ChangesAt(ctx, reader, time.Unix(0, 0), "closed", 0) },
-		"the newest":   func() (*ChangePage, error) { return dark.RecentChanges(ctx, reader, "closed", 0) },
+		"the seek":     func() (*ChangePage, error) { return dark.changesAt(ctx, reader, time.Unix(0, 0), "closed", 0) },
+		"the newest":   func() (*ChangePage, error) { return dark.recentChanges(ctx, reader, "closed", 0) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := read()
@@ -213,12 +213,12 @@ func TestTheFeedOfABaseOfTheHomeIsTheHomeSPage(t *testing.T) {
 		{"the baseline", func() (*ChangePage, error) { return svc.Changes(ctx, reader, nil, "home-base", 0) },
 			&ChangePage{Changes: []Change{}, Next: head}},
 		{"the seek from before the first row", func() (*ChangePage, error) {
-			return svc.ChangesAt(ctx, reader, time.Unix(0, 0), "home-base", 0)
+			return svc.changesAt(ctx, reader, time.Unix(0, 0), "home-base", 0)
 		}, feedPage(rows, head, DefaultChangesLimit)},
 		{"the seek from a time no row is at or after", func() (*ChangePage, error) {
-			return svc.ChangesAt(ctx, reader, nobody, "home-base", 0)
+			return svc.changesAt(ctx, reader, nobody, "home-base", 0)
 		}, &ChangePage{Changes: []Change{}, Next: head}},
-		{"the newest page", func() (*ChangePage, error) { return svc.RecentChanges(ctx, reader, "home-base", 0) },
+		{"the newest page", func() (*ChangePage, error) { return svc.recentChanges(ctx, reader, "home-base", 0) },
 			&ChangePage{Changes: newest, Next: head}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -645,13 +645,13 @@ func TestIndexPendingAndStats(t *testing.T) {
 }
 
 func TestTerms(t *testing.T) {
-	assert.Equal(t, []string{"какой", "порт", "runet", "ip"}, Terms("  Какой ПОРТ у runet-ip? "), "one-letter words are dropped")
-	assert.Empty(t, Terms("a -"))
+	assert.Equal(t, []string{"какой", "порт", "runet", "ip"}, terms("  Какой ПОРТ у runet-ip? "), "one-letter words are dropped")
+	assert.Empty(t, terms("a -"))
 	var many strings.Builder
 	for i := range 40 {
 		fmt.Fprintf(&many, "word%d ", i)
 	}
-	assert.Len(t, Terms(many.String()), 32, "capped")
+	assert.Len(t, terms(many.String()), 32, "capped")
 }
 
 func TestSearchAcrossBundlesAndFilters(t *testing.T) {

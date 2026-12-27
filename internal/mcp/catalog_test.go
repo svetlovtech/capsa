@@ -848,12 +848,12 @@ func TestCatalogBytesDocument(t *testing.T) {
 }
 
 // The tool groups' names and their parser are the registry's data, re-declared by the door under the
-// names it has always read: the door's ParseGroups answers as the leaf's does — the lists and the
+// names it has always read: the door's parseGroups answers as the leaf's does — the lists and the
 // refusals' texts alike — and the default list is the leaf's.
 func TestParseGroupsIsTheRegistrys(t *testing.T) {
 	for _, in := range []string{"", "  ", ",", "tasks, memory", "core", "CORE", "memory,core", "literal", "skills", "consolidate", "bogus"} {
 		want, wantErr := plugin.ParseGroups(in)
-		got, gotErr := ParseGroups(in)
+		got, gotErr := parseGroups(in)
 		assert.Equal(t, want, got, "ParseGroups(%q)", in)
 		if wantErr != nil {
 			require.EqualError(t, gotErr, wantErr.Error(), "ParseGroups(%q)", in)

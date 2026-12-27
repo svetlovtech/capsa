@@ -115,7 +115,7 @@ func countOfQuestions(v float64) bool {
 }
 
 // Record is what a run's JSON carries of the gate as read at its start.
-func (g *Gate) Record() *GateRecord {
+func (g *Gate) record() *GateRecord {
 	return &GateRecord{Gate: *g, File: filepath.Base(g.path), SHA256: g.sum}
 }
 
@@ -146,7 +146,7 @@ type GateVerdict struct {
 	Regression bool    `json:"regression"`
 }
 
-// Judge is a gate file's verdict on the comparison's holdout column (OnHoldout ran first): the
+// Judge is a gate file's verdict on the comparison's holdout column (onHoldout ran first): the
 // after-document is refused when it was not run under this content of the file, when it is another arm
 // than the gate's, and when the gate is written for another set than the split's. The gate judges its
 // metric alone — a regression when the holdout's drop of it is more than the file's threshold — and its
@@ -178,7 +178,7 @@ func (c *Comparison) Judge(g *Gate, split *Split, after *Scored) error {
 		drop = rounded(hold.Drop.MRR10, 3)
 	}
 	hold.MaxDrop, hold.Regression = g.MaxDrop, drop > g.MaxDrop
-	hold.Judged = &GateVerdict{GateRecord: *g.Record(), Drop: drop, Regression: hold.Regression}
+	hold.Judged = &GateVerdict{GateRecord: *g.record(), Drop: drop, Regression: hold.Regression}
 	return nil
 }
 

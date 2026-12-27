@@ -21,7 +21,7 @@ func kinds(page *ChangePage) []string {
 	return out
 }
 
-// A nil cursor is a baseline at the head: no changes, and Next is the head of the log, so that
+// A nil cursor is a baseline at the head: no changes, and next is the head of the log, so that
 // a client that starts there hears of what comes next and replays nothing of the past. The
 // baseline names a bundle it cannot read like an unknown one.
 func TestChangesBaseline(t *testing.T) {
@@ -62,7 +62,7 @@ func TestChangesBaseline(t *testing.T) {
 
 // The console's first page is the bundles' own newest, newest first: a bundle's last change is
 // shown although other bundles wrote after it — a page read forward from a cursor of the whole log
-// would pass it by. Next is the head of the whole log, where a poll resumes; has_more when older rows wait.
+// would pass it by. next is the head of the whole log, where a poll resumes; has_more when older rows wait.
 func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
@@ -80,7 +80,7 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 		return out
 	}
 
-	page, err := svc.RecentChanges(t.Context(), writer, fixtureAlpha, 10)
+	page, err := svc.recentChanges(t.Context(), writer, fixtureAlpha, 10)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1, "the bundle's newest, although three changes of another bundle came after it")
 	assert.Equal(t, []string{notePathA}, paths(page))
@@ -89,19 +89,19 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, base.Next, page.Next, "the head of the whole log")
 
-	page, err = svc.RecentChanges(t.Context(), writer, "", 2)
+	page, err = svc.recentChanges(t.Context(), writer, "", 2)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 2)
 	assert.Equal(t, []string{notePath3, notePath2}, paths(page), "newest first")
 	assert.True(t, page.HasMore, "older changes wait")
 	assert.Equal(t, base.Next, page.Next)
 
-	page, err = svc.RecentChanges(t.Context(), writer, fixtureBeta, 0)
+	page, err = svc.recentChanges(t.Context(), writer, fixtureBeta, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{notePath3, notePath2, "notes/1"}, paths(page))
 	assert.False(t, page.HasMore)
 
-	_, err = svc.RecentChanges(t.Context(), writer, "ghost", 0)
+	_, err = svc.recentChanges(t.Context(), writer, "ghost", 0)
 	require.ErrorIs(t, err, ErrNoBundle, "a bundle that is not there is not found, as on the feed")
 
 	_, _, err = svc.PutConcept(t.Context(), writer, fixtureAlpha, notePathB, "---\ntype: Note\n---\nb\n")
@@ -170,7 +170,7 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	assert.True(t, isSorted(cursors), "oldest first")
 	assert.False(t, page.HasMore, "one page holds them all")
 	// A page that is not full ends at the head of the log — past the rows after the last change,
-	// which are not the feed's — so a client that resumes from Next has nothing to see again.
+	// which are not the feed's — so a client that resumes from next has nothing to see again.
 	assert.GreaterOrEqual(t, page.Next, cursors[len(cursors)-1])
 	resumed, err := svc.Changes(t.Context(), writer, new(page.Next), "", 0)
 	require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	}
 	assert.Equal(t, cursors, all, "the same cursors, in the same order, no repeat")
 
-	// A cursor past the head is an empty page with the head as Next.
+	// A cursor past the head is an empty page with the head as next.
 	past, err := svc.Changes(t.Context(), writer, new(page.Next+1000), "", 10)
 	require.NoError(t, err)
 	assert.Empty(t, past.Changes)
@@ -346,19 +346,19 @@ func TestChangesAt(t *testing.T) {
 	first, last := whole.Changes[0], whole.Changes[len(whole.Changes)-1]
 
 	// Before the first row: the beginning, the page since 0 answers.
-	fromStart, err := svc.ChangesAt(t.Context(), writer, first.At.Add(-time.Hour), "", 0)
+	fromStart, err := svc.changesAt(t.Context(), writer, first.At.Add(-time.Hour), "", 0)
 	require.NoError(t, err)
 	assert.Equal(t, whole, fromStart)
 
 	// A row's own time opens the feed at that row: the page the cursor
 	// before it answers. A time after the last row is the baseline's page.
-	atFirst, err := svc.ChangesAt(t.Context(), writer, first.At, "", 0)
+	atFirst, err := svc.changesAt(t.Context(), writer, first.At, "", 0)
 	require.NoError(t, err)
 	before := first.Cursor - 1
 	byCursor, err := svc.Changes(t.Context(), writer, &before, "", 0)
 	require.NoError(t, err)
 	assert.Equal(t, byCursor, atFirst)
-	after, err := svc.ChangesAt(t.Context(), writer, last.At.Add(24*time.Hour), "", 0)
+	after, err := svc.changesAt(t.Context(), writer, last.At.Add(24*time.Hour), "", 0)
 	require.NoError(t, err)
 	assert.Empty(t, after.Changes, "no row is at or after the time: nothing to replay")
 	assert.False(t, after.HasMore)
@@ -370,7 +370,7 @@ func TestChangesAt(t *testing.T) {
 	// feed's own: a page cut at the limit resumes after its last row. A bound inside a row's
 	// millisecond is after that row: the rows are stamped to the millisecond, and a bound rounded
 	// down would take the row of its own millisecond for one at it.
-	inside, err := svc.ChangesAt(t.Context(), writer, first.At.Add(time.Microsecond), "", 0)
+	inside, err := svc.changesAt(t.Context(), writer, first.At.Add(time.Microsecond), "", 0)
 	require.NoError(t, err)
 	afterFirst, err := svc.Changes(t.Context(), writer, &first.Cursor, "", 0)
 	require.NoError(t, err)
@@ -385,7 +385,7 @@ func TestChangesAt(t *testing.T) {
 			break
 		}
 	}
-	cut, err := svc.ChangesAt(t.Context(), writer, second.At, "", 1)
+	cut, err := svc.changesAt(t.Context(), writer, second.At, "", 1)
 	require.NoError(t, err)
 	require.Len(t, cut.Changes, 1)
 	assert.Equal(t, second.Path, cut.Changes[0].Path)
@@ -403,14 +403,14 @@ func TestChangesAt(t *testing.T) {
 	require.NoError(t, err)
 	_, restricted, err := svc.tokens.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
 	require.NoError(t, err)
-	page, err := svc.ChangesAt(t.Context(), restricted, first.At.Add(-time.Hour), "", 0)
+	page, err := svc.changesAt(t.Context(), restricted, first.At.Add(-time.Hour), "", 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 3, "a foreign bundle's change never appears")
 	for _, c := range page.Changes {
 		assert.Equal(t, fixtureAlpha, c.Bundle)
 	}
-	_, err = svc.ChangesAt(t.Context(), restricted, first.At, fixtureBeta, 0)
+	_, err = svc.changesAt(t.Context(), restricted, first.At, fixtureBeta, 0)
 	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named is not found")
-	_, err = svc.ChangesAt(t.Context(), restricted, first.At, "ghost", 0)
+	_, err = svc.changesAt(t.Context(), restricted, first.At, "ghost", 0)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }

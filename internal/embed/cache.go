@@ -16,7 +16,7 @@ const DefaultQueryCacheEntries = 4096
 
 // Cached is a Provider that keeps the vectors of the queries it was asked for, so a search repeated while nothing
 // changed costs no round trip. It holds a vector, never an answer: the bundle restriction and every filter run on
-// each search, and only the counts (Stats) reach a log. Documents pass through. The key is the model's name, the
+// each search, and only the counts (stats) reach a log. Documents pass through. The key is the model's name, the
 // kind and the normalised text (trimmed, white space collapsed, case kept), so a model switch is another key and
 // nothing goes stale. Every vector is rounded to fp16 before it is stored, the first answer too, so a query's
 // answer is the same the first time and every time after.
@@ -50,7 +50,7 @@ func (c *Cached) Dim() int { return c.p.Dim() }
 func (c *Cached) Inner() Provider { return c.p }
 
 // Stats is how many query vectors the cache answered and how many it asked the provider for: counts, never a text.
-func (c *Cached) Stats() (hits, misses int64) {
+func (c *Cached) stats() (hits, misses int64) {
 	return c.hits.Load(), c.misses.Load()
 }
 
@@ -88,7 +88,7 @@ func (c *Cached) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 }
 
 // Modalities is the wrapped provider's declaration.
-func (c *Cached) Modalities() Modality { return ModalitiesOf(c.p) }
+func (c *Cached) Modalities() Modality { return modalitiesOf(c.p) }
 
 // EmbedImage answers the pictures it has seen from the cache and asks the wrapped provider for the rest, when it takes
 // them. A picture's vector is a document's — under one model the same bytes are the same vector — so every picture is

@@ -68,7 +68,7 @@ func Convert(v Vault) (*okf.Bundle, Stats) {
 		paths = append(paths, f.Path)
 	}
 	paths = append(paths, v.Assets...)
-	ix := NewIndex(paths)
+	ix := newIndex(paths)
 	b := &okf.Bundle{Assets: v.Assets}
 	st := Stats{Assets: len(v.Assets)}
 	for _, f := range v.Notes {

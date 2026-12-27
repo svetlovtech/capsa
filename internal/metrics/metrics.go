@@ -113,14 +113,14 @@ func (c *Counter) Inc() {
 }
 
 // Add moves the counter by n; nothing moves when n is not positive.
-func (c *Counter) Add(n int64) {
+func (c *Counter) add(n int64) {
 	if c != nil && n > 0 {
 		c.v.Add(n)
 	}
 }
 
 // Value is what the counter holds.
-func (c *Counter) Value() int64 {
+func (c *Counter) value() int64 {
 	if c == nil {
 		return 0
 	}
@@ -368,7 +368,7 @@ func (s *snapshot) write(b *scrape) {
 		}
 	default:
 		for _, ch := range s.children {
-			b.line(sample(s.name, s.labels, ch.values, "", "", float64(ch.count.Value())))
+			b.line(sample(s.name, s.labels, ch.values, "", "", float64(ch.count.value())))
 		}
 	}
 }

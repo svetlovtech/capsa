@@ -79,20 +79,20 @@ func TestTaskNotesThroughTheService(t *testing.T) {
 
 	// A page of the journal: newest first, the next page after the last
 	// note's id.
-	notes, err := svc.ListTaskNotes(t.Context(), worker, "kb", taskPathA, TaskNotesInput{})
+	notes, err := svc.listTaskNotes(t.Context(), worker, "kb", taskPathA, TaskNotesInput{})
 	require.NoError(t, err)
 	require.Len(t, notes, 3)
 	assert.Equal(t, "the holder's third", notes[0].Text)
 	assert.Greater(t, notes[0].ID, notes[1].ID)
 	assert.Equal(t, "stopped at step two", notes[2].Text)
-	page, err := svc.ListTaskNotes(t.Context(), worker, "kb", taskPathA, TaskNotesInput{Before: notes[1].ID})
+	page, err := svc.listTaskNotes(t.Context(), worker, "kb", taskPathA, TaskNotesInput{Before: notes[1].ID})
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	assert.Equal(t, notes[2].ID, page[0].ID)
-	_, err = svc.ListTaskNotes(t.Context(), worker, "kb", "tasks/ghost", TaskNotesInput{})
+	_, err = svc.listTaskNotes(t.Context(), worker, "kb", "tasks/ghost", TaskNotesInput{})
 	require.ErrorIs(t, err, store.ErrNotFound)
 	// Reading the journal takes the read scope alone.
-	notes, err = svc.ListTaskNotes(t.Context(), reader, "kb", taskPathA, TaskNotesInput{})
+	notes, err = svc.listTaskNotes(t.Context(), reader, "kb", taskPathA, TaskNotesInput{})
 	require.NoError(t, err)
 	assert.Len(t, notes, 3)
 }

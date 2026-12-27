@@ -157,13 +157,13 @@ func TestNewer(t *testing.T) {
 	for _, tt := range []struct{ current, tag string }{
 		{"0.3.8", "v0.3.9"}, {"v0.3.8", "0.3.9"}, {"0.3.8", "0.4.0"}, {"0.3.8", "1.0.0"},
 	} {
-		assert.True(t, Newer(tt.current, tt.tag), "%s < %s", tt.current, tt.tag)
+		assert.True(t, newer(tt.current, tt.tag), "%s < %s", tt.current, tt.tag)
 	}
 	for _, tt := range []struct{ current, tag string }{
 		{"0.3.8", "v0.3.8"}, {"0.3.8", "v0.3.7"}, {"dev", "v1.0.0"}, {"0.3.8", "nightly"}, {"0.3.8", "v0.4.0-rc1"},
 		{"0.3", "0.4"}, {"0.3.8", "0.3.8.1"}, {"0.3.8", "x.4.0"}, {"", ""}, {"0.3.8", ""}, {"0.3.8", "1.2.9999999"},
 	} {
-		assert.False(t, Newer(tt.current, tt.tag), "%s is not behind %s", tt.current, tt.tag)
+		assert.False(t, newer(tt.current, tt.tag), "%s is not behind %s", tt.current, tt.tag)
 	}
 }
 

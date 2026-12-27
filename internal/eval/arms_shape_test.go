@@ -83,15 +83,15 @@ func TestCapTakesTwoAFolderThenTheRest(t *testing.T) {
 // none, is the fallback and the `any` list.
 func TestAllKeepsTheChunksCarryingEveryTerm(t *testing.T) {
 	leg := hitsOf([]string{"the lighthouse keeps its oars", "an oar of pine", "oars and a lighthouse", "nothing here"})
-	kept, ok := All(leg, "LIGHTHOUSE oars!")
+	kept, ok := all(leg, "LIGHTHOUSE oars!")
 	require.True(t, ok)
 	assert.Equal(t, []string{"a", "c"}, pathsOf(kept), "the heading is not in the index: the text alone")
-	_, ok = All(leg, "lighthouse oars keel")
+	_, ok = all(leg, "lighthouse oars keel")
 	assert.False(t, ok, "no chunk carries the third term")
-	kept, ok = All(leg, "… —")
+	kept, ok = all(leg, "… —")
 	require.True(t, ok)
 	assert.Len(t, kept, 4, "a query of no term is every chunk's")
-	_, ok = All(nil, conceptOars)
+	_, ok = all(nil, conceptOars)
 	assert.False(t, ok)
 }
 
@@ -115,14 +115,14 @@ func TestKwMinIsTheMinimumCosineOverTheKeywords(t *testing.T) {
 	x, y, z, w := service.Hit{Path: "x", Score: 0.9}, service.Hit{Path: "y", Score: 0.8}, service.Hit{Path: "z", Score: 0.7}, service.Hit{Path: "w", Score: 0.6}
 	first := []service.Hit{x, y, z}
 	second := []service.Hit{{Path: "y", Score: 0.5}, w, {Path: "z", Score: 0.75}}
-	got := KwMin([][]service.Hit{first, second})
+	got := kwMin([][]service.Hit{first, second})
 	require.Len(t, got, 4)
 	assert.Equal(t, []string{"z", "y", "x", "w"}, pathsOf(got), "z at the minimum of 0,7 and 0,75, y at 0,5; x and w one keyword each, at 0")
 	for i, want := range []float64{0.7, 0.5, 0, 0} {
 		assert.InDelta(t, want, got[i].Score, 1e-6, "hit %d", i)
 	}
-	assert.Equal(t, []string{"x", "y", "z"}, pathsOf(KwMin([][]service.Hit{first})), "one keyword: its own order, the minimum its own score")
-	assert.Nil(t, KwMin(nil), "no keyword answered: no candidate")
+	assert.Equal(t, []string{"x", "y", "z"}, pathsOf(kwMin([][]service.Hit{first})), "one keyword: its own order, the minimum its own score")
+	assert.Nil(t, kwMin(nil), "no keyword answered: no candidate")
 }
 
 // Every run's document carries the folder share of its answers — the first

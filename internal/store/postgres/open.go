@@ -95,7 +95,7 @@ const maxDatabaseName = 63
 
 // CheckDatabaseName says whether a database may be named in a statement capsa writes: the template's name and the
 // name of a base's database (store.DatabaseName), which travels in no parameter.
-func CheckDatabaseName(name string) error {
+func checkDatabaseName(name string) error {
 	if name == "" || len(name) > maxDatabaseName || name[0] < 'a' || name[0] > 'z' || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
 		return ErrDatabaseName
 	}
@@ -105,7 +105,7 @@ func CheckDatabaseName(name string) error {
 // quoteDatabase is a database's name in a statement, quoted: the name is checked first, and a quote inside one is
 // doubled — though the check lets none through.
 func quoteDatabase(name string) (string, error) {
-	if err := CheckDatabaseName(name); err != nil {
+	if err := checkDatabaseName(name); err != nil {
 		return "", fmt.Errorf("%q %w", name, err)
 	}
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`, nil
@@ -116,7 +116,7 @@ func quoteDatabase(name string) (string, error) {
 // driver reads the query after the path, and one left there would stand over the database asked. Nothing is
 // echoed: one carries a password.
 func InDatabase(dsn, database string) (string, error) {
-	if err := CheckDatabaseName(database); err != nil {
+	if err := checkDatabaseName(database); err != nil {
 		return "", fmt.Errorf("the database %w", err)
 	}
 	u, err := url.Parse(dsn)

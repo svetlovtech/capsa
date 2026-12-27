@@ -209,7 +209,7 @@ CREATE TABLE assets (
 ```
 
 A connection and a token of the home's own are the two writers of `assets`; the
-row of the concept is written as every concept's, through `UpsertConceptIf`
+row of the concept is written as every concept's, through `upsertConceptIf`
 under `WriteOptions`, its audit row last (`auditRow`). The pending page of the
 assets is indexed as the chunks' is: a partial index on `state` where the state
 waits, one bound, a keyset cursor.

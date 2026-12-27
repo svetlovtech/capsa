@@ -106,13 +106,13 @@ func (s State) Name() string {
 
 // Newer tells whether the latest release read is a greater version than the running one.
 func (s State) Newer() bool {
-	return s.Latest != nil && Newer(s.Current, s.Latest.Tag)
+	return s.Latest != nil && newer(s.Current, s.Latest.Tag)
 }
 
 // Newer tells whether tag is a greater version than current: only when both
 // parse as major.minor.patch — a leading `v` is allowed — so a build that says
 // `dev` is never told it is behind, and a prerelease's tag is never a newer release.
-func Newer(current, tag string) bool {
+func newer(current, tag string) bool {
 	running, ok := pack(current)
 	if !ok {
 		return false

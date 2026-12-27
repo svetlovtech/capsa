@@ -199,7 +199,7 @@ func TestRunJudgesEveryHitOfAFixture(t *testing.T) {
 			}
 			arm, err := LoadArm(rawPath)
 			require.NoError(t, err)
-			again, err := Score(qs, arm)
+			again, err := score(qs, arm)
 			require.NoError(t, err)
 			assert.Equal(t, rep.Passage, again.Passage, "the kept answer scores as the run did")
 			assert.Equal(t, rep.Rank, again.Ranks)
@@ -219,7 +219,7 @@ func TestAHitListWithoutFlagsScoresFilesAlone(t *testing.T) {
 		for id, h := range rep.raw {
 			plain[id] = Hits{Paths: h.Paths, Mode: h.Mode}
 		}
-		s, err := Score(qs, plain)
+		s, err := score(qs, plain)
 		require.NoError(t, err)
 		assert.Nil(t, s.Passage)
 		assert.Equal(t, rep.Rank, s.Ranks)

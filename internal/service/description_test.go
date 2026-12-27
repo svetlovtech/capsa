@@ -144,7 +144,7 @@ func TestADescriptionComesFromTheFirstProseLine(t *testing.T) {
 	all, err := svc.ListConcepts(ctx, tok, "ops", "notes", false)
 	require.NoError(t, err)
 	assert.Equal(t, described, descriptionsOf(t, &ConceptPage{Concepts: all}), "ListConcepts")
-	page, err := svc.ListConceptsPage(ctx, tok, "ops", "notes", "", nil, 0, false)
+	page, err := svc.listConceptsPage(ctx, tok, "ops", "notes", "", nil, 0, false)
 	require.NoError(t, err)
 	assert.Equal(t, described, descriptionsOf(t, page), "ListConceptsPage")
 	byReads, err := svc.ListConceptsByReads(ctx, tok, "ops", store.ReadQuery{}, store.ReadCursor{}, 0)

@@ -116,7 +116,7 @@ func (p *Prior) String() string {
 
 // ParsePrior reads what `--prior` takes: one of Priors, a dash and λ of the
 // grid, in hundredths.
-func ParsePrior(s string) (*Prior, error) {
+func parsePrior(s string) (*Prior, error) {
 	name, digits, found := strings.Cut(s, "-")
 	if !found || !slices.Contains(Priors, name) {
 		return nil, fmt.Errorf("%w: %q — %s", ErrUnknownPrior, s, strings.Join(Priors, ", "))
@@ -136,7 +136,7 @@ func ParsePriors(s string) ([]*Prior, error) {
 	parts := strings.Split(s, ",")
 	out := make([]*Prior, 0, len(parts))
 	for _, part := range parts {
-		p, err := ParsePrior(strings.TrimSpace(part))
+		p, err := parsePrior(strings.TrimSpace(part))
 		if err != nil {
 			return nil, err
 		}

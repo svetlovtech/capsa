@@ -66,7 +66,7 @@ func (s *Service) MergeConcept(ctx context.Context, tok *store.Token, slug, keep
 		return nil, fmt.Errorf("%w: %d; a merge needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
 	for _, p := range []string{keep, drop} {
-		if err := ValidatePath(p); err != nil {
+		if err := validatePath(p); err != nil {
 			return nil, err
 		}
 	}

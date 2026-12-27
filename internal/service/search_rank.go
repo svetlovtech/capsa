@@ -63,7 +63,7 @@ func (st *searchState) order(text string, limit int) {
 		return
 	case st.mode == ModeVector:
 		st.vecScore = vectorScores(st.hits)
-		st.hits = lexRerank(st.hits, Terms(text), limit)
+		st.hits = lexRerank(st.hits, terms(text), limit)
 	default:
 		// BM25 is a ranking by the words themselves: the key-term boost is a vector-mode correction on a
 		// cosine's scale, and on a BM25 score it would reorder what the score already weighs.
@@ -346,7 +346,7 @@ func diversify(hits []store.Hit, limit int) []store.Hit {
 // Terms splits a text into the words the key boost of the vector search uses: lowercase runs of
 // letters, digits and combining marks of at least two characters, at most 32. It is not what the word
 // search matches (store.SearchFTS).
-func Terms(text string) []string {
+func terms(text string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {

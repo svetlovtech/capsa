@@ -15,9 +15,9 @@ const (
 	tokenReader = "reader"
 	tokenWriter = "writer"
 	tokenAdmin  = "admin"
-	groupsAll   = "all" // the ParseGroups input that means every group
+	groupsAll   = "all" // the parseGroups input that means every group
 
-	// Group-set strings as ParseGroups reads them and the ratchet's table keys them.
+	// Group-set strings as parseGroups reads them and the ratchet's table keys them.
 	groupsMemoryLint  = "memory+lint"
 	groupsMemoryTasks = "memory,tasks"
 	groupsCoreTasks   = "core,tasks"

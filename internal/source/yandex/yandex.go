@@ -156,7 +156,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	default:
 		return nil, source.ErrInvalidSecret
 	}
-	root, ok := Root(o.Root)
+	root, ok := root(o.Root)
 	if !ok || o.MaxBytes < 0 || slices.Contains(o.MimeTypes, "") {
 		return nil, source.ErrInvalidOptions
 	}
@@ -181,7 +181,7 @@ func (fixedToken) String() string { return "yandex.fixedToken" }
 // Root answers the folder as the source keeps it — disk:/ for the Disk's root, else disk:/foo — and false for
 // a path the provider does not take: not written clean, over the bound, or with a line's end in it. The
 // empty string, /foo and disk:/foo are one folder, as the meta-information page says.
-func Root(s string) (string, bool) {
+func root(s string) (string, bool) {
 	if len(s) > maxPathBytes || strings.ContainsAny(s, "\r\n") {
 		return "", false
 	}

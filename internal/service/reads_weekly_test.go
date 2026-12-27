@@ -28,22 +28,22 @@ func TestWeekStart(t *testing.T) {
 		{"the Monday in a zone behind UTC is read in UTC", time.Date(2026, 12, 13, 20, 0, 0, 0, time.FixedZone("west", -5*3600)), "2026-12-14"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, WeekStart(tt.at).Format(growthDay))
+			assert.Equal(t, tt.want, weekStart(tt.at).Format(growthDay))
 		})
 	}
 }
 
 func TestClosedWeeks(t *testing.T) {
-	last, before := ClosedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
+	last, before := closedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
 	assert.Equal(t, "2026-12-07", last.Format(growthDay), "the week before to-day's: closed at its Monday")
 	assert.Equal(t, "2026-11-30", before.Format(growthDay))
 	// To-day is Monday: the week that closed over night is the last closed one.
-	last, _ = ClosedWeeks(time.Date(2026, 12, 21, 0, 0, 1, 0, time.UTC))
+	last, _ = closedWeeks(time.Date(2026, 12, 21, 0, 0, 1, 0, time.UTC))
 	assert.Equal(t, "2026-12-14", last.Format(growthDay))
 }
 
 func TestGrowthRows(t *testing.T) {
-	last, before := ClosedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
+	last, before := closedWeeks(time.Date(2026, 12, 19, 10, 30, 0, 0, time.UTC))
 	earlier := before.AddDate(0, 0, -7)
 	two, ratio, five := 5.0, 2.4, 1.0
 	for _, tt := range []struct {

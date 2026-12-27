@@ -847,7 +847,7 @@ func (s *snapshot) copy(ctx context.Context, out *archiveOut, stmt string) (rows
 // ReadArchive reads the manifest of the archive in file and checks the file against it: the length of every table
 // inside the file's own, and the digest over it all. A file that is not an archive is ErrNotArchive; one a byte of
 // which was changed, or which was cut short, is ErrDamaged. Nothing is written.
-func ReadArchive(file *os.File) (*Archive, error) {
+func readArchive(file *os.File) (*Archive, error) {
 	size, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
 		return nil, fmt.Errorf("reading the archive: %w", err)

@@ -21,7 +21,7 @@ func forwarded(peer string, lines ...string) *http.Request {
 	return req
 }
 
-// The client's address: the peer — its host, as Peer names it —, and for a peer in the list what X-Forwarded-For
+// The client's address: the peer — its host, as peer names it —, and for a peer in the list what X-Forwarded-For
 // names: read from the right, past the trusted addresses, to the first outside the list.
 func TestClientAddr(t *testing.T) {
 	trusted, err := httpx.ParseTrustedProxies("127.0.0.1, 10.0.0.0/8")
@@ -65,7 +65,7 @@ func TestClientAddr(t *testing.T) {
 // A trusted proxy's header moves the throttle's key alone, and the rest reads the TCP peer.
 //
 // A trusted proxy from outside whose header names loopback: ClientAddr says loopback, and the peer is not
-// loopback to Loopback, nor to the gate of every loopback-only route, which answers as an unknown path.
+// loopback to loopback, nor to the gate of every loopback-only route, which answers as an unknown path.
 func TestATrustedProxysHeaderMakesNoPeerLoopback(t *testing.T) {
 	trusted, err := httpx.ParseTrustedProxies("192.0.2.1")
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestATrustedProxysHeaderMakesNoPeerLoopback(t *testing.T) {
 	saying := forwarded(outside, "127.0.0.1")
 	saying.Host, saying.RemoteAddr = hostLoopback, outside
 	assert.Equal(t, "127.0.0.1", ClientAddr(saying, trusted), "the throttle would count the caller by the header's address")
-	assert.False(t, Loopback(saying), "the peer is the TCP peer")
+	assert.False(t, loopback(saying), "the peer is the TCP peer")
 
 	mux := http.NewServeMux()
 	reached := 0
@@ -108,8 +108,8 @@ func TestATrustedProxyOnLoopbackIsStillLoopback(t *testing.T) {
 	req := forwarded(proxy, "203.0.113.5")
 	req.Host = hostLoopback
 	assert.Equal(t, "203.0.113.5", ClientAddr(req, trusted), "the throttle counts the browser, not the proxy")
-	assert.True(t, Loopback(req))
-	assert.True(t, LoopbackHost(req))
+	assert.True(t, loopback(req))
+	assert.True(t, loopbackHost(req))
 
 	reached := 0
 	h := loopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))

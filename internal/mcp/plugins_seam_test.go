@@ -78,7 +78,7 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	t.Cleanup(func() { require.True(t, plugin.Unregister(info.ID)) })
 
 	f := newFixture(t)
-	_, err := ParseGroups(fakeGroup)
+	_, err := parseGroups(fakeGroup)
 	require.NoError(t, err, "a registered plugin's group is a group CAPSA_TOOLS names")
 	_, err = f.svc.SetPlugin(t.Context(), "admin:ada", info.ID, true)
 	require.NoError(t, err)

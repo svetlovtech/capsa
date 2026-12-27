@@ -77,7 +77,7 @@ var reviewReasons = []reviewRule{
 var ErrUnknownReview = errors.New("unknown review")
 
 // KnownReview tells whether review names a reason of a review, or all.
-func KnownReview(review string) bool {
+func knownReview(review string) bool {
 	return review == ReviewAll || reviewReasonOf(review) != nil
 }
 
@@ -193,7 +193,7 @@ func pageCandidate(c *ReviewCandidate) ReviewPageCandidate {
 // carry it, in the order of all. A bundle the token may not read answers ErrNoBundle, like an unknown
 // one. Nothing is written.
 func (s *Service) ReviewHygiene(ctx context.Context, tok *store.Token, slug, review string) (*Hygiene, *Review, error) {
-	if !KnownReview(review) {
+	if !knownReview(review) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
 	}
 	snap, err := s.lintSnapshotOf(ctx, tok, slug)
@@ -328,7 +328,7 @@ type ReviewAfter struct {
 // ErrNoBundle, like an unknown one.
 // Nothing is written.
 func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review, list string, at *ReviewAfter, limit int) (*ReviewPageOut, *ReviewAfter, error) {
-	if !KnownReview(review) && review != string(ReviewSourceChanged) {
+	if !knownReview(review) && review != string(ReviewSourceChanged) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
 	}
 	if limit < 1 || limit > ReviewPageMax {
@@ -539,7 +539,7 @@ func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string,
 		word = store.ReviewMarkConfirmed
 	}
 	switch {
-	case ValidatePath(in.Path) != nil, in.Version < 1:
+	case validatePath(in.Path) != nil, in.Version < 1:
 		return fmt.Errorf("%w: a mark names a concept's path and its version, 1 or more", ErrInvalidReview)
 	case word != store.ReviewMarkConfirmed && word != store.ReviewMarkDismissed:
 		return fmt.Errorf("%w: a mark is %s or %s", ErrInvalidReview, store.ReviewMarkConfirmed, store.ReviewMarkDismissed)
@@ -585,7 +585,7 @@ func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conc
 	if conceptPath == "" {
 		return fmt.Errorf("%w: path is required: the note's path", ErrInvalidReview)
 	}
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return fmt.Errorf("%w: a mark names a concept's path", ErrInvalidReview)
 	}
 	repo, err := s.storeOf(ctx, b)

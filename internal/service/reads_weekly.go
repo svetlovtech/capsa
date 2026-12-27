@@ -37,14 +37,14 @@ const (
 
 // WeekStart is the Monday of the week t falls in, at midnight UTC: the week the record names a week by. A week
 // closes at its Monday, whatever zone the server keeps. The store's, which every read names its week by.
-func WeekStart(t time.Time) time.Time {
+func weekStart(t time.Time) time.Time {
 	return store.WeekStart(t)
 }
 
 // ClosedWeeks names the two weeks the growth reads at now, each by its Monday: the last closed week — the one
 // before to-day's — and the week before it.
-func ClosedWeeks(now time.Time) (last, before time.Time) {
-	this := WeekStart(now)
+func closedWeeks(now time.Time) (last, before time.Time) {
+	this := weekStart(now)
 	return this.AddDate(0, 0, -7), this.AddDate(0, 0, -14)
 }
 
@@ -67,7 +67,7 @@ type ReadsWeeklyPass struct {
 // pass's. A database that pruned no row is in no count. A database that cannot be opened is left out and named in
 // the log, as every pass's; another error ends the pass with it — what the databases before it pruned stands.
 func (s *Service) ReadsWeeklyPass(ctx context.Context, now time.Time) (*ReadsWeeklyPass, error) {
-	last, _ := ClosedWeeks(now)
+	last, _ := closedWeeks(now)
 	out := &ReadsWeeklyPass{Week: last, Databases: []ReadsWeeklyCount{}}
 	keep := last.AddDate(0, 0, -7*(store.WeeksKept-1))
 	err := s.walkDatabases(ctx, "reads-weekly", func(ctx context.Context, repo store.Store, database string) error {
@@ -148,7 +148,7 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 	if tok == nil {
 		return nil, fmt.Errorf("the growth: %w", ErrForbidden)
 	}
-	last, before := ClosedWeeks(now)
+	last, before := closedWeeks(now)
 	out := &GrowthView{Rows: []GrowthRow{}}
 	var answered []growthPart
 	ask := func(repo store.Store, name string) error {

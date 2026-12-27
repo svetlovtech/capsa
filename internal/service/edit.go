@@ -118,7 +118,7 @@ func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
 // content changed, `generated.at` is stamped anew, so the concept reads as unverified until a person confirms it
 // again — as on every write that changes a file under a badge.
 func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, e *Edit, opts ...WriteOption) (*ConceptView, bool, error) {
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
 	c, err := s.editableConcept(ctx, tok, slug, conceptPath)

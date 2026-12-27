@@ -95,7 +95,7 @@ func ParseArm(s string) (Fusion, error) {
 	name, cut, found := strings.Cut(s, "+")
 	// The PPR arms (arms_ppr.go), the substring arms (arms_substr.go) and the
 	// shape arms (arms_shape.go) ride the same flag, without the cut.
-	if !slices.Contains(Arms, name) && !IsPPR(name) && !IsSubstring(name) && !IsShape(name) {
+	if !slices.Contains(Arms, name) && !isPPR(name) && !IsSubstring(name) && !IsShape(name) {
 		return Fusion{}, fmt.Errorf("%w: %q — %s", ErrUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms, SubstrArms, ShapeArms), ", "))
 	}
 	if found && (cut != Cut05 || IsSubstring(name) || IsShape(name)) {
@@ -107,11 +107,11 @@ func ParseArm(s string) (Fusion, error) {
 
 // Fuse ranks the chunks of the two legs by a fusion and, with the cut, keeps
 // part of the order. The hits are the legs' own — path, heading and text as
-// the service gave them — with Score the fused one, best first; a tie keeps
+// the service gave them — with score the fused one, best first; a tie keeps
 // the vector leg's order, then the word leg's. bm25max is the query's BM25
 // bound, which fusion-abs alone reads; it is read before anything else, so
 // an arm that cannot score fails before it is asked.
-func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit, error) {
+func fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit, error) {
 	if a.Fusion == ArmFusionAbs && !boundOK(bm25max) {
 		return nil, ErrNoBM25Max
 	}
@@ -126,7 +126,7 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 			fused[i].Score, fused[i].Source = float32(scores[i]), FusionMode
 		}
 		if a.Cut {
-			fused = Cut(fused, CutTop, CutShare)
+			fused = cut(fused, CutTop, CutShare)
 		}
 		return fused, nil
 	}
@@ -148,7 +148,7 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 		out = append(out, c.hit)
 	}
 	if a.Cut {
-		out = Cut(out, CutTop, CutShare)
+		out = cut(out, CutTop, CutShare)
 	}
 	return out, nil
 }
@@ -192,7 +192,7 @@ func scoreMaxMin(u []*candidate, fmax float64) {
 
 // Cut keeps, of the first top hits in their order, the ones scoring at least
 // share of the best — the first one always, so an answer is never emptied.
-func Cut(hits []service.Hit, top int, share float64) []service.Hit {
+func cut(hits []service.Hit, top int, share float64) []service.Hit {
 	if len(hits) == 0 {
 		return nil
 	}
@@ -307,7 +307,7 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 		}
 		return res, nil
 	}
-	if IsPPR(a.Fusion) {
+	if isPPR(a.Fusion) {
 		// A PPR arm ranks one leg's candidates (arms_ppr.go).
 		if a.Cut {
 			return nil, fmt.Errorf("%w: %q — %s takes no +%s", ErrUnknownArm, a.String(), a.Fusion, Cut05)
@@ -324,7 +324,7 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 			return nil, err
 		}
 	}
-	fused, err := Fuse(*a, legs[0], legs[1], bound)
+	fused, err := fuse(*a, legs[0], legs[1], bound)
 	if err != nil {
 		return nil, err
 	}

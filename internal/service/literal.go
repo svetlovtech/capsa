@@ -57,7 +57,7 @@ type GrepQuery struct {
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their
-// concepts' keys and their chunks — and Next, where a next page continues:
+// concepts' keys and their chunks — and next, where a next page continues:
 // nil when nothing follows.
 type GrepPage struct {
 	Matches []store.LiteralMatch `json:"matches"`
@@ -73,7 +73,7 @@ type GrepPage struct {
 // read answers ErrNoBundle, like an unknown one. The needle is a parameter
 // of the request: an error of the server carries its code, never its message.
 func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *GrepQuery) (*GrepPage, error) {
-	if err := ValidNeedle(q.Needle); err != nil {
+	if err := validNeedle(q.Needle); err != nil {
 		return nil, err
 	}
 	if q.Context < 0 || q.Context > MaxGrepContext {
@@ -144,7 +144,7 @@ func keepStaleLines(page *store.LiteralPage, keep store.StaleFilter, limit int, 
 
 // ValidNeedle reports whether a needle is looked for: 1 to MaxNeedle
 // characters (runes, as the schema counts them), none a control character.
-func ValidNeedle(needle string) error {
+func validNeedle(needle string) error {
 	n := utf8.RuneCountInString(needle)
 	if n < 1 || n > MaxNeedle {
 		return fmt.Errorf("%w, not %d", ErrInvalidNeedle, n)

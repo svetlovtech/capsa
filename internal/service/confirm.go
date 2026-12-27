@@ -55,7 +55,7 @@ func (s *Service) ConfirmCurrent(ctx context.Context, tok *store.Token, slug, co
 			cause:  ErrForbidden,
 		}
 	}
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return nil, err
 	}
 	p := NormalizePath(conceptPath)

@@ -165,7 +165,7 @@ func (s *Server) assertEnvAdmin(ctx context.Context) error {
 	if s.cfg.AdminPassword == "" {
 		return nil
 	}
-	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
+	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.envAdminLogin(), s.cfg.AdminPassword); err != nil {
 		return fmt.Errorf("capsa: assert the administrator of the environment: %w", err)
 	}
 	return nil
@@ -224,7 +224,7 @@ func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logg
 		words, vector := svc.RerankSwitches()
 		logger.Info("capsa: reranker on", "reranker", name, "CAPSA_RERANK_WORDS", words, "CAPSA_RERANK_VECTOR", vector, "candidates", s.cfg.RerankCandidates)
 	}
-	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
+	if s.instructions, err = s.cfg.instructionsText(); err != nil {
 		return err
 	}
 	// The release check is on unless CAPSA_UPDATE_CHECK is off; a Config built

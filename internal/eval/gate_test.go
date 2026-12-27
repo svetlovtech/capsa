@@ -39,7 +39,7 @@ func runUnder(t *testing.T, g *Gate) *Scored {
 		Schema: Schema, At: time.Unix(0, 0).UTC(), Answerable: 5,
 		Metrics: afterFig, Rank: afterRanks,
 		Arm:  &Arm{Mode: ModeFTS, Limit: DefaultLimit, Modes: map[string]int{"fts": 6}},
-		Gate: g.Record(),
+		Gate: g.record(),
 	}
 }
 
@@ -50,7 +50,7 @@ func TestGateIsRecordedInARun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "made", g.Set)
 	assert.Len(t, g.Sum(), 64)
-	rec := g.Record()
+	rec := g.record()
 	assert.Equal(t, "gate.json", rec.File)
 	assert.Equal(t, g.Sum(), rec.SHA256)
 
@@ -191,12 +191,12 @@ func TestCompareRefusesWhatTheGateDoesNotJudge(t *testing.T) {
 	vector, err := LoadGate(gateFile(t, strings.Replace(gateBody, `"arm":"fts"`, `"arm":"vector+x"`, 1)))
 	require.NoError(t, err)
 	reranked := *after
-	reranked.Arm, reranked.Gate = &Arm{Mode: ModeVector, Reranker: "x"}, vector.Record()
+	reranked.Arm, reranked.Gate = &Arm{Mode: ModeVector, Reranker: "x"}, vector.record()
 	require.NoError(t, c.Judge(vector, s, &reranked))
 
 	otherSet, err := LoadGate(gateFile(t, strings.Replace(gateBody, `"set":"made"`, `"set":"another"`, 1)))
 	require.NoError(t, err)
-	reranked.Gate = otherSet.Record()
+	reranked.Gate = otherSet.record()
 	err = c.Judge(otherSet, s, &reranked)
 	require.ErrorIs(t, err, ErrGateAnotherSet)
 	assert.Contains(t, err.Error(), "the gate is written for another set: another, and the split is made's")

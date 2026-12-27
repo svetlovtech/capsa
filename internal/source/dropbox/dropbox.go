@@ -100,7 +100,7 @@ func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
 	if json.Unmarshal(secret, &c) != nil || c.ClientID == "" || c.ClientSecret == "" || c.RefreshToken == "" {
 		return nil, source.ErrInvalidSecret
 	}
-	if !Root(o.Root) || o.MaxBytes < 0 || slices.Contains(o.MimeTypes, "") {
+	if !root(o.Root) || o.MaxBytes < 0 || slices.Contains(o.MimeTypes, "") {
 		return nil, source.ErrInvalidOptions
 	}
 	client := o.Client
@@ -178,7 +178,7 @@ func Accounts(body []byte) ([]string, bool) {
 // Root says whether s is a folder as the provider takes one in a connection: the empty string is the root of
 // the account, else a path that starts with a slash and is written clean — the path form of the spec's
 // PathROrId, its id form left out.
-func Root(s string) bool {
+func root(s string) bool {
 	if len(s) > maxPathBytes || strings.ContainsAny(s, "\r\n") {
 		return false
 	}

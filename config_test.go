@@ -190,14 +190,14 @@ func TestFileMaxConfig(t *testing.T) {
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 50, cfg.FileMaxMB, "unset is 50")
-	assert.EqualValues(t, 50<<20, cfg.FileMaxBytes())
+	assert.EqualValues(t, 50<<20, cfg.fileMaxBytes())
 
 	for _, mb := range []string{"1", "1024"} {
 		t.Setenv("CAPSA_FILE_MAX_MB", mb)
 		cfg, err = LoadConfig("")
 		require.NoError(t, err)
 		assert.Equal(t, mb, strconv.Itoa(cfg.FileMaxMB))
-		assert.EqualValues(t, int64(cfg.FileMaxMB)<<20, cfg.FileMaxBytes())
+		assert.EqualValues(t, int64(cfg.FileMaxMB)<<20, cfg.fileMaxBytes())
 	}
 
 	for _, tc := range []struct{ name, mb, want string }{
@@ -575,7 +575,7 @@ func TestAdminConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Ops", cfg.AdminLogin, "the login as named; the assertion stores it in lowercase")
 	assert.Equal(t, "correct horse battery staple", cfg.AdminPassword)
-	assert.Equal(t, "Ops", cfg.EnvAdminLogin())
+	assert.Equal(t, "Ops", cfg.envAdminLogin())
 
 	for _, tt := range []struct {
 		name string
@@ -594,7 +594,7 @@ func TestAdminConfig(t *testing.T) {
 	// A Config built by hand: the login defaults where it names none, and the password is the account's.
 	hand := &Config{DatabaseURL: urlLocalDatabase, AdminPassword: "correct horse battery staple"}
 	require.NoError(t, hand.Validate())
-	assert.Equal(t, "admin", hand.EnvAdminLogin())
+	assert.Equal(t, "admin", hand.envAdminLogin())
 
 	// A blank value is unset, as envOr reads every setting: the login is the default's, and the
 	// start asserts the account of that default against the password.
@@ -799,7 +799,7 @@ func TestRerankSwitchesAndTimeoutConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.RerankWords, "the default stands")
 	assert.False(t, cfg.RerankVector)
-	rr, err := cfg.NewReranker()
+	rr, err := cfg.newReranker()
 	require.NoError(t, err)
 	assert.Nil(t, rr, "no endpoint: no reranker, whatever the switches say")
 	t.Setenv(envRerankTimeoutSeconds, "0")
@@ -845,7 +845,7 @@ func TestMCPConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.InstructionsFile)
 	assert.Equal(t, mcp.DefaultMaxResultBytes, cfg.MaxResultBytes, "the default")
-	text, err := cfg.InstructionsText()
+	text, err := cfg.instructionsText()
 	require.NoError(t, err)
 	assert.Empty(t, text, "no file: the agreement alone")
 
@@ -857,7 +857,7 @@ func TestMCPConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, file, cfg.InstructionsFile)
 	assert.Equal(t, 8192, cfg.MaxResultBytes)
-	text, err = cfg.InstructionsText()
+	text, err = cfg.instructionsText()
 	require.NoError(t, err)
 	assert.Equal(t, "Search before you guess.", text, "trimmed")
 
@@ -865,7 +865,7 @@ func TestMCPConfig(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte(" \n"), 0o600))
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
-	text, err = cfg.InstructionsText()
+	text, err = cfg.instructionsText()
 	require.NoError(t, err)
 	assert.Empty(t, text, "an empty file changes nothing")
 
@@ -993,7 +993,7 @@ func TestRerankConfig(t *testing.T) {
 	withDatabase(t)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
-	rr, err := cfg.NewReranker()
+	rr, err := cfg.newReranker()
 	require.NoError(t, err)
 	assert.Nil(t, rr, "no endpoint: no reranker")
 
@@ -1010,7 +1010,7 @@ func TestRerankConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 50, cfg.RerankCandidates)
 	assert.InDelta(t, 0.2, cfg.RerankMinScore, 1e-6)
-	rr, err = cfg.NewReranker()
+	rr, err = cfg.newReranker()
 	require.NoError(t, err)
 	require.NotNil(t, rr)
 	assert.Equal(t, "rerank:rerank-3-lite", rr.Name())
@@ -1043,7 +1043,7 @@ func TestRerankConfig(t *testing.T) {
 		t.Setenv(envRerankBaseURL, "http://127.0.0.1:8080")
 		cfg, err := LoadConfig("")
 		require.NoError(t, err)
-		rr, err := cfg.NewReranker()
+		rr, err := cfg.newReranker()
 		require.NoError(t, err)
 		assert.Equal(t, "rerank:127.0.0.1", rr.Name(), "the host stands in for the model")
 	})
@@ -1113,7 +1113,7 @@ func TestARefusedAddressIsQuotedMasked(t *testing.T) {
 	assert.NotContains(t, err.Error(), maskMarker)
 
 	reranker := Config{DatabaseURL: urlLocalDatabase, RerankBaseURL: refused}
-	_, err = reranker.NewReranker()
+	_, err = reranker.newReranker()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_RERANK_BASE_URL")
 	assert.NotContains(t, err.Error(), maskMarker)

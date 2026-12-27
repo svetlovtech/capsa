@@ -86,10 +86,10 @@ func TestAReadsKeyIsTheStoredOneWhateverTheSpelling(t *testing.T) {
 func TestAPathIsNeverNormalizedAgainToBeJudged(t *testing.T) {
 	valid := []string{"a", "dir/one", "dir/one.md", " dir/one ", "dir/one.md.md", " dir/one.md/ ", "dir/one/", "one.md.md", "INDEX2.md"}
 	for _, p := range valid {
-		assert.NoError(t, ValidatePath(p), "%q", p)
+		assert.NoError(t, validatePath(p), "%q", p)
 	}
 	refused := []string{"a/.md.md", "a/.md", ".md", "a/.env.md", ".hidden", ".git/one", "index", "INDEX.md", "index/", "../one", "dir/../one", "/one", "", " / ", strings.Repeat("a", 501)}
 	for _, p := range refused {
-		assert.Error(t, ValidatePath(p), "%q", p)
+		assert.Error(t, validatePath(p), "%q", p)
 	}
 }

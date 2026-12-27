@@ -31,7 +31,7 @@ func (s *Service) putConceptResult(ctx context.Context, tok *store.Token, slug, 
 	if o.versionChecked && o.expectedVersion < 0 {
 		return nil, false, res, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return nil, false, res, err
 	}
 	p := NormalizePath(conceptPath)

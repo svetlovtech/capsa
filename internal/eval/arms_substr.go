@@ -68,7 +68,7 @@ func SubstringWordsOnly(arms []Fusion) bool {
 // between letters (`CAPSA_FTS_NORM`), a digit beside a letter (`bge3`, `E4021`) or a code of
 // capitals and digits apart by hyphens (`OKF-E-101`). An ordinary word, an acronym (`MCP`), a number
 // and a token under three characters are not identifiers.
-func Needles(text string) []string {
+func needles(text string) []string {
 	var out []string
 	var b strings.Builder
 	flush := func() {
@@ -124,7 +124,7 @@ func allRunes(s string, is func(rune) bool) bool {
 	return true
 }
 
-// identifierLike says whether a token is written as an identifier: the three shapes of Needles,
+// identifierLike says whether a token is written as an identifier: the three shapes of needles,
 // read over runes so a letter of any script counts.
 func identifierLike(tok string) bool {
 	if codeLike(tok) {
@@ -176,7 +176,7 @@ func conceptsOf(hits []store.Hit) map[string]struct{} {
 // not hold come first — the one with more matching chunks before, then by path — each as its
 // best-matching chunk; then the answer's own hits of a literal concept, in the answer's order; then
 // the rest, in the answer's order. The answer keeps its size.
-func RankSubstring(answer []service.Hit, matches []store.Hit) []service.Hit {
+func rankSubstring(answer []service.Hit, matches []store.Hit) []service.Hit {
 	t := tallyMatches(matches)
 	fresh := freshPaths(t.count, answer)
 	out := make([]service.Hit, 0, len(answer)+len(fresh))
@@ -267,13 +267,13 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 	if len(matches) == 0 {
 		return res, nil
 	}
-	return &service.Result{Mode: SubstrMode, Hits: RankSubstring(res.Hits, matches)}, nil
+	return &service.Result{Mode: SubstrMode, Hits: rankSubstring(res.Hits, matches)}, nil
 }
 
 // literalMatchesOf is the literal lookup's chunks for a question's needles, kept by the arm
 // (leftOut): none when the question has no needle, or when the arm left them all out.
 func literalMatchesOf(ctx context.Context, text, arm string, lookup Literal) ([]store.Hit, error) {
-	needles := Needles(text)
+	needles := needles(text)
 	if len(needles) == 0 {
 		return nil, nil
 	}

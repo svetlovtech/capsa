@@ -58,7 +58,7 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 		provider.Class = class
 		pass, err := svc.IndexPass(t.Context(), 10)
 		require.Error(t, err, string(class))
-		assert.Equal(t, class, pass.Class(), "the first failure's class, as the result says of it")
+		assert.Equal(t, class, pass.class(), "the first failure's class, as the result says of it")
 		assert.Equal(t, class, svc.ProviderFailure(), "pass %d: the last pass's class is kept", i+1)
 	}
 
@@ -67,7 +67,7 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	pass, err := svc.IndexPass(t.Context(), 10)
 	require.NoError(t, err)
 	assert.Positive(t, pass.Embedded, "the chunks that waited are stored")
-	assert.Equal(t, embed.FailureClass(""), pass.Class(), "nothing refused")
+	assert.Equal(t, embed.FailureClass(""), pass.class(), "nothing refused")
 	assert.Equal(t, embed.FailureClass(""), svc.ProviderFailure(), "a clean pass clears it")
 
 	// Nothing waits: the pass has nothing to try, and says nothing.
@@ -102,7 +102,7 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	cut, err := svc.IndexPass(ctx, 10)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, cut.Failed, "the chunk refused alone before the cut is counted")
-	assert.Equal(t, embed.ClassUnauthorized, cut.Class())
+	assert.Equal(t, embed.ClassUnauthorized, cut.class())
 	assert.Equal(t, embed.ClassUnauthorized, svc.ProviderFailure(), "a refusal the pass made before the cut is kept: the earlier class is not stale")
 }
 
@@ -118,7 +118,7 @@ func TestAPassThatRefusedOneChunkNamesTheClass(t *testing.T) {
 	assert.Equal(t, 1, pass.Failed)
 	// picky refuses with a plain error: a class read off it is ClassOther —
 	// never one guessed from its message.
-	assert.Equal(t, embed.ClassOther, pass.Class())
+	assert.Equal(t, embed.ClassOther, pass.class())
 	assert.Equal(t, embed.ClassOther, svc.ProviderFailure(), "the status says why a chunk still waits")
 
 	picky.off = true

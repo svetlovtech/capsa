@@ -57,7 +57,7 @@ func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string,
 }
 
 // LintBundleAs is LintBundle on the CLI's behalf: no calling token, so every bundle is visible.
-func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOptions) (*LintReport, error) {
+func (s *Service) lintBundleAs(ctx context.Context, slug string, opts okf.LintOptions) (*LintReport, error) {
 	return s.LintBundle(ctx, systemToken("cli"), slug, opts)
 }
 
@@ -198,7 +198,7 @@ func fixedConcepts(planned []plannedFix) []FixedConcept {
 // FixConcept applies the linter's safe fixes to one stored concept: a dry run (apply false)
 // returns what would change and writes nothing; apply stores the fixed file as a new version through
 // PutConcept, under the calling token, which takes the write scope.
-func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, apply bool) ([]string, error) {
+func (s *Service) fixConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, apply bool) ([]string, error) {
 	if apply {
 		if err := mayWrite(tok); err != nil {
 			return nil, err
@@ -232,7 +232,7 @@ func (s *Service) storedConcept(ctx context.Context, tok *store.Token, slug, con
 		return "", nil, err
 	}
 	p = NormalizePath(conceptPath)
-	if err := ValidatePath(p); err != nil {
+	if err := validatePath(p); err != nil {
 		return "", nil, err
 	}
 	repo, err := s.storeOf(ctx, b)

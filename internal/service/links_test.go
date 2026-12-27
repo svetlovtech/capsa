@@ -103,7 +103,7 @@ func TestTheRelinkPassMakesTheMappedEdges(t *testing.T) {
 // Over a stored bundle the linter names a mapped value that is no concept, and the hygiene counts it.
 func TestAMappedValueThatIsNoConceptIsDangling(t *testing.T) {
 	svc, _ := mappedSvc(t)
-	rep, err := svc.LintBundleAs(t.Context(), "kb", okf.LintOptions{})
+	rep, err := svc.lintBundleAs(t.Context(), "kb", okf.LintOptions{})
 	require.NoError(t, err)
 	var found []okf.Finding
 	for _, f := range rep.Findings {

@@ -80,17 +80,17 @@ func (s *Store) transactAgain(ctx context.Context, write func(tx *sql.Tx) error)
 	return err
 }
 
-// UpsertConcept is UpsertConceptIf with no condition: a new version, carrying the actor, when the content hash
+// UpsertConcept is upsertConceptIf with no condition: a new version, carrying the actor, when the content hash
 // changed; nothing when it did not.
 func (s *Store) UpsertConcept(ctx context.Context, c *store.Concept, actor string) (store.UpsertConceptResult, error) {
-	return s.UpsertConceptIf(ctx, c, actor, store.WriteOptions{})
+	return s.upsertConceptIf(ctx, c, actor, store.WriteOptions{})
 }
 
 // UpsertConceptIf is UpsertConcept under WriteOptions. The bundle must be stored: one nobody wrote into yet is
 // UpsertConceptIn. An unknown bundle answers ErrNotFound.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func (s *Store) UpsertConceptIf(ctx context.Context, c *store.Concept, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
+func (s *Store) upsertConceptIf(ctx context.Context, c *store.Concept, actor string, o store.WriteOptions) (store.UpsertConceptResult, error) {
 	var slug string
 	err := s.db.QueryRowContext(ctx, `SELECT slug FROM bundles WHERE id = $1`, c.BundleID).Scan(&slug)
 	if err != nil {
@@ -102,7 +102,7 @@ func (s *Store) UpsertConceptIf(ctx context.Context, c *store.Concept, actor str
 	return s.writeConcept(ctx, c, &store.Bundle{ID: c.BundleID, Slug: slug}, false, actor, o)
 }
 
-// UpsertConceptIn is UpsertConceptIf into the bundle b, stored or not: when nothing stands under b's slug, the
+// UpsertConceptIn is upsertConceptIf into the bundle b, stored or not: when nothing stands under b's slug, the
 // write makes the bundle itself, with b's id and metadata, and a refused write leaves no empty bundle behind. A
 // bundle that another request made meanwhile under the same slug is the one written into.
 //

@@ -788,7 +788,7 @@ func TestTitleSlug(t *testing.T) {
 	} {
 		got := titleSlug(in)
 		assert.Equal(t, want, got, in)
-		require.NoError(t, ValidatePath("tasks/"+got))
+		require.NoError(t, validatePath("tasks/"+got))
 	}
 	// No ASCII letter or digit: a digest of the title, so the same title
 	// always gives the same path.

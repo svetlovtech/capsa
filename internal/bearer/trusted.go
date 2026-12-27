@@ -10,7 +10,7 @@ import (
 )
 
 // The trusted proxies: the peers whose X-Forwarded-For names the client to the login's throttle. One setting
-// moves one thing, the key the throttle counts a caller by. Loopback, LoopbackHost and SameOrigin read the TCP
+// moves one thing, the key the throttle counts a caller by. loopback, loopbackHost and SameOrigin read the TCP
 // peer as they always did, and the bearer reads no header of the kind. The list is a leaf's (httpx.TrustedProxies):
 // the fetch's allow-list is the same list, read from its own setting.
 
@@ -32,7 +32,7 @@ const forwardedFor = "X-Forwarded-For"
 // Peer stays the TCP peer for everything else: the rule of the loopback-only routes, the origin check and the
 // bearer never ask this.
 func ClientAddr(r *http.Request, trusted httpx.TrustedProxies) string {
-	peer := Peer(r)
+	peer := peer(r)
 	if !trusted.Trusted(peer) {
 		return peer
 	}

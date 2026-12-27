@@ -19,7 +19,7 @@ type DuplicatesQuery struct {
 }
 
 // DuplicatesPage is one page of a base's duplicates: the pairs in the page's order — the heaviest first —, how many
-// pairs stand and how many both ways, Next where the next page starts (nil on the last page), and Identity, false
+// pairs stand and how many both ways, next where the next page starts (nil on the last page), and Identity, false
 // when no embeddings provider is configured: the page is then empty, and the screen says why. Identifiers and
 // figures alone: no title, no description and no line of a body is in a field of it.
 type DuplicatesPage struct {

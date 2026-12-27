@@ -54,7 +54,7 @@ func ParseBaseline(s string) (string, error) {
 // an estimate, never a count — measured for no model — and a text not in the Latin script may cost
 // more per byte. The tokens an answer costs are the answering model's own usage, which the harness
 // that asks it records.
-func EstimateTokens(text string) int {
+func estimateTokens(text string) int {
 	return (len(text) + 3) / 4
 }
 
@@ -62,7 +62,7 @@ func EstimateTokens(text string) int {
 type Context struct {
 	// Tokens is the window the run was given: the answering model's own.
 	Tokens int `json:"tokens"`
-	// EstimatedTokens is what the window holds by EstimateTokens — an estimate, not a model's count;
+	// EstimatedTokens is what the window holds by estimateTokens — an estimate, not a model's count;
 	// Bytes is what it holds.
 	EstimatedTokens int `json:"estimated_tokens"`
 	Bytes           int `json:"bytes"`
@@ -93,7 +93,7 @@ type BaselineFigures struct {
 	FitsAll float64 `json:"fits_all"`
 	// ByCategory is Fits over the answerable questions of one category, in the scorer's order.
 	ByCategory []FitScore `json:"fits_by_category"`
-	// AnswerTokens is what one answer costs by EstimateTokens: the window's for the full context, 0
+	// AnswerTokens is what one answer costs by estimateTokens: the window's for the full context, 0
 	// for no memory. The question is not counted.
 	AnswerTokens int `json:"answer_tokens"`
 }
@@ -175,7 +175,7 @@ func exportedConcepts(root *os.Root) ([]exported, error) {
 			return fmt.Errorf("the export read back: %w", err)
 		}
 		// As the tool spells a concept: its path without ".md".
-		all = append(all, exported{path: strings.TrimSuffix(p, ".md"), tokens: EstimateTokens(string(content)), size: len(content)})
+		all = append(all, exported{path: strings.TrimSuffix(p, ".md"), tokens: estimateTokens(string(content)), size: len(content)})
 		return nil
 	})
 	if err != nil {

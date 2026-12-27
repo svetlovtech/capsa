@@ -136,7 +136,7 @@ func (r *rewriter) line(s string) string {
 func (r *rewriter) link(inner string) string {
 	target, alias := splitAlias(inner)
 	name, anchor, _ := strings.Cut(target, "#")
-	p, ambiguous, ok := r.ix.Resolve(name)
+	p, ambiguous, ok := r.ix.resolve(name)
 	if !ok {
 		r.st.LinksUnresolved++
 		return ""

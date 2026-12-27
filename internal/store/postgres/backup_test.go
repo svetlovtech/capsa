@@ -210,9 +210,9 @@ func TestBackupRestoresIntoAnEmptyDatabase(t *testing.T) {
 
 	// The bytes of every table of the restored database are those of the first: vectors, hashes and logs with them.
 	second, _ := backupOf(t, Source{Name: HomeName, URL: to.URL})
-	a, err := ReadArchive(mustOpen(t, path))
+	a, err := readArchive(mustOpen(t, path))
 	require.NoError(t, err)
-	again, err := ReadArchive(mustOpen(t, second))
+	again, err := readArchive(mustOpen(t, second))
 	require.NoError(t, err)
 	for i, tb := range d.Tables {
 		was, now := tableBytesOf(t, path, a, 0, i), tableBytesOf(t, second, again, 0, i)

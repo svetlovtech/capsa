@@ -220,7 +220,7 @@ type EvalQuery struct {
 }
 
 // EvalPage is one page of a base's eval as a screen shows it: the base's figures — whatever the page's filter —,
-// its rows in the page's order, and Next where the next page starts, the zero value on the last page. Identifiers
+// its rows in the page's order, and next where the next page starts, the zero value on the last page. Identifiers
 // and figures alone: the question's text is in no field of it.
 type EvalPage struct {
 	Figures store.EvalFigures     `json:"figures"`

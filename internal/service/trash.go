@@ -27,7 +27,7 @@ type TrashedView struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
-// TrashPage is one page of a base's trash, the newest deletion first: Next is empty when no row stands after it.
+// TrashPage is one page of a base's trash, the newest deletion first: next is empty when no row stands after it.
 // Days is the setting the purge runs by — CAPSA_TRASH_DAYS as this process holds it — so that a door says the
 // number from the server and never one of its own; 0 when the setting names no day.
 type TrashPage struct {
@@ -128,7 +128,7 @@ func (s *Service) TrashConcept(ctx context.Context, tok *store.Token, slug, conc
 	if o.versionChecked && o.expectedVersion < 1 {
 		return fmt.Errorf("%w: %d; a delete needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return err
 	}
 	if err := mayWrite(tok); err != nil {

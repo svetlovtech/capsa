@@ -83,10 +83,10 @@ func TestReviewReasonsAreOrdered(t *testing.T) {
 	assert.Equal(t, []string{"OKF-I005", "CAPSA-I017", "OKF-W024", "OKF-I015", "CAPSA-I015", "OKF-I007"},
 		[]string{reviewReasons[0].rule, reviewReasons[1].rule, reviewReasons[2].rule, reviewReasons[3].rule, reviewReasons[4].rule, reviewReasons[5].rule},
 		"each reason is the linter's rule")
-	assert.False(t, KnownReview(""), "no review is not all")
-	assert.False(t, KnownReview("near"), "a reason not built is refused")
-	assert.True(t, KnownReview(ReviewAll))
-	assert.True(t, KnownReview("dangling_link"))
+	assert.False(t, knownReview(""), "no review is not all")
+	assert.False(t, knownReview("near"), "a reason not built is refused")
+	assert.True(t, knownReview(ReviewAll))
+	assert.True(t, knownReview("dangling_link"))
 }
 
 // A review is a list and never a verdict: the candidates ranked by the first reason's place and then by
@@ -270,7 +270,7 @@ func reviewPlaceOf(rule string) int {
 // all and is refused it as to-day, and a page of the review places it after them. A candidate of the six
 // marshals as before: no figure of the seventh stands on it.
 func TestReviewSourceChangedStandsOutsideTheSix(t *testing.T) {
-	assert.False(t, KnownReview(string(ReviewSourceChanged)), "memory_health's review names the six or all")
+	assert.False(t, knownReview(string(ReviewSourceChanged)), "memory_health's review names the six or all")
 	assert.Equal(t, -1, ReviewPlace(string(ReviewSourceChanged)), "no page of memory_health places it")
 	assert.Equal(t, len(reviewReasons), reviewPlaceOf(string(ReviewSourceChanged)), "a page of the review places it after the six")
 	assert.Equal(t, ReviewPlace("OKF-I005"), reviewPlaceOf("OKF-I005"))

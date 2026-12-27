@@ -36,18 +36,18 @@ const (
 )
 
 // Has says whether m takes every modality of want.
-func (m Modality) Has(want Modality) bool { return m&want == want }
+func (m Modality) has(want Modality) bool { return m&want == want }
 
 // String names the modalities of m, for a log line and a document.
 func (m Modality) String() string {
 	var names []string
-	if m.Has(ModalityText) {
+	if m.has(ModalityText) {
 		names = append(names, "text")
 	}
-	if m.Has(ModalityImage) {
+	if m.has(ModalityImage) {
 		names = append(names, "image")
 	}
-	if m.Has(ModalityDocument) {
+	if m.has(ModalityDocument) {
 		names = append(names, "document")
 	}
 	if len(names) == 0 {
@@ -82,11 +82,11 @@ type ImageEmbedder interface {
 // wraps, so the question is asked of the outermost.
 func ImageEmbedderOf(p Provider) (ImageEmbedder, bool) {
 	ie, ok := p.(ImageEmbedder)
-	return ie, ok && ie.Modalities().Has(ModalityImage)
+	return ie, ok && ie.Modalities().has(ModalityImage)
 }
 
 // ModalitiesOf is what p declares; a provider outside ImageEmbedder declares text.
-func ModalitiesOf(p Provider) Modality {
+func modalitiesOf(p Provider) Modality {
 	if ie, ok := p.(ImageEmbedder); ok {
 		return ie.Modalities()
 	}

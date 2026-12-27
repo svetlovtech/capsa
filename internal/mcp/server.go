@@ -314,15 +314,15 @@ type groups []string
 
 // ParseGroups reads a group list (CAPSA_TOOLS, a token's `--tools`): the registry's parser,
 // re-exported.
-func ParseGroups(s string) ([]string, error) { return plugin.ParseGroups(s) } //nolint:wrapcheck // a re-export: the refusal is the registry's, text for text
+func parseGroups(s string) ([]string, error) { return plugin.ParseGroups(s) } //nolint:wrapcheck // a re-export: the refusal is the registry's, text for text
 
-// normalizeGroups is ParseGroups' rule for a hand-built Options, without its refusal: the
+// normalizeGroups is parseGroups' rule for a hand-built Options, without its refusal: the
 // configuration was validated before it got here.
 func normalizeGroups(list []string) groups {
 	if len(list) == 0 {
 		return plugin.DefaultGroups()
 	}
-	set, _ := ParseGroups(strings.Join(list, ","))
+	set, _ := parseGroups(strings.Join(list, ","))
 	return set
 }
 

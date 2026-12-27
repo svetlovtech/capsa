@@ -18,7 +18,7 @@ func TestEstimateTokensIsBytesOverFour(t *testing.T) {
 		{"a wide letter is three bytes", "日"},
 	} {
 		want := (len(tc.text) + 3) / 4
-		require.Equal(t, want, EstimateTokens(tc.text), tc.name)
+		require.Equal(t, want, estimateTokens(tc.text), tc.name)
 	}
 }
 
@@ -126,7 +126,7 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 	size := map[string]int{}
 	tokens := map[string]int{}
 	for path, body := range filesOfTheCorpus {
-		size[path], tokens[path] = len(body), EstimateTokens(body)
+		size[path], tokens[path] = len(body), estimateTokens(body)
 	}
 	longest := conceptLedger
 	for path := range filesOfTheCorpus {

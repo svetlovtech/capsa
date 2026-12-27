@@ -241,7 +241,7 @@ type ConceptPage struct {
 // where keeps the concepts whose frontmatter carries every named key with
 // the value as its scalar text; nil is no filter. limit 0 is DefaultListLimit;
 // anything else is clamped to 1..MaxListLimit.
-func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, where map[string]string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
+func (s *Service) listConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, where map[string]string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -282,7 +282,7 @@ func NormalizePath(p string) string {
 // the form it is stored under. A hidden segment is held out in either, so
 // `a/.md.md` — `a/.md` once normalized, `a` a second time — is never a
 // concept's path: a path is never normalized again to be judged.
-func ValidatePath(p string) error {
+func validatePath(p string) error {
 	p = strings.TrimSpace(p)
 	if strings.HasPrefix(p, "/") {
 		return fmt.Errorf("%w: absolute", ErrInvalidPath)

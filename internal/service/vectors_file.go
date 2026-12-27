@@ -234,7 +234,7 @@ func (vr *vectorsReader) readLine() ([]byte, error) {
 // parse answers none: nil), Refused counts the ones not taken (a line as
 // one), Note says why, and every later call is io.EOF — as after a file
 // that cannot be read to its end.
-func (vr *vectorsReader) Next() (c *conceptVectors, err error) {
+func (vr *vectorsReader) next() (c *conceptVectors, err error) {
 	if vr.done {
 		return nil, io.EOF
 	}

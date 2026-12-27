@@ -300,14 +300,14 @@ func TestFixConcept(t *testing.T) {
 	_, _, err := svc.PutConcept(t.Context(), owner, f.slug, "notes/deploy", plain)
 	require.NoError(t, err)
 
-	applied, err := svc.FixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", false)
+	applied, err := svc.fixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", false)
 	require.NoError(t, err, "a dry run is a read")
 	assert.ElementsMatch(t, []string{"add title from the first heading", "add description from the first prose line"}, applied)
 	assert.Equal(t, plain, f.get(t, "notes/deploy").Content, "and writes nothing")
 
-	_, err = svc.FixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", true)
+	_, err = svc.fixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", true)
 	require.ErrorIs(t, err, ErrForbidden, "applying is a write")
-	applied, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/deploy.md", true)
+	applied, err = svc.fixConcept(t.Context(), owner, f.slug, "notes/deploy.md", true)
 	require.NoError(t, err)
 	require.Len(t, applied, 2)
 	got := f.get(t, "notes/deploy")
@@ -316,14 +316,14 @@ func TestFixConcept(t *testing.T) {
 	assert.Contains(t, got.Content, "description: Run the playbook.\n")
 	assert.Equal(t, owner.Name, f.versions(t, "notes/deploy")[0].Actor)
 
-	applied, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/deploy", true)
+	applied, err = svc.fixConcept(t.Context(), owner, f.slug, "notes/deploy", true)
 	require.NoError(t, err)
 	assert.Empty(t, applied, "a fixed concept needs nothing")
 	assert.Equal(t, 2, got.Version, "and writes nothing")
 
-	_, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/ghost", true)
+	_, err = svc.fixConcept(t.Context(), owner, f.slug, "notes/ghost", true)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.FixConcept(t.Context(), owner, "no-bundle", "notes/deploy", false)
+	_, err = svc.fixConcept(t.Context(), owner, "no-bundle", "notes/deploy", false)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 

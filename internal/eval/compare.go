@@ -41,7 +41,7 @@ type Scored struct {
 	// reads no passage of it.
 	Passage *PassageFigures `json:"passage,omitempty"`
 
-	// column says the document is one column of a split (OnHoldout): no negative is counted in it.
+	// column says the document is one column of a split (onHoldout): no negative is counted in it.
 	column bool
 }
 
@@ -59,7 +59,7 @@ var (
 // ScoreKept scores a kept answer in the runner's shape over a question set: the document a comparison
 // reads, as a run's JSON does. Source names the hit list.
 func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) (*Scored, error) {
-	s, err := Score(qs, arm)
+	s, err := score(qs, arm)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ type Comparison struct {
 	MaxDrop    float64 `json:"max_drop_questions"`
 	Regression bool    `json:"regression"`
 	// Holdout is the same comparison over the holdout's questions alone
-	// (OnHoldout): nil without a split. The gate is its verdict when it is there.
+	// (onHoldout): nil without a split. The gate is its verdict when it is there.
 	Holdout *Comparison `json:"holdout,omitempty"`
 	// Split is the split the holdout was read by — on the holdout's own comparison alone.
 	Split string `json:"split,omitempty"`
@@ -205,7 +205,7 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 	if c.Passage != nil {
 		c.PassageJudged = &PassageJudged{Before: before.Passage.Judged, After: after.Passage.Judged}
 	}
-	c.WrongExcerptBefore, c.WrongExcerptAfter = WrongExcerpt(before), WrongExcerpt(after)
+	c.WrongExcerptBefore, c.WrongExcerptAfter = wrongExcerpt(before), wrongExcerpt(after)
 	c.pair(before, after)
 	return c, nil
 }
@@ -305,7 +305,7 @@ func (c *Comparison) OnHoldout(split *Split, before, after *Scored, maxDrop floa
 	if err != nil {
 		return fmt.Errorf("%s: %w", c.After, err)
 	}
-	hold, err := Compare(OnHoldout(before, split, cb), OnHoldout(after, split, ca), c.Before, c.After)
+	hold, err := Compare(onHoldout(before, split, cb), onHoldout(after, split, ca), c.Before, c.After)
 	if err != nil {
 		return err
 	}

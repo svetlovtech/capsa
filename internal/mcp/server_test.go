@@ -528,12 +528,12 @@ func TestToolGroups(t *testing.T) {
 	}
 	// Nothing given: every group, twenty-one tools.
 	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 22)
-	all, err := ParseGroups("")
+	all, err := parseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
-	_, err = ParseGroups("memory,notes")
+	_, err = parseGroups("memory,notes")
 	require.ErrorContains(t, err, `unknown tool group "notes"`)
-	_, err = ParseGroups("memory,skills")
+	_, err = parseGroups("memory,skills")
 	require.Error(t, err, "the group that left with Skills is an unknown one")
 	require.ErrorContains(t, err, `unknown tool group "skills"`)
 	assert.ErrorContains(t, err, "removed")

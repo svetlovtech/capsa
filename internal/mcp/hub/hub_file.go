@@ -233,7 +233,7 @@ func hubAddress(who, address string) error {
 }
 
 // Names is the servers' names in the file's order.
-func Names(servers []HubServer) []string {
+func names(servers []HubServer) []string {
 	names := make([]string, len(servers))
 	for i, s := range servers {
 		names[i] = s.Name

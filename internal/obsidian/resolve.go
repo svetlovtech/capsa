@@ -17,7 +17,7 @@ type Index struct {
 }
 
 // NewIndex answers an index over the vault's files: the notes with ".md" and every other file as it is named.
-func NewIndex(paths []string) *Index {
+func newIndex(paths []string) *Index {
 	ix := &Index{full: make(map[string][]string, len(paths)), base: make(map[string][]string, len(paths))}
 	for _, p := range paths {
 		k := keyOf(p)
@@ -30,7 +30,7 @@ func NewIndex(paths []string) *Index {
 
 // Resolve answers the file a wikilink names. A target with a slash is a path from the vault root, or the end
 // of one; without, a name anywhere in the vault. ok is false for a file the vault does not hold.
-func (ix *Index) Resolve(target string) (p string, ambiguous, ok bool) {
+func (ix *Index) resolve(target string) (p string, ambiguous, ok bool) {
 	k := keyOf(strings.TrimSpace(target))
 	if k == "" || strings.HasPrefix(k, "/") {
 		return "", false, false

@@ -399,7 +399,7 @@ func DefaultHome() (string, error) {
 }
 
 // DefaultEnvFile is the env file of the default home, whether it stands or not.
-func DefaultEnvFile() (string, error) {
+func defaultEnvFile() (string, error) {
 	home, err := DefaultHome()
 	if err != nil {
 		return "", err
@@ -419,7 +419,7 @@ func EnvFileOf(named string) EnvFile {
 	if stands(first.Path) {
 		return first
 	}
-	if home, err := DefaultEnvFile(); err == nil && stands(home) {
+	if home, err := defaultEnvFile(); err == nil && stands(home) {
 		return EnvFile{home, EnvHome}
 	}
 	return EnvFile{Rule: EnvNone}
@@ -644,7 +644,7 @@ func (c *Config) readTextPDF() error {
 }
 
 // FileMaxBytes is the bound of a file's write in bytes, as the store takes it (store.Store.SetFileMax).
-func (c *Config) FileMaxBytes() int64 { return int64(c.FileMaxMB) << 20 }
+func (c *Config) fileMaxBytes() int64 { return int64(c.FileMaxMB) << 20 }
 
 // readFetchAllow reads CAPSA_FETCH_ALLOW: the addresses and ranges memory_attach may fetch a file from although
 // they are not on the public Internet. Unset or empty: every one is refused. An entry that is neither is refused
@@ -712,7 +712,7 @@ func (c *Config) OpenFileStore() (filestore.Store, error) {
 
 // fileStoreOptions is the choice of the file store as the settings made it, for filestore.Check and Open.
 func (c *Config) fileStoreOptions() *filestore.Options {
-	o := &filestore.Options{Dir: c.FilesDir, Max: c.FileMaxBytes()}
+	o := &filestore.Options{Dir: c.FilesDir, Max: c.fileMaxBytes()}
 	o.S3Options = filestore.S3Options{Bucket: c.S3Bucket, Endpoint: c.S3Endpoint, Region: c.S3Region,
 		AccessKeyID: c.S3AccessKeyID, SecretAccessKey: c.S3SecretAccessKey}
 	return o
@@ -928,7 +928,7 @@ func (c *Config) validateAdmin() error {
 
 // EnvAdminLogin is the login of the first administrator: the setting's value, or the default when it names
 // none. The password decides whether the account is named at all.
-func (c *Config) EnvAdminLogin() string {
+func (c *Config) envAdminLogin() string {
 	if c.AdminLogin == "" {
 		return defaultAdminLogin
 	}
@@ -1058,7 +1058,7 @@ func (c *Config) Validate() error {
 	if err := c.validatePrices(); err != nil {
 		return err
 	}
-	if _, err := c.NewReranker(); err != nil {
+	if _, err := c.newReranker(); err != nil {
 		return err
 	}
 	// One file store an installation: both named is refused here, and a bucket asks for its region and both
@@ -1275,7 +1275,7 @@ func (c *Config) validateMCP() error {
 	if c.MaxResultBytes != 0 && c.MaxResultBytes < minMaxResultBytes {
 		return fmt.Errorf("CAPSA_MCP_MAX_RESULT_BYTES must be at least %d, got %d", minMaxResultBytes, c.MaxResultBytes)
 	}
-	if _, err := c.InstructionsText(); err != nil {
+	if _, err := c.instructionsText(); err != nil {
 		return err
 	}
 	if _, err := plugin.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
@@ -1289,7 +1289,7 @@ func (c *Config) validateMCP() error {
 
 // InstructionsText is the house's own text, sent after the MCP server's agreement: the file named
 // by CAPSA_INSTRUCTIONS_FILE, or "" when it names none. An empty file changes nothing.
-func (c *Config) InstructionsText() (string, error) {
+func (c *Config) instructionsText() (string, error) {
 	if c.InstructionsFile == "" {
 		return "", nil
 	}

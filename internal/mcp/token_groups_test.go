@@ -21,14 +21,14 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 		GroupTasks: {GroupMemory, GroupTasks},
 		GroupCore:  {GroupCore},
 	} {
-		got, err := ParseGroups(in)
+		got, err := parseGroups(in)
 		require.NoError(t, err, "%q", in)
 		assert.Equal(t, want, got, "%q", in)
 	}
 	// A name is trimmed, and exact: in capitals it is no group's.
-	_, err := ParseGroups(" core , CORE")
+	_, err := parseGroups(" core , CORE")
 	require.ErrorContains(t, err, `unknown tool group "CORE"`)
-	got, err := ParseGroups("memory, core")
+	got, err := parseGroups("memory, core")
 	require.NoError(t, err)
 	assert.Equal(t, []string{GroupCore, GroupMemory}, got, "both are kept as written: the meet reads core within memory")
 	// The service's names for a token's groups are the server's.
@@ -76,7 +76,7 @@ func TestGroupsMet(t *testing.T) {
 		"every group on both sides":                          {"", "tasks,lint,memory", "lint,memory,tasks"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			server, err := ParseGroups(c.installation)
+			server, err := parseGroups(c.installation)
 			require.NoError(t, err)
 			met := normalizeGroups(server).met(list(c.token))
 			assert.Equal(t, c.want, strings.Join(met, ","))

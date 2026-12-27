@@ -97,7 +97,7 @@ func LoadSplit(path string) (*Split, error) {
 
 // Columns sets the ranks of a document against the split: every ranked id is a question of the
 // set, and the figures of each column are computed over its questions in the order of their ids — a
-// document carries the set's order in no field. Whole is the document's own figures, kept as its All column.
+// document carries the set's order in no field. Whole is the document's own figures, kept as its all column.
 func (s *Split) Columns(ranks map[string]int, whole Figures, splitAs string) (*Columns, error) {
 	if splitAs != "" && splitAs != s.Set {
 		return nil, fmt.Errorf("%w: %s, and the file names %s", ErrAnotherSplit, splitAs, s.Set)
@@ -139,7 +139,7 @@ func column(ranks map[string]int, ids []string) Column {
 
 // OnHoldout is a document reduced to the holdout's questions: its ranks are the holdout's and its
 // figures the holdout column's — what a comparison gates on. It stands in a comparison alone.
-func OnHoldout(doc *Scored, split *Split, cols *Columns) *Scored {
+func onHoldout(doc *Scored, split *Split, cols *Columns) *Scored {
 	ranks := make(map[string]int, len(doc.Rank))
 	for id, r := range doc.Rank {
 		if split.column[id] == "holdout" {

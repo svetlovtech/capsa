@@ -22,7 +22,7 @@ const SessionCookie = "capsa_session"
 // WrapAdminAs is the gate of the admin API alone: a bearer's scope and a session's own. A bearer goes through Wrap
 // exactly as on /mcp, held to scope as on every route of the admin API — a token's routes do not change — and exempt
 // from the origin check. A session cookie is admitted through the sessions given when it comes from the console's own
-// origin (SameOrigin; else 403, the session untouched) and from loopback (Loopback): a session that ran out or belongs
+// origin (SameOrigin; else 403, the session untouched) and from loopback (loopback): a session that ran out or belongs
 // to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request with neither is Wrap's
 // own 401. A session's cookie is held to sessionScope — the least a token needs for that route today, and none at
 // all for the console's own routes — except that a session of an admin answers the admin scope, as it always did:
@@ -74,7 +74,7 @@ func sessionGate(console sessions, sessionScope string, asBearer, next http.Hand
 			writeError(w, http.StatusForbidden, "a session cookie is accepted from the console's own origin only")
 			return
 		}
-		if !Loopback(r) {
+		if !loopback(r) {
 			writeError(w, http.StatusUnauthorized, "a session cookie is accepted from loopback only")
 			return
 		}
@@ -126,8 +126,8 @@ func SameOrigin(r *http.Request) bool {
 
 // Loopback tells whether the request's peer is loopback (127.0.0.0/8, ::1): the TCP peer and nothing a header says,
 // so behind the operator's proxy every request is the proxy's. An address that is not an IP is not loopback.
-func Loopback(r *http.Request) bool {
-	addr, err := netip.ParseAddr(Peer(r))
+func loopback(r *http.Request) bool {
+	addr, err := netip.ParseAddr(peer(r))
 	return err == nil && addr.IsLoopback()
 }
 
@@ -147,7 +147,7 @@ func LoopbackName(host string) bool {
 // or one that does not parse, does not. The routes that answer a loopback peer alone answer it under a loopback host
 // alone too: a site on another name that resolves to loopback would be served the console, and the login's origin
 // check compares that name with itself.
-func LoopbackHost(r *http.Request) bool {
+func loopbackHost(r *http.Request) bool {
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -158,7 +158,7 @@ func LoopbackHost(r *http.Request) bool {
 // Peer is the host of the request's peer: the TCP peer, never a header, since a forwarded address is whoever sent
 // it. The login's throttle counts a caller by ClientAddr: this, or behind a trusted proxy the address its
 // X-Forwarded-For names.
-func Peer(r *http.Request) string {
+func peer(r *http.Request) string {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -174,13 +174,13 @@ func Peer(r *http.Request) string {
 // refusal — the observer does.
 func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if Loopback(r) && LoopbackHost(r) {
+		if loopback(r) && loopbackHost(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		http.NotFound(w, r)
 		if onRefusal != nil {
-			onRefusal(Refusal{Peer: Peer(r), Route: route, ByHost: Loopback(r)})
+			onRefusal(Refusal{Peer: peer(r), Route: route, ByHost: loopback(r)})
 		}
 	})
 }

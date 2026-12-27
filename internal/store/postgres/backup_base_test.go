@@ -126,7 +126,7 @@ func TestABackupHoldsEveryBaseInADatabaseOfItsOwn(t *testing.T) {
 
 	read, err := os.Open(file.Name())
 	require.NoError(t, err)
-	a, err := ReadArchive(read)
+	a, err := readArchive(read)
 	require.NoError(t, err)
 	assert.Equal(t, m, a.Manifest)
 }

@@ -33,14 +33,14 @@ func TestParsePriorTakesTheGrid(t *testing.T) {
 	}{
 		{"use-00", PriorUse, 0}, {"use-05", PriorUse, 0.05}, {"links-10", PriorLinks, 0.1}, {"age-20", PriorAge, 0.2},
 	} {
-		p, err := ParsePrior(tc.s)
+		p, err := parsePrior(tc.s)
 		require.NoError(t, err, tc.s)
 		assert.Equal(t, tc.name, p.Name, tc.s)
 		assert.InDelta(t, tc.lambda, p.Lambda, 1e-12, tc.s)
 		assert.Equal(t, tc.s, p.String(), "a name is read back as it was written")
 	}
 	for _, s := range []string{"", "use", "use-5", "use-15", "use-25", "vector-05", "use-05-10", "use-0a"} {
-		_, err := ParsePrior(s)
+		_, err := parsePrior(s)
 		require.ErrorIs(t, err, ErrUnknownPrior, s)
 	}
 	assert.NotEmpty(t, ErrUnknownPrior.Error())
@@ -55,7 +55,7 @@ func TestParsePriorTakesTheGrid(t *testing.T) {
 }
 
 func TestPriorUseCountsTheDevsAnswersAndReranksTheHoldout(t *testing.T) {
-	p, err := ParsePrior("use-05")
+	p, err := parsePrior("use-05")
 	require.NoError(t, err)
 	// The counter: what the dev half's top-8 gave, by bundle and path.
 	p.counts[priorKey(&service.Hit{Bundle: "b", Path: "a"})] = 4
@@ -80,7 +80,7 @@ func TestPriorUseCountsTheDevsAnswersAndReranksTheHoldout(t *testing.T) {
 }
 
 func TestPriorLinksDividesByTheAnswersBest(t *testing.T) {
-	p, err := ParsePrior("links-20")
+	p, err := parsePrior("links-20")
 	require.NoError(t, err)
 	reads := map[string]int{}
 	p.inOf = func(_ context.Context, _, path string) (int, error) {
@@ -106,7 +106,7 @@ func TestPriorLinksDividesByTheAnswersBest(t *testing.T) {
 }
 
 func TestPriorAgeIsTheFormulaAgainstTheRunsClock(t *testing.T) {
-	p, err := ParsePrior("age-10")
+	p, err := parsePrior("age-10")
 	require.NoError(t, err)
 	ref := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	p.reference = ref
@@ -136,7 +136,7 @@ func TestPriorAgeIsTheFormulaAgainstTheRunsClock(t *testing.T) {
 
 func TestPriorAtLambdaZeroIsTheArmItRidesOn(t *testing.T) {
 	for _, s := range []string{"use-00", "age-00", "links-00"} {
-		p, err := ParsePrior(s)
+		p, err := parsePrior(s)
 		require.NoError(t, err)
 		p.counts[priorKey(&service.Hit{Bundle: "b", Path: "q"})] = 9
 		p.inOf = func(context.Context, string, string) (int, error) { return 9, nil }
@@ -151,12 +151,12 @@ func TestPriorAtLambdaZeroIsTheArmItRidesOn(t *testing.T) {
 	}
 	// Use and age need the dev half: refused before anything is asked.
 	for _, s := range []string{"use-05", "age-10"} {
-		p, err := ParsePrior(s)
+		p, err := parsePrior(s)
 		require.NoError(t, err)
 		require.ErrorIs(t, p.prepare(context.Background(), nil, nil, &Options{}), ErrPriorNeedsSplit, s)
 	}
 	// Links reads nothing until an answer is ranked.
-	p, err := ParsePrior("links-05")
+	p, err := parsePrior("links-05")
 	require.NoError(t, err)
 	assert.NoError(t, p.prepare(context.Background(), nil, nil, &Options{}))
 }

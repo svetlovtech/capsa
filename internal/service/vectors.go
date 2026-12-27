@@ -272,7 +272,7 @@ func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, ident
 func readVectorPage(vr *vectorsReader) (page []*conceptVectors, err error) {
 	n := 0
 	for n < sidecarVectorsPage {
-		line, err := vr.Next()
+		line, err := vr.next()
 		if errors.Is(err, io.EOF) {
 			return page, nil
 		}

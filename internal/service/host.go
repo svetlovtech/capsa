@@ -93,7 +93,7 @@ func writeOptionsOf(o sdk.WriteOptions) ([]WriteOption, error) {
 		opts = append(opts, asJanitor())
 	}
 	if o.Handoff != "" {
-		opts = append(opts, WithHandoff(o.Handoff))
+		opts = append(opts, withHandoff(o.Handoff))
 	}
 	if o.Audit != nil {
 		action := o.Audit.Action

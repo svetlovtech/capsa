@@ -61,7 +61,7 @@ func (r *ReadRow) Cursor(sort store.ReadSort) store.ReadCursor {
 	return store.ReadCursorOf(&store.ConceptWithReads{ConceptSummary: r.ConceptSummary, Reads: r.kept}, sort)
 }
 
-// ReadPage is one page of a listing by reads. Next is where the next page starts, at the last row of the
+// ReadPage is one page of a listing by reads. next is where the next page starts, at the last row of the
 // page as the service cut it; the zero value on the last page.
 type ReadPage struct {
 	Concepts []ReadRow        `json:"concepts"`
@@ -300,7 +300,7 @@ type ReadDocument struct {
 
 // ReadsPage is one page of a base's reads: the side it is by, and its rows — the callers, or the documents; the
 // one the side leaves out is empty. NextReads is where the journal's next page starts (the zero value on the last
-// page), Next the listing's. Identifiers and numbers alone; a content is never here.
+// page), next the listing's. Identifiers and numbers alone; a content is never here.
 type ReadsPage struct {
 	By        string                   `json:"by"`
 	Readers   []store.JournalReadsRow  `json:"readers,omitempty"`
@@ -328,7 +328,7 @@ func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q 
 		return nil, fmt.Errorf("%w: a page is narrowed to one caller or to one document", ErrInvalidReadsBy)
 	}
 	if q.Path != "" {
-		if err := ValidatePath(q.Path); err != nil {
+		if err := validatePath(q.Path); err != nil {
 			return nil, err
 		}
 		q.Path = NormalizePath(q.Path)

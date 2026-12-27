@@ -26,7 +26,7 @@ func Hold(tb testing.TB, url string) {
 	if already {
 		return
 	}
-	path, err := Path(url)
+	path, err := path(url)
 	if err != nil {
 		tb.Fatalf("the server's lock file: %v", err)
 	}
@@ -51,7 +51,7 @@ func Hold(tb testing.TB, url string) {
 }
 
 // Path is the lock file of the server at url, in the user's cache directory.
-func Path(url string) (string, error) {
+func path(url string) (string, error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		dir = "."

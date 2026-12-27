@@ -89,7 +89,7 @@ func TestABundleWithoutAManifestIsWritable(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.TaskCreate(t.Context(), tok, "kb", TaskInput{Title: "made"})
 	require.NoError(t, err)
-	notes, err := svc.ListTaskNotes(t.Context(), tok, "kb", "tasks/made", TaskNotesInput{})
+	notes, err := svc.listTaskNotes(t.Context(), tok, "kb", "tasks/made", TaskNotesInput{})
 	require.NoError(t, err)
 	assert.Empty(t, notes)
 }
