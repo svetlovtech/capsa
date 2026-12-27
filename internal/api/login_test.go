@@ -292,7 +292,7 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 
 // The fifth failed login inside the minute is refused for the rest of it — before its password is
 // looked at, so the right password is refused too. The login's key refuses it from every peer; the
-// peer's key is what refuses another login that never failed.
+// peer's key is what refuses another login that never failed. Every refusal answers the same.
 func TestLoginIsThrottled(t *testing.T) {
 	svc, h, _ := adminAPI(t)
 	add(t, svc, userAlice)
@@ -300,10 +300,11 @@ func TestLoginIsThrottled(t *testing.T) {
 		r := get(t, h, from(t, http.MethodPost, "/api/admin/login", aliceBad))
 		assert.Equal(t, http.StatusUnauthorized, r.status, "failure %d", i)
 	}
-	for _, body := range []string{aliceGood, `{"login":"nobody","password":"wrong password"}`} {
+	bodies := []string{aliceGood, `{"login":"nobody","password":"wrong password"}`, aliceGood, aliceGood, aliceGood}
+	for i, body := range bodies {
 		req := from(t, http.MethodPost, "/api/admin/login", body)
 		rec := write(h, req)
-		assert.Equal(t, http.StatusTooManyRequests, rec.Code, body)
+		assert.Equal(t, http.StatusTooManyRequests, rec.Code, "refusal %d: %s", i+1, body)
 		assert.Equal(t, "60", rec.Header().Get("Retry-After"))
 		assert.JSONEq(t, `{"detail":"too many failed logins; try again in a minute"}`, rec.Body.String())
 		assert.Empty(t, rec.Header().Values("Set-Cookie"))
