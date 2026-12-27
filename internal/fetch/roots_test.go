@@ -55,7 +55,7 @@ func TestOpenUnderARoot(t *testing.T) {
 	assert.Equal(t, "inside", read(t, f))
 	f, _, err = Open(link, []string{filepath.Join(tr.root, "sub")})
 	require.Nil(t, f)
-	assert.ErrorIs(t, err, ErrOutsideRoots)
+	assert.ErrorIs(t, err, errOutsideRoots)
 	// A traversal that comes back is under the root as cleaned.
 	f, _, err = Open(filepath.Join(tr.root, "sub", "..", "spec.txt"), []string{tr.root})
 	require.NoError(t, err)
@@ -72,14 +72,14 @@ func TestOpenRefused(t *testing.T) {
 		roots []string
 		want  error
 	}{
-		{"no root is named", tr.inside, nil, ErrNoRoots},
-		{"a relative path", "spec.txt", []string{tr.root}, ErrOutsideRoots},
-		{"the root itself, a directory", tr.root, []string{tr.root}, ErrOutsideRoots},
-		{"a directory under the root", tr.directory, []string{tr.root}, ErrOutsideRoots},
-		{"a traversal out", filepath.Join(tr.root, "..", "secret.txt"), []string{tr.root}, ErrOutsideRoots},
-		{"a file outside every root", tr.outside, []string{tr.root}, ErrOutsideRoots},
-		{"a link out of the root", linkOut, []string{tr.root}, ErrOutsideRoots},
-		{"a link out, to a path the root does not hold", filepath.Join(tr.root, "..", "nothing.txt"), []string{tr.root}, ErrOutsideRoots},
+		{"no root is named", tr.inside, nil, errNoRoots},
+		{"a relative path", "spec.txt", []string{tr.root}, errOutsideRoots},
+		{"the root itself, a directory", tr.root, []string{tr.root}, errOutsideRoots},
+		{"a directory under the root", tr.directory, []string{tr.root}, errOutsideRoots},
+		{"a traversal out", filepath.Join(tr.root, "..", "secret.txt"), []string{tr.root}, errOutsideRoots},
+		{"a file outside every root", tr.outside, []string{tr.root}, errOutsideRoots},
+		{"a link out of the root", linkOut, []string{tr.root}, errOutsideRoots},
+		{"a link out, to a path the root does not hold", filepath.Join(tr.root, "..", "nothing.txt"), []string{tr.root}, errOutsideRoots},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,7 +92,7 @@ func TestOpenRefused(t *testing.T) {
 		f, _, err := Open(tr.missing, []string{tr.root})
 		require.Nil(t, f)
 		assert.ErrorContains(t, err, "no file stands at")
-		assert.NotErrorIs(t, err, ErrOutsideRoots)
+		assert.NotErrorIs(t, err, errOutsideRoots)
 	})
 }
 

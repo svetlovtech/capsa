@@ -51,8 +51,8 @@ func (a *answering) answer(status int, body string) {
 }
 
 // checker asks this server, of the running version 1.1.0.
-func (a *answering) checker(opt ...Option) *Checker {
-	return New("1.1.0", true, append([]Option{At(a.server.URL)}, opt...)...)
+func (a *answering) checker(opt ...option) *Checker {
+	return New("1.1.0", true, append([]option{At(a.server.URL)}, opt...)...)
 }
 
 const releaseBody = `{"tag_name":"v1.2.0","html_url":"https://github.com/svetlovtech/capsa/releases/tag/v1.2.0",
@@ -85,7 +85,7 @@ func TestCheckReadsTheLatestRelease(t *testing.T) {
 	assert.Equal(t, "ok", state.Name())
 	assert.True(t, state.On)
 	assert.Equal(t, "1.1.0", state.Current)
-	assert.Equal(t, &Release{Tag: "v1.2.0", URL: "https://github.com/svetlovtech/capsa/releases/tag/v1.2.0",
+	assert.Equal(t, &release{Tag: "v1.2.0", URL: "https://github.com/svetlovtech/capsa/releases/tag/v1.2.0",
 		PublishedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}, state.Latest)
 	assert.Equal(t, clock(), state.CheckedAt)
 	assert.Empty(t, state.Failure)
@@ -101,13 +101,13 @@ func TestCheckFailsSilently(t *testing.T) {
 		body   string
 		want   Failure
 	}{
-		{"the rate limit's 403", http.StatusForbidden, `{"message":"API rate limit exceeded"}`, FailureStatus},
-		{"the rate limit's 429", http.StatusTooManyRequests, `{"message":"secondary rate limit"}`, FailureStatus},
-		{"no release yet", http.StatusNotFound, `{"message":"Not Found"}`, FailureStatus},
-		{"a server's error", http.StatusInternalServerError, `{"message":"Server Error"}`, FailureStatus},
-		{"a body that is not JSON", http.StatusOK, `<html>`, FailureShape},
-		{"a body with no tag", http.StatusOK, `{"html_url":"https://github.com/x"}`, FailureShape},
-		{"an empty body", http.StatusOK, ``, FailureShape},
+		{"the rate limit's 403", http.StatusForbidden, `{"message":"API rate limit exceeded"}`, failureStatus},
+		{"the rate limit's 429", http.StatusTooManyRequests, `{"message":"secondary rate limit"}`, failureStatus},
+		{"no release yet", http.StatusNotFound, `{"message":"Not Found"}`, failureStatus},
+		{"a server's error", http.StatusInternalServerError, `{"message":"Server Error"}`, failureStatus},
+		{"a body that is not JSON", http.StatusOK, `<html>`, failureShape},
+		{"a body with no tag", http.StatusOK, `{"html_url":"https://github.com/x"}`, failureShape},
+		{"an empty body", http.StatusOK, ``, failureShape},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestCheckTimesOut(t *testing.T) {
 	c := New("1.1.0", true, At(server.URL), withClient(&http.Client{Timeout: 100 * time.Millisecond}))
 
 	require.NoError(t, c.Check(t.Context()))
-	assert.Equal(t, FailureTimeout, c.State().Failure)
+	assert.Equal(t, failureTimeout, c.State().Failure)
 	assert.Nil(t, c.Latest())
 }
 
@@ -148,7 +148,7 @@ func TestCheckWhenGitHubIsUnreachable(t *testing.T) {
 	c := New("1.1.0", true, At(server.URL))
 
 	require.NoError(t, c.Check(t.Context()))
-	assert.Equal(t, FailureUnreachable, c.State().Failure)
+	assert.Equal(t, failureUnreachable, c.State().Failure)
 	assert.Equal(t, "failed", c.State().Name())
 }
 
@@ -157,13 +157,13 @@ func TestNewer(t *testing.T) {
 	for _, tt := range []struct{ current, tag string }{
 		{"0.3.8", "v0.3.9"}, {"v0.3.8", "0.3.9"}, {"0.3.8", "0.4.0"}, {"0.3.8", "1.0.0"},
 	} {
-		assert.True(t, Newer(tt.current, tt.tag), "%s < %s", tt.current, tt.tag)
+		assert.True(t, newer(tt.current, tt.tag), "%s < %s", tt.current, tt.tag)
 	}
 	for _, tt := range []struct{ current, tag string }{
 		{"0.3.8", "v0.3.8"}, {"0.3.8", "v0.3.7"}, {"dev", "v1.0.0"}, {"0.3.8", "nightly"}, {"0.3.8", "v0.4.0-rc1"},
 		{"0.3", "0.4"}, {"0.3.8", "0.3.8.1"}, {"0.3.8", "x.4.0"}, {"", ""}, {"0.3.8", ""}, {"0.3.8", "1.2.9999999"},
 	} {
-		assert.False(t, Newer(tt.current, tt.tag), "%s is not behind %s", tt.current, tt.tag)
+		assert.False(t, newer(tt.current, tt.tag), "%s is not behind %s", tt.current, tt.tag)
 	}
 }
 
@@ -181,7 +181,7 @@ func TestTheLastReleaseStandsAfterAFailure(t *testing.T) {
 
 	state := c.State()
 	assert.Equal(t, "failed", state.Name())
-	assert.Equal(t, FailureStatus, state.Failure)
+	assert.Equal(t, failureStatus, state.Failure)
 	assert.Equal(t, read, state.Latest)
 	assert.True(t, state.Newer())
 
@@ -207,7 +207,7 @@ func TestCheckIsAskedAtMostOnceAMinute(t *testing.T) {
 
 	*now = now.Add(30 * time.Second)
 	err := c.Check(t.Context())
-	require.ErrorIs(t, err, ErrTooSoon)
+	require.ErrorIs(t, err, errTooSoon)
 	assert.Equal(t, 30*time.Second, RetryAfter(err))
 	code, ok := httpx.StatusCodeOf(err)
 	require.True(t, ok, "the refusal carries its HTTP status")
@@ -274,9 +274,9 @@ func TestACheckThatIsOffAsksNothing(t *testing.T) {
 func TestDefaults(t *testing.T) {
 	c := New("1.1.0", true)
 	assert.Equal(t, "https://api.github.com/repos/svetlovtech/capsa/releases/latest", c.address)
-	assert.Equal(t, DefaultAddress, c.address)
+	assert.Equal(t, defaultAddress, c.address)
 	assert.Equal(t, 5*time.Second, c.client.Timeout)
-	assert.Equal(t, DefaultTimeout, c.client.Timeout)
+	assert.Equal(t, defaultTimeout, c.client.Timeout)
 	assert.Equal(t, time.Minute, c.first)
 	assert.Equal(t, 24*time.Hour, c.every)
 }
@@ -305,6 +305,6 @@ func TestACancelledCheckIsNotAFailure(t *testing.T) {
 
 // withClient is the client a check is made with: the tests' door to the checker's client. Production builds the
 // checker with its own.
-func withClient(client *http.Client) Option {
+func withClient(client *http.Client) option {
 	return func(c *Checker) { c.client = client }
 }

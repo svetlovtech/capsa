@@ -14,7 +14,7 @@ import (
 // written by an older capsa carries no mark, and its actor says it.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func theVersionsSayWhatAnImportStoredLast(t *testing.T, newStore Factory) {
+func theVersionsSayWhatAnImportStoredLast(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "imports")
@@ -54,7 +54,7 @@ func theVersionsSayWhatAnImportStoredLast(t *testing.T, newStore Factory) {
 // what an import gave.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func thePruneTakesBackOnlyWhatAnImportGave(t *testing.T, newStore Factory) {
+func thePruneTakesBackOnlyWhatAnImportGave(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

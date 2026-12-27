@@ -234,7 +234,7 @@ func validateTaskFilter(in TaskFilter) error {
 		if p == "" {
 			continue
 		}
-		if err := ValidatePath(p); err != nil {
+		if err := validatePath(p); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidTask, err)
 		}
 	}

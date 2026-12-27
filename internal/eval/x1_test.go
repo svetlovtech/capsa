@@ -57,7 +57,7 @@ func TestX1KeptAnswers(t *testing.T) {
 		t.Run(arm.file, func(t *testing.T) {
 			hits, err := LoadArm(filepath.Join(dir, arm.file))
 			require.NoError(t, err)
-			s, err := Score(qs, hits)
+			s, err := score(qs, hits)
 			require.NoError(t, err)
 			require.Equal(t, 75, s.Questions)
 			require.Equal(t, 70, s.Answerable)

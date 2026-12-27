@@ -18,21 +18,21 @@ import (
 const (
 	DefaultPulseDays = 30
 	MaxPulseDays     = 366
-	MaxPulseRows     = 100000 // a window that holds more is counted on its newest rows
-	PulseActors      = 8      // who wrote, the busiest first
-	PulseBundles     = 10     // the bundles searched, the busiest first
+	maxPulseRows     = 100000 // a window that holds more is counted on its newest rows
+	pulseActors      = 8      // who wrote, the busiest first
+	pulseBundles     = 10     // the bundles searched, the busiest first
 	pulseDay         = "2006-01-02"
 )
 
 // ChangeDay is one day of the change feed, in UTC: a count a kind.
-type ChangeDay struct {
+type changeDay struct {
 	Day   string         `json:"day"`
 	Kinds map[string]int `json:"kinds"`
 	Total int            `json:"total"`
 }
 
 // ActorCount is whose writes a window holds: a token's name, an identifier.
-type ActorCount struct {
+type actorCount struct {
 	Actor   string `json:"actor"`
 	Changes int    `json:"changes"`
 }
@@ -40,16 +40,16 @@ type ActorCount struct {
 // ChangeDays is the change feed counted by day: what the console draws as a row a kind with time across.
 type ChangeDays struct {
 	From   string       `json:"from"`
-	Days   []ChangeDay  `json:"days"`
+	Days   []changeDay  `json:"days"`
 	Kinds  []string     `json:"kinds"`
-	Actors []ActorCount `json:"actors"`
+	Actors []actorCount `json:"actors"`
 	Rows   int          `json:"rows"`
 	Cut    bool         `json:"cut"`
 	Oldest string       `json:"oldest,omitempty"`
 }
 
 // HourCell is one weekday and hour of the query log, in UTC: how many searches fell there and how many of them came back empty.
-type HourCell struct {
+type hourCell struct {
 	Weekday int `json:"weekday"`
 	Hour    int `json:"hour"`
 	Queries int `json:"queries"`
@@ -58,7 +58,7 @@ type HourCell struct {
 
 // HourLine is one hour of the day over the window: what the two lines under the heat map draw — the
 // latency's p50 and p95 (the nearest rank) and the empty answers' share.
-type HourLine struct {
+type hourLine struct {
 	Hour    int `json:"hour"`
 	Queries int `json:"queries"`
 	Empty   int `json:"empty"`
@@ -69,7 +69,7 @@ type HourLine struct {
 // QueryDay is one day of the window, in UTC: how many searches fell on it and how many of them came back
 // empty, and the latency's p50 and p95 — the nearest rank over that day's searches alone. A day without a
 // search is a row of zeros.
-type QueryDay struct {
+type queryDay struct {
 	Day     string `json:"day"`
 	Queries int    `json:"queries"`
 	Empty   int    `json:"empty"`
@@ -81,7 +81,7 @@ type QueryDay struct {
 // a row of the query log's listing carries in bundle; "" is every bundle — a search that searched them all.
 // Others is 0 on every row but a list's last, when more bundles stand than it names: that row sums the rest,
 // under no name, and says how many it sums.
-type BundleCount struct {
+type bundleCount struct {
 	Bundle  string `json:"bundle"`
 	Queries int    `json:"queries"`
 	Empty   int    `json:"empty"`
@@ -90,8 +90,8 @@ type BundleCount struct {
 
 // TokenCount is the searches of one token of the window and how many of them came back empty. Token is the
 // token's identifier — what a row of the query log's listing carries in token_id; no name is looked up, and ""
-// is a row that carries none. Others is as BundleCount's.
-type TokenCount struct {
+// is a row that carries none. Others is as bundleCount's.
+type tokenCount struct {
 	Token   string `json:"token"`
 	Queries int    `json:"queries"`
 	Empty   int    `json:"empty"`
@@ -102,15 +102,15 @@ type TokenCount struct {
 // P50Ms and P95Ms, the latency of the window whole, the nearest rank over every search the count holds — and
 // the window's searches as three lists: a day, a bundle and a token. Days is one row a day of the window,
 // oldest first, the empty days among them. Bundles and Tokens are the busiest first, the named rows at most
-// PulseBundles and PulseActors, and one last row summing the rest when more stand. A row that searched every
+// PulseBundles and pulseActors, and one last row summing the rest when more stand. A row that searched every
 // bundle is in the count of an unrestricted token alone.
 type QueryHours struct {
 	From    string        `json:"from"`
-	Cells   []HourCell    `json:"cells"`
-	Hours   []HourLine    `json:"hours"`
-	Days    []QueryDay    `json:"days"`
-	Bundles []BundleCount `json:"bundles"`
-	Tokens  []TokenCount  `json:"tokens"`
+	Cells   []hourCell    `json:"cells"`
+	Hours   []hourLine    `json:"hours"`
+	Days    []queryDay    `json:"days"`
+	Bundles []bundleCount `json:"bundles"`
+	Tokens  []tokenCount  `json:"tokens"`
 	Rows    int           `json:"rows"`
 	P50Ms   int           `json:"p50_ms"`
 	P95Ms   int           `json:"p95_ms"`
@@ -168,13 +168,13 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 // database a base the caller may read lives in — the home's rows are the installation's own, a base made and a base deleted, wherever
 // its bases live —, one after another — the token's restriction is each statement's filter —, in batches of eight
 // stores held at once, a batch let go before the next is held (holdRows); and the lists merge by time, newest
-// first; a tick of one day is counted once, wherever its base lives. The union is cut to MaxPulseRows, as one
+// first; a tick of one day is counted once, wherever its base lives. The union is cut to maxPulseRows, as one
 // database's walk is: a window that holds more is counted on its newest rows — and the merged set keeps the newest
 // MaxPulseRows alone as each database's walk returns, never every walk's rows together (mergeTicks). A database that
 // cannot be opened is left out and named in the log; a walk that fails ends the read with its error, as the home's does.
 func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs []string, since time.Time) ([]store.ChangeTick, bool, error) {
 	homeAloneWalk := func() ([]store.ChangeTick, bool, error) {
-		ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+		ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, maxPulseRows)
 		if err != nil {
 			return nil, false, fmt.Errorf("the feed's walk: %w", err)
 		}
@@ -191,7 +191,7 @@ func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs [
 	var cut bool
 	asked := 0
 	walk := func(repo store.Store) error {
-		part, partCut, err := repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
+		part, partCut, err := repo.ChangeTicks(ctx, since, bundleIDs, maxPulseRows)
 		if err != nil {
 			return fmt.Errorf("the feed's walk: %w", err)
 		}
@@ -228,16 +228,16 @@ func (s *Service) changeTicks(ctx context.Context, tok *store.Token, bundleIDs [
 }
 
 // mergeTicks folds one database's walk into the window's ticks: cut is true when the walk or this merge discarded rows.
-// The merged set keeps the newest MaxPulseRows alone — sorted where it must cut, so no more than two walks' width is
+// The merged set keeps the newest maxPulseRows alone — sorted where it must cut, so no more than two walks' width is
 // ever held, whatever the number of databases.
 func mergeTicks(ticks, part []store.ChangeTick, cut, partCut bool) ([]store.ChangeTick, bool) {
 	ticks = append(ticks, part...)
 	cut = cut || partCut
-	if len(ticks) <= MaxPulseRows {
+	if len(ticks) <= maxPulseRows {
 		return ticks, cut
 	}
 	slices.SortStableFunc(ticks, newestFirst)
-	return ticks[:MaxPulseRows], true
+	return ticks[:maxPulseRows], true
 }
 
 // newestFirst is the ticks' order for a sort: the newest first.
@@ -252,14 +252,14 @@ func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *C
 	n = clampDays(n)
 	out := &ChangeDays{
 		From:  since.Format(pulseDay),
-		Days:  make([]ChangeDay, n),
+		Days:  make([]changeDay, n),
 		Kinds: []string{},
 		Rows:  len(ticks),
 		Cut:   cut,
 	}
-	byDay := make(map[string]*ChangeDay, n)
+	byDay := make(map[string]*changeDay, n)
 	for i := range out.Days {
-		out.Days[i] = ChangeDay{Day: since.AddDate(0, 0, i).Format(pulseDay), Kinds: map[string]int{}}
+		out.Days[i] = changeDay{Day: since.AddDate(0, 0, i).Format(pulseDay), Kinds: map[string]int{}}
 		byDay[out.Days[i].Day] = &out.Days[i]
 	}
 	counted := map[string]bool{}
@@ -285,19 +285,19 @@ func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *C
 	return out
 }
 
-// busiestActors is who wrote a window, the busiest first and by name among equals, PulseActors at most — empty, not nil, when nobody did.
-func busiestActors(actors map[string]int) []ActorCount {
-	out := make([]ActorCount, 0, len(actors))
+// busiestActors is who wrote a window, the busiest first and by name among equals, pulseActors at most — empty, not nil, when nobody did.
+func busiestActors(actors map[string]int) []actorCount {
+	out := make([]actorCount, 0, len(actors))
 	for actor, n := range actors {
-		out = append(out, ActorCount{Actor: actor, Changes: n})
+		out = append(out, actorCount{Actor: actor, Changes: n})
 	}
-	slices.SortFunc(out, func(a, b ActorCount) int {
+	slices.SortFunc(out, func(a, b actorCount) int {
 		if a.Changes != b.Changes {
 			return b.Changes - a.Changes // the busiest first
 		}
 		return strings.Compare(a.Actor, b.Actor)
 	})
-	return out[:min(len(out), PulseActors)]
+	return out[:min(len(out), pulseActors)]
 }
 
 // QueriesByHour counts the query log over the window, in the token's bundles: by weekday and hour, by hour
@@ -309,7 +309,7 @@ func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int,
 	if err != nil {
 		return nil, err
 	}
-	ticks, cut, err := s.repo.QueryTicks(ctx, since, bundleIDs, MaxPulseRows)
+	ticks, cut, err := s.repo.QueryTicks(ctx, since, bundleIDs, maxPulseRows)
 	if err != nil {
 		return nil, fmt.Errorf("queries by hour: %w", err)
 	}
@@ -339,12 +339,12 @@ func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *Qu
 	n = clampDays(n)
 	out := &QueryHours{
 		From:    since.Format(pulseDay),
-		Cells:   make([]HourCell, 7*24),
-		Days:    make([]QueryDay, n),
+		Cells:   make([]hourCell, 7*24),
+		Days:    make([]queryDay, n),
 		Rows:    len(ticks),
 		Cut:     cut,
-		Bundles: []BundleCount{},
-		Tokens:  []TokenCount{},
+		Bundles: []bundleCount{},
+		Tokens:  []tokenCount{},
 	}
 	latency := make([][]int, 24)
 	aDay := make([][]int, n)
@@ -389,11 +389,11 @@ func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *Qu
 	window := slices.Concat(latency...)
 	slices.Sort(window)
 	out.P50Ms, out.P95Ms = ranks(window)
-	out.Bundles = busiestCounts(bundles, PulseBundles, func(name string, c nameCount, others int) BundleCount {
-		return BundleCount{Bundle: name, Queries: c.queries, Empty: c.empty, Others: others}
+	out.Bundles = busiestCounts(bundles, pulseBundles, func(name string, c nameCount, others int) bundleCount {
+		return bundleCount{Bundle: name, Queries: c.queries, Empty: c.empty, Others: others}
 	})
-	out.Tokens = busiestCounts(tokens, PulseActors, func(name string, c nameCount, others int) TokenCount {
-		return TokenCount{Token: name, Queries: c.queries, Empty: c.empty, Others: others}
+	out.Tokens = busiestCounts(tokens, pulseActors, func(name string, c nameCount, others int) tokenCount {
+		return tokenCount{Token: name, Queries: c.queries, Empty: c.empty, Others: others}
 	})
 	if cut && len(ticks) > 0 {
 		out.Oldest = ticks[len(ticks)-1].At.UTC().Format(pulseDay)
@@ -431,10 +431,10 @@ func busiestCounts[T any](counts map[string]nameCount, atMost int, row func(name
 
 // hourLines is the 24 lines under the heat map: an hour's queries and empty answers over the week,
 // and its latency's p50 and p95 (the nearest rank) over the window.
-func hourLines(cells []HourCell, latency [][]int) []HourLine {
-	hours := make([]HourLine, 24)
+func hourLines(cells []hourCell, latency [][]int) []hourLine {
+	hours := make([]hourLine, 24)
 	for h := range hours {
-		line := HourLine{Hour: h}
+		line := hourLine{Hour: h}
 		for wd := range 7 {
 			line.Queries += cells[wd*24+h].Queries
 			line.Empty += cells[wd*24+h].Empty

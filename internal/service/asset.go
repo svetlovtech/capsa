@@ -26,7 +26,7 @@ func (s *Service) SetFileDir(dir string) { s.fileDir = dir }
 func (s *Service) SetFileStore(fs filestore.Store) { s.fileStore = fs }
 
 // ErrAssetStore wraps filestore.ErrNoStore as the service's answer of an upload with no store set.
-var ErrAssetStore = filestore.ErrNoStore
+var errAssetStore = filestore.ErrNoStore
 
 // assetStore is the file store: the one the configuration set, else a directory opened at the first upload —
 // capsa's alone, under the bound CAPSA_FILE_MAX_MB.
@@ -35,7 +35,7 @@ func (s *Service) assetStore() (filestore.Store, error) {
 		return s.fileStore, nil
 	}
 	if s.fileDir == "" {
-		return nil, ErrAssetStore
+		return nil, errAssetStore
 	}
 	fs, err := filestore.NewLocal(s.fileDir, s.FileMaxBytes())
 	if err != nil {

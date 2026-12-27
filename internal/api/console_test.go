@@ -49,7 +49,7 @@ var ownersAsks = []consoleAsk{
 // where a {path...} is.
 func consolePath(a consoleAsk, slug string) string {
 	path := strings.ReplaceAll(a.pattern, "{path...}", "tasks/one")
-	path = Prefix + strings.ReplaceAll(path, "{slug}", slug)
+	path = prefix + strings.ReplaceAll(path, "{slug}", slug)
 	if a.query != "" {
 		path += "?" + a.query
 	}
@@ -140,7 +140,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 			if !rt.admin || rt.sessionScope() != store.ScopeAdmin {
 				continue
 			}
-			r := as(c.cookie, rt.method, Prefix+matrixPath(rt.pattern, c.base), "")
+			r := as(c.cookie, rt.method, prefix+matrixPath(rt.pattern, c.base), "")
 			require.Equal(t, http.StatusForbidden, r.status, "a member's session on %s %s: %s", rt.method, rt.pattern, r.raw)
 			assert.Contains(t, r.obj()["detail"], `"admin"`, "a member's session on %s %s", rt.method, rt.pattern)
 		}
@@ -169,7 +169,7 @@ func TestTheConsolesRoutesAnswerTheLevels(t *testing.T) {
 		if !rt.admin || rt.console {
 			continue
 		}
-		r := call(t, h, rt.method, Prefix+matrixPath(rt.pattern, "own"), readonly, "")
+		r := call(t, h, rt.method, prefix+matrixPath(rt.pattern, "own"), readonly, "")
 		assert.Equal(t, http.StatusForbidden, r.status, "the read token on %s %s: answered by no line but the console's", rt.method, rt.pattern)
 		if !rt.anySession {
 			assert.Contains(t, r.obj()["detail"], `"admin"`, "the read token on %s %s", rt.method, rt.pattern)

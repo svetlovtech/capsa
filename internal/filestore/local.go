@@ -20,7 +20,7 @@ import (
 var hashForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // ErrNotDir marks a directory that stands as a file: the store is not opened over it.
-var ErrNotDir = errors.New("capsa: the file store's path is not a directory")
+var errNotDir = errors.New("capsa: the file store's path is not a directory")
 
 // Local is the Store of one directory, content-addressed: a blob at <dir>/<aa>/<bb>/<sha256> — two hex
 // bytes, two directories, the file —, reached through an os.Root so no path leaves the directory. A blob is
@@ -32,14 +32,14 @@ type Local struct {
 }
 
 // NewLocal opens dir as a store, making it where it stands not, with the bound of a write in bytes (zero
-// or below: DefaultMax). The directory and what it holds are capsa's alone: 0700 and 0600.
+// or below: defaultMax). The directory and what it holds are capsa's alone: 0700 and 0600.
 func NewLocal(dir string, bound int64) (*Local, error) {
 	if dir == "" {
-		return nil, fmt.Errorf("%w: no directory is named", ErrNotDir)
+		return nil, fmt.Errorf("%w: no directory is named", errNotDir)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		if info, serr := os.Lstat(dir); serr == nil && !info.IsDir() {
-			return nil, fmt.Errorf("%w: the path stands as a file", ErrNotDir)
+			return nil, fmt.Errorf("%w: the path stands as a file", errNotDir)
 		}
 		return nil, fmt.Errorf("filestore: make the directory: %w", err)
 	}
@@ -48,14 +48,14 @@ func NewLocal(dir string, bound int64) (*Local, error) {
 		return nil, fmt.Errorf("filestore: ask the directory: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%w: %s", ErrNotDir, dir)
+		return nil, fmt.Errorf("%w: %s", errNotDir, dir)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("filestore: open the directory: %w", err)
 	}
 	if bound <= 0 {
-		bound = DefaultMax
+		bound = defaultMax
 	}
 	return &Local{root: root, dir: dir, max: bound}, nil
 }

@@ -14,11 +14,11 @@ const EnvRoots = "CAPSA_FILE_ROOTS"
 
 var (
 	// ErrNoRoots marks a path asked while no root is named: a file goes in by its URL alone then.
-	ErrNoRoots = errors.New("capsa: no root is named")
+	errNoRoots = errors.New("capsa: no root is named")
 
 	// ErrOutsideRoots marks a path that does not stand under a root: a traversal, a link out, a directory — or
 	// anything that is not a regular file.
-	ErrOutsideRoots = errors.New("capsa: the path is not a file under a root")
+	errOutsideRoots = errors.New("capsa: the path is not a file under a root")
 )
 
 // Open opens for reading — and nothing more: no byte is read here — the file a path names under the roots
@@ -28,10 +28,10 @@ var (
 // answered is the file's path under its root — the name a Document takes. The caller closes the file.
 func Open(p string, roots []string) (*os.File, string, error) {
 	if len(roots) == 0 {
-		return nil, "", fmt.Errorf("%w — %s names the paths a file may be read from", ErrNoRoots, EnvRoots)
+		return nil, "", fmt.Errorf("%w — %s names the paths a file may be read from", errNoRoots, EnvRoots)
 	}
 	if !filepath.IsAbs(p) {
-		return nil, "", fmt.Errorf("%w: %s is not an absolute path", ErrOutsideRoots, p)
+		return nil, "", fmt.Errorf("%w: %s is not an absolute path", errOutsideRoots, p)
 	}
 	rel, root, err := under(filepath.Clean(p), roots)
 	if err != nil {
@@ -48,16 +48,16 @@ func Open(p string, roots []string) (*os.File, string, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, "", fmt.Errorf("no file stands at %s: %w", p, err)
 		}
-		return nil, "", fmt.Errorf("%w: %s", ErrOutsideRoots, p)
+		return nil, "", fmt.Errorf("%w: %s", errOutsideRoots, p)
 	} else if !info.Mode().IsRegular() {
-		return nil, "", fmt.Errorf("%w: %s is not a regular file", ErrOutsideRoots, p)
+		return nil, "", fmt.Errorf("%w: %s is not a regular file", errOutsideRoots, p)
 	}
 	f, err := dir.Open(rel)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, "", fmt.Errorf("no file stands at %s: %w", p, err)
 		}
-		return nil, "", fmt.Errorf("%w: %s — a traversal or a link out", ErrOutsideRoots, p)
+		return nil, "", fmt.Errorf("%w: %s — a traversal or a link out", errOutsideRoots, p)
 	}
 	return f, filepath.ToSlash(rel), nil
 }
@@ -73,5 +73,5 @@ func under(p string, roots []string) (rel, root string, err error) {
 		}
 		return rel, root, nil
 	}
-	return "", "", fmt.Errorf("%w: %s — %s names the roots", ErrOutsideRoots, p, EnvRoots)
+	return "", "", fmt.Errorf("%w: %s — %s names the roots", errOutsideRoots, p, EnvRoots)
 }

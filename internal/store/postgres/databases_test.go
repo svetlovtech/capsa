@@ -41,8 +41,8 @@ func TestADatabaseIsMadeFromATemplateAndDropped(t *testing.T) {
 	stands, err := s.HasDatabase(ctx, base)
 	require.NoError(t, err)
 	assert.False(t, stands)
-	assert.ErrorIs(t, s.CreateDatabase(ctx, "b-kb", template), ErrDatabaseName, "refused before any statement")
-	assert.ErrorIs(t, s.CreateDatabase(ctx, base, "capsa-tpl"), ErrDatabaseName, "the template's name too")
+	assert.ErrorIs(t, s.CreateDatabase(ctx, "b-kb", template), errDatabaseName, "refused before any statement")
+	assert.ErrorIs(t, s.CreateDatabase(ctx, base, "capsa-tpl"), errDatabaseName, "the template's name too")
 
 	require.NoError(t, s.CreateDatabase(ctx, base, template))
 	stands, err = s.HasDatabase(ctx, base)
@@ -63,7 +63,7 @@ func TestADatabaseIsMadeFromATemplateAndDropped(t *testing.T) {
 	stands, err = s.HasDatabase(ctx, base)
 	require.NoError(t, err)
 	assert.False(t, stands)
-	assert.ErrorIs(t, s.DropDatabase(ctx, base+"-x"), ErrDatabaseName)
+	assert.ErrorIs(t, s.DropDatabase(ctx, base+"-x"), errDatabaseName)
 	assert.EqualError(t, s.DropDatabase(ctx, base), "drop the database "+base+": postgres: the server answered SQLSTATE 3D000")
 }
 

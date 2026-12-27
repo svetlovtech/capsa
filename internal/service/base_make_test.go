@@ -27,7 +27,7 @@ func standTemplate(t *testing.T, db *sql.DB, dsn string) {
 }
 
 // baseOpener is teststore.BaseOpener under the name a test of this package calls it by.
-func baseOpener(t *testing.T, dsn string) OpenDatabase {
+func baseOpener(t *testing.T, dsn string) openDatabase {
 	t.Helper()
 	return teststore.BaseOpener(t, dsn)
 }

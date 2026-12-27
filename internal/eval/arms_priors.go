@@ -31,33 +31,33 @@ const (
 	// PriorUse counts, by bundle and path, what the search gave the dev half
 	// of the questions; a hit's score becomes `score + λ·count / max(count)`
 	// — the max over the concepts of its own answer.
-	PriorUse = "use"
+	priorUse = "use"
 	// PriorAge adds `e^(−λ·days)` — the formula's weight is 1 — with the age
 	// measured from the newest date among the dev half's answers: a corpus
 	// three years old is dead time, not age.
-	PriorAge = "age"
+	priorAge = "age"
 	// PriorLinks adds `λ·links / max(links)`: the concepts that point at the
 	// hit's, as `memory_get` reads neighbours, the max over the answer.
-	PriorLinks = "links"
+	priorLinks = "links"
 )
 
 // PriorLambdas is the grid of λ, written before the first run: 0 is the
 // control — every prior at 0 is the arm it rides on.
 var (
-	Priors       = []string{PriorUse, PriorAge, PriorLinks}
-	PriorLambdas = []float64{0, 0.05, 0.1, 0.2}
+	Priors       = []string{priorUse, priorAge, priorLinks}
+	priorLambdas = []float64{0, 0.05, 0.1, 0.2}
 )
 
 // UseTop is the hits of a dev answer the counter counts, a question at a time.
-const UseTop = 8
+const useTop = 8
 
 // Errors of the priors.
 var (
 	// ErrUnknownPrior: a name or a λ `--prior` does not take.
-	ErrUnknownPrior = errors.New("capsa eval: not a prior")
+	errUnknownPrior = errors.New("capsa eval: not a prior")
 	// ErrPriorNeedsSplit: use and age are fed by the dev half of the
 	// questions, and no split was named.
-	ErrPriorNeedsSplit = errors.New("capsa eval: the prior is fed by the dev half of the questions: name the split with --split")
+	errPriorNeedsSplit = errors.New("capsa eval: the prior is fed by the dev half of the questions: name the split with --split")
 )
 
 // Prior is what `--prior` asked: a prior and its λ. The counter and what it
@@ -88,7 +88,7 @@ type conceptPrior struct {
 }
 
 // PriorFigures is what a prior did, in the run's JSON.
-type PriorFigures struct {
+type priorFigures struct {
 	Name   string  `json:"name"`
 	Lambda float64 `json:"lambda"`
 	// Fed is the dev questions asked to feed the prior; Counted the concepts
@@ -102,7 +102,7 @@ type PriorFigures struct {
 // NDCGColumns is nDCG@10 over the answerable questions of the whole set and
 // of each column: binary gains over the distinct files of an answer's first
 // ten, the ideal being as many as the question has gold files, ten at most.
-type NDCGColumns struct {
+type nDCGColumns struct {
 	All     float64 `json:"all"`
 	Dev     float64 `json:"dev"`
 	Holdout float64 `json:"holdout"`
@@ -116,14 +116,14 @@ func (p *Prior) String() string {
 
 // ParsePrior reads what `--prior` takes: one of Priors, a dash and λ of the
 // grid, in hundredths.
-func ParsePrior(s string) (*Prior, error) {
+func parsePrior(s string) (*Prior, error) {
 	name, digits, found := strings.Cut(s, "-")
 	if !found || !slices.Contains(Priors, name) {
-		return nil, fmt.Errorf("%w: %q — %s", ErrUnknownPrior, s, strings.Join(Priors, ", "))
+		return nil, fmt.Errorf("%w: %q — %s", errUnknownPrior, s, strings.Join(Priors, ", "))
 	}
 	n, err := strconv.Atoi(digits)
-	if err != nil || len(digits) != 2 || !slices.ContainsFunc(PriorLambdas, func(g float64) bool { return math.Abs(g-float64(n)/100) < 1e-9 }) {
-		return nil, fmt.Errorf("%w: %q — λ is the grid's, in hundredths (00, 05, 10, 20)", ErrUnknownPrior, s)
+	if err != nil || len(digits) != 2 || !slices.ContainsFunc(priorLambdas, func(g float64) bool { return math.Abs(g-float64(n)/100) < 1e-9 }) {
+		return nil, fmt.Errorf("%w: %q — λ is the grid's, in hundredths (00, 05, 10, 20)", errUnknownPrior, s)
 	}
 	return &Prior{Name: name, Lambda: float64(n) / 100, counts: map[string]int{}, read: map[string]conceptPrior{}}, nil
 }
@@ -136,7 +136,7 @@ func ParsePriors(s string) ([]*Prior, error) {
 	parts := strings.Split(s, ",")
 	out := make([]*Prior, 0, len(parts))
 	for _, part := range parts {
-		p, err := ParsePrior(strings.TrimSpace(part))
+		p, err := parsePrior(strings.TrimSpace(part))
 		if err != nil {
 			return nil, err
 		}
@@ -146,10 +146,10 @@ func ParsePriors(s string) ([]*Prior, error) {
 }
 
 // NeedsSplit says whether the prior is fed by the dev half of the questions.
-func (p *Prior) NeedsSplit() bool { return p.Name == PriorUse || p.Name == PriorAge }
+func (p *Prior) NeedsSplit() bool { return p.Name == priorUse || p.Name == priorAge }
 
 // prepare feeds the prior before the questions are asked. Use asks the dev
-// half, in the order of the set, and counts what its first UseTop hits gave;
+// half, in the order of the set, and counts what its first useTop hits gave;
 // age asks it for the dates of its answers and takes the newest as its clock.
 // At λ 0 nothing is asked: the prior is the arm it rides on.
 func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.Token, o *Options) error {
@@ -158,11 +158,11 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 		return nil
 	}
 	if o.Split == nil {
-		return ErrPriorNeedsSplit
+		return errPriorNeedsSplit
 	}
 	limit := max(o.Limit, DefaultLimit)
-	if p.Name == PriorUse {
-		limit = UseTop
+	if p.Name == priorUse {
+		limit = useTop
 	}
 	for _, q := range o.Questions {
 		if !slices.Contains(o.Split.Dev, q.ID) {
@@ -194,7 +194,7 @@ func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token
 	}
 	p.fed++
 	for i := range res.Hits {
-		if p.Name == PriorUse {
+		if p.Name == priorUse {
 			p.counts[priorKey(&res.Hits[i])]++
 			continue
 		}
@@ -235,7 +235,7 @@ func (p *Prior) rerank(ctx context.Context, hits []service.Hit) error {
 // bonusOf is the prior's bonus for each key, by its kind: the count and the
 // links are divided by the answer's best; age is the exponential of its days.
 func (p *Prior) bonusOf(ctx context.Context, keys []string) (map[string]float64, error) {
-	if p.Name == PriorAge {
+	if p.Name == priorAge {
 		return p.ageBonus(ctx, keys)
 	}
 	return p.countBonus(ctx, keys)
@@ -247,7 +247,7 @@ func (p *Prior) countBonus(ctx context.Context, keys []string) (map[string]float
 	best := 0.0
 	for _, k := range keys {
 		v := float64(p.counts[k])
-		if p.Name == PriorLinks {
+		if p.Name == priorLinks {
 			c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
 			if err != nil {
 				return nil, err
@@ -314,8 +314,8 @@ func (p *Prior) concept(ctx context.Context, h *service.Hit) (conceptPrior, erro
 }
 
 // figures is what the prior did, for the run's JSON.
-func (p *Prior) figures() *PriorFigures {
-	f := &PriorFigures{Name: p.Name, Lambda: p.Lambda, Fed: p.fed, Counted: len(p.counts), Read: len(p.read)}
+func (p *Prior) figures() *priorFigures {
+	f := &priorFigures{Name: p.Name, Lambda: p.Lambda, Fed: p.fed, Counted: len(p.counts), Read: len(p.read)}
 	for _, c := range p.read {
 		if !c.date.IsZero() {
 			f.Dated++
@@ -413,8 +413,8 @@ func parseDate(s string) (time.Time, error) {
 // gain of 1 for a gold file among the first ten distinct files of its answer.
 // Rounded as the recall is, to one decimal in percent; a column of no
 // answerable question is 0.
-func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *NDCGColumns {
-	out := &NDCGColumns{}
+func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *nDCGColumns {
+	out := &nDCGColumns{}
 	var all, dev, holdout []float64
 	for _, q := range qs {
 		if len(q.Gold) == 0 {

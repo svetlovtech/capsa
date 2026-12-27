@@ -47,7 +47,7 @@ func window() (from, until time.Time) {
 // QueryMisses is the list of what the agents asked and did not find: what is on it and in what order, what the
 // window and a restricted caller's reach keep out, what a fold and a prune change, the end the first page's
 // read fixes, and the cursor between two pages.
-func QueryMisses(t *testing.T, newStore Factory) {
+func QueryMisses(t *testing.T, newStore factory) {
 	t.Helper()
 	seed := func(t *testing.T) store.Store {
 		t.Helper()

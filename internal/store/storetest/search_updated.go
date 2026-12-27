@@ -14,7 +14,7 @@ import (
 
 // UpdatedRange is the suite of the updated range on a search: what it keeps, in both modes, and the
 // token's restriction inside it. The dater writes the time of a last change, not of a first write.
-func UpdatedRange(t *testing.T, open DatedStore) {
+func UpdatedRange(t *testing.T, open datedStore) {
 	t.Helper()
 	runRangeSuite(t, open, rangeBounds{
 		noun:       "updated",

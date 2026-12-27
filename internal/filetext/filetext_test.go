@@ -18,7 +18,7 @@ import (
 )
 
 // readBytes reads bytes as a document of their own size.
-func readBytes(t *testing.T, name, mediaType string, data []byte) *Result {
+func readBytes(t *testing.T, name, mediaType string, data []byte) *result {
 	t.Helper()
 	res, err := New(Options{}).Read(context.Background(), name, mediaType, bytes.NewReader(data), int64(len(data)))
 	require.NoError(t, err)
@@ -26,7 +26,7 @@ func readBytes(t *testing.T, name, mediaType string, data []byte) *Result {
 }
 
 // fixture reads a file of testdata as a document: its name, a media type, its bytes and its size.
-func fixture(t *testing.T, name, mediaType string) *Result {
+func fixture(t *testing.T, name, mediaType string) *result {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", name))
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestTextIsReadAsItIs(t *testing.T) {
 			assert.Equal(t, want, res.Body())
 			assert.Equal(t, utf8.RuneCountInString(want), res.Chars)
 			assert.Equal(t, "txt", res.Reader)
-			assert.Equal(t, Facts{Format: "text"}, res.Facts)
+			assert.Equal(t, facts{Format: "text"}, res.Facts)
 			assert.False(t, res.NoText)
 			assert.Zero(t, res.Omitted)
 			assert.Empty(t, res.Warnings)
@@ -95,7 +95,7 @@ func TestAPictureAnswersItsHeader(t *testing.T) {
 			assert.Empty(t, res.Text)
 			assert.Zero(t, res.Chars)
 			assert.Equal(t, "image", res.Reader)
-			assert.Equal(t, Facts{Format: c.format, Width: c.width, Height: c.height}, res.Facts)
+			assert.Equal(t, facts{Format: c.format, Width: c.width, Height: c.height}, res.Facts)
 			assert.Empty(t, res.Warnings)
 		})
 	}
@@ -127,7 +127,7 @@ func TestAFormatNoReaderTakesIsRefusedByName(t *testing.T) {
 			_, err := New(Options{}).Read(context.Background(), c.file, c.mediaType, bytes.NewReader(c.data), int64(len(c.data)))
 			require.Error(t, err)
 			assert.ErrorIs(t, err, ErrUnsupported)
-			var refused *UnsupportedError
+			var refused *unsupportedError
 			require.ErrorAs(t, err, &refused)
 			assert.Equal(t, c.format, refused.Format)
 			assert.Equal(t, "no reader takes the format \""+c.format+"\": taken are txt, html, docx, xlsx, pdf, image", err.Error())
@@ -138,7 +138,7 @@ func TestAFormatNoReaderTakesIsRefusedByName(t *testing.T) {
 func TestTheTakenListNamesAReaderThatStands(t *testing.T) {
 	_, err := New(Options{}).Read(context.Background(), "document", "", bytes.NewReader([]byte("\x1f\x8b")), 2)
 	require.Error(t, err)
-	var refused *UnsupportedError
+	var refused *unsupportedError
 	require.ErrorAs(t, err, &refused)
 	for _, name := range refused.Taken {
 		i := 0
@@ -154,7 +154,7 @@ func TestTheTakenListNamesAReaderThatStands(t *testing.T) {
 func TestTheBytesDecideTheMediaTypeSays(t *testing.T) {
 	res := readBytes(t, "scan.png", "image/png", []byte("not a picture, a text"))
 	assert.Equal(t, "txt", res.Reader)
-	assert.Equal(t, Facts{Format: "text"}, res.Facts)
+	assert.Equal(t, facts{Format: "text"}, res.Facts)
 	assert.Equal(t, []string{"the media type names png, the bytes are text"}, res.Warnings)
 
 	res = fixture(t, "red-3x2.png", "application/pdf")
@@ -265,7 +265,7 @@ func TestHTMLIsReadAsMarkdown(t *testing.T) {
 			res := readBytes(t, "page.html", "text/html", []byte(c.html))
 			assert.Equal(t, c.want, res.Text)
 			assert.Equal(t, "html", res.Reader)
-			assert.Equal(t, Facts{Format: "text"}, res.Facts)
+			assert.Equal(t, facts{Format: "text"}, res.Facts)
 			assert.Empty(t, res.Warnings)
 		})
 	}

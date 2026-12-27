@@ -49,7 +49,7 @@ func (r *staleCandidates) SearchVector(_ context.Context, _ []float32, _ *store.
 
 func TestStaleSearchSeesBeyondTheFirstPagePool(t *testing.T) {
 	past := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	for _, mode := range []string{ModeWord, ModeVector, ModeHybrid} {
+	for _, mode := range []string{ModeWord, ModeVector, modeHybrid} {
 		for _, keep := range []store.StaleFilter{store.StaleOnly, store.StaleExclude} {
 			t.Run(mode+"/"+string(keep), func(t *testing.T) {
 				r := &staleCandidates{hits: make([]store.Hit, 40)}

@@ -83,7 +83,7 @@ func descriptionsOf(t *testing.T, answer any) map[string]string {
 	require.NoError(t, err)
 	var rows []map[string]any
 	switch v := answer.(type) {
-	case *ConceptPage:
+	case *conceptPage:
 		rows = rowMaps(t, v.Concepts)
 	case *ReadPage:
 		rows = rowMaps(t, v.Concepts)
@@ -143,7 +143,7 @@ func TestADescriptionComesFromTheFirstProseLine(t *testing.T) {
 
 	all, err := svc.ListConcepts(ctx, tok, "ops", "notes", false)
 	require.NoError(t, err)
-	assert.Equal(t, described, descriptionsOf(t, &ConceptPage{Concepts: all}), "ListConcepts")
+	assert.Equal(t, described, descriptionsOf(t, &conceptPage{Concepts: all}), "ListConcepts")
 	page, err := svc.ListConceptsPage(ctx, tok, "ops", "notes", "", nil, 0, false)
 	require.NoError(t, err)
 	assert.Equal(t, described, descriptionsOf(t, page), "ListConceptsPage")
@@ -159,7 +159,7 @@ func TestADescriptionComesFromTheFirstProseLine(t *testing.T) {
 		assert.Equal(t, want, descriptionsOf(t, v)[path])
 	}
 
-	for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
+	for _, mode := range []string{modeHybrid, ModeVector, ModeWord} {
 		res, err := svc.Search(ctx, tok, &Query{Text: "harbor", Bundle: "ops", Mode: mode})
 		require.NoError(t, err)
 		require.NotEmpty(t, res.Hits, mode)

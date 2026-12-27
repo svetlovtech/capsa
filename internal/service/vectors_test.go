@@ -168,7 +168,7 @@ func TestVectorsTaskRoundTrip(t *testing.T) {
 	defer func() { _ = vr.Close() }()
 	var task *conceptVectors
 	for task == nil {
-		line, err := vr.Next()
+		line, err := vr.next()
 		require.NoError(t, err)
 		require.NotNil(t, line, "the sidecar has a line for the task")
 		if line.Path == "tasks/ship" {
@@ -444,7 +444,7 @@ func sidecarPaths(t *testing.T, dir string) (paths []string) {
 	require.NoError(t, err)
 	defer func() { _ = vr.Close() }()
 	for {
-		line, err := vr.Next()
+		line, err := vr.next()
 		if errors.Is(err, io.EOF) {
 			return paths
 		}

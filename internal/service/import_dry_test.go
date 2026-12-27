@@ -58,13 +58,13 @@ func TestPlanImportIsWhatTheImportThenDoes(t *testing.T) {
 	}
 	plan = planned(t, f, root, ImportOptions{Prune: true})
 	assert.Equal(t, 2, plan.Updated)
-	assert.Equal(t, &PruneOutcome{WouldDelete: 2, Of: 12, Deleted: 0, NeedsYes: true}, plan.Prune)
+	assert.Equal(t, &pruneOutcome{WouldDelete: 2, Of: 12, Deleted: 0, NeedsYes: true}, plan.Prune)
 	assert.Equal(t, []string{notePath(10), notePath(11)}, plan.Paths.Refused.Paths)
 	assert.Empty(t, plan.Paths.Pruned.Paths)
 
 	plan = planned(t, f, root, ImportOptions{Prune: true, Yes: true})
 	assert.Equal(t, 2, plan.Removed)
-	assert.Equal(t, &PruneOutcome{Of: 12, Deleted: 2}, plan.Prune)
+	assert.Equal(t, &pruneOutcome{Of: 12, Deleted: 2}, plan.Prune)
 	assert.Equal(t, []string{notePath(10), notePath(11)}, plan.Paths.Pruned.Paths)
 
 	// Changed in capsa, the file as it was: kept.

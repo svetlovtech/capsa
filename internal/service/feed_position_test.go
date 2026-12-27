@@ -33,7 +33,7 @@ func TestAPositionIsReadAndMovedByItsWays(t *testing.T) {
 
 	for _, bad := range []string{"", "head", "12x", "-1", "bm90LWEtcG9zaXRpb24"} {
 		_, err := ReadFeedPosition(bad)
-		assert.True(t, errors.Is(err, ErrBadFeedCursor), bad)
+		assert.True(t, errors.Is(err, errBadFeedCursor), bad)
 	}
 }
 

@@ -74,7 +74,7 @@ type TaskNotesInput struct {
 // ListTaskNotes reads a page of the task's journal, newest first: where the
 // holders before stopped. The next page starts at the last note's id
 // (Before). The token's bundle restriction holds, as on every read.
-func (s *Service) ListTaskNotes(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, error) {
+func (s *Service) listTaskNotes(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (s *Service) TaskNotesPage(ctx context.Context, tok *store.Token, slug, con
 		limit = store.TaskNotePage
 	}
 	limit = min(limit, maxTaskNotePage)
-	notes, err := s.ListTaskNotes(ctx, tok, slug, conceptPath, TaskNotesInput{Before: in.Before, Limit: limit + 1})
+	notes, err := s.listTaskNotes(ctx, tok, slug, conceptPath, TaskNotesInput{Before: in.Before, Limit: limit + 1})
 	if err != nil {
 		return nil, 0, err
 	}

@@ -21,28 +21,28 @@ import (
 // needs a person and what is closed. Done, failed and cancelled stay the
 // statuses they are: a lane is the board's reading of them.
 const (
-	LaneReady      = "ready"
-	LaneWaiting    = "waiting"
-	LaneInProgress = "in_progress"
-	LaneAttention  = "attention"
-	LaneClosed     = "closed"
+	laneReady      = "ready"
+	laneWaiting    = "waiting"
+	laneInProgress = "in_progress"
+	laneAttention  = "attention"
+	laneClosed     = "closed"
 )
 
 // boardLanes are the lanes, in the order the board shows them.
-var boardLanes = []string{LaneReady, LaneWaiting, LaneInProgress, LaneAttention, LaneClosed}
+var boardLanes = []string{laneReady, laneWaiting, laneInProgress, laneAttention, laneClosed}
 
 // The reason a card stands in the attention lane.
 const (
-	ReasonFailed               = "failed"
-	ReasonLeaseRanOut          = "lease_ran_out"
-	ReasonBlockedByAClosedTask = "blocked_by_a_closed_task"
+	reasonFailed               = "failed"
+	reasonLeaseRanOut          = "lease_ran_out"
+	reasonBlockedByAClosedTask = "blocked_by_a_closed_task"
 )
 
 // The health of a lease, on the server's clock.
 const (
-	LeaseLive       = "live"
+	leaseLive       = "live"
 	LeaseRunningOut = "running_out"
-	LeaseRanOut     = "ran_out"
+	leaseRanOut     = "ran_out"
 )
 
 // A lease is running out when less remains than the least of thirty minutes and the most of
@@ -61,7 +61,7 @@ func leaseRunningOut(length time.Duration) time.Duration {
 // TaskBoard is every lane of a bundle's board in one answer.
 type TaskBoard struct {
 	Bundle string      `json:"bundle"`
-	Lanes  []BoardLane `json:"lanes"`
+	Lanes  []boardLane `json:"lanes"`
 	// Total is every task of the bundle.
 	Total int `json:"total"`
 	// Next is the first card of the ready lane: what task_claim next takes. Empty when nothing is ready.
@@ -69,12 +69,12 @@ type TaskBoard struct {
 }
 
 // BoardLane is one lane: its count and its first cards.
-type BoardLane struct {
+type boardLane struct {
 	Lane string `json:"lane"`
 	// Count is every task in the lane.
 	Count int `json:"count"`
 	// Cards are the first tasks in the lane's order, at most the limit.
-	Cards []BoardCard `json:"cards"`
+	Cards []boardCard `json:"cards"`
 	// More says the lane has cards past its page: the rest is the listing's, by that status and its cursor.
 	More bool `json:"more"`
 	// Closed is the closed lane's: its count by status, and how many closed today.
@@ -101,7 +101,7 @@ type ClosedCount struct {
 
 // BoardCard is a task on the board: the listing's view, its lane, what the card shows of its
 // dependencies and of its journal. A closed card carries no dependencies: they are the listing's.
-type BoardCard struct {
+type boardCard struct {
 	TaskView
 	// Lane is the card's lane; Reason is the attention lane's word for why it stands there.
 	Lane   string `json:"lane"`
@@ -111,13 +111,13 @@ type BoardCard struct {
 	// ClosedAt is a closed task's last version: when it closed, unless it was edited after.
 	ClosedAt *time.Time `json:"closed_at,omitempty"`
 	// WaitsFor are the dependencies not done yet, by the tasks' names.
-	WaitsFor []BoardDep `json:"waits_for"`
+	WaitsFor []boardDep `json:"waits_for"`
 	// LastNote is the newest note of the journal; absent when the journal is empty.
 	LastNote *store.TaskNote `json:"last_note,omitempty"`
 }
 
 // BoardDep is a dependency as the board names it.
-type BoardDep struct {
+type boardDep struct {
 	Path  string `json:"path"`
 	Title string `json:"title"`
 }
@@ -180,15 +180,15 @@ func (s *Service) boardOf(ctx context.Context, repo store.Store, b *store.Bundle
 	}
 	now := time.Now()
 	groups := laneTasks(rows, deps, leases, now)
-	board := &TaskBoard{Bundle: b.Slug, Total: len(rows), Lanes: make([]BoardLane, len(boardLanes))}
+	board := &TaskBoard{Bundle: b.Slug, Total: len(rows), Lanes: make([]boardLane, len(boardLanes))}
 	var shown []boardTask
 	for i := range boardLanes {
 		group := groups[i][:min(len(groups[i]), limit)]
-		board.Lanes[i] = BoardLane{Lane: boardLanes[i], Count: len(groups[i]), Cards: []BoardCard{}, More: len(groups[i]) > limit}
+		board.Lanes[i] = boardLane{Lane: boardLanes[i], Count: len(groups[i]), Cards: []boardCard{}, More: len(groups[i]) > limit}
 		switch boardLanes[i] {
-		case LaneClosed:
+		case laneClosed:
 			board.Lanes[i].Closed = closedCount(groups[i], now)
-		case LaneAttention:
+		case laneAttention:
 			board.Lanes[i].Attention = attentionCount(groups[i])
 		}
 		shown = append(shown, group...)
@@ -297,20 +297,20 @@ func (t *boardTask) laneOf() (lane, reason string) {
 	case okf.TaskOpen:
 		switch {
 		case t.blockedByAClosed:
-			return LaneAttention, ReasonBlockedByAClosedTask
+			return laneAttention, reasonBlockedByAClosedTask
 		case !t.view.Ready:
-			return LaneWaiting, ""
+			return laneWaiting, ""
 		}
-		return LaneReady, ""
+		return laneReady, ""
 	case okf.TaskInProgress:
-		if t.health == "" || t.health == LeaseRanOut {
-			return LaneAttention, ReasonLeaseRanOut
+		if t.health == "" || t.health == leaseRanOut {
+			return laneAttention, reasonLeaseRanOut
 		}
-		return LaneInProgress, ""
+		return laneInProgress, ""
 	case okf.TaskFailed:
-		return LaneAttention, ReasonFailed
+		return laneAttention, reasonFailed
 	case okf.TaskDone, okf.TaskCancelled:
-		return LaneClosed, ""
+		return laneClosed, ""
 	}
 	return "", ""
 }
@@ -325,11 +325,11 @@ func leaseHealth(l *store.TaskLease, now time.Time) string {
 	remaining := l.LeaseUntil.Sub(now)
 	switch {
 	case !l.Live || remaining <= 0:
-		return LeaseRanOut
+		return leaseRanOut
 	case remaining < leaseRunningOut(l.LeaseUntil.Sub(l.ClaimedAt)):
 		return LeaseRunningOut
 	}
-	return LeaseLive
+	return leaseLive
 }
 
 // closedCount is the closed lane by status, and how many closed on the server's day, in UTC.
@@ -372,15 +372,15 @@ func attentionCount(group []boardTask) *AttentionCount {
 func boardCards(board *TaskBoard, titles map[string]string, shown []boardTask, counts map[int64]int, last map[int64]store.TaskNote) {
 	for i := range shown {
 		t := shown[i]
-		card := BoardCard{TaskView: t.view, Lane: t.lane, Reason: t.reason, Health: t.health, WaitsFor: []BoardDep{}}
+		card := boardCard{TaskView: t.view, Lane: t.lane, Reason: t.reason, Health: t.health, WaitsFor: []boardDep{}}
 		card.Notes = counts[t.row.ID]
 		for _, p := range t.view.BlockedBy {
-			card.WaitsFor = append(card.WaitsFor, BoardDep{Path: p, Title: titles[p]})
+			card.WaitsFor = append(card.WaitsFor, boardDep{Path: p, Title: titles[p]})
 		}
 		if note, ok := last[t.row.ID]; ok {
 			card.LastNote = &note
 		}
-		if t.lane == LaneClosed {
+		if t.lane == laneClosed {
 			card.ClosedAt = &t.row.UpdatedAt
 		}
 		ci := slices.Index(boardLanes, t.lane)
@@ -388,7 +388,7 @@ func boardCards(board *TaskBoard, titles map[string]string, shown []boardTask, c
 	}
 }
 
-func firstReady(cards []BoardCard) string {
+func firstReady(cards []boardCard) string {
 	for i := range cards {
 		if cards[i].Ready {
 			return cards[i].Path

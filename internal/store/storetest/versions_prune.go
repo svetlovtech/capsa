@@ -46,7 +46,7 @@ func versionsOf(t *testing.T, r store.Store, id int64) (numbers []int, contents 
 // VersionsPrune is the suite of the versions' retention through the store: keep under 1 deletes nothing; N keeps
 // the newest N of a concept, the current one among them; the pass is bounded and the next goes on; a mark's
 // versions and the newest an import wrote stay; a deleted concept's versions are none of its own.
-func VersionsPrune(t *testing.T, newStore Factory) {
+func VersionsPrune(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("N keeps the newest versions of a concept, and keep under 1 keeps every one", func(t *testing.T) {
@@ -70,7 +70,7 @@ func VersionsPrune(t *testing.T, newStore Factory) {
 // ErrNotFound, as one the concept never had. A concept with no version under the line is untouched.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func thePassKeepsTheNewestVersionsAndUnderOneKeepsAll(t *testing.T, newStore Factory) {
+func thePassKeepsTheNewestVersionsAndUnderOneKeepsAll(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -111,7 +111,7 @@ func thePassKeepsTheNewestVersionsAndUnderOneKeepsAll(t *testing.T, newStore Fac
 // versions stand of each concept at the end. A limit under 1 deletes nothing.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func thePassIsBoundedAndTheNextGoesOn(t *testing.T, newStore Factory) {
+func thePassIsBoundedAndTheNextGoesOn(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -138,7 +138,7 @@ func thePassIsBoundedAndTheNextGoesOn(t *testing.T, newStore Factory) {
 // the audit log stands as it was. The mark gone, the next pass takes them.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theVersionsAReviewMarkNamesStay(t *testing.T, newStore Factory) {
+func theVersionsAReviewMarkNamesStay(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -195,7 +195,7 @@ func theVersionsAReviewMarkNamesStay(t *testing.T, newStore Factory) {
 // stand.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theNewestAnImportWroteStays(t *testing.T, newStore Factory) {
+func theNewestAnImportWroteStays(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -225,7 +225,7 @@ func theNewestAnImportWroteStays(t *testing.T, newStore Factory) {
 // line is kept for the trash's sake, and the current one stays.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aTrashedConceptsVersionsAreThePasssAsAnyConcepts(t *testing.T, newStore Factory) {
+func aTrashedConceptsVersionsAreThePasssAsAnyConcepts(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -255,7 +255,7 @@ func aTrashedConceptsVersionsAreThePasssAsAnyConcepts(t *testing.T, newStore Fac
 // stands with no version below, as a note of imports alone has: no error, and no content read in its place.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theReviewsVersionBelowIsEmptyOnceThePassTookIt(t *testing.T, newStore Factory) {
+func theReviewsVersionBelowIsEmptyOnceThePassTookIt(t *testing.T, newStore factory) {
 	r := newStore(t)
 	b := seedBundle(t, r, "kb")
 	writeNote(t, r, b, "policy/rule")

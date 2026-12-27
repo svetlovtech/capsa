@@ -50,38 +50,38 @@ var ErrUnsupported = errors.New("no reader takes the format")
 
 // UnsupportedError names the format of a document no reader takes and lists
 // what is taken. The document's name is not in it: the caller has the name.
-type UnsupportedError struct {
+type unsupportedError struct {
 	// Format is the format as the bytes name it, "binary" when no mark stands in them and they are not a text's.
 	Format string
 	// Taken names the readers that stand, in the order of the package's table.
 	Taken []string
 }
 
-func (e *UnsupportedError) Error() string {
+func (e *unsupportedError) Error() string {
 	return ErrUnsupported.Error() + " " + strconv.Quote(e.Format) + ": taken are " + strings.Join(e.Taken, ", ")
 }
 
-func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
+func (e *unsupportedError) Unwrap() error { return ErrUnsupported }
 
 // Sheet is one sheet of a workbook: its name and the count of its rows.
-type Sheet struct {
+type sheet struct {
 	Name string
 	Rows int
 }
 
 // Facts are what a source says of itself, read from its bytes.
-type Facts struct {
+type facts struct {
 	// Format is the format of the bytes' first eight bytes: "text", "zip", "pdf" or a picture's.
 	Format string
 	// Width and Height are a picture's, in pixels; both are 0 for any other document.
 	Width  int
 	Height int
 	// Sheets are a workbook's, in the book's order; nil for any other document.
-	Sheets []Sheet
+	Sheets []sheet
 }
 
 // Result is what a reader answers.
-type Result struct {
+type result struct {
 	// Text is the document's text as Markdown, cut by the bound; empty when no text was read.
 	Text string
 	// Chars is the count of the text's characters as it was read, before the bound's cut.
@@ -91,7 +91,7 @@ type Result struct {
 	// Time is how long the read took.
 	Time time.Duration
 	// Facts are what the source says of itself.
-	Facts Facts
+	Facts facts
 	// NoText is true when nothing of the document is text: a picture, a scan, an empty file.
 	NoText bool
 	// Omitted counts the sections the bound left out, the one cut at a line among them; 0 when the whole text stands.
@@ -101,7 +101,7 @@ type Result struct {
 }
 
 // Body is the text a concept's body takes: the text read, or NoTextNote when nothing was.
-func (res *Result) Body() string {
+func (res *result) Body() string {
 	if res.NoText {
 		return NoTextNote
 	}
@@ -146,7 +146,7 @@ type source struct {
 type draft struct {
 	reader   string
 	text     string
-	facts    Facts
+	facts    facts
 	warnings []string
 }
 
@@ -177,7 +177,7 @@ var readers = []readerEntry{
 // Read reads a document: its name, its media type and its bytes — a reader of
 // the size given. The bytes decide the format; a reader shorter than its size
 // is a warning, and a longer one is read to its size.
-func (r *Reader) Read(ctx context.Context, name, mediaType string, body io.Reader, size int64) (*Result, error) {
+func (r *Reader) Read(ctx context.Context, name, mediaType string, body io.Reader, size int64) (*result, error) {
 	if body == nil {
 		return nil, errors.New("no body to read")
 	}
@@ -208,11 +208,11 @@ func readAll(body io.Reader, size int64) ([]byte, error) {
 }
 
 // dispatch names the format and hands the bytes to their reader.
-func (r *Reader) dispatch(ctx context.Context, src *source) (*Result, error) {
+func (r *Reader) dispatch(ctx context.Context, src *source) (*result, error) {
 	format := sniff(src.name, src.mediaType, src.data)
 	i := slices.IndexFunc(readers, func(e readerEntry) bool { return e.format == format })
 	if i < 0 {
-		return nil, &UnsupportedError{Format: format, Taken: taken()}
+		return nil, &unsupportedError{Format: format, Taken: taken()}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("the document was not read: %w", err)
@@ -264,8 +264,8 @@ func contradiction(mediaType, format string) []string {
 
 // result closes a draft: the count of its characters, the bound's cut, and the
 // mark of a document no text was read from.
-func (d *draft) result() *Result {
-	res := &Result{
+func (d *draft) result() *result {
+	res := &result{
 		Reader:   d.reader,
 		Facts:    d.facts,
 		NoText:   strings.TrimSpace(d.text) == "",

@@ -11,7 +11,7 @@ import (
 
 // VersionPrune is one database's count of a pass of the versions' retention: the slug of the base its database
 // holds — "" on the home's, where many stand — and how many versions went.
-type VersionPrune struct {
+type versionPrune struct {
 	Slug  string `json:"slug"`
 	Count int    `json:"count"`
 }
@@ -22,7 +22,7 @@ type VersionPrune struct {
 // and whether a statement came back full: versions may still stand to go, and the worker's next pass goes on. No
 // audit row and no counter is written: a deleted version was not a change. keep under 1 keeps every version — the
 // default — and asks nothing of any store.
-func (s *Service) PruneVersions(ctx context.Context, keep int) (gone []VersionPrune, more bool, err error) {
+func (s *Service) PruneVersions(ctx context.Context, keep int) (gone []versionPrune, more bool, err error) {
 	if keep < 1 {
 		return nil, false, nil
 	}
@@ -36,7 +36,7 @@ func (s *Service) PruneVersions(ctx context.Context, keep int) (gone []VersionPr
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if n > 0 {
-			gone = append(gone, VersionPrune{Slug: row.Bundle.Slug, Count: n})
+			gone = append(gone, versionPrune{Slug: row.Bundle.Slug, Count: n})
 		}
 		more = more || n == store.VersionPrunePage
 		return nil

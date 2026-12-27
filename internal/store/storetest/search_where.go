@@ -57,7 +57,7 @@ func whereOf(key, value string) *store.Filter {
 // it keeps in both searches and in the listing when a write stored it, a value
 // that is not a scalar, a concept without a frontmatter, and the token's
 // restriction inside it.
-func WhereSuite(t *testing.T, open Factory) {
+func WhereSuite(t *testing.T, open factory) {
 	t.Helper()
 
 	t.Run("a where reads the frontmatter as a write stores it", func(t *testing.T) {

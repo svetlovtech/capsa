@@ -17,11 +17,11 @@ import (
 
 // FreshnessBases is how many bases the answer names: the first by share, the greatest first. A base beyond them
 // is counted in the answer's numbers and is not named.
-const FreshnessBases = 20
+const freshnessBases = 20
 
 // BaseFreshness is one base as the freshness answers it: its four numbers — the documents, the stale, the
 // malformed and the share — under its slug and its title, as the registry keeps them.
-type BaseFreshness struct {
+type baseFreshness struct {
 	Slug      string   `json:"slug"`
 	Title     string   `json:"title"`
 	Documents int      `json:"documents"`
@@ -32,14 +32,14 @@ type BaseFreshness struct {
 
 // FreshnessView is the answer of the freshness: of the documents the token may read — a Task is not one —, how
 // many stand past their stale_after and how many carry one that could not be read; the share of the stale among
-// them, four decimals at the most, null when there is no document; and the bases, the first FreshnessBases by
+// them, four decimals at the most, null when there is no document; and the bases, the first freshnessBases by
 // share, beside the count of every base with a document. One clock stood over every count.
 type FreshnessView struct {
 	Documents  int             `json:"documents"`
 	Stale      int             `json:"stale"`
 	Malformed  int             `json:"malformed"`
 	Share      *float64        `json:"share"`
-	Bases      []BaseFreshness `json:"bases"`
+	Bases      []baseFreshness `json:"bases"`
 	BasesTotal int             `json:"bases_total"`
 }
 
@@ -144,10 +144,10 @@ func freshShare(stale, documents int) *float64 {
 }
 
 // freshView is the counts as the route answers them: the sums over every base, the bases named in the registry —
-// the first FreshnessBases by share, the greatest first, by slug among equals —, and the count of every base.
+// the first freshnessBases by share, the greatest first, by slug among equals —, and the count of every base.
 func freshView(byBase map[string]store.FreshnessCounts, names map[string]store.Bundle) *FreshnessView {
-	out := &FreshnessView{Bases: []BaseFreshness{}}
-	rows := make([]BaseFreshness, 0, len(byBase))
+	out := &FreshnessView{Bases: []baseFreshness{}}
+	rows := make([]baseFreshness, 0, len(byBase))
 	for id, c := range byBase {
 		out.Documents += c.Documents
 		out.Stale += c.Stale
@@ -157,10 +157,10 @@ func freshView(byBase map[string]store.FreshnessCounts, names map[string]store.B
 		if !named {
 			continue
 		}
-		rows = append(rows, BaseFreshness{Slug: b.Slug, Title: b.Title, Documents: c.Documents, Stale: c.Stale, Malformed: c.Malformed,
+		rows = append(rows, baseFreshness{Slug: b.Slug, Title: b.Title, Documents: c.Documents, Stale: c.Stale, Malformed: c.Malformed,
 			Share: freshShare(c.Stale, c.Documents)})
 	}
-	slices.SortFunc(rows, func(a, b BaseFreshness) int {
+	slices.SortFunc(rows, func(a, b baseFreshness) int {
 		if *a.Share != *b.Share {
 			if *a.Share > *b.Share {
 				return -1 // the greatest first
@@ -169,7 +169,7 @@ func freshView(byBase map[string]store.FreshnessCounts, names map[string]store.B
 		}
 		return strings.Compare(a.Slug, b.Slug)
 	})
-	out.Bases = rows[:min(len(rows), FreshnessBases)]
+	out.Bases = rows[:min(len(rows), freshnessBases)]
 	out.Share = freshShare(out.Stale, out.Documents)
 	return out
 }

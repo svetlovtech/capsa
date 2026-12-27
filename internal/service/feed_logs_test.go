@@ -226,7 +226,7 @@ func TestTheSeekAndTheNewestPageOverSeveralLogs(t *testing.T) {
 	assert.ErrorIs(t, feedRefused(func() (*ChangePage, error) { return svc.ChangesCursor(ctx, reader, &five, "", "", "", 0) }), ErrFeedBareSince)
 	assert.ErrorIs(t, feedRefused(func() (*ChangePage, error) {
 		return svc.ChangesCursor(ctx, reader, nil, "bm90IGEgcG9zaXRpb24", "", "", 0)
-	}), ErrBadFeedCursor)
+	}), errBadFeedCursor)
 }
 
 // feedRefused answers the error of a read the feed refuses.

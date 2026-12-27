@@ -232,11 +232,11 @@ func TestStemARTheArticleSet(t *testing.T) {
 // the query alike — the term of a word with its article is the term of the same word without it. The Han characters,
 // beside the Arabic word, are cut as before: the rule raised changes the Arabic word alone.
 func TestTheArticleGoesUnderTheStoresRule(t *testing.T) {
-	for _, r := range []NormRule{NormRuleStemArabic, NormRuleHanPairs, NormRuleArArticle} {
+	for _, r := range []normRule{normRuleStemArabic, normRuleHanPairs, normRuleArArticle} {
 		assert.Equal(t, normWordsBy("الحيوان", r), normWordsBy("حيوان", r), "index, rule %d", r)
 		assert.Equal(t, normWordsQuery("الحيوان", r), normWordsQuery("حيوان", r), "query, rule %d", r)
 	}
-	assert.Equal(t, "حيوان", normWordsBy("الحيوان", NormRuleArArticle))
-	assert.Equal(t, "عنوان", normWordsQuery("العنوان", NormRuleArArticle))
-	assert.Equal(t, normWordsQuery("الحيوان 图书馆", NormRuleArArticle), normWordsQuery("حيوان 图书馆", NormRuleArArticle))
+	assert.Equal(t, "حيوان", normWordsBy("الحيوان", normRuleArArticle))
+	assert.Equal(t, "عنوان", normWordsQuery("العنوان", normRuleArArticle))
+	assert.Equal(t, normWordsQuery("الحيوان 图书馆", normRuleArArticle), normWordsQuery("حيوان 图书馆", normRuleArArticle))
 }

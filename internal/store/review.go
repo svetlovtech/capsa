@@ -60,7 +60,7 @@ type ReviewMark struct {
 // whole or refused. A hash's Write never fails.
 func ReviewDigest(s []ReviewSource) string {
 	ordered := slices.Clone(s)
-	SortReviewSources(ordered)
+	sortReviewSources(ordered)
 	h := sha256.New()
 	for _, src := range ordered {
 		_, _ = h.Write([]byte(strconv.Itoa(len(src.Path))))
@@ -100,7 +100,7 @@ type ReviewSourceChange struct {
 }
 
 // SortReviewSources orders sources by path, as a mark keeps them and the read compares them.
-func SortReviewSources(s []ReviewSource) {
+func sortReviewSources(s []ReviewSource) {
 	slices.SortFunc(s, func(a, b ReviewSource) int {
 		switch {
 		case a.Path < b.Path:

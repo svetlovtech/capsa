@@ -102,7 +102,7 @@ func TestAWordAnswerNamesItsDoubtUnderTheThreshold(t *testing.T) {
 			hits: []store.Hit{chunk(1, 0.9), chunk(2, 0.8)}, before: map[hitKey]float32{{concept: 1}: 12, {concept: 2}: 14}}, true},
 		{"a reranked answer over the line by the search's scores", searchState{mode: modeFTS + rerankSuffix, threshold: 16,
 			hits: []store.Hit{chunk(1, 0.01), chunk(2, 0.9)}, before: map[hitKey]float32{{concept: 1}: 20, {concept: 2}: 30}}, false},
-		{"the hybrid keeps the vector rule: a word-only hit adds no cosine", searchState{mode: ModeHybrid, threshold: 100,
+		{"the hybrid keeps the vector rule: a word-only hit adds no cosine", searchState{mode: modeHybrid, threshold: 100,
 			hits: []store.Hit{chunk(1, 0.03), chunk(2, 0.02)}, vecScore: map[hitKey]float32{{concept: 2}: 0.8}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

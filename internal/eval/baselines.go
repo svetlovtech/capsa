@@ -32,10 +32,10 @@ var Baselines = []string{BaselineNone, BaselineFull}
 
 var (
 	// ErrBaseline: a name that is not one of the two.
-	ErrBaseline = errors.New("capsa eval: --baseline is no-memory or full-context")
+	errBaseline = errors.New("capsa eval: --baseline is no-memory or full-context")
 	// ErrNoWindow: the full-context arm and no context window named. The
 	// command looks no model's window up: whoever runs the arm names it.
-	ErrNoWindow = errors.New("capsa eval: the full-context arm needs the context window, in tokens")
+	errNoWindow = errors.New("capsa eval: the full-context arm needs the context window, in tokens")
 )
 
 // ParseBaseline reads what `--baseline` takes: "" is no baseline — the
@@ -47,14 +47,14 @@ func ParseBaseline(s string) (string, error) {
 	if slices.Contains(Baselines, s) {
 		return s, nil
 	}
-	return "", fmt.Errorf("%w: %s", ErrBaseline, s)
+	return "", fmt.Errorf("%w: %s", errBaseline, s)
 }
 
 // EstimateTokens is what a text is taken to cost a model: its bytes over four, rounded up. It is
 // an estimate, never a count — measured for no model — and a text not in the Latin script may cost
 // more per byte. The tokens an answer costs are the answering model's own usage, which the harness
 // that asks it records.
-func EstimateTokens(text string) int {
+func estimateTokens(text string) int {
 	return (len(text) + 3) / 4
 }
 
@@ -62,7 +62,7 @@ func EstimateTokens(text string) int {
 type Context struct {
 	// Tokens is the window the run was given: the answering model's own.
 	Tokens int `json:"tokens"`
-	// EstimatedTokens is what the window holds by EstimateTokens — an estimate, not a model's count;
+	// EstimatedTokens is what the window holds by estimateTokens — an estimate, not a model's count;
 	// Bytes is what it holds.
 	EstimatedTokens int `json:"estimated_tokens"`
 	Bytes           int `json:"bytes"`
@@ -73,7 +73,7 @@ type Context struct {
 
 // FitScore is the share of the answerable questions of one category whose answer-bearing concept
 // is in the answer.
-type FitScore struct {
+type fitScore struct {
 	Category string  `json:"category"`
 	Fits     float64 `json:"fits"`
 	N        int     `json:"n"`
@@ -92,8 +92,8 @@ type BaselineFigures struct {
 	Fits    float64 `json:"fits"`
 	FitsAll float64 `json:"fits_all"`
 	// ByCategory is Fits over the answerable questions of one category, in the scorer's order.
-	ByCategory []FitScore `json:"fits_by_category"`
-	// AnswerTokens is what one answer costs by EstimateTokens: the window's for the full context, 0
+	ByCategory []fitScore `json:"fits_by_category"`
+	// AnswerTokens is what one answer costs by estimateTokens: the window's for the full context, 0
 	// for no memory. The question is not counted.
 	AnswerTokens int `json:"answer_tokens"`
 }
@@ -105,7 +105,7 @@ type BaselineFigures struct {
 func fullContext(ctx context.Context, svc *service.Service, slug string, window int) ([]string, Context, error) {
 	var c Context
 	if window < 1 {
-		return nil, c, ErrNoWindow
+		return nil, c, errNoWindow
 	}
 	if svc == nil {
 		return nil, c, errors.New("capsa eval: the full-context arm reads the bundle through the service")
@@ -175,7 +175,7 @@ func exportedConcepts(root *os.Root) ([]exported, error) {
 			return fmt.Errorf("the export read back: %w", err)
 		}
 		// As the tool spells a concept: its path without ".md".
-		all = append(all, exported{path: strings.TrimSuffix(p, ".md"), tokens: EstimateTokens(string(content)), size: len(content)})
+		all = append(all, exported{path: strings.TrimSuffix(p, ".md"), tokens: estimateTokens(string(content)), size: len(content)})
 		return nil
 	})
 	if err != nil {
@@ -258,19 +258,19 @@ func goldIn(gold []string, in map[string]struct{}) int {
 	return found
 }
 
-// fitsByCategory is the count by category in the scorer's order: Categories first, each with its
+// fitsByCategory is the count by category in the scorer's order: categories first, each with its
 // share and its count; a category the scorer does not name after them, by name.
-func fitsByCategory(by map[string]*fit) []FitScore {
-	var out []FitScore
-	for _, c := range Categories {
+func fitsByCategory(by map[string]*fit) []fitScore {
+	var out []fitScore
+	for _, c := range categories {
 		if s := by[c]; s != nil {
-			out = append(out, FitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
+			out = append(out, fitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
 			delete(by, c)
 		}
 	}
 	for _, c := range slices.Sorted(maps.Keys(by)) {
 		s := by[c]
-		out = append(out, FitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
+		out = append(out, fitScore{Category: c, Fits: percent(s.any, s.n), N: s.n})
 	}
 	return out
 }

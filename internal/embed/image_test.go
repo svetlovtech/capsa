@@ -92,7 +92,7 @@ func TestOpenAIDeclaresImagesByTheModel(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, p.Modalities(), tc.model)
 		_, ok := ImageEmbedderOf(p)
-		assert.Equal(t, tc.want.Has(ModalityImage), ok, tc.model)
+		assert.Equal(t, tc.want.has(ModalityImage), ok, tc.model)
 	}
 	assert.Equal(t, "text,image", (ModalityText | ModalityImage).String())
 	assert.Equal(t, "text", ModalityText.String())

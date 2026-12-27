@@ -30,7 +30,7 @@ var ErrInvalidJournalKind = errors.New("capsa: kind is tool or api")
 
 // JournalPage is one page of the journal: the rows after the cursor, oldest first, where the next page
 // starts, and whether older rows wait after this one.
-type JournalPage struct {
+type journalPage struct {
 	Journal []store.JournalEntry `json:"journal"`
 	Next    int64                `json:"next"`
 	HasMore bool                 `json:"has_more"`
@@ -95,20 +95,20 @@ func JournalTarget(v *ConceptView) string {
 }
 
 // journalPageIn reads one page through a filter and sets where the next one starts.
-func (j *journal) journalPageIn(ctx context.Context, since *int64, limit int, f *store.JournalFilter) (*JournalPage, error) {
+func (j *journal) journalPageIn(ctx context.Context, since *int64, limit int, f *store.JournalFilter) (*journalPage, error) {
 	limit = feedLimit(limit)
 	if since == nil {
 		_, head, _, err := j.repo.JournalPageIn(ctx, 0, 0, f)
 		if err != nil {
 			return nil, fmt.Errorf("journal: %w", err)
 		}
-		return &JournalPage{Journal: []store.JournalEntry{}, Next: head}, nil
+		return &journalPage{Journal: []store.JournalEntry{}, Next: head}, nil
 	}
 	rows, head, more, err := j.repo.JournalPageIn(ctx, max(*since, 0), limit, f)
 	if err != nil {
 		return nil, fmt.Errorf("journal: %w", err)
 	}
-	page := &JournalPage{Journal: rows, HasMore: more}
+	page := &journalPage{Journal: rows, HasMore: more}
 	switch {
 	case more:
 		page.Next = rows[len(rows)-1].Seq // the next page starts right after the last row shown
@@ -122,9 +122,9 @@ func (j *journal) journalPageIn(ctx context.Context, since *int64, limit int, f 
 
 // JournalPage is the journal after the cursor since — the calls, oldest first — of the kind, the token and the
 // bundle named, each left out when empty: every row, an administrator's read. since nil is a baseline at the
-// head: no rows, and Next the head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of
+// head: no rows, and next the head, as the change feed's baseline is; 0 is the beginning. limit 0 is a page of
 // DefaultChangesLimit, at most MaxChangesLimit. The token is named by its id.
-func (j *journal) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+func (j *journal) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*journalPage, error) {
 	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
 		return nil, ErrInvalidJournalKind
 	}
@@ -132,7 +132,7 @@ func (j *journal) JournalPage(ctx context.Context, since *int64, kind, tokenID, 
 }
 
 // JournalPage is the journal's method, reached through the service.
-func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, bundle string, limit int) (*journalPage, error) {
 	return s.journal.JournalPage(ctx, since, kind, tokenID, bundle, limit)
 }
 
@@ -141,7 +141,7 @@ func (s *Service) JournalPage(ctx context.Context, since *int64, kind, tokenID, 
 // administrator's session every row. kind and token narrow as for every caller. bundle narrows to one base given
 // to the session, at any level; one not given is ErrNoBundle, as an unknown base is. The cursor and the limit are
 // JournalPage's.
-func (j *journal) JournalPageOf(ctx context.Context, sess *store.Session, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+func (j *journal) JournalPageOf(ctx context.Context, sess *store.Session, since *int64, kind, tokenID, bundle string, limit int) (*journalPage, error) {
 	if kind != "" && kind != store.JournalTool && kind != store.JournalAPI {
 		return nil, ErrInvalidJournalKind
 	}
@@ -163,7 +163,7 @@ func (j *journal) JournalPageOf(ctx context.Context, sess *store.Session, since 
 }
 
 // JournalPageOf is the journal's method, reached through the service.
-func (s *Service) JournalPageOf(ctx context.Context, sess *store.Session, since *int64, kind, tokenID, bundle string, limit int) (*JournalPage, error) {
+func (s *Service) JournalPageOf(ctx context.Context, sess *store.Session, since *int64, kind, tokenID, bundle string, limit int) (*journalPage, error) {
 	return s.journal.JournalPageOf(ctx, sess, since, kind, tokenID, bundle, limit)
 }
 

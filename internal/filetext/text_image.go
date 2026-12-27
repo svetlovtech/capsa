@@ -24,5 +24,5 @@ func readImage(_ context.Context, _ *Reader, src *source) (*draft, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the picture's header cannot be read: %w", err)
 	}
-	return &draft{reader: "image", facts: Facts{Width: cfg.Width, Height: cfg.Height}}, nil
+	return &draft{reader: "image", facts: facts{Width: cfg.Width, Height: cfg.Height}}, nil
 }

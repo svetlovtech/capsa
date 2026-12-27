@@ -70,7 +70,7 @@ func (s *Service) BundleTree(ctx context.Context, tok *store.Token, slug string,
 }
 
 // validFolder judges a folder of a bundle's tree — the prefix asked, or the one a cursor names — as a concept's
-// path is judged (ValidatePath): inside the bundle, not too long, no empty or hidden segment. Never by a reserved
+// path is judged (validatePath): inside the bundle, not too long, no empty or hidden segment. Never by a reserved
 // filename: `index` and `log` are names a document cannot carry (§3.1), and a folder can — `log/child` is a
 // document, and `log/` is its folder in the tree.
 func validFolder(p string) error {

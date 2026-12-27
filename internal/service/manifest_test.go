@@ -169,7 +169,7 @@ func TestRequiredFieldsTravelThroughImport(t *testing.T) {
 	assert.Equal(t, want, m, "the third import reads what the first stored")
 
 	// notes/kept is a Note without `owner`: one warning, on the line of `type`.
-	rep, err := svc.LintBundleAs(t.Context(), "kb", okf.LintOptions{})
+	rep, err := svc.lintBundleAs(t.Context(), "kb", okf.LintOptions{})
 	require.NoError(t, err)
 	var found []okf.Finding
 	for _, f := range rep.Findings {

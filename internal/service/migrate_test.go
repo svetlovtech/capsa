@@ -132,7 +132,7 @@ func TestTheMovesBasesAreReadWithoutTheListing(t *testing.T) {
 func TestMigrateBasesIsRefusedWhileTheSettingIsOff(t *testing.T) {
 	svc := &Service{cfg: Config{}}
 	_, err := svc.MigrateBases(t.Context(), "cli:migrate-bases", nil, false)
-	require.ErrorIs(t, err, ErrPerBaseOff)
+	require.ErrorIs(t, err, errPerBaseOff)
 	assert.Contains(t, err.Error(), "CAPSA_DATABASE_PER_BASE")
 
 	svc = &Service{cfg: Config{DatabasePerBase: true}}
@@ -226,7 +226,7 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	for i, slug := range slugs {
 		b := &plan.Bases[i]
 		assert.Equal(t, slug, b.Bundle)
-		assert.Equal(t, MovePlanned, b.State)
+		assert.Equal(t, movePlanned, b.State)
 		assert.Equal(t, int64(2), b.Rows["concepts"], "the rows by table are the home's")
 		assert.Positive(t, b.Rows["chunks"])
 		assert.Positive(t, b.Rows["audit_log"])
@@ -246,7 +246,7 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	require.True(t, named.Complete)
 	assert.Equal(t, 1, named.Moved)
 	require.Len(t, named.Bases, 1)
-	assert.Equal(t, MoveDone, named.Bases[0].State)
+	assert.Equal(t, moveDone, named.Bases[0].State)
 	assert.Equal(t, int64(2), named.Bases[0].Rows["concepts"])
 	assert.Positive(t, named.Bases[0].Head, "the move's row has a number above the home's rows")
 	assert.Equal(t, before[slugs[1]], exportOf(t, svc, slugs[1]), "the export is the same bytes after the move")
@@ -259,14 +259,14 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	plan, err = svc.MigrateBases(ctx, actor, nil, false)
 	require.NoError(t, err)
 	require.Len(t, plan.Bases, 2)
-	assert.Equal(t, MovePlanned, plan.Bases[0].State)
-	assert.Equal(t, MoveHas, plan.Bases[1].State)
+	assert.Equal(t, movePlanned, plan.Bases[0].State)
+	assert.Equal(t, moveHas, plan.Bases[1].State)
 	assert.Equal(t, named.Bases[0].Database, plan.Bases[1].Database, "a base that has a database is named by it")
 	rest, err := svc.MigrateBases(ctx, actor, nil, true)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rest.Moved)
-	assert.Equal(t, MoveDone, rest.Bases[0].State)
-	assert.Equal(t, MoveHas, rest.Bases[1].State)
+	assert.Equal(t, moveDone, rest.Bases[0].State)
+	assert.Equal(t, moveHas, rest.Bases[1].State)
 
 	// A second run over everything moves nothing.
 	again, err := svc.MigrateBases(ctx, actor, nil, true)
@@ -274,7 +274,7 @@ func TestMigrateBasesMovesTheHomesBasesIntoADatabaseEach(t *testing.T) {
 	assert.True(t, again.Complete)
 	assert.Zero(t, again.Moved)
 	for _, b := range again.Bases {
-		assert.Equal(t, MoveHas, b.State)
+		assert.Equal(t, moveHas, b.State)
 		assert.NotEmpty(t, b.Database)
 	}
 	for _, slug := range slugs {
@@ -1034,7 +1034,7 @@ func TestTheRelinkPassGoesPastABaseMovedMeanwhile(t *testing.T) {
 
 // moveAnswer is one run's answer as a goroutine of the test hands it back.
 type moveAnswer struct {
-	out *BasesMigration
+	out *basesMigration
 	err error
 }
 
@@ -1149,10 +1149,10 @@ func TestOneRunOfTheBasesMoveStandsInAnInstallationAtATime(t *testing.T) {
 	assert.Equal(t, 1, moved.out.Moved)
 	assert.Empty(t, moved.out.Stopped)
 	require.Len(t, moved.out.Bases, 1)
-	assert.Equal(t, BaseMove{Bundle: slug, State: MoveDone, Database: database, Rows: moved.out.Bases[0].Rows, Head: moved.out.Bases[0].Head}, moved.out.Bases[0])
+	assert.Equal(t, baseMove{Bundle: slug, State: moveDone, Database: database, Rows: moved.out.Bases[0].Rows, Head: moved.out.Bases[0].Head}, moved.out.Bases[0])
 	waited := <-two
 	require.NoError(t, waited.err)
-	assert.Equal(t, &BasesMigration{Apply: true, Bases: []BaseMove{{Bundle: slug, State: MoveHas, Database: database}}, Moved: 0, Complete: true}, waited.out)
+	assert.Equal(t, &basesMigration{Apply: true, Bases: []baseMove{{Bundle: slug, State: moveHas, Database: database}}, Moved: 0, Complete: true}, waited.out)
 	// The base stands in the database the first run made — the same database, never dropped and made again — and in
 	// no other place.
 	var again int64
@@ -1295,7 +1295,7 @@ func TestMigrateBasesMovesABasePastTheListingBound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, moved.Moved, "the base named moves although the listing refuses")
 	require.Len(t, moved.Bases, 1)
-	assert.Equal(t, MoveDone, moved.Bases[0].State)
+	assert.Equal(t, moveDone, moved.Bases[0].State)
 
 	every, err := svc.basesOfHome(ctx, nil)
 	require.NoError(t, err)

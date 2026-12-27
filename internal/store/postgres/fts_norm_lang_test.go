@@ -95,21 +95,21 @@ func TestLangAccentsFoldOnTheIndex(t *testing.T) {
 		if p.plain == "" || strings.ContainsRune(p.plain, ' ') {
 			continue
 		}
-		require.Equal(t, normWordsBy(p.question, NormRuleStemLang), normWordsBy(p.plain, NormRuleStemLang),
+		require.Equal(t, normWordsBy(p.question, normRuleStemLang), normWordsBy(p.plain, normRuleStemLang),
 			"lang %s: %q and %q", p.lang, p.question, p.plain)
 	}
 	// Under the rule before the stemmers a word with an accent was left as lowercased: it stands so.
-	require.Equal(t, "châteaux", normWordsBy("Châteaux", NormRuleStem))
+	require.Equal(t, "châteaux", normWordsBy("Châteaux", normRuleStem))
 }
 
-// TestLangEnglishAndRussianUnchanged: from NormRuleStemLang on, an English word and a Russian word are normalised as
-// under NormRuleStem — the English stemmer's and the Russian stemmer's.
+// TestLangEnglishAndRussianUnchanged: from normRuleStemLang on, an English word and a Russian word are normalised as
+// under normRuleStem — the English stemmer's and the Russian stemmer's.
 func TestLangEnglishAndRussianUnchanged(t *testing.T) {
 	for _, w := range []string{"decisions", "running", "organized", "memoryList", "bge3", "E4021", "404Error"} {
-		require.Equal(t, normWordsBy(w, NormRuleStem), normWordsBy(w, NormRuleStemLang), "word: %q", w)
+		require.Equal(t, normWordsBy(w, normRuleStem), normWordsBy(w, normRuleStemLang), "word: %q", w)
 	}
 	for _, w := range []string{"организации", "библиотеки", "Москва", "ёжики"} {
-		require.Equal(t, normWordsBy(w, NormRuleStem), normWordsBy(w, NormRuleStemLang), "word: %q", w)
+		require.Equal(t, normWordsBy(w, normRuleStem), normWordsBy(w, normRuleStemLang), "word: %q", w)
 	}
 }
 
@@ -119,19 +119,19 @@ func TestNormQueryTerm(t *testing.T) {
 		{"Decision", "decis decision"}, // the French stem is the English one's equal: written once
 		{"animal", "anim animal"},      // the French stem is the English one's equal: written once
 	} {
-		require.Equal(t, c.want, normQueryTerm(c.term, NormRuleStemLang), "term: %q", c.term)
+		require.Equal(t, c.want, normQueryTerm(c.term, normRuleStemLang), "term: %q", c.term)
 	}
 	// Under the rule before: the English stem alone.
-	require.Equal(t, "decis", normQueryTerm("Decision", NormRuleStem))
+	require.Equal(t, "decis", normQueryTerm("Decision", normRuleStem))
 	// A word with an accent: its own stem alone, on the query's side as on the index's.
 	for _, p := range langPairs {
 		if langOf(p.question) == wordEN {
 			continue
 		}
-		require.Equal(t, normTerm(p.question, NormRuleStemLang), normQueryTerm(p.question, NormRuleStemLang),
+		require.Equal(t, normTerm(p.question, normRuleStemLang), normQueryTerm(p.question, normRuleStemLang),
 			"question: %q", p.question)
 	}
-	require.Equal(t, normTerm("организация", NormRuleStemLang), normQueryTerm("организация", NormRuleStemLang))
+	require.Equal(t, normTerm("организация", normRuleStemLang), normQueryTerm("организация", normRuleStemLang))
 }
 
 // The sets through the word search, with a server. A pair's document stands in a base of its own beside a record
@@ -153,8 +153,8 @@ func TestTheLangSetsThroughTheWordSearch(t *testing.T) {
 		var words sql.NullString
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
 			WHERE c.key = $1 AND k.ord = 0`, slug+"/notes/doc").Scan(&rule, &words))
-		assert.Equal(t, int16(NormRuleFirstTitle), rule, p.doc)
-		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, NormRuleStemLang)), "%s: %q", p.doc, words.String)
+		assert.Equal(t, int16(normRuleFirstTitle), rule, p.doc)
+		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, normRuleStemLang)), "%s: %q", p.doc, words.String)
 
 		questions := []struct {
 			text string
@@ -187,8 +187,8 @@ func TestTheSimilarWordsMeasureTheTermAlone(t *testing.T) {
 	s, _ := wordsStore(t)
 	ctx := t.Context()
 	s.SetNormalisedWords(true)
-	require.Equal(t, "anim animal", normQueryTerm("animal", NormRuleStemLang), "the word search's query gains a stem")
-	require.Equal(t, normTerm("animmal", NormRuleStemLang), s.normWordsOfTerm("animmal"))
+	require.Equal(t, "anim animal", normQueryTerm("animal", normRuleStemLang), "the word search's query gains a stem")
+	require.Equal(t, normTerm("animmal", normRuleStemLang), s.normWordsOfTerm("animmal"))
 	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
 	require.NoError(t, err)
 	writeNorm(t, s, b, "notes/doc", "animal", "The animal is here.")
@@ -213,14 +213,14 @@ func TestABaseOfTheRuleBeforeIsMadeAgainWithTheStemmers(t *testing.T) {
 			WHERE c.key = $1 AND k.ord = 0`, "kb/notes/one").Scan(&rule, &words))
 		return rule, words
 	}
-	underRule(s, NormRuleStem)
+	underRule(s, normRuleStem)
 	s.SetNormalisedWords(true)
 	writeNorm(t, s, b, "notes/one", "décisions", "Les décisions sont prises.")
 	rule, words := ruleAndWords()
-	assert.Equal(t, int16(NormRuleStem), rule)
+	assert.Equal(t, int16(normRuleStem), rule)
 	assert.True(t, strings.HasPrefix(words.String, "décisions"), words.String)
 
-	underRule(s, NormRuleStemArabic)
+	underRule(s, normRuleStemArabic)
 	assert.True(t, s.normWaiting.Load(), "until a statement says none does, a chunk is taken to wait")
 	hits, err := s.SearchFTS(ctx, "decision", in, 10)
 	require.NoError(t, err)
@@ -234,7 +234,7 @@ func TestABaseOfTheRuleBeforeIsMadeAgainWithTheStemmers(t *testing.T) {
 	assert.False(t, more)
 	assert.False(t, s.normWaiting.Load())
 	rule, words = ruleAndWords()
-	assert.Equal(t, int16(NormRuleStemArabic), rule)
+	assert.Equal(t, int16(normRuleStemArabic), rule)
 	assert.True(t, strings.HasPrefix(words.String, "decis"), words.String)
 	for _, q := range []string{"decision", "décision", "decisions"} {
 		hits, err = s.SearchFTS(ctx, q, in, 10)

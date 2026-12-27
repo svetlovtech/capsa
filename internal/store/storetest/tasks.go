@@ -13,7 +13,7 @@ import (
 )
 
 // Tasks is the suite of the tasks and their leases: the claim, the queue, the ranks, the notes and the handoff.
-func Tasks(t *testing.T, newStore Factory) {
+func Tasks(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("one of eight workers claims", func(t *testing.T) { claimRace(t, newStore(t)) })

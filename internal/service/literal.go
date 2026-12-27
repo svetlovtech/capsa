@@ -20,7 +20,7 @@ import (
 // character — a fragment of one line is what the tool finds.
 var ErrInvalidNeedle = errors.New("capsa: the needle must be 1 to 256 characters on one line")
 
-// ErrInvalidContext marks a context outside 0 to MaxGrepContext.
+// ErrInvalidContext marks a context outside 0 to maxGrepContext.
 var ErrInvalidContext = errors.New("capsa: context is 0 to 5 lines")
 
 // The bounds of a literal search, the tool's schema's: MaxNeedle characters
@@ -28,9 +28,9 @@ var ErrInvalidContext = errors.New("capsa: context is 0 to 5 lines")
 // page answers (0 asks for the default).
 const (
 	MaxNeedle        = 256
-	MaxGrepContext   = 5
-	DefaultGrepLimit = 20
-	MaxGrepLimit     = 100
+	maxGrepContext   = 5
+	defaultGrepLimit = 20
+	maxGrepLimit     = 100
 )
 
 // GrepQuery is one literal search.
@@ -39,9 +39,9 @@ type GrepQuery struct {
 	Needle string `json:"needle"`
 	// IgnoreCase folds the case of both sides.
 	IgnoreCase bool `json:"ignore_case"`
-	// Context is the lines before and after each match, 0 to MaxGrepContext.
+	// Context is the lines before and after each match, 0 to maxGrepContext.
 	Context int `json:"context"`
-	// Limit is the lines of a page, 1 to MaxGrepLimit; 0 is DefaultGrepLimit.
+	// Limit is the lines of a page, 1 to maxGrepLimit; 0 is defaultGrepLimit.
 	Limit int `json:"limit"`
 	// After continues from a page's position; nil is the start.
 	After *store.LiteralPos `json:"after"`
@@ -57,7 +57,7 @@ type GrepQuery struct {
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their
-// concepts' keys and their chunks — and Next, where a next page continues:
+// concepts' keys and their chunks — and next, where a next page continues:
 // nil when nothing follows.
 type GrepPage struct {
 	Matches []store.LiteralMatch `json:"matches"`
@@ -73,10 +73,10 @@ type GrepPage struct {
 // read answers ErrNoBundle, like an unknown one. The needle is a parameter
 // of the request: an error of the server carries its code, never its message.
 func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *GrepQuery) (*GrepPage, error) {
-	if err := ValidNeedle(q.Needle); err != nil {
+	if err := validNeedle(q.Needle); err != nil {
 		return nil, err
 	}
-	if q.Context < 0 || q.Context > MaxGrepContext {
+	if q.Context < 0 || q.Context > maxGrepContext {
 		return nil, fmt.Errorf("%w, not %d", ErrInvalidContext, q.Context)
 	}
 	b, err := s.bundle(ctx, slug)
@@ -92,21 +92,21 @@ func (s *Service) Grep(ctx context.Context, tok *store.Token, slug string, q *Gr
 	}
 	limit := q.Limit
 	if limit == 0 {
-		limit = DefaultGrepLimit
+		limit = defaultGrepLimit
 	}
 	if !q.Stale.Valid() {
 		return nil, ErrInvalidStale
 	}
-	limit = min(max(limit, 1), MaxGrepLimit)
+	limit = min(max(limit, 1), maxGrepLimit)
 	var skip store.LiteralPos
 	if q.After != nil {
 		skip = *q.After
 	}
-	// A stale filter reads four times the limit, and never past MaxGrepLimit:
+	// A stale filter reads four times the limit, and never past maxGrepLimit:
 	// staleness is under no index, so a line is kept or dropped here.
 	width := limit
 	if !q.Stale.None() {
-		width = min(limit*4, MaxGrepLimit)
+		width = min(limit*4, maxGrepLimit)
 	}
 	page, err := repo.SearchLiteral(ctx, b.Slug, store.LiteralQuery{Needle: q.Needle, IgnoreCase: q.IgnoreCase, Context: q.Context},
 		&store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, PathPrefix: q.PathPrefix, CreatedAfter: q.CreatedAfter, CreatedBefore: q.CreatedBefore},
@@ -144,7 +144,7 @@ func keepStaleLines(page *store.LiteralPage, keep store.StaleFilter, limit int, 
 
 // ValidNeedle reports whether a needle is looked for: 1 to MaxNeedle
 // characters (runes, as the schema counts them), none a control character.
-func ValidNeedle(needle string) error {
+func validNeedle(needle string) error {
 	n := utf8.RuneCountInString(needle)
 	if n < 1 || n > MaxNeedle {
 		return fmt.Errorf("%w, not %d", ErrInvalidNeedle, n)

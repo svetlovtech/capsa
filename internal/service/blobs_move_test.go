@@ -66,7 +66,7 @@ func TestAnExportIsTheSameBeforeAndAfterTheBlobsMove(t *testing.T) {
 	repo.(store.Files).SetFileStore(local)
 	moved, err := svc.MoveBlobsPass(t.Context(), 16)
 	require.NoError(t, err)
-	assert.Equal(t, BlobMoveResult{Moved: 1, Complete: true}, moved)
+	assert.Equal(t, blobMoveResult{Moved: 1, Complete: true}, moved)
 
 	_, err = svc.ExportBundle(t.Context(), "files", after, false)
 	require.NoError(t, err)

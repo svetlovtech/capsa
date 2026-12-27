@@ -16,7 +16,7 @@ import (
 // ConceptSource is a Document's source in the answer of its concept: the SHA-256 of the file as the
 // store names it, and the name of the reader that made the text — empty where the frontmatter names
 // none. The two are as the server parsed the frontmatter.
-type ConceptSource struct {
+type conceptSource struct {
 	SHA256 string `json:"sha256"`
 	Reader string `json:"reader"`
 }
@@ -25,16 +25,16 @@ type ConceptSource struct {
 // Document and its frontmatter carries a well-formed x-capsa-source-sha256 — 64 lower-case hex
 // characters, as a source is named by it. The sum is the source's hash, and the reader is what
 // x-capsa-source-reader names. Any other concept, and a Document whose key is not a hash, names none.
-func DocumentSource(c *okf.Concept) (ConceptSource, bool) {
+func DocumentSource(c *okf.Concept) (conceptSource, bool) {
 	if c.Type != okf.DocumentType {
-		return ConceptSource{}, false
+		return conceptSource{}, false
 	}
 	sum, _ := c.Frontmatter[okf.SourceSHAKey].(string)
 	if !validSourceHash(sum) {
-		return ConceptSource{}, false
+		return conceptSource{}, false
 	}
 	reader, _ := c.Frontmatter[okf.SourceReaderKey].(string)
-	return ConceptSource{SHA256: sum, Reader: reader}, true
+	return conceptSource{SHA256: sum, Reader: reader}, true
 }
 
 // validSourceHash says whether sum is a SHA-256 as a source is named: 64 lower-case hex characters.
@@ -52,7 +52,7 @@ func validSourceHash(sum string) bool {
 
 // sourceAnswered is a stored concept's source for the answer of the concept: the rule asked of its
 // file as the server parses it. A file that does not parse names none.
-func sourceAnswered(c *store.Concept) *ConceptSource {
+func sourceAnswered(c *store.Concept) *conceptSource {
 	parsed, err := okf.ParseConcept(c.Path, path.Dir(c.Path), []byte(c.Content))
 	if err != nil {
 		return nil

@@ -502,9 +502,9 @@ func TestToolGroups(t *testing.T) {
 		env  string
 		want []string
 	}{
-		"memory only":    {GroupMemory, memory},
+		"memory only":    {groupMemory, memory},
 		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:14:14]), toolOKFLint, toolMemoryHealth, toolMemoryWhoami)},
-		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
+		groupCore:        {groupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
 		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryContext, toolMemoryGet, toolFile, toolMemoryLinks, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolAttach, toolMemoryDeprecate, toolMemoryMove, toolMemoryMerge, toolMemoryRestore,
 			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
@@ -528,12 +528,12 @@ func TestToolGroups(t *testing.T) {
 	}
 	// Nothing given: every group, twenty-one tools.
 	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 22)
-	all, err := ParseGroups("")
+	all, err := parseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
-	_, err = ParseGroups("memory,notes")
+	_, err = parseGroups("memory,notes")
 	require.ErrorContains(t, err, `unknown tool group "notes"`)
-	_, err = ParseGroups("memory,skills")
+	_, err = parseGroups("memory,skills")
 	require.Error(t, err, "the group that left with Skills is an unknown one")
 	require.ErrorContains(t, err, `unknown tool group "skills"`)
 	assert.ErrorContains(t, err, "removed")
@@ -1108,7 +1108,7 @@ func TestHealthTool(t *testing.T) {
 	writeOnly, _, err := f.svc.Tokens().CreateToken(t.Context(), testCompany, "write-only", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	assert.Contains(t, f.endpoint(t, writeOnly).fails(toolMemoryHealth, `{}`), `this token (write-only) has no "read" scope`)
-	nolint := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory}})), token: f.plain[tokenAdmin]}
+	nolint := &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, Groups: []string{groupMemory}})), token: f.plain[tokenAdmin]}
 	assert.NotContains(t, mustNames(t, nolint), toolMemoryHealth)
 	status, unknown := nolint.rpc("tools/call", `{"name":"`+toolMemoryHealth+`","arguments":{}}`)
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -1638,19 +1638,19 @@ func TestTaskListCarriesRank(t *testing.T) {
 // upgrade, new instructions) from the one it cached — without a tools/list.
 func TestWhoamiTellsTheCatalog(t *testing.T) {
 	f := newFixture(t)
-	base := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	base := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{groupMemory}})
 	who := f.served(t, base, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)
 	assert.Equal(t, baseVersion, who[keyVersion])
 	hash, _ := who["catalog_hash"].(string)
 	require.Len(t, hash, 16, "eight bytes in hex")
 	// The same inputs: the same hash. A changed version, instructions or
 	// groups: another one.
-	same := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	same := New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{groupMemory}})
 	assert.Equal(t, hash, f.served(t, same, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)["catalog_hash"])
 	for name, srv := range map[string]*Server{
-		keyVersion:      New(f.svc, &Options{Version: "1.2.4", Instructions: "a", Groups: []string{GroupMemory}}),
-		keyInstructions: New(f.svc, &Options{Version: baseVersion, Instructions: "b", Groups: []string{GroupMemory}}),
-		"groups":        New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory, "lint"}}),
+		keyVersion:      New(f.svc, &Options{Version: "1.2.4", Instructions: "a", Groups: []string{groupMemory}}),
+		keyInstructions: New(f.svc, &Options{Version: baseVersion, Instructions: "b", Groups: []string{groupMemory}}),
+		"groups":        New(f.svc, &Options{Version: baseVersion, Instructions: "a", Groups: []string{groupMemory, "lint"}}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.NotEqual(t, hash, f.served(t, srv, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)["catalog_hash"])
@@ -3034,7 +3034,7 @@ func TestMemoryMoveRefusesAsTheDoorDoes(t *testing.T) {
 // as every tool of a group the configuration leaves out.
 func TestMemoryMoveIsUnknownOutsideItsGroup(t *testing.T) {
 	f := newFixture(t)
-	core := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupCore}})
+	core := New(f.svc, &Options{Version: testVersion, Groups: []string{groupCore}})
 	e := &endpoint{t: t, url: served(t, core), token: f.plain[tokenAdmin]}
 	assert.NotContains(t, mustNames(t, e), toolMemoryMove)
 	status, unknown := e.rpc("tools/call", `{"name":"`+toolMemoryMove+`","arguments":{"bundle":"ops","path":"notes/a","to":"notes/b"}}`)
@@ -3110,7 +3110,7 @@ func TestMemoryMergeRefusesAsTheDoorDoes(t *testing.T) {
 // as every tool of a group the configuration leaves out.
 func TestMemoryMergeIsUnknownOutsideItsGroup(t *testing.T) {
 	f := newFixture(t)
-	core := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupCore}})
+	core := New(f.svc, &Options{Version: testVersion, Groups: []string{groupCore}})
 	e := &endpoint{t: t, url: served(t, core), token: f.plain[tokenAdmin]}
 	assert.NotContains(t, mustNames(t, e), toolMemoryMerge)
 	status, unknown := e.rpc("tools/call", `{"name":"`+toolMemoryMerge+`","arguments":{"bundle":"ops","keep":"notes/a","drop":"notes/b"}}`)

@@ -16,7 +16,7 @@ import (
 // same statement for the concepts a status stands at — the deprecated ones, a status outside the vocabulary never.
 //
 //nolint:thelper // a test run as the body of its own subtest, as the family's lifted tests are
-func listConceptPathsIsTheFiltersListing(t *testing.T, newStore Factory) {
+func listConceptPathsIsTheFiltersListing(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")

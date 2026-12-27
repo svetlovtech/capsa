@@ -53,7 +53,7 @@ func (f *Files) Put(name string, data []byte) (bool, error) {
 // SourceOf is the hash a name of an export carries a Document's source under — files/<sha256> — and false
 // for any other name.
 func SourceOf(name string) (string, bool) {
-	sum, ok := strings.CutPrefix(name, SourceDir+"/")
+	sum, ok := strings.CutPrefix(name, sourceDir+"/")
 	if !ok || !validSourceHash(sum) {
 		return "", false
 	}
@@ -64,7 +64,7 @@ func SourceOf(name string) (string, bool) {
 // writes one: size bytes of r under files/<sha256>, left alone when the one there has the hash's bytes. It
 // says whether a file was written. Any other name is refused before a byte is read — the reader of an
 // archive hands a name from the network to it.
-func PutSource(root *os.Root, name string, size int64, r io.Reader) (bool, error) {
+func putSource(root *os.Root, name string, size int64, r io.Reader) (bool, error) {
 	sum, ok := SourceOf(name)
 	if !ok {
 		return false, fmt.Errorf("export %s: not a source's name", name)
@@ -72,9 +72,9 @@ func PutSource(root *os.Root, name string, size int64, r io.Reader) (bool, error
 	return writeSource(root, sum, size, r, true)
 }
 
-// PutSource is PutSource under the directory of these files.
+// PutSource is putSource under the directory of these files.
 func (f *Files) PutSource(name string, size int64, r io.Reader) (bool, error) {
-	return PutSource(f.root, name, size, r)
+	return putSource(f.root, name, size, r)
 }
 
 // index writes index.md as the archive has it — left alone when the one there has the same bytes — with

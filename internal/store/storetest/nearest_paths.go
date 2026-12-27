@@ -11,7 +11,7 @@ import (
 
 // NearestPaths is the suite of the read that answers the paths of a bundle nearest to a path: a mistyped one
 // answers its source first with a score, a path unlike any answers none, and another bundle is never read.
-func NearestPaths(t *testing.T, newStore Factory) {
+func NearestPaths(t *testing.T, newStore factory) {
 	t.Helper()
 
 	seed := func(t *testing.T, r store.Store, slug string) *store.Bundle {

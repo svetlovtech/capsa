@@ -51,8 +51,8 @@ func ParseTimeBound(s string) (time.Time, error) {
 
 const (
 	// ModeHybrid is the search's default: both legs asked at once, their answers fused by
-	// reciprocal rank (FuseRRF, k = RRFK).
-	ModeHybrid = "hybrid"
+	// reciprocal rank (FuseRRF, k = rRFK).
+	modeHybrid = "hybrid"
 	ModeVector = "vector"
 	ModeWord   = "word"
 	// modeFTS is what an answer calls the word search — Result.Mode and the query log's row.
@@ -134,7 +134,7 @@ type Hit struct {
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
 	// Snippet is one or two lines of the chunk about the match, made of the chunk's text by no model
-	// (Snippet); empty when the chunk is. The key is always in a hit, as links, tags and updated are.
+	// (snippet); empty when the chunk is. The key is always in a hit, as links, tags and updated are.
 	Snippet string `json:"snippet"`
 	// Links is how many links the concept has in the link graph, both ways: 0 when it has none.
 	Links int `json:"links"`
@@ -377,7 +377,7 @@ func (q *Query) textOf() (text string, cutFrom int, err error) {
 	if text == "" {
 		return "", 0, ErrInvalidQuery
 	}
-	if q.Mode != "" && q.Mode != ModeHybrid && q.Mode != ModeVector && q.Mode != ModeWord {
+	if q.Mode != "" && q.Mode != modeHybrid && q.Mode != ModeVector && q.Mode != ModeWord {
 		return "", 0, ErrInvalidMode
 	}
 	return text, cutFrom, nil

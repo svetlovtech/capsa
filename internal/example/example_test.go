@@ -20,7 +20,7 @@ const smoke = "../../testdata/smoke"
 // and byte for byte: the two are one bundle, and neither moves without the
 // other.
 func TestBundleIsTheSmokeBundle(t *testing.T) {
-	require.Equal(t, treeOf(t, os.DirFS(smoke)), treeOf(t, Bundle))
+	require.Equal(t, treeOf(t, os.DirFS(smoke)), treeOf(t, bundle))
 }
 
 // treeOf is every file of a tree with its bytes, by its slash-separated path.
@@ -70,8 +70,8 @@ func TestWriteLintsClean(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "nested", "kb")
 	n, err := Write(dir)
 	require.NoError(t, err)
-	assert.Equal(t, len(treeOf(t, Bundle)), n)
-	assert.Equal(t, treeOf(t, Bundle), treeOf(t, os.DirFS(dir)))
+	assert.Equal(t, len(treeOf(t, bundle)), n)
+	assert.Equal(t, treeOf(t, bundle), treeOf(t, os.DirFS(dir)))
 
 	bundle, err := okf.ScanBundle(dir)
 	require.NoError(t, err)

@@ -24,24 +24,24 @@ type Scored struct {
 	Source     string          `json:"source,omitempty"`
 	Answerable int             `json:"answerable"`
 	Negative   int             `json:"negative"`
-	Metrics    Figures         `json:"metrics"`
-	ByCategory []CategoryScore `json:"by_category"`
+	Metrics    figures         `json:"metrics"`
+	ByCategory []categoryScore `json:"by_category"`
 	Rank       map[string]int  `json:"rank"`
 	// Modes counts, over a kept answer's questions, the mode each answer came in as the tool reported it.
 	Modes map[string]int `json:"modes,omitempty"`
 	// Split is the figures over dev, over holdout and over the whole set
 	// against a split file (--split): nil for a document scored without one.
-	Split *Columns `json:"split,omitempty"`
+	Split *columns `json:"split,omitempty"`
 	// Arm is the arm a run's JSON names — its search mode and its reranker — as a gate matches it: nil for
 	// a scored hit list, which names none.
-	Arm *Arm `json:"arm,omitempty"`
+	Arm *arm `json:"arm,omitempty"`
 	// Gate is the gate file the run was run under (run --gate): nil without one and for a scored hit list.
-	Gate *GateRecord `json:"gate,omitempty"`
+	Gate *gateRecord `json:"gate,omitempty"`
 	// Passage is the figures by passage — nil for a document that judged none, and then a comparison
 	// reads no passage of it.
 	Passage *PassageFigures `json:"passage,omitempty"`
 
-	// column says the document is one column of a split (OnHoldout): no negative is counted in it.
+	// column says the document is one column of a split (onHoldout): no negative is counted in it.
 	column bool
 }
 
@@ -51,22 +51,22 @@ const DefaultMaxDrop = 1.0
 
 var (
 	// ErrNotScored: a file that is not a document of `capsa eval`, or one without the rank of every answerable question.
-	ErrNotScored = errors.New("capsa eval: not a document of capsa eval")
+	errNotScored = errors.New("capsa eval: not a document of capsa eval")
 	// ErrDifferentQuestions: two documents that scored different questions.
-	ErrDifferentQuestions = errors.New("capsa eval: the two documents scored different questions")
+	errDifferentQuestions = errors.New("capsa eval: the two documents scored different questions")
 )
 
 // ScoreKept scores a kept answer in the runner's shape over a question set: the document a comparison
 // reads, as a run's JSON does. Source names the hit list.
 func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) (*Scored, error) {
-	s, err := Score(qs, arm)
+	s, err := score(qs, arm)
 	if err != nil {
 		return nil, err
 	}
 	doc := &Scored{
-		Schema: Schema, At: at, Source: source,
+		Schema: schema, At: at, Source: source,
 		Answerable: s.Answerable, Negative: s.Negative,
-		Metrics:    Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned},
+		Metrics:    figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned},
 		ByCategory: s.ByCategory, Rank: s.Ranks, Passage: s.Passage, Modes: map[string]int{},
 	}
 	for _, h := range arm {
@@ -89,13 +89,13 @@ func LoadScored(path string) (*Scored, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		// The worded error is joined as text: a document's syntax error is
 		// ErrNotScored's to name, and no caller unwraps a character of it.
-		return nil, fmt.Errorf("%w: %s", ErrNotScored, shapeError(filepath.Base(path), err).Error())
+		return nil, fmt.Errorf("%w: %s", errNotScored, shapeError(filepath.Base(path), err).Error())
 	}
 	switch {
-	case doc.Schema != Schema:
-		return nil, fmt.Errorf("%w: %s (schema %d; this binary reads %d)", ErrNotScored, filepath.Base(path), doc.Schema, Schema)
+	case doc.Schema != schema:
+		return nil, fmt.Errorf("%w: %s (schema %d; this binary reads %d)", errNotScored, filepath.Base(path), doc.Schema, schema)
 	case len(doc.Rank) == 0 || len(doc.Rank) != doc.Answerable:
-		return nil, fmt.Errorf("%w: %s carries the rank of %d questions and says %d answerable — score it first", ErrNotScored, filepath.Base(path), len(doc.Rank), doc.Answerable)
+		return nil, fmt.Errorf("%w: %s carries the rank of %d questions and says %d answerable — score it first", errNotScored, filepath.Base(path), len(doc.Rank), doc.Answerable)
 	}
 	return &doc, nil
 }
@@ -121,28 +121,28 @@ type Comparison struct {
 	// Metrics is every metric with its difference, after less before.
 	Metrics []MetricDiff `json:"metrics"`
 	// ByCategory is R@5 by category with its difference, for the categories both documents name.
-	ByCategory []CategoryDiff `json:"by_category"`
+	ByCategory []categoryDiff `json:"by_category"`
 	// Paired is, at each cut, how many questions are within it in both documents, in the before one alone and in the after one alone.
-	Paired []Paired `json:"paired"`
+	Paired []paired `json:"paired"`
 	// RankChanged is how many questions have another rank.
 	RankChanged int  `json:"rank_changed"`
-	Drop        Drop `json:"drop"`
+	Drop        drop `json:"drop"`
 	// MaxDrop is the most a run may drop, in questions (--max-drop-r5); Regression says whether it did.
 	MaxDrop    float64 `json:"max_drop_questions"`
 	Regression bool    `json:"regression"`
 	// Holdout is the same comparison over the holdout's questions alone
-	// (OnHoldout): nil without a split. The gate is its verdict when it is there.
+	// (onHoldout): nil without a split. The gate is its verdict when it is there.
 	Holdout *Comparison `json:"holdout,omitempty"`
 	// Split is the split the holdout was read by — on the holdout's own comparison alone.
 	Split string `json:"split,omitempty"`
 	// Judged is the verdict of a gate file on the holdout's comparison (Judge): nil without one.
-	Judged *GateVerdict `json:"gate,omitempty"`
+	Judged *gateVerdict `json:"gate,omitempty"`
 	// Passage is every figure by passage with its difference, when both documents were judged by
 	// passage; nil otherwise. The gate reads none of them.
 	Passage []MetricDiff `json:"passage,omitempty"`
 	// PassageJudged is how many examples each document's figures by passage are read over, when both
 	// carry them.
-	PassageJudged *PassageJudged `json:"passage_judged,omitempty"`
+	PassageJudged *passageJudged `json:"passage_judged,omitempty"`
 	// WrongExcerptBefore and WrongExcerptAfter are the ids — sorted, alone — of the questions whose
 	// right file is among the first five and opens a wrong excerpt there, in each document: nil for one
 	// that was not judged by passage.
@@ -151,7 +151,7 @@ type Comparison struct {
 }
 
 // PassageJudged is the count of the examples judged by passage in each of the two documents.
-type PassageJudged struct {
+type passageJudged struct {
 	Before int `json:"before"`
 	After  int `json:"after"`
 }
@@ -165,7 +165,7 @@ type MetricDiff struct {
 }
 
 // CategoryDiff is R@5 of one category in the two documents.
-type CategoryDiff struct {
+type categoryDiff struct {
 	Category string  `json:"category"`
 	Before   float64 `json:"before"`
 	After    float64 `json:"after"`
@@ -174,7 +174,7 @@ type CategoryDiff struct {
 }
 
 // Paired is one cut's counts: both · only the before · only the after.
-type Paired struct {
+type paired struct {
 	Cut        int `json:"cut"`
 	Both       int `json:"both"`
 	OnlyBefore int `json:"only_before"`
@@ -184,7 +184,7 @@ type Paired struct {
 // Drop is what the after-document lost, in questions: R@5 by the questions
 // that left its first five and were not replaced; MRR@10 by the reciprocal
 // rank lost — a question at rank 1 being one, at rank 5 a fifth.
-type Drop struct {
+type drop struct {
 	R5    int     `json:"R@5_questions"`
 	MRR10 float64 `json:"MRR@10_questions"`
 }
@@ -196,16 +196,16 @@ var cuts = [3]int{1, 5, 10}
 // questions, by id — a comparison of different questions says nothing. The names are the files', for the document.
 func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, error) {
 	if len(before.Rank) != len(after.Rank) || !slices.Equal(slices.Sorted(maps.Keys(before.Rank)), slices.Sorted(maps.Keys(after.Rank))) {
-		return nil, fmt.Errorf("%w: %s and %s, %d ids in both", ErrDifferentQuestions, beforeName, afterName, common(before.Rank, after.Rank))
+		return nil, fmt.Errorf("%w: %s and %s, %d ids in both", errDifferentQuestions, beforeName, afterName, common(before.Rank, after.Rank))
 	}
-	c := &Comparison{Schema: Schema, Before: beforeName, After: afterName, Answerable: before.Answerable}
+	c := &Comparison{Schema: schema, Before: beforeName, After: afterName, Answerable: before.Answerable}
 	c.Metrics = metricDiffs(before, after)
 	c.ByCategory = categoryDiffs(before, after)
 	c.Passage = passageDiffs(before, after)
 	if c.Passage != nil {
-		c.PassageJudged = &PassageJudged{Before: before.Passage.Judged, After: after.Passage.Judged}
+		c.PassageJudged = &passageJudged{Before: before.Passage.Judged, After: after.Passage.Judged}
 	}
-	c.WrongExcerptBefore, c.WrongExcerptAfter = WrongExcerpt(before), WrongExcerpt(after)
+	c.WrongExcerptBefore, c.WrongExcerptAfter = wrongExcerpt(before), wrongExcerpt(after)
 	c.pair(before, after)
 	return c, nil
 }
@@ -252,15 +252,15 @@ func metricDiffs(before, after *Scored) []MetricDiff {
 }
 
 // categoryDiffs is R@5 by category for the categories both documents have, in before's order.
-func categoryDiffs(before, after *Scored) []CategoryDiff {
-	afterBy := make(map[string]CategoryScore, len(after.ByCategory))
+func categoryDiffs(before, after *Scored) []categoryDiff {
+	afterBy := make(map[string]categoryScore, len(after.ByCategory))
 	for _, cat := range after.ByCategory {
 		afterBy[cat.Category] = cat
 	}
-	var out []CategoryDiff
+	var out []categoryDiff
 	for _, b := range before.ByCategory {
 		if a, ok := afterBy[b.Category]; ok {
-			out = append(out, CategoryDiff{Category: b.Category, Before: b.R5, After: a.R5, Diff: difference(a.R5, b.R5, 1), N: b.N})
+			out = append(out, categoryDiff{Category: b.Category, Before: b.R5, After: a.R5, Diff: difference(a.R5, b.R5, 1), N: b.N})
 		}
 	}
 	return out
@@ -287,9 +287,9 @@ func (c *Comparison) pair(before, after *Scored) {
 		}
 	}
 	for i, k := range cuts {
-		c.Paired = append(c.Paired, Paired{Cut: k, Both: both[i], OnlyBefore: withinBefore[i] - both[i], OnlyAfter: withinAfter[i] - both[i]})
+		c.Paired = append(c.Paired, paired{Cut: k, Both: both[i], OnlyBefore: withinBefore[i] - both[i], OnlyAfter: withinAfter[i] - both[i]})
 	}
-	c.Drop = Drop{R5: withinBefore[1] - withinAfter[1], MRR10: rounded(reciprocal[0]-reciprocal[1], 3)}
+	c.Drop = drop{R5: withinBefore[1] - withinAfter[1], MRR10: rounded(reciprocal[0]-reciprocal[1], 3)}
 }
 
 // OnHoldout sets the same comparison over the holdout's questions alone, by a split: the paired
@@ -305,7 +305,7 @@ func (c *Comparison) OnHoldout(split *Split, before, after *Scored, maxDrop floa
 	if err != nil {
 		return fmt.Errorf("%s: %w", c.After, err)
 	}
-	hold, err := Compare(OnHoldout(before, split, cb), OnHoldout(after, split, ca), c.Before, c.After)
+	hold, err := Compare(onHoldout(before, split, cb), onHoldout(after, split, ca), c.Before, c.After)
 	if err != nil {
 		return err
 	}

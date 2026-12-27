@@ -187,7 +187,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 		refuseStream(w, req.ID, eventsError(codeForbidden, map[string]string{"reason": "read scope"}))
 		return
 	}
-	if req.Params.Name != EventMemoryChanged {
+	if req.Params.Name != eventMemoryChanged {
 		refuseStream(w, req.ID, eventsError(codeNotFound, map[string]string{"kind": "event"}))
 		return
 	}

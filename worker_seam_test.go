@@ -19,14 +19,14 @@ import (
 
 // The tasks' two passes are the plugin's rows behind Passes — main_test.go attaches the plugin: each carries
 // its plugin, set by the root from the registry's entry, and a bound of a minute, and the entry's extension
-// answers worker.Passes. A unit test: the list is built from a Server that started nothing.
+// answers worker.Passes. A unit test: the list is built from a server that started nothing.
 func TestTheTasksPassesAreThePluginsRows(t *testing.T) {
 	ext, ok := plugin.Extension(plugin.Tasks.ID)
 	require.True(t, ok, "the Tasks plugin is attached (main_test.go)")
 	_, ok = ext.(worker.Passes)
 	assert.True(t, ok, "the extension answers worker.Passes")
 
-	all := (&Server{}).allPasses(true)
+	all := (&server{}).allPasses(true)
 	janitor, ranks := passNamed(t, all, "release-expired-tasks"), passNamed(t, all, "fill-task-ranks")
 	for _, p := range []workerPass{janitor, ranks} {
 		assert.Equal(t, plugin.Tasks.ID, p.Plugin, p.Name)
@@ -44,7 +44,7 @@ func TestTheTasksPassesLeaveTheListWithTheEntry(t *testing.T) {
 	require.NoError(t, plugin.Attach(plugin.Tasks.ID, nil))
 	t.Cleanup(func() { require.NoError(t, plugin.Attach(plugin.Tasks.ID, ext)) })
 
-	s := &Server{embed: embedtest.NewFake(store.VectorDim)}
+	s := &server{embed: embedtest.NewFake(store.VectorDim)}
 	assert.Equal(t, []string{"expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
 		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins",
 		"relink-at-start", "note-no-user", "make-normalised-words", "move-blobs", "index"}, passNames(s.allPasses(true)), "the others stand in their order")
@@ -72,7 +72,7 @@ func TestAnExtensionsRowsStandAtTheirPlaces(t *testing.T) {
 	require.NoError(t, plugin.Register(plugin.Info{ID: "places", Title: "Places", Default: true, Section: "/"}, &placesPasses{}))
 	t.Cleanup(func() { plugin.Unregister("places") })
 
-	s := &Server{embed: embedtest.NewFake(store.VectorDim)}
+	s := &server{embed: embedtest.NewFake(store.VectorDim)}
 	all := s.allPasses(true)
 	names := passNames(all)
 	assert.Equal(t, []string{"release-expired-tasks", "fake-head", "expire-sessions"}, names[:3], "the janitors' block: before every core row")

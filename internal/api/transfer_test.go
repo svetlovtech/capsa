@@ -278,7 +278,7 @@ func importRow(t *testing.T, f *v1Fix, slug string) store.Change {
 // concepts lists a bundle's concepts through the door.
 func concepts(t *testing.T, f *v1Fix, slug string) []any {
 	t.Helper()
-	r := call(t, f.h, http.MethodGet, V1Prefix+"/bundles/"+slug+"/concepts", f.full, "")
+	r := call(t, f.h, http.MethodGet, v1Prefix+"/bundles/"+slug+"/concepts", f.full, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	list, _ := r.obj()["concepts"].([]any)
 	return list
@@ -349,13 +349,13 @@ func newBundle(t *testing.T, f *v1Fix, slug string) {
 // importOverHTTP is an import through /api/v1: the entries as an archive, under the query asked.
 func importOverHTTP(t *testing.T, f *v1Fix, slug, query string, entries ...zEntry) rawResp {
 	t.Helper()
-	return callBytes(t, f.h, http.MethodPost, V1Prefix+"/bundles/"+slug+"/import"+query, f.full, mimeGzip, archiveOf(t, entries...))
+	return callBytes(t, f.h, http.MethodPost, v1Prefix+"/bundles/"+slug+"/import"+query, f.full, mimeGzip, archiveOf(t, entries...))
 }
 
 // exportOverHTTP is an export through /api/v1, whole, or with since when it is not negative.
 func exportOverHTTP(t *testing.T, f *v1Fix, slug string, since int64) rawResp {
 	t.Helper()
-	path := V1Prefix + "/bundles/" + slug + "/export"
+	path := v1Prefix + "/bundles/" + slug + "/export"
 	if since >= 0 {
 		path += "?since=" + strconv.FormatInt(since, 10)
 	}
@@ -387,7 +387,7 @@ func TestV1ExportRefusesACollision(t *testing.T) {
 
 	for name, query := range map[string]string{"whole": "", "with since": "?since=0"} {
 		t.Run(name, func(t *testing.T) {
-			r := callBytes(t, f.h, http.MethodGet, V1Prefix+"/bundles/"+slugOps+"/export"+query, f.full, "", nil)
+			r := callBytes(t, f.h, http.MethodGet, v1Prefix+"/bundles/"+slugOps+"/export"+query, f.full, "", nil)
 			require.Equal(t, http.StatusConflict, r.status, string(r.body))
 			assert.Equal(t, mimeJSON, r.contentType, "no archive: an error with its detail")
 			assert.Contains(t, string(r.body), source+": a directory stands where a Document's source goes")
@@ -418,7 +418,7 @@ func TestV1TransferIsTheLocalOne(t *testing.T) {
 			_, err = f.svc.ExportBundle(t.Context(), b.local, local, false)
 			require.NoError(t, err)
 
-			in := callBytes(t, f.h, http.MethodPost, V1Prefix+"/bundles/"+b.remote+"/import", f.full, mimeGzip, archiveOf(t, filesOf(dirFiles(t, b.dir))...))
+			in := callBytes(t, f.h, http.MethodPost, v1Prefix+"/bundles/"+b.remote+"/import", f.full, mimeGzip, archiveOf(t, filesOf(dirFiles(t, b.dir))...))
 			require.Equal(t, http.StatusOK, in.status, string(in.body))
 			out := exportOverHTTP(t, &f, b.remote, -1)
 
@@ -484,7 +484,7 @@ func TestV1ExportSince(t *testing.T) {
 	before := feedHead(t, &f, "step")
 	changed := "---\ntype: How-to\ntitle: Deploy Harbor\ndescription: The steps, once more.\n---\n\n# Deploy Harbor\n\n1. Start it again.\n"
 	for _, slug := range []string{"step", "step-local"} {
-		r := call(t, f.h, http.MethodPut, V1Prefix+"/bundles/"+slug+"/concepts/guides/deploy/harbor", f.full, `{"content":`+strconv.Quote(changed)+`}`)
+		r := call(t, f.h, http.MethodPut, v1Prefix+"/bundles/"+slug+"/concepts/guides/deploy/harbor", f.full, `{"content":`+strconv.Quote(changed)+`}`)
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 	}
 	out := exportOverHTTP(t, &f, "step", since)
@@ -529,7 +529,7 @@ func TestV1ImportRefused(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	f := newV1Fix(t)
 	newBundle(t, &f, "gate")
-	path := V1Prefix + "/bundles/gate/import"
+	path := v1Prefix + "/bundles/gate/import"
 	clean := file("notes/clean.md", "---\ntype: Note\ntitle: Clean\ndescription: A kept note.\n---\n\n# Clean\n\nText.\n")
 	line := "ghp_" +
 		"A1b2A1b2A1b2A1b2A1b2A1b2A1b2"
@@ -609,7 +609,7 @@ func TestV1TransferRestriction(t *testing.T) {
 	in := archiveOf(t, file("howto/x.md", "Деплой\n"))
 	var answers [2][2]rawResp
 	for i, slug := range []string{"else", "ghost"} {
-		path := V1Prefix + "/bundles/" + slug
+		path := v1Prefix + "/bundles/" + slug
 		answers[i][0] = callBytes(t, f.h, http.MethodPost, path+"/import", f.other, mimeGzip, in)
 		answers[i][1] = callBytes(t, f.h, http.MethodGet, path+"/export", f.other, "", nil)
 	}
@@ -619,7 +619,7 @@ func TestV1TransferRestriction(t *testing.T) {
 	assert.Equal(t, string(answers[1][0].body), strings.Replace(string(answers[0][0].body), "else", "ghost", 1), "a foreign bundle answers as an unknown one: the import")
 	assert.Equal(t, string(answers[1][1].body), strings.Replace(string(answers[0][1].body), "else", "ghost", 1), "a foreign bundle answers as an unknown one: the export")
 	// Through the admin API the same archive is exported.
-	assert.Equal(t, http.StatusOK, callBytes(t, f.h, http.MethodGet, Prefix+"/bundles/ops/export", f.admin, "", nil).status)
+	assert.Equal(t, http.StatusOK, callBytes(t, f.h, http.MethodGet, prefix+"/bundles/ops/export", f.admin, "", nil).status)
 }
 
 // TestV1ImportPruneNeedsYes: a prune that would take more than a tenth of what an import gave is refused

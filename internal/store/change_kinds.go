@@ -31,8 +31,8 @@ const (
 	ActionTaskLeaseSoon = "task.lease_soon"
 	// task.reorder is ActionTaskReorder and task.note is ActionTaskNote, beside their families.
 
-	ActionSkillPut          = "skill.put"
-	ActionSkillReplaceFiles = "skill.replace_files"
+	actionSkillPut          = "skill.put"
+	actionSkillReplaceFiles = "skill.replace_files"
 
 	ActionBundleImport       = "bundle.import"
 	ActionBundleImportSkills = "bundle.import_skills"
@@ -141,7 +141,7 @@ var changeActions = []string{
 	ActionFileFetch, ActionConnectionCreate, ActionConnectionUpdate, ActionConnectionDelete, ActionConnectionSync,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
 	ActionTaskCancel, ActionTaskReopen, ActionTaskAssign, ActionTaskReceipt, ActionTaskReorder, ActionTaskLeaseSoon,
-	ActionSkillPut, ActionSkillReplaceFiles,
+	actionSkillPut, actionSkillReplaceFiles,
 	ActionBundleImport, ActionBundleImportSkills, ActionBundleDelete, ActionBundleMigrate,
 	ActionPluginEnable, ActionPluginDisable,
 }

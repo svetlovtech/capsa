@@ -72,9 +72,9 @@ func withPassword(u string) string {
 }
 
 // refusedBy is the answer of a fetch that was refused for its address, when it was; "" when it was not.
-func refusedBy(t *testing.T, err error) *AddressError {
+func refusedBy(t *testing.T, err error) *addressError {
 	t.Helper()
-	var refused *AddressError
+	var refused *addressError
 	require.ErrorAs(t, err, &refused, "the fetch is refused for an address")
 	assert.ErrorContains(t, err, EnvAllow, "a refused address names the setting")
 	return refused
@@ -261,7 +261,7 @@ func TestRedirects(t *testing.T) {
 		s := fixture(t, chain(&hits, 9))
 		res, err := Fetch(context.Background(), s.URL+"/0", allowed(t, s))
 		require.Nil(t, res)
-		require.ErrorIs(t, err, ErrRedirects)
+		require.ErrorIs(t, err, errRedirects)
 		assert.EqualValues(t, 4, hits.Load(), "the first and three redirects were asked; the target of the fourth never")
 	})
 	t.Run("to a private hop", func(t *testing.T) {
@@ -279,7 +279,7 @@ func TestRedirects(t *testing.T) {
 		}))
 		res, err := Fetch(context.Background(), s.URL+"/away", allowed(t, s))
 		require.Nil(t, res)
-		require.ErrorIs(t, err, ErrScheme)
+		require.ErrorIs(t, err, errScheme)
 	})
 	t.Run("to an address with a password", func(t *testing.T) {
 		s := fixture(t, hello(&atomic.Int32{}))
@@ -289,7 +289,7 @@ func TestRedirects(t *testing.T) {
 		// The password is the fixture's own, and the answer must not carry it.
 		res, err := Fetch(context.Background(), away.URL+"/away", allowed(t, away))
 		require.Nil(t, res)
-		require.ErrorIs(t, err, ErrUserInfo)
+		require.ErrorIs(t, err, errUserInfo)
 		assert.NotContains(t, err.Error(), "private-word")
 	})
 }
@@ -358,7 +358,7 @@ func TestTheAnswer(t *testing.T) {
 		}))
 		res, err := Fetch(context.Background(), s.URL+"/spec.txt", allowed(t, s))
 		require.Nil(t, res)
-		var status *StatusError
+		var status *statusError
 		require.ErrorAs(t, err, &status)
 		assert.Equal(t, http.StatusNotFound, status.Code)
 	})
@@ -366,13 +366,13 @@ func TestTheAnswer(t *testing.T) {
 		s := fixture(t, hello(&atomic.Int32{}))
 		res, err := Fetch(context.Background(), s.URL+"/", allowed(t, s))
 		require.Nil(t, res)
-		require.ErrorIs(t, err, ErrNoName)
+		require.ErrorIs(t, err, errNoName)
 	})
 	t.Run("a scheme that is not http's", func(t *testing.T) {
 		for _, raw := range []string{"ftp://93.184.216.34/spec.txt", "file:///etc/hosts", "spec.txt", ""} {
 			res, err := Fetch(context.Background(), raw, Options{})
 			require.Nil(t, res, raw)
-			assert.ErrorIs(t, err, ErrScheme, raw)
+			assert.ErrorIs(t, err, errScheme, raw)
 		}
 	})
 	t.Run("a user and a password", func(t *testing.T) {
@@ -380,7 +380,7 @@ func TestTheAnswer(t *testing.T) {
 		s := fixture(t, hello(&hits))
 		res, err := Fetch(context.Background(), withPassword(s.URL+"/spec.txt"), allowed(t, s))
 		require.Nil(t, res)
-		require.ErrorIs(t, err, ErrUserInfo)
+		require.ErrorIs(t, err, errUserInfo)
 		assert.NotContains(t, err.Error(), "private-word")
 		assert.Zero(t, hits.Load())
 	})
@@ -404,7 +404,7 @@ func TestTheTimeBound(t *testing.T) {
 	o.Timeout = 200 * time.Millisecond
 	res, err := Fetch(context.Background(), s.URL+"/hang", o)
 	require.Nil(t, res)
-	require.ErrorIs(t, err, ErrTimeout)
+	require.ErrorIs(t, err, errTimeout)
 	assert.ErrorContains(t, err, "200ms")
 	close(release)
 }

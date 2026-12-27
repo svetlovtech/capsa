@@ -409,7 +409,7 @@ func TestServerStartRefusals(t *testing.T) {
 	st := teststore.Store(t)
 	tests := []struct {
 		name string
-		srv  *Server
+		srv  *server
 		want string
 	}{
 		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsBaseURL: urlXV1}, nil), "embeddings provider:"},

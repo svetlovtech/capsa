@@ -35,12 +35,12 @@ const (
 	vectorsVersion = 1
 )
 
-// The reader's refusals. ErrNoVectorsFile: the directory holds no sidecar — an
-// export made without --vectors. ErrVectorsFormat: another format or version —
+// The reader's refusals. errNoVectorsFile: the directory holds no sidecar — an
+// export made without --vectors. errVectorsFormat: another format or version —
 // nothing is taken.
 var (
-	ErrNoVectorsFile = errors.New("capsa: no vectors file")
-	ErrVectorsFormat = errors.New("capsa: another vectors format")
+	errNoVectorsFile = errors.New("capsa: no vectors file")
+	errVectorsFormat = errors.New("capsa: another vectors format")
 )
 
 // vectorsHeader is the sidecar's first line: the format, its version, the
@@ -179,20 +179,20 @@ type vectorsReader struct {
 }
 
 // openVectors opens the sidecar at path and reads its header. A file that
-// is not there is ErrNoVectorsFile; another format or version is
+// is not there is errNoVectorsFile; another format or version is
 // ErrVectorsFormat; neither is a file to take anything from.
 func openVectors(name string) (*vectorsReader, error) {
 	f, err := os.Open(name)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrNoVectorsFile
+			return nil, errNoVectorsFile
 		}
 		return nil, fmt.Errorf("open the vectors file: %w", err)
 	}
 	z, err := gzip.NewReader(f)
 	if err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("%w: not gzip", ErrVectorsFormat)
+		return nil, fmt.Errorf("%w: not gzip", errVectorsFormat)
 	}
 	vr := &vectorsReader{f: f, z: z, r: bufio.NewReaderSize(z, 64<<10)}
 	first, err := vr.readLine()
@@ -200,15 +200,15 @@ func openVectors(name string) (*vectorsReader, error) {
 		// A file that ends before its header does — cut, or not this format:
 		// nothing of it is taken, and the import goes on.
 		_ = vr.Close()
-		return nil, fmt.Errorf("%w: no header that can be read: %w", ErrVectorsFormat, err)
+		return nil, fmt.Errorf("%w: no header that can be read: %w", errVectorsFormat, err)
 	}
 	if err := json.Unmarshal(first, &vr.header); err != nil || vr.header.Format != vectorsFormat || vr.header.Version != vectorsVersion {
 		_ = vr.Close()
-		return nil, fmt.Errorf("%w: %q version %d", ErrVectorsFormat, vr.header.Format, vr.header.Version)
+		return nil, fmt.Errorf("%w: %q version %d", errVectorsFormat, vr.header.Format, vr.header.Version)
 	}
 	if vr.header.Dim <= 0 {
 		_ = vr.Close()
-		return nil, fmt.Errorf("%w: the width %d", ErrVectorsFormat, vr.header.Dim)
+		return nil, fmt.Errorf("%w: the width %d", errVectorsFormat, vr.header.Dim)
 	}
 	return vr, nil
 }
@@ -234,7 +234,7 @@ func (vr *vectorsReader) readLine() ([]byte, error) {
 // parse answers none: nil), Refused counts the ones not taken (a line as
 // one), Note says why, and every later call is io.EOF — as after a file
 // that cannot be read to its end.
-func (vr *vectorsReader) Next() (c *conceptVectors, err error) {
+func (vr *vectorsReader) next() (c *conceptVectors, err error) {
 	if vr.done {
 		return nil, io.EOF
 	}

@@ -12,7 +12,7 @@ import (
 
 // Changes is the suite of what the change feed is made of: the kinds it shows, and the rows of the log it leaves
 // out. What a page answers is Audit's.
-func Changes(t *testing.T, newStore Factory) {
+func Changes(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// The kinds the feed shows are one list — thirty-four, each once, an upload's file.put, a connection's rows, a

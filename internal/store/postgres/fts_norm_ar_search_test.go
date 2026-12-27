@@ -57,8 +57,8 @@ func TestTheArabicSetThroughTheWordSearch(t *testing.T) {
 		var words sql.NullString
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
 			WHERE c.key = $1 AND k.ord = 0`, slug+"/notes/doc").Scan(&rule, &words))
-		assert.Equal(t, int16(NormRuleFirstTitle), rule, p.doc)
-		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, NormRuleStemArabic)), "%s: %q", p.doc, words.String)
+		assert.Equal(t, int16(normRuleFirstTitle), rule, p.doc)
+		assert.True(t, strings.HasPrefix(words.String, normWordsBy(p.doc, normRuleStemArabic)), "%s: %q", p.doc, words.String)
 
 		in := &store.Filter{BundleID: b.ID}
 		for _, q := range []struct {

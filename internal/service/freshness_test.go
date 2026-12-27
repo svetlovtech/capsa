@@ -84,7 +84,7 @@ func TestFreshnessCountsEachBaseOnce(t *testing.T) {
 	assert.Equal(t, 3, got.BasesTotal)
 	require.Len(t, got.Bases, 3)
 	assert.Equal(t, []string{"athome", "ops", "beta"}, []string{got.Bases[0].Slug, got.Bases[1].Slug, got.Bases[2].Slug}, "the greatest share first")
-	assert.Equal(t, BaseFreshness{Slug: "ops", Title: "ops", Documents: 2, Stale: 1}, BaseFreshness{Slug: got.Bases[1].Slug, Title: got.Bases[1].Title,
+	assert.Equal(t, baseFreshness{Slug: "ops", Title: "ops", Documents: 2, Stale: 1}, baseFreshness{Slug: got.Bases[1].Slug, Title: got.Bases[1].Title,
 		Documents: got.Bases[1].Documents, Stale: got.Bases[1].Stale}, "a malformed one is counted apart, never among the stale")
 	require.NotNil(t, got.Bases[1].Share)
 	assert.Equal(t, 0.5, *got.Bases[1].Share)
@@ -134,7 +134,7 @@ func TestFreshnessEndsWithTheErrorOfABaseWhoseDatabaseIsClosed(t *testing.T) {
 	assert.Nil(t, got)
 }
 
-// The bases' rows are bounded: the first FreshnessBases by share, the greatest first; a base beyond them is counted
+// The bases' rows are bounded: the first freshnessBases by share, the greatest first; a base beyond them is counted
 // in the numbers and is not named. With no document the share is null — never a guessed 0 —, and no base is named.
 func TestFreshnessBasesAreBoundedByShare(t *testing.T) {
 	home, _, _ := teststore.StoreOnDB(t)
@@ -154,7 +154,7 @@ func TestFreshnessBasesAreBoundedByShare(t *testing.T) {
 
 	// The base i holds i documents, the first of them stale: its share is 1/i, and no two are alike.
 	past := time.Now().Add(-time.Hour)
-	for i := 1; i <= FreshnessBases+2; i++ {
+	for i := 1; i <= freshnessBases+2; i++ {
 		b, err := home.UpsertBundle(ctx, fmt.Sprintf("base-%02d", i), fmt.Sprintf("Base %02d", i), "", "0.3", json.RawMessage(`{}`))
 		require.NoError(t, err)
 		for j := 1; j <= i; j++ {
@@ -175,7 +175,7 @@ func TestFreshnessBasesAreBoundedByShare(t *testing.T) {
 	require.NotNil(t, got.Share)
 	assert.Equal(t, 0.087, *got.Share, "four decimals at the most")
 	assert.Equal(t, 22, got.BasesTotal, "every base with a document is counted")
-	require.Len(t, got.Bases, FreshnessBases)
+	require.Len(t, got.Bases, freshnessBases)
 	assert.Equal(t, "base-01", got.Bases[0].Slug, "the greatest share first")
 	assert.Equal(t, "Base 20", got.Bases[19].Title, "the base over its title")
 	for i, b := range got.Bases {

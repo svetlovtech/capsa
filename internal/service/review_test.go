@@ -83,10 +83,10 @@ func TestReviewReasonsAreOrdered(t *testing.T) {
 	assert.Equal(t, []string{"OKF-I005", "CAPSA-I017", "OKF-W024", "OKF-I015", "CAPSA-I015", "OKF-I007"},
 		[]string{reviewReasons[0].rule, reviewReasons[1].rule, reviewReasons[2].rule, reviewReasons[3].rule, reviewReasons[4].rule, reviewReasons[5].rule},
 		"each reason is the linter's rule")
-	assert.False(t, KnownReview(""), "no review is not all")
-	assert.False(t, KnownReview("near"), "a reason not built is refused")
-	assert.True(t, KnownReview(ReviewAll))
-	assert.True(t, KnownReview("dangling_link"))
+	assert.False(t, knownReview(""), "no review is not all")
+	assert.False(t, knownReview("near"), "a reason not built is refused")
+	assert.True(t, knownReview(ReviewAll))
+	assert.True(t, knownReview("dangling_link"))
 }
 
 // A review is a list and never a verdict: the candidates ranked by the first reason's place and then by
@@ -116,7 +116,7 @@ func TestReviewRanksTheCandidatesByReason(t *testing.T) {
 
 	joy := rev.Candidates[0]
 	assert.Equal(t, ReviewCandidate{Path: "services/joy", Type: "Service", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: ReviewFigure{AgeDays: 10}}}}, joy, "one finding: no count")
+		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: reviewFigure{AgeDays: 10}}}}, joy, "one finding: no count")
 	notes := rev.Candidates[2]
 	assert.Equal(t, []string{"CAPSA-I017", "CAPSA-I015"}, []string{notes.Reasons[0].Rule, notes.Reasons[1].Rule},
 		"a candidate's reasons follow the order of the reasons")
@@ -135,7 +135,7 @@ func TestReviewRanksTheCandidatesByReason(t *testing.T) {
 	assert.Equal(t, "OKF-W024", rev.Candidates[4].Reasons[0].Rule)
 	assert.Equal(t, "Task", rev.Candidates[1].Type, "a Task is a candidate by its rule")
 	deploy := rev.Candidates[8]
-	assert.Equal(t, ReviewFinding{Rule: "OKF-I007", Name: "broken-link", Figures: ReviewFigure{AgeDays: 10, Findings: 2}}, deploy.Reasons[0], "a count on the concept, said from two on")
+	assert.Equal(t, ReviewFinding{Rule: "OKF-I007", Name: "broken-link", Figures: reviewFigure{AgeDays: 10, Findings: 2}}, deploy.Reasons[0], "a count on the concept, said from two on")
 
 	// Nothing of a title, a description or a body is in the object.
 	raw, err := json.Marshal(rev)
@@ -260,7 +260,7 @@ func TestReviewHygieneRefusesAnUnknownReview(t *testing.T) {
 // reviewPlaceOf is a reason's rule's place in the order of a page of the review: the six by ReviewPlace, the
 // seventh after them; -1 for a rule that is none. The tests are its door: no page of production asks it.
 func reviewPlaceOf(rule string) int {
-	if rule == string(ReviewSourceChanged) {
+	if rule == string(reviewSourceChanged) {
 		return sourceChangedPlace
 	}
 	return ReviewPlace(rule)
@@ -270,16 +270,16 @@ func reviewPlaceOf(rule string) int {
 // all and is refused it as to-day, and a page of the review places it after them. A candidate of the six
 // marshals as before: no figure of the seventh stands on it.
 func TestReviewSourceChangedStandsOutsideTheSix(t *testing.T) {
-	assert.False(t, KnownReview(string(ReviewSourceChanged)), "memory_health's review names the six or all")
-	assert.Equal(t, -1, ReviewPlace(string(ReviewSourceChanged)), "no page of memory_health places it")
-	assert.Equal(t, len(reviewReasons), reviewPlaceOf(string(ReviewSourceChanged)), "a page of the review places it after the six")
+	assert.False(t, knownReview(string(reviewSourceChanged)), "memory_health's review names the six or all")
+	assert.Equal(t, -1, ReviewPlace(string(reviewSourceChanged)), "no page of memory_health places it")
+	assert.Equal(t, len(reviewReasons), reviewPlaceOf(string(reviewSourceChanged)), "a page of the review places it after the six")
 	assert.Equal(t, ReviewPlace("OKF-I005"), reviewPlaceOf("OKF-I005"))
 	svc := &Service{}
-	_, _, err := svc.ReviewHygiene(t.Context(), &store.Token{Name: "cli"}, "kb", string(ReviewSourceChanged))
+	_, _, err := svc.ReviewHygiene(t.Context(), &store.Token{Name: "cli"}, "kb", string(reviewSourceChanged))
 	require.ErrorIs(t, err, ErrUnknownReview, "the tool's review is refused a reason it does not answer")
 	rep, concepts, rows := reviewLitter(t, 10)
 	six := reviewOf(rep, concepts, rows, ReviewAll, reviewNow)
-	assert.NotContains(t, six.ByReason, ReviewSourceChanged, "the six's figures are the six's")
+	assert.NotContains(t, six.ByReason, reviewSourceChanged, "the six's figures are the six's")
 	raw, err := json.Marshal(ReviewCandidate{Path: "notes/a", Type: "Note", Status: "stable", Version: 1, Reasons: []ReviewFinding{{Rule: "OKF-I005"}}})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"path":"notes/a","type":"Note","status":"stable","version":1,"reasons":[{"rule":"OKF-I005","figures":{"age_days":0}}]}`, string(raw))
@@ -360,13 +360,13 @@ func sixPaths(rev *Review) []string {
 // unchanged source, a self-link and a target that is gone make none.
 func TestReviewPageReadsSourceChanged(t *testing.T) {
 	svc, _, reader := aReviewBase(t)
-	rev, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, nil, 50)
+	rev, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(reviewSourceChanged), reviewOpen, nil, 50)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/old", "notes/young"}, theirPaths(rev), "by path")
 	assert.Nil(t, next, "a page that holds them all opens no next one")
 	assert.Equal(t, 2, rev.Total)
 	assert.Len(t, rev.ByReason, 7, "seven counts of the base, whatever the review asked for")
-	assert.Equal(t, 2, rev.ByReason[ReviewSourceChanged])
+	assert.Equal(t, 2, rev.ByReason[reviewSourceChanged])
 	_, six, err := svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
 	require.NoError(t, err)
 	for reason, n := range six.ByReason {
@@ -374,13 +374,13 @@ func TestReviewPageReadsSourceChanged(t *testing.T) {
 	}
 
 	old := rev.Candidates[0]
-	rule, sources := string(ReviewSourceChanged), []store.ReviewSource{{Path: "policy/refunds", Version: 2}}
-	assert.Equal(t, ReviewPageCandidate{Path: "notes/old", Type: "Note", Status: "stable", Version: 2, Reasons: []ReviewPageFinding{{Rule: rule,
-		Figures: ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(true), Sources: sources, Digest: store.ReviewDigest(sources)}}}}, old,
+	rule, sources := string(reviewSourceChanged), []store.ReviewSource{{Path: "policy/refunds", Version: 2}}
+	assert.Equal(t, reviewPageCandidate{Path: "notes/old", Type: "Note", Status: "stable", Version: 2, Reasons: []reviewPageFinding{{Rule: rule,
+		Figures: reviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(true), Sources: sources, Digest: store.ReviewDigest(sources)}}}}, old,
 		"the version below the one that stands carried the link: certain")
 	young := rev.Candidates[1]
 	require.Len(t, young.Reasons, 1)
-	assert.Equal(t, ReviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(false), Sources: sources, Digest: store.ReviewDigest(sources)}, young.Reasons[0].Figures,
+	assert.Equal(t, reviewPageFigure{SourcesChanged: 1, OldestChangeDays: 0, Certain: new(false), Sources: sources, Digest: store.ReviewDigest(sources)}, young.Reasons[0].Figures,
 		"the link is younger than the version below: link history incomplete")
 	assert.Equal(t, 2, young.Version)
 	for _, secret := range []string{"Refund quietly", "The old rule", "A summary", "What the rule says", "Fourteen days", "the rule"} {
@@ -390,39 +390,39 @@ func TestReviewPageReadsSourceChanged(t *testing.T) {
 	}
 
 	// A page is bounded, and the next opens behind its last candidate.
-	first, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, nil, 1)
+	first, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(reviewSourceChanged), reviewOpen, nil, 1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/old"}, theirPaths(first))
 	assert.Equal(t, &ReviewAfter{Place: len(reviewReasons), After: "notes/old"}, next)
-	second, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, next, 1)
+	second, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(reviewSourceChanged), reviewOpen, next, 1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/young"}, theirPaths(second))
 	assert.Nil(t, next)
 
 	// In all the six come first as ReviewHygiene ranks them, the seventh after them, and nothing interleaves.
-	all, next, err := svc.ReviewPage(t.Context(), reader, "kb", ReviewAll, ReviewOpen, nil, 100)
+	all, next, err := svc.ReviewPage(t.Context(), reader, "kb", ReviewAll, reviewOpen, nil, 100)
 	require.NoError(t, err)
 	assert.Nil(t, next)
 	assert.Equal(t, sixPaths(six), theirPaths(all)[:len(six.Candidates)], "the six's page first")
 	assert.Equal(t, []string{"notes/old", "notes/young"}, theirPaths(all)[len(six.Candidates):], "then the seventh's rows")
 	assert.Equal(t, six.Total+2, all.Total)
-	assert.Equal(t, 2, all.ByReason[ReviewSourceChanged])
+	assert.Equal(t, 2, all.ByReason[reviewSourceChanged])
 	// A reason of the six keeps its page and figures; the seventh's count is answered beside them.
-	one, _, err := svc.ReviewPage(t.Context(), reader, "kb", "dangling_link", ReviewOpen, nil, 50)
+	one, _, err := svc.ReviewPage(t.Context(), reader, "kb", "dangling_link", reviewOpen, nil, 50)
 	require.NoError(t, err)
 	for _, c := range one.Candidates {
 		assert.Nil(t, c.Reasons[0].Figures.Certain)
 	}
-	assert.Equal(t, 2, one.ByReason[ReviewSourceChanged])
+	assert.Equal(t, 2, one.ByReason[reviewSourceChanged])
 	assert.Equal(t, one.Total, six.ByReason[ReviewDanglingLink])
 
-	_, _, err = svc.ReviewPage(t.Context(), reader, "kb", "near", ReviewOpen, nil, 50)
+	_, _, err = svc.ReviewPage(t.Context(), reader, "kb", "near", reviewOpen, nil, 50)
 	assert.ErrorIs(t, err, ErrUnknownReview)
 	for _, tc := range []struct {
 		review, list string
 		limit        int
 	}{
-		{ReviewAll, ReviewOpen, 0}, {ReviewAll, ReviewOpen, ReviewPageMax + 1}, {ReviewAll, ReviewReviewed, 50}, {string(ReviewSourceChanged), "marks", 50},
+		{ReviewAll, reviewOpen, 0}, {ReviewAll, reviewOpen, ReviewPageMax + 1}, {ReviewAll, reviewReviewed, 50}, {string(reviewSourceChanged), "marks", 50},
 	} {
 		_, _, err := svc.ReviewPage(t.Context(), reader, "kb", tc.review, tc.list, nil, tc.limit)
 		assert.ErrorIs(t, err, ErrInvalidReview, fmt.Sprintf("%s %s %d", tc.review, tc.list, tc.limit))
@@ -447,7 +447,7 @@ func TestReviewPageFanOut(t *testing.T) {
 	var at *ReviewAfter
 	for pages := 1; ; pages++ {
 		started := time.Now()
-		rev, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, at, 100)
+		rev, next, err := svc.ReviewPage(t.Context(), reader, "kb", string(reviewSourceChanged), reviewOpen, at, 100)
 		require.NoError(t, err)
 		if pages == 1 {
 			first = time.Since(started) // the base's lint is made here, once between two of its writes
@@ -476,13 +476,13 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	st := svc.repo
 	open := func(t *testing.T) *ReviewPageOut {
 		t.Helper()
-		rev, _, err := svc.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, nil, 50)
+		rev, _, err := svc.ReviewPage(t.Context(), reader, "kb", string(reviewSourceChanged), reviewOpen, nil, 50)
 		require.NoError(t, err)
 		return rev
 	}
 	reviewed := func(t *testing.T, tok *store.Token) *ReviewPageOut {
 		t.Helper()
-		rev, _, err := svc.ReviewPage(t.Context(), tok, "kb", string(ReviewSourceChanged), ReviewReviewed, nil, 50)
+		rev, _, err := svc.ReviewPage(t.Context(), tok, "kb", string(reviewSourceChanged), reviewReviewed, nil, 50)
 		require.NoError(t, err)
 		return rev
 	}
@@ -507,7 +507,7 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	assert.Len(t, reviewed(t, reader).Candidates, 0)
 	require.NoError(t, svc.MarkReview(t.Context(), admin, "kb", mark))
 	assert.Equal(t, []string{"notes/young"}, theirPaths(open(t)), "the same revisions keep the marked candidate out")
-	assert.Equal(t, map[ReviewReason]int{"source_changed": 1}[ReviewSourceChanged], open(t).ByReason[ReviewSourceChanged])
+	assert.Equal(t, map[ReviewReason]int{"source_changed": 1}[reviewSourceChanged], open(t).ByReason[reviewSourceChanged])
 	seen := reviewed(t, reader)
 	require.Len(t, seen.Candidates, 1, "shown apart: the reviewed list")
 	assert.Equal(t, 1, seen.Total)
@@ -586,7 +586,7 @@ func TestReviewMarkStandsForTheRevisionsAlone(t *testing.T) {
 	_, stranger, err := svc.tokens.CreateToken(t.Context(), "agent", "stranger", []string{store.ScopeAdmin}, []string{"other"})
 	require.NoError(t, err)
 	for _, slug := range []string{"kb", "nowhere"} {
-		_, _, err := svc.ReviewPage(t.Context(), stranger, slug, string(ReviewSourceChanged), ReviewOpen, nil, 50)
+		_, _, err := svc.ReviewPage(t.Context(), stranger, slug, string(reviewSourceChanged), reviewOpen, nil, 50)
 		assert.ErrorIs(t, err, ErrNoBundle, slug+": a foreign base answers as an unknown one")
 		assert.ErrorIs(t, svc.MarkReview(t.Context(), stranger, slug, mark), ErrNoBundle, slug)
 		assert.ErrorIs(t, svc.UnmarkReview(t.Context(), stranger, slug, "notes/old"), ErrNoBundle, slug)

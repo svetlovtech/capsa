@@ -12,11 +12,11 @@ import (
 // nothing here: every way below is the position's, as changes.go and feed.go read and write it.
 
 // ReadFeedPosition reads a cursor the feed issued: one that does not decode, is of another listing or stands past
-// its bound is ErrBadFeedCursor, never read as a position.
+// its bound is errBadFeedCursor, never read as a position.
 func ReadFeedPosition(s string) (FeedPosition, error) { return decodeFeedPosition(s) }
 
 // Cursor is the position as a cursor: the base64url of a JSON object, not signed. One whose cursor stands past
-// MaxFeedCursorBytes is ErrFeedCursorBound — never answered for the decoder to refuse.
+// MaxFeedCursorBytes is errFeedCursorBound — never answered for the decoder to refuse.
 func (p *FeedPosition) Cursor() (string, error) { return p.encode() }
 
 // ReadAfter is the number a log's page is read after: 0 for a log the position does not know.

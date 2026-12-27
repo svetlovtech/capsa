@@ -30,7 +30,7 @@ var (
 	ErrInvalidScope   = errors.New("capsa: unknown scope")
 	ErrInvalidPath    = errors.New("capsa: invalid concept path")
 	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
-	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
+	errNoEmbeddings = errors.New("capsa: no embedding provider configured")
 )
 
 // Config tunes a Service.
@@ -90,14 +90,14 @@ type Config struct {
 	// TextPDFCommand is the program that reads a PDF's text when a file is stored (CAPSA_TEXT_PDF_COMMAND), its
 	// words apart; empty: no PDF is read, whatever stands on the path.
 	TextPDFCommand []string
-	// FileMaxBytes is the bound of a file's write in bytes, CAPSA_FILE_MAX_MB (0: DefaultFileMaxBytes) — the
+	// FileMaxBytes is the bound of a file's write in bytes, CAPSA_FILE_MAX_MB (0: defaultFileMaxBytes) — the
 	// door's refusal by the declared length and its count of a stream.
 	FileMaxBytes int64
 	// PDFTimeout is how long the PDF's reader may run (0: the reader's own bound).
 	PDFTimeout time.Duration
 	// OpenDatabase opens a database of the registry as a store. It is set beside DatabasePerBase; without either a
 	// base is the home's. A wrapper put over the store implements store.Unwrapper.
-	OpenDatabase OpenDatabase
+	OpenDatabase openDatabase
 	// HomeURL is the home's connection string. MigrateBases hands it to the store's move of a base, which reads it
 	// when a missing template is stood and keeps it nowhere else; empty, a template that does not stand is not stood.
 	HomeURL string

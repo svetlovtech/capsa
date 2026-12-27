@@ -18,7 +18,7 @@ import (
 
 // ErrInvalidMove marks a move that cannot be made as it was asked: a path named twice, the target standing in the trash, or
 // a document that names the concept by a field a move does not rewrite.
-var ErrInvalidMove = errors.New("capsa: invalid move")
+var errInvalidMove = errors.New("capsa: invalid move")
 
 // moveKinds are the edges a move rewrites in the files that reach the concept: a link, a succession and a dependency. A
 // manifest may map a frontmatter field to a kind of its own, and a resource or a source names a file outside the OKF: an
@@ -26,7 +26,7 @@ var ErrInvalidMove = errors.New("capsa: invalid move")
 var moveKinds = []string{okf.EdgeLink, okf.EdgeSupersededBy, okf.EdgeDependsOn}
 
 // MoveResult is the answer of a move.
-type MoveResult struct {
+type moveResult struct {
 	Bundle string `json:"bundle"`
 	From   string `json:"from"`
 	To     string `json:"to"`
@@ -56,19 +56,19 @@ type relink struct {
 // with another content, a version conflict, a token without write, a bundle the token may not touch or that is read-only.
 // expected_version is the old path's, checked as on every write; a document under a badge that changes gets a new
 // generation as every write does. No model is called.
-func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from, to string, opts ...WriteOption) (*MoveResult, error) {
+func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from, to string, opts ...WriteOption) (*moveResult, error) {
 	o := writeOpts(opts)
 	if o.versionChecked && o.expectedVersion < 1 {
 		return nil, fmt.Errorf("%w: %d; a move needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
 	for _, p := range []string{from, to} {
-		if err := ValidatePath(p); err != nil {
+		if err := validatePath(p); err != nil {
 			return nil, err
 		}
 	}
 	old, next := NormalizePath(from), NormalizePath(to)
 	if old == next {
-		return nil, fmt.Errorf("%w: %s is named twice", ErrInvalidMove, old)
+		return nil, fmt.Errorf("%w: %s is named twice", errInvalidMove, old)
 	}
 	if err := mayWrite(tok); err != nil {
 		return nil, err
@@ -91,7 +91,7 @@ func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from,
 		return nil, fmt.Errorf("move %s: %w", old, err)
 	}
 	if cur.Type == okf.TaskType {
-		return nil, fmt.Errorf("%w: %s is a task; its path is the task tools' to write", ErrInvalidMove, old)
+		return nil, fmt.Errorf("%w: %s is a task; its path is the task tools' to write", errInvalidMove, old)
 	}
 	if o.versionChecked && cur.Version != o.expectedVersion {
 		return nil, &store.VersionConflictError{Path: old, Stored: cur.Version, Expected: o.expectedVersion}
@@ -104,19 +104,19 @@ func (s *Service) MoveConcept(ctx context.Context, tok *store.Token, slug, from,
 	standing, err := repo.StoredConceptOf(ctx, b, next)
 	switch {
 	case err == nil && standing.Trashed:
-		return nil, fmt.Errorf("%w: the target %s stands in the trash", ErrInvalidMove, next)
+		return nil, fmt.Errorf("%w: the target %s stands in the trash", errInvalidMove, next)
 	case err == nil && standing.Content != moved:
 		return nil, &store.VersionConflictError{Path: next, Stored: standing.Version, MustNotExist: true}
 	case err == nil, errors.Is(err, store.ErrNotFound):
 	default:
 		return nil, fmt.Errorf("move %s: %w", old, err)
 	}
-	plan, err := s.relinksOf(ctx, repo, cur, old, next, "move", ErrInvalidMove)
+	plan, err := s.relinksOf(ctx, repo, cur, old, next, "move", errInvalidMove)
 	if err != nil {
 		return nil, err
 	}
 
-	res := &MoveResult{Bundle: b.Slug, From: old, To: next, Content: moved}
+	res := &moveResult{Bundle: b.Slug, From: old, To: next, Content: moved}
 	changed := false
 	if standing == nil {
 		v, _, err := s.PutConcept(ctx, tok, slug, next, moved, MustNotExist(), auditAs(store.ActionConceptMove, moveDetail(old, next)))

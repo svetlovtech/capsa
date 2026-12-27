@@ -65,18 +65,18 @@ func TestVectorsFileRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = vr.Close() }()
 	require.Equal(t, vectorsHeader{Format: "capsa-vectors", Version: 1, Identity: "fake@v2", Dim: 4, Concepts: 2, Chunks: 4}, vr.header)
-	c, err := vr.Next()
+	c, err := vr.next()
 	require.NoError(t, err)
 	require.Equal(t, "guide/print-run.md", c.Path)
 	require.Equal(t, "h1", c.Hash)
 	require.Equal(t, []int{0, 1, 2}, []int{c.Chunks[0].Ord, c.Chunks[1].Ord, c.Chunks[2].Ord})
 	require.Equal(t, []string{"a", "b", "c"}, []string{c.Chunks[0].InputHash, c.Chunks[1].InputHash, c.Chunks[2].InputHash})
 	require.Equal(t, [][]float32{v1, v2, v3}, [][]float32{c.Chunks[0].vec, c.Chunks[1].vec, c.Chunks[2].vec}, "a line carries its vectors")
-	c, err = vr.Next()
+	c, err = vr.next()
 	require.NoError(t, err)
 	require.Equal(t, "guide/z.md", c.Path)
 	require.Equal(t, [][]float32{v3}, [][]float32{c.Chunks[0].vec})
-	_, err = vr.Next()
+	_, err = vr.next()
 	require.ErrorIs(t, err, io.EOF)
 	require.Equal(t, 0, vr.refused)
 }
@@ -105,10 +105,10 @@ func TestVectorsFileRefused(t *testing.T) {
 		concepts, refused int
 		note              bool
 	}{
-		{name: "another format", lines: []string{headerLine(vectorsHeader{Format: "other", Version: 1, Dim: 4})}, openErr: ErrVectorsFormat},
-		{name: "another version", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 2, Dim: 4})}, openErr: ErrVectorsFormat},
-		{name: "no width", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 1, Dim: 0})}, openErr: ErrVectorsFormat},
-		{name: "no header", lines: nil, openErr: ErrVectorsFormat},
+		{name: "another format", lines: []string{headerLine(vectorsHeader{Format: "other", Version: 1, Dim: 4})}, openErr: errVectorsFormat},
+		{name: "another version", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 2, Dim: 4})}, openErr: errVectorsFormat},
+		{name: "no width", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 1, Dim: 0})}, openErr: errVectorsFormat},
+		{name: "no header", lines: nil, openErr: errVectorsFormat},
 		{name: "a line that does not parse", lines: []string{headerLine(ok), line(vectorRecord{Ord: 0, InputHash: "a", V: good}), "{not json"}, concepts: 1, refused: 1, note: true},
 		{name: "a record with no chunks", lines: []string{headerLine(ok), line(vectorRecord{Ord: 0, InputHash: "a", V: good}), line(), line(vectorRecord{Ord: 0, InputHash: "c", V: good})}, concepts: 1, refused: 1, note: true},
 		{name: "a record with an empty list of chunks", lines: []string{headerLine(ok), `{"path":"a.md","hash":"h","chunks":[]}`, line(vectorRecord{Ord: 0, InputHash: "c", V: good})}, concepts: 0, refused: 1, note: true},
@@ -128,7 +128,7 @@ func TestVectorsFileRefused(t *testing.T) {
 			defer func() { _ = vr.Close() }()
 			n := 0
 			for {
-				c, err := vr.Next()
+				c, err := vr.next()
 				if err != nil {
 					break
 				}
@@ -164,7 +164,7 @@ func TestVectorsFileHeaderCut(t *testing.T) {
 	require.NoError(t, os.Truncate(p, 20)) // inside the header's compressed bytes
 
 	_, err = openVectors(p)
-	require.ErrorIs(t, err, ErrVectorsFormat, "the reason: %v", err)
+	require.ErrorIs(t, err, errVectorsFormat, "the reason: %v", err)
 }
 
 // TestVectorsFileTruncated is a file cut before its end: the lines that
@@ -184,7 +184,7 @@ func TestVectorsFileTruncated(t *testing.T) {
 	defer func() { _ = vr.Close() }()
 	n := 0
 	for {
-		c, err := vr.Next()
+		c, err := vr.next()
 		if err != nil {
 			require.ErrorIs(t, err, io.EOF, "the end, not the damage: %v", err)
 			break
@@ -196,7 +196,7 @@ func TestVectorsFileTruncated(t *testing.T) {
 	require.Equal(t, 2, n, "the lines that were read whole are answered")
 	require.Equal(t, 0, vr.refused, "nothing was known to be left out")
 	require.Contains(t, vr.note, "the reading failed")
-	_, err = vr.Next()
+	_, err = vr.next()
 	require.ErrorIs(t, err, io.EOF)
 }
 

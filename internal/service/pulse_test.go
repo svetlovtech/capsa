@@ -65,7 +65,7 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	assert.Equal(t, 2, days.Rows, "only its own bundle's writes")
 	assert.Equal(t, 2, days.Days[len(days.Days)-1].Total)
 	assert.Equal(t, []string{auditConceptPut}, days.Kinds)
-	assert.ElementsMatch(t, []ActorCount{{Actor: fixtureAlice, Changes: 1}, {Actor: "bob", Changes: 1}}, days.Actors)
+	assert.ElementsMatch(t, []actorCount{{Actor: fixtureAlice, Changes: 1}, {Actor: "bob", Changes: 1}}, days.Actors)
 	assert.False(t, days.Cut)
 
 	hours, err := svc.QueriesByHour(t.Context(), restricted, 7, time.Now())
@@ -76,13 +76,13 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 		sum += c.Queries
 	}
 	assert.Equal(t, 3, sum, "a search falls in one cell")
-	assert.Equal(t, 1, sumHours(hours, func(l HourLine) int { return l.Empty }), "the empty answer is counted")
+	assert.Equal(t, 1, sumHours(hours, func(l hourLine) int { return l.Empty }), "the empty answer is counted")
 	assert.Equal(t, 20, hours.P50Ms, "the window's: the nearest rank over its three searches — 10, 20, 300")
 	assert.Equal(t, 300, hours.P95Ms)
 	// The three lists are its bundles' alone: the search of every bundle, and of the other bundle, is in none.
-	assert.Equal(t, []BundleCount{{Bundle: ids["ops"], Queries: 3, Empty: 1}}, hours.Bundles)
-	assert.Equal(t, []TokenCount{{Token: "tok-a", Queries: 2, Empty: 1}, {Token: "tok-b", Queries: 1}}, hours.Tokens)
-	assert.Equal(t, QueryDay{Day: last(hours.Days).Day, Queries: 3, Empty: 1, P50Ms: 20, P95Ms: 300}, last(hours.Days),
+	assert.Equal(t, []bundleCount{{Bundle: ids["ops"], Queries: 3, Empty: 1}}, hours.Bundles)
+	assert.Equal(t, []tokenCount{{Token: "tok-a", Queries: 2, Empty: 1}, {Token: "tok-b", Queries: 1}}, hours.Tokens)
+	assert.Equal(t, queryDay{Day: last(hours.Days).Day, Queries: 3, Empty: 1, P50Ms: 20, P95Ms: 300}, last(hours.Days),
 		"today's row: the window's three searches, every one logged today")
 
 	// An unrestricted token sees every bundle. A line's p50 and p95 are the
@@ -95,13 +95,13 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	hours, err = svc.QueriesByHour(t.Context(), free, 0, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, 6, hours.Rows)
-	assert.Equal(t, 6, sumHours(hours, func(l HourLine) int { return l.Queries }))
-	assert.Equal(t, 1, sumHours(hours, func(l HourLine) int { return l.Empty }))
+	assert.Equal(t, 6, sumHours(hours, func(l hourLine) int { return l.Queries }))
+	assert.Equal(t, 1, sumHours(hours, func(l hourLine) int { return l.Empty }))
 	assert.Equal(t, 40, hours.P50Ms, "10, 20, 40, 50, 60, 300: ceil(0.5·6) is the third")
 	assert.Equal(t, 300, hours.P95Ms)
 	for _, l := range hours.Hours {
 		if l.Queries == 0 {
-			assert.Equal(t, HourLine{Hour: l.Hour}, l, "an hour nothing fell in is zero")
+			assert.Equal(t, hourLine{Hour: l.Hour}, l, "an hour nothing fell in is zero")
 			continue
 		}
 		assert.GreaterOrEqual(t, l.P50Ms, 10)
@@ -110,14 +110,14 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	}
 	assert.Len(t, hours.Cells, 7*24, "every weekday and hour is a cell, the empty ones among them")
 	// The busiest first, and by name among equals; every row carries its others at zero.
-	assert.Equal(t, []BundleCount{
+	assert.Equal(t, []bundleCount{
 		{Bundle: ids["ops"], Queries: 3, Empty: 1}, {Bundle: ids[fixtureBeta], Queries: 2}, {Bundle: "", Queries: 1},
 	}, hours.Bundles, "the row of every bundle is named by an empty bundle")
-	assert.Equal(t, []TokenCount{{Token: "", Queries: 2}, {Token: "tok-a", Queries: 2, Empty: 1}, {Token: "tok-b", Queries: 2}}, hours.Tokens)
+	assert.Equal(t, []tokenCount{{Token: "", Queries: 2}, {Token: "tok-a", Queries: 2, Empty: 1}, {Token: "tok-b", Queries: 2}}, hours.Tokens)
 	assert.Len(t, hours.Days, DefaultPulseDays)
-	assert.Equal(t, QueryDay{Day: last(hours.Days).Day, Queries: 6, Empty: 1, P50Ms: 40, P95Ms: 300}, last(hours.Days),
+	assert.Equal(t, queryDay{Day: last(hours.Days).Day, Queries: 6, Empty: 1, P50Ms: 40, P95Ms: 300}, last(hours.Days),
 		"a day's figures are the day's alone: here the window's, every search being today's")
-	assert.Equal(t, []QueryDay{{Day: hours.From}}, hours.Days[:1], "the empty days are rows of zeros")
+	assert.Equal(t, []queryDay{{Day: hours.From}}, hours.Days[:1], "the empty days are rows of zeros")
 
 	_, err = svc.ChangesByDay(t.Context(), nil, 0, time.Now())
 	require.ErrorIs(t, err, ErrForbidden, "no token is no count")
@@ -145,21 +145,21 @@ func TestPulseWindowLatencyIsTheNearestRankOverEverySearch(t *testing.T) {
 	require.Equal(t, 7, hours.Rows)
 	assert.Equal(t, 60, hours.P50Ms)
 	assert.Equal(t, 900, hours.P95Ms)
-	assert.Equal(t, 7, sumHours(hours, func(l HourLine) int { return l.Queries }), "every search is in an hour, and in the window once")
-	assert.Equal(t, 3, sumHours(hours, func(l HourLine) int { return l.Empty }))
-	for h, want := range map[int]HourLine{
+	assert.Equal(t, 7, sumHours(hours, func(l hourLine) int { return l.Queries }), "every search is in an hour, and in the window once")
+	assert.Equal(t, 3, sumHours(hours, func(l hourLine) int { return l.Empty }))
+	for h, want := range map[int]hourLine{
 		10: {Hour: 10, Queries: 2, Empty: 1, P50Ms: 10, P95Ms: 900},
 		14: {Hour: 14, Queries: 3, Empty: 1, P50Ms: 50, P95Ms: 60},
 		23: {Hour: 23, Queries: 2, Empty: 1, P50Ms: 70, P95Ms: 80},
 	} {
 		assert.Equal(t, want, hours.Hours[h], "the hour's own figures, which the window's are not")
 	}
-	assert.Equal(t, HourLine{Hour: 0}, hours.Hours[0], "an hour nothing fell in is zero")
+	assert.Equal(t, hourLine{Hour: 0}, hours.Hours[0], "an hour nothing fell in is zero")
 
 	none := countQueries(nil, since, 3, false)
 	assert.Equal(t, &QueryHours{From: since.Format(pulseDay), Cells: none.Cells, Hours: none.Hours, Days: none.Days,
-		Bundles: []BundleCount{}, Tokens: []TokenCount{}}, none, "no search: everything at zero, and the count says why")
-	assert.Equal(t, []QueryDay{{Day: "2026-11-01"}, {Day: "2026-11-02"}, {Day: "2026-11-03"}}, none.Days)
+		Bundles: []bundleCount{}, Tokens: []tokenCount{}}, none, "no search: everything at zero, and the count says why")
+	assert.Equal(t, []queryDay{{Day: "2026-11-01"}, {Day: "2026-11-02"}, {Day: "2026-11-03"}}, none.Days)
 }
 
 // last is the last of a list — today, in a window's days.
@@ -185,21 +185,21 @@ func TestPulseDaysAndNamesAreCountedAlone(t *testing.T) {
 	}
 	hours := countQueries(ticks, since, 5, false)
 	require.Equal(t, 8, hours.Rows, "the search before the window is counted all the same")
-	assert.Equal(t, []QueryDay{
+	assert.Equal(t, []queryDay{
 		{Day: "2026-11-01", Queries: 2, Empty: 1, P50Ms: 10, P95Ms: 900},
 		{Day: "2026-11-02", Queries: 3, Empty: 1, P50Ms: 50, P95Ms: 60},
 		{Day: "2026-11-03", Queries: 2, Empty: 1, P50Ms: 70, P95Ms: 80},
 		{Day: "2026-11-04"},
 		{Day: "2026-11-05"},
 	}, hours.Days)
-	assert.Equal(t, []BundleCount{
+	assert.Equal(t, []bundleCount{
 		{Bundle: "b", Queries: 4, Empty: 2}, {Bundle: "", Queries: 2}, {Bundle: "a", Queries: 1}, {Bundle: "c", Queries: 1, Empty: 1},
 	}, hours.Bundles, "the busiest first and by name among equals; the search of every bundle is one name, an empty one")
-	assert.Equal(t, []TokenCount{
+	assert.Equal(t, []tokenCount{
 		{Token: "t", Queries: 3, Empty: 1}, {Token: "", Queries: 2, Empty: 1}, {Token: "u", Queries: 2}, {Token: "v", Queries: 1, Empty: 1},
 	}, hours.Tokens, "a row without a token is one name among the others, an empty one")
-	assert.Equal(t, 7, sumDays(hours, func(d QueryDay) int { return d.Queries }))
-	assert.Equal(t, 3, sumDays(hours, func(d QueryDay) int { return d.Empty }))
+	assert.Equal(t, 7, sumDays(hours, func(d queryDay) int { return d.Queries }))
+	assert.Equal(t, 3, sumDays(hours, func(d queryDay) int { return d.Empty }))
 	assert.Equal(t, "", hours.Oldest, "a window read whole names no oldest row")
 
 	cut := countQueries(ticks, since, 5, true)
@@ -208,7 +208,7 @@ func TestPulseDaysAndNamesAreCountedAlone(t *testing.T) {
 }
 
 // sumDays adds one figure of the window's days up.
-func sumDays(hours *QueryHours, f func(QueryDay) int) int {
+func sumDays(hours *QueryHours, f func(queryDay) int) int {
 	sum := 0
 	for _, d := range hours.Days {
 		sum += f(d)
@@ -227,7 +227,7 @@ func (c cutStore) QueryTicks(ctx context.Context, since time.Time, bundleIDs []s
 }
 
 // With the server: the bundles by their count, the busiest first, and past the ten one last row summing the rest
-// with its count of bundles; the tokens at most PulseActors, and their row of others after. A window cut at its
+// with its count of bundles; the tokens at most pulseActors, and their row of others after. A window cut at its
 // bound is counted on its newest rows alone and says cut.
 func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 	svc := New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), Config{})
@@ -256,22 +256,22 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 	hours, err := svc.QueriesByHour(ctx, free, 7, time.Now())
 	require.NoError(t, err)
 	require.Equal(t, 78, hours.Rows)
-	wantBundles := []BundleCount{
+	wantBundles := []bundleCount{
 		{Bundle: ids["0"], Queries: 12}, {Bundle: ids["1"], Queries: 11}, {Bundle: ids["2"], Queries: 10}, {Bundle: ids["3"], Queries: 9},
 		{Bundle: ids["4"], Queries: 8}, {Bundle: ids["5"], Queries: 7}, {Bundle: ids["6"], Queries: 6}, {Bundle: ids["7"], Queries: 5},
 		{Bundle: ids["8"], Queries: 4}, {Bundle: ids["9"], Queries: 3},
 		{Queries: 3, Others: 2}, // the last row: 2 + 1 searches of 2 bundles
 	}
-	assert.Len(t, wantBundles, PulseBundles+1, "ten named and one row of others")
+	assert.Len(t, wantBundles, pulseBundles+1, "ten named and one row of others")
 	assert.Equal(t, wantBundles, hours.Bundles, "the busiest first; the rest is one last row")
-	wantTokens := []TokenCount{
+	wantTokens := []tokenCount{
 		{Token: "t-00", Queries: 12}, {Token: "t-01", Queries: 11}, {Token: "t-02", Queries: 10}, {Token: "t-03", Queries: 9},
 		{Token: "t-04", Queries: 8}, {Token: "t-05", Queries: 7}, {Token: "t-06", Queries: 6}, {Token: "t-07", Queries: 5},
 		{Queries: 10, Others: 4}, // the last row: 4 + 3 + 2 + 1 searches of 4 tokens
 	}
-	assert.Len(t, wantTokens, PulseActors+1, "PulseActors named and one row of others")
+	assert.Len(t, wantTokens, pulseActors+1, "PulseActors named and one row of others")
 	assert.Equal(t, wantTokens, hours.Tokens, "the busiest first; the rest is one last row")
-	assert.Equal(t, 78, sumDays(hours, func(d QueryDay) int { return d.Queries }))
+	assert.Equal(t, 78, sumDays(hours, func(d queryDay) int { return d.Queries }))
 	assert.False(t, hours.Cut)
 
 	// The window cut at three rows: the three newest searches are counted — the last two bundles' — and the
@@ -282,10 +282,10 @@ func TestPulseListsTheSearchesByBundleAndByToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, cut.Rows)
 	assert.True(t, cut.Cut, "the window says it was cut")
-	assert.Equal(t, []BundleCount{{Bundle: ids["10"], Queries: 2}, {Bundle: ids["11"], Queries: 1}}, cut.Bundles,
+	assert.Equal(t, []bundleCount{{Bundle: ids["10"], Queries: 2}, {Bundle: ids["11"], Queries: 1}}, cut.Bundles,
 		"the two bundles of the newest three searches alone")
-	assert.Equal(t, []TokenCount{{Token: "t-10", Queries: 2}, {Token: "t-11", Queries: 1}}, cut.Tokens)
-	assert.Equal(t, 3, sumDays(cut, func(d QueryDay) int { return d.Queries }), "the newest three alone, each in a day's row")
+	assert.Equal(t, []tokenCount{{Token: "t-10", Queries: 2}, {Token: "t-11", Queries: 1}}, cut.Tokens)
+	assert.Equal(t, 3, sumDays(cut, func(d queryDay) int { return d.Queries }), "the newest three alone, each in a day's row")
 }
 
 // ticksStore is the pulse's walk over no server: it answers the ticks given, says whether the window was cut,
@@ -322,13 +322,13 @@ func TestPulseCutWindowCountsTheNewestRowsOnTheirDays(t *testing.T) {
 	assert.Equal(t, 3, hours.Rows)
 	assert.True(t, hours.Cut, "the walk said cut, and the window says it")
 	assert.Equal(t, "2026-11-04", hours.Oldest, "the oldest row the window counted, not the window's first day")
-	assert.Equal(t, []QueryDay{
+	assert.Equal(t, []queryDay{
 		{Day: "2026-10-30"}, {Day: "2026-10-31"}, {Day: "2026-11-01"}, {Day: "2026-11-02"}, {Day: "2026-11-03"},
 		{Day: "2026-11-04", Queries: 1, Empty: 1, P50Ms: 9, P95Ms: 9},
 		{Day: "2026-11-05", Queries: 2, P50Ms: 5, P95Ms: 7},
 	}, hours.Days)
-	assert.Equal(t, []BundleCount{{Bundle: "b", Queries: 2}, {Bundle: "a", Queries: 1, Empty: 1}}, hours.Bundles)
-	assert.Equal(t, []TokenCount{{Token: "u", Queries: 2, Empty: 1}, {Token: "v", Queries: 1}}, hours.Tokens)
+	assert.Equal(t, []bundleCount{{Bundle: "b", Queries: 2}, {Bundle: "a", Queries: 1, Empty: 1}}, hours.Bundles)
+	assert.Equal(t, []tokenCount{{Token: "u", Queries: 2, Empty: 1}, {Token: "v", Queries: 1}}, hours.Tokens)
 }
 
 // On a server of the test's own: the window holds more searches than a page of the listing (1,000)
@@ -386,17 +386,17 @@ func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
 	for _, line := range hours.Hours {
 		sample := byHour[line.Hour]
 		if len(sample) == 0 {
-			assert.Equal(t, HourLine{Hour: line.Hour}, line)
+			assert.Equal(t, hourLine{Hour: line.Hour}, line)
 			continue
 		}
 		slices.Sort(sample)
-		assert.Equal(t, HourLine{Hour: line.Hour, Queries: len(sample), Empty: empties[line.Hour], P50Ms: nearestRank(sample, 0.50), P95Ms: nearestRank(sample, 0.95)}, line,
+		assert.Equal(t, hourLine{Hour: line.Hour, Queries: len(sample), Empty: empties[line.Hour], P50Ms: nearestRank(sample, 0.50), P95Ms: nearestRank(sample, 0.95)}, line,
 			"an hour's line is the nearest rank over its own searches")
 	}
 }
 
 // sumHours adds one figure of the 24 lines up.
-func sumHours(hours *QueryHours, f func(HourLine) int) int {
+func sumHours(hours *QueryHours, f func(hourLine) int) int {
 	sum := 0
 	for _, l := range hours.Hours {
 		sum += f(l)
@@ -541,7 +541,7 @@ func TestPulseCountsClampTheirWidthAtTheirAllocations(t *testing.T) {
 
 // ticksOfWalk is what the walk k answers: the cap, the tick i at (3i + k) seconds — three walks interleave without a tie.
 func ticksOfWalk(since time.Time, k int) []store.ChangeTick {
-	ticks := make([]store.ChangeTick, MaxPulseRows)
+	ticks := make([]store.ChangeTick, maxPulseRows)
 	for i := range ticks {
 		ticks[i] = store.ChangeTick{At: since.Add(time.Duration(3*i+k) * time.Second), Kind: "concept.put", Actor: fmt.Sprintf("actor-%d", k)}
 	}
@@ -554,7 +554,7 @@ func isNewestFirst(ticks []store.ChangeTick) bool {
 }
 
 // The merge of the feed's walks keeps the cap as each walk folds in: every walk answers the cap, and the merged window
-// is never more than MaxPulseRows after a fold — not every walk's rows together, sorted and cut at the end. Cut is
+// is never more than maxPulseRows after a fold — not every walk's rows together, sorted and cut at the end. Cut is
 // true, since a fold discarded rows.
 func TestMergeTicksKeepsTheCapAsEachWalkFoldsIn(t *testing.T) {
 	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -562,14 +562,14 @@ func TestMergeTicksKeepsTheCapAsEachWalkFoldsIn(t *testing.T) {
 	cut := false
 	for k := range 3 {
 		ticks, cut = mergeTicks(ticks, ticksOfWalk(since, k), cut, false)
-		assert.LessOrEqual(t, len(ticks), MaxPulseRows, "the merged window holds no more than the cap after walk %d", k)
+		assert.LessOrEqual(t, len(ticks), maxPulseRows, "the merged window holds no more than the cap after walk %d", k)
 	}
 	assert.True(t, cut)
-	require.Len(t, ticks, MaxPulseRows)
+	require.Len(t, ticks, maxPulseRows)
 	assert.True(t, isNewestFirst(ticks))
-	// Of the 3 × MaxPulseRows ticks, numbered 0 to 3·MaxPulseRows − 1 by time, the newest MaxPulseRows stand.
-	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At, "the newest of every walk is first")
-	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At, "and the oldest kept is the cap's last by time")
+	// Of the 3 × maxPulseRows ticks, numbered 0 to 3·maxPulseRows − 1 by time, the newest maxPulseRows stand.
+	assert.Equal(t, since.Add(time.Duration(3*(maxPulseRows-1)+2)*time.Second), ticks[0].At, "the newest of every walk is first")
+	assert.Equal(t, since.Add(time.Duration(2*maxPulseRows)*time.Second), ticks[maxPulseRows-1].At, "and the oldest kept is the cap's last by time")
 }
 
 // The pulse over several databases counts the newest rows of the window whole: three walks answering the cap each merge
@@ -589,9 +589,9 @@ func TestThePulseCountsTheNewestRowsOfEveryDatabaseWithinTheCap(t *testing.T) {
 	ticks, cut, err := f.svc.changeTicks(t.Context(), tok, nil, since)
 	require.NoError(t, err)
 	assert.True(t, cut)
-	require.Len(t, ticks, MaxPulseRows)
+	require.Len(t, ticks, maxPulseRows)
 	assert.True(t, isNewestFirst(ticks))
-	assert.Equal(t, since.Add(time.Duration(3*(MaxPulseRows-1)+2)*time.Second), ticks[0].At)
-	assert.Equal(t, since.Add(time.Duration(2*MaxPulseRows)*time.Second), ticks[MaxPulseRows-1].At)
+	assert.Equal(t, since.Add(time.Duration(3*(maxPulseRows-1)+2)*time.Second), ticks[0].At)
+	assert.Equal(t, since.Add(time.Duration(2*maxPulseRows)*time.Second), ticks[maxPulseRows-1].At)
 	assert.Len(t, f.made, 3, "every database was asked once")
 }

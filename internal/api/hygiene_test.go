@@ -23,8 +23,8 @@ func TestHygieneRoute(t *testing.T) {
 	f := newV1Fix(t)
 	for _, door := range []struct{ name, path, jwt string }{
 		{"the admin API", "/api/admin/bundles/ops/hygiene", f.admin},
-		{"/api/v1, a reader", V1Prefix + "/bundles/ops/hygiene", f.reader},
-		{"/api/v1, read and write", V1Prefix + "/bundles/ops/hygiene", f.full},
+		{"/api/v1, a reader", v1Prefix + "/bundles/ops/hygiene", f.reader},
+		{"/api/v1, read and write", v1Prefix + "/bundles/ops/hygiene", f.full},
 	} {
 		r := call(t, f.h, methodGET, door.path, door.jwt, "")
 		require.Equal(t, http.StatusOK, r.status, "%s: %s", door.name, r.raw)
@@ -41,10 +41,10 @@ func TestHygieneRoute(t *testing.T) {
 	}
 
 	// The least scope that fits it is read.
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/hygiene", f.writer, "").status, "a token without read")
+	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/hygiene", f.writer, "").status, "a token without read")
 	// The token's restriction: another bundle's is not found; its own answers.
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, V1Prefix+"/bundles/else/hygiene", f.other, "").status)
-	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/hygiene", f.other, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, v1Prefix+"/bundles/else/hygiene", f.other, "").status)
+	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/hygiene", f.other, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, "/api/admin/bundles/ghost/hygiene", f.admin, "").status)
 }
 
@@ -87,14 +87,14 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	assert.EqualValues(t, 0, r.obj()["total"])
 	_, has := r.obj()["next_cursor"]
 	assert.False(t, has)
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates", f.writer, "").status, "a token without read")
+	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/hygiene/duplicates", f.writer, "").status, "a token without read")
 
 	h, svc, admin := duplicatesAPI(t)
 	reader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for _, door := range []struct{ name, path, jwt string }{
 		{"the admin API", "/api/admin/bundles/ops/hygiene/duplicates?limit=1", admin},
-		{"/api/v1, a reader", V1Prefix + "/bundles/ops/hygiene/duplicates?limit=1", reader},
+		{"/api/v1, a reader", v1Prefix + "/bundles/ops/hygiene/duplicates?limit=1", reader},
 	} {
 		r := call(t, h, methodGET, door.path, door.jwt, "")
 		require.Equal(t, http.StatusOK, r.status, "%s: %s", door.name, r.raw)
@@ -132,22 +132,22 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	// The token's restriction: another bundle's is not found; its own answers.
 	restricted, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "ops-reader", []string{store.ScopeRead}, []string{slugOps})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates", restricted, "").status)
-	r = call(t, h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates?limit=1", restricted, "")
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, v1Prefix+"/bundles/else/hygiene/duplicates", restricted, "").status)
+	r = call(t, h, methodGET, v1Prefix+"/bundles/ops/hygiene/duplicates?limit=1", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	cursor := r.obj()["next_cursor"].(string)
 	// The cursor belongs to ops: sent with another bundle it is refused before anything is read — for the admin,
 	// and for the restricted token, whose foreign bundle would answer 404 after it.
 	bad := call(t, h, methodGET, "/api/admin/bundles/else/hygiene/duplicates?cursor="+cursor, admin, "")
 	assert.Equal(t, http.StatusBadRequest, bad.status, bad.raw)
-	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates?cursor=bm90LWE", reader, "").status, "not one this route made")
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, v1Prefix+"/bundles/ops/hygiene/duplicates?cursor=bm90LWE", reader, "").status, "not one this route made")
 	// Another route's cursor of the same bundle — a review's: the bundle under the same name, no score and no path —
 	// was followed as this route's and asked the store for a place that is not one. It is refused before anything is
 	// read — a restricted token learns nothing of a base by sending it —, and so is this route's own naming no place.
 	encode := func(c string) string { return base64.RawURLEncoding.EncodeToString([]byte(c)) }
 	reviews := encode(`{"b":"ops","r":"all","l":"","after":"notes/a","pl":0}`)
 	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?cursor="+reviews, admin, "").status, "a review's cursor of the same bundle")
-	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates?cursor="+reviews, restricted, "").status, "refused before the base is looked for")
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, v1Prefix+"/bundles/else/hygiene/duplicates?cursor="+reviews, restricted, "").status, "refused before the base is looked for")
 	for _, bare := range []string{`{"r":"hygiene/duplicates","b":"ops"}`, `{"r":"hygiene/duplicates","b":"ops","s":"0.9","a":"notes/a"}`, `{"r":"hygiene/duplicates","b":"ops","s":"0.9","p":"notes/b"}`} {
 		assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates?cursor="+encode(bare), admin, "").status, "%s: no place in the page", bare)
 	}
@@ -162,11 +162,11 @@ func TestHygieneDuplicatesRoute(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/ghost/hygiene/duplicates", admin, "").status)
 	// The cursor is refused before the base is looked for, as the review's is: a restricted token sending its own
 	// cursor with another name learns nothing of that base.
-	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, V1Prefix+"/bundles/else/hygiene/duplicates?cursor="+cursor, restricted, "").status)
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodGET, v1Prefix+"/bundles/else/hygiene/duplicates?cursor="+cursor, restricted, "").status)
 
 	// The line is of the lint group: a token whose groups leave it out is refused on both doors.
 	lintless, _, err := svc.Tokens().CreateTokenWithGroups(t.Context(), nameTest, "no-lint", []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}, nil, []string{"memory"})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles/ops/hygiene/duplicates", lintless, "").status)
-	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, V1Prefix+"/bundles/ops/hygiene/duplicates", lintless, "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, v1Prefix+"/bundles/ops/hygiene/duplicates", lintless, "").status)
 }

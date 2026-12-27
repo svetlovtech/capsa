@@ -30,7 +30,7 @@ const (
 	// source or a resource — was written after the note's last write. No rule of the linter makes it: it is read
 	// from the links, the versions and the marks the store holds. It stands outside reviewReasons — memory_health
 	// answers the six — and a page of the review places it after them, the numerous last.
-	ReviewSourceChanged ReviewReason = "source_changed"
+	reviewSourceChanged ReviewReason = "source_changed"
 
 	// ReviewAll asks for the candidates of every reason.
 	ReviewAll = "all"
@@ -40,10 +40,10 @@ const (
 const (
 	ReviewPageMax = 100
 
-	// ReviewOpen is the list of the candidates a base still asks about; ReviewReviewed, of the reason
+	// ReviewOpen is the list of the candidates a base still asks about; reviewReviewed, of the reason
 	// source_changed alone, its reviewed — the marks that still stand for the revisions their notes are in.
-	ReviewOpen     = ""
-	ReviewReviewed = "reviewed"
+	reviewOpen     = ""
+	reviewReviewed = "reviewed"
 )
 
 // ErrInvalidReview refuses a page whose limit is outside 1 to ReviewPageMax, a list asked of another reason than
@@ -77,7 +77,7 @@ var reviewReasons = []reviewRule{
 var ErrUnknownReview = errors.New("unknown review")
 
 // KnownReview tells whether review names a reason of a review, or all.
-func KnownReview(review string) bool {
+func knownReview(review string) bool {
 	return review == ReviewAll || reviewReasonOf(review) != nil
 }
 
@@ -92,7 +92,7 @@ func reviewReasonOf(review string) *reviewRule {
 // ReviewFigure is what a finding carries as numbers: identifiers and figures alone leave the service.
 // It is memory_health's shape, and it changes in nothing: a page of the review has its own types
 // below, so the tool's output schema stands as it was.
-type ReviewFigure struct {
+type reviewFigure struct {
 	// AgeDays is the days since the concept's last write: a number to sort and compare by, never a verdict —
 	// no period and no threshold stands behind it (docs/design.md).
 	AgeDays int `json:"age_days"`
@@ -107,7 +107,7 @@ type ReviewFinding struct {
 	// rule from another of a like id (OKF-I015 and CAPSA-I015 are two), for a reader that has no table of the
 	// rules. Absent for the reason that no rule of the linter makes.
 	Name    string       `json:"name,omitempty"`
-	Figures ReviewFigure `json:"figures"`
+	Figures reviewFigure `json:"figures"`
 }
 
 // ReviewCandidate is one concept of a review: identifiers and figures — no title, no description, no line
@@ -132,8 +132,8 @@ type Review struct {
 // ReviewPageFigure is a finding's figures on a page of the review: the six's as memory_health answers
 // them, and the seventh's own — how many of the note's sources changed, the days since the oldest of those
 // writes, whether the link history is certain, and the sources as they stand.
-type ReviewPageFigure struct {
-	ReviewFigure
+type reviewPageFigure struct {
+	reviewFigure
 	// SourcesChanged is how many of the note's sources were written after it: the reason source_changed alone.
 	SourcesChanged int `json:"sources_changed,omitempty"`
 	// OldestChangeDays is the whole days since the oldest of those writes.
@@ -150,21 +150,21 @@ type ReviewPageFigure struct {
 
 // ReviewPageFinding is one reason a candidate of a page carries: the rule, or the seventh's key, its name, and
 // its figures.
-type ReviewPageFinding struct {
+type reviewPageFinding struct {
 	Rule    string           `json:"rule"`
 	Name    string           `json:"name,omitempty"`
-	Figures ReviewPageFigure `json:"figures"`
+	Figures reviewPageFigure `json:"figures"`
 }
 
 // ReviewPageCandidate is one concept of a page of the review: identifiers and figures, as ReviewCandidate,
 // and — on the reviewed list of the reason source_changed — the reviewer's mark; absent on a candidate a
 // base still asks about.
-type ReviewPageCandidate struct {
+type reviewPageCandidate struct {
 	Path     string              `json:"path"`
 	Type     string              `json:"type"`
 	Status   string              `json:"status"`
 	Version  int                 `json:"version"`
-	Reasons  []ReviewPageFinding `json:"reasons"`
+	Reasons  []reviewPageFinding `json:"reasons"`
 	Mark     string              `json:"mark,omitempty"`
 	MarkedBy string              `json:"marked_by,omitempty"`
 	MarkedAt *time.Time          `json:"marked_at,omitempty"`
@@ -175,14 +175,14 @@ type ReviewPageCandidate struct {
 type ReviewPageOut struct {
 	Total      int                   `json:"total"`
 	ByReason   map[ReviewReason]int  `json:"by_reason"`
-	Candidates []ReviewPageCandidate `json:"candidates"`
+	Candidates []reviewPageCandidate `json:"candidates"`
 }
 
 // pageCandidate is a candidate of the six as a page answers it.
-func pageCandidate(c *ReviewCandidate) ReviewPageCandidate {
-	out := ReviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version}
+func pageCandidate(c *ReviewCandidate) reviewPageCandidate {
+	out := reviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version}
 	for _, f := range c.Reasons {
-		out.Reasons = append(out.Reasons, ReviewPageFinding{Rule: f.Rule, Name: f.Name, Figures: ReviewPageFigure{ReviewFigure: f.Figures}})
+		out.Reasons = append(out.Reasons, reviewPageFinding{Rule: f.Rule, Name: f.Name, Figures: reviewPageFigure{reviewFigure: f.Figures}})
 	}
 	return out
 }
@@ -193,7 +193,7 @@ func pageCandidate(c *ReviewCandidate) ReviewPageCandidate {
 // carry it, in the order of all. A bundle the token may not read answers ErrNoBundle, like an unknown
 // one. Nothing is written.
 func (s *Service) ReviewHygiene(ctx context.Context, tok *store.Token, slug, review string) (*Hygiene, *Review, error) {
-	if !KnownReview(review) {
+	if !knownReview(review) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
 	}
 	snap, err := s.lintSnapshotOf(ctx, tok, slug)
@@ -243,7 +243,7 @@ func reviewOf(rep *okf.LintReport, concepts []*okf.Concept, rows []store.Concept
 			if n := len(cand.Reasons); n > 0 && cand.Reasons[n-1].Rule == r.rule {
 				cand.Reasons[n-1].Figures.Findings = max(cand.Reasons[n-1].Figures.Findings, 1) + 1 // said from two on
 			} else {
-				cand.Reasons = append(cand.Reasons, ReviewFinding{Rule: r.rule, Name: ruleName(r.rule), Figures: ReviewFigure{AgeDays: ageDays(row.UpdatedAt, now)}})
+				cand.Reasons = append(cand.Reasons, ReviewFinding{Rule: r.rule, Name: ruleName(r.rule), Figures: reviewFigure{AgeDays: ageDays(row.UpdatedAt, now)}})
 			}
 		}
 	}
@@ -328,14 +328,14 @@ type ReviewAfter struct {
 // ErrNoBundle, like an unknown one.
 // Nothing is written.
 func (s *Service) ReviewPage(ctx context.Context, tok *store.Token, slug, review, list string, at *ReviewAfter, limit int) (*ReviewPageOut, *ReviewAfter, error) {
-	if !KnownReview(review) && review != string(ReviewSourceChanged) {
+	if !knownReview(review) && review != string(reviewSourceChanged) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownReview, review)
 	}
 	if limit < 1 || limit > ReviewPageMax {
 		return nil, nil, fmt.Errorf("%w: limit must be from 1 to %d", ErrInvalidReview, ReviewPageMax)
 	}
-	if list != ReviewOpen && (list != ReviewReviewed || review != string(ReviewSourceChanged)) {
-		return nil, nil, fmt.Errorf("%w: the reviewed list is of the reason %s alone", ErrInvalidReview, ReviewSourceChanged)
+	if list != reviewOpen && (list != reviewReviewed || review != string(reviewSourceChanged)) {
+		return nil, nil, fmt.Errorf("%w: the reviewed list is of the reason %s alone", ErrInvalidReview, reviewSourceChanged)
 	}
 	// A bundle that left its slug while its files were listed has no page: its lint was another's. The page is
 	// read again under the bundle that stands; after lintReads the bundle is answered as unknown.
@@ -367,12 +367,12 @@ func (s *Service) reviewPageOnce(ctx context.Context, tok *store.Token, slug, re
 	six := reviewOf(&snap.report.LintReport, snap.concepts, snap.rows, review, now)
 	// Candidates is an empty slice: a page with no candidate answers `[]`, as the six's page always did, never
 	// `null`.
-	rev := &ReviewPageOut{ByReason: map[ReviewReason]int{}, Candidates: []ReviewPageCandidate{}}
+	rev := &ReviewPageOut{ByReason: map[ReviewReason]int{}, Candidates: []reviewPageCandidate{}}
 	for i := range reviewReasons {
 		rev.ByReason[reviewReasons[i].reason] = six.ByReason[reviewReasons[i].reason]
 	}
 	var next *ReviewAfter
-	if review != string(ReviewSourceChanged) {
+	if review != string(reviewSourceChanged) {
 		rev.Total = six.Total
 		rows, more := pageOfSix(six, at, limit)
 		for i := range rows {
@@ -385,7 +385,7 @@ func (s *Service) reviewPageOnce(ctx context.Context, tok *store.Token, slug, re
 	}
 	// The seventh is read for its count whatever the review asked for; its rows are a page's on source_changed
 	// and on all alone.
-	wanted := review == ReviewAll || review == string(ReviewSourceChanged)
+	wanted := review == ReviewAll || review == string(reviewSourceChanged)
 	if !wanted {
 		limit = 0
 	}
@@ -398,7 +398,7 @@ func (s *Service) reviewPageOnce(ctx context.Context, tok *store.Token, slug, re
 		after = at.After
 	}
 	read := repo.ReviewSourceChanged
-	if list == ReviewReviewed {
+	if list == reviewReviewed {
 		read = repo.ReviewMarkedStanding
 	}
 	// A row more than the page has room for says that more follow; both counts are read with them, of the base.
@@ -406,11 +406,11 @@ func (s *Service) reviewPageOnce(ctx context.Context, tok *store.Token, slug, re
 	if err != nil {
 		return nil, nil, fmt.Errorf("review bundle %s: %w", slug, err)
 	}
-	rev.ByReason[ReviewSourceChanged] = counts.Open
+	rev.ByReason[reviewSourceChanged] = counts.Open
 	switch {
-	case list == ReviewReviewed:
+	case list == reviewReviewed:
 		rev.Total = counts.Standing
-	case review == string(ReviewSourceChanged):
+	case review == string(reviewSourceChanged):
 		rev.Total = counts.Open
 	case review == ReviewAll:
 		rev.Total += counts.Open
@@ -457,11 +457,11 @@ func pageOfSix(rev *Review, at *ReviewAfter, limit int) ([]ReviewCandidate, bool
 
 // sourceChangedCandidate is one candidate of the reason source_changed as the review answers it: the note as it
 // stands, its sources that changed and their figures, and its mark where the row is of the reviewed.
-func sourceChangedCandidate(c *store.ReviewSourceChange, now time.Time) ReviewPageCandidate {
+func sourceChangedCandidate(c *store.ReviewSourceChange, now time.Time) reviewPageCandidate {
 	certain := priorLinked(c)
-	cand := ReviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version,
-		Reasons: []ReviewPageFinding{{Rule: string(ReviewSourceChanged), Figures: ReviewPageFigure{
-			ReviewFigure: ReviewFigure{AgeDays: ageDays(c.UpdatedAt, now)}, SourcesChanged: len(c.Sources), OldestChangeDays: ageDays(c.OldestChangeAt, now),
+	cand := reviewPageCandidate{Path: c.Path, Type: c.Type, Status: c.Status, Version: c.Version,
+		Reasons: []reviewPageFinding{{Rule: string(reviewSourceChanged), Figures: reviewPageFigure{
+			reviewFigure: reviewFigure{AgeDays: ageDays(c.UpdatedAt, now)}, SourcesChanged: len(c.Sources), OldestChangeDays: ageDays(c.OldestChangeAt, now),
 			Certain: &certain, Sources: c.Sources, Digest: c.Digest,
 		}}}}
 	if c.Mark != "" {
@@ -539,7 +539,7 @@ func (s *Service) MarkReview(ctx context.Context, tok *store.Token, slug string,
 		word = store.ReviewMarkConfirmed
 	}
 	switch {
-	case ValidatePath(in.Path) != nil, in.Version < 1:
+	case validatePath(in.Path) != nil, in.Version < 1:
 		return fmt.Errorf("%w: a mark names a concept's path and its version, 1 or more", ErrInvalidReview)
 	case word != store.ReviewMarkConfirmed && word != store.ReviewMarkDismissed:
 		return fmt.Errorf("%w: a mark is %s or %s", ErrInvalidReview, store.ReviewMarkConfirmed, store.ReviewMarkDismissed)
@@ -585,7 +585,7 @@ func (s *Service) UnmarkReview(ctx context.Context, tok *store.Token, slug, conc
 	if conceptPath == "" {
 		return fmt.Errorf("%w: path is required: the note's path", ErrInvalidReview)
 	}
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return fmt.Errorf("%w: a mark names a concept's path", ErrInvalidReview)
 	}
 	repo, err := s.storeOf(ctx, b)

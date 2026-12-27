@@ -78,7 +78,7 @@ func (s *Service) Resume(ctx context.Context, tok *store.Token, bundle string, l
 	b := &ResumeBrief{
 		Token: ResumeToken{Name: tok.Name, Bundles: tok.BundleIDs},
 	}
-	if page, err := s.RecentChanges(ctx, tok, bundle, limit); err != nil {
+	if page, err := s.recentChanges(ctx, tok, bundle, limit); err != nil {
 		b.Unread = append(b.Unread, "changes: "+unreadClass(err))
 	} else {
 		b.Changes = page.Changes

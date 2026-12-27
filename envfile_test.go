@@ -50,7 +50,7 @@ func TestEnvFileOrder(t *testing.T) {
 		wantURL    string
 		wantLevel  string
 		wantPrefix string
-		wantRule   EnvRule
+		wantRule   envRule
 	}{
 		{name: "a home's file and an exported variable: the variable wins", home: true,
 			env:     map[string]string{envDatabaseURL: exportedURL, envLogLevel: "debug"},
@@ -154,7 +154,7 @@ func TestDefaultHome(t *testing.T) {
 	got, err := DefaultHome()
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	file, err := DefaultEnvFile()
+	file, err := defaultEnvFile()
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(want, envFileName), file)
 }
@@ -184,6 +184,6 @@ func TestEnvFileNoHomeNamed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, EnvFile{Rule: EnvNone}, read)
 	assert.Equal(t, exportedURL, cfg.DatabaseURL)
-	_, err = DefaultEnvFile()
+	_, err = defaultEnvFile()
 	require.Error(t, err)
 }

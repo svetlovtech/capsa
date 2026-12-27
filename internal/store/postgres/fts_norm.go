@@ -85,7 +85,7 @@ const firstChunkOrd = 0
 // is, and never beyond the first chunk, where the index would count a term it has already. The write (writeChunks) and
 // the pass (setTextNorm) make a chunk's words here and nowhere else, so the two give one text_norm. The heading is in
 // it, although the index over text never held it: the index over text_norm is this column's own.
-func normChunkText(title, heading, text string, ord int, rule NormRule) string {
+func normChunkText(title, heading, text string, ord int, rule normRule) string {
 	if ord == firstChunkOrd {
 		return normWordsBy(title+"\n"+heading+"\n"+text, rule)
 	}
@@ -100,69 +100,69 @@ func isTermRune(r rune) bool {
 }
 
 // isHan reports whether a rune is of the Han script — the letters of the script, as isTermRune keeps a term to it.
-// The cut of NormRuleHanPairs reads it alone.
+// The cut of normRuleHanPairs reads it alone.
 func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
 
 // NormRule is the rule the normalised words are made by. A chunk's text_norm is made by one, the column
 // norm_rule says which, and the store asks it before its word search reads that column: a base made by an older
 // rule is made again by the pass, one made by a newer rule is left as it is, and until the pass has reached it the
 // search reads a chunk's text. The zero value is no rule: a write carries no normalised words at all.
-type NormRule int16
+type normRule int16
 
 const (
 	// NormRuleWhole leaves an identifier whole: a term is a run of letters or digits, and the word search's
 	// own tokeniser splits a Latin identifier as it does a chunk's text. It is the rule of every base made before
 	// the rule was recorded.
-	NormRuleWhole NormRule = 1 + iota
+	normRuleWhole normRule = 1 + iota
 	// NormRuleCase cuts an identifier at its case boundaries: memoryList, HTTPServer, 404Error.
-	NormRuleCase
-	// NormRuleDigit is NormRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
-	NormRuleDigit
-	// NormRuleStem is NormRuleDigit, and an English word is reduced to its stem by stemEN, as a Russian one is by
+	normRuleCase
+	// NormRuleDigit is normRuleCase, and a digit beside a letter is a boundary too: bge3, E4021.
+	normRuleDigit
+	// NormRuleStem is normRuleDigit, and an English word is reduced to its stem by stemEN, as a Russian one is by
 	// stemRU. It is the store's rule: every normalised word is made by it, and a base made by another rule is made
 	// again by the pass.
-	NormRuleStem
-	// NormRuleStemLang is NormRuleStem, and a French or a Spanish word is reduced to its stem by its own stemmer,
+	normRuleStem
+	// NormRuleStemLang is normRuleStem, and a French or a Spanish word is reduced to its stem by its own stemmer,
 	// stemFR or stemES, after its accents are folded (foldAccent); a word is sent to one by the letters of the term
 	// as written (langOf). It is the store's rule: a base made under the rule before it was made without the two
 	// stemmers, and is made again by the pass.
-	NormRuleStemLang
-	// NormRuleStemArabic is NormRuleStemLang, and an Arabic word is reduced to its stem by stemAR — the article, the
+	normRuleStemLang
+	// NormRuleStemArabic is normRuleStemLang, and an Arabic word is reduced to its stem by stemAR — the article, the
 	// endings of the sound plurals and the variants of alef go — as the term's letters say it is Arabic (langOf);
 	// a vocalised word and the same word without its harakat give one stem. It is the store's rule: a base made
 	// under the rule before it was made without the stemmer, and is made again by the pass.
-	NormRuleStemArabic
-	// NormRuleHanPairs is NormRuleStemArabic, and a run of Han characters is cut into its overlapping pairs before
+	normRuleStemArabic
+	// NormRuleHanPairs is normRuleStemArabic, and a run of Han characters is cut into its overlapping pairs before
 	// the index — 公共图书馆 is 公共 共图 图书 书馆 — on both sides of a search alike: a query's 图书馆 is 图书 书馆,
 	// which the document's run holds. A run of one character stands as itself, and a run beside another script's
 	// letter or a digit is cut from it. It is the store's rule: a base made under the rule before it was made
 	// without the cut, and is made again by the pass.
-	NormRuleHanPairs
-	// NormRuleArArticle is NormRuleHanPairs, and stemAR takes the article of an Arabic word off before the
+	normRuleHanPairs
+	// NormRuleArArticle is normRuleHanPairs, and stemAR takes the article of an Arabic word off before the
 	// definition runs — الحيوان is stemmed as حيوان, by construction. It is the store's rule: a base made under the
 	// rule before it was made with the article's letters counted in every length of the definition, and is made
 	// again by the pass.
-	NormRuleArArticle
-	// NormRuleFirstTitle is NormRuleArArticle, and a concept's title — the frontmatter's — is among the words of its
+	normRuleArArticle
+	// NormRuleFirstTitle is normRuleArArticle, and a concept's title — the frontmatter's — is among the words of its
 	// first chunk alone, the one of the least ordinal: a title that stands in the frontmatter alone is in no
 	// chunk's text, and was found by no word search. It is the store's rule: a base made under the rule before it
 	// was made without the title, and is made again by the pass.
-	NormRuleFirstTitle
+	normRuleFirstTitle
 )
 
 // normWordsBy normalises a text by a rule: a term is a run of letters or digits and everything else separates
-// terms — cut where the rule says a term is two (termEnd), and from NormRuleHanPairs on a run of Han characters
+// terms — cut where the rule says a term is two (termEnd), and from normRuleHanPairs on a run of Han characters
 // into its overlapping pairs — and each term is normalised by normTerm. The terms are joined by one space, which is
 // all that tokeniser needs. Nothing is allocated but the result.
-func normWordsBy(text string, rule NormRule) string { return normWordsWith(text, rule, normTerm) }
+func normWordsBy(text string, rule normRule) string { return normWordsWith(text, rule, normTerm) }
 
 // normWordsQuery normalises the text of a query: as the index's words are, save that a term of ASCII letters alone
 // is asked with its French and its Spanish stem beside its own (normQueryTerm).
-func normWordsQuery(text string, rule NormRule) string {
+func normWordsQuery(text string, rule normRule) string {
 	return normWordsWith(text, rule, normQueryTerm)
 }
 
-func normWordsWith(text string, rule NormRule, term func(string, NormRule) string) string {
+func normWordsWith(text string, rule normRule, term func(string, normRule) string) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	for text != "" {
@@ -193,11 +193,11 @@ func normWordsWith(text string, rule NormRule, term func(string, NormRule) strin
 }
 
 // termStep is how far a run is read past its first term, rest being what the run holds after it: the term's own
-// length — and, under NormRuleHanPairs, one character past a pair of Han characters that the run continues after
+// length — and, under normRuleHanPairs, one character past a pair of Han characters that the run continues after
 // in the script, where the next pair begins. The pairs overlap; no other term does. A pair that ends the run of
 // Han characters is read whole: the one character that would be left is in it — 公共图书馆 is four pairs.
-func termStep(first, rest string, rule NormRule) int {
-	if rule >= NormRuleHanPairs && rest != "" {
+func termStep(first, rest string, rule normRule) int {
+	if rule >= normRuleHanPairs && rest != "" {
 		r, w := utf8.DecodeRuneInString(first)
 		r2, w2 := utf8.DecodeRuneInString(first[w:])
 		if isHan(r) && isHan(r2) && w+w2 == len(first) {
@@ -212,14 +212,14 @@ func termStep(first, rest string, rule NormRule) int {
 // termEnd is the length of the first term of a run of term runes: the whole run when the rule cuts nothing in
 // it. A cut is before an upper-case letter that follows a lower-case letter or a digit, before the last
 // capital of a run of capitals that two lower-case letters follow at least — a run of capitals stays one term,
-// at the end of a word and before the one letter of a plural (APIs) — and, from NormRuleDigit on, where a
-// digit and a letter meet. The first letter is never cut. From NormRuleHanPairs on, a term that begins with a
+// at the end of a word and before the one letter of a plural (APIs) — and, from normRuleDigit on, where a
+// digit and a letter meet. The first letter is never cut. From normRuleHanPairs on, a term that begins with a
 // Han character is a pair of two — the run's cut — or the one character that ends the run.
-func termEnd(part string, rule NormRule) int {
-	if rule == NormRuleWhole {
+func termEnd(part string, rule normRule) int {
+	if rule == normRuleWhole {
 		return len(part)
 	}
-	if rule >= NormRuleHanPairs {
+	if rule >= normRuleHanPairs {
 		if r, w := utf8.DecodeRuneInString(part); isHan(r) {
 			r2, w2 := utf8.DecodeRuneInString(part[w:])
 			if !isHan(r2) {
@@ -245,44 +245,44 @@ func termEnd(part string, rule NormRule) int {
 
 // isCut says whether a term is cut before r, which follows prev — before is the rune before prev, and zero
 // when prev is the term's first letter — and is followed by next and next2, zero at the term's end.
-func isCut(rule NormRule, before, prev, r, next, next2 rune) bool {
+func isCut(rule normRule, before, prev, r, next, next2 rune) bool {
 	switch {
 	case unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)):
 		return true // memoryList, 404Error
 	case unicode.IsUpper(r) && unicode.IsUpper(prev) && before != 0 && unicode.IsLower(next) && unicode.IsLower(next2):
 		return true // HTTPServer, JSONParser: the last capital of a run begins a word
-	case rule >= NormRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
+	case rule >= normRuleDigit && unicode.IsDigit(r) != unicode.IsDigit(prev):
 		return true // bge3, E4021
-	case rule >= NormRuleHanPairs && isHan(r) != isHan(prev):
+	case rule >= normRuleHanPairs && isHan(r) != isHan(prev):
 		return true // AI公共图书馆, 3公共: the run of Han characters is cut by its own rule
 	}
 	return false
 }
 
-// normTerm normalises one term under the rule the words are made by — the index's side. From NormRuleStem on an
+// normTerm normalises one term under the rule the words are made by — the index's side. From normRuleStem on an
 // English word goes through stemEN: the bases made under the rules before it were made without it, and are made
-// again. From NormRuleStemLang on a word goes to a stemmer by the letters of the term as written (langOf), its
+// again. From normRuleStemLang on a word goes to a stemmer by the letters of the term as written (langOf), its
 // accents folded before the stemmer (foldAccent) — one rule with the query's side (normQueryTerm), so that a word
-// meets its own forms. From NormRuleStemArabic on an Arabic word goes through stemAR, its letters as written: no
+// meets its own forms. From normRuleStemArabic on an Arabic word goes through stemAR, its letters as written: no
 // accent is folded on the way, which is not the Arabic letters' to touch. An all-Cyrillic word goes through stemRU
 // under every rule.
-func normTerm(term string, rule NormRule) string {
+func normTerm(term string, rule normRule) string {
 	t := strings.ToLower(term)
-	if rule >= NormRuleStem {
+	if rule >= normRuleStem {
 		switch langOf(t) {
 		case wordNone:
 		case wordAR:
-			if rule >= NormRuleStemArabic {
+			if rule >= normRuleStemArabic {
 				return stemAR(t)
 			}
 		case wordEN:
 			return stemEN(t)
 		case wordFR:
-			if rule >= NormRuleStemLang {
+			if rule >= normRuleStemLang {
 				return stemFR(foldAccent(t))
 			}
 		case wordES:
-			if rule >= NormRuleStemLang {
+			if rule >= normRuleStemLang {
 				return stemES(foldAccent(t))
 			}
 		}
@@ -384,9 +384,9 @@ func (s *Store) CountChunksWithoutNorm(ctx context.Context) (int, error) {
 // normColumns is a new chunk's text_norm and the rule it was made by: the title, the heading and the text normalised
 // under the rule a write carries (normChunkText); under the zero rule — the normalisation off — the column is empty
 // and the rule is the first one's, the column's default: nothing was made.
-func normColumns(of NormRule, title, heading, text string, ord int) (norm *string, rule int16) {
+func normColumns(of normRule, title, heading, text string, ord int) (norm *string, rule int16) {
 	if of == 0 {
-		return nil, int16(NormRuleWhole)
+		return nil, int16(normRuleWhole)
 	}
 	n := normChunkText(title, heading, text, ord, of)
 	return &n, int16(of)
@@ -394,7 +394,7 @@ func normColumns(of NormRule, title, heading, text string, ord int) (norm *strin
 
 // writeRule is what a write of this store makes a chunk's normalised words by: its rule under the normalisation,
 // the zero rule — the column empty — with the setting off.
-func (s *Store) writeRule() NormRule {
+func (s *Store) writeRule() normRule {
 	if !s.norm {
 		return 0
 	}

@@ -35,7 +35,7 @@ func connectionAudit(action, actor string, extra map[string]any) store.AuditRow 
 // last, read back without the secret, changed whole, dropped with the assets standing; the due a page of the
 // active alone; the cursor moved under the cursor the pass read; a refused page and a run-out token; an asset
 // found by the provider's id of it. A test seeds through the interface alone and asserts through its answers.
-func Connections(t *testing.T, newStore Factory) {
+func Connections(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("a connection is made with its secret, its row last, and read back without it", func(t *testing.T) {
@@ -93,7 +93,7 @@ func Connections(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aConnectionIsMadeWithItsSecretAndReadBackWithoutIt(t *testing.T, newStore Factory) {
+func aConnectionIsMadeWithItsSecretAndReadBackWithoutIt(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -155,7 +155,7 @@ func aConnectionIsMadeWithItsSecretAndReadBackWithoutIt(t *testing.T, newStore F
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aChangeSetsAConnectionsSettingsWhole(t *testing.T, newStore Factory) {
+func aChangeSetsAConnectionsSettingsWhole(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -203,7 +203,7 @@ func aChangeSetsAConnectionsSettingsWhole(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aDropLeavesTheAssetsAndTakesTheSecret(t *testing.T, newStore Factory) {
+func aDropLeavesTheAssetsAndTakesTheSecret(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -243,7 +243,7 @@ func aDropLeavesTheAssetsAndTakesTheSecret(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theDueAreAPageOfTheActiveAlone(t *testing.T, newStore Factory) {
+func theDueAreAPageOfTheActiveAlone(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -276,7 +276,7 @@ func theDueAreAPageOfTheActiveAlone(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aWakeMakesTheActiveOnesDueAtOnce(t *testing.T, newStore Factory) {
+func aWakeMakesTheActiveOnesDueAtOnce(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -339,7 +339,7 @@ func aWakeMakesTheActiveOnesDueAtOnce(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theCursorMovesUnderTheCursorThePassRead(t *testing.T, newStore Factory) {
+func theCursorMovesUnderTheCursorThePassRead(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -388,7 +388,7 @@ func theCursorMovesUnderTheCursorThePassRead(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aRefusedPageGrowsTheFailures(t *testing.T, newStore Factory) {
+func aRefusedPageGrowsTheFailures(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -434,7 +434,7 @@ func aRefusedPageGrowsTheFailures(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func anIllFormedConnectionIsRefusedByName(t *testing.T, newStore Factory) {
+func anIllFormedConnectionIsRefusedByName(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -469,7 +469,7 @@ func anIllFormedConnectionIsRefusedByName(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func anAssetIsFoundByTheProvidersId(t *testing.T, newStore Factory) {
+func anAssetIsFoundByTheProvidersId(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -517,7 +517,7 @@ func anAssetIsFoundByTheProvidersId(t *testing.T, newStore Factory) {
 // only while the connection stands at that number — another answers ErrListingMoved, and neither the row nor the
 // concept is written; under the number that stands it lands. A write that would send no row — the content is the
 // concept's already — answers the guard alike; a page that did not land leaves its number zero.
-func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
+func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -581,7 +581,7 @@ func aGoneWriteUnderAnotherListingIsRefused(t *testing.T, newStore Factory) {
 // the revival lane's answer it as the changed and the unchanged lanes do. Under a number the connection left: a
 // write of a file never taken makes no concept, and one that would bring a concept back from the trash leaves it
 // there — ErrListingMoved, nothing written; under the number that stands both land.
-func aCreateAndARevivalAreHeldToTheListing(t *testing.T, newStore Factory) {
+func aCreateAndARevivalAreHeldToTheListing(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -637,7 +637,7 @@ func aCreateAndARevivalAreHeldToTheListing(t *testing.T, newStore Factory) {
 // again under the same title lists the same file, and its write — the concept's body the same, the unchanged lane —
 // takes the row for the connection: found by its external id from then on, its mark the write's alone, never the
 // dropped connection's number, which would stand against the new listing. An upload's row is left alone.
-func aFileOfADroppedConnectionIsClaimedByItsNextOne(t *testing.T, newStore Factory) {
+func aFileOfADroppedConnectionIsClaimedByItsNextOne(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -683,7 +683,7 @@ func aFileOfADroppedConnectionIsClaimedByItsNextOne(t *testing.T, newStore Facto
 // its trash follows; the second's — which read the file pending before — meets the concept in the trash holding the
 // gone body already. It answers as a write that changes nothing: the version the deletion gave, no liveAgain and no
 // row, so the concept is never brought back only to be put away again — it stays in the trash, the row gone.
-func aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t *testing.T, newStore Factory) {
+func aGoneWriteOverATrashedGoneConceptAnswersUnchanged(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -792,7 +792,7 @@ func absentExtsAfter(t *testing.T, r store.Store, connID int64, listing int, aft
 // gone-write that selected the file a moment before finds the mark and answers ErrAssetNamed — the listing stands
 // where it did — and nothing lands: neither the row nor the concept. A write that carries no number leaves the mark
 // as it stands.
-func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
+func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -851,7 +851,7 @@ func aLiveWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
 // replacement listing marked it with its own number — in the changed lane and in the unchanged one. The row
 // keeps the greater mark, the standing listing's: the file is not absent under it, and a gone-write under that
 // listing is refused. A write under the standing number over an old mark takes it, in both lanes.
-func aStalePassKeepsTheNewerMark(t *testing.T, newStore Factory) {
+func aStalePassKeepsTheNewerMark(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -897,7 +897,7 @@ func aStalePassKeepsTheNewerMark(t *testing.T, newStore Factory) {
 // bundle — and the row's mark is the old connection's number, above the new connection's. Kept, it would stand
 // against the new connection's listing, and the file would be asked as absent under it. The write's mark is
 // taken: the file is named under the listing that stands, and its gone-write under it is refused.
-func aMarkIsANumberOfOneConnection(t *testing.T, newStore Factory) {
+func aMarkIsANumberOfOneConnection(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -936,7 +936,7 @@ func aMarkIsANumberOfOneConnection(t *testing.T, newStore Factory) {
 // the gone-write was. The rows gone and their concepts live, a page's mark under the number since the selection —
 // one no write carries, so the version did not move — refuses the trash (ErrAssetNamed): the concept is not
 // trashed. Under another number the listing moved (ErrListingMoved); where the row is not marked the trash lands.
-func aTrashIsHeldToTheListing(t *testing.T, newStore Factory) {
+func aTrashIsHeldToTheListing(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -986,7 +986,7 @@ func aTrashIsHeldToTheListing(t *testing.T, newStore Factory) {
 // and a live write of the content the concept holds brings it back under the listing's number: the revival lane
 // marks the row as the other lanes do, so the file is not absent — not asked again, and not trashed a moment
 // after it was made live.
-func aRevivedWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
+func aRevivedWriteNamesItsFileUnderTheListing(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1028,7 +1028,7 @@ func aRevivedWriteNamesItsFileUnderTheListing(t *testing.T, newStore Factory) {
 // and the file's row is decided by its facts under the concept's row. The write's hash the row's: nothing moves and
 // the write writes no row to the feed; a row read with that hash stays read — the write's state alone sets nothing
 // anew. Another hash: the row is set anew, pending with it, to be fetched again; the concept stands, no version.
-func aHashAloneMakesTheRowNew(t *testing.T, newStore Factory) {
+func aHashAloneMakesTheRowNew(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1090,7 +1090,7 @@ func aHashAloneMakesTheRowNew(t *testing.T, newStore Factory) {
 // back, and the row is written by its facts as of a changed write: gone, it comes back pending — with the write's
 // hash where the write carries one, with none where it carries none. The lane marked alone before: the concept
 // was live over a row gone, and the file was never fetched.
-func aRevivalWritesTheRowByItsFacts(t *testing.T, newStore Factory) {
+func aRevivalWritesTheRowByItsFacts(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1132,7 +1132,7 @@ func aRevivalWritesTheRowByItsFacts(t *testing.T, newStore Factory) {
 // mark the row carries already moves nothing, and no row stands in the feed: a pass that read the connection under
 // one listing and writes its files under it again leaves the feed to the changes. Every other unchanged write — an
 // upload's, one that carries no asset — writes its row as it always did.
-func anUnchangedWriteWritesItsRowWhereTheRowMoved(t *testing.T, newStore Factory) {
+func anUnchangedWriteWritesItsRowWhereTheRowMoved(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1206,7 +1206,7 @@ func anUnchangedWriteWritesItsRowWhereTheRowMoved(t *testing.T, newStore Factory
 // listing begun under a pass of it — by another root — would take its number from the marks alone. The number is
 // the connection's to give once: the replacement takes another, and the stale pass's gone-writes — of the file the
 // replacement named already and of the one it has not named yet — are refused, its end with them.
-func aNumberAnEmptyListingTookIsNeverTakenAgain(t *testing.T, newStore Factory) {
+func aNumberAnEmptyListingTookIsNeverTakenAgain(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1253,7 +1253,7 @@ func aNumberAnEmptyListingTookIsNeverTakenAgain(t *testing.T, newStore Factory) 
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Factory) {
+func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -1375,7 +1375,7 @@ func aListingsPageMarksItsFilesAndTheAbsentAreAPage(t *testing.T, newStore Facto
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aReconciliationKeepsWhereTheNextPassStarts(t *testing.T, newStore Factory) {
+func aReconciliationKeepsWhereTheNextPassStarts(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -1434,7 +1434,7 @@ func aReconciliationKeepsWhereTheNextPassStarts(t *testing.T, newStore Factory) 
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func anotherRootIsAFirstPassAgain(t *testing.T, newStore Factory) {
+func anotherRootIsAFirstPassAgain(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -1469,7 +1469,7 @@ func anotherRootIsAFirstPassAgain(t *testing.T, newStore Factory) {
 // that named it too — the write-back a page's mark asked for was refused, and the deletion is asked again until it
 // is whole — so the number stands on the connection. A trash under the number is refused as named, as ever: the
 // mark is the listing's, and the pass writes the file back.
-func aGoneRowOverALiveConceptIsAbsentWhateverItsMark(t *testing.T, newStore Factory) {
+func aGoneRowOverALiveConceptIsAbsentWhateverItsMark(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1507,7 +1507,7 @@ func aGoneRowOverALiveConceptIsAbsentWhateverItsMark(t *testing.T, newStore Fact
 // was decided on a row read gone with the write's source hash. It lands where the row still stands so, and is
 // refused with ErrAssetMoved — nothing landing, no row of the feed — where a write set the row since: a change
 // under another hash. The hash read before that write is never written over it.
-func aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t *testing.T, newStore Factory) {
+func aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -1566,7 +1566,7 @@ func aBringBackLandsOnlyWhereTheRowIsStillGoneWithTheHashRead(t *testing.T, newS
 // Unchanged, and over a concept in the trash that holds the body (the revival lane), the write is refused with
 // ErrAssetMoved and nothing lands: the concept is not revived over the rival's row. A row still gone with the hash
 // the write carries lands in the revival lane as before.
-func aBringBackWithTheSameBodyIsRefusedWhereTheRowMoved(t *testing.T, newStore Factory) {
+func aBringBackWithTheSameBodyIsRefusedWhereTheRowMoved(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()

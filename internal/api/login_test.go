@@ -252,9 +252,9 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 
 	// Every other method too: from outside each method reads as an unknown path — the status, the
 	// headers, the body — and from loopback a wrong one keeps the mux's 405 with Allow.
-	assert.Equal(t, Prefix+"/login", bearer.RouteLogin.Pattern)
-	assert.Equal(t, Prefix+"/logout", bearer.RouteLogout.Pattern)
-	assert.Equal(t, Prefix+"/me", bearer.RouteMe.Pattern)
+	assert.Equal(t, prefix+"/login", bearer.RouteLogin.Pattern)
+	assert.Equal(t, prefix+"/logout", bearer.RouteLogout.Pattern)
+	assert.Equal(t, prefix+"/me", bearer.RouteMe.Pattern)
 	for _, route := range []bearer.LoopbackRoute{bearer.RouteLogin, bearer.RouteLogout, bearer.RouteMe} {
 		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
 			if method == route.Method || (route.Method == http.MethodGet && method == http.MethodHead) {

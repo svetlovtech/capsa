@@ -220,9 +220,9 @@ type EvalQuery struct {
 }
 
 // EvalPage is one page of a base's eval as a screen shows it: the base's figures — whatever the page's filter —,
-// its rows in the page's order, and Next where the next page starts, the zero value on the last page. Identifiers
+// its rows in the page's order, and next where the next page starts, the zero value on the last page. Identifiers
 // and figures alone: the question's text is in no field of it.
-type EvalPage struct {
+type evalPage struct {
 	Figures store.EvalFigures     `json:"figures"`
 	Cases   []store.EvalCaseRow   `json:"cases"`
 	Next    store.EvalCasesCursor `json:"-"`
@@ -234,7 +234,7 @@ type EvalPage struct {
 // the counts and the page's rows in one read, and the question's text never leaves it. A result that is not one of
 // the five and a cursor that names another page are refused before anything is read, and the token's restriction
 // holds as on every read: a bundle it was not given answers as an unknown one.
-func (s *Service) EvalOf(ctx context.Context, tok *store.Token, bundle string, q *EvalQuery) (*EvalPage, error) {
+func (s *Service) EvalOf(ctx context.Context, tok *store.Token, bundle string, q *EvalQuery) (*evalPage, error) {
 	if _, ok := store.EvalRankOf(q.Result); !ok {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidEvalResult, q.Result)
 	}
@@ -254,5 +254,5 @@ func (s *Service) EvalOf(ctx context.Context, tok *store.Token, bundle string, q
 	if err != nil {
 		return nil, fmt.Errorf("eval cases: %w", err)
 	}
-	return &EvalPage{Figures: page.Figures, Cases: page.Cases, Next: page.Next}, nil
+	return &evalPage{Figures: page.Figures, Cases: page.Cases, Next: page.Next}, nil
 }

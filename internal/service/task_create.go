@@ -127,7 +127,7 @@ func taskPath(in *TaskInput) (title, p string, err error) {
 	if p = strings.TrimSpace(in.Path); p == "" {
 		p = tasksDir + "/" + titleSlug(title)
 	}
-	if err := ValidatePath(p); err != nil {
+	if err := validatePath(p); err != nil {
 		return "", "", fmt.Errorf("%w: %w", ErrInvalidTask, err)
 	}
 	return title, NormalizePath(p), nil

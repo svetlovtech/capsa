@@ -12,7 +12,7 @@ import (
 
 // QueryLogScores is the suite of the read of a base's history: the best scores of one mode's searches by
 // base, and the two marks of a row that keep a row out of it.
-func QueryLogScores(t *testing.T, newStore Factory) {
+func QueryLogScores(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	yes := true

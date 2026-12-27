@@ -34,10 +34,10 @@ func TestOpenAPIDocument(t *testing.T) {
 	got, err := marshalDocument(doc)
 	require.NoError(t, err)
 	if *updateOpenAPI {
-		require.NoError(t, os.WriteFile(DocumentPath, got, 0o644))
+		require.NoError(t, os.WriteFile(documentPath, got, 0o644))
 		return
 	}
-	stored, err := os.ReadFile(DocumentPath)
+	stored, err := os.ReadFile(documentPath)
 	require.NoError(t, err)
 	if !bytes.Equal(stored, got) {
 		as, bs := strings.Split(string(stored), "\n"), strings.Split(string(got), "\n")
@@ -161,12 +161,12 @@ func TestRouteTable(t *testing.T) {
 	v1 := 0
 	for _, rt := range routes {
 		if rt.planned {
-			require.Empty(t, mounted(rt.method, V1Prefix, rt.pattern), "a planned line is on no server: %s %s", rt.method, rt.pattern)
-			require.Empty(t, mounted(rt.method, Prefix, rt.pattern), "a planned line is on no server: %s %s", rt.method, rt.pattern)
+			require.Empty(t, mounted(rt.method, v1Prefix, rt.pattern), "a planned line is on no server: %s %s", rt.method, rt.pattern)
+			require.Empty(t, mounted(rt.method, prefix, rt.pattern), "a planned line is on no server: %s %s", rt.method, rt.pattern)
 			continue
 		}
 		if rt.admin {
-			require.Equal(t, rt.method+" "+Prefix+rt.pattern, mounted(rt.method, Prefix, rt.pattern))
+			require.Equal(t, rt.method+" "+prefix+rt.pattern, mounted(rt.method, prefix, rt.pattern))
 		}
 		if !rt.v1 {
 			if rt.console {
@@ -179,13 +179,13 @@ func TestRouteTable(t *testing.T) {
 				require.Equal(t, want, rt.scope, "%s %s: the least scope that fits the console's line", rt.method, rt.pattern)
 				// /search is the one pattern two lines share: the other is /api/v1's own.
 				if shared := rt.method + " " + rt.pattern; shared != "GET /search" {
-					require.Empty(t, mounted(rt.method, V1Prefix, rt.pattern), "a line of the console is on /api/v1 never: %s", shared)
+					require.Empty(t, mounted(rt.method, v1Prefix, rt.pattern), "a line of the console is on /api/v1 never: %s", shared)
 				}
 			}
 			continue
 		}
 		v1++
-		require.Equal(t, rt.method+" "+V1Prefix+rt.pattern, mounted(rt.method, V1Prefix, rt.pattern))
+		require.Equal(t, rt.method+" "+v1Prefix+rt.pattern, mounted(rt.method, v1Prefix, rt.pattern))
 		want := store.ScopeWrite
 		if rt.method == http.MethodGet {
 			want = store.ScopeRead
@@ -202,7 +202,7 @@ func TestRouteTable(t *testing.T) {
 			require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		}
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
-		id := operationID(&rt, V1Prefix)
+		id := operationID(&rt, v1Prefix)
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
@@ -266,7 +266,7 @@ func TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor(t *testing.T) {
 		}
 		require.Contains(t, undocumentedLines, rt.method+" "+rt.pattern, "%s %s: a line without a document is named in the test, with why", rt.method, rt.pattern)
 		require.False(t, rt.v1, "%s %s: a line of /api/v1 carries a document", rt.method, rt.pattern)
-		require.Contains(t, string(page), rt.method+" "+doorPath(Prefix, rt.pattern), "docs/api.md names %s under the admin door", rt.method+" "+rt.pattern)
+		require.Contains(t, string(page), rt.method+" "+doorPath(prefix, rt.pattern), "docs/api.md names %s under the admin door", rt.method+" "+rt.pattern)
 	}
 	for key := range undocumentedLines {
 		require.True(t, lines[key], "undocumentedLines names a line the table has not: %s", key)

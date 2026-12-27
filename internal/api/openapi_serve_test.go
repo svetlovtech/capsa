@@ -48,7 +48,7 @@ func TestOpenAPIServed(t *testing.T) {
 	writer, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "writer", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 
-	for _, served := range []struct{ path, contentType string }{{OpenAPIYAMLPath, mimeYAML}, {OpenAPIJSONPath, mimeJSON}} {
+	for _, served := range []struct{ path, contentType string }{{openAPIYAMLPath, mimeYAML}, {openAPIJSONPath, mimeJSON}} {
 		// Fail closed: no credentials is 401, and a session is nobody's from another site.
 		assert.Equal(t, http.StatusUnauthorized, get(t, h, from(t, http.MethodGet, served.path, "")).status, "%s: no token", served.path)
 		assert.Equal(t, http.StatusForbidden, get(t, h, carrying(from(t, http.MethodGet, served.path, "", headerSecFetchSite, "same-site"), session)).status,
@@ -68,14 +68,14 @@ func TestOpenAPIServed(t *testing.T) {
 	}
 
 	// The YAML served is the file in the repository — what TestOpenAPIDocument writes.
-	rec := write(h, carrying(from(t, http.MethodGet, OpenAPIYAMLPath, ""), session))
+	rec := write(h, carrying(from(t, http.MethodGet, openAPIYAMLPath, ""), session))
 	require.Equal(t, http.StatusOK, rec.Code)
-	committed, err := os.ReadFile(DocumentPath)
+	committed, err := os.ReadFile(documentPath)
 	require.NoError(t, err)
 	require.Equal(t, string(committed), rec.Body.String(), "the served document is the committed one")
 
 	// The JSON parses, is 3.1.0, and is the YAML's tree: every path, every operation, every schema.
-	rec = write(h, carrying(from(t, http.MethodGet, OpenAPIJSONPath, ""), session))
+	rec = write(h, carrying(from(t, http.MethodGet, openAPIJSONPath, ""), session))
 	require.Equal(t, http.StatusOK, rec.Code)
 	asJSON, ok := treeOf(t, rec.Body.Bytes()).(map[string]any)
 	require.True(t, ok, "the document is a JSON object")
@@ -89,7 +89,7 @@ func TestOpenAPIServed(t *testing.T) {
 	require.True(t, ok)
 	assert.NotEmpty(t, paths)
 	for path := range paths {
-		assert.True(t, strings.HasPrefix(path, V1Prefix+"/") || strings.HasPrefix(path, Prefix+"/"), path)
+		assert.True(t, strings.HasPrefix(path, v1Prefix+"/") || strings.HasPrefix(path, prefix+"/"), path)
 	}
 }
 
@@ -97,9 +97,9 @@ func TestOpenAPIServed(t *testing.T) {
 func TestOpenAPIServedNamesItselfInTheIndex(t *testing.T) {
 	f := newV1Fix(t)
 	for _, tok := range []string{f.full, f.reader} {
-		r := call(t, f.h, "GET", V1Prefix, tok, "")
+		r := call(t, f.h, "GET", v1Prefix, tok, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
-		assert.Equal(t, []any{OpenAPIYAMLPath, OpenAPIJSONPath}, r.obj()["document"])
+		assert.Equal(t, []any{openAPIYAMLPath, openAPIJSONPath}, r.obj()["document"])
 	}
 }
 
@@ -109,7 +109,7 @@ func TestOpenAPIServedNamesItselfInTheIndex(t *testing.T) {
 func TestOpenAPIServedKeepsTheGatesOfTheConsole(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	session := signedIn(t, svc, h)
-	for _, path := range []string{OpenAPIYAMLPath, OpenAPIJSONPath} {
+	for _, path := range []string{openAPIYAMLPath, openAPIJSONPath} {
 		// httptest's own peer and host are not loopback's, and its request names no site.
 		outside := httptest.NewRequest(http.MethodGet, path, http.NoBody)
 		outside.AddCookie(&http.Cookie{Name: bearer.SessionCookie, Value: session})

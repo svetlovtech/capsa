@@ -23,7 +23,7 @@ import (
 )
 
 // Prefix is where the admin API is mounted.
-const Prefix = "/api/admin"
+const prefix = "/api/admin"
 
 // Handler holds the admin handlers.
 type Handler struct {
@@ -90,8 +90,8 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 // installation.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
-	index := journaled(h.svc, "GET "+V1Prefix, false, false, http.HandlerFunc(h.v1Index))
-	mux.Handle("GET "+V1Prefix, h.wrapped(bearer.Wrap(h.svc.Tokens(), "", throughV1(index))))
+	index := journaled(h.svc, "GET "+v1Prefix, false, false, http.HandlerFunc(h.v1Index))
+	mux.Handle("GET "+v1Prefix, h.wrapped(bearer.Wrap(h.svc.Tokens(), "", throughV1(index))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
@@ -106,10 +106,10 @@ func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin,
 		}
 		onAdmin, onAPI := gates(&routes[i])
 		if onAdmin != nil {
-			mux.Handle(routes[i].method+" "+Prefix+routes[i].pattern, wrap(measure, onAdmin))
+			mux.Handle(routes[i].method+" "+prefix+routes[i].pattern, wrap(measure, onAdmin))
 		}
 		if onAPI != nil {
-			mux.Handle(routes[i].method+" "+V1Prefix+routes[i].pattern, wrap(measure, onAPI))
+			mux.Handle(routes[i].method+" "+v1Prefix+routes[i].pattern, wrap(measure, onAPI))
 		}
 	}
 }
@@ -134,13 +134,13 @@ func Patterns() []string {
 			continue
 		}
 		if line.admin {
-			out = append(out, line.method+" "+Prefix+line.pattern)
+			out = append(out, line.method+" "+prefix+line.pattern)
 		}
 		if line.v1 {
-			out = append(out, line.method+" "+V1Prefix+line.pattern)
+			out = append(out, line.method+" "+v1Prefix+line.pattern)
 		}
 	}
-	out = append(out, "GET "+V1Prefix, "GET "+OpenAPIYAMLPath, "GET "+OpenAPIJSONPath)
+	out = append(out, "GET "+v1Prefix, "GET "+openAPIYAMLPath, "GET "+openAPIJSONPath)
 	for _, r := range []bearer.LoopbackRoute{bearer.RouteLogin, bearer.RouteLogout, bearer.RouteMe} {
 		out = append(out, r.Method+" "+r.Pattern)
 	}
@@ -172,10 +172,10 @@ func (h *Handler) gates(rt *route) (onAdmin, onAPI http.Handler) {
 		if rt.console {
 			gate = bearer.WrapAdminEither // the line's own scope for a token, or the admin scope
 		}
-		onAdmin = gate(h.svc.Tokens(), h.svc.Console(), rt.bearerScope(), rt.sessionScope(), h.recorder(Prefix, rt, held))
+		onAdmin = gate(h.svc.Tokens(), h.svc.Console(), rt.bearerScope(), rt.sessionScope(), h.recorder(prefix, rt, held))
 	}
 	if rt.v1 {
-		onAPI = bearer.Wrap(h.svc.Tokens(), rt.scope, throughV1(h.recorder(V1Prefix, rt, held)))
+		onAPI = bearer.Wrap(h.svc.Tokens(), rt.scope, throughV1(h.recorder(v1Prefix, rt, held)))
 	}
 	return onAdmin, onAPI
 }

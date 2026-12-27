@@ -14,7 +14,7 @@ import (
 const actionBundleCreate = "bundle.create"
 
 // Core is the suite of the core: bundles, concepts, their versions and chunks, and the one write.
-func Core(t *testing.T, newStore Factory) {
+func Core(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("a bundle is created, refreshed and read back", func(t *testing.T) { aBundleIsCreatedRefreshedAndReadBack(t, newStore) })
@@ -43,7 +43,7 @@ func Core(t *testing.T, newStore Factory) {
 	// The listings, lifted from the store's earlier tests as they were.
 	for _, lifted := range []struct {
 		name string
-		test func(*testing.T, Factory)
+		test func(*testing.T, factory)
 	}{
 		{"a listing is a keyset on the key", listConceptsPageIsAKeysetOnTheKey},
 		{"a listing's rows carry the body's head", listingsCarryTheBodyHead},

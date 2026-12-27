@@ -43,8 +43,8 @@ func (fakeTools) Tools(Door) []ToolLine {
 func TestAnExtensionsRowsJoinTheTableThroughTheSeam(t *testing.T) {
 	s := &Server{}
 	ext := fakeTools{}.Tools(nil)
-	on := groups{GroupMemory, GroupTasks, GroupLint, fakeGroup}
-	off := groups{GroupMemory, GroupTasks, GroupLint}
+	on := groups{groupMemory, GroupTasks, groupLint, fakeGroup}
+	off := groups{groupMemory, GroupTasks, groupLint}
 
 	listed, _, _ := s.registerTools(gomcp.NewServer(&gomcp.Implementation{Name: "capsa"}, nil), scRead, on, ext)
 	builtIn, _, _ := s.registerTools(gomcp.NewServer(&gomcp.Implementation{Name: "capsa"}, nil), scRead, on, nil)
@@ -78,14 +78,14 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	t.Cleanup(func() { require.True(t, plugin.Unregister(info.ID)) })
 
 	f := newFixture(t)
-	_, err := ParseGroups(fakeGroup)
+	_, err := parseGroups(fakeGroup)
 	require.NoError(t, err, "a registered plugin's group is a group CAPSA_TOOLS names")
 	_, err = f.svc.SetPlugin(t.Context(), "admin:ada", info.ID, true)
 	require.NoError(t, err)
 	with := func(groups ...string) *endpoint {
 		return &endpoint{t: t, url: served(t, New(f.svc, &Options{Version: testVersion, Groups: groups, Wake: f.wake})), token: f.plain[tokenAdmin]}
 	}
-	plain, ticketer := with(GroupMemory), with(GroupMemory, fakeGroup)
+	plain, ticketer := with(groupMemory), with(groupMemory, fakeGroup)
 
 	before, names := mustNames(t, plain), mustNames(t, ticketer)
 	assert.Equal(t, append(slices.Clone(before[:len(before)-1]), "fake_ping"), names[:len(names)-1],
@@ -94,7 +94,7 @@ func TestARegisteredExtensionSToolsJoinTheCatalog(t *testing.T) {
 	assert.Equal(t, true, ticketer.must("fake_ping", `{}`)["ok"], "the tool answers")
 
 	// A token that does not carry the group: its catalog is met without it, and the tool is unknown.
-	plain2, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "core-only", []string{store.ScopeRead}, nil, []string{GroupCore})
+	plain2, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "core-only", []string{store.ScopeRead}, nil, []string{groupCore})
 	require.NoError(t, err)
 	coreOnly := &endpoint{t: t, url: ticketer.url, token: plain2}
 	assert.NotContains(t, mustNames(t, coreOnly), "fake_ping", "a token without the group is shown none of it")
@@ -126,8 +126,8 @@ func TestTheExtensionsRowsAnswerToTheCatalogSKey(t *testing.T) {
 	t.Cleanup(func() { require.True(t, plugin.Unregister(info.ID)) })
 
 	s := &Server{}
-	with := s.extensionLines(groups{GroupMemory, fakeGroup})
+	with := s.extensionLines(groups{groupMemory, fakeGroup})
 	require.Len(t, with, 1, "the set that names the group holds the plugin's row")
 	require.Equal(t, "fake_ping", with[0].tool.Name)
-	require.Empty(t, s.extensionLines(groups{GroupMemory}), "a set without the group holds none of it")
+	require.Empty(t, s.extensionLines(groups{groupMemory}), "a set without the group holds none of it")
 }

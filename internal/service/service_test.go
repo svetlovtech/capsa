@@ -136,7 +136,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 	// Re-import: nothing changes.
 	st, err = svc.ImportBundle(t.Context(), "import", root, fixtureOps, true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true, Prune: &PruneOutcome{Of: 2}}, withoutLint(st),
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true, Prune: &pruneOutcome{Of: 2}}, withoutLint(st),
 		"nothing changes, nothing to prune; the chunks still wait for a provider")
 
 	// A changed file becomes version 2; a removed file is pruned only on request.
@@ -299,7 +299,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed, "the note")
-	assert.Equal(t, &PruneOutcome{Of: 3, Deleted: 1, KeptNative: 1}, st.Prune, "the held task is not the import's to take back")
+	assert.Equal(t, &pruneOutcome{Of: 3, Deleted: 1, KeptNative: 1}, st.Prune, "the held task is not the import's to take back")
 	assert.Zero(t, st.ClaimedLeft, "its claim wrote it: the prune never asks its lease")
 	assert.Equal(t, 2, st.Edges, "its edges stay, as its row does")
 	_, err = svc.GetConcept(t.Context(), holder, "kb", "notes/gone")
@@ -327,7 +327,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
 	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 2, Kept: 1, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true,
-		Prune: &PruneOutcome{Of: 2}}, *st, "nothing to prune")
+		Prune: &pruneOutcome{Of: 2}}, *st, "nothing to prune")
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, released.Version+1, got.Version)
 	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
@@ -528,7 +528,7 @@ func TestSearchFallbackAndScope(t *testing.T) {
 	assert.Equal(t, ftsMode, res.Mode)
 	assert.Equal(t, "no embedding provider configured", res.Fallback)
 	_, err = plain.IndexPending(t.Context(), 10)
-	assert.ErrorIs(t, err, ErrNoEmbeddings)
+	assert.ErrorIs(t, err, errNoEmbeddings)
 }
 
 func TestTokenScopesAndBundles(t *testing.T) {
@@ -645,13 +645,13 @@ func TestIndexPendingAndStats(t *testing.T) {
 }
 
 func TestTerms(t *testing.T) {
-	assert.Equal(t, []string{"какой", "порт", "runet", "ip"}, Terms("  Какой ПОРТ у runet-ip? "), "one-letter words are dropped")
-	assert.Empty(t, Terms("a -"))
+	assert.Equal(t, []string{"какой", "порт", "runet", "ip"}, terms("  Какой ПОРТ у runet-ip? "), "one-letter words are dropped")
+	assert.Empty(t, terms("a -"))
 	var many strings.Builder
 	for i := range 40 {
 		fmt.Fprintf(&many, "word%d ", i)
 	}
-	assert.Len(t, Terms(many.String()), 32, "capped")
+	assert.Len(t, terms(many.String()), 32, "capped")
 }
 
 func TestSearchAcrossBundlesAndFilters(t *testing.T) {
@@ -807,7 +807,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		mode string
 		down bool
 	}{
-		{ModeHybrid, "", false},
+		{modeHybrid, "", false},
 		{modeFTS, "", true},
 		{ModeVector, ModeVector, false},
 		{modeFTS, ModeWord, false},
@@ -875,7 +875,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: needle})
 		require.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))
 	}
-	_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, Context: MaxGrepContext + 1})
+	_, err = svc.Grep(t.Context(), reader, fixtureAlpha, &GrepQuery{Needle: fixtureDeployRu, Context: maxGrepContext + 1})
 	require.ErrorIs(t, err, ErrInvalidContext)
 	_, err = svc.Grep(t.Context(), reader, "no-such-bundle", &GrepQuery{Needle: fixtureDeployRu})
 	require.ErrorIs(t, err, ErrNoBundle)
@@ -896,7 +896,7 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		name string
 		mode string
 	}{
-		{ModeHybrid + rerankSuffix, ""},
+		{modeHybrid + rerankSuffix, ""},
 		{ModeVector + rerankSuffix, ModeVector},
 		{modeFTS + rerankSuffix, ModeWord},
 	} {

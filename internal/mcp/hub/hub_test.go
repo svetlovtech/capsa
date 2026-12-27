@@ -528,7 +528,7 @@ func TestHubCheck(t *testing.T) {
 	grumpy.refuse.Store(http.StatusForbidden)
 	rows, err := Check(context.Background(), HubOptions{Servers: []HubServer{work.server("work"), away.server("away"), grumpy.server("grumpy")}})
 	require.NoError(t, err)
-	assert.Equal(t, []HubCheck{
+	assert.Equal(t, []hubCheck{
 		{Name: "work", URL: work.URL, Reached: true, Token: "active"},
 		{Name: "away", URL: away.URL, Reached: false, Token: "unknown"},
 		{Name: "grumpy", URL: grumpy.URL, Reached: true, Token: "refused"},
@@ -559,6 +559,6 @@ func TestHubCheckCountsAPingsAnswerAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 4)
 	for i, name := range []string{"silent", "broken", "cross", "unwell"} {
-		assert.Equal(t, HubCheck{Name: name, URL: rows[i].URL, Reached: false, Token: "unknown"}, rows[i])
+		assert.Equal(t, hubCheck{Name: name, URL: rows[i].URL, Reached: false, Token: "unknown"}, rows[i])
 	}
 }

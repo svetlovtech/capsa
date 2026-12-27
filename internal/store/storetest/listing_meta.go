@@ -25,7 +25,7 @@ func metaBy(t *testing.T, r store.Store, keys ...string) map[string]store.Concep
 
 // ListingMeta is the suite of the two reads a search's listing makes for its page: the tags and the time of the
 // last change of the concepts by their keys, and their counts of links — each in one request, whatever the page's size.
-func ListingMeta(t *testing.T, newStore Factory) {
+func ListingMeta(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// The tags are as the file names them — in their order, a name twice kept twice: what a read of the concept

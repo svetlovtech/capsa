@@ -31,12 +31,12 @@ func TestStemFRPairs(t *testing.T) {
 	assert.Equal(t, "pay", stemFR("pays"))
 }
 
-// TestNormWordsStemFR: through the normaliser a French word goes to stemFR from NormRuleStemLang on, its accents
+// TestNormWordsStemFR: through the normaliser a French word goes to stemFR from normRuleStemLang on, its accents
 // folded first; an English word and a Russian word go to their own stemmers, as under the rule before.
 func TestNormWordsStemFR(t *testing.T) {
-	assert.Equal(t, "chateau bibliothequ", normWordsBy("Châteaux bibliothèque", NormRuleStemLang))
+	assert.Equal(t, "chateau bibliothequ", normWordsBy("Châteaux bibliothèque", normRuleStemLang))
 	for _, w := range []string{"running", "организации", "bge3"} {
-		assert.Equal(t, normWordsBy(w, NormRuleStem), normWordsBy(w, NormRuleStemLang), "word: %q", w)
+		assert.Equal(t, normWordsBy(w, normRuleStem), normWordsBy(w, normRuleStemLang), "word: %q", w)
 	}
-	require.Equal(t, stemFR(foldAccent("décisions")), normWordsBy("décisions", NormRuleStemLang))
+	require.Equal(t, stemFR(foldAccent("décisions")), normWordsBy("décisions", normRuleStemLang))
 }

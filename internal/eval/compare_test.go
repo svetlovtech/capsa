@@ -43,13 +43,13 @@ func TestCompareOneGoldOutOfItsFirstFive(t *testing.T) {
 		{metricMRR10, 0.383, 0.367, -0.016}, {"negative_returned", 1, 1, 0},
 	}, c.Metrics)
 	// exact 2 of 2 both times; morph one of two, then none; xling none.
-	assert.Equal(t, []CategoryDiff{{categoryExact, 100, 100, 0, 2}, {categoryMorph, 50, 0, -50, 2}, {categoryXling, 0, 0, 0, 1}}, c.ByCategory)
+	assert.Equal(t, []categoryDiff{{categoryExact, 100, 100, 0, 2}, {categoryMorph, 50, 0, -50, 2}, {categoryXling, 0, 0, 0, 1}}, c.ByCategory)
 	// q3 is in the first five of the before alone; at R@1 and R@10 the same
 	// questions are within the cut.
-	assert.Equal(t, []Paired{{1, 1, 0, 0}, {5, 2, 1, 0}, {10, 4, 0, 0}}, c.Paired)
+	assert.Equal(t, []paired{{1, 1, 0, 0}, {5, 2, 1, 0}, {10, 4, 0, 0}}, c.Paired)
 	assert.Equal(t, 1, c.RankChanged)
 	// MRR@10 lost a quarter minus a sixth: 0.083 of a question.
-	assert.Equal(t, Drop{R5: 1, MRR10: 0.083}, c.Drop)
+	assert.Equal(t, drop{R5: 1, MRR10: 0.083}, c.Drop)
 
 	c.Gate(0)
 	assert.True(t, c.Regression)
@@ -79,7 +79,7 @@ func TestCompareAMissingFirstHitIsOneQuestion(t *testing.T) {
 	require.NoError(t, err)
 	c, err := Compare(a, b, "before.json", "after.json")
 	require.NoError(t, err)
-	assert.Equal(t, Drop{R5: 1, MRR10: 1}, c.Drop)
+	assert.Equal(t, drop{R5: 1, MRR10: 1}, c.Drop)
 	c.Gate(1)
 	assert.False(t, c.Regression)
 	c.Gate(0)
@@ -96,7 +96,7 @@ func TestCompareRefusesDifferentQuestions(t *testing.T) {
 	require.NoError(t, err)
 	delete(b.Rank, "q5")
 	_, err = Compare(a, b, "before.json", "after.json")
-	require.ErrorIs(t, err, ErrDifferentQuestions)
+	require.ErrorIs(t, err, errDifferentQuestions)
 	assert.Contains(t, err.Error(), "4 ids in both")
 }
 
@@ -110,7 +110,7 @@ func TestScoredIsWhatARunWrites(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	_, err = Write(dir, &Report{
-		Schema: Schema, At: at, Arm: Arm{Mode: ModeVector, Limit: DefaultLimit, Modes: map[string]int{ModeVector: 6}},
+		Schema: schema, At: at, Arm: arm{Mode: ModeVector, Limit: DefaultLimit, Modes: map[string]int{ModeVector: 6}},
 		Answerable: a.Answerable, Negative: a.Negative, Metrics: a.Metrics, ByCategory: a.ByCategory, Rank: a.Rank,
 	})
 	require.NoError(t, err)
@@ -142,15 +142,15 @@ func TestLoadScoredRefuses(t *testing.T) {
 	}
 
 	_, err := LoadScored(write("other.json", `{"schema":2,"answerable":5,"rank":{}}`))
-	require.ErrorIs(t, err, ErrNotScored)
+	require.ErrorIs(t, err, errNotScored)
 	assert.Contains(t, err.Error(), "other.json (schema 2; this binary reads 1)")
 
 	_, err = LoadScored(write("short.json", `{"schema":1,"answerable":5,"rank":{"q1":2}}`))
-	require.ErrorIs(t, err, ErrNotScored)
+	require.ErrorIs(t, err, errNotScored)
 	assert.Contains(t, err.Error(), "the rank of 1 questions and says 5 answerable")
 
 	_, err = LoadScored(write("broken.json", `{"rank": {"q1": PRIVATE MATERIAL`))
-	require.ErrorIs(t, err, ErrNotScored)
+	require.ErrorIs(t, err, errNotScored)
 	assert.Contains(t, err.Error(), "broken.json: not valid JSON, a syntax error at byte 17")
 	assert.NotContains(t, err.Error(), "PRIVATE MATERIAL")
 

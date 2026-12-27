@@ -349,7 +349,7 @@ func TestAModelThatAnswersNothingEndsTheStepWithItsFailure(t *testing.T) {
 
 	pass, err := svc.IndexPass(t.Context(), 8)
 	require.Error(t, err)
-	assert.Equal(t, embed.ClassUnreachable, pass.Class())
+	assert.Equal(t, embed.ClassUnreachable, pass.class())
 	assert.Equal(t, 2, d.calls, "the batch, then the picture alone")
 	assert.Equal(t, 1, pass.Failed, "counted as refused, once")
 	assert.Zero(t, pass.Images)
@@ -451,7 +451,7 @@ func TestARateLimitedPictureStaysPending(t *testing.T) {
 
 	pass, err := svc.IndexPass(t.Context(), 8)
 	require.Error(t, err)
-	assert.Equal(t, embed.ClassRefused, pass.Class(), "the provider's refusal ends the step")
+	assert.Equal(t, embed.ClassRefused, pass.class(), "the provider's refusal ends the step")
 	assert.Equal(t, 1, pass.Failed, "counted as refused, once")
 	assert.Zero(t, pass.ImagesUnembedded, "no judgement was made")
 	a := assetState(t, svc, path)

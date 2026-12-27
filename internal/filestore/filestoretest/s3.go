@@ -1,5 +1,5 @@
 // Package filestoretest is the test double of a bucket for a test outside the file store's package: the
-// four calls of the S3 API in the service's own shape, over an httptest.Server of the test's own — the
+// four calls of the s3 API in the service's own shape, over an httptest.Server of the test's own — the
 // loopback alone, no credential and no bucket of a cloud.
 package filestoretest
 
@@ -19,7 +19,7 @@ import (
 )
 
 // S3 is the fake of one bucket: what was put is held under its key, and every call is counted.
-type S3 struct {
+type s3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	calls   int
@@ -27,16 +27,16 @@ type S3 struct {
 }
 
 // NewS3 starts the fake; its end is the test's.
-func NewS3(tb testing.TB) *S3 {
+func NewS3(tb testing.TB) *s3 {
 	tb.Helper()
-	f := &S3{objects: map[string][]byte{}}
+	f := &s3{objects: map[string][]byte{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	tb.Cleanup(f.srv.Close)
 	return f
 }
 
-// Store opens the fake as the S3 store — the one a service takes by SetFileStore.
-func (f *S3) Store(tb testing.TB) filestore.Store {
+// Store opens the fake as the s3 store — the one a service takes by SetFileStore.
+func (f *s3) Store(tb testing.TB) filestore.Store {
 	tb.Helper()
 	s, err := filestore.NewS3(&filestore.S3Options{Bucket: bucket, Endpoint: f.srv.URL, Region: "us-east-1",
 		AccessKeyID: "the-id", SecretAccessKey: "the-secret"}, 0)
@@ -52,7 +52,7 @@ const bucket = "bucket"
 func keyOf(sum string) string { return sum[:2] + "/" + sum[2:4] + "/" + sum }
 
 // Object is what the bucket holds under a hash, and whether it holds it.
-func (f *S3) Object(sum string) ([]byte, bool) {
+func (f *s3) Object(sum string) ([]byte, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.objects[keyOf(sum)]
@@ -60,14 +60,14 @@ func (f *S3) Object(sum string) ([]byte, bool) {
 }
 
 // Objects is the count of the bucket's objects.
-func (f *S3) Objects() int {
+func (f *s3) Objects() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.objects)
 }
 
 // Calls is how many calls the bucket had.
-func (f *S3) Calls() int {
+func (f *s3) Calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls
@@ -75,7 +75,7 @@ func (f *S3) Calls() int {
 
 // serve answers HEAD, GET, PUT and DELETE of an object under its key — any other key is unknown — and
 // refuses a checksum that is not the body's as the service does: 400, BadDigest.
-func (f *S3) serve(w http.ResponseWriter, r *http.Request) {
+func (f *s3) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

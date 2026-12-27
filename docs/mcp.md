@@ -21,7 +21,7 @@ what is not built. The code is `internal/mcp/`.
 
 **The instructions** are what a client reads about capsa before its first
 call: `server/discover` answers them, and a host prints them into its system
-prompt. They are the agreement — `DefaultInstructions` in
+prompt. They are the agreement — `defaultInstructions` in
 `internal/mcp/server.go`, eight rules — and the text of
 `CAPSA_INSTRUCTIONS_FILE` stands after it (§8), never in its place.
 `TestCatalogRatchet` holds the agreement to 2 400 characters. A rule that

@@ -39,7 +39,7 @@ func (c *Config) reporter() usage.Reporter {
 }
 
 // NewReranker builds the reranker of the configuration; nil (and no error) when no endpoint is set.
-func (c *Config) NewReranker() (rerank.Provider, error) {
+func (c *Config) newReranker() (rerank.Provider, error) {
 	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI), Timeout: c.RerankTimeout, Report: c.reporter()})
 	if err != nil {
 		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
@@ -87,7 +87,7 @@ func (c *Config) openDatabase(ctx context.Context, dsn, named string) (store.Sto
 	// The normalisation is read by a write and by a search alike: set here, before the first statement.
 	st.SetNormalisedWords(c.FTSNorm)
 	// The bound of a blob's write is asked of the size before a byte is written: set here, before the first write.
-	st.SetFileMax(c.FileMaxBytes())
+	st.SetFileMax(c.fileMaxBytes())
 	// The file store of the installation — the place of a blob's bytes and of an asset's, one store — is set here
 	// too: every database of the installation reads and writes a blob through the one its settings name.
 	if err := c.setFileStore(st); err != nil {
@@ -356,7 +356,7 @@ func (c *Config) NewLogger() *slog.Logger {
 // With CAPSA_ADMIN_PASSWORD set the service protects the account of CAPSA_ADMIN_LOGIN from every
 // hand's change; with it unset no account is named and none is protected.
 func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
-	reranker, err := c.NewReranker()
+	reranker, err := c.newReranker()
 	if err != nil {
 		return nil, err
 	}
@@ -374,12 +374,12 @@ func (c *Config) NewService(st store.Store, provider embed.Provider, logger *slo
 		TextPDFCommand:        c.TextPDFCommand,
 		QueryLogRetentionDays: c.QueryLogRetentionDays,
 		TrashDays:             c.TrashDays,
-		FileMaxBytes:          c.FileMaxBytes(),
+		FileMaxBytes:          c.fileMaxBytes(),
 		// The Host's byte budget is the door's (CAPSA_MCP_MAX_RESULT_BYTES): a plugin's answer is fitted by the same.
 		MaxResultBytes: c.MaxResultBytes,
 	}
 	if c.AdminPassword != "" {
-		svcCfg.EnvAdmin = c.EnvAdminLogin()
+		svcCfg.EnvAdmin = c.envAdminLogin()
 	}
 	svc := service.New(st, provider, logger, svcCfg)
 	// The file store of an asset's bytes is opened here, once, by its settings: a bucket or a directory — one

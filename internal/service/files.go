@@ -185,7 +185,7 @@ func fileConceptPath(name string) (string, error) {
 		return "", fmt.Errorf("%w: the file's name %q", ErrInvalidPath, name)
 	}
 	p := path.Join(path.Dir(name), stem)
-	if err := ValidatePath(p); err != nil {
+	if err := validatePath(p); err != nil {
 		return "", err
 	}
 	return NormalizePath(p), nil
@@ -349,7 +349,7 @@ func (s *Service) sendFile(ctx context.Context, repo store.Files, tok *store.Tok
 
 // DefaultFileMaxBytes is the bound of a file's write when the configuration names none: CAPSA_FILE_MAX_MB's
 // default, 50 MB.
-const DefaultFileMaxBytes = 50 << 20
+const defaultFileMaxBytes = 50 << 20
 
 // FileMaxBytes is the bound of a file's write in bytes, CAPSA_FILE_MAX_MB as the configuration read it: the
 // door refuses a longer one by its declared length before a byte is read, and counts a stream that declared
@@ -358,7 +358,7 @@ func (s *Service) FileMaxBytes() int64 {
 	if s.cfg.FileMaxBytes > 0 {
 		return s.cfg.FileMaxBytes
 	}
-	return DefaultFileMaxBytes
+	return defaultFileMaxBytes
 }
 
 // GetFile answers a stored file of a bundle by its hash — 64 lower-case hex characters: its row and a stream of

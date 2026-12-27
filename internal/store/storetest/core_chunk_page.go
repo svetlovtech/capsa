@@ -14,7 +14,7 @@ import (
 // the state of its vector — pending by the exact rule — and never the text nor the vector.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func theChunksOfOneConceptAreListedWithTheStateOfTheirVectors(t *testing.T, newStore Factory) {
+func theChunksOfOneConceptAreListedWithTheStateOfTheirVectors(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	_, res := putChunks(t, r)
@@ -51,7 +51,7 @@ func theChunksOfOneConceptAreListedWithTheStateOfTheirVectors(t *testing.T, newS
 // writes nothing.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func thePendingChunksOfOneConceptAreListedForItsWrite(t *testing.T, newStore Factory) {
+func thePendingChunksOfOneConceptAreListedForItsWrite(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	_, res := putChunks(t, r)
@@ -77,7 +77,7 @@ func thePendingChunksOfOneConceptAreListedForItsWrite(t *testing.T, newStore Fac
 // vector and no vector; the export's, the vectors one identity made — and the files by their keys.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aPageOfConceptsComesWithItsChunksAndTheFilesByTheirKeys(t *testing.T, newStore Factory) {
+func aPageOfConceptsComesWithItsChunksAndTheFilesByTheirKeys(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b, res := putChunks(t, r)
@@ -140,7 +140,7 @@ func aPageOfConceptsComesWithItsChunksAndTheFilesByTheirKeys(t *testing.T, newSt
 // chunk once in a walk, the concept behind each its own; a cursor whose concept is gone is the beginning.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func thePendingChunksAreWalkedInTheOrderOfTheKeys(t *testing.T, newStore Factory) {
+func thePendingChunksAreWalkedInTheOrderOfTheKeys(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -183,7 +183,7 @@ func thePendingChunksAreWalkedInTheOrderOfTheKeys(t *testing.T, newStore Factory
 // the model named and what is indexed is what is not; each row's pending is the count the bundle's status answers.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func theBundlesAreListedWithTheCountsOfTheirChunks(t *testing.T, newStore Factory) {
+func theBundlesAreListedWithTheCountsOfTheirChunks(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")

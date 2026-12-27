@@ -318,7 +318,7 @@ func TestExportBundleSince(t *testing.T) {
 	next := d.Cursor
 	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, next, true)
 	require.NoError(t, err)
-	assert.Equal(t, ExportDelta{Since: next, Cursor: next}, *d, "an empty window")
+	assert.Equal(t, exportDelta{Since: next, Cursor: next}, *d, "an empty window")
 
 	// A delete: an import with --prune of the bundle without one concept an import gave; one changed
 	// in capsa since, as deploys was, stays. The import's own row names the whole bundle, so every

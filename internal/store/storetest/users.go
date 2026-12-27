@@ -14,7 +14,7 @@ import (
 )
 
 // Users is the suite of the users and their sessions, through the store.
-func Users(t *testing.T, newStore Factory) {
+func Users(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("six creators of one login leave one user", func(t *testing.T) {

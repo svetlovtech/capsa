@@ -177,12 +177,12 @@ func TestNewLocal(t *testing.T) {
 	require.NoError(t, err)
 	defer l.Close()
 	assert.Equal(t, dir, l.Dir())
-	assert.Equal(t, int64(DefaultMax), l.Max(), "zero is the default bound")
+	assert.Equal(t, int64(defaultMax), l.Max(), "zero is the default bound")
 
 	_, err = NewLocal("", 1)
-	assert.ErrorIs(t, err, ErrNotDir)
+	assert.ErrorIs(t, err, errNotDir)
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
 	_, err = NewLocal(file, 1)
-	assert.ErrorIs(t, err, ErrNotDir)
+	assert.ErrorIs(t, err, errNotDir)
 }

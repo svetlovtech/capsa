@@ -61,7 +61,7 @@ func TestNearOfAnswersTheNearestConcepts(t *testing.T) {
 	}
 	plain, err := svc.Search(t.Context(), reader, &Query{Text: nearTitle, Bundle: contextSlug, Unlogged: true})
 	require.NoError(t, err)
-	assert.Equal(t, ModeHybrid, plain.Mode, "the service's default stands for every other caller")
+	assert.Equal(t, modeHybrid, plain.Mode, "the service's default stands for every other caller")
 
 	after, err := svc.RecentQueries(t.Context(), 10)
 	require.NoError(t, err)

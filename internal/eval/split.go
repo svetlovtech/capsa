@@ -11,7 +11,7 @@ import (
 )
 
 // SplitSchema is the version of a split file (scripts/eval_split.py writes 1).
-const SplitSchema = 1
+const splitSchema = 1
 
 // Split is a committed dev/holdout split of a public question set (eval/splits): the id of every
 // question of the set once — in Dev or in Holdout — ids only, never a question's text, and the seed it was
@@ -45,7 +45,7 @@ type Column struct {
 // Columns are a document's figures over dev, over holdout and over the whole set — the document's
 // own, as its `metrics` record them: what the published tables show. The columns need the rank of the
 // answerable questions alone, and R@5 by category is not among them: a rank says no category.
-type Columns struct {
+type columns struct {
 	Set     string `json:"set"`
 	Seed    int    `json:"seed"`
 	Dev     Column `json:"dev"`
@@ -55,12 +55,12 @@ type Columns struct {
 
 var (
 	// ErrNotSplit: a file that is not a split, or one that is not whole — an id in both columns, or no question at all.
-	ErrNotSplit = errors.New("capsa eval: not a split file")
+	errNotSplit = errors.New("capsa eval: not a split file")
 	// ErrNotInSplit: a document that holds a question the split does not name — another set, or the
 	// set as another maker made it.
-	ErrNotInSplit = errors.New("capsa eval: a question of the document is in neither column of the split")
+	errNotInSplit = errors.New("capsa eval: a question of the document is in neither column of the split")
 	// ErrAnotherSplit: a document split as one set and a file naming another.
-	ErrAnotherSplit = errors.New("capsa eval: the document was split as another set")
+	errAnotherSplit = errors.New("capsa eval: the document was split as another set")
 )
 
 // LoadSplit reads a split file and refuses one that is not whole: an id twice — in both columns —
@@ -72,10 +72,10 @@ func LoadSplit(path string) (*Split, error) {
 	}
 	var s Split
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotSplit, shapeError(filepath.Base(path), err).Error())
+		return nil, fmt.Errorf("%w: %s", errNotSplit, shapeError(filepath.Base(path), err).Error())
 	}
-	if s.Schema != SplitSchema {
-		return nil, fmt.Errorf("%w: %s (schema %d; this binary reads %d)", ErrNotSplit, filepath.Base(path), s.Schema, SplitSchema)
+	if s.Schema != splitSchema {
+		return nil, fmt.Errorf("%w: %s (schema %d; this binary reads %d)", errNotSplit, filepath.Base(path), s.Schema, splitSchema)
 	}
 	s.column = make(map[string]string, len(s.Dev)+len(s.Holdout))
 	for _, part := range []struct {
@@ -84,30 +84,30 @@ func LoadSplit(path string) (*Split, error) {
 	}{{"dev", s.Dev}, {"holdout", s.Holdout}} {
 		for _, id := range part.ids {
 			if other, ok := s.column[id]; ok {
-				return nil, fmt.Errorf("%w: %s is in %s and in %s", ErrNotSplit, id, other, part.name)
+				return nil, fmt.Errorf("%w: %s is in %s and in %s", errNotSplit, id, other, part.name)
 			}
 			s.column[id] = part.name
 		}
 	}
 	if len(s.column) == 0 {
-		return nil, fmt.Errorf("%w: %s names no question", ErrNotSplit, filepath.Base(path))
+		return nil, fmt.Errorf("%w: %s names no question", errNotSplit, filepath.Base(path))
 	}
 	return &s, nil
 }
 
 // Columns sets the ranks of a document against the split: every ranked id is a question of the
 // set, and the figures of each column are computed over its questions in the order of their ids — a
-// document carries the set's order in no field. Whole is the document's own figures, kept as its All column.
-func (s *Split) Columns(ranks map[string]int, whole Figures, splitAs string) (*Columns, error) {
+// document carries the set's order in no field. Whole is the document's own figures, kept as its all column.
+func (s *Split) Columns(ranks map[string]int, whole figures, splitAs string) (*columns, error) {
 	if splitAs != "" && splitAs != s.Set {
-		return nil, fmt.Errorf("%w: %s, and the file names %s", ErrAnotherSplit, splitAs, s.Set)
+		return nil, fmt.Errorf("%w: %s, and the file names %s", errAnotherSplit, splitAs, s.Set)
 	}
 	for id := range ranks {
 		if _, ok := s.column[id]; !ok {
-			return nil, fmt.Errorf("%w: %s, %s", ErrNotInSplit, id, s.Set)
+			return nil, fmt.Errorf("%w: %s, %s", errNotInSplit, id, s.Set)
 		}
 	}
-	return &Columns{
+	return &columns{
 		Set: s.Set, Seed: s.Seed,
 		Dev:     column(ranks, s.Dev),
 		Holdout: column(ranks, s.Holdout),
@@ -139,7 +139,7 @@ func column(ranks map[string]int, ids []string) Column {
 
 // OnHoldout is a document reduced to the holdout's questions: its ranks are the holdout's and its
 // figures the holdout column's — what a comparison gates on. It stands in a comparison alone.
-func OnHoldout(doc *Scored, split *Split, cols *Columns) *Scored {
+func onHoldout(doc *Scored, split *Split, cols *columns) *Scored {
 	ranks := make(map[string]int, len(doc.Rank))
 	for id, r := range doc.Rank {
 		if split.column[id] == "holdout" {
@@ -147,15 +147,15 @@ func OnHoldout(doc *Scored, split *Split, cols *Columns) *Scored {
 		}
 	}
 	return &Scored{
-		Schema: Schema, At: doc.At, Source: doc.Source,
+		Schema: schema, At: doc.At, Source: doc.Source,
 		Answerable: cols.Holdout.Answerable,
-		Metrics:    Figures{R1: cols.Holdout.R1, R3: cols.Holdout.R3, R5: cols.Holdout.R5, R10: cols.Holdout.R10, MRR10: cols.Holdout.MRR10},
+		Metrics:    figures{R1: cols.Holdout.R1, R3: cols.Holdout.R3, R5: cols.Holdout.R5, R10: cols.Holdout.R10, MRR10: cols.Holdout.MRR10},
 		Rank:       ranks, column: true,
 	}
 }
 
 // Text is the columns as a person reads them: one line a column.
-func (c *Columns) Text() string {
+func (c *columns) Text() string {
 	return "column   answerable        R@1        R@3        R@5       R@10     MRR@10\n" +
 		"dev      " + line(c.Dev) + "\nholdout  " + line(c.Holdout) + "\nall      " + line(c.All) + "\n"
 }

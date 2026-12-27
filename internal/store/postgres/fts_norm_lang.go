@@ -121,9 +121,9 @@ func foldAccent(t string) string {
 // normQueryTerm normalises one term of a query. A term of ASCII letters alone keeps its English stem — the one the
 // index holds — and is asked with its French and its Spanish stem beside it, as more terms of the text, which the
 // word search ORs: so decision finds décisions, whose stem the index holds folded. Every other term is normTerm's.
-func normQueryTerm(term string, rule NormRule) string {
+func normQueryTerm(term string, rule normRule) string {
 	t := normTerm(term, rule)
-	if rule < NormRuleStemLang {
+	if rule < normRuleStemLang {
 		return t
 	}
 	w := strings.ToLower(term)

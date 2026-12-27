@@ -546,7 +546,7 @@ func TestTaskHolderIsBoundedInCharacters(t *testing.T) {
 }
 
 // A worker dies: its lease runs out and the janitor writes the task back to
-// open, as a version of JanitorActor. A task never stays in_progress because
+// open, as a version of janitorActor. A task never stays in_progress because
 // nobody is left to close it.
 func TestTaskJanitor(t *testing.T) {
 	f := newServiceFixture(t)
@@ -580,22 +580,22 @@ func TestTaskJanitor(t *testing.T) {
 	assert.Equal(t, okf.TaskOpen, got.Status)
 	assert.Equal(t, 3, got.Version, "open, in_progress, open: the claim and the release are the history")
 	vs := f.versions(t, taskPathA)
-	assert.Equal(t, JanitorActor, vs[0].Actor, "the version row names the process")
+	assert.Equal(t, janitorActor, vs[0].Actor, "the version row names the process")
 	assert.Equal(t, worker.Name, vs[1].Actor, "the claim before it")
 	assert.Contains(t, vs[0].Content, "status: open\n")
 	got = f.get(t, "tasks/zombie")
 	assert.Equal(t, okf.TaskOpen, got.Status)
-	assert.Equal(t, JanitorActor, f.versions(t, "tasks/zombie")[0].Actor)
+	assert.Equal(t, janitorActor, f.versions(t, "tasks/zombie")[0].Actor)
 	got = f.get(t, taskPathB)
 	assert.Equal(t, okf.TaskInProgress, got.Status, "a live lease is untouched")
 	_, has := f.lease(t, taskPathA)
 	assert.False(t, has, "the lease row is gone")
 
 	audit := mustAudit(t, repo, auditTaskRelease, taskPathA)
-	assert.Equal(t, JanitorActor, audit.Actor)
+	assert.Equal(t, janitorActor, audit.Actor)
 	assert.Equal(t, "w-a", mustKey(t, audit.Detail, "holder"), "who lost it")
 	assert.Equal(t, "lease_expired", mustKey(t, audit.Detail, "reason"))
-	assert.Equal(t, JanitorActor, mustAudit(t, repo, auditTaskRelease, "tasks/zombie").Actor)
+	assert.Equal(t, janitorActor, mustAudit(t, repo, auditTaskRelease, "tasks/zombie").Actor)
 
 	n, err = svc.ReleaseExpiredTasks(t.Context())
 	require.NoError(t, err)
@@ -788,7 +788,7 @@ func TestTitleSlug(t *testing.T) {
 	} {
 		got := titleSlug(in)
 		assert.Equal(t, want, got, in)
-		require.NoError(t, ValidatePath("tasks/"+got))
+		require.NoError(t, validatePath("tasks/"+got))
 	}
 	// No ASCII letter or digit: a digest of the title, so the same title
 	// always gives the same path.

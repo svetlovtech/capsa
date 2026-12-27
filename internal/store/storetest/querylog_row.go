@@ -12,7 +12,7 @@ import (
 
 // QueryLogRow is the suite of the query log's row: what it keeps of a search's hits, and that it is a row of the
 // query log alone.
-func QueryLogRow(t *testing.T, newStore Factory) {
+func QueryLogRow(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// A logged search is a row of the query log alone: no number of the change feed is spent on it, and no

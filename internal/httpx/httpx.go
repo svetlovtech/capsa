@@ -9,7 +9,7 @@ import (
 )
 
 // ErrBodyTooLarge is returned for a body over the handler's limit.
-var ErrBodyTooLarge = errors.New("request body too large")
+var errBodyTooLarge = errors.New("request body too large")
 
 // StatusError is an error that carries its HTTP status and, when it stands for a sentinel, unwraps to it.
 type StatusError struct {
@@ -48,7 +48,7 @@ func ReadJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4<<20))
 	if err := dec.Decode(dst); err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			return &StatusError{Code: http.StatusRequestEntityTooLarge, Message: ErrBodyTooLarge.Error(), cause: ErrBodyTooLarge}
+			return &StatusError{Code: http.StatusRequestEntityTooLarge, Message: errBodyTooLarge.Error(), cause: errBodyTooLarge}
 		}
 		return &StatusError{Code: http.StatusUnprocessableEntity, Message: "invalid body"}
 	}

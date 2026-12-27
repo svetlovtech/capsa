@@ -29,20 +29,20 @@ type Trend struct {
 
 // Unanswered is a number of Home whose last week the store cannot answer: why, in one line — the record it would
 // need.
-type Unanswered struct {
+type unanswered struct {
 	Why string `json:"why"`
 }
 
 // Answered is one number of Home whose pair the store can answer as the log stands: the pair where it holds the whole
 // of both windows, or — alone — the why naming what it lacks. The two never stand together.
-type Answered struct {
+type answered struct {
 	*Trend
 	Why string `json:"why,omitempty"`
 }
 
 // TrendWindows are the two windows the route compared, so that a reader knows what stood beside what: the last
 // one [LastFrom, LastUntil) and this one [ThisFrom, ThisUntil), back to back, of the same length.
-type TrendWindows struct {
+type trendWindows struct {
 	LastFrom  time.Time `json:"last_from"`
 	LastUntil time.Time `json:"last_until"`
 	ThisFrom  time.Time `json:"this_from"`
@@ -50,24 +50,24 @@ type TrendWindows struct {
 }
 
 // TrendsNumbers is every number of Home: a pair where the store records last week, and why where it does not.
-type TrendsNumbers struct {
+type trendsNumbers struct {
 	Bundles         *Trend      `json:"bundles"`
 	Concepts        *Trend      `json:"concepts"`
 	NewDocuments    *Trend      `json:"new_documents"`
-	Misses          *Answered   `json:"misses"`
-	Edges           *Unanswered `json:"edges"`
-	ChunksIndexed   *Unanswered `json:"chunks_indexed"`
-	TasksOpen       *Unanswered `json:"tasks_open"`
-	TasksInProgress *Unanswered `json:"tasks_in_progress"`
-	Stale           *Unanswered `json:"stale"`
-	ExpiredLeases   *Unanswered `json:"expired_leases"`
+	Misses          *answered   `json:"misses"`
+	Edges           *unanswered `json:"edges"`
+	ChunksIndexed   *unanswered `json:"chunks_indexed"`
+	TasksOpen       *unanswered `json:"tasks_open"`
+	TasksInProgress *unanswered `json:"tasks_in_progress"`
+	Stale           *unanswered `json:"stale"`
+	ExpiredLeases   *unanswered `json:"expired_leases"`
 }
 
 // TrendsView is the answer of the trends: the window in days, the two windows' bounds, and every number of Home.
 type TrendsView struct {
 	Days    int           `json:"days"`
-	Windows TrendWindows  `json:"windows"`
-	Numbers TrendsNumbers `json:"numbers"`
+	Windows trendWindows  `json:"windows"`
+	Numbers trendsNumbers `json:"numbers"`
 }
 
 // The numbers the store cannot answer, and the record each would need.
@@ -176,15 +176,15 @@ func (s *Service) holdTrends(ctx context.Context, rows []store.BundleDatabase) (
 // windows leaves it a why.
 func viewOf(days int, w store.TrendWindow, c *store.TrendsCounts, retention int) *TrendsView {
 	pair := func(kind string, n [2]int) *Trend { return &Trend{Kind: kind, LastWeek: n[0], ThisWeek: n[1]} }
-	why := func(s string) *Unanswered { return &Unanswered{Why: s} }
-	misses := &Answered{Trend: pair(TrendEvents, c.Misses)}
+	why := func(s string) *unanswered { return &unanswered{Why: s} }
+	misses := &answered{Trend: pair(TrendEvents, c.Misses)}
 	if retention > 0 && 2*days > retention {
-		misses = &Answered{Why: whyMissesCut(retention)}
+		misses = &answered{Why: whyMissesCut(retention)}
 	}
 	return &TrendsView{
 		Days:    days,
-		Windows: TrendWindows{LastFrom: w.LastFrom, LastUntil: w.ThisFrom, ThisFrom: w.ThisFrom, ThisUntil: w.ThisUntil},
-		Numbers: TrendsNumbers{
+		Windows: trendWindows{LastFrom: w.LastFrom, LastUntil: w.ThisFrom, ThisFrom: w.ThisFrom, ThisUntil: w.ThisUntil},
+		Numbers: trendsNumbers{
 			Bundles:         pair(TrendState, c.Bundles),
 			Concepts:        pair(TrendState, c.Concepts),
 			NewDocuments:    pair(TrendEvents, c.Documents),

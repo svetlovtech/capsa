@@ -33,7 +33,7 @@ type sqlStater interface {
 }
 
 // Migration is one file of the schema, NNNN_name.sql.
-type Migration struct {
+type migration struct {
 	// Version is the file's number.
 	Version int
 	// Name is the file's name without its number and its suffix.
@@ -45,7 +45,7 @@ type Migration struct {
 }
 
 // String is the file's name without its suffix.
-func (m Migration) String() string {
+func (m migration) String() string {
 	return fmt.Sprintf("%04d_%s", m.Version, m.Name)
 }
 
@@ -98,12 +98,12 @@ type appliedRow struct {
 
 // Load reads the migrations of a directory in the order of their numbers: each file NNNN_name.sql, numbered from
 // 0001. A file of another shape, two files of one number or no file at all is an error that names the file, never its text.
-func Load(fsys fs.FS) ([]Migration, error) {
+func Load(fsys fs.FS) ([]migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, fmt.Errorf("the migrations: %w", err)
 	}
-	var out []Migration
+	var out []migration
 	named := map[int]string{}
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -121,12 +121,12 @@ func Load(fsys fs.FS) ([]Migration, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the migrations: %s: %w", entry.Name(), err)
 		}
-		out = append(out, Migration{Version: version, Name: name, Checksum: checksum(body), sql: string(body)})
+		out = append(out, migration{Version: version, Name: name, Checksum: checksum(body), sql: string(body)})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("the migrations: no file to apply")
 	}
-	slices.SortFunc(out, func(a, b Migration) int { return a.Version - b.Version })
+	slices.SortFunc(out, func(a, b migration) int { return a.Version - b.Version })
 	return out, nil
 }
 
@@ -230,12 +230,12 @@ func appliedRows(ctx context.Context, conn *sql.Conn) ([]appliedRow, error) {
 // another family's and is left as it is. What this binary carries and the ledger does not hold is pending, in the
 // order of the numbers, whatever number was applied last: two migrations may be written at once, each in a
 // build of its own, and the later number may reach a database first.
-func pendingMigrations(applied []appliedRow, known []Migration) ([]Migration, error) {
+func pendingMigrations(applied []appliedRow, known []migration) ([]migration, error) {
 	last := 0
 	if len(known) > 0 {
 		last = known[len(known)-1].Version
 	}
-	carried := make(map[int]Migration, len(known))
+	carried := make(map[int]migration, len(known))
 	for _, m := range known {
 		carried[m.Version] = m
 	}
@@ -255,7 +255,7 @@ func pendingMigrations(applied []appliedRow, known []Migration) ([]Migration, er
 		}
 		held[row.version] = true
 	}
-	var pending []Migration
+	var pending []migration
 	for _, m := range known {
 		if !held[m.Version] {
 			pending = append(pending, m)
@@ -269,7 +269,7 @@ func changed(row appliedRow, detail string) error {
 }
 
 // applyOne runs one migration and writes its row, in one transaction: the server takes both back when either fails.
-func applyOne(ctx context.Context, conn *sql.Conn, m Migration) error {
+func applyOne(ctx context.Context, conn *sql.Conn, m migration) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -293,13 +293,13 @@ func applyOne(ctx context.Context, conn *sql.Conn, m Migration) error {
 }
 
 // cutOff is a migration whose call ended before the server answered: it left nothing of itself.
-func cutOff(m Migration, err error) error {
+func cutOff(m migration, err error) error {
 	return fmt.Errorf("the migration %s was cut off and left nothing of itself: %w", m, err)
 }
 
 // runInLedger is a migration inside its transaction. The file's text is sent with no argument, so its statements
 // go together and a file of several runs whole.
-func runInLedger(ctx context.Context, tx *sql.Tx, m Migration) error {
+func runInLedger(ctx context.Context, tx *sql.Tx, m migration) error {
 	if _, err := tx.ExecContext(ctx, m.sql); err != nil {
 		if ctx.Err() != nil {
 			return cutOff(m, ctx.Err())
@@ -317,7 +317,7 @@ func runInLedger(ctx context.Context, tx *sql.Tx, m Migration) error {
 }
 
 // migrationFailed keeps the server's code of a refused migration and leaves its message out: it may quote the file's text.
-func migrationFailed(m Migration, err error) error {
+func migrationFailed(m migration, err error) error {
 	code := "unknown"
 	var server sqlStater
 	if errors.As(err, &server) {

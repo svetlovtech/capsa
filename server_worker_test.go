@@ -521,7 +521,7 @@ func passNamed(t *testing.T, list []workerPass, name string) workerPass {
 // The worker's passes are a list: a pass a row, in the order the worker runs them — the lease janitor first, the
 // plugin's two at their places — the start's passes at the first tick alone, the indexing with a provider alone.
 // The hour's five carry a stamp of their own, a field of the stamps, and run by it. A unit test: the list is built
-// from a Server that started nothing.
+// from a server that started nothing.
 func TestTheWorkersPassesAreAList(t *testing.T) {
 	every := []string{"release-expired-tasks", "expire-sessions", "deliver-webhooks", "sync-connections", "close-idle-base-stores", "fold-query-log",
 		"prune-query-log", "prune-journal", "prune-versions", "purge-trash", "prune-reads-weekly", "reload-plugins"}
@@ -537,7 +537,7 @@ func TestTheWorkersPassesAreAList(t *testing.T) {
 		{"the first tick, no provider", false, true, slices.Concat(every, start, []string{"make-normalised-words", "move-blobs"})},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := &Server{}
+			s := &server{}
 			if tt.provider {
 				s.embed = embedtest.NewFake(store.VectorDim)
 			}
@@ -551,7 +551,7 @@ func TestTheWorkersPassesAreAList(t *testing.T) {
 		})
 	}
 
-	s := &Server{}
+	s := &server{}
 	all := s.allPasses(true)
 	inOrder := passNames(all)
 	hourly := map[*time.Time]string{&s.stamps.queryLog: "prune-query-log", &s.stamps.journal: "prune-journal",
@@ -597,7 +597,7 @@ func TestTheWorkersPassesAreAList(t *testing.T) {
 // is wide and the wait longer, so no machine's speed is in what is asserted.
 func TestAPassRunsUnderItsBoundAndTheNextRuns(t *testing.T) {
 	var logs bytes.Buffer
-	s := &Server{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	s := &server{logger: slog.New(slog.NewTextHandler(&logs, nil))}
 	never := make(chan struct{})
 	var ran []string
 	slow := workerPass{Name: "slow", Bound: time.Second, Run: func(ctx context.Context) error {

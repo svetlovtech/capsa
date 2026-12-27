@@ -6,17 +6,17 @@ package usage
 import "net/url"
 
 // Role is the provider a call went to: a small value, because a Call travels by value.
-type Role uint8
+type role uint8
 
 const (
 	// RoleEmbeddings is the embeddings endpoint.
-	RoleEmbeddings Role = iota + 1
+	RoleEmbeddings role = iota + 1
 	// RoleRerank is the reranker.
 	RoleRerank
 )
 
 // String is the role's name; a value that is neither has none.
-func (r Role) String() string {
+func (r role) String() string {
 	switch r {
 	case RoleEmbeddings:
 		return "embeddings"
@@ -26,12 +26,12 @@ func (r Role) String() string {
 	return ""
 }
 
-// Kind is what a call asked for: a small value, like Role.
-type Kind uint8
+// Kind is what a call asked for: a small value, like role.
+type kind uint8
 
 const (
 	// KindDocument is a batch of a concept's texts, sent to be embedded.
-	KindDocument Kind = iota + 1
+	KindDocument kind = iota + 1
 	// KindQuery is a query, sent to be embedded.
 	KindQuery
 	// KindSearch is a search's candidates, sent to be reranked.
@@ -39,7 +39,7 @@ const (
 )
 
 // String is the kind's name; a value that is neither has none.
-func (k Kind) String() string {
+func (k kind) String() string {
 	switch k {
 	case KindDocument:
 		return "document"
@@ -55,8 +55,8 @@ func (k Kind) String() string {
 // names and counts, never a text. Host is the endpoint's host alone, so that the user info of an address never
 // travels with a call.
 type Call struct {
-	Role  Role
-	Kind  Kind
+	Role  role
+	Kind  kind
 	Model string
 	Host  string
 	// Texts is how many texts the request carried.

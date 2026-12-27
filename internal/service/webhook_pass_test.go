@@ -63,9 +63,9 @@ func newReceiver(t *testing.T, act func(w http.ResponseWriter)) *receiver {
 		raw, _ := io.ReadAll(req.Body)
 		r.mu.Lock()
 		r.posts = append(r.posts, aPost{
-			event:     req.Header.Get(HeaderWebhookEvent),
-			timestamp: req.Header.Get(HeaderWebhookTimestamp),
-			signature: req.Header.Get(HeaderWebhookSignature),
+			event:     req.Header.Get(headerWebhookEvent),
+			timestamp: req.Header.Get(headerWebhookTimestamp),
+			signature: req.Header.Get(headerWebhookSignature),
 			body:      string(raw),
 		})
 		act := r.act
@@ -140,7 +140,7 @@ func (f *deliveryFixture) withWebhook(bundles ...string) *deliveryFixture {
 }
 
 // pass runs one pass and reads the token's row again.
-func (f *deliveryFixture) pass() WebhookPassStats {
+func (f *deliveryFixture) pass() webhookPassStats {
 	f.t.Helper()
 	st, err := f.svc.WebhookPass(f.t.Context())
 	require.NoError(f.t, err)
@@ -201,14 +201,14 @@ func TestWebhookDelivery(t *testing.T) {
 	t.Run("a write in a bundle the token may read is posted once, in order, signed, and the cursor moves", func(t *testing.T) {
 		f := newDeliveryFixture(t, nil).withWebhook()
 		st := f.pass()
-		require.Equal(t, WebhookPassStats{Tokens: 1}, st, "no cursor: the head is taken and nothing is posted")
+		require.Equal(t, webhookPassStats{Tokens: 1}, st, "no cursor: the head is taken and nothing is posted")
 		require.NotNil(t, f.row().WebhookCursor)
 		require.Zero(t, f.rec.count())
 
 		f.write(fixtureOps, "notes/one")
 		f.write(fixtureOps, "notes/two")
 		st = f.pass()
-		require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 2}, st)
+		require.Equal(t, webhookPassStats{Tokens: 1, Posted: 2}, st)
 		require.Equal(t, 2, f.rec.count())
 		first := f.assertSigned(f.rec.at(0))
 		second := f.assertSigned(f.rec.at(1))
@@ -224,7 +224,7 @@ func TestWebhookDelivery(t *testing.T) {
 		require.Equal(t, int64(0), row.Webhook.Pending)
 		require.True(t, row.Webhook.Secret, "the view says a secret stands")
 		require.Equal(t, 204, *row.Webhook.LastStatus)
-		require.Equal(t, WebhookPassStats{Tokens: 1}, f.pass(), "a pass that finds nothing does nothing")
+		require.Equal(t, webhookPassStats{Tokens: 1}, f.pass(), "a pass that finds nothing does nothing")
 		require.Equal(t, 2, f.rec.count(), "posted once")
 	})
 
@@ -234,10 +234,10 @@ func TestWebhookDelivery(t *testing.T) {
 		f.withWebhook("other")
 		f.pass()
 		f.write(fixtureOps, "notes/here")
-		require.Equal(t, WebhookPassStats{Tokens: 1}, f.pass())
+		require.Equal(t, webhookPassStats{Tokens: 1}, f.pass())
 		require.Zero(t, f.rec.count())
 		f.write("other", "notes/there")
-		require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, f.pass())
+		require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, f.pass())
 		body := f.assertSigned(f.rec.at(0))
 		require.Equal(t, "other", body["bundle"])
 	})
@@ -245,12 +245,12 @@ func TestWebhookDelivery(t *testing.T) {
 	t.Run("a token without a webhook, and a revoked one, post nothing", func(t *testing.T) {
 		f := newDeliveryFixture(t, nil)
 		f.write(fixtureOps, "notes/plain")
-		require.Equal(t, WebhookPassStats{}, f.pass(), "no token names a webhook")
+		require.Equal(t, webhookPassStats{}, f.pass(), "no token names a webhook")
 		f.withWebhook()
 		f.pass()
 		f.write(fixtureOps, "notes/gone")
 		require.NoError(t, f.repo.RevokeToken(t.Context(), f.hooked.ID, nil))
-		require.Equal(t, WebhookPassStats{}, f.pass(), "a revoked token is none of the due")
+		require.Equal(t, webhookPassStats{}, f.pass(), "a revoked token is none of the due")
 		require.Zero(t, f.rec.count())
 	})
 
@@ -261,7 +261,7 @@ func TestWebhookDelivery(t *testing.T) {
 		f.clock = f.clock.Add(time.Second)
 
 		st := f.pass()
-		require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st)
+		require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1}, st)
 		row := f.row()
 		require.Equal(t, 1, row.WebhookAttempts)
 		require.Equal(t, 500, *row.WebhookLastStatus)
@@ -269,12 +269,12 @@ func TestWebhookDelivery(t *testing.T) {
 		require.Equal(t, f.clock.Add(time.Minute), *row.WebhookNextAttemptAt, "the second attempt in a minute")
 
 		f.clock = f.clock.Add(30 * time.Second)
-		require.Equal(t, WebhookPassStats{}, f.pass(), "not due before the backoff: the change is neither posted nor given up")
+		require.Equal(t, webhookPassStats{}, f.pass(), "not due before the backoff: the change is neither posted nor given up")
 		require.Equal(t, 1, f.rec.count())
 
 		for i, wait := range []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute} {
 			f.clock = f.clock.Add(wait)
-			require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, f.pass(), "attempt %d", i+2)
+			require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1}, f.pass(), "attempt %d", i+2)
 			row = f.row()
 			require.Equal(t, i+2, row.WebhookAttempts)
 		}
@@ -282,15 +282,15 @@ func TestWebhookDelivery(t *testing.T) {
 		require.Equal(t, 4, f.rec.count())
 
 		f.clock = f.clock.Add(time.Hour)
-		require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1, GivenUp: 1}, f.pass(), "the fifth failure gives the change up")
+		require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1, GivenUp: 1}, f.pass(), "the fifth failure gives the change up")
 		row = f.row()
 		require.Equal(t, 5, f.rec.count(), "five posts, no more")
 		require.Equal(t, int64(1), row.WebhookGivenUp)
 		require.Nil(t, row.WebhookNextAttemptAt, "nothing waits: the next pass reads past the change")
-		var stubborn WebhookEvent
+		var stubborn webhookEvent
 		require.NoError(t, json.Unmarshal([]byte(f.rec.at(0).body), &stubborn))
 		require.Equal(t, stubborn.Cursor, *row.WebhookCursor, "the cursor moved to the change given up")
-		require.Equal(t, WebhookPassStats{Tokens: 1}, f.pass(), "nothing more is due")
+		require.Equal(t, webhookPassStats{Tokens: 1}, f.pass(), "nothing more is due")
 	})
 
 	t.Run("after a change is given up the next one is delivered", func(t *testing.T) {
@@ -308,7 +308,7 @@ func TestWebhookDelivery(t *testing.T) {
 		f.rec.mu.Unlock()
 		f.write(fixtureOps, "notes/after")
 		st := f.pass()
-		require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st, "the change after is posted; nothing is given up again")
+		require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, st, "the change after is posted; nothing is given up again")
 		require.Equal(t, 1, f.rec.count())
 		body := f.assertSigned(f.rec.at(0))
 		require.Equal(t, "notes/after", body["path"])
@@ -317,13 +317,13 @@ func TestWebhookDelivery(t *testing.T) {
 	t.Run("the pass is bounded by its count", func(t *testing.T) {
 		f := newDeliveryFixture(t, nil).withWebhook()
 		f.pass()
-		const total = WebhookPassChanges + 5
+		const total = webhookPassChanges + 5
 		for i := range total {
 			f.write(fixtureOps, "notes/many-"+strconv.Itoa(i))
 		}
 		st := f.pass()
-		require.Equal(t, WebhookPassChanges, st.Posted)
-		require.Equal(t, WebhookPassChanges, f.rec.count())
+		require.Equal(t, webhookPassChanges, st.Posted)
+		require.Equal(t, webhookPassChanges, f.rec.count())
 		require.Equal(t, int64(5), f.row().Webhook.Pending, "the rest waits for the next pass")
 		st = f.pass()
 		require.Equal(t, 5, st.Posted)
@@ -400,7 +400,7 @@ func TestAWebhookCountsTheAttemptsOfOneChange(t *testing.T) {
 			f.write(fixtureOps, "notes/after")
 			failsFor(f, "notes/after") // the stubborn change is taken from now on; the one after it is not
 			st := f.pass()
-			require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1, Failed: 1}, st, "the stubborn change is taken; the one after it is not")
+			require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1, Failed: 1}, st, "the stubborn change is taken; the one after it is not")
 			attempts, next, givenUp := path.state(f)
 			assert.Equal(t, 1, attempts, "the change after is at its first attempt")
 			require.NotNil(t, next)
@@ -419,7 +419,7 @@ func TestAWebhookCountsTheAttemptsOfOneChange(t *testing.T) {
 			f.write(fixtureOps, "notes/after")
 			failsFor(f, "notes/after")
 			st := f.pass()
-			require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st, "nothing given up twice")
+			require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1}, st, "nothing given up twice")
 			attempts, next, givenUp := path.state(f)
 			assert.Equal(t, 1, attempts, "the change after a given-up one is at its first attempt")
 			require.NotNil(t, next)

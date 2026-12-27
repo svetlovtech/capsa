@@ -30,7 +30,7 @@ func TestHubCatalogIsTheDoors(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(listed), &door))
 	require.NotEmpty(t, door.Result.Tools)
 
-	s := startHub(t, HubServer{Name: "work", URL: address, Token: f.plain[tokenWriter]})
+	s := startHub(t, hubServer{Name: "work", URL: address, Token: f.plain[tokenWriter]})
 	s.say(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	var hub struct {
 		Result struct {

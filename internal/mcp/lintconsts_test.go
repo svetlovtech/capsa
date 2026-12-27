@@ -4,7 +4,7 @@ package mcp
 // goconst asks for a name where a literal carries one meaning three times or
 // more. The same bytes in another role take another name of their own
 // (testVersion, testCompany, groupsAll beside tokenAll); a name the package
-// already has (GroupMemory, GroupCore, GroupTasks) is reused,
+// already has (groupMemory, groupCore, GroupTasks) is reused,
 // not redefined.
 const (
 	// The fixture server and its tokens.
@@ -15,9 +15,9 @@ const (
 	tokenReader = "reader"
 	tokenWriter = "writer"
 	tokenAdmin  = "admin"
-	groupsAll   = "all" // the ParseGroups input that means every group
+	groupsAll   = "all" // the parseGroups input that means every group
 
-	// Group-set strings as ParseGroups reads them and the ratchet's table keys them.
+	// Group-set strings as parseGroups reads them and the ratchet's table keys them.
 	groupsMemoryLint  = "memory+lint"
 	groupsMemoryTasks = "memory,tasks"
 	groupsCoreTasks   = "core,tasks"

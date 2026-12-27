@@ -16,7 +16,7 @@ const (
 	// DoorAPI is a search of /api/v1.
 	DoorAPI = "api"
 	// DoorOther is a search whose caller named no door.
-	DoorOther = "other"
+	doorOther = "other"
 )
 
 // The classes of a fallback: why an answer came from another leg than the one asked for. The answer's
@@ -50,7 +50,7 @@ const (
 // word search asked for and one that stood in for the vectors both answer fts.
 func searchModes() []string {
 	modes := make([]string, 0, 6)
-	for _, mode := range []string{ModeHybrid, ModeVector, modeFTS} {
+	for _, mode := range []string{modeHybrid, ModeVector, modeFTS} {
 		modes = append(modes, mode, mode+rerankSuffix)
 	}
 	return modes
@@ -73,7 +73,7 @@ var (
 func countsOf() *serviceCounts {
 	countsOnce.Do(func() {
 		m := metrics.Default()
-		door := metrics.Label{Name: "door", Values: []string{DoorMCP, DoorAdmin, DoorAPI, DoorOther}}
+		door := metrics.Label{Name: "door", Values: []string{DoorMCP, DoorAdmin, DoorAPI, doorOther}}
 		mode := metrics.Label{Name: "mode", Values: searchModes()}
 		counts.searches = m.Counters("capsa_search_requests_total",
 			"The searches answered, by the door they came through and by the mode that answered.", door, mode)
@@ -90,7 +90,7 @@ func countsOf() *serviceCounts {
 func (s *Service) countSearch(door, mode, fallbackClass string) {
 	c := countsOf()
 	if door == "" {
-		door = DoorOther
+		door = doorOther
 	}
 	c.searches.With(door, mode).Inc()
 	if fallbackClass != "" {

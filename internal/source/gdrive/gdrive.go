@@ -62,7 +62,7 @@ const (
 // Credential is the secret's shape — the JSON an administrator pastes once: the application's id and secret and
 // the refresh token the application was given for the scope drive.readonly. No access token is kept: one runs
 // out within the hour, and the grant exchanges the refresh token for it when it is asked for.
-type Credential struct {
+type credential struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
 	RefreshToken string `json:"refresh_token"`
@@ -72,11 +72,11 @@ type Credential struct {
 // missing is source.ErrInvalidSecret — and the root a folder's id as the provider writes it, never «root» (the
 // parents of a file name the folder by its id): the other settings are refused as source.ErrInvalidOptions.
 func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
-	var c Credential
+	var c credential
 	if json.Unmarshal(secret, &c) != nil || c.ClientID == "" || c.ClientSecret == "" || c.RefreshToken == "" {
 		return nil, source.ErrInvalidSecret
 	}
-	if !ID(o.Root) || o.Root == "root" || o.MaxBytes < 0 || slices.Contains(o.MimeTypes, "") {
+	if !iD(o.Root) || o.Root == "root" || o.MaxBytes < 0 || slices.Contains(o.MimeTypes, "") {
 		return nil, source.ErrInvalidOptions
 	}
 	client := o.Client
@@ -93,7 +93,7 @@ const idRunes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-
 
 // ID says whether s is an id as the provider writes one — a folder's or a file's: the characters alone, so no
 // id carries a quote into the listing's query.
-func ID(s string) bool {
+func iD(s string) bool {
 	if s == "" || len(s) > maxIDBytes {
 		return false
 	}
@@ -273,7 +273,7 @@ func (s *src) changePage(ctx context.Context, c cursor, n int) ([]source.Change,
 // media by the same id. A file gone, outside the folder, or one the connection takes not, is
 // source.ErrUnknownFile; one over the bound source.ErrTooLarge.
 func (s *src) Fetch(ctx context.Context, ref source.Ref) (io.ReadCloser, source.Facts, error) {
-	if !ID(ref.ExternalID) {
+	if !iD(ref.ExternalID) {
 		return nil, source.Facts{}, source.ErrUnknownFile
 	}
 	p := "/files/" + url.PathEscape(ref.ExternalID)

@@ -49,7 +49,7 @@ func typedPaths(rows []store.TypedConcept) []string {
 // rows, which the cut at the bundle's prefix drops.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore Factory) {
+func listConceptsPageIsAKeysetOnTheKey(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -104,7 +104,7 @@ func mustList(t *testing.T, r store.Store, slug, prefix string) []store.ConceptS
 // is the prefix itself, which sorts before the exclusive bound.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func listConceptsShowCurrentKnowledgeInByteOrder(t *testing.T, newStore Factory) {
+func listConceptsShowCurrentKnowledgeInByteOrder(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -147,7 +147,7 @@ func listConceptsShowCurrentKnowledgeInByteOrder(t *testing.T, newStore Factory)
 // type's doing.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func aTaskIsLeftOutOfTheDefaultListing(t *testing.T, newStore Factory) {
+func aTaskIsLeftOutOfTheDefaultListing(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -177,7 +177,7 @@ func aTaskIsLeftOutOfTheDefaultListing(t *testing.T, newStore Factory) {
 // bundle ends too.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func listConceptsReadPastOnePage(t *testing.T, newStore Factory) {
+func listConceptsReadPastOnePage(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -214,7 +214,7 @@ func listConceptsReadPastOnePage(t *testing.T, newStore Factory) {
 // a limit of zero or less is every concept of the type.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func listConceptsByTypeListsEveryStatusOfAType(t *testing.T, newStore Factory) {
+func listConceptsByTypeListsEveryStatusOfAType(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -282,7 +282,7 @@ func listConceptsByTypeListsEveryStatusOfAType(t *testing.T, newStore Factory) {
 // are what the service parses the links from.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func listConceptContents(t *testing.T, newStore Factory) {
+func listConceptContents(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")

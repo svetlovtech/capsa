@@ -159,7 +159,7 @@ type (
 
 // ExcludedPathsSourceAndGenerated is the suite of the excluded paths, the source and the generated range on a
 // search: what each keeps, in both modes, and the token's restriction with the three set.
-func ExcludedPathsSourceAndGenerated(t *testing.T, open Factory) {
+func ExcludedPathsSourceAndGenerated(t *testing.T, open factory) {
 	t.Helper()
 	r := open(t)
 	kb := seedBundle(t, r, "kb")

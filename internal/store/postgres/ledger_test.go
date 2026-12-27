@@ -27,7 +27,7 @@ func (e serverError) SQLState() string { return e.code }
 
 func (e serverError) Error() string { return e.message }
 
-func numbers(ms []Migration) []int {
+func numbers(ms []migration) []int {
 	out := make([]int, 0, len(ms))
 	for _, m := range ms {
 		out = append(out, m.Version)
@@ -35,7 +35,7 @@ func numbers(ms []Migration) []int {
 	return out
 }
 
-func names(ms []Migration) []string {
+func names(ms []migration) []string {
 	out := make([]string, 0, len(ms))
 	for _, m := range ms {
 		out = append(out, m.Name)
@@ -111,50 +111,50 @@ func TestMigrationChangedNamesTheMigrationAndWhatDiffers(t *testing.T) {
 
 // A refused migration is named with the server's code alone: its message may quote the file's text.
 func TestAMigrationTheServerRefusedIsNamedWithItsCodeAlone(t *testing.T) {
-	err := migrationFailed(Migration{Version: 2, Name: "b"}, serverError{code: "42601", message: `syntax error at or near "SELEC"`})
+	err := migrationFailed(migration{Version: 2, Name: "b"}, serverError{code: "42601", message: `syntax error at or near "SELEC"`})
 	var refused *MigrationFailedError
 	require.ErrorAs(t, err, &refused)
 	require.Equal(t, &MigrationFailedError{Version: 2, Name: "b", SQLState: "42601"}, refused)
 	require.EqualError(t, err, "the migration 0002_b failed (SQLSTATE 42601) and left nothing of itself; nothing after it was applied")
 	// A failure the server gave no code for, and a message of the driver: neither reaches the error.
-	err = migrationFailed(Migration{Version: 1, Name: "a"}, errors.New("the connection ended"))
+	err = migrationFailed(migration{Version: 1, Name: "a"}, errors.New("the connection ended"))
 	require.EqualError(t, err, "the migration 0001_a failed (SQLSTATE unknown) and left nothing of itself; nothing after it was applied")
 }
 
 // A row is judged by the file of its own number; what this binary carries and the ledger does not hold is pending,
 // whatever number was applied last.
 func TestTheLedgerIsJudgedByTheNumberOfEachRow(t *testing.T) {
-	one := Migration{Version: 1, Name: "a", Checksum: "c1"}
-	two := Migration{Version: 2, Name: "b", Checksum: "c2"}
-	three := Migration{Version: 3, Name: "c", Checksum: "c3"}
-	four := Migration{Version: 4, Name: "d", Checksum: "c4"}
-	five := Migration{Version: 5, Name: "e", Checksum: "c5"}
+	one := migration{Version: 1, Name: "a", Checksum: "c1"}
+	two := migration{Version: 2, Name: "b", Checksum: "c2"}
+	three := migration{Version: 3, Name: "c", Checksum: "c3"}
+	four := migration{Version: 4, Name: "d", Checksum: "c4"}
+	five := migration{Version: 5, Name: "e", Checksum: "c5"}
 	r1 := appliedRow{version: 1, name: "a", checksum: "c1"}
 	r2 := appliedRow{version: 2, name: "b", checksum: "c2"}
 	r3 := appliedRow{version: 3, name: "c", checksum: "c3"}
 	for _, tc := range []struct {
 		name     string
 		applied  []appliedRow
-		known    []Migration
-		pending  []Migration
+		known    []migration
+		pending  []migration
 		refusal  error
 		byNumber int
 	}{
-		{name: "an empty ledger", known: []Migration{one, two, three}, pending: []Migration{one, two, three}},
-		{name: "everything applied", applied: []appliedRow{r1, r2, r3}, known: []Migration{one, two, three}},
-		{name: "the beginning applied", applied: []appliedRow{r1}, known: []Migration{one, two, three}, pending: []Migration{two, three}},
-		{name: "a later number applied first", applied: []appliedRow{r1, r3}, known: []Migration{one, two, three}, pending: []Migration{two}},
+		{name: "an empty ledger", known: []migration{one, two, three}, pending: []migration{one, two, three}},
+		{name: "everything applied", applied: []appliedRow{r1, r2, r3}, known: []migration{one, two, three}},
+		{name: "the beginning applied", applied: []appliedRow{r1}, known: []migration{one, two, three}, pending: []migration{two, three}},
+		{name: "a later number applied first", applied: []appliedRow{r1, r3}, known: []migration{one, two, three}, pending: []migration{two}},
 		{name: "two later numbers applied first", applied: []appliedRow{r1, r3, {version: 4, name: "d", checksum: "c4"}},
-			known: []Migration{one, two, three, four, five}, pending: []Migration{two, five}},
+			known: []migration{one, two, three, four, five}, pending: []migration{two, five}},
 		{name: "a ledger past the last migration", applied: []appliedRow{r1, r2, r3, {version: 4, name: "d", checksum: "c4"}},
-			known: []Migration{one, two, three}, refusal: &LedgerAheadError{Applied: 4, Known: 3}, byNumber: 4},
+			known: []migration{one, two, three}, refusal: &LedgerAheadError{Applied: 4, Known: 3}, byNumber: 4},
 		{name: "a ledger and no migration", applied: []appliedRow{r1}, refusal: &LedgerAheadError{Applied: 1}, byNumber: 1},
 		{name: "a number this binary does not carry, below its last", applied: []appliedRow{r1, r2, r3},
-			known: []Migration{one, two, four}, pending: []Migration{four}},
-		{name: "a file renamed", applied: []appliedRow{r1, {version: 2, name: "other", checksum: "c2"}}, known: []Migration{one, two, three},
+			known: []migration{one, two, four}, pending: []migration{four}},
+		{name: "a file renamed", applied: []appliedRow{r1, {version: 2, name: "other", checksum: "c2"}}, known: []migration{one, two, three},
 			refusal: &MigrationChangedError{Version: 2, Name: "other", Detail: "the file is named 0002_b"}, byNumber: 2},
 		{name: "a file edited", applied: []appliedRow{r1, {version: 2, name: "b", checksum: "another"}},
-			known:   []Migration{one, two, three, four, five},
+			known:   []migration{one, two, three, four, five},
 			refusal: &MigrationChangedError{Version: 2, Name: "b", Detail: "another checksum"}, byNumber: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

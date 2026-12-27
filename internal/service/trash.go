@@ -10,7 +10,7 @@ import (
 )
 
 // PurgeActor is who the purge's audit rows name: the worker's pass, nobody's token.
-const PurgeActor = "process:trash-purge"
+const purgeActor = "process:trash-purge"
 
 // TrashedView is a row of a base's trash as a door answers it: the store's row, how many days stand to the purge
 // from the setting (0 when the day has come and the worker's next pass takes it), and whether the restore would
@@ -27,10 +27,10 @@ type TrashedView struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
-// TrashPage is one page of a base's trash, the newest deletion first: Next is empty when no row stands after it.
+// TrashPage is one page of a base's trash, the newest deletion first: next is empty when no row stands after it.
 // Days is the setting the purge runs by — CAPSA_TRASH_DAYS as this process holds it — so that a door says the
 // number from the server and never one of its own; 0 when the setting names no day.
-type TrashPage struct {
+type trashPage struct {
 	Concepts []TrashedView     `json:"concepts"`
 	Days     int               `json:"-"`
 	Next     store.TrashCursor `json:"-"`
@@ -39,7 +39,7 @@ type TrashPage struct {
 // ListTrash lists a base's trash — the deleted concepts, the newest deletion first — after the cursor: limit 0
 // is store.TrashPageLimit. The token's bundle restriction holds as on every read: a base it is not given answers
 // as an unknown one. The listing reads and writes nothing: no version, no audit row.
-func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, after store.TrashCursor, limit int) (*TrashPage, error) {
+func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, after store.TrashCursor, limit int) (*trashPage, error) {
 	// A listing creates no bundle: an unknown slug stays unknown.
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, 
 		return nil, wrap("list the trash", err)
 	}
 	now := time.Now()
-	out := &TrashPage{Concepts: make([]TrashedView, 0, len(page.Rows)), Days: s.cfg.TrashDays, Next: page.Next}
+	out := &trashPage{Concepts: make([]TrashedView, 0, len(page.Rows)), Days: s.cfg.TrashDays, Next: page.Next}
 	for _, c := range page.Rows {
 		v := TrashedView{Path: c.Path, Type: c.Type, Title: c.Title, Version: c.Version, DeletedAt: c.DeletedAt,
 			DaysLeft: daysLeft(now, c.DeletedAt, s.cfg.TrashDays), Restorable: true}
@@ -84,7 +84,7 @@ func daysLeft(now, deletedAt time.Time, days int) int {
 
 // TrashPurge is one database's count of a pass of the purge: the slug of the base its database holds — "" on the
 // home's, where many stand — how many concepts went and how many a live lease keeps waiting.
-type TrashPurge struct {
+type trashPurge struct {
 	Slug   string `json:"slug"`
 	Purged int64  `json:"purged"`
 	Held   int64  `json:"held"`
@@ -96,8 +96,8 @@ type TrashPurge struct {
 // each. It answers each database's counts where something went or waits, and whether a request came back full:
 // concepts may still stand to go, and the worker's next pass goes on. A concept a live lease sits on is never
 // purged: it waits for the lease to run out.
-func (s *Service) PurgeTrash(ctx context.Context, before time.Time) (gone []TrashPurge, more bool, err error) {
-	audit := store.AuditRow{Actor: PurgeActor, Action: store.ActionConceptPurge}
+func (s *Service) PurgeTrash(ctx context.Context, before time.Time) (gone []trashPurge, more bool, err error) {
+	audit := store.AuditRow{Actor: purgeActor, Action: store.ActionConceptPurge}
 	err = s.walkRegistry(ctx, "trash", func(ctx context.Context, repo store.Store, row store.BundleDatabase) error {
 		n, held, full, err := repo.PurgeTrash(ctx, before, store.TrashPurgePage, audit)
 		if err != nil {
@@ -108,7 +108,7 @@ func (s *Service) PurgeTrash(ctx context.Context, before time.Time) (gone []Tras
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if n > 0 || held > 0 {
-			gone = append(gone, TrashPurge{Slug: row.Bundle.Slug, Purged: n, Held: held})
+			gone = append(gone, trashPurge{Slug: row.Bundle.Slug, Purged: n, Held: held})
 		}
 		more = more || full
 		return nil
@@ -128,7 +128,7 @@ func (s *Service) TrashConcept(ctx context.Context, tok *store.Token, slug, conc
 	if o.versionChecked && o.expectedVersion < 1 {
 		return fmt.Errorf("%w: %d; a delete needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return err
 	}
 	if err := mayWrite(tok); err != nil {

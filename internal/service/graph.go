@@ -45,7 +45,7 @@ type Graph struct {
 	// Near is the map's other kind of line — a near edge the configured
 	// identity made between two drawn concepts, by their paths and with its
 	// score — in path order, when a view asks for it.
-	Near []GraphNearEdge `json:"near,omitempty"`
+	Near []graphNearEdge `json:"near,omitempty"`
 	// NearPending is how many of the drawn concepts wait for the pass that
 	// makes the near edges.
 	NearPending int `json:"near_pending,omitempty"`
@@ -78,7 +78,7 @@ type GraphLink struct {
 // GraphNearEdge is the map's other kind of line: a near edge from one drawn
 // concept to another, by their paths, with the score the pass stored — the
 // cosine between the concept's mean vector and the neighbour's nearest chunk.
-type GraphNearEdge struct {
+type graphNearEdge struct {
 	From  string  `json:"from"`
 	To    string  `json:"to"`
 	Score float64 `json:"score"`
@@ -257,8 +257,8 @@ func countStars(stars []GraphNode, g *Graph) {
 // nearLines is the map's near edges — only between two drawn concepts, an
 // edge the store answers twice once with its better score — in path order by
 // their ends. None leaves nil: the answer carries no empty list.
-func nearLines(edges []store.GraphNearEdge, pathOf map[int64]string, at map[string]int) []GraphNearEdge {
-	var lines []GraphNearEdge
+func nearLines(edges []store.GraphNearEdge, pathOf map[int64]string, at map[string]int) []graphNearEdge {
+	var lines []graphNearEdge
 	seen := make(map[[2]string]int, len(edges))
 	for _, e := range edges {
 		from, to := pathOf[e.From], pathOf[e.To]
@@ -273,9 +273,9 @@ func nearLines(edges []store.GraphNearEdge, pathOf map[int64]string, at map[stri
 			continue
 		}
 		seen[ends] = len(lines)
-		lines = append(lines, GraphNearEdge{From: from, To: to, Score: e.Score})
+		lines = append(lines, graphNearEdge{From: from, To: to, Score: e.Score})
 	}
-	slices.SortFunc(lines, func(a, b GraphNearEdge) int {
+	slices.SortFunc(lines, func(a, b graphNearEdge) int {
 		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
 	})
 	return lines

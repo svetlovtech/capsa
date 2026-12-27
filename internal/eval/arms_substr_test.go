@@ -22,7 +22,7 @@ func TestNeedlesCutTheIdentifiersOfAQuestion(t *testing.T) {
 		{"What does the MCP server do on 2026-12-06, AI-powered?", nil},
 		{"Which document describes the backend?", nil},
 	} {
-		require.Equal(t, c.want, Needles(c.text), "%q", c.text)
+		require.Equal(t, c.want, needles(c.text), "%q", c.text)
 	}
 }
 
@@ -32,7 +32,7 @@ func TestRankSubstringPutsTheLiteralConceptsFirst(t *testing.T) {
 		{Path: "c", Ord: 0, Text: "t", Score: 1}, {Path: "c", Ord: 1, Score: 1},
 		{Path: "z", Ord: 3, Heading: "h", Score: 1},
 	}
-	got := RankSubstring(answer, matches)
+	got := rankSubstring(answer, matches)
 	paths := make([]string, 0, len(got))
 	for _, h := range got {
 		paths = append(paths, h.Path)
@@ -40,7 +40,7 @@ func TestRankSubstringPutsTheLiteralConceptsFirst(t *testing.T) {
 	require.Equal(t, []string{"z", "c", "c", "a"}, paths, "the fresh concept first, then the answer's literal hits in its order, then the rest; the size is the answer's")
 	require.Equal(t, "h", got[0].Heading, "a fresh concept comes as its best-matching chunk")
 
-	require.Equal(t, answer, RankSubstring(answer, nil), "no literal match: the answer as it is")
+	require.Equal(t, answer, rankSubstring(answer, nil), "no literal match: the answer as it is")
 }
 
 func TestParseArmTakesTheSubstringArmsWithoutTheCut(t *testing.T) {
@@ -50,6 +50,6 @@ func TestParseArmTakesTheSubstringArmsWithoutTheCut(t *testing.T) {
 		require.True(t, IsSubstring(a.Fusion))
 		require.False(t, a.Cut)
 	}
-	_, err := ParseArm(ArmSubstring + "+" + Cut05)
-	require.ErrorIs(t, err, ErrUnknownArm)
+	_, err := ParseArm(armSubstring + "+" + Cut05)
+	require.ErrorIs(t, err, errUnknownArm)
 }

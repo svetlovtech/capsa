@@ -102,7 +102,7 @@ func TestAdminInspectedExportIsAJournalRow(t *testing.T) {
 	for _, query := range []string{"", "?inspect=true", "?inspect=false"} {
 		had := rows()
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, carrying(from(t, http.MethodGet, Prefix+"/bundles/ops/export"+query, ""), cookie))
+		h.ServeHTTP(rec, carrying(from(t, http.MethodGet, prefix+"/bundles/ops/export"+query, ""), cookie))
 		require.Equal(t, http.StatusOK, rec.Code, "%s: the export answers the session", query)
 		assert.Positive(t, rec.Body.Len(), "%s: the archive is written", query)
 		after := rows()

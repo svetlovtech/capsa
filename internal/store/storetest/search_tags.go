@@ -44,7 +44,7 @@ func seedTags(t *testing.T, r store.Store) (ops *store.Bundle) {
 // TagsSuite is the suite of the tags' two ways (store.Filter.TagsAll): what
 // any and all keep in both searches, a tag nobody carries, and the token's
 // restriction inside both ways.
-func TagsSuite(t *testing.T, open Factory) {
+func TagsSuite(t *testing.T, open factory) {
 	t.Helper()
 
 	t.Run("any keeps one tag's carriers", func(t *testing.T) {

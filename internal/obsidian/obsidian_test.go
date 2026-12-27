@@ -16,7 +16,7 @@ var vaultFiles = []string{
 }
 
 func TestResolve(t *testing.T) {
-	ix := NewIndex(append(slices.Clone(vaultFiles), "Projects/Note.md", "deep/er/Note.md"))
+	ix := newIndex(append(slices.Clone(vaultFiles), "Projects/Note.md", "deep/er/Note.md"))
 	tests := []struct {
 		name, target string
 		want         string
@@ -37,7 +37,7 @@ func TestResolve(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, ambiguous, ok := ix.Resolve(tt.target)
+			p, ambiguous, ok := ix.resolve(tt.target)
 			require.Equal(t, tt.ok, ok, "ok")
 			require.Equal(t, tt.ambiguous, ambiguous, "ambiguous")
 			require.Equal(t, tt.want, p)
@@ -85,7 +85,7 @@ func TestLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var st Stats
-			r := &rewriter{ix: NewIndex(vaultFiles), st: &st, tags: map[string]bool{}}
+			r := &rewriter{ix: newIndex(vaultFiles), st: &st, tags: map[string]bool{}}
 			require.Equal(t, tt.want, r.line(tt.in))
 			require.Equal(t, tt.wantStats, st)
 			if tt.wantTags != nil {
@@ -98,7 +98,7 @@ func TestLine(t *testing.T) {
 func TestBodySkipsCode(t *testing.T) {
 	in := "```\n[[Note]] #code\n```\n[[Note]]\r\n[[Note]]"
 	var st Stats
-	r := &rewriter{ix: NewIndex(vaultFiles), st: &st, tags: map[string]bool{}}
+	r := &rewriter{ix: newIndex(vaultFiles), st: &st, tags: map[string]bool{}}
 	require.Equal(t, "```\n[[Note]] #code\n```\n[Note](/Note.md)\r\n[Note](/Note.md)", r.body(in))
 	require.Equal(t, Stats{LinksResolved: 2}, st)
 }
@@ -127,7 +127,7 @@ func TestConvert(t *testing.T) {
 	require.Equal(t, "---\ntype: Document\naliases: [plan]\ndate: 2024-01-02\ntags:\n  - project/capsa\n  - urgent\n  - work\ngenerated:\n  by: process:obsidian-import\n---\n"+
 		"# Plan\n\nSee [Note](/Note.md) and [[Nowhere]]. work\n\n```md\n[[Note]] #code\n```\n", plan.Content)
 	require.Equal(t, []string{"project/capsa", "urgent", "work"}, plan.Tags)
-	require.Equal(t, Actor, plan.Generated.By)
+	require.Equal(t, actor, plan.Generated.By)
 	require.False(t, plan.Generated.HasAt, "no clock: the same vault is the same bytes")
 
 	note := b.Concepts[1]
@@ -196,9 +196,9 @@ func FuzzResolve(f *testing.F) {
 	f.Add("../x", ".md")
 	f.Add("Ünïcödé/Файл.md", "üNÏcödé/файл.md")
 	f.Fuzz(func(t *testing.T, target, extra string) {
-		ix := NewIndex([]string{"Note.md", "A/Note.md", "x.png", extra})
-		p, ambiguous, ok := ix.Resolve(target)
-		p2, ambiguous2, ok2 := ix.Resolve(target)
+		ix := newIndex([]string{"Note.md", "A/Note.md", "x.png", extra})
+		p, ambiguous, ok := ix.resolve(target)
+		p2, ambiguous2, ok2 := ix.resolve(target)
 		require.Equal(t, ok, ok2)
 		require.Equal(t, ambiguous, ambiguous2)
 		require.Equal(t, p, p2, "the same question has one answer")
@@ -220,12 +220,12 @@ func FuzzLine(f *testing.F) {
 	f.Add("[a #b](/Note.md) [c #d](x.png) #e")
 	f.Fuzz(func(t *testing.T, line string) {
 		var st Stats
-		r := &rewriter{ix: NewIndex(vaultFiles), st: &st, tags: map[string]bool{}}
+		r := &rewriter{ix: newIndex(vaultFiles), st: &st, tags: map[string]bool{}}
 		out := r.line(line)
 		require.LessOrEqual(t, st.TagsMoved, len(line))
 		if st.TagsMoved == 0 {
 			var again Stats
-			r2 := &rewriter{ix: NewIndex(vaultFiles), st: &again, tags: map[string]bool{}}
+			r2 := &rewriter{ix: newIndex(vaultFiles), st: &again, tags: map[string]bool{}}
 			require.Equal(t, out, r2.line(out), "what is converted is a fixed point")
 		}
 		_ = strings.Count

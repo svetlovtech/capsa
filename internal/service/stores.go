@@ -21,7 +21,7 @@ var ErrBaseDatabase = errors.New("capsa: the database of the base cannot be open
 // the ledger, the index. It never answers the home: the service holds that one. The configuration wires it; nil, no
 // database is opened and every base is the home's. A wrapper put over the store implements store.Unwrapper: the store
 // on PostgreSQL follows it where a statement needs its own type.
-type OpenDatabase func(ctx context.Context, database string) (store.Store, error)
+type openDatabase func(ctx context.Context, database string) (store.Store, error)
 
 const (
 	// maxOpenBaseStores is how many bases in a database of their own hold a store at once: the least recently used is
@@ -60,7 +60,7 @@ func newBaseStores() *baseStores {
 
 // get answers the store of the base's database: the open one — when its database still stands —, or one opened now.
 // A store that cannot be opened is ErrBaseDatabase naming the base, and nothing is kept of the attempt.
-func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase) (store.Store, error) {
+func (p *baseStores) get(ctx context.Context, b *store.Bundle, open openDatabase) (store.Store, error) {
 	o, err := p.take(ctx, b, open, false)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (p *baseStores) get(ctx context.Context, b *store.Bundle, open OpenDatabase
 // but not between the store this one answers and its hold: one closed meanwhile is opened again, and that one is held.
 // At the registry's bound a store no request holds is closed before one is opened (makeRoom), never after it alone:
 // the open needs what the closing frees.
-func (p *baseStores) take(ctx context.Context, b *store.Bundle, open OpenDatabase, held bool) (*openStore, error) {
+func (p *baseStores) take(ctx context.Context, b *store.Bundle, open openDatabase, held bool) (*openStore, error) {
 	p.mu.Lock()
 	o, is := p.open[b.Database]
 	p.mu.Unlock()
@@ -200,7 +200,7 @@ func (p *baseStores) closeNamed(name string) {
 // stays open until the release it answers is called, whatever the idle pass and the seventeenth store would do. The
 // hold is taken where the store is answered (take), so no request closes the store before it is taken. One closed
 // afterwards — its base's database was dropped — fails the request as it would have.
-func (p *baseStores) hold(ctx context.Context, b *store.Bundle, open OpenDatabase) (store.Store, func(), error) {
+func (p *baseStores) hold(ctx context.Context, b *store.Bundle, open openDatabase) (store.Store, func(), error) {
 	o, err := p.take(ctx, b, open, true)
 	if err != nil {
 		return nil, nil, err

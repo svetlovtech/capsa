@@ -88,7 +88,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, st.Complete)
 	assert.Equal(t, ImportStats{Concepts: 2, Created: 0, Unchanged: 2, Edges: 1, Pending: st.Pending, Lint: st.Lint, Complete: true,
-		Prune: &PruneOutcome{Of: 2, KeptNative: 1}}, *st, "a and b unchanged, extra kept as written in capsa, a → b linked")
+		Prune: &pruneOutcome{Of: 2, KeptNative: 1}}, *st, "a and b unchanged, extra kept as written in capsa, a → b linked")
 	assert.Equal(t, 1, mustGet(t, svc, reader, "atomic", "b").Version, "b is in, as the directory has it")
 	require.Len(t, mustGet(t, svc, reader, "atomic", "a").Neighbors, 1, "the late link, with the run that finished the work")
 	assert.Equal(t, "b", mustGet(t, svc, reader, "atomic", "a").Neighbors[0].Path)

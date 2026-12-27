@@ -17,15 +17,15 @@ import (
 // The window of the list is bounded: a row folded is still a row, and the prune takes one after the retention,
 // so a window longer than a month would be cut by it without saying so.
 const (
-	MinMissesDays     = 1
+	minMissesDays     = 1
 	DefaultMissesDays = 7
-	MaxMissesDays     = 31
-	// DefaultMissesLimit and MaxMissesLimit bound a page of the list.
-	DefaultMissesLimit = 20
-	MaxMissesLimit     = 100
+	maxMissesDays     = 31
+	// DefaultMissesLimit and maxMissesLimit bound a page of the list.
+	defaultMissesLimit = 20
+	maxMissesLimit     = 100
 )
 
-// ErrInvalidMissesDays marks a number of days outside MinMissesDays and MaxMissesDays.
+// ErrInvalidMissesDays marks a number of days outside minMissesDays and maxMissesDays.
 var ErrInvalidMissesDays = errors.New("capsa: days must be from 1 to 31")
 
 // QueryMissView is one line of the list as the routes answer it: the words, the base by its slug — absent when
@@ -58,7 +58,7 @@ type QueryMissView struct {
 // later result can reflect changed filters and does not prove relevance. WeakBy names the row's signal that
 // marks an ask weak — the log's low_confidence, never a threshold of this read's; a row logged before the
 // signal was kept is weak by no signal and is not counted weak.
-type QueryAttempts struct {
+type queryAttempts struct {
 	Searches  int     `json:"searches"`
 	Empty     int     `json:"empty"`
 	Weak      int     `json:"weak"`
@@ -84,7 +84,7 @@ type QueryMisses struct {
 	Empty      int             `json:"empty"`
 	Weak       int             `json:"weak"`
 	Words      int             `json:"words"`
-	Attempts   QueryAttempts   `json:"attempts"`
+	Attempts   queryAttempts   `json:"attempts"`
 	Rows       []QueryMissView `json:"rows"`
 	NextCursor string          `json:"next_cursor"`
 }
@@ -206,8 +206,8 @@ func (q *queryLog) missNames(ctx context.Context, rows []store.QueryMiss) (map[s
 
 // attemptsOf is the counts by attempt with their shares of the searches: at three decimals, and zero over a
 // denominator of zero — an empty window.
-func attemptsOf(a store.QueryAttempts) QueryAttempts {
-	return QueryAttempts{
+func attemptsOf(a store.QueryAttempts) queryAttempts {
+	return queryAttempts{
 		Searches: a.Searches, Empty: a.Empty, Weak: a.Weak, Recovered: a.Recovered,
 		EmptyRate: shareOf(a.Empty, a.Searches), WeakRate: shareOf(a.Weak, a.Searches), WeakBy: weakBySignal,
 	}
@@ -226,7 +226,7 @@ func missesDays(days int) (int, error) {
 	if days == 0 {
 		return DefaultMissesDays, nil
 	}
-	if days < MinMissesDays || days > MaxMissesDays {
+	if days < minMissesDays || days > maxMissesDays {
 		return 0, fmt.Errorf("%w, got %d", ErrInvalidMissesDays, days)
 	}
 	return days, nil
@@ -235,9 +235,9 @@ func missesDays(days int) (int, error) {
 // missesLimit is the page asked for: 0 the default, anything else clamped to its bounds.
 func missesLimit(limit int) int {
 	if limit == 0 {
-		return DefaultMissesLimit
+		return defaultMissesLimit
 	}
-	return min(max(limit, 1), MaxMissesLimit)
+	return min(max(limit, 1), maxMissesLimit)
 }
 
 // missesCursor is where a page starts and the window it is read in: the start without a cursor; with one, the

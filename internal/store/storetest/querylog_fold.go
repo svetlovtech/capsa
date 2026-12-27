@@ -38,7 +38,7 @@ func summedUp(t *testing.T, r store.Store) []store.QueryStats {
 
 // QueryLogFold is the suite of the query log's fold and prune: what a page takes, what lands once and what
 // the prune deletes, through the store.
-func QueryLogFold(t *testing.T, newStore Factory) {
+func QueryLogFold(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// A row younger than the grace stays in the tail, where the statistics count it all the same; a fold on a

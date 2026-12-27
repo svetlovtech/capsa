@@ -36,7 +36,7 @@ func (f *Failover) Primary() Provider { return f.primary }
 func (f *Failover) Secondary() Provider { return f.secondary }
 
 // Modalities is the primary's declaration: a mirror is asked for a picture only when it declares the capability too.
-func (f *Failover) Modalities() Modality { return ModalitiesOf(f.primary) }
+func (f *Failover) Modalities() Modality { return modalitiesOf(f.primary) }
 
 // EmbedImage asks the primary and, when it fails in a way that can change, the secondary once — a secondary that takes
 // pictures too. One that does not is not asked: the primary's error stands, and the caller leaves the chunk pending.

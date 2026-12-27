@@ -19,8 +19,8 @@ import (
 // (routes): they are mounted apart from it, so the document does not describe itself and a
 // change here regenerates nothing.
 const (
-	OpenAPIYAMLPath = "/api/openapi.yaml"
-	OpenAPIJSONPath = "/api/openapi.json"
+	openAPIYAMLPath = "/api/openapi.yaml"
+	openAPIJSONPath = "/api/openapi.json"
 
 	mimeYAML = "application/yaml"
 )
@@ -30,8 +30,8 @@ const (
 // loopback alone, as its files are admitted; an anonymous caller has 401. Not LoopbackOnly: the
 // paths are a bearer's too, wherever an automation runs.
 func (h *Handler) registerOpenAPI(mux *http.ServeMux) {
-	mux.Handle("GET "+OpenAPIYAMLPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(marshalDocument, mimeYAML))))
-	mux.Handle("GET "+OpenAPIJSONPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(documentJSON, mimeJSON))))
+	mux.Handle("GET "+openAPIYAMLPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(marshalDocument, mimeYAML))))
+	mux.Handle("GET "+openAPIJSONPath, h.wrapped(bearer.WrapAdminAs(h.svc.Tokens(), h.svc.Console(), "", "", h.servesOpenAPI(documentJSON, mimeJSON))))
 }
 
 // servesOpenAPI is one of the two paths: the document built again at the request — no file is

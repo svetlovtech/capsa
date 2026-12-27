@@ -54,7 +54,7 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 		updated, _ = time.Parse(time.RFC3339Nano, s)
 		return tags, int(n), updated, at
 	}
-	v1 := call(t, f.h, methodGET, V1Prefix+"/search?q="+q, f.reader, "")
+	v1 := call(t, f.h, methodGET, v1Prefix+"/search?q="+q, f.reader, "")
 	require.Equal(t, http.StatusOK, v1.status, v1.raw)
 	hits := v1.obj()["hits"].([]any)
 	require.GreaterOrEqual(t, len(hits), 2, "the harbor and the ship answer")
@@ -79,7 +79,7 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 		assert.False(t, updated.IsZero(), "/api/v1: "+at+": the time of the last change")
 	}
 
-	admin := call(t, f.h, methodGET, Prefix+"/search?q="+q, f.admin, "")
+	admin := call(t, f.h, methodGET, prefix+"/search?q="+q, f.admin, "")
 	require.Equal(t, http.StatusOK, admin.status, admin.raw)
 	require.NotEmpty(t, admin.obj()["hits"])
 	for _, raw := range admin.obj()["hits"].([]any) {
@@ -112,7 +112,7 @@ func TestSearchAnswersTheListingKeysOnBothDoors(t *testing.T) {
 
 	// A search that names no bundle may answer hits of several bases — the fixture's second beside ops: every hit
 	// of the agent's copy says its own, the harbor's ops.
-	every := call(t, f.h, methodGET, Prefix+"/search?q="+url.QueryEscape("деплой порта"), f.admin, "")
+	every := call(t, f.h, methodGET, prefix+"/search?q="+url.QueryEscape("деплой порта"), f.admin, "")
 	require.Equal(t, http.StatusOK, every.status, every.raw)
 	var wide struct {
 		Hits []map[string]any `json:"hits"`

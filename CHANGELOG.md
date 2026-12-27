@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Changed
+
+- **internal** — the exported names that only their own package reads are unexported: 396 names in 31 packages under `internal/` and the root — 39 functions, 20 methods, 124 types, 143 constants and 71 variables (`internal/service` 153, `internal/eval` 103, `internal/store/postgres` 27, the rest from one to twelve) — the leading capital to the small letter and nothing else moved. A name another package reads or is embedded by a type it reads, a test of another package uses, a standard library's type implements through a package's own interface, a field of its receiver is spelled as, the plugin contract's page names as a plugin's own, or a linter asks a parameter of once the function is the package's alone stays exported.
+
+
 ## [0.11.0] - 2026-12-27
 
 A minor release on 0.10.0: a task's addressee answers with a receipt — seen, or declined with a reason (`x-capsa-receipt`, and the linter's `CAPSA-W014` on one written wrong) —, `task_list` names the tasks of no addressee, a note by the holder renews the lease, and a reason of a review carries the rule's name beside its id; a missing target names where its links stand and a frontmatter that does not parse says why; Graph and Replay share a sky derived from the base name; the OpenAPI document describes the admin door; the `console` job runs the console's own tests and the suite's timeout is chosen. The fixes: an import leaves in the trash a concept a delete put there, `memory_edit`'s append takes its own heading line and its retry is the no-op it is, `task_claim` takes its two forms as a client sends them, a throttled login writes one audit row a window, and a concept restored from the trash gets the store's words before it is searched.

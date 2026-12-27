@@ -20,32 +20,32 @@ import (
 
 // The shape arms `--arm` takes.
 const (
-	// ArmCap2 takes a hit while its folder has fewer than CapPerFolder taken,
+	// ArmCap2 takes a hit while its folder has fewer than capPerFolder taken,
 	// the rest follow in the leg's order: the same hits, reordered.
-	ArmCap2 = "cap-2"
+	armCap2 = "cap-2"
 	// ArmAll keeps, of the word leg's answer, the chunks whose text carries
 	// every term of the query; the `any` list answers when none does.
 	ArmAll = "all"
 	// ArmKwMin embeds every keyword of the query — split on whitespace — by
 	// itself and scores a chunk the minimum cosine over the keywords.
-	ArmKwMin = "kw-min"
-	// CapPerFolder is the cap's; TopFolders the window the folder share reads.
-	CapPerFolder = 2
-	TopFolders   = 5
-	// CapMode, AllMode and KwMinMode are the modes a shape answer is recorded
+	armKwMin = "kw-min"
+	// CapPerFolder is the cap's; topFolders the window the folder share reads.
+	capPerFolder = 2
+	topFolders   = 5
+	// CapMode, allMode and kwMinMode are the modes a shape answer is recorded
 	// under, as the service records `vector+rerank`; `all` falls back to the
 	// leg's own `fts`.
-	CapMode   = "vector+cap-2"
-	AllMode   = "fts+all"
-	KwMinMode = "vector+kw-min"
+	capMode   = "vector+cap-2"
+	allMode   = "fts+all"
+	kwMinMode = "vector+kw-min"
 )
 
 // ShapeArms is every shape arm `--arm` takes, in the order the document's
-// tables carry them. RareCounts are the two rare-word queries of the all arm:
+// tables carry them. rareCounts are the two rare-word queries of the all arm:
 // the question's two rare words apart, then its three.
 var (
-	ShapeArms  = []string{ArmCap2, ArmAll, ArmKwMin}
-	RareCounts = []int{2, 3}
+	ShapeArms  = []string{armCap2, ArmAll, armKwMin}
+	rareCounts = []int{2, 3}
 )
 
 // IsShape says whether an arm name is a shape arm's.
@@ -68,11 +68,11 @@ type Shape struct {
 	// fallback is the answers of all in which no chunk carried every term.
 	fallback int
 	// rareFigures is the all arm's rare-word queries, by their count of words.
-	rareFigures map[int]*RareFigures
+	rareFigures map[int]*rareFigures
 }
 
 // NewShape is the shape arm's counter.
-func NewShape(name string) *Shape { return &Shape{Name: name, rareFigures: map[int]*RareFigures{}} }
+func NewShape(name string) *Shape { return &Shape{Name: name, rareFigures: map[int]*rareFigures{}} }
 
 // ShapeFigures is what a run's JSON carries of an answer's shape, for every
 // arm alike: aggregates and ids only, never a term, a keyword or a path.
@@ -82,25 +82,25 @@ type ShapeFigures struct {
 	// many were read.
 	Folders2Top5 float64 `json:"folders2_top5"`
 	Answers      int     `json:"answers"`
-	// All is the all arm's counts; KwMin the kw-min arm's.
-	All   *AllFigures   `json:"all,omitempty"`
-	KwMin *KwMinFigures `json:"kw_min,omitempty"`
+	// All is the all arm's counts; kwMin the kw-min arm's.
+	All   *allFigures   `json:"all,omitempty"`
+	KwMin *kwMinFigures `json:"kw_min,omitempty"`
 }
 
 // AllFigures is what the all arm did.
-type AllFigures struct {
+type allFigures struct {
 	// Fallback is the answers in which no chunk carried every term and the
 	// `any` list answered.
 	Fallback int `json:"fallback"`
 	// Rare2 and Rare3 are the rare-word queries of two and of three words.
-	Rare2 *RareFigures `json:"rare2,omitempty"`
-	Rare3 *RareFigures `json:"rare3,omitempty"`
+	Rare2 *rareFigures `json:"rare2,omitempty"`
+	Rare3 *rareFigures `json:"rare3,omitempty"`
 }
 
 // RareFigures is one count of rare-word queries: the questions asked, the
 // mean hits of the `any` answer and of the `all` one, the fallbacks, and R@5
 // of the question's own gold in each, over the answerable ones.
-type RareFigures struct {
+type rareFigures struct {
 	Questions  int     `json:"questions"`
 	Answerable int     `json:"answerable"`
 	HitsAny    float64 `json:"hits_any"`
@@ -114,7 +114,7 @@ type RareFigures struct {
 }
 
 // KwMinFigures is what the kw-min arm cost and did.
-type KwMinFigures struct {
+type kwMinFigures struct {
 	// Keywords is the keyword searches asked — one embedding each at its
 	// first ask; Failed the keywords the provider could not embed; None the
 	// questions no keyword answered.
@@ -158,7 +158,7 @@ func Cap(hits []service.Hit, most int) []service.Hit {
 // carries every term of the query, cut as the engine's tokeniser cuts them.
 // ok is false when no chunk does: the caller answers the `any` list and
 // counts the fallback. A query of no term is carried by every chunk.
-func All(hits []service.Hit, query string) (kept []service.Hit, ok bool) {
+func all(hits []service.Hit, query string) (kept []service.Hit, ok bool) {
 	terms := termsOf(query)
 	for i := range hits {
 		if carries(hits[i].Text, terms) {
@@ -207,7 +207,7 @@ func rareTerms(query string, candidates []service.Hit, n int) []string {
 // first; a chunk some returned is scored 0 and follows, the most keywords
 // first; a tie keeps the order of first appearance. A chunk no keyword
 // returned is no candidate.
-func KwMin(answers [][]service.Hit) []service.Hit {
+func kwMin(answers [][]service.Hit) []service.Hit {
 	type chunk struct {
 		hit      service.Hit
 		min      float64
@@ -264,14 +264,14 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 		sh = NewShape(arm)
 	}
 	switch arm {
-	case ArmCap2:
+	case armCap2:
 		return shapeCap(ctx, svc, tok, q, limit)
 	case ArmAll:
 		return shapeAll(ctx, svc, tok, q, limit, sh, opts.Slug)
-	case ArmKwMin:
+	case armKwMin:
 		return shapeKwMin(ctx, svc, tok, q, limit, sh)
 	}
-	return nil, fmt.Errorf("%w: %q — %s", ErrUnknownArm, arm, strings.Join(ShapeArms, ", "))
+	return nil, fmt.Errorf("%w: %q — %s", errUnknownArm, arm, strings.Join(ShapeArms, ", "))
 }
 
 // askLeg is one leg's search under a shape arm: by name, as a server without
@@ -288,7 +288,7 @@ func askLeg(ctx context.Context, svc *service.Service, tok *store.Token, mode, t
 		want = ModeFTS
 	}
 	if res.Mode != want {
-		return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, mode, res.Mode)
+		return nil, fmt.Errorf("%w: the %s leg answered as %s", errLegFellBack, mode, res.Mode)
 	}
 	return res, nil
 }
@@ -299,7 +299,7 @@ func shapeCap(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 	if err != nil {
 		return nil, err
 	}
-	res.Hits, res.Mode = Cap(res.Hits, CapPerFolder), CapMode
+	res.Hits, res.Mode = Cap(res.Hits, capPerFolder), capMode
 	return res, nil
 }
 
@@ -312,8 +312,8 @@ func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 		return nil, err
 	}
 	leg := res.Hits
-	if kept, ok := All(leg, q.Question); ok {
-		res.Hits, res.Mode = kept, AllMode
+	if kept, ok := all(leg, q.Question); ok {
+		res.Hits, res.Mode = kept, allMode
 	} else {
 		sh.fallback++
 	}
@@ -341,7 +341,7 @@ func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Q
 	if len(answers) == 0 {
 		sh.none++
 	}
-	return &service.Result{Mode: KwMinMode, Hits: KwMin(answers)}, nil
+	return &service.Result{Mode: kwMinMode, Hits: kwMin(answers)}, nil
 }
 
 // rare asks a question's rare words apart — two, then three — of the words
@@ -353,11 +353,11 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 	if err != nil {
 		return err
 	}
-	for _, n := range RareCounts {
+	for _, n := range rareCounts {
 		words := rareTerms(q.Question, candidates, n)
 		f := sh.rareFigures[n]
 		if f == nil {
-			f = &RareFigures{}
+			f = &rareFigures{}
 			sh.rareFigures[n] = f
 		}
 		if len(words) == 0 {
@@ -374,9 +374,9 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 			return fmt.Errorf("the rare words' search: %w", err)
 		}
 		if res.Mode != ModeFTS {
-			return fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
+			return fmt.Errorf("%w: the words answered as %s", errLegFellBack, res.Mode)
 		}
-		kept, ok := All(res.Hits, text)
+		kept, ok := all(res.Hits, text)
 		if !ok {
 			kept = res.Hits
 		}
@@ -388,7 +388,7 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 // countRare counts one answer of the rare words: its hits, a fallback of the
 // "all" arm, and, for a question with gold, whether the gold is within the
 // first five.
-func (f *RareFigures) countRare(found, kept Hits, all bool, want map[scoredFile]struct{}) {
+func (f *rareFigures) countRare(found, kept Hits, all bool, want map[scoredFile]struct{}) {
 	f.Questions++
 	f.HitsAny += float64(len(found.Paths))
 	f.HitsAll += float64(len(kept.Paths))
@@ -420,16 +420,16 @@ func shapeFigures(arm map[string]Hits, sh *Shape) *ShapeFigures {
 	}
 	switch sh.Name {
 	case ArmAll:
-		f.All = &AllFigures{Fallback: sh.fallback, Rare2: sh.rareFigures[RareCounts[0]], Rare3: sh.rareFigures[RareCounts[1]]}
-		for _, r := range []*RareFigures{f.All.Rare2, f.All.Rare3} {
+		f.All = &allFigures{Fallback: sh.fallback, Rare2: sh.rareFigures[rareCounts[0]], Rare3: sh.rareFigures[rareCounts[1]]}
+		for _, r := range []*rareFigures{f.All.Rare2, f.All.Rare3} {
 			if r == nil {
 				continue
 			}
 			r.HitsAny, r.HitsAll = mean(r.HitsAny, r.Questions), mean(r.HitsAll, r.Questions)
 			r.R5Any, r.R5All = recallN(r.R5Any, r.Answerable), recallN(r.R5All, r.Answerable)
 		}
-	case ArmKwMin:
-		f.KwMin = &KwMinFigures{Keywords: sh.asked, Failed: sh.failed, None: sh.none}
+	case armKwMin:
+		f.KwMin = &kwMinFigures{Keywords: sh.asked, Failed: sh.failed, None: sh.none}
 	}
 	return f
 }
@@ -444,7 +444,7 @@ func answersSpanningFolders(arm map[string]Hits) (answers, many int) {
 		}
 		answers++
 		folders := map[string]struct{}{}
-		for _, p := range h.Paths[:min(TopFolders, len(h.Paths))] {
+		for _, p := range h.Paths[:min(topFolders, len(h.Paths))] {
 			folders[folderOf(p)] = struct{}{}
 		}
 		if len(folders) >= 2 {

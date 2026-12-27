@@ -28,7 +28,7 @@ func TestInDatabase(t *testing.T) {
 	}
 	for _, name := range []string{"", "Capsa", "b-x", "b_x; DROP DATABASE y", "1abc", "capsa.db", string(make([]byte, 64))} {
 		_, err := InDatabase(dsn, name)
-		assert.ErrorIs(t, err, ErrDatabaseName, "%q is refused", name)
+		assert.ErrorIs(t, err, errDatabaseName, "%q is refused", name)
 		assert.NotContains(t, err.Error(), "p%40ss", "the address is never echoed")
 	}
 	_, err = InDatabase("u:p@127.0.0.1:5432/capsa", "b_x")
@@ -76,5 +76,5 @@ func TestQuoteDatabase(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `"b_team_runet_core_da1b528"`, q)
 	_, err = quoteDatabase(`b_x"; DROP DATABASE capsa; --`)
-	assert.ErrorIs(t, err, ErrDatabaseName)
+	assert.ErrorIs(t, err, errDatabaseName)
 }

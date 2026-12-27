@@ -23,7 +23,7 @@ import (
 
 // HostHeader carries, to the server, the host a request was sent to once its storage address is mapped to
 // the fake's: a handler reads it to know it was reached by the download's redirect.
-const HostHeader = "X-Yandextest-Host"
+const hostHeader = "X-Yandextest-Host"
 
 // Resource is a file or a folder as the provider's Resource says it; Modified is the modified time as it comes.
 type Resource struct {
@@ -310,7 +310,7 @@ func (f *Fake) resources(w http.ResponseWriter, r *http.Request) {
 
 // storageHostOf says whether a request was sent to the storage host, read off the header the transport set.
 func storageHostOf(r *http.Request) bool {
-	h := r.Header.Get(HostHeader)
+	h := r.Header.Get(hostHeader)
 	return h == "storage.yandex.net" || strings.HasSuffix(h, ".storage.yandex.net")
 }
 
@@ -387,7 +387,7 @@ func (f *Fake) bytes(w http.ResponseWriter, r *http.Request) {
 }
 
 // ErrForeignHost is the client's refusal of a request to a host that is not the provider's.
-var ErrForeignHost = errors.New("yandextest: a host that is not the provider's")
+var errForeignHost = errors.New("yandextest: a host that is not the provider's")
 
 // storageHostName is the host the reference names for a download's redirect.
 const storageHostName = "storage.yandex.net"
@@ -413,14 +413,14 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	case r.URL.Host == "cloud-api.yandex.net", r.URL.Host == "oauth.yandex.com":
 	case r.URL.Host == storageHostName || strings.HasSuffix(r.URL.Host, "."+storageHostName):
 	default:
-		return nil, ErrForeignHost
+		return nil, errForeignHost
 	}
 	u := *r.URL
 	u.Scheme, u.Host = "http", strings.TrimPrefix(t.f.URL, "http://")
 	out := r.Clone(r.Context())
 	out.URL = &u
 	out.Host = u.Host
-	out.Header.Set(HostHeader, r.URL.Host)
+	out.Header.Set(hostHeader, r.URL.Host)
 	res, err := t.inner.RoundTrip(out)
 	if err != nil {
 		return nil, fmt.Errorf("yandextest: to the fake: %w", err)

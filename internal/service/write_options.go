@@ -28,7 +28,7 @@ type writeOptions struct {
 	// resolved is what the caller resolved before the write — the bundle, and what it read of the path;
 	// nil, the write resolves both itself.
 	resolved *resolved
-	// handoff is the note a release leaves with its version (WithHandoff); nil, none.
+	// handoff is the note a release leaves with its version (withHandoff); nil, none.
 	handoff *string
 	// keepGeneration is the write that changes the frontmatter alone (keepingGeneration): its body is the stored
 	// one's, and the generation stands.
@@ -77,7 +77,7 @@ func holdingLease(tokenID string) WriteOption {
 // WithHandoff is a task's transition that leaves a handoff: the text is a note of the task's journal,
 // written in the same request as the write — under its own guards, the version read and the lease. An
 // empty text is none.
-func WithHandoff(text string) WriteOption {
+func withHandoff(text string) WriteOption {
 	return func(o *writeOptions) {
 		if text != "" {
 			o.handoff = &text

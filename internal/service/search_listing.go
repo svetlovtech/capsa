@@ -33,9 +33,9 @@ var queryTermsOf = termsOf
 // vector hit, a question in another language), the first line and, while that is short, the second. Blank lines are
 // not lines; runs of spaces are one; the line is cut at a word boundary before SnippetMaxRunes characters and ends
 // with an ellipsis when it was cut. An empty text answers an empty snippet.
-func Snippet(text, query string) string { return snippetOf(text, termsOf(query)) }
+func snippet(text, query string) string { return snippetOf(text, termsOf(query)) }
 
-// snippetOf is Snippet under the query's terms, read once for a search's page.
+// snippetOf is snippet under the query's terms, read once for a search's page.
 func snippetOf(text string, terms map[string]struct{}) string {
 	lines := snippetLines(text)
 	if len(lines) == 0 {

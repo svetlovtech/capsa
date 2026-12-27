@@ -301,7 +301,7 @@ func (s *search) hybridLeg(ctx context.Context, repo store.Store, text string, f
 	if len(vh) == 0 && len(wh) == 0 {
 		// Both legs answered no row: the words as written answer first and the nearest words after them, once
 		// for the two.
-		st := searchState{mode: ModeHybrid, vectors: vh, words: wh}
+		st := searchState{mode: modeHybrid, vectors: vh, words: wh}
 		s.withSimilar(ctx, repo, text, filter, q, limit, &st)
 		return st, nil
 	}
@@ -309,7 +309,7 @@ func (s *search) hybridLeg(ctx context.Context, repo store.Store, text string, f
 	for i := range fused {
 		fused[i].Score = float32(scores[i])
 	}
-	return searchState{mode: ModeHybrid, hits: fused, vecScore: vectorScores(vh), vectors: vh, words: wh}, nil
+	return searchState{mode: modeHybrid, hits: fused, vecScore: vectorScores(vh), vectors: vh, words: wh}, nil
 }
 
 func vectorScores(hits []store.Hit) map[hitKey]float32 {

@@ -19,10 +19,10 @@ const (
 // Change is one thing that happened to the knowledge a token may see.
 type Change = store.Change
 
-// ChangePage is one page of the change feed, oldest first. Next is the cursor to resume after: the
+// ChangePage is one page of the change feed, oldest first. next is the cursor to resume after: the
 // last change's when more follow, otherwise the head of the log. HasMore says whether another page follows.
 // Over several logs — no base named and a base of the token's outside the home — NextCursor carries the
-// page's own position instead: a position a log, and Next is not written. The document names both, neither
+// page's own position instead: a position a log, and next is not written. The document names both, neither
 // required: MarshalJSON writes one form or the other, and over one log next is written at 0 too.
 type ChangePage struct {
 	Changes    []Change `json:"changes"`
@@ -173,11 +173,11 @@ func feedRows(ctx context.Context, st store.AuditLog, since int64, limit int, bu
 //
 // The head is read before the seek: when no row is at or after the time, the page is the empty baseline
 // and its cursor is the head the seek searched to — a row that commits after that read is the next page's.
-func (s *Service) ChangesAt(ctx context.Context, tok *store.Token, at time.Time, bundle string, limit int) (*ChangePage, error) {
+func (s *Service) changesAt(ctx context.Context, tok *store.Token, at time.Time, bundle string, limit int) (*ChangePage, error) {
 	return s.feedFromTime(ctx, tok, at, bundle, "", limit)
 }
 
-// ChangesAtOf is ChangesAt narrowed to one concept of the bundle named, as ChangesOf narrows Changes.
+// ChangesAtOf is changesAt narrowed to one concept of the bundle named, as ChangesOf narrows Changes.
 func (s *Service) ChangesAtOf(ctx context.Context, tok *store.Token, at time.Time, bundle, conceptPath string, limit int) (*ChangePage, error) {
 	if bundle == "" {
 		return nil, errFeedPathNeedsBundle
@@ -185,7 +185,7 @@ func (s *Service) ChangesAtOf(ctx context.Context, tok *store.Token, at time.Tim
 	return s.feedFromTime(ctx, tok, at, bundle, NormalizePath(conceptPath), limit)
 }
 
-// feedFromTime is the feed from a time for ChangesAt and ChangesAtOf: a path named keeps one concept's rows.
+// feedFromTime is the feed from a time for changesAt and ChangesAtOf: a path named keeps one concept's rows.
 func (s *Service) feedFromTime(ctx context.Context, tok *store.Token, at time.Time, bundle, path string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
 	st, bundleIDs, err := s.feedLog(ctx, tok, bundle)
@@ -221,8 +221,8 @@ func millisAfter(at time.Time) time.Time {
 
 // RecentChanges returns the newest changes, newest first — the console's first page. The window
 // is the bundles' own: the newest rows of the bundle named, or of the token's bundles when none is
-// (a bundle the token may not, or one that is not there, answers ErrNoBundle). Next is the head of the log read.
-func (s *Service) RecentChanges(ctx context.Context, tok *store.Token, bundle string, limit int) (*ChangePage, error) {
+// (a bundle the token may not, or one that is not there, answers ErrNoBundle). next is the head of the log read.
+func (s *Service) recentChanges(ctx context.Context, tok *store.Token, bundle string, limit int) (*ChangePage, error) {
 	limit = feedLimit(limit)
 	st, bundleIDs, err := s.feedLog(ctx, tok, bundle)
 	if err != nil {
@@ -242,8 +242,8 @@ func (s *Service) RecentChanges(ctx context.Context, tok *store.Token, bundle st
 
 // AuditPage is one page of the audit log. Over one log — every base in the home — it is as it always was: the
 // first page, the newest rows newest first with next the newest row's number; or the page after a cursor, oldest
-// first, with Next the cursor to resume after and HasMore saying whether another page follows. Over several logs —
-// the home's log beside a database's — a page carries its own position in NextCursor instead: Next is the number
+// first, with next the cursor to resume after and HasMore saying whether another page follows. Over several logs —
+// the home's log beside a database's — a page carries its own position in NextCursor instead: next is the number
 // of no one log, and is not written. MarshalJSON writes each shape.
 type AuditPage struct {
 	Audit      []store.AuditEntry `json:"audit"`
@@ -312,9 +312,9 @@ func (s *Service) AuditSince(ctx context.Context, since int64, limit int) (*Audi
 	return page, nil
 }
 
-// AuditNewest is the first page of one log: the newest rows, newest first, with Next the newest row's number —
+// AuditNewest is the first page of one log: the newest rows, newest first, with next the newest row's number —
 // the cursor a poll resumes after, 0 before the first row.
-func (s *Service) AuditNewest(ctx context.Context, limit int) (*AuditPage, error) {
+func (s *Service) auditNewest(ctx context.Context, limit int) (*AuditPage, error) {
 	rows, err := s.RecentAudit(ctx, limit)
 	if err != nil {
 		return nil, err
@@ -329,7 +329,7 @@ func (s *Service) AuditNewest(ctx context.Context, limit int) (*AuditPage, error
 // AuditCursor is the administrator's log as the route takes it — one more reader of the feed's machinery, over
 // the logs of the whole installation: the home's and every database of the registry, under the one position.
 // Over one log — every base in the home — a cursor is read as the log's number, the page is AuditSince's and the
-// first page is AuditNewest's: integers, exact, as they always were. Over several logs since absent is the
+// first page is auditNewest's: integers, exact, as they always were. Over several logs since absent is the
 // baseline at every head, 0 the beginning of every log, and any other number is refused: it names no log; a
 // cursor is the position a page answered in next_cursor, and since beside it is refused. The page's own position
 // leaves in next_cursor. A database that cannot be opened is named in the log and left out, as the feed's is: it
@@ -346,7 +346,7 @@ func (s *Service) AuditCursor(ctx context.Context, since *int64, cursor string, 
 			return nil, err
 		}
 		if n == nil {
-			return s.AuditNewest(ctx, limit)
+			return s.auditNewest(ctx, limit)
 		}
 		return s.AuditSince(ctx, *n, limit)
 	}
@@ -418,7 +418,7 @@ func oneLogSince(since *int64, cursor string) (*int64, error) {
 		return since, nil
 	}
 	if since != nil {
-		return nil, ErrFeedTwoCursors
+		return nil, errFeedTwoCursors
 	}
 	p, err := decodeFeedPosition(cursor)
 	if err != nil {
@@ -440,7 +440,7 @@ var ErrFeedPathCursor = fmt.Errorf("%w: a cursor is a position of the feed that 
 // others as they were.
 func (s *Service) feedPageOfBase(ctx context.Context, tok *store.Token, since *int64, cursor, bundle string, limit int) (*ChangePage, error) {
 	if since != nil {
-		return nil, ErrFeedTwoCursors
+		return nil, errFeedTwoCursors
 	}
 	pos, err := decodeFeedPosition(cursor)
 	if err != nil {
@@ -519,9 +519,9 @@ func (s *Service) ChangesCursor(ctx context.Context, tok *store.Token, since *in
 var ErrFeedTimeCursor = fmt.Errorf("%w: since_time and cursor are both given — one opens the feed", ErrFeedRefusal)
 
 // ErrFeedNewestCursor: the newest page is a read of its own, and goes without a cursor.
-var ErrFeedNewestCursor = fmt.Errorf("%w: newest goes without a cursor", ErrFeedRefusal)
+var errFeedNewestCursor = fmt.Errorf("%w: newest goes without a cursor", ErrFeedRefusal)
 
-// ChangesAtCursor is ChangesAt opened by a cursor too. A cursor beside the time is refused: one opens the
+// ChangesAtCursor is changesAt opened by a cursor too. A cursor beside the time is refused: one opens the
 // feed. Over several logs the seek — the row before the first at or after the time, or the head where no
 // row is — runs in every log, then the page from those entries answers with its position.
 func (s *Service) ChangesAtCursor(ctx context.Context, tok *store.Token, at time.Time, cursor, bundle, conceptPath string, limit int) (*ChangePage, error) {
@@ -542,12 +542,12 @@ func (s *Service) ChangesAtCursor(ctx context.Context, tok *store.Token, at time
 	return s.feedSeekOver(ctx, &dbs, at, tok.BundleIDs, limit)
 }
 
-// RecentChangesCursor is RecentChanges as the doors take it: the newest page, which goes without a cursor.
+// RecentChangesCursor is recentChanges as the doors take it: the newest page, which goes without a cursor.
 // Over several logs the newest rows by the stamp across the logs answer, newest first, and the position at
 // every head after them leaves in next_cursor.
 func (s *Service) RecentChangesCursor(ctx context.Context, tok *store.Token, cursor, bundle string, limit int) (*ChangePage, error) {
 	if cursor != "" {
-		return nil, ErrFeedNewestCursor
+		return nil, errFeedNewestCursor
 	}
 	dbs, several := everyBase{}, false
 	if bundle == "" {
@@ -557,7 +557,7 @@ func (s *Service) RecentChangesCursor(ctx context.Context, tok *store.Token, cur
 		}
 	}
 	if !several {
-		return s.RecentChanges(ctx, tok, bundle, limit)
+		return s.recentChanges(ctx, tok, bundle, limit)
 	}
 	return s.feedNewestOver(ctx, &dbs, tok.BundleIDs, feedLimit(limit))
 }

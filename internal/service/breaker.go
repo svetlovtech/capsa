@@ -16,8 +16,8 @@ const providerPause = 60 * time.Second
 
 // The breaker's two states, as an answer names them.
 const (
-	BreakerOpen   = "open"
-	BreakerClosed = "closed"
+	breakerOpen   = "open"
+	breakerClosed = "closed"
 )
 
 // breaker remembers the failures of the embeddings provider that time can change. Its state is in atomics: the
@@ -86,12 +86,12 @@ func (b *breaker) record(err error) {
 // state is the breaker at this moment. Open it stays until a request succeeds: inside the pause, and after it
 // while the one request asks.
 func (b *breaker) state() EmbeddingsHealth {
-	st := EmbeddingsHealth{Configured: true, Breaker: BreakerClosed}
+	st := EmbeddingsHealth{Configured: true, Breaker: breakerClosed}
 	last := b.last.Load()
 	if last == 0 {
 		return st
 	}
-	st.Breaker, st.Failures = BreakerOpen, b.failures.Load()
+	st.Breaker, st.Failures = breakerOpen, b.failures.Load()
 	st.Since = time.Unix(0, last).UTC().Format(time.RFC3339)
 	if p := b.short.Load(); p != nil {
 		st.LastError = *p

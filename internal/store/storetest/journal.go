@@ -13,7 +13,7 @@ import (
 // Journal is the suite of the journal, through the store: what a row keeps — the key of the concept a call
 // reads and the keys of the documents a read of several answers among it —, how a page and its filters read,
 // what the retention deletes, and that the database refuses a kind that is not one of the two.
-func Journal(t *testing.T, newStore Factory) {
+func Journal(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)
@@ -119,7 +119,7 @@ func Journal(t *testing.T, newStore Factory) {
 // base, carries a concept's key and was answered, as the journal screen classes an answer —, the page of the
 // callers beside the installation's tokens, its order and its cursor, the two narrowed pages, and the figures the
 // listing's keys ask for.
-func JournalReads(t *testing.T, newStore Factory) {
+func JournalReads(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)

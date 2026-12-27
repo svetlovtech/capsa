@@ -50,7 +50,7 @@ func TestTheFillWaitsForAWriterThatChangedTheTitle(t *testing.T) {
 				titledWrite(t, s, b, "notes/one", oldTitle, heading, text)
 				// The base as the eighth rule made it: the words of the heading and the text alone, under that rule.
 				_, err := db.ExecContext(ctx, `UPDATE chunks k SET text_norm = $1, norm_rule = $2
-					FROM concepts c WHERE c.id = k.concept_id AND c.key = 'kb/notes/one'`, normWordsBy(heading+"\n"+text, NormRuleArArticle), int16(NormRuleArArticle))
+					FROM concepts c WHERE c.id = k.concept_id AND c.key = 'kb/notes/one'`, normWordsBy(heading+"\n"+text, normRuleArArticle), int16(normRuleArArticle))
 				require.NoError(t, err)
 			}
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM concepts WHERE key = 'kb/notes/one'`).Scan(&id))
@@ -73,7 +73,7 @@ func TestTheFillWaitsForAWriterThatChangedTheTitle(t *testing.T) {
 			_, err = writer.ExecContext(ctx, `UPDATE concepts SET data = jsonb_set(data, '{title}', to_jsonb($1::text)) WHERE id = $2`, newTitle, id)
 			require.NoError(t, err)
 			if !tc.bare {
-				_, err = writer.ExecContext(ctx, `UPDATE chunks SET text_norm = NULL, norm_rule = $1 WHERE concept_id = $2 AND ord = 0`, int16(NormRuleWhole), id)
+				_, err = writer.ExecContext(ctx, `UPDATE chunks SET text_norm = NULL, norm_rule = $1 WHERE concept_id = $2 AND ord = 0`, int16(normRuleWhole), id)
 				require.NoError(t, err)
 			}
 
@@ -88,7 +88,7 @@ func TestTheFillWaitsForAWriterThatChangedTheTitle(t *testing.T) {
 			require.NoError(t, <-done)
 
 			rule, words := first()
-			assert.Equal(t, int16(NormRuleWhole), rule, "the first chunk is as the writer left it")
+			assert.Equal(t, int16(normRuleWhole), rule, "the first chunk is as the writer left it")
 			assert.False(t, words.Valid, "the fill read the title before the writer: the chunk is left waiting")
 			waiting, err := s.CountChunksWithoutNorm(ctx)
 			require.NoError(t, err)
@@ -100,9 +100,9 @@ func TestTheFillWaitsForAWriterThatChangedTheTitle(t *testing.T) {
 			assert.Equal(t, 1, made)
 			assert.False(t, more)
 			rule, words = first()
-			assert.Equal(t, int16(NormRuleFirstTitle), rule)
+			assert.Equal(t, int16(normRuleFirstTitle), rule)
 			require.True(t, words.Valid)
-			assert.Equal(t, normChunkText(newTitle, heading, text, firstChunkOrd, NormRuleFirstTitle), words.String)
+			assert.Equal(t, normChunkText(newTitle, heading, text, firstChunkOrd, normRuleFirstTitle), words.String)
 		})
 	}
 }

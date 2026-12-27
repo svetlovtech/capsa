@@ -13,7 +13,7 @@ import (
 // Recent is the suite of the recent documents, through the store: the live concepts first written since a time —
 // their count by bundle and the newest of them, the newest first, cut by the limit —, the bundles' restriction as
 // the statement's filter, and that a Task is not a document.
-func Recent(t *testing.T, newStore Factory) {
+func Recent(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)

@@ -41,7 +41,7 @@ var ErrImageLarge = errors.New("embed: one picture is over the bound of a reques
 // TakesImages says whether the model takes pictures, by the last segment of its name: the documented models of the
 // v2 family wherever an OpenAI-compatible endpoint serves them — bare, or under a provider's prefix as the default
 // is named (`perplexity/pplx-embed-v2-context-0.6b`).
-func TakesImages(model string) bool {
+func takesImages(model string) bool {
 	if i := strings.LastIndexByte(model, '/'); i >= 0 {
 		model = model[i+1:]
 	}
@@ -55,7 +55,7 @@ func TakesImageType(mediaType string) bool {
 
 // Modalities is what the configured model takes, declared by its name: text, and pictures for a multimodal one.
 func (p *OpenAI) Modalities() Modality {
-	if TakesImages(p.cfg.Model) {
+	if takesImages(p.cfg.Model) {
 		return ModalityText | ModalityImage
 	}
 	return ModalityText
@@ -158,7 +158,7 @@ func imageBatchEnd(images []Image, start int) int {
 // is sent. A failing request is tried again as a text's is: three attempts on what can change, and a request that runs
 // out of time has its batch split in halves, down to one picture.
 func (p *OpenAI) EmbedImage(ctx context.Context, images []Image) ([][]float32, error) {
-	if !TakesImages(p.cfg.Model) {
+	if !takesImages(p.cfg.Model) {
 		return nil, ErrNoImage
 	}
 	if err := checkImages(images); err != nil {

@@ -50,7 +50,7 @@ type workerPass = worker.Pass
 
 // Pass is the seam's row as a plugin brings it: the leaf's, under the name the root declared before —
 // the moved name's alias.
-type Pass = worker.Pass
+type pass = worker.Pass
 
 // withoutOff leaves out of a list the passes whose plugin is off: on answers for a plugin's id. Asked once, where
 // the list of a tick is built — never by a pass under its own context.
@@ -59,7 +59,7 @@ func withoutOff(all []workerPass, on func(id string) bool) []workerPass {
 }
 
 // workerPasses is the list of a tick: every pass in the order the worker runs it, less those whose plugin is off.
-func (s *Server) workerPasses(first bool) []workerPass {
+func (s *server) workerPasses(first bool) []workerPass {
 	return withoutOff(s.allPasses(first), s.svc.PluginOn)
 }
 
@@ -68,7 +68,7 @@ func (s *Server) workerPasses(first bool) []workerPass {
 // tick alone; the indexing last, with a provider alone, the near page at its end. The plugin's rows stand at
 // the place their constructor said and carry their plugin, set here from the registry's entry: the registry
 // decides at every tick whether they run.
-func (s *Server) allPasses(first bool) []workerPass {
+func (s *server) allPasses(first bool) []workerPass {
 	// The registered extensions' rows, in the registry's order — the registry asked once — split by their
 	// place. Each carries its plugin, set here from the entry; the list of a tick leaves out the rows whose
 	// plugin is off.
@@ -204,7 +204,7 @@ func (s *Server) allPasses(first bool) []workerPass {
 // while its setting names it (on is nil when none does); it stamps its start and calls the service; and a call
 // that answers more clears the stamp, so the worker's next pass goes on and the hour's wait begins once nothing
 // stands. A failure is the call's own line (failure) and leaves the stamp where it is.
-func (s *Server) retention(row workerPass, on func(*Config) bool, call func(ctx context.Context, now time.Time) bool) workerPass {
+func (s *server) retention(row workerPass, on func(*Config) bool, call func(ctx context.Context, now time.Time) bool) workerPass {
 	row.Run = func(ctx context.Context) error {
 		if on != nil && !on(s.cfg) {
 			return nil
@@ -221,7 +221,7 @@ func (s *Server) retention(row workerPass, on func(*Config) bool, call func(ctx 
 
 // failure is a pass's failure: one line, unless the pass's context ended — the worker's own end or the bound's,
 // which the walk names.
-func (s *Server) failure(ctx context.Context, warn string, err error) {
+func (s *server) failure(ctx context.Context, warn string, err error) {
 	if !silenced(ctx, err) {
 		s.logger.Warn(warn, "error", err)
 	}
@@ -237,7 +237,7 @@ func (s *Server) failure(ctx context.Context, warn string, err error) {
 // while the server was down. The
 // release check runs beside it on a schedule of its own — a minute after the
 // start, then once a day — in a goroutine that ends with the same ctx.
-func (s *Server) RunWorker(ctx context.Context) error {
+func (s *server) RunWorker(ctx context.Context) error {
 	go s.checker.Run(ctx)
 	// A hand-built Config may leave the interval at zero: then the start pass is the only one.
 	var ticks <-chan time.Time
@@ -258,7 +258,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 
 // tick is one pass of the worker: the list of the tick built — the registry asked there, once — and walked in
 // its order. A pass that runs out holds itself alone: the next one runs, and the janitor at the next tick.
-func (s *Server) tick(ctx context.Context, first bool) {
+func (s *server) tick(ctx context.Context, first bool) {
 	for _, p := range s.workerPasses(first) {
 		s.runPass(ctx, p)
 	}
@@ -266,7 +266,7 @@ func (s *Server) tick(ctx context.Context, first bool) {
 
 // runPass runs one pass of the list when its cadence says so, under a context that ends at its bound. A pass
 // that runs out is named once, identifiers alone, and the walk goes on.
-func (s *Server) runPass(ctx context.Context, p workerPass) {
+func (s *server) runPass(ctx context.Context, p workerPass) {
 	if !p.Due(time.Now()) {
 		return
 	}
@@ -302,20 +302,20 @@ func silenced(ctx context.Context, err error) bool {
 }
 
 // The door is its own needs: a plugin's rows are built and run with the server that joins them (internal/worker).
-var _ worker.Door = (*Server)(nil)
+var _ worker.Door = (*server)(nil)
 
-func (s *Server) Service() *service.Service { return s.svc }
+func (s *server) Service() *service.Service { return s.svc }
 
-func (s *Server) Log() *slog.Logger { return s.logger }
+func (s *server) Log() *slog.Logger { return s.logger }
 
-func (s *Server) Failed(ctx context.Context, warn string, err error) { s.failure(ctx, warn, err) }
+func (s *server) Failed(ctx context.Context, warn string, err error) { s.failure(ctx, warn, err) }
 
-func (s *Server) Stopped(ctx context.Context) error { return stopped(ctx) }
+func (s *server) Stopped(ctx context.Context) error { return stopped(ctx) }
 
-func (s *Server) Silenced(ctx context.Context, err error) bool { return silenced(ctx, err) }
+func (s *server) Silenced(ctx context.Context, err error) bool { return silenced(ctx, err) }
 
 // expireSessions is one pass of the session janitor; it needs no provider.
-func (s *Server) expireSessions(ctx context.Context) error {
+func (s *server) expireSessions(ctx context.Context) error {
 	n, err := s.svc.Console().ExpireSessions(ctx)
 	if err != nil {
 		s.failure(ctx, "capsa: expiring sessions", err)
@@ -331,7 +331,7 @@ func (s *Server) expireSessions(ctx context.Context) error {
 // the webhook it names, signed, identifiers alone. It needs no provider — a janitor's place — and a write
 // waits for none of it: the pass reads the feed behind the cursor the token keeps. A failure is one line of
 // counts and the token's name, and the next pass comes again under the backoff.
-func (s *Server) deliverWebhooks(ctx context.Context) error {
+func (s *server) deliverWebhooks(ctx context.Context) error {
 	st, err := s.svc.WebhookPass(ctx)
 	if err != nil {
 		s.failure(ctx, "capsa: the webhooks' pass", err)
@@ -347,7 +347,7 @@ func (s *Server) deliverWebhooks(ctx context.Context) error {
 // now — read one page of changes each behind the cursor they keep and write them as the assets' rows, in every
 // database. The bytes are never fetched here — an agent's ask does. A provider's refusal is the connection's
 // own backoff, counted; an error of the store is one line, and the next pass reads the page again.
-func (s *Server) syncConnections(ctx context.Context) error {
+func (s *server) syncConnections(ctx context.Context) error {
 	st, err := s.svc.ConnectionPass(ctx)
 	if err != nil {
 		s.failure(ctx, "capsa: the connections' pass", err)
@@ -361,7 +361,7 @@ func (s *Server) syncConnections(ctx context.Context) error {
 }
 
 // closeIdleBaseStores closes the stores of the bases nobody has held for a while.
-func (s *Server) closeIdleBaseStores(context.Context) error {
+func (s *server) closeIdleBaseStores(context.Context) error {
 	s.svc.CloseIdleBaseStores()
 	return nil
 }
@@ -369,7 +369,7 @@ func (s *Server) closeIdleBaseStores(context.Context) error {
 // reloadPlugins reads the plugins' rows again, once a tick: another process's
 // word. A failed read is the service's one line, and every plugin stands in its
 // default until the next ask.
-func (s *Server) reloadPlugins(ctx context.Context) error {
+func (s *server) reloadPlugins(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return stopped(ctx)
 	}
@@ -380,7 +380,7 @@ func (s *Server) reloadPlugins(ctx context.Context) error {
 // foldQueryLog is one pass of the query log's fold: a page of rows goes into
 // the statistics' counters, whatever the retention. A failure is one line and
 // never stops the worker: the next pass folds.
-func (s *Server) foldQueryLog(ctx context.Context) error {
+func (s *server) foldQueryLog(ctx context.Context) error {
 	n, err := s.svc.FoldQueryLog(ctx, store.QueryLogFoldPage)
 	if err != nil {
 		s.failure(ctx, "capsa: folding the query log", err)
@@ -395,7 +395,7 @@ func (s *Server) foldQueryLog(ctx context.Context) error {
 // relinkOnce is the relink pass at start, for a write that stopped between its
 // two steps. Once a run, never on a timer: a write keeps the links current. A
 // failure is logged and left for the next start.
-func (s *Server) relinkOnce(ctx context.Context) error {
+func (s *server) relinkOnce(ctx context.Context) error {
 	bundles, edges, err := s.svc.RelinkAll(ctx)
 	switch {
 	case silenced(ctx, err):
@@ -409,7 +409,7 @@ func (s *Server) relinkOnce(ctx context.Context) error {
 
 // noteNoUser says at start, once, when nobody can sign in to the console. A
 // store that fails here says nothing: the doctor names it.
-func (s *Server) noteNoUser(ctx context.Context) error {
+func (s *server) noteNoUser(ctx context.Context) error {
 	users, err := s.svc.Console().ListUsers(ctx)
 	if err != nil {
 		return stopped(ctx)
@@ -424,7 +424,7 @@ func (s *Server) noteNoUser(ctx context.Context) error {
 // normOnce makes the normalised words of the chunks that wait for them — written while CAPSA_FTS_NORM was off —
 // page by awaited page. With the setting off nothing is sent. A failure is one line and is left to the next tick:
 // meanwhile the word search finds those chunks through their text.
-func (s *Server) normOnce(ctx context.Context) error {
+func (s *server) normOnce(ctx context.Context) error {
 	n, err := s.svc.NormalisedWordsPass(ctx, 256)
 	switch {
 	case silenced(ctx, err):
@@ -439,7 +439,7 @@ func (s *Server) normOnce(ctx context.Context) error {
 // blobsOnce moves the bytes of the blobs that still carry them in the column to the file store, page by awaited
 // page, in every database. With no file store set nothing moves. A failure is one line and is left to the next
 // tick; a row the store refuses stands as it was and the next pass tries it again.
-func (s *Server) blobsOnce(ctx context.Context) error {
+func (s *server) blobsOnce(ctx context.Context) error {
 	r, err := s.svc.MoveBlobsPass(ctx, 256)
 	switch {
 	case silenced(ctx, err):
@@ -453,7 +453,7 @@ func (s *Server) blobsOnce(ctx context.Context) error {
 
 // indexOnce embeds the pending chunks, then makes a page of near edges. A failure is logged and left for the
 // next tick: the worker outlives a provider outage.
-func (s *Server) indexOnce(ctx context.Context) error {
+func (s *server) indexOnce(ctx context.Context) error {
 	pass, err := s.svc.IndexPass(ctx, 256)
 	switch {
 	case silenced(ctx, err):
@@ -480,9 +480,9 @@ func (s *Server) indexOnce(ctx context.Context) error {
 // database moves no other's. A full page takes about forty seconds on the measured
 // server, so one page a tick. A page that failed makes
 // the next start of its database from the beginning: what it skipped waits still.
-func (s *Server) nearOnce(ctx context.Context) {
+func (s *server) nearOnce(ctx context.Context) {
 	if s.near == nil {
-		s.near = service.NearCursors{} // a Server built by hand
+		s.near = service.NearCursors{} // a server built by hand
 	}
 	made, err := s.svc.NearPassEvery(ctx, s.near, store.NearPage)
 	switch {

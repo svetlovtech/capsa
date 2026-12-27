@@ -700,7 +700,7 @@ func TestPutConceptMalformedFrontmatter(t *testing.T) {
 	} {
 		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/x", content)
 		require.Error(t, err, name)
-		require.ErrorIs(t, err, ErrMalformedFrontmatter, name)
+		require.ErrorIs(t, err, errMalformedFrontmatter, name)
 		assert.NotContains(t, err.Error(), "yaml:", name)
 		assert.NotContains(t, err.Error(), "CANARY", name)
 		assert.Contains(t, err.Error(), "notes/x", name)
@@ -815,7 +815,7 @@ func TestEditConceptOperations(t *testing.T) {
 	// at memory_get — and carries nothing of the body, whose headings are content;
 	// an edit that makes no sense; a concept or a bundle that is not there.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Missing", Content: "x"})
-	var notFound *SectionNotFoundError
+	var notFound *sectionNotFoundError
 	require.ErrorAs(t, err, &notFound)
 	require.ErrorIs(t, err, ErrSectionNotFound)
 	assert.Equal(t, "Missing", notFound.Section)
@@ -911,13 +911,13 @@ func TestEditConceptSubstitutes(t *testing.T) {
 		{"twice without all", listed, &Edit{Section: "Items", Find: "x b", ReplaceWith: with("x")}, nil,
 			"", 0, 0, ErrInvalidSection, `the text stands 2 times in the section "Items"; name all: true to replace every one`},
 		{"nowhere", file, &Edit{Section: fixtureSetup, Find: "ghost", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
 		{"the same text under another heading is not counted", file, &Edit{Section: fixtureSetup, Find: "CLI again", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `0 times in the section "Setup"`},
 		{"case-sensitive", file, &Edit{Section: fixtureSetup, Find: "INSTALL", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `0 times in the section "Setup"`},
 		{"the heading line is not searched", file, &Edit{Section: fixtureSetup, Find: "Setup", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `0 times in the section "Setup"`},
 		{"across a line break", file, &Edit{Section: fixtureSetup, Find: "first.\nThen", ReplaceWith: with("FIRST.\nTHEN")}, nil,
 			edited(file, "Install the CLI first.\nThen run it once.", "Install the CLI FIRST.\nTHEN run it once.", 1), 1, 2, nil, ""},
 		{"an empty replacement removes", file, &Edit{Section: fixtureSetup, Find: "first.\n", ReplaceWith: with("")}, nil,
@@ -1047,7 +1047,7 @@ func TestEditConceptFrontmatter(t *testing.T) {
 		{"the model's verified, cleared", &Edit{Clear: "verified"}, nil,
 			"", false, 0, "", ErrInvalidSection, "verified is the administrator's: a person confirms a document"},
 		{"a value that breaks the YAML", &Edit{Set: one("x-broken", "[unterminated")}, nil,
-			"", false, 0, "", ErrMalformedFrontmatter, `capsa: frontmatter does not parse after setting "x-broken"`},
+			"", false, 0, "", errMalformedFrontmatter, `capsa: frontmatter does not parse after setting "x-broken"`},
 		{"a value of two lines", &Edit{Set: one("title", "a\nb")}, nil,
 			"", false, 0, "", ErrInvalidSection, "the value of title is one line"},
 		{"an empty key", &Edit{Set: one("", "x")}, nil,
@@ -1831,7 +1831,7 @@ func TestListConceptsPage(t *testing.T) {
 
 	page, err := svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 0, false)
 	require.NoError(t, err)
-	assert.Len(t, page.Concepts, DefaultListLimit)
+	assert.Len(t, page.Concepts, defaultListLimit)
 	assert.Equal(t, "notes/199", page.NextCursor)
 	assert.Equal(t, "notes/000", page.Concepts[0].Path)
 	raw, err := json.Marshal(page)

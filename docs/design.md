@@ -138,7 +138,7 @@ What the OKF consumer does with a file (`okf/okf.go`):
 legs: `hybrid` — the default, absent `mode` — runs both at once under the one
 filter and fuses their answers; `vector` and `word` ask one leg. In order:
 
-1. Terms. `Terms(text)` splits the query into lowercase runs of letters and
+1. Terms. `terms(text)` splits the query into lowercase runs of letters and
   digits of at least two characters: unique, at most 32. They feed the key-term
   boost alone.
 2. The shared filter. `store.Filter` holds one bundle when the request names

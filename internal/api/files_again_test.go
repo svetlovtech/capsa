@@ -30,7 +30,7 @@ func TestPutFileAgainOverADocumentWithoutItsSource(t *testing.T) {
 			require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
 			const content = "# Run book\n\nRestart the worker first.\n"
 			put := func(slug string) map[string]any {
-				status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/"+slug+"/files/run.txt", f.write, strings.NewReader(content), int64(len(content)), "text/plain"))
+				status, _, raw := serve(f.h, fileRequest(http.MethodPut, v1Prefix+"/bundles/"+slug+"/files/run.txt", f.write, strings.NewReader(content), int64(len(content)), "text/plain"))
 				require.Equal(t, http.StatusCreated, status, raw)
 				return objOf(t, raw)
 			}

@@ -16,7 +16,7 @@ import (
 // changed write and kept by one that changes nothing, refused whole with its concept, gone with the concept
 // for good — and a page of the assets that wait. A test seeds through the writes alone and asserts through
 // the reads: GetAsset and AssetsWaiting.
-func Assets(t *testing.T, newStore Factory) {
+func Assets(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("the row rides the concept's write", func(t *testing.T) { theAssetRowRidesTheConceptsWrite(t, newStore) })
@@ -45,7 +45,7 @@ func Assets(t *testing.T, newStore Factory) {
 // page, no count and no statement of that model, and in all of another's.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
+func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -259,7 +259,7 @@ func thePicturesArePagedJudgedAndStamped(t *testing.T, newStore Factory) {
 // is in neither, and a concept in the trash in neither.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theAssetsAreCountedUnreadAndUnembedded(t *testing.T, newStore Factory) {
+func theAssetsAreCountedUnreadAndUnembedded(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -306,7 +306,7 @@ func upload(path, sum string, size int64, state string) *store.AssetInput {
 var assetSum = func(i int) string { return fmt.Sprintf("%064x", i) }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theAssetRowRidesTheConceptsWrite(t *testing.T, newStore Factory) {
+func theAssetRowRidesTheConceptsWrite(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -339,7 +339,7 @@ func theAssetRowRidesTheConceptsWrite(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aChangedWriteSetsTheAssetRowAnew(t *testing.T, newStore Factory) {
+func aChangedWriteSetsTheAssetRowAnew(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -378,7 +378,7 @@ func aChangedWriteSetsTheAssetRowAnew(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func anIllFormedAssetRefusesTheWriteWhole(t *testing.T, newStore Factory) {
+func anIllFormedAssetRefusesTheWriteWhole(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -450,7 +450,7 @@ func anIllFormedAssetRefusesTheWriteWhole(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theAssetRowGoesWithTheConceptForGood(t *testing.T, newStore Factory) {
+func theAssetRowGoesWithTheConceptForGood(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -489,7 +489,7 @@ func theAssetRowGoesWithTheConceptForGood(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theWaitingAssetsAreAPage(t *testing.T, newStore Factory) {
+func theWaitingAssetsAreAPage(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -533,7 +533,7 @@ func theWaitingAssetsAreAPage(t *testing.T, newStore Factory) {
 // cursor; a state and a connection narrow the page; a concept in the trash keeps its row out of it.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore Factory) {
+func theAssetsOfABaseAreAPageByTheNewestRow(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

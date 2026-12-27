@@ -24,7 +24,7 @@ func standIn(mode string) []string {
 }
 
 // readPDFBytes reads bytes as a PDF by the reader the options name.
-func readPDFBytes(t *testing.T, opts Options, data []byte) (*Result, error) {
+func readPDFBytes(t *testing.T, opts Options, data []byte) (*result, error) {
 	t.Helper()
 	return New(opts).Read(t.Context(), "note.pdf", "application/pdf", bytes.NewReader(data), int64(len(data)))
 }

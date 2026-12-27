@@ -170,12 +170,12 @@ func TestTheAuditBaselineOverSeveralLogsIsAHeadALog(t *testing.T) {
 
 	zero := int64(0)
 	_, err = svc.AuditCursor(ctx, &zero, page.NextCursor, 0)
-	assert.ErrorIs(t, err, ErrFeedTwoCursors)
+	assert.ErrorIs(t, err, errFeedTwoCursors)
 	bare := int64(7)
 	_, err = svc.AuditCursor(ctx, &bare, "", 0)
 	assert.ErrorIs(t, err, ErrFeedBareSince)
 	_, err = svc.AuditCursor(ctx, nil, "not-a-position", 0)
-	assert.ErrorIs(t, err, ErrBadFeedCursor)
+	assert.ErrorIs(t, err, errBadFeedCursor)
 }
 
 // A database that cannot be opened is left out of the administrator's log, as out of the feed: the page shows the

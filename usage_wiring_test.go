@@ -41,7 +41,7 @@ func TestTheClientsOfAConfigReportToItsMeter(t *testing.T) {
 	require.NoError(t, err)
 	// The outcomes are the clients' own tests' concern: a call is counted answered or failed alike.
 	_, _ = provider.Embed(t.Context(), []string{"a text"}, embed.Query)
-	r, err := cfg.NewReranker()
+	r, err := cfg.newReranker()
 	require.NoError(t, err)
 	require.NotNil(t, r)
 	_, _ = r.Rerank(t.Context(), "a query", []string{"a", "b"})

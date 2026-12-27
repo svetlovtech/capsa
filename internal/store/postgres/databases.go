@@ -39,7 +39,7 @@ func (s *Store) HasDatabase(ctx context.Context, name string) (bool, error) {
 
 // hasDatabase is HasDatabase on any pool of the server.
 func hasDatabase(ctx context.Context, q querier, name string) (bool, error) {
-	if err := CheckDatabaseName(name); err != nil {
+	if err := checkDatabaseName(name); err != nil {
 		return false, fmt.Errorf("%q %w", name, err)
 	}
 	var stands bool

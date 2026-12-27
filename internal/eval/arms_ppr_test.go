@@ -67,7 +67,7 @@ func TestPassageSeedsTheChunksAndTheTermsOnlyReceive(t *testing.T) {
 	// min–max inside the candidates, 0 to 0,9: a 0,9 → 1; b 0,6 → 2/3;
 	// c 0,05 → 1/18; d 0,0 → 0.
 	hits := hitsOf([]string{"x r", "y", "z", "r w"}, 0.9, 0.6, 0.05, 0.0)
-	out := Passage(hits)
+	out := passage(hits)
 	require.Equal(t, []string{"a", "b", "d", "c"}, pathsOf(out))
 	assert.InDelta(t, 0.030952, out[0].Score, 1e-6, "a: its seed, less what x and r take to the terms")
 	assert.InDelta(t, 0.022222, out[1].Score, 1e-6, "b: its seed, kept: 0,5·1/30 over 1 − 0,25")
@@ -80,13 +80,13 @@ func TestPassageSeedsTheChunksAndTheTermsOnlyReceive(t *testing.T) {
 	// more (b, 8/225) and that single-term chunk less (a, 7/225) — the term
 	// gives each of them half of what the two pay into it.
 	even := hitsOf([]string{"r", "r y", "z w"}, 0.5, 0.5, 0.5)
-	got := Passage(even)
+	got := passage(even)
 	assert.Equal(t, []string{"b", "c", "a"}, pathsOf(got))
 	assert.InDelta(t, 0.035556, got[0].Score, 1e-6)
 	assert.InDelta(t, 0.033333, got[1].Score, 1e-6)
 	assert.InDelta(t, 0.031111, got[2].Score, 1e-6)
 	// Nothing in, nothing out.
-	assert.Empty(t, Passage(nil))
+	assert.Empty(t, passage(nil))
 }
 
 // The query's terms are the seeds, by exact match; a chunk's score is the sum
@@ -94,7 +94,7 @@ func TestPassageSeedsTheChunksAndTheTermsOnlyReceive(t *testing.T) {
 // are the fixed point by hand.
 func TestTermSeedsTheQueryTerms(t *testing.T) {
 	hits := hitsOf([]string{"x s", "y s", "z"})
-	out := Term(hits, "x!")
+	out := term(hits, "x!")
 	require.Equal(t, []string{"a", "b", "c"}, pathsOf(out))
 	assert.InDelta(t, 0.619048, out[0].Score, 1e-6, "a: p(x)·1 + p(s)·1/2")
 	assert.InDelta(t, 0.047619, out[1].Score, 1e-6, "b: p(y)·1 + p(s)·1/2")
@@ -102,9 +102,9 @@ func TestTermSeedsTheQueryTerms(t *testing.T) {
 	// A query no candidate carries, and one with no term at all, leave the
 	// leg's order.
 	for _, q := range []string{"nothing here", "…"} {
-		assert.Equal(t, []string{"a", "b", "c"}, pathsOf(Term(hits, q)), "%q", q)
+		assert.Equal(t, []string{"a", "b", "c"}, pathsOf(term(hits, q)), "%q", q)
 	}
-	assert.Empty(t, Term(nil, "x"))
+	assert.Empty(t, term(nil, "x"))
 }
 
 // The PPR arms ride `--arm`: parsed like a fusion, named in a run's JSON, and
@@ -114,22 +114,22 @@ func TestParseArmTakesThePPRArms(t *testing.T) {
 		a, err := ParseArm(name)
 		require.NoError(t, err, name)
 		assert.Equal(t, name, a.String())
-		assert.True(t, IsPPR(a.Fusion))
+		assert.True(t, isPPR(a.Fusion))
 	}
 	_, err := ParseArm("ppr")
-	require.ErrorIs(t, err, ErrUnknownArm)
+	require.ErrorIs(t, err, errUnknownArm)
 	require.ErrorContains(t, err, "ppr-passage")
-	one, err := ParseArm(ArmPPRTerm)
+	one, err := ParseArm(armPPRTerm)
 	require.NoError(t, err)
-	two, err := ParseArm(ArmPPRPassageFTS)
+	two, err := ParseArm(armPPRPassageFTS)
 	require.NoError(t, err)
 	assert.True(t, PPRWordsOnly([]Fusion{one, two}))
 	assert.False(t, PPRWordsOnly(nil))
-	three, err := ParseArm(ArmPPRPassage)
+	three, err := ParseArm(armPPRPassage)
 	require.NoError(t, err)
 	assert.False(t, PPRWordsOnly([]Fusion{one, three}), "the vector leg is in the list")
-	assert.False(t, IsPPR(ArmRRF60), "a fusion is not a PPR arm")
-	assert.True(t, slices.Contains(PPRArms, ArmPPRTerm))
+	assert.False(t, isPPR(armRRF60), "a fusion is not a PPR arm")
+	assert.True(t, slices.Contains(PPRArms, armPPRTerm))
 }
 
 // The rule against the engine itself: ten made-up chunks are written, and for

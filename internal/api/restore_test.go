@@ -29,13 +29,13 @@ func TestRestoreRoute(t *testing.T) {
 	r = importOverHTTP(t, &f, "trash", "?prune=true&yes=true", file("notes/a.md", noteFile("a")), file("notes/d.md", noteFile("d")))
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	for _, door := range []struct{ name, path, jwt string }{
-		{"the admin API", Prefix + "/bundles/trash/concepts/notes/b", f.admin}, {"/api/v1", V1Prefix + "/bundles/trash/concepts/notes/b", f.full},
+		{"the admin API", prefix + "/bundles/trash/concepts/notes/b", f.admin}, {"/api/v1", v1Prefix + "/bundles/trash/concepts/notes/b", f.full},
 	} {
 		assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, door.path, door.jwt, "").status, "%s: a concept in the trash", door.name)
 	}
 	assert.Len(t, concepts(t, &f, "trash"), 2, "the listing carries the live concepts alone")
 
-	const v1, admin = V1Prefix + "/bundles/trash/restore/", Prefix + "/bundles/trash/restore/"
+	const v1, admin = v1Prefix + "/bundles/trash/restore/", prefix + "/bundles/trash/restore/"
 	// The scope: write.
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodPOST, v1+"notes/b", f.reader, "").status, "/api/v1 without the scope")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodPOST, admin+"notes/c", f.reader, "").status, "the admin API without the scope")
@@ -52,7 +52,7 @@ func TestRestoreRoute(t *testing.T) {
 	assert.EqualValues(t, 2, back.obj()["version"])
 	assert.Len(t, concepts(t, &f, "trash"), 4, "both are live again")
 	// The reads answer them again, on both doors.
-	for _, door := range []struct{ path, jwt string }{{Prefix + "/bundles/trash/concepts/notes/b", f.admin}, {V1Prefix + "/bundles/trash/concepts/notes/c", f.reader}} {
+	for _, door := range []struct{ path, jwt string }{{prefix + "/bundles/trash/concepts/notes/b", f.admin}, {v1Prefix + "/bundles/trash/concepts/notes/c", f.reader}} {
 		assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, door.path, door.jwt, "").status, door.path)
 	}
 
@@ -66,8 +66,8 @@ func TestRestoreRoute(t *testing.T) {
 	}
 
 	// The token's restriction: a base it was not given answers as an unknown one, an unknown one the same way.
-	foreign := call(t, f.h, methodPOST, V1Prefix+"/bundles/else/restore/notes/x", f.other, "")
-	unknown := call(t, f.h, methodPOST, V1Prefix+"/bundles/ghost/restore/notes/x", f.other, "")
+	foreign := call(t, f.h, methodPOST, v1Prefix+"/bundles/else/restore/notes/x", f.other, "")
+	unknown := call(t, f.h, methodPOST, v1Prefix+"/bundles/ghost/restore/notes/x", f.other, "")
 	assert.Equal(t, http.StatusNotFound, foreign.status, foreign.raw)
 	assert.Equal(t, http.StatusNotFound, unknown.status, unknown.raw)
 	assert.Equal(t, unknown.raw, strings.Replace(foreign.raw, "else", "ghost", 1))
@@ -79,7 +79,7 @@ func TestRestoreOfAReadOnlyBaseIsRefused(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	_, err := svc.ImportBundleWith(t.Context(), "import", readOnlyRoot(t), slugOps, service.ImportOptions{})
 	require.NoError(t, err)
-	r := call(t, h, methodPOST, Prefix+"/bundles/ops/restore/notes/kept", admin, "")
+	r := call(t, h, methodPOST, prefix+"/bundles/ops/restore/notes/kept", admin, "")
 	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
 	assert.Contains(t, r.raw, "read-only")
 }

@@ -20,16 +20,16 @@ func TestNormChunkTextHoldsTheTitleInTheFirstChunkAlone(t *testing.T) {
 		{"a title of one word", "Склад", "Руководство", "Текст"},
 		{"an empty title", "", "Руководство", "Текст"},
 	} {
-		first := normChunkText(tc.title, tc.heading, tc.text, firstChunkOrd, NormRuleFirstTitle)
-		assert.Equal(t, normWordsBy(tc.title+"\n"+tc.heading+"\n"+tc.text, NormRuleFirstTitle), first, tc.name)
-		second := normChunkText(tc.title, tc.heading, tc.text, 1, NormRuleFirstTitle)
-		assert.Equal(t, normWordsBy(tc.heading+"\n"+tc.text, NormRuleFirstTitle), second, tc.name)
-		for w := range strings.FieldsSeq(normWordsBy(tc.title, NormRuleFirstTitle)) {
+		first := normChunkText(tc.title, tc.heading, tc.text, firstChunkOrd, normRuleFirstTitle)
+		assert.Equal(t, normWordsBy(tc.title+"\n"+tc.heading+"\n"+tc.text, normRuleFirstTitle), first, tc.name)
+		second := normChunkText(tc.title, tc.heading, tc.text, 1, normRuleFirstTitle)
+		assert.Equal(t, normWordsBy(tc.heading+"\n"+tc.text, normRuleFirstTitle), second, tc.name)
+		for w := range strings.FieldsSeq(normWordsBy(tc.title, normRuleFirstTitle)) {
 			assert.Contains(t, first, w, "%s: the first chunk", tc.name)
 			assert.NotContains(t, second, w, "%s: the second chunk", tc.name)
 		}
 	}
-	assert.Equal(t, normChunkText("", "", "текст", 1, NormRuleWhole), normChunkText("", "", "текст", firstChunkOrd, NormRuleWhole),
+	assert.Equal(t, normChunkText("", "", "текст", 1, normRuleWhole), normChunkText("", "", "текст", firstChunkOrd, normRuleWhole),
 		"no title and no heading: the text alone, at any ordinal")
 }
 
@@ -81,9 +81,9 @@ func TestATitleInTheFrontmatterAloneIsFoundByTheWordSearch(t *testing.T) {
 	earth := wordsOf(t, db, "kb/notes/earth")
 	require.Len(t, parts, 2)
 	require.Len(t, earth, 2)
-	title := normWordsBy("Хранение запасных частей на складе", NormRuleFirstTitle)
+	title := normWordsBy("Хранение запасных частей на складе", normRuleFirstTitle)
 	assert.True(t, strings.HasPrefix(parts[0], title), "%q", parts[0])
-	assert.True(t, strings.HasPrefix(earth[0], normWordsBy("Проверка контуров заземления", NormRuleFirstTitle)), "%q", earth[0])
+	assert.True(t, strings.HasPrefix(earth[0], normWordsBy("Проверка контуров заземления", normRuleFirstTitle)), "%q", earth[0])
 	second, other := strings.Fields(parts[1]), strings.Fields(earth[0])
 	for w := range strings.FieldsSeq(title) {
 		assert.Contains(t, parts[0], w)
@@ -105,11 +105,11 @@ func TestATitleInTheFrontmatterAloneIsFoundByTheWordSearch(t *testing.T) {
 	// A write that changes the title and keeps the chunks: the first chunk stays, and its words follow the title.
 	titledWrite(t, s, b, "notes/parts", "Учёт комплектующих изделий", "Руководство", "Текст документа не повторяет название.", "Вторая секция.")
 	after := wordsOf(t, db, "kb/notes/parts")
-	assert.True(t, strings.HasPrefix(after[0], normWordsBy("Учёт комплектующих изделий", NormRuleFirstTitle)), "%q", after[0])
+	assert.True(t, strings.HasPrefix(after[0], normWordsBy("Учёт комплектующих изделий", normRuleFirstTitle)), "%q", after[0])
 	assert.NotContains(t, after[0], "запасн")
 	assert.Equal(t, parts[1], after[1], "the second chunk is not made again")
 	// The column is what the write answers; what the BM25 index serves of a row changed is the engine's own delay.
-	assert.Equal(t, normChunkText("Учёт комплектующих изделий", "Руководство", "Текст документа не повторяет название.", 0, NormRuleFirstTitle), after[0])
+	assert.Equal(t, normChunkText("Учёт комплектующих изделий", "Руководство", "Текст документа не повторяет название.", 0, normRuleFirstTitle), after[0])
 
 	// A write that changes nothing of the title and the chunks leaves the first chunk as it stands.
 	titledWrite(t, s, b, "notes/parts", "Учёт комплектующих изделий", "Руководство", "Текст документа не повторяет название.", "Вторая секция.")
@@ -136,7 +136,7 @@ func TestTheFillMakesABaseOfTheEighthRuleAgainWithTheTitle(t *testing.T) {
 		var id, ord int
 		var heading, text string
 		require.NoError(t, rows.Scan(&id, &ord, &heading, &text))
-		old = append(old, []any{id, ord, normWordsBy(heading+"\n"+text, NormRuleArArticle), int16(NormRuleArArticle)})
+		old = append(old, []any{id, ord, normWordsBy(heading+"\n"+text, normRuleArArticle), int16(normRuleArArticle)})
 	}
 	require.NoError(t, rows.Err())
 	require.Len(t, old, 4)
@@ -154,14 +154,14 @@ func TestTheFillMakesABaseOfTheEighthRuleAgainWithTheTitle(t *testing.T) {
 	assert.False(t, more)
 
 	one, three := wordsOf(t, db, "kb/notes/one"), wordsOf(t, db, "kb/notes/three")
-	assert.Equal(t, []string{normWordsBy("Единственная секция\nЗаголовок\nТекст единственной секции.", NormRuleFirstTitle)}, one)
-	assert.True(t, strings.HasPrefix(three[0], normWordsBy("Три секции документа", NormRuleFirstTitle)), "%q", three[0])
-	assert.Equal(t, []string{normWordsBy("Заголовок\nТекст второй секции.", NormRuleFirstTitle), normWordsBy("Заголовок\nТекст третьей секции.", NormRuleFirstTitle)}, three[1:])
-	assert.Equal(t, []string{normChunkText("Три секции документа", "Заголовок", "Текст первой секции.", 0, NormRuleFirstTitle)}, three[:1],
+	assert.Equal(t, []string{normWordsBy("Единственная секция\nЗаголовок\nТекст единственной секции.", normRuleFirstTitle)}, one)
+	assert.True(t, strings.HasPrefix(three[0], normWordsBy("Три секции документа", normRuleFirstTitle)), "%q", three[0])
+	assert.Equal(t, []string{normWordsBy("Заголовок\nТекст второй секции.", normRuleFirstTitle), normWordsBy("Заголовок\nТекст третьей секции.", normRuleFirstTitle)}, three[1:])
+	assert.Equal(t, []string{normChunkText("Три секции документа", "Заголовок", "Текст первой секции.", 0, normRuleFirstTitle)}, three[:1],
 		"the pass and the write give one text_norm")
 	var rule int16
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.key = 'kb/notes/one'`).Scan(&rule))
-	assert.Equal(t, int16(NormRuleFirstTitle), rule)
+	assert.Equal(t, int16(normRuleFirstTitle), rule)
 	waiting, err = s.CountChunksWithoutNorm(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, waiting)
@@ -190,7 +190,7 @@ func TestAFirstChunkWhoseWordsAreTheSameTakesTheWritesRule(t *testing.T) {
 	titledWrite(t, s, b, "notes/one", "Старое название", heading, text)
 	// The base as the eighth rule made it: the words of the heading and the text alone, under that rule.
 	_, err = db.ExecContext(ctx, `UPDATE chunks k SET text_norm = $1, norm_rule = $2
-		FROM concepts c WHERE c.id = k.concept_id AND c.key = 'kb/notes/one'`, normWordsBy(heading+"\n"+text, NormRuleArArticle), int16(NormRuleArArticle))
+		FROM concepts c WHERE c.id = k.concept_id AND c.key = 'kb/notes/one'`, normWordsBy(heading+"\n"+text, normRuleArArticle), int16(normRuleArArticle))
 	require.NoError(t, err)
 	before := wordsOf(t, db, "kb/notes/one")
 	waiting, err := s.CountChunksWithoutNorm(ctx)
@@ -202,7 +202,7 @@ func TestAFirstChunkWhoseWordsAreTheSameTakesTheWritesRule(t *testing.T) {
 	assert.Equal(t, before, wordsOf(t, db, "kb/notes/one"), "the words are the same")
 	var rule int16
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule FROM chunks k JOIN concepts c ON c.id = k.concept_id WHERE c.key = 'kb/notes/one'`).Scan(&rule))
-	assert.Equal(t, int16(NormRuleFirstTitle), rule, "the write records the rule that made the words")
+	assert.Equal(t, int16(normRuleFirstTitle), rule, "the write records the rule that made the words")
 	waiting, err = s.CountChunksWithoutNorm(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, waiting, "the row waits no longer")

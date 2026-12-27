@@ -45,7 +45,7 @@ func TestImportPruneKeepsWhatWasWrittenInCapsa(t *testing.T) {
 	logs.Reset()
 	st, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true})
 	require.NoError(t, err)
-	assert.Equal(t, &PruneOutcome{Of: 2, Deleted: 1, KeptNative: 2}, st.Prune)
+	assert.Equal(t, &pruneOutcome{Of: 2, Deleted: 1, KeptNative: 2}, st.Prune)
 	assert.Equal(t, 1, st.Removed, "what the import gave, it took back")
 	assert.Zero(t, st.ClaimedLeft, "no lease was asked")
 	_, err = svc.GetConcept(t.Context(), reader, "kb", "tasks/from-file")

@@ -36,7 +36,7 @@ import (
 const openAPIRevision = "3.1.0"
 
 // DocumentPath is the document in the repository, from a test's directory.
-const DocumentPath = "../../docs/api/openapi.yaml"
+const documentPath = "../../docs/api/openapi.yaml"
 
 // The document's own vocabulary: the key of a node's type, its one security
 // scheme, the MIME type of every body, the type of a parameter or of a
@@ -133,7 +133,7 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 		nodePair{"openapi", ystr(openAPIRevision)},
 		nodePair{"info", ymap(
 			nodePair{keyTitle, ystr("capsa — the HTTP API: /api/v1 for automations, /api/admin for the administrator")},
-			nodePair{keyVersion, ystr(APIVersion)},
+			nodePair{keyVersion, ystr(aPIVersion)},
 			nodePair{keyDescription, ystr(documentIntro)},
 		)},
 		nodePair{"security", yseq(ymap(nodePair{securityScheme, yseq()}))},
@@ -150,10 +150,10 @@ func openAPIDocument(routes []route) (*yaml.Node, error) {
 func doorsOf(rt *route) []string {
 	var doors []string
 	if rt.v1 {
-		doors = append(doors, V1Prefix)
+		doors = append(doors, v1Prefix)
 	}
 	if rt.admin {
-		doors = append(doors, Prefix)
+		doors = append(doors, prefix)
 	}
 	return doors
 }
@@ -188,7 +188,7 @@ func operation(rt *route, door string) (*yaml.Node, error) {
 		nodePair{"tags", yseq(ystr(rt.doc.kind))},
 	)
 	put(op, "security", securityOf(rt, door))
-	if door == V1Prefix {
+	if door == v1Prefix {
 		if rt.scope != "" {
 			put(op, "x-scope", ystr(rt.scope))
 		}
@@ -234,7 +234,7 @@ func securityOf(rt *route, door string) *yaml.Node {
 	switch {
 	case rt.open:
 		return yseq()
-	case door == V1Prefix:
+	case door == v1Prefix:
 		return yseq(ymap(nodePair{securityScheme, yseq()}))
 	}
 	return yseq(ymap(nodePair{securityScheme, yseq()}), ymap(nodePair{sessionScheme, yseq()}))
@@ -443,7 +443,7 @@ func errorDescription(rt *route, door string) string {
 	if rt.open {
 		return "An error with {\"detail\": …}" + extra400(rt.doc) + "."
 	}
-	if door == Prefix {
+	if door == prefix {
 		owner := ""
 		if rt.owners {
 			owner = ", or a member below owner on a line of an owner of the base"
@@ -467,7 +467,7 @@ func extra400(doc *opDoc) string {
 // admin-get-stats —, so a line both doors mount has two ids, and /search, a line of each, never meets itself.
 func operationID(rt *route, door string) string {
 	id := strings.ToLower(rt.method) + "-" + idChars.Replace(strings.TrimPrefix(rt.pattern, "/"))
-	if door == Prefix {
+	if door == prefix {
 		return "admin-" + id
 	}
 	return id

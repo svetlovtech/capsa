@@ -53,7 +53,7 @@ func TestAConfigBuiltByHandNeedsNoFileBound(t *testing.T) {
 
 	cfg.FileMaxMB = 0
 	require.NoError(t, cfg.Validate())
-	assert.EqualValues(t, 0, cfg.FileMaxBytes(), "zero of the bytes: the store's own default stands for it")
+	assert.EqualValues(t, 0, cfg.fileMaxBytes(), "zero of the bytes: the store's own default stands for it")
 
 	for _, mb := range []int{-1, maxFileMaxMB + 1} {
 		cfg.FileMaxMB = mb

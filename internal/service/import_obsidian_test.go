@@ -155,7 +155,7 @@ func TestImportVaultStoresLinksAndTags(t *testing.T) {
 
 	// A --from the import does not know is refused before anything is read.
 	_, err = svc.ImportBundleWith(t.Context(), "cli", root, "vault", ImportOptions{From: "notion"})
-	require.ErrorIs(t, err, ErrImportFrom)
+	require.ErrorIs(t, err, errImportFrom)
 }
 
 func TestPlainImportOfAVaultConvertsNothing(t *testing.T) {

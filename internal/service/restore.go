@@ -15,7 +15,7 @@ import (
 // an unknown one; a path that is live answers the write's conflict. The concept is answered as it stands, its
 // view saying a version was stored, as a changed write's does.
 func (s *Service) RestoreConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
-	if err := ValidatePath(conceptPath); err != nil {
+	if err := validatePath(conceptPath); err != nil {
 		return nil, err
 	}
 	if err := mayWrite(tok); err != nil {

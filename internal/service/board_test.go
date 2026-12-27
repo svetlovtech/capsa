@@ -201,9 +201,9 @@ func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
 
 	board, err := svc.TaskBoard(t.Context(), tok, "kb", 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{LaneReady, LaneWaiting, LaneInProgress, LaneAttention, LaneClosed}, laneNames(board), "the lanes in the board's order")
+	assert.Equal(t, []string{laneReady, laneWaiting, laneInProgress, laneAttention, laneClosed}, laneNames(board), "the lanes in the board's order")
 	assert.Equal(t, 9, board.Total)
-	byLane := map[string]BoardLane{}
+	byLane := map[string]boardLane{}
 	for _, l := range board.Lanes {
 		byLane[l.Lane] = l
 	}
@@ -214,31 +214,31 @@ func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
 		}
 		return out
 	}
-	assert.Equal(t, []string{first, third}, paths(LaneReady), "in the board's order")
+	assert.Equal(t, []string{first, third}, paths(laneReady), "in the board's order")
 	assert.Equal(t, first, board.Next, "the first ready card is what task_claim next takes")
-	assert.Equal(t, []string{second}, paths(LaneWaiting))
-	assert.Equal(t, []string{seventh}, paths(LaneInProgress))
-	assert.Equal(t, []string{fourth, fifth, sixth}, paths(LaneAttention))
-	closed := byLane[LaneClosed]
+	assert.Equal(t, []string{second}, paths(laneWaiting))
+	assert.Equal(t, []string{seventh}, paths(laneInProgress))
+	assert.Equal(t, []string{fourth, fifth, sixth}, paths(laneAttention))
+	closed := byLane[laneClosed]
 	assert.Equal(t, 2, closed.Count)
 	assert.Equal(t, &ClosedCount{Done: 1, Cancelled: 1, Today: 2}, closed.Closed, "the closed lane by status, and today's")
-	assert.Equal(t, &AttentionCount{InProgress: 1, Open: 1, Failed: 1}, byLane[LaneAttention].Attention, "the attention lane by status")
+	assert.Equal(t, &AttentionCount{InProgress: 1, Open: 1, Failed: 1}, byLane[laneAttention].Attention, "the attention lane by status")
 
-	card := map[string]BoardCard{}
+	card := map[string]boardCard{}
 	for _, l := range board.Lanes {
 		for _, c := range l.Cards {
 			assert.Equal(t, l.Lane, c.Lane, "a card names its lane")
 			card[c.Path] = c
 		}
 	}
-	assert.Equal(t, ReasonFailed, card[fourth].Reason)
-	assert.Equal(t, ReasonBlockedByAClosedTask, card[fifth].Reason)
-	assert.Equal(t, []BoardDep{{Path: fourth, Title: "Fourth"}}, card[fifth].WaitsFor, "the failed one it waits for, by name")
-	assert.Equal(t, ReasonLeaseRanOut, card[sixth].Reason)
-	assert.Equal(t, LeaseRanOut, card[sixth].Health)
+	assert.Equal(t, reasonFailed, card[fourth].Reason)
+	assert.Equal(t, reasonBlockedByAClosedTask, card[fifth].Reason)
+	assert.Equal(t, []boardDep{{Path: fourth, Title: "Fourth"}}, card[fifth].WaitsFor, "the failed one it waits for, by name")
+	assert.Equal(t, reasonLeaseRanOut, card[sixth].Reason)
+	assert.Equal(t, leaseRanOut, card[sixth].Health)
 	require.NotNil(t, card[sixth].Lease, "a lease that ran out still names its holder")
 	assert.Equal(t, "binder", card[sixth].Lease.Holder)
-	assert.Equal(t, LeaseLive, card[seventh].Health)
+	assert.Equal(t, leaseLive, card[seventh].Health)
 	assert.Empty(t, card[seventh].Reason)
 	assert.Empty(t, card[first].Health, "a card nobody holds carries no health")
 	assert.Empty(t, card[first].Reason)

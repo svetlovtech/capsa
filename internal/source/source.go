@@ -161,18 +161,18 @@ func UnwrapListing(cursor string) (inner string, first, last, ok bool) {
 
 // Build stands a connection's Source up from its settings and its secret — the JSON text the connection keeps,
 // read by the service in the one method that calls the provider and handed to the build alone.
-type Build func(o Options, secret json.RawMessage) (Source, error)
+type build func(o Options, secret json.RawMessage) (Source, error)
 
 // Registry is the providers by name: gdrive, dropbox and yandex. The zero value
 // is an empty registry.
 type Registry struct {
-	providers map[string]Build
+	providers map[string]build
 }
 
 // Register stands a provider under its name, over one that stood there.
-func (r *Registry) Register(name string, b Build) {
+func (r *Registry) Register(name string, b build) {
 	if r.providers == nil {
-		r.providers = map[string]Build{}
+		r.providers = map[string]build{}
 	}
 	r.providers[name] = b
 }

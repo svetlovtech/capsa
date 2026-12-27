@@ -205,7 +205,7 @@ func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 	assert.Equal(t, 3, rep.Import.Concepts)
 	assert.Equal(t, 3, rep.Import.Created)
 	assert.Equal(t, int64(3), rep.Corpus.Concepts)
-	assert.Equal(t, Schema, rep.Schema)
+	assert.Equal(t, schema, rep.Schema)
 	assert.Equal(t, ModeFTS, rep.Arm.Mode)
 
 	again, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS, NoImport: true})
@@ -214,7 +214,7 @@ func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 	assert.Equal(t, 0, again.Import.Created, "nothing was imported: no count")
 
 	_, err = Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "nope", Mode: ModeFTS, NoImport: true})
-	require.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, errNoBundle)
 
 	// The indexing step runs after the import, and its counts are the import's.
 	steps := 0
@@ -361,7 +361,7 @@ func TestRunIsRefusedWhenItsRerankerOrderedNothing(t *testing.T) {
 	stored(t, svc)
 	opts := &Options{Corpus: corpusDir(t), Questions: answerable, Slug: slugEvaltest, Mode: ModeVector, NoImport: true, Reranker: down.Name()}
 	_, err := Run(t.Context(), svc, opts)
-	require.ErrorIs(t, err, ErrRerankerOrderedNothing)
+	require.ErrorIs(t, err, errRerankerOrderedNothing)
 	assert.EqualError(t, err, "capsa eval: the reranker ordered no answer: counting-reranker; modes: vector 2")
 	assert.Equal(t, len(answerable), down.calls, "asked on every question")
 
@@ -381,10 +381,10 @@ func TestRunAsksAFusionsLegsWithoutTheReranker(t *testing.T) {
 	svc := reranked(t, rr, true, true)
 	stored(t, svc)
 	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: answerable, Slug: slugEvaltest, Mode: ModeVector, NoImport: true,
-		Arm: &Fusion{Fusion: ArmRRF60}})
+		Arm: &Fusion{Fusion: armRRF60}})
 	require.NoError(t, err)
 	assert.Zero(t, rr.calls)
-	assert.Equal(t, map[string]int{FusionMode: len(answerable)}, rep.Arm.Modes)
+	assert.Equal(t, map[string]int{fusionMode: len(answerable)}, rep.Arm.Modes)
 	assert.Empty(t, rep.Arm.Reranker)
 }
 
@@ -485,7 +485,7 @@ func TestErrorsNameNoQuestion(t *testing.T) {
 	svc := serviceOf(t, false)
 	_, err := Run(t.Context(), svc, &Options{Corpus: filepath.Join(t.TempDir(), "no-such-dir"), Slug: slugEvaltest, Mode: ModeFTS, Questions: set})
 	require.Error(t, err)
-	require.NotErrorIs(t, err, ErrNoBundle)
+	require.NotErrorIs(t, err, errNoBundle)
 	assert.NotContains(t, err.Error(), set[0].Question)
 }
 
@@ -628,7 +628,7 @@ func TestRunOverTheReviewedSetWritesNoResultOfAFailedSplitAndEveryTargetMissing(
 
 	_, err = Run(t.Context(), svc, &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Actor: nameTest, Limit: 1,
 		Split: &Split{Set: "cases", Dev: []string{"q1"}, Holdout: []string{"q2"}}})
-	require.ErrorIs(t, err, ErrNotInSplit)
+	require.ErrorIs(t, err, errNotInSplit)
 	byID := casesOf(t, svc, admin)
 	assert.Equal(t, store.EvalCaseUnrun, byID[still.ID].Result, "a split that names no case leaves the result as it stood")
 	assert.Equal(t, store.EvalCaseUnrun, byID[gone.ID].Result)
@@ -661,10 +661,10 @@ func TestRunOverTheReviewedSetIsRefusedAlone(t *testing.T) {
 		opts *Options
 		want error
 	}{
-		{"a question file", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Questions: set}, ErrCasesWithQuestions},
-		{"a baseline", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Baseline: BaselineNone}, ErrCasesOwnArm},
-		{"a prior", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Prior: &Prior{}}, ErrCasesOwnArm},
-		{"no case", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true}, ErrNoCases},
+		{"a question file", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Questions: set}, errCasesWithQuestions},
+		{"a baseline", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Baseline: BaselineNone}, errCasesOwnArm},
+		{"a prior", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true, Prior: &Prior{}}, errCasesOwnArm},
+		{"no case", &Options{Cases: slugEvaltest, Slug: slugEvaltest, NoImport: true}, errNoCases},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Run(t.Context(), svc, tc.opts)

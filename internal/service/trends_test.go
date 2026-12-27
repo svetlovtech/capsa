@@ -49,7 +49,7 @@ func TestTrendsCountsEachBaseOnce(t *testing.T) {
 	assert.Equal(t, [2]int{3, 0}, [2]int{got.Numbers.Bundles.ThisWeek, got.Numbers.Bundles.LastWeek}, "the registry's copy is the count: three bundles, each once — not five")
 	assert.Equal(t, TrendEvents, got.Numbers.NewDocuments.Kind)
 	assert.Equal(t, TrendState, got.Numbers.Concepts.Kind)
-	for name, unanswered := range map[string]*Unanswered{"edges": got.Numbers.Edges, "chunks": got.Numbers.ChunksIndexed, "tasks open": got.Numbers.TasksOpen,
+	for name, unanswered := range map[string]*unanswered{"edges": got.Numbers.Edges, "chunks": got.Numbers.ChunksIndexed, "tasks open": got.Numbers.TasksOpen,
 		"tasks in progress": got.Numbers.TasksInProgress, "stale": got.Numbers.Stale, "leases": got.Numbers.ExpiredLeases} {
 		assert.NotEmpty(t, unanswered.Why, "%s: a why names the record it would need", name)
 	}

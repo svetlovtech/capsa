@@ -36,7 +36,7 @@ func (s *Service) Hygiene(ctx context.Context, tok *store.Token, slug string) (*
 	return snap.lintHygiene(), nil
 }
 
-// LintHygieneAs is LintBundleAs and the hygiene of the bundle in one read
+// LintHygieneAs is lintBundleAs and the hygiene of the bundle in one read
 // of its concepts, on the CLI's behalf: no calling token, so every bundle is
 // visible.
 func (s *Service) LintHygieneAs(ctx context.Context, slug string) (*LintReport, *Hygiene, error) {

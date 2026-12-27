@@ -71,7 +71,7 @@ func VersionOf(set string, info *debug.BuildInfo) string {
 
 // Server is one capsa process: the MCP endpoint, the admin API, the health
 // routes, the worker and the release check.
-type Server struct {
+type server struct {
 	cfg              *Config
 	providerOverride embed.Provider
 	embed            embed.Provider
@@ -103,15 +103,15 @@ type Server struct {
 }
 
 // NewServer builds a server; a nil provider means the configured one, an injected one is a test's.
-func NewServer(cfg *Config, provider embed.Provider) *Server {
-	return &Server{cfg: cfg, providerOverride: provider, feed: feedsignal.New(), near: service.NearCursors{}}
+func NewServer(cfg *Config, provider embed.Provider) *server {
+	return &server{cfg: cfg, providerOverride: provider, feed: feedsignal.New(), near: service.NearCursors{}}
 }
 
 // Start wires the server over the store the door opened: the provider, the service and the routes. The
 // database was asked what a start needs and brought to the schema before it ran (Config.NewStore); the
 // store is closed by the caller that opened it. After the service stands and before the server listens,
 // the administrator the environment names is asserted against the settings.
-func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger) error {
+func (s *server) Start(ctx context.Context, st store.Store, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -140,7 +140,7 @@ func (s *Server) Start(ctx context.Context, st store.Store, logger *slog.Logger)
 // identifiers alone, and the start goes on: a request for its base answers 503. Any other refusal is one the home's
 // own open ends a start with — an extension missing, a ledger refused, an index that could not be built — and ends
 // this one too, naming the database.
-func (s *Server) startDatabases(ctx context.Context, logger *slog.Logger) error {
+func (s *server) startDatabases(ctx context.Context, logger *slog.Logger) error {
 	opened, failed, err := s.svc.StartDatabases(ctx)
 	if err != nil {
 		return fmt.Errorf("capsa: the start over every base's database: %w", err)
@@ -161,11 +161,11 @@ func (s *Server) startDatabases(ctx context.Context, logger *slog.Logger) error 
 // assertEnvAdmin is the start's assertion of the first administrator: with CAPSA_ADMIN_PASSWORD set, the
 // account of CAPSA_ADMIN_LOGIN is as the settings say (service.AssertEnvAdmin); a store that refuses it
 // fails the start. With the password unset nothing is read and nothing is written.
-func (s *Server) assertEnvAdmin(ctx context.Context) error {
+func (s *server) assertEnvAdmin(ctx context.Context) error {
 	if s.cfg.AdminPassword == "" {
 		return nil
 	}
-	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.EnvAdminLogin(), s.cfg.AdminPassword); err != nil {
+	if err := s.svc.Console().AssertEnvAdmin(ctx, s.cfg.envAdminLogin(), s.cfg.AdminPassword); err != nil {
 		return fmt.Errorf("capsa: assert the administrator of the environment: %w", err)
 	}
 	return nil
@@ -173,7 +173,7 @@ func (s *Server) assertEnvAdmin(ctx context.Context) error {
 
 // DatabaseFrom tells the server what the door read of the store's database at the start, and how its ledger is
 // read live, for the status view to name both. It is set before Start.
-func (s *Server) DatabaseFrom(facts postgres.Facts, read ReadLedger) *Server {
+func (s *server) DatabaseFrom(facts postgres.Facts, read ReadLedger) *server {
 	s.database = &api.DatabaseFacts{Version: facts.Version, Extensions: facts.Extensions}
 	s.readLedger = read
 	return s
@@ -182,7 +182,7 @@ func (s *Server) DatabaseFrom(facts postgres.Facts, read ReadLedger) *Server {
 // embeddings resolves the provider, the injected one first, and the width its
 // vectors have, which the indexes are built at. A nil provider searches by
 // words only; the server says so.
-func (s *Server) embeddings(logger *slog.Logger) (embed.Provider, uint, error) {
+func (s *server) embeddings(logger *slog.Logger) (embed.Provider, uint, error) {
 	provider := s.providerOverride
 	if provider == nil {
 		var err error
@@ -206,7 +206,7 @@ func (s *Server) embeddings(logger *slog.Logger) (embed.Provider, uint, error) {
 
 // wire builds the service over the store, and the routes. The service is the
 // same construction as the CLI's: the commands that open the database search alike.
-func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logger) error {
+func (s *server) wire(st store.Store, provider embed.Provider, logger *slog.Logger) error {
 	s.cfg.Meter.Bind(st)
 	svc, err := s.cfg.NewService(st, provider, logger)
 	if err != nil {
@@ -224,7 +224,7 @@ func (s *Server) wire(st store.Store, provider embed.Provider, logger *slog.Logg
 		words, vector := svc.RerankSwitches()
 		logger.Info("capsa: reranker on", "reranker", name, "CAPSA_RERANK_WORDS", words, "CAPSA_RERANK_VECTOR", vector, "candidates", s.cfg.RerankCandidates)
 	}
-	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
+	if s.instructions, err = s.cfg.instructionsText(); err != nil {
 		return err
 	}
 	// The release check is on unless CAPSA_UPDATE_CHECK is off; a Config built
@@ -256,7 +256,7 @@ func loopbackBind(addr string) bool {
 	return bearer.LoopbackName(host)
 }
 
-func (s *Server) routes() {
+func (s *server) routes() {
 	mux := http.NewServeMux()
 	s.declareHTTP()
 	mux.Handle("GET /healthz", measured(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -297,7 +297,7 @@ func (s *Server) routes() {
 // declareHTTP declares the HTTP door's two series on the process's registry: their `route` label takes the patterns
 // the server mounts and the admin API's table (api.Patterns), without their methods, and `other`. A server in a
 // process that declared them already declares the same series again.
-func (s *Server) declareHTTP() {
+func (s *server) declareHTTP() {
 	m := metrics.Default()
 	patterns := append(slices.Clone(serverPatterns), api.Patterns()...)
 	routes := make([]string, 0, len(patterns)+1)
@@ -322,7 +322,7 @@ const gaugeTimeout = 5 * time.Second
 // declareStoreGauges binds the two gauges of the store to this server's service and declares them once on the
 // process's registry: they stand in a body from the first server wired in the process. Each is read at every
 // scrape — one count over the chunks — and a store that does not answer in time stands as NaN.
-func (s *Server) declareStoreGauges() {
+func (s *server) declareStoreGauges() {
 	lastService.Store(s.svc)
 	gaugesOnce.Do(func() {
 		m := metrics.Default()
@@ -373,7 +373,7 @@ func measured(h http.Handler) http.Handler {
 
 // counted wraps every route: each request is counted and its duration observed by its method, its route and the
 // class of its status. The status is the one the handler wrote first, 200 when it wrote none.
-func (s *Server) counted(next http.Handler) http.Handler {
+func (s *server) counted(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen := ""
 		start := time.Now()
@@ -425,7 +425,7 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // Handler returns the HTTP handler of every route, each request counted. A server that did not start has none:
 // the routes are made by Start, and nothing is served before it.
-func (s *Server) Handler() http.Handler {
+func (s *server) Handler() http.Handler {
 	if s.mux == nil {
 		return nil
 	}
@@ -434,7 +434,7 @@ func (s *Server) Handler() http.Handler {
 
 // CloseBaseStores closes the stores of the bases in a database of their own: the server's end, before the home is
 // closed. The home is the caller's that opened it.
-func (s *Server) CloseBaseStores() error {
+func (s *server) CloseBaseStores() error {
 	if s.svc == nil {
 		return nil
 	}

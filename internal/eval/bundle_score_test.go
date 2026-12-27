@@ -41,7 +41,7 @@ func TestScoreAcrossBundles(t *testing.T) {
 			again, err := LoadArm(path)
 			require.NoError(t, err)
 			for _, arm := range []map[string]Hits{a.arm, again} {
-				got, err := Score(qs, arm)
+				got, err := score(qs, arm)
 				require.NoError(t, err)
 				assert.Equal(t, tc.rank, got.Ranks[id])
 				want := 0.0

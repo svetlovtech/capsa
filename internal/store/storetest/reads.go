@@ -69,7 +69,7 @@ func laterOf(r store.Reads) time.Time {
 }
 
 // Reads is the suite of a concept's reads, through the store.
-func Reads(t *testing.T, newStore Factory) {
+func Reads(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("a row is made at the first read, grown by the next, and nothing else is written", func(t *testing.T) {

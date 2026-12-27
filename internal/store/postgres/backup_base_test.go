@@ -86,9 +86,9 @@ func manifestBody(t *testing.T, path string) []byte {
 }
 
 // rowsOfATable is the rows the manifest gives a table of a database.
-func rowsOfATable(t *testing.T, d *DatabaseBackup, table string) int64 {
+func rowsOfATable(t *testing.T, d *databaseBackup, table string) int64 {
 	t.Helper()
-	i := slices.IndexFunc(d.Tables, func(tb TableCount) bool { return tb.Name == table })
+	i := slices.IndexFunc(d.Tables, func(tb tableCount) bool { return tb.Name == table })
 	require.GreaterOrEqual(t, i, 0, "the manifest of %s names %s", d.Name, table)
 	return d.Tables[i].Rows
 }
@@ -126,7 +126,7 @@ func TestABackupHoldsEveryBaseInADatabaseOfItsOwn(t *testing.T) {
 
 	read, err := os.Open(file.Name())
 	require.NoError(t, err)
-	a, err := ReadArchive(read)
+	a, err := readArchive(read)
 	require.NoError(t, err)
 	assert.Equal(t, m, a.Manifest)
 }
@@ -184,10 +184,10 @@ func TestABackupRefusesABaseItCannotHold(t *testing.T) {
 // same entry without the field — ignores it: the decoder refuses no key it is not given. The column the registry is
 // read through is the migration the backup asks the ledger for.
 func TestTheKeyBaseOfAManifestEntry(t *testing.T) {
-	own, err := json.Marshal(DatabaseBackup{Name: "b_x", Base: true})
+	own, err := json.Marshal(databaseBackup{Name: "b_x", Base: true})
 	require.NoError(t, err)
 	assert.Equal(t, `{"name":"b_x","postgresql":"","extensions":null,"ledger":null,"tables":null,"base":true}`, string(own))
-	none, err := json.Marshal(DatabaseBackup{Name: HomeName})
+	none, err := json.Marshal(databaseBackup{Name: HomeName})
 	require.NoError(t, err)
 	assert.Equal(t, `{"name":"home","postgresql":"","extensions":null,"ledger":null,"tables":null}`, string(none))
 
@@ -202,7 +202,7 @@ func TestTheKeyBaseOfAManifestEntry(t *testing.T) {
 
 	known, err := Load(mustSchema(t))
 	require.NoError(t, err)
-	i := slices.IndexFunc(known, func(m Migration) bool { return m.Version == baseDatabaseVersion })
+	i := slices.IndexFunc(known, func(m migration) bool { return m.Version == baseDatabaseVersion })
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, "base_database", known[i].Name)
 	assert.False(t, hasBaseColumn(nil))
@@ -342,7 +342,7 @@ func TestARestoreRefusesToMakeWhatTheRoleMayNot(t *testing.T) {
 	t.Cleanup(func() { dropRole(t, db, role) })
 
 	_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, Source{Name: HomeName, URL: asRole(t, live.URL, role)})
-	require.ErrorIs(t, err, ErrNoCreatedB)
+	require.ErrorIs(t, err, errNoCreatedB)
 	assert.Contains(t, err.Error(), "ALTER ROLE "+role+" CREATEDB")
 	stands, err := hasDatabase(t.Context(), db, names[0])
 	require.NoError(t, err)
@@ -441,7 +441,7 @@ func TestARestoreAsARoleWithCreatedbStandsOnAHandedTemplate(t *testing.T) {
 		own := asRole(t, live.URL, role)
 
 		_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, Source{Name: HomeName, URL: own})
-		require.ErrorIs(t, err, ErrNoTemplate)
+		require.ErrorIs(t, err, errNoTemplate)
 		assert.Contains(t, err.Error(), store.TemplateStatements)
 		assert.NotContains(t, err.Error(), live.URL, "no address is in the error")
 		for _, name := range append(slices.Clone(names), store.TemplateDatabase) {
@@ -520,7 +520,7 @@ func TestARestoreRefusesABaseItCannotHold(t *testing.T) {
 		require.NoError(t, db.Close())
 
 		_, err = restoreOfOpt(t, path, RestoreOptions{PerBase: true}, live)
-		require.ErrorIs(t, err, ErrNotEmpty)
+		require.ErrorIs(t, err, errNotEmpty)
 		assert.Contains(t, err.Error(), names[0])
 		untouched(t, live)
 	})

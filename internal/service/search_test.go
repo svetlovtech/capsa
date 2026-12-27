@@ -241,7 +241,7 @@ func TestAKeyOfASearchStateCarriesTheBase(t *testing.T) {
 	assert.Equal(t, []string{"kb/one", "own/uno"}, hitKeys(hits), "the log's keys name each base")
 
 	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
-	st := searchState{mode: ModeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
+	st := searchState{mode: modeHybrid, hits: hits, vecScore: map[hitKey]float32{{bundle: "a", concept: 1, ord: 0}: 0.9}}
 	res := svc.search.hitsView(&st, time.Now())
 	placed := make([]string, 0, len(res.Hits))
 	for _, h := range res.Hits {
@@ -287,9 +287,9 @@ func TestTheAnswersOfSeveralDatabasesMergeByTheScoreOfTheirMode(t *testing.T) {
 			searchState{mode: modeFTS, hits: []store.Hit{hit("h", 1, 7), hit("h", 2, 2)}},
 			searchState{mode: modeFTS, hits: []store.Hit{hit("o", 1, 5), hit("o", 2, 3)}},
 			[]string{"h1#0:7.00", "o1#0:5.00", "o2#0:3.00", "h2#0:2.00"}},
-		{"the fused lists by the fused share", ModeHybrid,
-			searchState{mode: ModeHybrid, hits: []store.Hit{hit("h", 1, 0.032), hit("h", 2, 0.016)}},
-			searchState{mode: ModeHybrid, hits: []store.Hit{hit("o", 1, 0.032), hit("o", 2, 0.016)}},
+		{"the fused lists by the fused share", modeHybrid,
+			searchState{mode: modeHybrid, hits: []store.Hit{hit("h", 1, 0.032), hit("h", 2, 0.016)}},
+			searchState{mode: modeHybrid, hits: []store.Hit{hit("o", 1, 0.032), hit("o", 2, 0.016)}},
 			[]string{"h1#0:0.03", "o1#0:0.03", "h2#0:0.02", "o2#0:0.02"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -305,7 +305,7 @@ func TestTheAnswersOfSeveralDatabasesMergeByTheScoreOfTheirMode(t *testing.T) {
 		})
 	}
 
-	fused := searchState{mode: ModeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, words: []store.Hit{hit("f", 1, 5)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
+	fused := searchState{mode: modeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, words: []store.Hit{hit("f", 1, 5)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
 	byWords := searchState{mode: modeFTS, fallback: "vector search failed: x", fallbackClass: fallbackVectorFailed,
 		hits: []store.Hit{hit("w", 1, 3)}, words: []store.Hit{hit("w", 1, 3)}}
 	st, err := mergeStates([]searchState{fused, byWords}, rows)
@@ -368,14 +368,14 @@ func TestTheNearestWordsStandInTheUnionWhileNoDatabaseFoundARow(t *testing.T) {
 	// Two modes: the vectors failed in one database and its nearest words answered; the other found a row by its
 	// vectors and none by its words. The union answers by the leg that answered everywhere — the words —, and a row
 	// found anywhere sends the nearest words back to nothing: the page is empty and names no fallback.
-	byVectors := searchState{mode: ModeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
+	byVectors := searchState{mode: modeHybrid, hits: []store.Hit{hit("f", 1, 0.03)}, vectors: []store.Hit{hit("f", 1, 0.9)}}
 	st, err = mergeStates([]searchState{nearHome, byVectors}, rows)
 	require.NoError(t, err)
 	assert.Empty(t, st.hits, "a row the vectors found in a database stands alone: nothing of the words answers")
 	assert.False(t, st.similar, "and the answer names no fallback")
 
 	// The other database found no row either: the nearest words answer, and the union of two modes keeps the mark.
-	st, err = mergeStates([]searchState{nearHome, {mode: ModeHybrid}}, rows)
+	st, err = mergeStates([]searchState{nearHome, {mode: modeHybrid}}, rows)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"h1#0:0.67"}, named(st.hits), "no database found a row: the nearest words answer")
 	assert.True(t, st.similar, "and the union of two modes keeps the mark")

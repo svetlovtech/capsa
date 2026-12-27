@@ -35,7 +35,7 @@ const (
 const undeclaredName = "capsa_metrics_undeclared_total"
 
 // Registry holds the series of one process, in the order they were declared.
-type Registry struct {
+type registry struct {
 	mu         sync.Mutex
 	families   []*family
 	undeclared atomic.Int64
@@ -43,19 +43,19 @@ type Registry struct {
 
 var (
 	defaultOnce sync.Once
-	defaultReg  *Registry
+	defaultReg  *registry
 )
 
 // Default is the registry of the process, made at its first ask. A test builds its own with NewRegistry.
-func Default() *Registry {
+func Default() *registry {
 	defaultOnce.Do(func() { defaultReg = NewRegistry() })
 	return defaultReg
 }
 
 // NewRegistry makes a registry with the process's own three series first: the goroutines, the resident memory
 // and the CPU seconds.
-func NewRegistry() *Registry {
-	r := &Registry{}
+func NewRegistry() *registry {
+	r := &registry{}
 	r.Gauge("capsa_go_goroutines", "Number of goroutines that currently exist.", func() float64 {
 		return float64(runtime.NumGoroutine())
 	})
@@ -96,31 +96,31 @@ type family struct {
 // child is one series of a family: its label values and what it counts.
 type child struct {
 	values []string
-	count  Counter
-	hist   *Histogram
+	count  counter
+	hist   *histogram
 }
 
-// Counter is one series of a count. A nil Counter is a series nobody declared: it counts nothing.
-type Counter struct {
+// Counter is one series of a count. A nil counter is a series nobody declared: it counts nothing.
+type counter struct {
 	v atomic.Int64
 }
 
 // Inc moves the counter by one.
-func (c *Counter) Inc() {
+func (c *counter) Inc() {
 	if c != nil {
 		c.v.Add(1)
 	}
 }
 
 // Add moves the counter by n; nothing moves when n is not positive.
-func (c *Counter) Add(n int64) {
+func (c *counter) add(n int64) {
 	if c != nil && n > 0 {
 		c.v.Add(n)
 	}
 }
 
 // Value is what the counter holds.
-func (c *Counter) Value() int64 {
+func (c *counter) value() int64 {
 	if c == nil {
 		return 0
 	}
@@ -129,20 +129,20 @@ func (c *Counter) Value() int64 {
 
 // Counters is a family of counters over fixed labels.
 type Counters struct {
-	r *Registry
+	r *registry
 	f *family
 }
 
 // Counters declares a family of counters: its name, its help and its labels. A name declared again is the family
 // that stands when the shape is the same — its labels take the union of the values — and stops the process when
 // it is not: a mistake of the code, found at a start.
-func (r *Registry) Counters(name, help string, labels ...Label) *Counters {
+func (r *registry) Counters(name, help string, labels ...Label) *Counters {
 	return &Counters{r: r, f: r.declare(&family{kind: kindCounter, name: name, help: help, labels: labels})}
 }
 
 // With is the series of these label values, in the order of the labels: zero until it is moved. A value no label
 // declares, or a wrong number of them, answers nil — nothing of it reaches a body.
-func (c *Counters) With(values ...string) *Counter {
+func (c *Counters) With(values ...string) *counter {
 	ch := c.r.series(c.f, values)
 	if ch == nil {
 		return nil
@@ -152,17 +152,17 @@ func (c *Counters) With(values ...string) *Counter {
 
 // Histograms is a family of histograms over fixed labels and fixed buckets.
 type Histograms struct {
-	r *Registry
+	r *registry
 	f *family
 }
 
 // Histograms declares a family of histograms: bounds are the upper bounds of its buckets, ascending.
-func (r *Registry) Histograms(name, help string, bounds []float64, labels ...Label) *Histograms {
+func (r *registry) Histograms(name, help string, bounds []float64, labels ...Label) *Histograms {
 	return &Histograms{r: r, f: r.declare(&family{kind: kindHistogram, name: name, help: help, labels: labels, bounds: bounds})}
 }
 
 // With is the series of these label values, in the order of the labels; nil when a value is not declared.
-func (h *Histograms) With(values ...string) *Histogram {
+func (h *Histograms) With(values ...string) *histogram {
 	ch := h.r.series(h.f, values)
 	if ch == nil {
 		return nil
@@ -170,9 +170,9 @@ func (h *Histograms) With(values ...string) *Histogram {
 	return ch.hist
 }
 
-// Histogram is one series of a histogram family: its buckets, their sum and their count. A nil Histogram observes
+// Histogram is one series of a histogram family: its buckets, their sum and their count. A nil histogram observes
 // nothing.
-type Histogram struct {
+type histogram struct {
 	mu      sync.Mutex
 	bounds  []float64
 	buckets []int64
@@ -181,7 +181,7 @@ type Histogram struct {
 }
 
 // Observe records one value, in the unit of the family.
-func (h *Histogram) Observe(v float64) {
+func (h *histogram) Observe(v float64) {
 	if h == nil {
 		return
 	}
@@ -197,7 +197,7 @@ func (h *Histogram) Observe(v float64) {
 }
 
 // seen is what the series saw, read as one.
-func (h *Histogram) seen() (buckets []int64, sum float64, count int64) {
+func (h *histogram) seen() (buckets []int64, sum float64, count int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.buckets), h.sum, h.count
@@ -205,17 +205,17 @@ func (h *Histogram) seen() (buckets []int64, sum float64, count int64) {
 
 // Gauge declares a series with no labels whose value is read at every scrape. It is read outside the registry's
 // lock, so that a gauge may count what else the registry holds.
-func (r *Registry) Gauge(name, help string, read func() float64) {
+func (r *registry) Gauge(name, help string, read func() float64) {
 	r.read(name, help, kindGauge, read)
 }
 
 // read declares a series with no labels whose value is read at every scrape.
-func (r *Registry) read(name, help, kind string, read func() float64) {
+func (r *registry) read(name, help, kind string, read func() float64) {
 	r.declare(&family{kind: kind, name: name, help: help, read: read})
 }
 
 // declare adds a family, or answers the one of its name when its shape is the same.
-func (r *Registry) declare(f *family) *family {
+func (r *registry) declare(f *family) *family {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, known := range r.families {
@@ -260,7 +260,7 @@ func (f *family) take(o *family) {
 
 // series is the child of a family under these label values, made at its first ask. A value no label declares is
 // refused: nil, and the registry counts one.
-func (r *Registry) series(f *family, values []string) *child {
+func (r *registry) series(f *family, values []string) *child {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(values) != len(f.labels) {
@@ -278,7 +278,7 @@ func (r *Registry) series(f *family, values []string) *child {
 	if ch == nil {
 		ch = &child{values: slices.Clone(values)}
 		if f.kind == kindHistogram {
-			ch.hist = &Histogram{bounds: f.bounds, buckets: make([]int64, len(f.bounds))}
+			ch.hist = &histogram{bounds: f.bounds, buckets: make([]int64, len(f.bounds))}
 		}
 		f.children[key] = ch
 	}
@@ -314,7 +314,7 @@ func (f *family) copy() snapshot {
 
 // Handler answers a scrape: the series of the registry in the text format. Any method is answered like GET: the
 // route's twin answers the others before.
-func (r *Registry) Handler() http.Handler {
+func (r *registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		body := r.Body()
 		w.Header().Set("Content-Type", ContentType)
@@ -325,7 +325,7 @@ func (r *Registry) Handler() http.Handler {
 
 // Body is what a scrape answers: every family in the order of its declaration — HELP and TYPE, then its series —
 // and last the count of the refused series. It is under MaxBody whatever the counts.
-func (r *Registry) Body() []byte {
+func (r *registry) Body() []byte {
 	parts := make([]snapshot, 0, len(r.families))
 	r.mu.Lock()
 	for _, f := range r.families {
@@ -368,7 +368,7 @@ func (s *snapshot) write(b *scrape) {
 		}
 	default:
 		for _, ch := range s.children {
-			b.line(sample(s.name, s.labels, ch.values, "", "", float64(ch.count.Value())))
+			b.line(sample(s.name, s.labels, ch.values, "", "", float64(ch.count.value())))
 		}
 	}
 }

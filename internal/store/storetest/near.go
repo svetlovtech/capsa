@@ -13,7 +13,7 @@ import (
 
 // Near is the suite's near edges: a concept is created waiting for the pass, the pass makes its edges from the
 // vectors the chunks carry, and a read answers them by the identity that made them.
-func Near(t *testing.T, factory Factory) {
+func Near(t *testing.T, factory factory) {
 	t.Helper()
 	t.Run("the pass makes the nearest edges", func(t *testing.T) { nearMakesTheNearestEdges(t, factory(t)) })
 	t.Run("the pass walks the waiting after a cursor", func(t *testing.T) { nearWalksAfterACursor(t, factory(t)) })

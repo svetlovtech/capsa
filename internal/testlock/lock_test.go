@@ -25,7 +25,7 @@ func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 		os.Exit(helper(os.Getenv("CAPSA_TESTLOCK_URL"))) //nolint:revive // deep-exit: the helper process ends here, as a main does
 		return
 	}
-	path, err := Path(url)
+	path, err := path(url)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.Remove(path) }) // a lock file is never removed while another may wait on it: here nobody does
 
@@ -96,7 +96,7 @@ func TestPath(t *testing.T) {
 		"http://127.0.0.1:6975":     "server-http-127.0.0.1-6975.lock",
 		"https://db.example:443/x?": "server-https-db.example-443_x_.lock",
 	} {
-		path, err := Path(url)
+		path, err := path(url)
 		require.NoError(t, err)
 		require.Equal(t, name, filepath.Base(path))
 		require.Equal(t, "capsa", filepath.Base(filepath.Dir(path)))
@@ -105,7 +105,7 @@ func TestPath(t *testing.T) {
 
 func lockFileOf(t *testing.T, url string) string {
 	t.Helper()
-	path, err := Path(url)
+	path, err := path(url)
 	require.NoError(t, err)
 	return path
 }
@@ -113,7 +113,7 @@ func lockFileOf(t *testing.T, url string) string {
 // helper is the helper process, a main in all but name: it takes the lock on the server's file, says LOCKED, and
 // holds it until a line comes on its standard input. The answer is its exit code.
 func helper(url string) int {
-	path, err := Path(url)
+	path, err := path(url)
 	if err != nil {
 		return 2
 	}

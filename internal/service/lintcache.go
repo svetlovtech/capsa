@@ -269,7 +269,7 @@ func lintBundleOnce(ctx context.Context, repo store.Store, b *store.Bundle, head
 	if err != nil {
 		return nil, fmt.Errorf("lint bundle %s: %w", b.Slug, err)
 	}
-	report := &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}
+	report := &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: lintSourceStored, LintReport: *rep}
 	snap := &lintSnapshot{bundle: b.ID, head: head, report: report,
 		hygiene: &Hygiene{HygieneSummary: *okf.HygieneOf(b.Slug, &report.LintReport, okf.FactsOf(scan.Concepts))}}
 	candidates := map[string]bool{}

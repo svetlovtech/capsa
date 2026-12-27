@@ -102,7 +102,7 @@ func reader(t *testing.T, f *fixture) *endpoint {
 // as every tool of a group the configuration leaves out.
 func TestMemoryRestoreIsUnknownOutsideItsGroup(t *testing.T) {
 	f := newFixture(t)
-	core := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupCore}})
+	core := New(f.svc, &Options{Version: testVersion, Groups: []string{groupCore}})
 	e := &endpoint{t: t, url: served(t, core), token: f.plain[tokenAdmin]}
 	assert.NotContains(t, mustNames(t, e), toolMemoryRestore)
 	status, unknown := e.rpc("tools/call", `{"name":"`+toolMemoryRestore+`","arguments":{"bundle":"ops","path":"notes/a"}}`)

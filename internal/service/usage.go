@@ -14,8 +14,8 @@ import (
 
 // The days GET /api/admin/usage answers: today in UTC and the days before it.
 const (
-	MinUsageDays     = 1
-	MaxUsageDays     = 366
+	minUsageDays     = 1
+	maxUsageDays     = 366
 	DefaultUsageDays = 30
 	// usageRowsLimit is the read's one bound: a row a day, role, kind, model and host, the newest day first.
 	usageRowsLimit = 10000
@@ -23,7 +23,7 @@ const (
 	tokensPerMillion = 1e6
 )
 
-// ErrInvalidUsageDays marks a number of days outside MinUsageDays and MaxUsageDays.
+// ErrInvalidUsageDays marks a number of days outside minUsageDays and maxUsageDays.
 var ErrInvalidUsageDays = errors.New("capsa: days must be from 1 to 366")
 
 // UsageView is the answer of GET /api/admin/usage: what the providers were asked, counted per day.
@@ -31,7 +31,7 @@ type UsageView struct {
 	// Days is how many days were asked, today included.
 	Days int `json:"days"`
 	// Prices are the operator's figures, in USD per million tokens: a role's is present when its setting is set.
-	Prices UsagePrices `json:"prices"`
+	Prices usagePrices `json:"prices"`
 	// Rows is one row a day, role, kind, model and host: the newest day first, and inside a day by role, kind,
 	// model and host.
 	Rows []store.UsageRow `json:"rows"`
@@ -44,13 +44,13 @@ type UsageView struct {
 }
 
 // UsagePrices are the prices the operator named, in USD per million tokens. capsa knows no provider's price.
-type UsagePrices struct {
+type usagePrices struct {
 	Embeddings *float64 `json:"embeddings,omitempty"`
 	Rerank     *float64 `json:"rerank,omitempty"`
 }
 
 // of is the price of a role: nil when none is named.
-func (p UsagePrices) of(role string) *float64 {
+func (p usagePrices) of(role string) *float64 {
 	switch role {
 	case usage.RoleEmbeddings.String():
 		return p.Embeddings
@@ -77,7 +77,7 @@ type UsageSum struct {
 // rows, the sums per role and kind over them, and the same sums over at's day alone. One read, bounded. The
 // dollars are an estimate at the prices the operator named; with none, the tokens stand alone.
 func (s *Service) Usage(ctx context.Context, days int, at time.Time) (*UsageView, error) {
-	if days < MinUsageDays || days > MaxUsageDays {
+	if days < minUsageDays || days > maxUsageDays {
 		return nil, fmt.Errorf("%w, got %d", ErrInvalidUsageDays, days)
 	}
 	utc := at.UTC()
@@ -87,7 +87,7 @@ func (s *Service) Usage(ctx context.Context, days int, at time.Time) (*UsageView
 		return nil, wrap("usage rows", err)
 	}
 	orderUsageRows(rows)
-	prices := UsagePrices{Embeddings: s.cfg.EmbeddingsUSDPerMTok, Rerank: s.cfg.RerankUSDPerMTok}
+	prices := usagePrices{Embeddings: s.cfg.EmbeddingsUSDPerMTok, Rerank: s.cfg.RerankUSDPerMTok}
 	return &UsageView{
 		Days:    days,
 		Prices:  prices,
@@ -128,7 +128,7 @@ func compareUsageRows(a, b *store.UsageRow) int {
 
 // usageTotals sums the rows of one day by role and kind, in the order their first row stands; an empty day is
 // every day. USD is left absent where the role has no price.
-func usageTotals(rows []store.UsageRow, day string, prices UsagePrices) []UsageSum {
+func usageTotals(rows []store.UsageRow, day string, prices usagePrices) []UsageSum {
 	out := []UsageSum{}
 	at := map[[2]string]int{}
 	for _, r := range rows {

@@ -37,13 +37,13 @@ func TestLeaseHealth(t *testing.T) {
 		want  string
 	}{
 		"no lease":                            {nil, 0, ""},
-		"just claimed":                        {&live, 0, LeaseLive},
-		"ten minutes held, five remain":       {&live, 10 * time.Minute, LeaseLive},
+		"just claimed":                        {&live, 0, leaseLive},
+		"ten minutes held, five remain":       {&live, 10 * time.Minute, leaseLive},
 		"a second past ten minutes":           {&live, 10*time.Minute + time.Second, LeaseRunningOut},
 		"a minute left":                       {&live, 14 * time.Minute, LeaseRunningOut},
-		"its end":                             {&live, 15 * time.Minute, LeaseRanOut},
-		"the store read it ran out":           {&ranOut, 0, LeaseRanOut},
-		"the clock is past its end, live yet": {&live, 16 * time.Minute, LeaseRanOut},
+		"its end":                             {&live, 15 * time.Minute, leaseRanOut},
+		"the store read it ran out":           {&ranOut, 0, leaseRanOut},
+		"the clock is past its end, live yet": {&live, 16 * time.Minute, leaseRanOut},
 	} {
 		t.Run(name, func(t *testing.T) {
 			at := claimed.Add(tc.at)
@@ -72,20 +72,20 @@ func TestBoardTaskLane(t *testing.T) {
 		reason string
 		health string
 	}{
-		"open, nothing before it":              {status: okf.TaskOpen, lane: LaneReady},
-		"open, its dependency done":            {status: okf.TaskOpen, deps: waits(okf.TaskDone), lane: LaneReady},
-		"open, something before it":            {status: okf.TaskOpen, deps: waits(okf.TaskOpen), lane: LaneWaiting},
-		"open, blocked by a failed task":       {status: okf.TaskOpen, deps: waits(okf.TaskFailed), lane: LaneAttention, reason: ReasonBlockedByAClosedTask},
-		"open, blocked by a cancelled task":    {status: okf.TaskOpen, deps: waits(okf.TaskCancelled), lane: LaneAttention, reason: ReasonBlockedByAClosedTask},
-		"in progress, a live lease":            {status: okf.TaskInProgress, on: &fresh, at: time.Minute, lane: LaneInProgress, health: LeaseLive},
-		"in progress, a lease running out":     {status: okf.TaskInProgress, on: &fresh, at: 14 * time.Minute, lane: LaneInProgress, health: LeaseRunningOut},
-		"in progress, its lease ran out":       {status: okf.TaskInProgress, on: &stale, lane: LaneAttention, reason: ReasonLeaseRanOut, health: LeaseRanOut},
-		"in progress, its lease is gone":       {status: okf.TaskInProgress, lane: LaneAttention, reason: ReasonLeaseRanOut},
-		"failed":                               {status: okf.TaskFailed, lane: LaneAttention, reason: ReasonFailed},
-		"done":                                 {status: okf.TaskDone, lane: LaneClosed},
-		"cancelled":                            {status: okf.TaskCancelled, lane: LaneClosed},
+		"open, nothing before it":              {status: okf.TaskOpen, lane: laneReady},
+		"open, its dependency done":            {status: okf.TaskOpen, deps: waits(okf.TaskDone), lane: laneReady},
+		"open, something before it":            {status: okf.TaskOpen, deps: waits(okf.TaskOpen), lane: laneWaiting},
+		"open, blocked by a failed task":       {status: okf.TaskOpen, deps: waits(okf.TaskFailed), lane: laneAttention, reason: reasonBlockedByAClosedTask},
+		"open, blocked by a cancelled task":    {status: okf.TaskOpen, deps: waits(okf.TaskCancelled), lane: laneAttention, reason: reasonBlockedByAClosedTask},
+		"in progress, a live lease":            {status: okf.TaskInProgress, on: &fresh, at: time.Minute, lane: laneInProgress, health: leaseLive},
+		"in progress, a lease running out":     {status: okf.TaskInProgress, on: &fresh, at: 14 * time.Minute, lane: laneInProgress, health: LeaseRunningOut},
+		"in progress, its lease ran out":       {status: okf.TaskInProgress, on: &stale, lane: laneAttention, reason: reasonLeaseRanOut, health: leaseRanOut},
+		"in progress, its lease is gone":       {status: okf.TaskInProgress, lane: laneAttention, reason: reasonLeaseRanOut},
+		"failed":                               {status: okf.TaskFailed, lane: laneAttention, reason: reasonFailed},
+		"done":                                 {status: okf.TaskDone, lane: laneClosed},
+		"cancelled":                            {status: okf.TaskCancelled, lane: laneClosed},
 		"a status outside the vocabulary":      {status: "later"},
-		"open under a live lease is not ready": {status: okf.TaskOpen, on: &fresh, at: time.Minute, lane: LaneWaiting, health: LeaseLive},
+		"open under a live lease is not ready": {status: okf.TaskOpen, on: &fresh, at: time.Minute, lane: laneWaiting, health: leaseLive},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var leases []store.TaskLease
@@ -115,7 +115,7 @@ func TestBoardAttentionCountIsOverTheWholeLane(t *testing.T) {
 	rows = append(rows, store.TypedConcept{ID: 12, Path: "tasks/z", Title: "Z", Status: okf.TaskOpen})
 	deps := []store.DependencyEdge{{SrcPath: "tasks/z", DstPath: "tasks/f1", DstStatus: okf.TaskFailed}}
 	groups := laneTasks(rows, deps, nil, time.Now())
-	lane := groups[slices.Index(boardLanes, LaneAttention)]
+	lane := groups[slices.Index(boardLanes, laneAttention)]
 	assert.Len(t, lane, 13)
 	assert.Equal(t, &AttentionCount{Open: 1, Failed: 12}, attentionCount(lane), "the whole lane")
 	assert.Equal(t, &AttentionCount{Failed: 10}, attentionCount(lane[:10]), "the page alone does not know of the open one")

@@ -32,7 +32,7 @@ func TestSearchHitCarriesTheCosineOfTheVectorLeg(t *testing.T) {
 		vectored        string
 	}{
 		{ModeVector, ModeVector, fixtureDeploy},
-		{ModeHybrid, ModeHybrid, fixtureDeploy},
+		{modeHybrid, modeHybrid, fixtureDeploy},
 		{ModeWord, modeFTS, ""},
 	} {
 		res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Mode: tc.asked})

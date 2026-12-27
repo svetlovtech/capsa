@@ -43,12 +43,12 @@ func TestResumeBrief(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := seedResume(t, f.svc)
 
-	before, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	before, err := f.svc.recentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)
 
 	b := f.svc.Resume(t.Context(), reader, "kb", 10)
 
-	after, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	after, err := f.svc.recentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, before.Next, after.Next, "the brief writes nothing: the feed's head does not move")
 	require.Len(t, b.Tasks, 2)
@@ -129,12 +129,12 @@ func TestResumeLeavesTheOtherPartsWhole(t *testing.T) {
 	// The read of the note counts fails: the role loses the table's SELECT for the while.
 	refuseReadOf(t, f.db, "task_notes")
 
-	before, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	before, err := f.svc.recentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)
 
 	b := f.svc.Resume(t.Context(), reader, "kb", 10)
 
-	after, err := f.svc.RecentChanges(t.Context(), reader, "", 1)
+	after, err := f.svc.recentChanges(t.Context(), reader, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, before.Next, after.Next, "the brief writes nothing: the feed's head does not move")
 	assert.Empty(t, b.Tasks)

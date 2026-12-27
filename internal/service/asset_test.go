@@ -50,7 +50,7 @@ func TestAnAssetIsRefusedByNameWithNoStore(t *testing.T) {
 	counting := &countingReader{r: bytes.NewReader([]byte("a note"))}
 	_, err = putAsset(ctx, f, "note.txt", "text/plain", "", []byte("a note"), counting)
 	assert.ErrorIs(t, err, filestore.ErrNoStore)
-	assert.ErrorIs(t, err, ErrAssetStore)
+	assert.ErrorIs(t, err, errAssetStore)
 	assert.Zero(t, counting.reads, "not a byte was read")
 	_, err = f.repo.GetConceptOf(ctx, b, "note")
 	assert.ErrorIs(t, err, store.ErrNotFound)

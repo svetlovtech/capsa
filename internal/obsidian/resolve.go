@@ -10,15 +10,15 @@ import (
 // Index resolves a wikilink's target over the files of a vault: by name without regard to case, as Obsidian
 // resolves. A name that several files share is resolved too, by a tie-break that is always the same — the
 // shortest path, then the lexicographically first — and is reported as ambiguous.
-type Index struct {
+type index struct {
 	// full keys a file by its whole path; base by its name alone. A key is lower case, and a Markdown file's
 	// is without ".md", so that `[[Note]]` and `[[Note.md]]` are one target.
 	full, base map[string][]string
 }
 
 // NewIndex answers an index over the vault's files: the notes with ".md" and every other file as it is named.
-func NewIndex(paths []string) *Index {
-	ix := &Index{full: make(map[string][]string, len(paths)), base: make(map[string][]string, len(paths))}
+func newIndex(paths []string) *index {
+	ix := &index{full: make(map[string][]string, len(paths)), base: make(map[string][]string, len(paths))}
 	for _, p := range paths {
 		k := keyOf(p)
 		ix.full[k] = append(ix.full[k], p)
@@ -30,7 +30,7 @@ func NewIndex(paths []string) *Index {
 
 // Resolve answers the file a wikilink names. A target with a slash is a path from the vault root, or the end
 // of one; without, a name anywhere in the vault. ok is false for a file the vault does not hold.
-func (ix *Index) Resolve(target string) (p string, ambiguous, ok bool) {
+func (ix *index) resolve(target string) (p string, ambiguous, ok bool) {
 	k := keyOf(strings.TrimSpace(target))
 	if k == "" || strings.HasPrefix(k, "/") {
 		return "", false, false

@@ -69,7 +69,7 @@ func TestDeprecateManyDryRun(t *testing.T) {
 			tc.q.Bundle = f.slug
 			res, err := svc.DeprecateMany(t.Context(), writer, &tc.q, false)
 			require.NoError(t, err)
-			assert.Equal(t, &DeprecateManyResult{Bundle: f.slug, Count: tc.count, Paths: tc.paths, Truncated: tc.trunci, Cap: DeprecateCap}, res)
+			assert.Equal(t, &deprecateManyResult{Bundle: f.slug, Count: tc.count, Paths: tc.paths, Truncated: tc.trunci, Cap: deprecateCap}, res)
 			assert.Equal(t, before, len(auditEntries(t, repo)), "a dry run writes no audit row")
 			for p := range deprecateFiles {
 				assert.Equal(t, 1, mustGet(t, svc, writer, f.slug, p).Version, p)
@@ -88,7 +88,7 @@ func TestDeprecateManyConfirm(t *testing.T) {
 	q := &Query{Bundle: f.slug, Tags: []string{"old"}}
 	res, err := svc.DeprecateMany(t.Context(), writer, q, true)
 	require.NoError(t, err)
-	assert.Equal(t, &DeprecateManyResult{Bundle: f.slug, Deprecated: 3, Already: 1, Paths: []string{"facts/beta", "facts/stale", "howto/run"}}, res,
+	assert.Equal(t, &deprecateManyResult{Bundle: f.slug, Deprecated: 3, Already: 1, Paths: []string{"facts/beta", "facts/stale", "howto/run"}}, res,
 		"three written; the one deprecated before the confirm is counted and written no more")
 	assert.Equal(t, before+3, len(auditEntries(t, repo)), "each concept its own row, and no row of the run")
 	for _, p := range []string{"facts/beta", "facts/stale", "howto/run"} {
@@ -103,7 +103,7 @@ func TestDeprecateManyConfirm(t *testing.T) {
 
 	again, err := svc.DeprecateMany(t.Context(), writer, q, true)
 	require.NoError(t, err)
-	assert.Equal(t, &DeprecateManyResult{Bundle: f.slug, Already: 4, Paths: []string{}}, again, "the three written and the one deprecated before")
+	assert.Equal(t, &deprecateManyResult{Bundle: f.slug, Already: 4, Paths: []string{}}, again, "the three written and the one deprecated before")
 	assert.Equal(t, before+3, len(auditEntries(t, repo)), "the second confirm writes nothing")
 }
 
@@ -150,11 +150,11 @@ func TestDeprecateManyRefusals(t *testing.T) {
 	assert.Equal(t, 4, res.Count)
 }
 
-// The cap: a filter that keeps more than DeprecateCap is refused before anything is written; one that keeps exactly
+// The cap: a filter that keeps more than deprecateCap is refused before anything is written; one that keeps exactly
 // the cap is written whole.
 func TestDeprecateManyCap(t *testing.T) {
 	svc, writer, repo, f := newEditor(t)
-	for i := range DeprecateCap + 1 {
+	for i := range deprecateCap + 1 {
 		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, fmt.Sprintf("many/%03d", i), fmt.Sprintf("---\ntype: Note\ntitle: Many %d\n---\nmany\n", i))
 		require.NoError(t, err)
 	}
@@ -162,11 +162,11 @@ func TestDeprecateManyCap(t *testing.T) {
 	q := &Query{Bundle: f.slug, PathPrefix: "many/"}
 	dry, err := svc.DeprecateMany(t.Context(), writer, q, false)
 	require.NoError(t, err)
-	assert.Equal(t, DeprecateCap+1, dry.Count)
-	assert.Equal(t, DeprecateCap, dry.Cap)
+	assert.Equal(t, deprecateCap+1, dry.Count)
+	assert.Equal(t, deprecateCap, dry.Cap)
 	_, err = svc.DeprecateMany(t.Context(), writer, q, true)
-	require.ErrorIs(t, err, ErrTooManyToDeprecate)
-	assert.Contains(t, err.Error(), fmt.Sprintf("%d concepts stand in the filter; the cap is %d — name a narrower filter", DeprecateCap+1, DeprecateCap))
+	require.ErrorIs(t, err, errTooManyToDeprecate)
+	assert.Contains(t, err.Error(), fmt.Sprintf("%d concepts stand in the filter; the cap is %d — name a narrower filter", deprecateCap+1, deprecateCap))
 	assert.Equal(t, before, len(auditEntries(t, repo)), "refused before anything is written")
 
 	res, err := svc.DeprecateMany(t.Context(), writer, &Query{Bundle: f.slug, PathPrefix: "many/0"}, true)

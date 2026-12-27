@@ -43,7 +43,7 @@ type ImportStats struct {
 	// are: a client that sends a folder again asks nothing of the concept's door for them — their being in the
 	// trash is the rule, not a failure. The counts and the paths are as the import read the bundle: a restore or a
 	// delete that lands after a file's way was decided is answered by the write's own rule.
-	KeptTrashedPaths CappedPaths `json:"kept_trashed_paths,omitzero"`
+	KeptTrashedPaths cappedPaths `json:"kept_trashed_paths,omitzero"`
 	// Conflicts is how many files were not stored: the stored concept changed since the last import by
 	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
 	Conflicts int `json:"conflicts,omitempty"`
@@ -57,7 +57,7 @@ type ImportStats struct {
 	// SecretsAllowed is how many lines that look like a secret were stored anyway; zero without AllowSecrets.
 	SecretsAllowed int `json:"secrets_allowed,omitempty"`
 	// Prune is what the prune did; absent when none was asked for.
-	Prune *PruneOutcome `json:"prune,omitempty"`
+	Prune *pruneOutcome `json:"prune,omitempty"`
 	// Obsidian is what the adapter did; absent without FromObsidian.
 	Obsidian *obsidian.Stats `json:"obsidian,omitempty"`
 	// Notice is one line the command's stderr says beside the document: a vault imported without
@@ -76,7 +76,7 @@ type ImportStats struct {
 // KeptNative is how many the directory no longer holds and the prune left, because another way wrote their
 // newest version — a concept, a task, a task's state, an edit. WouldDelete with NeedsYes says it took
 // nothing: that is more than a tenth of what an import gave, and Yes was not given.
-type PruneOutcome struct {
+type pruneOutcome struct {
 	WouldDelete int  `json:"would_delete,omitempty"`
 	Of          int  `json:"of"`
 	Deleted     int  `json:"deleted"`
@@ -473,7 +473,7 @@ func (r *importRun) planPrune(ctx context.Context, concepts []*okf.Concept) erro
 		return fmt.Errorf("import bundle: %w", err)
 	}
 	r.plan = &prunePlan{missing: slices.Sorted(slices.Values(missing)), native: slices.Sorted(slices.Values(native)), total: total}
-	r.st.Prune = &PruneOutcome{Of: r.plan.total, KeptNative: len(native)}
+	r.st.Prune = &pruneOutcome{Of: r.plan.total, KeptNative: len(native)}
 	return nil
 }
 

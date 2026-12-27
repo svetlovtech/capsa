@@ -17,7 +17,7 @@ import (
 // lint to no finding. The files are testdata/smoke's; a test holds the two as one.
 //
 //go:embed index.md concepts
-var Bundle embed.FS
+var bundle embed.FS
 
 // The refusals of Write: each leaves the directory as it was.
 var (
@@ -32,7 +32,7 @@ const (
 	fileMode os.FileMode = 0o644
 )
 
-// Write writes Bundle's files under dir — made when it is not there — and
+// Write writes bundle's files under dir — made when it is not there — and
 // answers how many it wrote. A directory that holds anything is refused with
 // ErrNotEmpty and a path that is a file with ErrNotDirectory: nothing is
 // written in either case, and no file is ever written over. A file that cannot
@@ -40,7 +40,7 @@ const (
 // directories it created, never a thing another hand made — and dir with them
 // when this call made it.
 func Write(dir string) (int, error) {
-	names, err := fileNames(Bundle)
+	names, err := fileNames(bundle)
 	if err != nil {
 		return 0, err
 	}
@@ -133,7 +133,7 @@ var writeOne = writeFile
 // opened over one that stands.
 func writeFile(dir, name string) ([]string, error) {
 	target := filepath.Join(dir, filepath.FromSlash(name))
-	data, err := Bundle.ReadFile(name)
+	data, err := bundle.ReadFile(name)
 	if err != nil {
 		return nil, fmt.Errorf("the bundle's %s: %w", name, err)
 	}

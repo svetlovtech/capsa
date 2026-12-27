@@ -22,7 +22,7 @@ import (
 // placed that hit; the discount is the formula at the first, third, fifth and tenth place.
 func TestShownDeltasCountAConceptOnceAtItsFirstPlaceByItsLeg(t *testing.T) {
 	svc := New(nil, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), Config{})
-	st := searchState{mode: ModeHybrid, hits: []store.Hit{
+	st := searchState{mode: modeHybrid, hits: []store.Hit{
 		{ConceptID: 7, Ord: 1}, {ConceptID: 20}, {ConceptID: 9, Ord: 0}, {ConceptID: 11}, {ConceptID: 24},
 		{ConceptID: 7, Ord: 0}, {ConceptID: 9, Ord: 2}, {ConceptID: 25}, {ConceptID: 26}, {ConceptID: 27},
 	}}
@@ -86,7 +86,7 @@ func TestASearchCountsItsConceptsByTheLegThatPlacedTheHit(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		mode string
-	}{{"the words alone", ModeWord}, {"the vectors alone", ModeVector}, {"the fused answer", ModeHybrid}} {
+	}{{"the words alone", ModeWord}, {"the vectors alone", ModeVector}, {"the fused answer", modeHybrid}} {
 		t.Run(c.name, func(t *testing.T) {
 			svc, repo, reader, ids := readable(t)
 			res, err := svc.Search(t.Context(), reader, &Query{Text: "backup", Bundle: "kb", Mode: c.mode})

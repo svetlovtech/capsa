@@ -32,10 +32,10 @@ const sidecarVectorsPage = 200
 // vectors, as the store holds them now, whole, whatever an export with
 // --since wrote. A chunk without a recorded identity is not exported: it
 // is pending by the rule already. Nothing indexed yet: no file is written
-// and 0 is answered. Without a provider it is ErrNoEmbeddings.
+// and 0 is answered. Without a provider it is errNoEmbeddings.
 func (s *Service) ExportVectors(ctx context.Context, slug, dir string) (int, error) {
 	if !s.HasEmbeddings() {
-		return 0, ErrNoEmbeddings
+		return 0, errNoEmbeddings
 	}
 	// The base's store, held while the pages are written.
 	repo, done, err := s.holdStoreOfSlug(ctx, slug)
@@ -182,11 +182,11 @@ type VectorsOutcome struct {
 func (s *Service) ImportVectors(ctx context.Context, slug, dir string) (out VectorsOutcome, err error) {
 	vr, err := openVectors(filepath.Join(dir, VectorsFile))
 	switch {
-	case errors.Is(err, ErrNoVectorsFile):
+	case errors.Is(err, errNoVectorsFile):
 		// The import of every directory without a sidecar, with a model or
 		// without one: said in the document alone, and nothing is printed.
 		return VectorsOutcome{Skipped: "no such file: " + VectorsFile}, nil
-	case errors.Is(err, ErrVectorsFormat):
+	case errors.Is(err, errVectorsFormat):
 		return vectorsSkipped("another format: " + err.Error()), nil
 	case err != nil:
 		return out, fmt.Errorf("import vectors: %w", err)
@@ -272,7 +272,7 @@ func (s *Service) takeVectors(ctx context.Context, repo store.Store, slug, ident
 func readVectorPage(vr *vectorsReader) (page []*conceptVectors, err error) {
 	n := 0
 	for n < sidecarVectorsPage {
-		line, err := vr.Next()
+		line, err := vr.next()
 		if errors.Is(err, io.EOF) {
 			return page, nil
 		}

@@ -48,7 +48,7 @@ func TestHubFileRead(t *testing.T) {
 	servers, err := ReadHubServers(path, hubVars(map[string]string{"CAPSA_TOKEN_WORK": " a token ", "CAPSA_HOME_2": "another"}))
 	require.NoError(t, err)
 	require.Len(t, servers, 2)
-	assert.Equal(t, []string{"work", "home-2"}, Names(servers), "the file's order")
+	assert.Equal(t, []string{"work", "home-2"}, names(servers), "the file's order")
 	assert.Equal(t, "https://capsa.work.example.com", servers[0].URL)
 	assert.Equal(t, "CAPSA_TOKEN_WORK", servers[0].TokenEnv)
 	assert.Equal(t, "a token", servers[0].Token, "the spaces around a token are not the token")
@@ -127,7 +127,7 @@ func TestHubFileRefused(t *testing.T) {
 			path := writeHubFile(t, tt.body)
 			servers, err := ReadHubServers(path, vars)
 			require.Error(t, err)
-			var usage *HubFileError
+			var usage *hubFileError
 			assert.True(t, errors.As(err, &usage), "a usage error: %v", err)
 			assert.Nil(t, servers)
 			for _, want := range tt.wants {
@@ -144,7 +144,7 @@ func TestHubFileRefused(t *testing.T) {
 func TestHubFileMissing(t *testing.T) {
 	_, err := ReadHubServers(filepath.Join(t.TempDir(), "absent.json"), hubVars(nil))
 	require.Error(t, err)
-	var usage *HubFileError
+	var usage *hubFileError
 	assert.True(t, errors.As(err, &usage))
 	assert.Contains(t, err.Error(), ServersFileEnv)
 	assert.Contains(t, err.Error(), "cannot be read")
@@ -188,7 +188,7 @@ func TestHubLine(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			line, err := NewHubLine(tt.hub, tt.address)
-			var usage *HubFileError
+			var usage *hubFileError
 			assert.True(t, errors.As(err, &usage), "the file's own error: %v", err)
 			assert.Equal(t, HubLine{}, line)
 			assert.Contains(t, err.Error(), tt.want)

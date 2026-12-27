@@ -59,7 +59,7 @@ func TestSearchRerankSwitchPerMode(t *testing.T) {
 		require.NoError(t, err)
 	}
 	plain := New(client, fake, slog.New(slog.DiscardHandler), Config{})
-	for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
+	for _, mode := range []string{modeHybrid, ModeVector, ModeWord} {
 		base, err := plain.Search(t.Context(), writer, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: mode})
 		require.NoError(t, err)
 		for _, on := range []bool{true, false} {

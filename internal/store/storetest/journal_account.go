@@ -13,7 +13,7 @@ import (
 // JournalOfAnAccount is the suite of a page narrowed to a session's rows, through the store: the calls of the
 // account — of its sessions and of the tokens made for it — and every row of the bases named, the two ORed and
 // the page's own filters ANDed over them.
-func JournalOfAnAccount(t *testing.T, newStore Factory) {
+func JournalOfAnAccount(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)

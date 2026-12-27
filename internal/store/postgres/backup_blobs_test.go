@@ -44,7 +44,7 @@ func TestABackupCarriesTheBlobsTheFileStoreHolds(t *testing.T) {
 	path, m, err := backupWithFiles(t, home(p), fs)
 	require.NoError(t, err)
 	require.NotNil(t, m.Blobs, "the manifest names the part")
-	assert.Equal(t, []BlobFile{{SHA256: sumOf(inStore), Size: int64(len(inStore))}}, m.Blobs.Files, "and the column's blob is not in it")
+	assert.Equal(t, []blobFile{{SHA256: sumOf(inStore), Size: int64(len(inStore))}}, m.Blobs.Files, "and the column's blob is not in it")
 
 	target := emptyWithExtensions(t)
 	into := localStore(t)
@@ -121,14 +121,14 @@ func TestAPartChangedIsDamaged(t *testing.T) {
 	file, err := os.OpenFile(path, os.O_RDWR, 0)
 	require.NoError(t, err)
 	defer func() { _ = file.Close() }()
-	a, err := ReadArchive(file)
+	a, err := readArchive(file)
 	require.NoError(t, err)
 	changed := rewrite(t, path, func(raw []byte) []byte {
 		raw[len(raw)-1] ^= 0xff
 		return raw
 	})
-	_, err = ReadArchive(mustOpen(t, changed))
-	require.ErrorIs(t, err, ErrDamaged)
+	_, err = readArchive(mustOpen(t, changed))
+	require.ErrorIs(t, err, errDamaged)
 	_ = a
 	_ = m
 }

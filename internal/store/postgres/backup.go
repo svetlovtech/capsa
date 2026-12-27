@@ -73,10 +73,10 @@ const (
 
 var (
 	// ErrNotArchive: the file does not start with an archive's signature, so it is not a backup of capsa.
-	ErrNotArchive = errors.New("is not a backup of capsa: the file does not start with an archive's signature")
+	errNotArchive = errors.New("is not a backup of capsa: the file does not start with an archive's signature")
 	// ErrDamaged: an archive whose bytes are not what its manifest says — a byte changed in the field, or a file cut
 	// short before its last table's end.
-	ErrDamaged = errors.New("the archive is damaged")
+	errDamaged = errors.New("the archive is damaged")
 	// createTable and dropTable read a migration's file for the tables it makes and takes: never from a comment.
 	createTable = regexp.MustCompile(`(?i)\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?([a-z_][a-z0-9_$]*|"[^"\n]+")`)
 	dropTable   = regexp.MustCompile(`(?i)\bdrop\s+table\s+(?:if\s+exists\s+)?([a-z_][a-z0-9_$]*|"[^"\n]+")`)
@@ -115,7 +115,7 @@ type LedgerRow struct {
 }
 
 // TableCount is a table of a database and its rows at the snapshot.
-type TableCount struct {
+type tableCount struct {
 	Name string `json:"name"`
 	Rows int64  `json:"rows"`
 	// Compression is how the table's bytes stand in the archive — tableGzip — and Bytes their length as they stand
@@ -126,7 +126,7 @@ type TableCount struct {
 }
 
 // DatabaseBackup is one database of an archive: what its manifest says of it.
-type DatabaseBackup struct {
+type databaseBackup struct {
 	Name string `json:"name"`
 	// PostgreSQL is the server's version; Extensions are the two the schema needs, with theirs.
 	PostgreSQL string            `json:"postgresql"`
@@ -134,7 +134,7 @@ type DatabaseBackup struct {
 	// Ledger is the ledger as it stood: what made the schema, and what a restore makes it from.
 	Ledger []LedgerRow `json:"ledger"`
 	// Tables are in name order, with their rows; Sequences are their names, in name order.
-	Tables    []TableCount `json:"tables"`
+	Tables    []tableCount `json:"tables"`
 	Sequences []string     `json:"sequences,omitempty"`
 	// Base says the database is a base's own: the registry of the home names it, where the configuration names every
 	// other one. It stands last, and only such an entry carries the key: an installation with no base outside the
@@ -144,7 +144,7 @@ type DatabaseBackup struct {
 
 // BlobFile is one file of an archive's part: the bytes of a blob that a database keeps in the file store, under
 // their sum. The file store knows a file by its sum alone, so one file is carried once, however many rows name it.
-type BlobFile struct {
+type blobFile struct {
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
 }
@@ -153,8 +153,8 @@ type BlobFile struct {
 // database's sequences, one file after the other as they are named, each of its Size. An archive with no such
 // blob carries no part and its manifest has no key: a reader made before the part reads such an archive as it
 // always did, and one that meets a part stands against it as damaged — never a base restored without its files.
-type BlobsPart struct {
-	Files []BlobFile `json:"files"`
+type blobsPart struct {
+	Files []blobFile `json:"files"`
 }
 
 // Manifest is at the head of an archive: the capsa that made it, what it read of each database — the server's
@@ -165,9 +165,9 @@ type Manifest struct {
 	Capsa           Build            `json:"capsa"`
 	EmbeddingsModel string           `json:"embeddings_model,omitempty"`
 	EmbeddingsWidth int              `json:"embeddings_width,omitempty"`
-	Databases       []DatabaseBackup `json:"databases"`
+	Databases       []databaseBackup `json:"databases"`
 	// Blobs names the part of the blobs the file store holds; nil when no blob of the archive stands in one.
-	Blobs *BlobsPart `json:"blobs,omitempty"`
+	Blobs *blobsPart `json:"blobs,omitempty"`
 	// Rows is the sum of every table's.
 	Rows int64 `json:"rows"`
 	// SHA256 is over the manifest with this place held by zeros, and all the data after it.
@@ -188,7 +188,7 @@ type tableBytes struct {
 }
 
 // Archive is an archive read and found whole.
-type Archive struct {
+type archive struct {
 	Manifest Manifest
 	// Bytes is where each database's tables stand, in the manifest's order; Sequences is each one's, as read.
 	Bytes     [][]tableBytes
@@ -213,12 +213,12 @@ type snapshot struct {
 	db   *sql.DB
 	conn *sql.Conn
 	tx   *sql.Tx
-	info DatabaseBackup
+	info databaseBackup
 	// copies is the statement that reads a table, in the manifest's order; seqs the sequences' states.
 	copies []string
 	seqs   []sequence
 	// blobs are the rows whose bytes stand in the file store, by their sum: what the archive's part carries.
-	blobs []BlobFile
+	blobs []blobFile
 }
 
 // baseRow is a row of the registry that names a database of its own: the base, and whether the server has it.
@@ -291,7 +291,7 @@ func (o *archiveOut) closeHead(m *Manifest) error {
 	if _, err := o.file.WriteAt(region, from-int64(o.room)); err != nil {
 		return fmt.Errorf("writing the archive: %w", err)
 	}
-	a := &Archive{Manifest: *m}
+	a := &archive{Manifest: *m}
 	if err := a.walk(o.file, o.n, from); err != nil {
 		return err
 	}
@@ -415,7 +415,7 @@ func BackupWith(ctx context.Context, file *os.File, about About, sources []Sourc
 				return Manifest{}, fmt.Errorf("the blob %s: its row says %d bytes and the file store holds %d", f.SHA256, f.Size, size)
 			}
 		}
-		m.Blobs = &BlobsPart{Files: part}
+		m.Blobs = &blobsPart{Files: part}
 	}
 	out := &archiveOut{file: file}
 	if err := out.openHead(&m); err != nil {
@@ -449,8 +449,8 @@ func Backup(ctx context.Context, file *os.File, about About, sources []Source) (
 // blobsPartOf is the part of the archive: every blob a database read at its snapshot keeps in the file store, one
 // file by its sum — a second row naming the same bytes adds nothing, and one naming another size for them is
 // refused.
-func blobsPartOf(snaps []*snapshot) ([]BlobFile, error) {
-	var part []BlobFile
+func blobsPartOf(snaps []*snapshot) ([]blobFile, error) {
+	var part []blobFile
 	at := make(map[string]int)
 	for _, s := range snaps {
 		for _, b := range s.blobs {
@@ -469,7 +469,7 @@ func blobsPartOf(snaps []*snapshot) ([]BlobFile, error) {
 
 // writeBlob copies a blob's bytes from the file store into the archive, under the digest of it all, and checks
 // them on the way — the length and the sum its row names: a file that is not what its row says ends the backup.
-func writeBlob(ctx context.Context, out *archiveOut, files store.BlobFileStore, f BlobFile) error {
+func writeBlob(ctx context.Context, out *archiveOut, files store.BlobFileStore, f blobFile) error {
 	r, err := files.Open(ctx, f.SHA256)
 	if err != nil {
 		return fmt.Errorf("the blob %s: %w", f.SHA256, err)
@@ -518,7 +518,7 @@ func (s *snapshot) begin(ctx context.Context) error {
 		return fmt.Errorf("%s: the snapshot's transaction: %w", name, mapErr(err))
 	}
 	s.tx = tx
-	s.info = DatabaseBackup{Name: name, PostgreSQL: facts.Version, Extensions: facts.Extensions}
+	s.info = databaseBackup{Name: name, PostgreSQL: facts.Version, Extensions: facts.Extensions}
 	if err := s.readCatalog(ctx); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -578,7 +578,7 @@ func (s *snapshot) readCatalog(ctx context.Context) error {
 		if err := s.tx.QueryRowContext(ctx, `SELECT count(*) FROM `+q).Scan(&rows); err != nil {
 			return fmt.Errorf("counting %s: %w", name, mapErr(err))
 		}
-		s.info.Tables = append(s.info.Tables, TableCount{Name: name, Rows: rows, Compression: tableGzip})
+		s.info.Tables = append(s.info.Tables, tableCount{Name: name, Rows: rows, Compression: tableGzip})
 		s.copies = append(s.copies, `COPY `+q+` TO STDOUT (FORMAT BINARY)`)
 	}
 	if err := s.readSequences(ctx, schema); err != nil {
@@ -600,7 +600,7 @@ func (s *snapshot) readMovedBlobs(ctx context.Context) error {
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var b BlobFile
+		var b blobFile
 		if err := rows.Scan(&b.SHA256, &b.Size); err != nil {
 			return fmt.Errorf("the table blobs: %w", mapErr(err))
 		}
@@ -761,7 +761,7 @@ func carriedTables(rels []relation, schema string) ([]string, error) {
 // ledger holds makes is in the database, and every table of the schema is one they made — schema_migrations
 // aside, which a start makes: a table of another hand would go into a schema no restore makes. No migration renames
 // a table, so a name is read from its CREATE TABLE alone.
-func ledgerHolds(applied []appliedRow, known []Migration, carried []string) error {
+func ledgerHolds(applied []appliedRow, known []migration, carried []string) error {
 	held, err := replayable(applied, known)
 	if err != nil {
 		return err
@@ -845,51 +845,51 @@ func (s *snapshot) copy(ctx context.Context, out *archiveOut, stmt string) (rows
 }
 
 // ReadArchive reads the manifest of the archive in file and checks the file against it: the length of every table
-// inside the file's own, and the digest over it all. A file that is not an archive is ErrNotArchive; one a byte of
-// which was changed, or which was cut short, is ErrDamaged. Nothing is written.
-func ReadArchive(file *os.File) (*Archive, error) {
+// inside the file's own, and the digest over it all. A file that is not an archive is errNotArchive; one a byte of
+// which was changed, or which was cut short, is errDamaged. Nothing is written.
+func readArchive(file *os.File) (*archive, error) {
 	size, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
 		return nil, fmt.Errorf("reading the archive: %w", err)
 	}
 	const headLen = int64(len(archiveMagic) + lenBytes)
 	if size < int64(len(archiveMagic)) {
-		return nil, ErrNotArchive
+		return nil, errNotArchive
 	}
 	head := make([]byte, min(headLen, size))
 	if _, err := file.ReadAt(head, 0); err != nil {
 		return nil, fmt.Errorf("reading the archive: %w", err)
 	}
 	if string(head[:len(archiveMagic)]) != archiveMagic {
-		return nil, ErrNotArchive
+		return nil, errNotArchive
 	}
 	if size < headLen {
-		return nil, fmt.Errorf("%w: cut short in its head", ErrDamaged)
+		return nil, fmt.Errorf("%w: cut short in its head", errDamaged)
 	}
 	n := int64(binary.BigEndian.Uint64(head[len(archiveMagic):])) //nolint:gosec // G115: a length or an offset of the file, never negative
 	const start = headLen
 	if n <= 0 || start+n > size {
-		return nil, fmt.Errorf("%w: cut short in its manifest", ErrDamaged)
+		return nil, fmt.Errorf("%w: cut short in its manifest", errDamaged)
 	}
 	body := make([]byte, n)
 	if _, err := file.ReadAt(body, start); err != nil {
-		return nil, fmt.Errorf("%w: cut short in its manifest", ErrDamaged)
+		return nil, fmt.Errorf("%w: cut short in its manifest", errDamaged)
 	}
 	var m Manifest
 	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, fmt.Errorf("%w: its manifest is not read", ErrDamaged)
+		return nil, fmt.Errorf("%w: its manifest is not read", errDamaged)
 	}
 	if m.Format != archiveFormat && m.Format != archiveFormatBefore {
 		return nil, fmt.Errorf("the archive is of format %d, and this capsa reads %d", m.Format, archiveFormat)
 	}
 	digest, err := hex.DecodeString(m.SHA256)
 	if err != nil {
-		return nil, fmt.Errorf("%w: its manifest names no digest", ErrDamaged)
+		return nil, fmt.Errorf("%w: its manifest names no digest", errDamaged)
 	}
 	if len(digest) != sha256.Size {
-		return nil, fmt.Errorf("%w: its manifest names no digest", ErrDamaged)
+		return nil, fmt.Errorf("%w: its manifest names no digest", errDamaged)
 	}
-	a := &Archive{Manifest: m}
+	a := &archive{Manifest: m}
 	if err := a.walk(file, size, start+n); err != nil {
 		return nil, err
 	}
@@ -901,7 +901,7 @@ func ReadArchive(file *os.File) (*Archive, error) {
 
 // walk goes through the data by the manifest's word: every table's length is inside the file, every sequence's
 // state is there, and nothing stands after the last. It reads lengths alone, not the bytes.
-func (a *Archive) walk(file *os.File, size, off int64) error {
+func (a *archive) walk(file *os.File, size, off int64) error {
 	var b [seqBytes]byte
 	a.Bytes = make([][]tableBytes, 0, len(a.Manifest.Databases))
 	a.Sequences = make([][]sequence, 0, len(a.Manifest.Databases))
@@ -909,7 +909,7 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 		tables := make([]tableBytes, 0, len(d.Tables))
 		for _, t := range d.Tables {
 			if off+lenBytes > size {
-				return fmt.Errorf("%w: cut short before the table %s", ErrDamaged, t.Name)
+				return fmt.Errorf("%w: cut short before the table %s", errDamaged, t.Name)
 			}
 			if _, err := file.ReadAt(b[:lenBytes], off); err != nil {
 				return fmt.Errorf("reading the archive: %w", err)
@@ -917,7 +917,7 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 			length := binary.BigEndian.Uint64(b[:lenBytes])
 			off += lenBytes
 			if length > uint64(size-off) { //nolint:gosec // G115: a length or an offset of the file, never negative
-				return fmt.Errorf("%w: cut short inside the table %s", ErrDamaged, t.Name)
+				return fmt.Errorf("%w: cut short inside the table %s", errDamaged, t.Name)
 			}
 			tables = append(tables, tableBytes{Off: off, Len: int64(length)}) //nolint:gosec // G115: a length or an offset of the file, never negative
 			off += int64(length)                                              //nolint:gosec // G115: set against the bytes that are left on the line before
@@ -925,7 +925,7 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 		seqs := make([]sequence, 0, len(d.Sequences))
 		for _, name := range d.Sequences {
 			if off+seqBytes > size {
-				return fmt.Errorf("%w: cut short before the sequence %s", ErrDamaged, name)
+				return fmt.Errorf("%w: cut short before the sequence %s", errDamaged, name)
 			}
 			if _, err := file.ReadAt(b[:seqBytes], off); err != nil {
 				return fmt.Errorf("reading the archive: %w", err)
@@ -940,26 +940,26 @@ func (a *Archive) walk(file *os.File, size, off int64) error {
 		start := off
 		for _, f := range p.Files {
 			if f.Size < 0 || f.Size > size-off {
-				return fmt.Errorf("%w: cut short inside the part of the blobs", ErrDamaged)
+				return fmt.Errorf("%w: cut short inside the part of the blobs", errDamaged)
 			}
 			off += f.Size
 		}
 		a.Blobs = tableBytes{Off: start, Len: off - start}
 	}
 	if off < size {
-		return fmt.Errorf("%w: %d bytes stand after its last table", ErrDamaged, size-off)
+		return fmt.Errorf("%w: %d bytes stand after its last table", errDamaged, size-off)
 	}
 	return nil
 }
 
 // digest sets the manifest's against the digest of the archive as the file stands.
-func (a *Archive) digest(file *os.File, body []byte, from, size int64, want []byte) error {
+func (a *archive) digest(file *os.File, body []byte, from, size int64, want []byte) error {
 	got, err := a.digestOf(file, body, from, size)
 	if err != nil {
 		return err
 	}
 	if !bytes.Equal(got, want) {
-		return fmt.Errorf("%w: its bytes differ from the digest of its manifest", ErrDamaged)
+		return fmt.Errorf("%w: its bytes differ from the digest of its manifest", errDamaged)
 	}
 	return nil
 }
@@ -968,12 +968,12 @@ func (a *Archive) digest(file *os.File, body []byte, from, size int64, want []by
 // sequence after it — a table's as the copy wrote them, through its compression —, and answers the sum; the backup
 // takes it from the file it wrote, and the restore sets the manifest's against it. The length words before the
 // tables are not summed: walk has checked each against the file's size.
-func (a *Archive) digestOf(file *os.File, body []byte, from, size int64) ([]byte, error) {
+func (a *archive) digestOf(file *os.File, body []byte, from, size int64) ([]byte, error) {
 	// The digest stands in the manifest as the text of its field, where head held the zeros: found by its last
 	// occurrence, as it was placed.
 	at := bytes.LastIndex(body, []byte(a.Manifest.SHA256))
 	if at < 0 {
-		return nil, fmt.Errorf("%w: its manifest names no digest", ErrDamaged)
+		return nil, fmt.Errorf("%w: its manifest names no digest", errDamaged)
 	}
 	h := sha256.New()
 	patched := bytes.Clone(body)
@@ -1004,7 +1004,7 @@ func (a *Archive) digestOf(file *os.File, body []byte, from, size int64) ([]byte
 		off = a.Blobs.Off + a.Blobs.Len
 	}
 	if off != size {
-		return nil, fmt.Errorf("%w: %d bytes stand after its last table", ErrDamaged, size-off)
+		return nil, fmt.Errorf("%w: %d bytes stand after its last table", errDamaged, size-off)
 	}
 	return h.Sum(nil), nil
 }
@@ -1025,7 +1025,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // itself where the manifest names no compression, the section through gzip where it names it. The second answer
 // is called when the bytes were read to their end: it refuses a stream that ends before the length the manifest
 // names, with bytes of the file after it. A compression this capsa does not read is refused by name.
-func tableReader(file *os.File, t TableCount, b tableBytes) (io.Reader, func() error, error) {
+func tableReader(file *os.File, t tableCount, b tableBytes) (io.Reader, func() error, error) {
 	section := io.NewSectionReader(file, b.Off, b.Len)
 	if t.Compression == "" {
 		return section, func() error { return nil }, nil
@@ -1038,26 +1038,26 @@ func tableReader(file *os.File, t TableCount, b tableBytes) (io.Reader, func() e
 	br := bufio.NewReader(c)
 	z, err := gzip.NewReader(br)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: the table %s: %w", ErrDamaged, t.Name, err)
+		return nil, nil, fmt.Errorf("%w: the table %s: %w", errDamaged, t.Name, err)
 	}
 	return z, func() error {
 		// gzip reads ahead of a stream's end: what the buffer holds beyond it is not the stream's.
 		if c.n-int64(br.Buffered()) != b.Len {
-			return fmt.Errorf("%w: the table %s: its compressed bytes end before the length the manifest names", ErrDamaged, t.Name)
+			return fmt.Errorf("%w: the table %s: its compressed bytes end before the length the manifest names", errDamaged, t.Name)
 		}
 		return nil
 	}, nil
 }
 
-// sumTable sums a table's bytes into the digest as the copy wrote them, and answers ErrDamaged for a stream that is
+// sumTable sums a table's bytes into the digest as the copy wrote them, and answers errDamaged for a stream that is
 // not read: cut short, corrupted, or ending before the length the manifest names.
-func sumTable(file *os.File, h hash.Hash, t TableCount, b tableBytes) error {
+func sumTable(file *os.File, h hash.Hash, t tableCount, b tableBytes) error {
 	r, end, err := tableReader(file, t, b)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(h, r); err != nil {
-		return fmt.Errorf("%w: the table %s: %w", ErrDamaged, t.Name, err)
+		return fmt.Errorf("%w: the table %s: %w", errDamaged, t.Name, err)
 	}
 	return end()
 }

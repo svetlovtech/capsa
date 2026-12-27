@@ -119,7 +119,7 @@ func TestReleaseCarriesAHandoffAndTheNextClaimReadsIt(t *testing.T) {
 	audit = auditEntries(t, f.repo)
 	assert.Equal(t, releases, rowsOf(audit, "task.release", taskPathA), "no row")
 	assert.Equal(t, notes, rowsOf(audit, store.ActionTaskNote, taskPathA), "no note")
-	page, err := svc.ListTaskNotes(t.Context(), b, f.slug, taskPathA, TaskNotesInput{})
+	page, err := svc.listTaskNotes(t.Context(), b, f.slug, taskPathA, TaskNotesInput{})
 	require.NoError(t, err)
 	assert.Len(t, page, 2, "the journal is as the claim read it")
 
@@ -192,7 +192,7 @@ func versionOfRow(t *testing.T, row *store.AuditEntry) int {
 // mustNotes is the task's journal.
 func mustNotes(t *testing.T, svc *Service, tok *store.Token, conceptPath string) []store.TaskNote {
 	t.Helper()
-	notes, err := svc.ListTaskNotes(t.Context(), tok, "kb", conceptPath, TaskNotesInput{})
+	notes, err := svc.listTaskNotes(t.Context(), tok, "kb", conceptPath, TaskNotesInput{})
 	require.NoError(t, err)
 	return notes
 }

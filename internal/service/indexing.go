@@ -95,7 +95,7 @@ func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, to
 // It runs on the store the concept was written to (repo): a concept's id is its database's alone.
 func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID int64) error {
 	if s.embed == nil {
-		return ErrNoEmbeddings
+		return errNoEmbeddings
 	}
 	pending, err := repo.ListPendingChunksOf(ctx, conceptID, s.chunkIdentity())
 	if err != nil {
@@ -153,7 +153,7 @@ type IndexResult struct {
 
 // Class is why the first refused chunk was refused: one of the classes the client names its failures
 // by (embed.Classify), "" when nothing was. A class and never a message.
-func (r *IndexResult) Class() embed.FailureClass { return embed.Classify(r.First) }
+func (r *IndexResult) class() embed.FailureClass { return embed.Classify(r.First) }
 
 // refuse counts a chunk the provider would not take.
 func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
@@ -247,7 +247,7 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 // status answers it (ProviderFailure) until a pass embeds everything it tries. A pass the caller cut
 // short is not finished, unless it refused a chunk before the cut.
 func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) {
-	class := pass.Class()
+	class := pass.class()
 	if class == "" && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return
 	}
@@ -308,7 +308,7 @@ func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Chunks, page
 // indexBatch is one step of a pass: the batch of pending chunks after the cursor, in the listing's order.
 func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, after store.ChunkKey) (indexStep, error) {
 	if s.embed == nil {
-		return indexStep{}, ErrNoEmbeddings
+		return indexStep{}, errNoEmbeddings
 	}
 	if batch <= 0 {
 		batch = defaultBatch

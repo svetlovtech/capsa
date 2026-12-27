@@ -67,7 +67,7 @@ func TestAPrunedVersionAnswersAsAnUnknownOneOnEveryRead(t *testing.T) {
 
 	gone, more, err := f.svc.PruneVersions(ctx, 3)
 	require.NoError(t, err)
-	assert.Equal(t, []VersionPrune{{Count: 2}}, gone, "the home's database: an empty slug, where many bases stand, and how many went")
+	assert.Equal(t, []versionPrune{{Count: 2}}, gone, "the home's database: an empty slug, where many bases stand, and how many went")
 	assert.False(t, more, "one statement was the whole pass")
 	assert.Equal(t, []int{5, 4, 3}, versionNumbers(t, f.svc, tok, f.slug, path), "the newest three, the current one among them")
 
@@ -116,7 +116,7 @@ func TestThePassOfTheVersionsRunsInEveryDatabase(t *testing.T) {
 	// With the setting on the base is in a database of its own: the pass runs there too, once a statement.
 	gone, more, err = svc.PruneVersions(ctx, 3)
 	require.NoError(t, err)
-	assert.Equal(t, []VersionPrune{{Slug: "agent", Count: 2}, {Slug: b.Slug, Count: 2}}, gone, "the home's first, then the base's own")
+	assert.Equal(t, []versionPrune{{Slug: "agent", Count: 2}, {Slug: b.Slug, Count: 2}}, gone, "the home's first, then the base's own")
 	assert.False(t, more)
 	assert.Equal(t, []int{5, 4, 3}, versionNumbers(t, svc, writer, "agent", "notes/a"))
 	assert.Equal(t, []int{5, 4, 3}, versionNumbers(t, svc, writer, b.Slug, "notes/five"), "pruned in the database of its own")
@@ -145,7 +145,7 @@ func TestThePassNamesEachBaseAndSaysWhenMoreStand(t *testing.T) {
 
 	gone, more, err := svc.PruneVersions(t.Context(), 3)
 	require.NoError(t, err)
-	assert.Equal(t, []VersionPrune{{Slug: "", Count: 2}, {Slug: "a", Count: 1}, {Slug: "d", Count: store.VersionPrunePage}}, gone)
+	assert.Equal(t, []versionPrune{{Slug: "", Count: 2}, {Slug: "a", Count: 1}, {Slug: "d", Count: store.VersionPrunePage}}, gone)
 	assert.True(t, more, "the last statement came back full")
 
 	made["b_d_da1b528"].(*pruneStore).n = store.VersionPrunePage - 1

@@ -9,7 +9,7 @@ import (
 
 // rewriter walks the text of one note outside its code: fenced blocks and inline code are left as they are.
 type rewriter struct {
-	ix *Index
+	ix *index
 	st *Stats
 	// tags are the tags the note's body held, each once.
 	tags map[string]bool
@@ -136,7 +136,7 @@ func (r *rewriter) line(s string) string {
 func (r *rewriter) link(inner string) string {
 	target, alias := splitAlias(inner)
 	name, anchor, _ := strings.Cut(target, "#")
-	p, ambiguous, ok := r.ix.Resolve(name)
+	p, ambiguous, ok := r.ix.resolve(name)
 	if !ok {
 		r.st.LinksUnresolved++
 		return ""
