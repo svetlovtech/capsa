@@ -221,7 +221,43 @@ func (h *Handler) transition(w http.ResponseWriter, r *http.Request, run func(co
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee})
+	httpx.WriteJSON(w, http.StatusOK, transitionView(v))
+}
+
+// transitionView is a transition's answer: the fields every transition names, the addressee and the receipt.
+func transitionView(v *service.ConceptView) taskTransitionView {
+	return taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee,
+		Receipt: v.Receipt, ReceiptReason: v.ReceiptReason}
+}
+
+// ReceiptTask is the addressee's answer to an assign: seen, or declined with a reason — the receipt of the
+// task_update tool's two acts, in the shape of the other transitions. The addressee's token alone writes it; the
+// reason is the file's and reaches no audit row.
+func (h *Handler) ReceiptTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req taskReceiptBody
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if req.Path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the task's path")
+		return
+	}
+	if req.Receipt == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the receipt: seen, or declined with a reason")
+		return
+	}
+	v, err := h.svc.ReceiptTask(r.Context(), actorToken(r), slug, req.Path, req.Receipt, req.Reason)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, transitionView(v))
 }
 
 func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +281,7 @@ func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Assign: v.Assignee})
+	httpx.WriteJSON(w, http.StatusOK, transitionView(v))
 }
 
 // ReleaseTask gives a claimed task back; the body may carry a handoff — where the holder stopped and

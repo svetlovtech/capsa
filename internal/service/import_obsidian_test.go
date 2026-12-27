@@ -97,7 +97,7 @@ func vaultLinkLines(t *testing.T, svc *Service, slug string) []string {
 }
 
 func TestConvertVaultGolden(t *testing.T) {
-	b, lint, secrets, vst, err := convertVault(goldenPath(t, goldenVault), ImportOptions{From: FromObsidian})
+	b, lint, secrets, vst, err := convertVault(t.Context(), goldenPath(t, goldenVault), ImportOptions{From: FromObsidian})
 	require.NoError(t, err)
 	require.Zero(t, secrets, "the golden vault holds no line that looks like a secret")
 

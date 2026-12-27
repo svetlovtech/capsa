@@ -3,7 +3,7 @@
 // (docs/plugins-contract.md §5): it imports the sdk, okf, the doors that mount its tools, its routes and its
 // passes (internal/mcp, internal/api, internal/worker) and — while the domain stands in the service — the
 // service and the store's types it answers with, and never a sibling plugin. Its rule on the Task type, its
-// five tools, its seventeen routes and its two passes are what it brings; the tools' rows are built for the
+// five tools, its eighteen routes and its two passes are what it brings; the tools' rows are built for the
 // door at the mount, the routes' rows for the door at the table's every build, and the passes' rows for the
 // door that owns the worker's list.
 package tasks

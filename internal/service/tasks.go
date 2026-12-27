@@ -136,6 +136,10 @@ type TaskView struct {
 	Rank int64 `json:"rank"`
 	// Assign is the task's addressee — a login — and absent when the task is addressed to nobody.
 	Assign string `json:"assign,omitempty"`
+	// Receipt is the addressee's answer to the assign — seen or declined — and absent without one; ReceiptReason is
+	// why it was declined, with a decline alone: the assigner reads the answer where the task stands.
+	Receipt       string `json:"receipt,omitempty"`
+	ReceiptReason string `json:"receipt_reason,omitempty"`
 	// Bundle is the bundle the task is in, named by a listing over every bundle alone: one bundle's listing
 	// and the board's cards know it already.
 	Bundle string `json:"bundle,omitempty"`

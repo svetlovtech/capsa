@@ -77,7 +77,9 @@ type urlVerdict struct{ said string }
 // checkURLs asks every external URL the concepts carry — once each, eight at a time — and reports, on every line
 // a URL is written on, those that do not answer or answer 404, 410 or a 5xx. A 401, a 403, a 429 and a redirect
 // that ends well are answers: the client follows a redirect itself, and what a URL redirects to is never written.
-func (l *linter) checkURLs() {
+// The asks are under ctx: one that ends cancels every ask in flight, and none is started after it — the report then
+// says nothing of the rule.
+func (l *linter) checkURLs(ctx context.Context) {
 	if len(l.urls) == 0 {
 		return
 	}
@@ -93,15 +95,22 @@ func (l *linter) checkURLs() {
 	free := make(chan struct{}, urlConcurrency)
 	var wg sync.WaitGroup
 	for i, key := range keys {
-		wg.Add(1)
-		free <- struct{}{}
-		go func() {
-			defer wg.Done()
+		// An ask takes a seat, or is not made when the lint's context has ended while it waited for one.
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case free <- struct{}{}:
+		}
+		wg.Go(func() {
 			defer func() { <-free }()
-			verdicts[i] = askURL(l.urlClient, key)
-		}()
+			verdicts[i] = askURL(ctx, l.urlClient, key)
+		})
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return
+	}
 	for _, p := range l.urls {
 		if v := verdicts[at[p.key]]; v.said != "" {
 			what := "the link"
@@ -113,12 +122,12 @@ func (l *linter) checkURLs() {
 	}
 }
 
-// askURL asks one URL by HEAD and, on 405 or 501, by GET. The error of a request is read by its class alone: a
-// timeout, or anything else that keeps an answer from coming.
-func askURL(c *http.Client, key string) urlVerdict {
-	status, err := requestURL(c, http.MethodHead, key)
+// askURL asks one URL, under ctx, by HEAD and, on 405 or 501, by GET. The error of a request is read by its
+// class alone: a timeout, or anything else that keeps an answer from coming.
+func askURL(ctx context.Context, c *http.Client, key string) urlVerdict {
+	status, err := requestURL(ctx, c, http.MethodHead, key)
 	if err == nil && (status == http.StatusMethodNotAllowed || status == http.StatusNotImplemented) {
-		status, err = requestURL(c, http.MethodGet, key)
+		status, err = requestURL(ctx, c, http.MethodGet, key)
 	}
 	if err != nil {
 		if timedOut(err) {
@@ -132,9 +141,10 @@ func askURL(c *http.Client, key string) urlVerdict {
 	return urlVerdict{}
 }
 
-// requestURL makes one request under the ask's own timeout. A body is dropped unread: nothing of an answer is kept.
-func requestURL(c *http.Client, method, key string) (int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), urlAskTimeout)
+// requestURL makes one request under the caller's context and the ask's own timeout. A body is dropped unread:
+// nothing of an answer is kept.
+func requestURL(ctx context.Context, c *http.Client, method, key string) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, urlAskTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, key, http.NoBody)
 	if err != nil {

@@ -26,6 +26,7 @@ var tasksPairs = []string{
 	"POST /bundles/{slug}/tasks/renew",
 	"POST /bundles/{slug}/tasks/complete",
 	"POST /bundles/{slug}/tasks/fail",
+	"POST /bundles/{slug}/tasks/receipt",
 	"POST /bundles/{slug}/tasks/release",
 	"POST /bundles/{slug}/tasks/cancel",
 	"POST /bundles/{slug}/tasks/reopen",
@@ -43,6 +44,7 @@ var tasksPaths = []string{
 	"/api/v1/bundles/{slug}/tasks/renew",
 	"/api/v1/bundles/{slug}/tasks/complete",
 	"/api/v1/bundles/{slug}/tasks/fail",
+	"/api/v1/bundles/{slug}/tasks/receipt",
 	"/api/v1/bundles/{slug}/tasks/release",
 	"/api/v1/bundles/{slug}/tasks/cancel",
 	"/api/v1/bundles/{slug}/tasks/reopen",
@@ -81,7 +83,7 @@ func TestTheTasksRowsAreThePluginsAtTheirPlace(t *testing.T) {
 			have = append(have, rt.method+" "+rt.pattern)
 		}
 	}
-	assert.Equal(t, tasksPairs, have, "seventeen rows, in the table's order")
+	assert.Equal(t, tasksPairs, have, "eighteen rows, in the table's order")
 
 	first, last := tasksSpan(t, rows)
 	require.GreaterOrEqual(t, first, 1, "the review's lines stand before")
@@ -106,7 +108,7 @@ func TestTheTasksRowsAreThePluginsAtTheirPlace(t *testing.T) {
 			t.Fatalf("%s %s: neither on /api/v1 nor the console's", rt.method, rt.pattern)
 		}
 	}
-	assert.Equal(t, 12, both, "twelve on both APIs")
+	assert.Equal(t, 13, both, "thirteen on both APIs")
 	assert.Equal(t, 5, console, "five on the console alone")
 	assert.Equal(t, store.ScopeRead, rows[first].scope, "a listing is a read")
 }

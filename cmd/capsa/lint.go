@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -164,7 +165,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 	if checkURLs {
 		urls = &http.Client{Timeout: urlAskTimeout}
 	}
-	report, err := lintScanned(dir, b, urls)
+	report, err := lintScanned(cmd.Context(), dir, b, urls)
 	if err != nil {
 		return err
 	}
@@ -173,7 +174,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 		h := okf.HygieneOf(dir, &report.LintReport, okf.FactsOf(b.Concepts))
 		return printWithHygiene(cmd.OutOrStdout(), format, report, h, directoryReport{LintReport: report, Hygiene: h}, strict)
 	}
-	report, applied, err := fixDirectory(dir, exclude, report, yes, urls)
+	report, applied, err := fixDirectory(cmd.Context(), dir, exclude, report, yes, urls)
 	if err != nil {
 		return err
 	}
@@ -182,7 +183,7 @@ func lintDirectory(cmd *cobra.Command, dir string, exclude []string, format stri
 
 // fixDirectory applies the fixes of a directory's report. Without yes nothing
 // is written: `applied` is the plan and the report is the one linted.
-func fixDirectory(dir string, exclude []string, report *service.LintReport, yes bool, urls *http.Client) (*service.LintReport, []string, error) {
+func fixDirectory(ctx context.Context, dir string, exclude []string, report *service.LintReport, yes bool, urls *http.Client) (*service.LintReport, []string, error) {
 	rt, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint: %w", err)
@@ -210,7 +211,7 @@ func fixDirectory(dir string, exclude []string, report *service.LintReport, yes 
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint: %w", err)
 	}
-	after, err := lintScanned(dir, b, urls)
+	after, err := lintScanned(ctx, dir, b, urls)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -264,8 +265,10 @@ func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, ye
 // urlAskTimeout is how long --check-urls waits for one URL to answer.
 const urlAskTimeout = 10 * time.Second
 
-func lintScanned(source string, b *okf.Bundle, urls *http.Client) (*service.LintReport, error) {
-	rep, err := okf.LintBundle(b, okf.LintOptions{URLClient: urls})
+// lintScanned is the lint of a directory; a URL --check-urls asks is asked under the command's context, so a
+// command that is interrupted ends its asks.
+func lintScanned(ctx context.Context, source string, b *okf.Bundle, urls *http.Client) (*service.LintReport, error) {
+	rep, err := okf.LintBundleWithContext(ctx, b, okf.LintOptions{URLClient: urls})
 	if err != nil {
 		return nil, fmt.Errorf("lint: %w", err)
 	}

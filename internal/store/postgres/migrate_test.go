@@ -22,7 +22,7 @@ func TestCopyBaseCarriesEveryRowAsItStood(t *testing.T) {
 	s, db, dsn := openedURL(t)
 	ctx := t.Context()
 	pg := emptyWithExtensions(t)
-	templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+	templateAtHead(t, pg, home(pg))
 	const name = "b_copybase"
 	require.NoError(t, s.CreateDatabase(ctx, name, store.TemplateDatabase))
 	t.Cleanup(func() {
@@ -190,7 +190,7 @@ func migrateFixture(t *testing.T) (s *Store, db *sql.DB, dsn, name string, open 
 	s, db, dsn = openedURL(t)
 	ctx := t.Context()
 	pg := emptyWithExtensions(t)
-	templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+	templateAtHead(t, pg, home(pg))
 	name = store.DatabaseName("b1", "one")
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)

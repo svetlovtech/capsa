@@ -310,7 +310,7 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 		"GET /bundles/{slug}/export",
 		"POST /bundles/{slug}/tasks", "POST /bundles/{slug}/tasks/claim", "POST /bundles/{slug}/tasks/claim-next",
 		"POST /bundles/{slug}/tasks/renew", "POST /bundles/{slug}/tasks/complete", "POST /bundles/{slug}/tasks/fail",
-		"POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel", "POST /bundles/{slug}/tasks/reopen",
+		"POST /bundles/{slug}/tasks/release", "POST /bundles/{slug}/tasks/cancel", "POST /bundles/{slug}/tasks/reopen", "POST /bundles/{slug}/tasks/receipt",
 		"POST /bundles/{slug}/tasks/reorder", "POST /bundles/{slug}/tasks/notes", "POST /bundles/{slug}/tasks/edit",
 		"POST /bundles/{slug}/tasks/move", "POST /bundles/{slug}/restore/{path...}",
 	} {
