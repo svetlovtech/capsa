@@ -125,7 +125,7 @@ func (s *snapshot) sumSource(rt *os.Root, rel string, d fs.DirEntry) {
 }
 
 // all is every file of the walk under its hash: the Markdown and the sources.
-func (s snapshot) all() map[string]string {
+func (s *snapshot) all() map[string]string {
 	out := maps.Clone(s.sums)
 	for p, f := range s.srcs {
 		out[p] = f.sum
