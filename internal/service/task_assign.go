@@ -14,6 +14,12 @@ import (
 // its own.
 const LoginMine = "mine"
 
+// LoginUnassigned is the other reserved value of task_list's assignee: it asks for the tasks addressed to NOBODY —
+// whoever asks may claim them. It is a scope of the listing, as mine is, and never a login: the caller's account is
+// not asked, and a token of the installation may ask by it. In the page's cursor it stands in the addressee's place,
+// so a page of the unassigned is continued as its own listing and refused by any other.
+const LoginUnassigned = "unassigned"
+
 // AssignTask sets or clears the addressee of a task: a login sets it, an empty string clears it. The login
 // is judged as a new task's is — an account the installation has, and one that holds a grant on the bundle —,
 // or ErrInvalidTask naming it; nothing is written. The write is the one every concept takes (PutConcept), under

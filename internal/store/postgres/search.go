@@ -276,8 +276,10 @@ const (
 // form alone (normWordsOfTerm): the stems a term would gain beside its own in the word search are not
 // alternatives here, and the index the migration 0017 builds over that column answers the <% operator. The
 // normalisation off, the column stands empty and nothing is answered: the fallback reads no chunk's text and no
-// index of it. A chunk that waits for its normalised words is not among the answers. The score is the
-// similarity, 0 to 1.
+// index of it. A chunk that waits for its normalised words is not among the answers: one without words, and one
+// whose words another rule made — the rule before an upgrade's, or the rule after a rollback's — whose words stand
+// populated. The statement asks of the chunks of the store's rule alone, the rule the query is made by, as
+// aChunkWaits counts a chunk of another rule as waiting. The score is the similarity, 0 to 1.
 func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter) ([]store.Hit, error) {
 	if !s.norm || !hasTerm(text) {
 		return nil, nil
@@ -292,7 +294,9 @@ func (s *Store) SearchSimilar(ctx context.Context, text string, f *store.Filter)
 	q := &stmt{}
 	query := q.param(s.normWordsOfTerm(text))
 	similarity := `word_similarity(` + query + `, k.text_norm)`
-	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm`
+	// The rule is a bound parameter, beside the operator: a chunk of another rule is never a candidate, whatever its
+	// words hold — the query and the column's words must come from one normaliser.
+	q.sql = hitColumns + similarity + rankedFrom + ` WHERE ` + query + ` <% k.text_norm AND k.norm_rule = ` + q.param(int16(s.normRule))
 	s.filter(q, f, allowed)
 	q.add(` ORDER BY ` + similarity + ` DESC, ` + theRowKey + ` LIMIT ` + strconv.Itoa(similarLimit))
 	hits, err := s.similarStatement(ctx, q)

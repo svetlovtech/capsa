@@ -693,6 +693,8 @@ type TypedQuery struct {
 	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
 	// named; empty asks for every task, whatever its addressee.
 	Assignee string
+	// Unassigned keeps the tasks addressed to nobody — the column is NULL; Assignee stays empty beside it.
+	Unassigned bool
 	// Limit caps the page (0 and less: 50).
 	Limit int
 }

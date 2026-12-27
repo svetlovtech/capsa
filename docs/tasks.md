@@ -126,7 +126,12 @@ in [mcp.md](mcp.md), the contract that wins if the two differ.
 - `task_list` takes `assignee`: a login, or `mine` for the account the token
   was made for (`user_login` of `memory_whoami`); from a token of the
   installation, made for no account, `mine` answers an empty page — nothing
-  is addressed to an account the caller has none of. `mine` is reserved: `capsa user add` makes no account under it, nor
+  is addressed to an account the caller has none of. `unassigned` lists the
+  tasks addressed to nobody — whoever asks may claim them: in one bundle with
+  `bundle`, or over every bundle the token reads without it, as `mine` does;
+  no account is consulted, so a token of the installation asks by it too, and
+  its page's cursor is bound to the word as to an addressee's — continued by
+  that listing alone, refused by any other. `mine` is reserved: `capsa user add` makes no account under it, nor
   does the start's assertion of `CAPSA_ADMIN_LOGIN` — refused with the reason — for the
   alias could not be told from such an account. With `assignee` and no
   `bundle` the listing runs over every bundle the

@@ -22,7 +22,7 @@ const taskListSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string", "description": "The bundle to list; leave out only with assignee"},
-    "assignee": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{1,64}$", "description": "The account the tasks are addressed to: a login, or mine for the account your token was made for. With it, and no bundle: every bundle you read, by slug"},
+    "assignee": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9._@-]{1,64}$", "description": "The account the tasks are addressed to: a login, or mine for the account your token was made for; unassigned: the tasks addressed to nobody. With it, and no bundle: every bundle you read, by slug"},
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Tasks per page, 1 to 200; default 50"},
