@@ -42,14 +42,8 @@ func TestABaseInItsOwnDatabaseIsDeletedWithIt(t *testing.T) {
 		Settings: []byte(`{}`), Database: name}, nil)
 	require.NoError(t, err)
 	require.Equal(t, name, row.Database)
-	opener := func(_ context.Context, database string) (store.Store, error) {
-		other, err := postgres.InDatabase(dsn, database)
-		if err != nil {
-			return nil, err
-		}
-		return teststore.StoreOnDSN(t, other), nil
-	}
-	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: opener})
+	// The opener is the store's own open on the base's address, the one the other tests of a base's database take.
+	svc := New(home, nil, slog.New(slog.DiscardHandler), Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
 	st, err := svc.storeOf(ctx, row)
 	require.NoError(t, err, "opened at the first request: the ledger runs in the base's database")
 	_, err = st.StoreBundle(ctx, &store.Bundle{ID: row.ID, Slug: row.Slug, Title: row.Title, OKFVersion: row.OKFVersion, Settings: row.Settings}, nil)

@@ -121,7 +121,7 @@ closes on merge.
 1. Fork, branch from `main` (`feat/short-name`), commit, push.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the
    user, not what the diff contains.
-3. CI (`.github/workflows/ci.yml`) must be green. It runs fourteen jobs; when
+3. CI (`.github/workflows/ci.yml`) must be green. It runs fifteen jobs; when
    one is red, this is what it ran and what to do:
 
    - `lint` — `go mod tidy` leaves no diff, `go vet`, `gofmt` and `goimports`
@@ -134,6 +134,9 @@ closes on merge.
      (`timeout-minutes: 30`); no test of the stores skipped, and the coverage
      gate at 70 %: run the test it names with a server configured, and add a
      test when the total fell.
+   - `console` — the console's own tests, `npm ci` and `npm test` in
+     `internal/adminui/ui` on Node 22 (nothing of the page is built there):
+     run `npm test` there and fix what it names.
    - `thirdparty` — the licence of every bundled module and its NOTICE file: a
      new dependency gets its signature in `scripts/thirdparty.sh` and its NOTICE
      under `docs/licenses/notices/`.

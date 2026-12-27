@@ -121,4 +121,7 @@ func (s *Server) Service() *service.Service { return s.svc }
 var (
 	ReadOnly = readOnly
 	Additive = additive
+	// CutMarker ends a text the byte budget shortened, saying how many bytes were left out: the one marker of the
+	// door's answers, for a plugin's handler too.
+	CutMarker = cutMarker
 )

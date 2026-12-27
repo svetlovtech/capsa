@@ -25,10 +25,10 @@ func TestTheTasksPluginConforms(t *testing.T) {
 	sdctest.Conform(t, New())
 }
 
-// The plugin's routes are seventeen rows for the door it is handed — a zero door's, whose handlers are
+// The plugin's routes are eighteen rows for the door it is handed — a zero door's, whose handlers are
 // method values and never a call — as the admin API lists them.
-func TestTheTasksRoutesAreSeventeenRowsForTheDoor(t *testing.T) {
-	assert.Len(t, New().Routes(&api.Handler{}), 17)
+func TestTheTasksRoutesAreEighteenRowsForTheDoor(t *testing.T) {
+	assert.Len(t, New().Routes(&api.Handler{}), 18)
 }
 
 // The plugin's one rule is the Task's, and it is the core's rule spelled again: the table of the types'

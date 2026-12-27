@@ -1,11 +1,12 @@
 # CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
-# goes to Codecov), govulncheck, the licences of the bundled modules, a
-# cross-platform build matrix, the packages tested without a server on
-# Windows, macOS and Linux, the GoReleaser config and an end-to-end smoke
-# test — the definition of done of AGENTS.md §7 — shellcheck over the shell
-# scripts, the hygiene of a pull request, the links of the documentation, the
-# registry entry against its schema, the unit tests of the scripts the
-# workflows run, the fuzzing of okf and the build on the latest stable Go.
+# goes to Codecov), the console's own tests, govulncheck, the licences of the
+# bundled modules, a cross-platform build matrix, the packages tested without
+# a server on Windows, macOS and Linux, the GoReleaser config and an
+# end-to-end smoke test — the definition of done of AGENTS.md §7 — shellcheck
+# over the shell scripts, the hygiene of a pull request, the links of the
+# documentation, the registry entry against its schema, the unit tests of the
+# scripts the workflows run, the fuzzing of okf and the build on the latest
+# stable Go.
 # Runs on every push to main and every pull request; a newer push cancels the
 # older run.
 name: CI
@@ -189,6 +190,49 @@ jobs:
           name: suite-json
           path: suite.json
           retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # The console's own tests: the Node tests of internal/adminui/ui (npm test,
+  # node --test), on the Node the page is built with. Until here they ran only
+  # through prebuild on a developer's machine, and what CI held of the page
+  # was the Go side alone — the Test job's TestBundleMatchesItsSources, the
+  # committed bundle against its sources: a red console test was red nowhere
+  # until a developer built. The job tests and builds nothing: the bundle in
+  # internal/adminui/static/ stays a developer's act (npm run build, AGENTS.md
+  # §3), and its test stays the Test job's.
+  # -------------------------------------------------------------------------
+  console:
+    name: Console tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: internal/adminui/ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # v7.2.0: looked up on 2026-12-27 at the action's releases page.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 5
+        with:
+          # The Node the page is built with (AGENTS.md §3, Vite).
+          node-version: 22
+          # The cache of npm, keyed by the page's lock file alone.
+          cache: npm
+          cache-dependency-path: internal/adminui/ui/package-lock.json
+
+      # From the lock file alone: a package.json and a lock file out of step
+      # fail here, never on a developer's machine.
+      - name: npm ci
+        run: npm ci
+
+      # The tests prebuild runs before every build (package.json).
+      - name: npm test
+        run: npm test
 
   # -------------------------------------------------------------------------
   # The licences of every module the binary bundles, and the NOTICE files

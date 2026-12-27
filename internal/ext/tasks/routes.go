@@ -15,8 +15,8 @@ const (
 	tasksOffDoc = "404 while the tasks plugin is off"
 )
 
-// Routes answers the plugin's seventeen rows for the door that mounts them, in the order the admin
-// API lists them: twelve both APIs have and five the console's alone. The handlers are the door's
+// Routes answers the plugin's eighteen rows for the door that mounts them, in the order the admin
+// API lists them: thirteen both APIs have and five the console's alone. The handlers are the door's
 // own — they stay with their helpers in internal/api until the handlers' move — and the rows name
 // them as method values, never a call. The door sets the group: no row says it.
 func (*Plugin) Routes(door *api.Handler) []api.Route {
@@ -37,6 +37,7 @@ func (*Plugin) Routes(door *api.Handler) []api.Route {
 		api.OnBoth("POST", "/bundles/{slug}/tasks/renew", store.ScopeWrite, door.RenewTask, &api.Doc{Refuses: tasksOffDoc, Summary: "The lease of a claimed task renewed", Kind: kindTasks, Body: reflect.TypeFor[api.TaskRef](), Answer: reflect.TypeFor[api.ClaimView]()}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks/complete", store.ScopeWrite, door.CompleteTask, &api.Doc{Refuses: tasksOffDoc, Summary: "A claimed task completed", Kind: kindTasks, Body: reflect.TypeFor[api.TaskRef](), Answer: reflect.TypeFor[api.TaskTransitionView]()}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks/fail", store.ScopeWrite, door.FailTask, &api.Doc{Refuses: tasksOffDoc, Summary: "A claimed task failed, with its reason", Kind: kindTasks, Body: reflect.TypeFor[api.TaskRef](), Answer: reflect.TypeFor[api.TaskTransitionView]()}),
+		api.OnBoth("POST", "/bundles/{slug}/tasks/receipt", store.ScopeWrite, door.ReceiptTask, &api.Doc{Refuses: tasksOffDoc, Summary: "The addressee's receipt: seen, or declined with a reason", Kind: kindTasks, Body: reflect.TypeFor[api.TaskReceiptBody](), Answer: reflect.TypeFor[api.TaskTransitionView]()}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks/release", store.ScopeWrite, door.ReleaseTask, &api.Doc{Refuses: tasksOffDoc, Summary: "A claimed task released; an optional handoff is left in its journal", Kind: kindTasks, Body: reflect.TypeFor[api.TaskReleaseBody](), Answer: reflect.TypeFor[api.TaskReleaseView]()}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks/cancel", store.ScopeWrite, door.CancelTask, &api.Doc{Refuses: tasksOffDoc, Summary: "An open task cancelled", Kind: kindTasks, Body: reflect.TypeFor[api.TaskRef](), Answer: reflect.TypeFor[api.TaskTransitionView]()}),
 		api.OnBoth("POST", "/bundles/{slug}/tasks/reopen", store.ScopeWrite, door.ReopenTask, &api.Doc{Refuses: tasksOffDoc, Summary: "A closed task reopened", Kind: kindTasks, Body: reflect.TypeFor[api.TaskRef](), Answer: reflect.TypeFor[api.TaskTransitionView]()}),

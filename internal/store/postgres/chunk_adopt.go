@@ -193,7 +193,7 @@ func (s *Store) ListPendingChunksAfter(ctx context.Context, limit int, model str
 		return nil, err
 	}
 	args := []any{from, s.dim}
-	q := pendingAfterHead + pendingAfterOrder
+	q := pendingAfterHead + pendingAfterOrder //nolint:gosec // G202: two constants of this file, never a value of a request
 	if limit > 0 {
 		args = append(args, limit)
 		q += fmt.Sprintf(` LIMIT $%d`, len(args))

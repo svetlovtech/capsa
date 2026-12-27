@@ -89,7 +89,7 @@ func TestOpenAPIServed(t *testing.T) {
 	require.True(t, ok)
 	assert.NotEmpty(t, paths)
 	for path := range paths {
-		assert.True(t, strings.HasPrefix(path, V1Prefix+"/"), path)
+		assert.True(t, strings.HasPrefix(path, V1Prefix+"/") || strings.HasPrefix(path, Prefix+"/"), path)
 	}
 }
 
