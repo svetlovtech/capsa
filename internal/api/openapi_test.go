@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -201,7 +202,7 @@ func TestRouteTable(t *testing.T) {
 			require.NotNil(t, rt.doc.answer, "%s %s: the document needs the answer's type", rt.method, rt.pattern)
 		}
 		require.NotEmpty(t, rt.doc.summary, "%s %s", rt.method, rt.pattern)
-		id := operationID(&rt)
+		id := operationID(&rt, V1Prefix)
 		require.False(t, ids[id], "the operation id %q is taken twice", id)
 		ids[id] = true
 	}
@@ -210,6 +211,100 @@ func TestRouteTable(t *testing.T) {
 	// the two open lines, and the receipt of a task.
 	require.Equal(t, 41, v1, "the lines of /api/v1")
 	require.Len(t, ids, 41, "an operation id a line")
+}
+
+// The reasons a line of the table carries no opDoc — why the document leaves it out and docs/api.md names it.
+const (
+	// anAdministrators: a line of the installation behind the admin scope; its answer is written by the handler, not
+	// a type the table names.
+	// anAnonymousBody: the body is a struct declared inside the handler — the document derives a body from a
+	// named type, and naming it is a handler's change, which this step may not make.
+	anAnonymousBody = "the body is an anonymous struct in the handler"
+	// thePluginsConsoleRow: the tasks plugin's five rows of the console alone — OnConsole takes no document
+	// (routes_seam.go), and the plugin's file is not this step's.
+	thePluginsConsoleRow = "a plugin's console row: OnConsole takes no document"
+	// aMapOnTheSpot: the answer is a map made in the handler, not a type — a document typed by hand would drift.
+	aMapOnTheSpot = "the answer is a map made on the spot"
+	// theConsoleOwn: a line of the console alone — a screen's call, behind its scope for a session and for a bearer
+	// alike.
+	theConsoleOwn = "a map made on the spot"
+	// aTokensOwn: a token's line, reached by the session of every active account and by a bearer of the admin scope.
+	aTokensOwn = "a map made on the spot"
+)
+
+// undocumentedLines names every line of the table that carries no opDoc, with why the document leaves it out.
+// Each is named in docs/api.md under /api/admin by its method and path: a line without a document that is not
+// named here fails TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor, and so does a name of a line the table has not.
+var undocumentedLines = map[string]string{
+	"POST /bundles":                           anAnonymousBody,
+	"PUT /tokens/{id}/webhook":                anAnonymousBody,
+	"DELETE /bundles/{slug}/connections/{id}": aMapOnTheSpot,
+	"POST /users":                             anAnonymousBody,
+	"PUT /users/{login}/password":             anAnonymousBody,
+	"PUT /users/{login}/role":                 anAnonymousBody,
+	"PUT /users/{login}/bundles":              anAnonymousBody,
+	"PUT /users/{login}/disabled":             anAnonymousBody,
+	"GET /tokens":                             aTokensOwn,
+	"POST /tokens":                            aTokensOwn,
+	"DELETE /tokens/{id}":                     aTokensOwn,
+	"GET /pulse":                              theConsoleOwn,
+	"GET /bundles/{slug}/tasks/board":         thePluginsConsoleRow,
+	"POST /bundles/{slug}/tasks/move":         thePluginsConsoleRow,
+	"GET /bundles/{slug}/tasks/edit":          thePluginsConsoleRow,
+	"POST /bundles/{slug}/tasks/edit":         thePluginsConsoleRow,
+	"POST /bundles/{slug}/tasks/reorder":      thePluginsConsoleRow,
+}
+
+// DocumentPagePath is the page of the API in the repository, from a test's directory.
+const DocumentPagePath = "../../docs/api.md"
+
+// TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor holds the document to both doors: a line with an opDoc is an
+// operation under every door that mounts it; a line without one is named in undocumentedLines and in docs/api.md
+// by its method and its path under /api/admin; the document holds no operation the table has not; the operation
+// ids are unique; and the routes that answer a loopback peer alone — the login's three, the console, the root
+// and the metrics — are in no client's document.
+func TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]struct {
+			OperationID string `yaml:"operationId"`
+		} `yaml:"paths"`
+	}
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	operations := map[string]bool{}
+	ids := map[string]bool{}
+	for path, item := range doc.Paths {
+		for method, op := range item {
+			operations[strings.ToUpper(method)+" "+path] = true
+			require.NotEmpty(t, op.OperationID, "%s %s: an operation id", method, path)
+			require.False(t, ids[op.OperationID], "the operation id %q is taken twice", op.OperationID)
+			ids[op.OperationID] = true
+		}
+	}
+	page, err := os.ReadFile(DocumentPagePath)
+	require.NoError(t, err)
+	lines, expected := map[string]bool{}, map[string]bool{}
+	for _, rt := range (&Handler{}).routes() {
+		lines[rt.method+" "+rt.pattern] = true
+		if rt.planned {
+			continue
+		}
+		if rt.doc != nil {
+			for _, door := range doorsOf(&rt) {
+				expected[rt.method+" "+doorPath(door, rt.pattern)] = true
+			}
+			continue
+		}
+		require.Contains(t, undocumentedLines, rt.method+" "+rt.pattern, "%s %s: a line without a document is named in the test, with why", rt.method, rt.pattern)
+		require.False(t, rt.v1, "%s %s: a line of /api/v1 carries a document", rt.method, rt.pattern)
+		require.Contains(t, string(page), rt.method+" "+doorPath(Prefix, rt.pattern), "docs/api.md names %s under the admin door", rt.method+" "+rt.pattern)
+	}
+	for key := range undocumentedLines {
+		require.True(t, lines[key], "undocumentedLines names a line the table has not: %s", key)
+	}
+	require.Equal(t, expected, operations, "the document holds an operation a documented line mounts, and no other")
+	for _, rt := range bearer.LoopbackRoutes() {
+		require.NotContains(t, doc.Paths, rt.Pattern, "a route that answers a loopback peer alone is in no client's document")
+	}
 }
 
 // mustDocument is the document as the table builds it.
