@@ -15,12 +15,12 @@ import (
 func Changes(t *testing.T, newStore Factory) {
 	t.Helper()
 
-	// The kinds the feed shows are one list — thirty-three, each once, an upload's file.put, a connection's rows, a
-	// task's assign and the janitor's task.lease_soon among them — and a whole bundle's actions are changes
+	// The kinds the feed shows are one list — thirty-four, each once, an upload's file.put, a connection's rows, a
+	// task's assign and receipt and the janitor's task.lease_soon among them — and a whole bundle's actions are changes
 	// too, with no path. SECURITY.md states the number in words; the store's own test holds the page to this list.
 	t.Run("the feed's kinds are one list", func(t *testing.T) {
 		kinds := store.ChangeKinds()
-		require.Len(t, kinds, 33)
+		require.Len(t, kinds, 34)
 		seen := make(map[string]bool, len(kinds))
 		for _, kind := range kinds {
 			assert.False(t, seen[kind], "%s is listed once", kind)
@@ -33,8 +33,8 @@ func Changes(t *testing.T, newStore Factory) {
 		for _, kind := range []string{"bundle.import", "bundle.delete", "bundle.migrate"} {
 			assert.True(t, seen[kind], "a whole bundle's action is a change too")
 		}
-		for _, kind := range []string{"task.create", "task.claim", "task.complete", "task.fail", "task.release", "task.cancel", "task.reopen", "task.assign", "task.reorder", "task.lease_soon"} {
-			assert.True(t, seen[kind], "a task's transitions, its assign, its reorder and the janitor's announcement are changes of the feed")
+		for _, kind := range []string{"task.create", "task.claim", "task.complete", "task.fail", "task.release", "task.cancel", "task.reopen", "task.assign", "task.receipt", "task.reorder", "task.lease_soon"} {
+			assert.True(t, seen[kind], "a task's transitions, its assign, its receipt, its reorder and the janitor's announcement are changes of the feed")
 		}
 	})
 

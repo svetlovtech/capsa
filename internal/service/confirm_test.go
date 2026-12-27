@@ -130,6 +130,16 @@ func TestConfirmedContentStaleAfter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, malformed, "stale_after: 2027-12-20\n", "a value that could not be read is renewed")
 
+	// A block sequence is renewed whole: its items go with the key's line, and the event follows the keys.
+	sequence, err := confirmedContent("---\ntype: Note\nstale_after:\n  - 2020-01-01\ntitle: T\n---\nbody\n", confirmEvent(), true, confirmNow)
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Note\nstale_after: 2027-12-20\ntitle: T\nverified:\n  - by: human:alice\n    at: 2026-12-20T10:00:00Z\n---\nbody\n", sequence,
+		"the key's new line stands alone: no item line under it, no old date")
+	sequenceCRLF, err := confirmedContent("---\r\ntype: Note\r\nstale_after:\r\n  - 2020-01-01\r\ntitle: T\r\n---\r\nbody\r\n", confirmEvent(), true, confirmNow)
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: Note\r\nstale_after: 2027-12-20\r\ntitle: T\r\nverified:\r\n  - by: human:alice\r\n    at: 2026-12-20T10:00:00Z\r\n---\r\nbody\r\n", sequenceCRLF,
+		"a CRLF file stays CRLF, the items gone with the key's line")
+
 	crlf, err := confirmedContent("---\r\ntype: Note\r\ntitle: T\r\n---\r\nbody\r\n", confirmEvent(), true, confirmNow)
 	require.NoError(t, err)
 	assert.Contains(t, crlf, "type: Note\r\nstale_after: 2027-12-20\r\ntitle: T\r\nverified:\r\n  - by: human:alice\r\n    at: 2026-12-20T10:00:00Z\r\n---\r\nbody\r\n",
@@ -137,10 +147,13 @@ func TestConfirmedContentStaleAfter(t *testing.T) {
 }
 
 // A frontmatter the guard cannot keep whole refuses the confirmation, and names the key or the reason — never a text.
+// A stale_after the line edit can take — a block sequence, a flow sequence, a key with a comment — is renewed
+// (TestConfirmedContentStaleAfter); one it cannot see, the quoted form, is left standing and a second one would not
+// read.
 func TestConfirmedContentRefused(t *testing.T) {
 	cases := []struct{ name, file, reason string }{
 		{name: "the key in the quoted form: a second one would not read", file: "---\ntype: Note\n\"verified\": {by: human:bob, at: 2026-11-02T10:00:00Z}\n---\nbody\n", reason: "does not read"},
-		{name: "a stale_after the line edit cannot replace", file: "---\ntype: Note\nstale_after:\n  - 2020-01-01\n---\nbody\n", reason: "read"},
+		{name: "a stale_after in the quoted form: the line edit does not see it, and a second one would not read", file: "---\ntype: Note\n\"stale_after\": 2020-01-01\n---\nbody\n", reason: "read"},
 		{name: "no frontmatter", file: "body\n", reason: "not a concept"},
 	}
 	for _, c := range cases {

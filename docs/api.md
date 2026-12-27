@@ -84,6 +84,7 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | | `POST /bundles/{slug}/tasks/renew` — `{"path"}` | `write` | the task as claimed |
 | | `POST …/tasks/complete`, `…/release`, `…/cancel`, `…/reopen` — `{"path"}` | `write` | `bundle`, `path`, `status`, `version` |
 | | `POST …/tasks/fail` — `{"path", "reason"}` | `write` | the same |
+| | `POST …/tasks/receipt` — `{"path", "receipt", "reason"}`: the addressee's answer to an assign, `seen` or `declined` with its reason | `write` | the same, with `receipt` and — on a decline — `receipt_reason`; 403 to another account's token |
 | | `GET /bundles/{slug}/tasks/notes?path=` (`?before=`, `?limit=`) | `read` | `{notes, next_before}` — a task's journal, the newest note first |
 | | `POST /bundles/{slug}/tasks/notes` — `{"path", "text"}` | `write` | `{bundle, path, note}` — the note carries `renewed` and `lease_expires_at` when the caller held a live lease and the note renewed it; **201** |
 | **changes** | `GET /changes` (`?since=`, `?bundle=`, `?limit=`, `?newest=true`) | `read` | the change feed of `memory_changes`: identifiers and versions, never a body |

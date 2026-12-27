@@ -32,7 +32,10 @@ func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
 
 // setKeyLines rewrites the lines of the keys that are already there, and
 // answers the lines without the removed ones and the keys that are missing
-// — `key: value`, to be inserted by insertKeyLines.
+// — `key: value`, to be inserted by insertKeyLines. What stands under a
+// key's line goes with it: the indented lines of a block value or of a
+// quoted scalar, the items of an indentless sequence — left standing, they
+// would read as the value of the key above.
 func setKeyLines(lines []string, kv map[string]string) (out, missing []string) {
 	for _, key := range slices.Sorted(maps.Keys(kv)) {
 		val, found := kv[key], false
@@ -45,6 +48,9 @@ func setKeyLines(lines []string, kv map[string]string) (out, missing []string) {
 				lines[i] = removedLine
 			} else {
 				lines[i] = key + ": " + val + lineBreak(line)
+			}
+			for j := i + 1; j < len(lines) && isItem(lines[j]); j++ {
+				lines[j] = removedLine
 			}
 		}
 		if !found && val != "" {

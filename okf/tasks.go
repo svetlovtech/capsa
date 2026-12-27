@@ -160,3 +160,36 @@ func NormalizeDependency(target string) (string, bool) {
 	}
 	return p, true
 }
+
+// ReceiptKey holds a task's receipt: the addressee's answer to an assign, "seen" or "declined" (ReceiptSeen,
+// ReceiptDeclined). It is not a status: a task with a receipt stays what its status says — a declined one is open
+// until its assigner reassigns or cancels it. Only the addressee writes it, and only a write replaces it: the last
+// answer stands in the file, the earlier ones are the versions' history.
+const ReceiptKey = "x-capsa-receipt"
+
+// ReceiptReasonKey holds why the addressee declined, one line beside ReceiptKey's "declined"; it stands with a
+// decline alone. The reason is the file's, as every value is, and reaches no audit row, no log line and no error.
+const ReceiptReasonKey = "x-capsa-receipt-reason"
+
+// The two receipts.
+const (
+	ReceiptSeen     = "seen"
+	ReceiptDeclined = "declined"
+)
+
+// TaskReceipt returns the receipt the file names by ReceiptKey and, with a decline, its reason as written; empty
+// when the key is absent, is not one of the two receipts, or the concept is no task. The reason is returned with a
+// decline alone, and only as a string: a value of another type reads as no reason.
+func (c *Concept) TaskReceipt() (kind, reason string) {
+	if c.Type != TaskType {
+		return "", ""
+	}
+	k, _ := c.Frontmatter[ReceiptKey].(string)
+	if k != ReceiptSeen && k != ReceiptDeclined {
+		return "", ""
+	}
+	if k == ReceiptDeclined {
+		reason, _ = c.Frontmatter[ReceiptReasonKey].(string)
+	}
+	return k, reason
+}
