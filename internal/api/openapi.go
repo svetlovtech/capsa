@@ -22,9 +22,11 @@ import (
 // the answer of each operation are the Go types the handler decodes and
 // writes, so the schema cannot drift from the code. A line of the table that
 // carries an opDoc stands in the document under every door that mounts it:
-// /api/v1 and /api/admin. A line of the admin API alone without one is not in
-// the document — the test names each (undocumentedLines, openapi_test.go) and
-// the page says so (docs/api.md). TestOpenAPIDocument builds it again and
+// /api/v1 and /api/admin, a console line under /api/admin alone. Every line of
+// the table carries one: a line without it fails the test that holds the
+// document to the table (TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor,
+// openapi_test.go), which names what is left out while any is.
+// TestOpenAPIDocument builds it again and
 // fails on a difference; `go test ./internal/api/ -run TestOpenAPIDocument
 // -update-openapi` rewrites the file.
 
@@ -87,6 +89,9 @@ type opDoc struct {
 	// noContent says the operation answers 204 with no body beside its answer: a line whose answer depends on a
 	// parameter and carries nothing when the parameter is absent.
 	noContent bool
+	// stood is a second status the answer is written under, with the same body: an operation that makes answers
+	// status when it made and stood when the thing stood already (200 for a keep that stood, 201 for a new one).
+	stood int
 }
 
 // queryDoc is one query parameter a handler reads.
@@ -327,10 +332,14 @@ const emptyAnswerDoc = " — the body is null"
 // noContentDoc is the description of an answer with no body (opDoc.noContent).
 const noContentDoc = "No content: the operation answered and carries no body"
 
+// stoodAnswerDoc ends the description of the answer under a line's second status (opDoc.stood).
+const stoodAnswerDoc = " — it stood already: the same answer"
+
 // operationResponses is the operation's answers: the line's status (200
-// when it names none) with the answer's type as a JSON Schema, a 204 with no
-// body when the line declares one (opDoc.noContent), and the default — the
-// body of every error. An export alone answers the archive.
+// when it names none) with the answer's type as a JSON Schema, the same
+// answer under a second status when the line declares one (opDoc.stood), a
+// 204 with no body when it declares one (opDoc.noContent), and the default —
+// the body of every error. An export alone answers the archive.
 func operationResponses(rt *route, door string) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
 		return binaryAnswer(rt, door), nil
@@ -363,15 +372,25 @@ func operationResponses(rt *route, door string) (*yaml.Node, error) {
 	if status == 0 {
 		status = 200
 	}
-	content := ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})
-	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet {
-		// A line whose answer depends on a query: the row as JSON, and the bytes beside it (an asset's door).
-		content.Content = append(content.Content, ystr(mimeOctetStream), ymap(nodePair{keySchema, binarySchema(rt.doc.bytesDoc)}))
+	content := func() *yaml.Node {
+		c := ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, schema})})
+		if rt.doc.bytesDoc != "" && rt.method == http.MethodGet {
+			// A line whose answer depends on a query: the row as JSON, and the bytes beside it (an asset's door).
+			c.Content = append(c.Content, ystr(mimeOctetStream), ymap(nodePair{keySchema, binarySchema(rt.doc.bytesDoc)}))
+		}
+		return c
 	}
 	answers := []nodePair{{strconv.Itoa(status), ymap(
 		nodePair{keyDescription, ystr(summary)},
-		nodePair{keyContent, content},
+		nodePair{keyContent, content()},
 	)}}
+	if rt.doc.stood != 0 {
+		// The same answer under the second status, under a node of its own.
+		answers = append(answers, nodePair{strconv.Itoa(rt.doc.stood), ymap(
+			nodePair{keyDescription, ystr(summary + stoodAnswerDoc)},
+			nodePair{keyContent, content()},
+		)})
+	}
 	if rt.doc.noContent {
 		answers = append(answers, nodePair{"204", ymap(nodePair{keyDescription, ystr(noContentDoc)})})
 	}
