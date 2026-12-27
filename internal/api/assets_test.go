@@ -47,9 +47,9 @@ func uploadBody(t *testing.T, name, mediaType string, content []byte) (string, *
 }
 
 // postFile calls the upload's door with a token's bearer.
-func postFile(t *testing.T, mux http.Handler, jwt, slug, contentType string, body *bytes.Buffer, title string) resp {
+func postFile(t *testing.T, mux http.Handler, jwt, contentType string, body *bytes.Buffer, title string) resp {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, V1Prefix+"/bundles/"+slug+"/files", body)
+	req := httptest.NewRequest(http.MethodPost, V1Prefix+"/bundles/"+nameTest+"/files", body)
 	req.Header.Set("Content-Type", contentType)
 	if title != "" {
 		req.Header.Set(headerTitle, title)
@@ -79,7 +79,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 
 	// No store set: refused by name, and nothing is written.
 	ct, body := uploadBody(t, "harbour.txt", "text/plain", content)
-	r := postFile(t, mux, jwt, nameTest, ct, body, "")
+	r := postFile(t, mux, jwt, ct, body, "")
 	assert.Equal(t, http.StatusServiceUnavailable, r.status, r.raw)
 	assert.Contains(t, r.raw, "CAPSA_FILES_DIR")
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "harbour")
@@ -87,7 +87,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 
 	svc.SetFileDir(t.TempDir())
 	ct, body = uploadBody(t, "harbour.txt", "text/plain", content)
-	r = postFile(t, mux, jwt, nameTest, ct, body, "The harbour")
+	r = postFile(t, mux, jwt, ct, body, "The harbour")
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	assert.Contains(t, r.raw, `"path":"harbour.txt"`)
 	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
@@ -112,7 +112,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	smallMux := http.NewServeMux()
 	h.Register(smallMux)
 	ct, body = uploadBody(t, "big.txt", "text/plain", bytes.Repeat([]byte("a"), 64))
-	r = postFile(t, smallMux, jwt, nameTest, ct, body, "")
+	r = postFile(t, smallMux, jwt, ct, body, "")
 	assert.Equal(t, http.StatusRequestEntityTooLarge, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "big")
 	assert.ErrorIs(t, err, service.ErrNotFound)
@@ -141,7 +141,7 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 
 	upload := func(name, mediaType string, b []byte) {
 		ct, body := uploadBody(t, name, mediaType, b)
-		require.Equal(t, http.StatusCreated, postFile(t, mux, writer, nameTest, ct, body, "").status)
+		require.Equal(t, http.StatusCreated, postFile(t, mux, writer, ct, body, "").status)
 	}
 	const page = "<html><script>alert(1)</script></html>"
 	text := []byte("The harbour lights are on from the first of November.\n")
@@ -247,7 +247,7 @@ func TestAnAssetInABucketIsServedByTheReadDoor(t *testing.T) {
 	text := []byte("The harbour lights are on from the first of November.\n")
 	sum := sha256.Sum256(text)
 	ct, body := uploadBody(t, "harbour.txt", "text/plain", text)
-	r := postFile(t, mux, writer, nameTest, ct, body, "The harbour")
+	r := postFile(t, mux, writer, ct, body, "The harbour")
 	require.Equal(t, http.StatusCreated, r.status, r.raw)
 	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
 	got, ok := bucket.Object(hex.EncodeToString(sum[:]))
@@ -288,7 +288,7 @@ func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
 	text := []byte("The harbour lights are on from the first of November.\n")
 	for _, name := range []string{"one.txt", "two.txt"} {
 		ct, body := uploadBody(t, name, "text/plain", text)
-		require.Equal(t, http.StatusCreated, postFile(t, mux, writer, nameTest, ct, body, "").status)
+		require.Equal(t, http.StatusCreated, postFile(t, mux, writer, ct, body, "").status)
 	}
 	const door = "/api/admin/bundles/"
 	list := func(path, jwt string) resp { return call(t, mux, methodGET, door+path, jwt, "") }
@@ -367,7 +367,7 @@ func TestGetAssetAnswersTheFourHeaders(t *testing.T) {
 	require.NoError(t, err)
 	const page = "<html><script>alert(1)</script></html>"
 	ct, body := uploadBody(t, "page.html", "text/html", []byte(page))
-	require.Equal(t, http.StatusCreated, postFile(t, mux, uploader, nameTest, ct, body, "").status)
+	require.Equal(t, http.StatusCreated, postFile(t, mux, uploader, ct, body, "").status)
 	sum := sha256.Sum256([]byte(page))
 
 	head := callHead(t, mux, V1Prefix+"/bundles/"+nameTest+"/assets/page?content=1", uploader)

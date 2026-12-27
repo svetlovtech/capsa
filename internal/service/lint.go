@@ -49,7 +49,7 @@ func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string,
 	if err != nil {
 		return nil, err
 	}
-	rep, err := okf.LintBundle(scan, opts)
+	rep, err := okf.LintBundleWithContext(ctx, scan, opts)
 	if err != nil {
 		return nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}

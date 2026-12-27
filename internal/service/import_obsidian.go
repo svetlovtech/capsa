@@ -34,7 +34,7 @@ func (s *Service) importVault(ctx context.Context, actor, dir, slug string, opts
 	if opts.From != FromObsidian {
 		return nil, fmt.Errorf("import bundle: %w: %q", ErrImportFrom, opts.From)
 	}
-	out, lint, secrets, vst, err := convertVault(dir, opts)
+	out, lint, secrets, vst, err := convertVault(ctx, dir, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (s *Service) importVault(ctx context.Context, actor, dir, slug string, opts
 // convertVault is a directory as the adapter makes it an OKF bundle: the scan reads the directory as
 // it is, the adapter converts it, and the lint and the secrets gate stand over the bytes that would
 // be stored — the same gate as for any bundle, since a vault is untrusted text.
-func convertVault(dir string, opts ImportOptions) (*okf.Bundle, ImportLint, int, obsidian.Stats, error) {
+func convertVault(ctx context.Context, dir string, opts ImportOptions) (*okf.Bundle, ImportLint, int, obsidian.Stats, error) {
 	// Lenient: a frontmatter that does not parse is the adapter's to count, not the scan's to stop on.
 	b, err := okf.ScanBundleWith(dir, okf.ScanBundleOptions{Exclude: opts.Exclude, Lenient: true})
 	if err != nil {
@@ -70,7 +70,7 @@ func convertVault(dir string, opts ImportOptions) (*okf.Bundle, ImportLint, int,
 	out := *b
 	out.Concepts, out.Reserved, out.FileErrors, out.Assets = converted.Concepts, converted.Reserved, converted.FileErrors, converted.Assets
 	out.NonConcepts = nil // every plain file is a concept now, wrapped by the adapter
-	lint, secrets, err := lintDirectory(&out, opts.AllowSecrets)
+	lint, secrets, err := lintDirectory(ctx, &out, opts.AllowSecrets)
 	if err != nil {
 		return nil, ImportLint{}, 0, vst, err
 	}

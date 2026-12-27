@@ -34,7 +34,7 @@ func TestABaseMadeInItsOwnDatabaseStartsItsLogAboveTheHomesHead(t *testing.T) {
 			s, db, dsn := openedURL(t)
 			ctx := t.Context()
 			pg := emptyWithExtensions(t)
-			templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+			templateAtHead(t, pg, home(pg))
 			t.Cleanup(func() {
 				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
 			})
@@ -142,7 +142,7 @@ func TestTheStoreOfABaseSDatabaseIsFollowedThroughItsWrappers(t *testing.T) {
 			s, db, dsn := openedURL(t)
 			ctx := t.Context()
 			pg := emptyWithExtensions(t)
-			templateAtHead(t, pg, home(pg), store.TemplateDatabase)
+			templateAtHead(t, pg, home(pg))
 			t.Cleanup(func() {
 				_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.TemplateDatabase+`" WITH (FORCE)`)
 			})

@@ -17,10 +17,10 @@ func ReadFeedPosition(s string) (FeedPosition, error) { return decodeFeedPositio
 
 // Cursor is the position as a cursor: the base64url of a JSON object, not signed. One whose cursor stands past
 // MaxFeedCursorBytes is ErrFeedCursorBound — never answered for the decoder to refuse.
-func (p FeedPosition) Cursor() (string, error) { return p.encode() }
+func (p *FeedPosition) Cursor() (string, error) { return p.encode() }
 
 // ReadAfter is the number a log's page is read after: 0 for a log the position does not know.
-func (p FeedPosition) ReadAfter(log string) int64 { return p.after(log) }
+func (p *FeedPosition) ReadAfter(log string) int64 { return p.after(log) }
 
 // Move moves a log's entry to a number, or makes its entry.
 func (p *FeedPosition) Move(log string, after int64) { p.set(log, after) }
@@ -46,7 +46,7 @@ func (p *FeedPosition) Below(other FeedPosition) {
 }
 
 // Clone is p on its own: moving the one moves not the other.
-func (p FeedPosition) Clone() FeedPosition { return FeedPosition{places: slices.Clone(p.places)} }
+func (p *FeedPosition) Clone() FeedPosition { return FeedPosition{places: slices.Clone(p.places)} }
 
 // BundleLog is the log a bundle's feed reads — the database of the base's own, "" the home's —, as a
 // row of a page over several logs carries it in log. A base the token may not read answers ErrNoBundle, like an
