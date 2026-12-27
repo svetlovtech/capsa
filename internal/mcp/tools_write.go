@@ -785,11 +785,11 @@ func refuseEditText(in *editInput) *gomcp.CallToolResult {
 	renames := notBlank(in.Rename)
 	switch {
 	case (in.Delete || renames) && text:
-		return invalid("memory_edit", "a delete or a rename takes no content")
+		return invalid("memory_edit", "a delete is section + delete: true, a rename is section + rename: the new heading — neither takes content")
 	case in.Append && !text:
 		return invalid("memory_edit", "an append needs the new section's text in content")
 	case !in.Append && !in.Delete && !renames && !text:
-		return invalid("memory_edit", "a replace needs the section's new text in content")
+		return invalid("memory_edit", "a replace is section (the heading as memory_get outline shows it) + content (the section's whole new text); a new section is append: true, its heading in section, its text in content")
 	}
 	return nil
 }
