@@ -39,6 +39,9 @@ func Tasks(t *testing.T, newStore Factory) {
 	t.Run("a task with no addressee is addressed to nobody", func(t *testing.T) {
 		taskWithoutAssigneeIsAddressedToNobody(t, newStore(t))
 	})
+	t.Run("the tasks addressed to nobody are a listing of their own", func(t *testing.T) {
+		taskOfNoAddresseeIsListedAlone(t, newStore(t))
+	})
 	t.Run("the queue passes over a task addressed to another", func(t *testing.T) {
 		claimNextReadyTaskPassesOverAnotherAddressed(t, newStore(t))
 	})

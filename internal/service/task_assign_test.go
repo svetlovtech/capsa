@@ -423,3 +423,82 @@ func TestTheViewOfAWriteCarriesTheAddressee(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "assignee", "a view never answers it")
 }
+
+// The tasks addressed to nobody are a listing of their own: TaskFilter.Unassigned keeps them alone — in one bundle
+// and over every bundle the token reads — while mine and a login answer as they did. An addressee beside the flag is
+// the mix the service refuses, ErrInvalidTask naming the rule, before anything is read.
+func TestListTasksNamesTheTasksOfNoAddressee(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, login := range []string{"bob", "ada"} {
+		_, err := svc.console.AddUser(t.Context(), "cli:user", login, testPassword)
+		require.NoError(t, err)
+	}
+	for slug, tasks := range map[string][]TaskInput{
+		"kb":  {{Title: "for bob", Assign: "bob"}, {Title: "for anyone"}, {Title: "for ada", Assign: "ada"}},
+		"aaa": {{Title: "for whoever asks"}},
+	} {
+		for _, in := range tasks {
+			_, err := svc.TaskCreate(t.Context(), writer, slug, in)
+			require.NoError(t, err)
+		}
+	}
+
+	// In one bundle: the task addressed to nobody alone, its row carrying no addressee; a login and no flag as to-day.
+	rows, next, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Unassigned: true, Status: "all"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "two of the three are addressed")
+	assert.Equal(t, "tasks/for-anyone", rows[0].Path)
+	assert.Empty(t, rows[0].Assign, "a task addressed to nobody carries no assign")
+	assert.Empty(t, next)
+	rows, _, err = svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Assignee: "bob", Status: "all"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "tasks/for-bob", rows[0].Path, "a login keeps the tasks addressed to that account alone")
+	rows, _, err = svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Status: "all"})
+	require.NoError(t, err)
+	assert.Len(t, rows, 3, "no addressee and no flag: every task")
+
+	// Over every bundle the token reads: the tasks addressed to nobody, the bundles in the order of their slugs.
+	views, bundle, next, err := svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Unassigned: true})
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	assert.Equal(t, "aaa", views[0].Bundle)
+	assert.Equal(t, "tasks/for-whoever-asks", views[0].Path)
+	assert.Equal(t, "kb", views[1].Bundle)
+	assert.Empty(t, next)
+	assert.Empty(t, bundle)
+	views, bundle, next, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Unassigned: true, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	assert.Equal(t, "aaa", bundle, "the cursor names the bundle the page stopped in")
+	assert.Equal(t, "tasks/for-whoever-asks", next)
+	views, bundle, next, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Unassigned: true, Limit: 1, Cursor: next, CursorBundle: bundle})
+	require.NoError(t, err)
+	require.Len(t, views, 1, "the page goes on from where it stopped")
+	assert.Equal(t, "kb", views[0].Bundle)
+	assert.Equal(t, "tasks/for-anyone", next, "a full page ends with a cursor all the same")
+	views, _, next, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Unassigned: true, Limit: 1, Cursor: next, CursorBundle: bundle})
+	require.NoError(t, err)
+	assert.Empty(t, views, "the page it leads to is the empty one, which ends the listing")
+	assert.Empty(t, next)
+
+	// The mix — an addressee beside the flag — is refused naming the rule, and a listing over every bundle is still
+	// asked by one of the two.
+	for name, call := range map[string]func() error{
+		"one bundle": func() error {
+			_, _, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Unassigned: true, Assignee: "bob"})
+			return err
+		},
+		"every bundle": func() error {
+			_, _, _, err := svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{Unassigned: true, Assignee: "bob"})
+			return err
+		},
+	} {
+		require.ErrorIs(t, call(), ErrInvalidTask, name)
+		assert.Contains(t, call().Error(), "unassigned alone", name)
+	}
+	_, _, _, err = svc.ListTasksAddressed(t.Context(), writer, &TaskFilter{})
+	require.ErrorIs(t, err, ErrInvalidTask, "no addressee and no flag asks the listing over every bundle by nothing")
+}
