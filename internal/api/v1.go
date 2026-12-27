@@ -38,6 +38,9 @@ func usageDaysDoc() string {
 // kindInstallation is the document's tag of a line about the installation as a whole: its status, its use.
 const kindInstallation = "installation"
 
+// kindTokens is the document's tag of a token's line: the listing, the mint, the revoke, the webhook.
+const kindTokens = "tokens"
+
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
 
@@ -261,7 +264,8 @@ func (h *Handler) extensionRoutes(group string) []route {
 func (h *Handler) routes() []route {
 	table := []route{ //nolint:prealloc // the table's literal; a plugin's rows and the tokens' lines join it after
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
-		adminOnly("POST", "/bundles", h.createBundle),
+		adminOnly("POST", "/bundles", h.createBundle).documented(&opDoc{summary: "A base made: its id, its slug, its title and its description", kind: "bundles",
+			status: http.StatusCreated, body: reflect.TypeFor[bundleCreateBody](), answer: reflect.TypeFor[bundleCreatedView]()}),
 		// The base under an owner's hand: its deletion, its record, its members and its tokens (owner.go).
 		consoleOnly("DELETE", "/bundles/{slug}", store.ScopeRead, h.deleteBundle).byOwner().documented(&opDoc{summary: "A base deleted by its owner: its concepts, or the base itself when confirm names it", kind: "bundles",
 			answer: reflect.TypeFor[map[string]string](), query: []queryDoc{{"confirm", typeString, "the base's slug: the base itself goes; absent, its concepts alone"}}}),
@@ -352,7 +356,9 @@ func (h *Handler) routes() []route {
 		adminOnly("GET", "/bundles/{slug}/eval", h.bundleEval).documented(&opDoc{summary: "A base's regression cases as they last scored, by result — the figures and the cases, never a question's text", kind: "eval",
 			answer: reflect.TypeFor[evalListView](),
 			query:  []queryDoc{{"result", typeString, "the result a case last had; absent is every one"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped; one of another result is refused"}}}),
-		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
+		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse).documented(&opDoc{summary: "The pulse: a window of the change feed by day and of the query log by weekday and hour", kind: kindInstallation,
+			answer: reflect.TypeFor[*pulseView](),
+			query:  []queryDoc{{"days", typeInteger, "the window's days; 0: the default"}}}),
 		consoleOnly("GET", "/pulse/freshness", store.ScopeRead, h.freshness).documented(&opDoc{summary: "The pulse's freshness: when each base was last written", kind: kindInstallation,
 			answer: reflect.TypeFor[*service.FreshnessView]()}),
 		consoleOnly("GET", "/pulse/growth", store.ScopeRead, h.growth).documented(&opDoc{summary: "The pulse's growth: the concepts and the changes over the days", kind: kindInstallation,
@@ -395,11 +401,15 @@ func (h *Handler) routes() []route {
 	}
 	table = append(table, h.extensionRoutes(plugin.GroupTasks)...)
 	table = append(table,
-		forAnySession("GET", "/tokens", h.listTokens),
-		forAnySession("POST", "/tokens", h.createToken),
-		forAnySession("DELETE", "/tokens/{id}", h.revokeToken),
+		forAnySession("GET", "/tokens", h.listTokens).documented(&opDoc{summary: "The tokens the caller may see: an administrator's the installation's, an account's its own", kind: kindTokens,
+			answer: reflect.TypeFor[tokensView]()}),
+		forAnySession("POST", "/tokens", h.createToken).documented(&opDoc{summary: "A token minted — its value shown the once; the audit actor is the session's account", kind: kindTokens,
+			status: http.StatusCreated, body: reflect.TypeFor[tokenCreateBody](), answer: reflect.TypeFor[tokenCreatedView]()}),
+		forAnySession("DELETE", "/tokens/{id}", h.revokeToken).documented(&opDoc{summary: "A token revoked: its name is free for the next token", kind: kindTokens,
+			answer: reflect.TypeFor[tokenRevokedView]()}),
 		// A token's webhook — set, changed or cleared: an administrator's alone (tokens.go).
-		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook),
+		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook).documented(&opDoc{summary: "A token's webhook set or changed, the new secret answered the once; an absent or empty url clears it and answers {\"cleared\": true}", kind: kindTokens,
+			body: reflect.TypeFor[tokenWebhookBody](), answer: reflect.TypeFor[tokenWebhookAnswer]()}),
 		// A connection — a folder of a provider one bundle's files are followed by: the admin API's alone (connections.go).
 		// A base's assets are listed for the console's page of its files — the admin API's alone, the rows and no byte (assets.go).
 		adminOnly("GET", "/bundles/{slug}/assets", h.listAssets).documented(&opDoc{summary: "A base's assets, their rows and no byte — by state and by connection, one page", kind: "bundles",
@@ -411,7 +421,8 @@ func (h *Handler) routes() []route {
 			status: http.StatusCreated, body: reflect.TypeFor[service.ConnectionInput](), answer: reflect.TypeFor[*store.Connection]()}),
 		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection).documented(&opDoc{summary: "A connection changed — the folder, the mime types it takes; a secret asked is written, never answered", kind: "connections",
 			body: reflect.TypeFor[service.ConnectionInput](), answer: reflect.TypeFor[*store.Connection]()}),
-		adminOnly("DELETE", "/bundles/{slug}/connections/{id}", h.deleteConnection),
+		adminOnly("DELETE", "/bundles/{slug}/connections/{id}", h.deleteConnection).documented(&opDoc{summary: "A connection deleted: the id of the row taken back", kind: "connections",
+			answer: reflect.TypeFor[connectionDeletedView]()}),
 		adminOnly("POST", "/bundles/{slug}/connections/{id}/sync", h.syncConnection).documented(&opDoc{summary: "A connection followed now: what the pass counted — the pages, the assets it wrote, changed and took back", kind: "connections",
 			answer: reflect.TypeFor[*service.ConnectionCounts]()}),
 		// Dropbox's webhook — the provider's own call, the first inbound one capsa takes: no bearer, no session
@@ -425,11 +436,16 @@ func (h *Handler) routes() []route {
 		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
 		adminOnly("GET", "/users", h.listUsers).documented(&opDoc{summary: "The installation's accounts: logins, roles, the bases each is given — no password, no session", kind: "users",
 			answer: reflect.TypeFor[usersView]()}),
-		adminOnly("POST", "/users", h.createUser),
-		adminOnly("PUT", "/users/{login}/password", h.userPassword),
-		adminOnly("PUT", "/users/{login}/role", h.userRole),
-		adminOnly("PUT", "/users/{login}/bundles", h.userBundles),
-		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled),
+		adminOnly("POST", "/users", h.createUser).documented(&opDoc{summary: "An account made: a login, a password, a role and the bases given — the password is never answered", kind: "users",
+			status: http.StatusCreated, body: reflect.TypeFor[userCreateBody](), answer: reflect.TypeFor[userView]()}),
+		adminOnly("PUT", "/users/{login}/password", h.userPassword).documented(&opDoc{summary: "A password replaced and the account's sessions ended — never the password", kind: "users",
+			body: reflect.TypeFor[userPasswordBody](), answer: reflect.TypeFor[userPasswordView]()}),
+		adminOnly("PUT", "/users/{login}/role", h.userRole).documented(&opDoc{summary: "An account's role set; the last administrator is never demoted", kind: "users",
+			body: reflect.TypeFor[userRoleBody](), answer: reflect.TypeFor[userRoleView]()}),
+		adminOnly("PUT", "/users/{login}/bundles", h.userBundles).documented(&opDoc{summary: "The bases an account is given replaced — the list as stored, in slug order", kind: "users",
+			body: reflect.TypeFor[userBundlesBody](), answer: reflect.TypeFor[userBundlesView]()}),
+		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled).documented(&opDoc{summary: "An account's door closed — their sessions go in the same call — or opened again", kind: "users",
+			body: reflect.TypeFor[userDisabledBody](), answer: reflect.TypeFor[userDoorView]()}),
 		// The plugins: what is on, and turning one — of the whole installation (plugins.go).
 		adminOnly("GET", "/plugins", h.listPlugins).documented(&opDoc{summary: "The plugins: each on or off, its default and its tool group", kind: "plugins",
 			answer: reflect.TypeFor[pluginsView]()}),
@@ -460,7 +476,7 @@ func (h *Handler) routes() []route {
 			answer: reflect.TypeFor[evalCasesView](),
 			query:  []queryDoc{{keyBundle, typeString, "one bundle by its slug"}}}),
 		adminOnly("POST", "/eval/cases", h.keepEvalCase).documented(&opDoc{summary: "A regression case kept from a logged search, named by the entry's number — 201 when it is new, 200 when it stood; a question's text is never sent", kind: "eval",
-			body: reflect.TypeFor[evalCaseBody](), answer: reflect.TypeFor[*service.EvalCaseView]()}),
+			body: reflect.TypeFor[evalCaseBody](), answer: reflect.TypeFor[*service.EvalCaseView](), status: http.StatusCreated, stood: http.StatusOK}),
 		adminOnly("DELETE", "/eval/cases/{id}", h.dropEvalCase).documented(&opDoc{summary: "A regression case dropped from the reviewed set", kind: "eval",
 			empty: true}),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),

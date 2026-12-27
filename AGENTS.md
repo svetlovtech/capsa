@@ -191,7 +191,7 @@ golangci-lint run ./...                     # the CI gate (.golangci.yml; from t
 golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
-go run ./cmd/capsa lint --rules              # the registry: 63 ids with their severity
+go run ./cmd/capsa lint --rules              # the registry: 64 ids with their severity
 CAPSA_SERVERS_FILE=servers.json go run ./cmd/capsa hub   # several servers behind one door: a call names its server
 CAPSA_SERVERS_FILE=servers.json go run ./cmd/capsa hub --check   # one JSON object a server: reached, token
 CAPSA_SERVER_URL=http://127.0.0.1:8116 CAPSA_TOKEN=sk-capsa-… go run ./cmd/capsa mcp   # the bridge: stdio carried to that server's /mcp, as that token
@@ -646,7 +646,10 @@ Before you report a change: `golangci-lint fmt ./...` → `golangci-lint run ./.
 skips counted → `go build ./...`; `make smoke` when the CLI, the server or the
 schema changed; `scripts/thirdparty.sh` when `go.mod` changed; README,
 `.env.example` and the skill updated; a CHANGELOG line; a Conventional Commit.
-CI (`.github/workflows/ci.yml`) runs the same list and the console's own tests
+CI (`.github/workflows/ci.yml`) runs the same list — its two `go test` lines
+under `-timeout 15m`: a package that runs past fifteen minutes is ended by
+`go test` with every goroutine's stack and the name of the test, and the
+`Test` job is bounded at thirty minutes — and the console's own tests
 (`npm test` in `internal/adminui/ui`, the `console` job — nothing of the page is
 built there), and the `Workflows` workflow (actionlint, zizmor) a change under
 `.github/workflows/` or in `dependabot.yml`.

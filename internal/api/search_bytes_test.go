@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,7 +77,9 @@ func TestSearchAnswerBytes(t *testing.T) {
 		req.Header.Set("Mcp-Method", "tools/call")
 		req.Header.Set("Mcp-Name", "memory_search")
 		req.Header.Set("Authorization", "Bearer "+admin)
-		resp, err := http.DefaultClient.Do(req)
+		// The client carries a Timeout: a handler that never answers fails the test inside the minute,
+		// by name, where the suite's timeout would end the binary naming no test.
+		resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
 		require.NoError(t, err)
 		raw, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
