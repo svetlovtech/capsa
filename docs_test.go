@@ -173,8 +173,8 @@ func TestContributingNamesTheTimeoutsOfCI(t *testing.T) {
 	var key string
 	for n := start + 1; n < len(lines) && !strings.HasPrefix(lines[n], "4. "); n++ {
 		line := strings.TrimSpace(lines[n])
-		if strings.HasPrefix(line, "- `") {
-			key, _, _ = strings.Cut(strings.TrimPrefix(line, "- `"), "`")
+		if rest, found := strings.CutPrefix(line, "- `"); found {
+			key, _, _ = strings.Cut(rest, "`")
 			line = strings.TrimSpace(strings.TrimPrefix(line, "- `"+key+"`"))
 		}
 		if key != "" {
