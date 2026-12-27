@@ -68,32 +68,59 @@ func sessionOrInstallation(w http.ResponseWriter, r *http.Request) bool {
 	return wholeInstallation(w, r)
 }
 
+// tokensView is the listing's answer: the tokens the caller may see.
+type tokensView struct {
+	Tokens []tokenView `json:"tokens"`
+}
+
 func (h *Handler) listTokens(w http.ResponseWriter, r *http.Request) {
 	if !sessionOrInstallation(w, r) {
 		return
 	}
 	tokens, err := h.svc.Tokens().ListTokensAs(r.Context(), bearer.SessionOf(r.Context()))
-	respond(w, map[string]any{"tokens": tokenViews(tokens)}, err)
+	respond(w, tokensView{Tokens: tokenViews(tokens)}, err)
+}
+
+// tokenCreateBody is the body that mints a token.
+type tokenCreateBody struct {
+	Name    string   `json:"name"`
+	Scopes  []string `json:"scopes"`
+	Bundles []string `json:"bundles"`
+	Tools   []string `json:"tools"` // the token's own tool groups; absent is the installation's
+	// ExpiresAt is when the token runs out, RFC 3339; absent is no expiry. It is never edited: revoke and mint again.
+	ExpiresAt string `json:"expires_at"`
+	// For is the login of the account the token is made for. Absent: the session's own account, and the
+	// installation's for an administrator's session.
+	For string `json:"for"`
+	// Webhook is the address a change the token may read is posted to — https, a public host, 443 or no
+	// port. Absent: none. Its secret is answered once, beside the value.
+	Webhook string `json:"webhook"`
+}
+
+// tokenCreatedView is the mint's answer: the value shown the once, and the token as it was made. A field
+// the mint answers only where the token has it is a pointer, nil where it has none — written as the map
+// it names wrote: an empty tools list stands, and never stands for the installation's groups.
+type tokenCreatedView struct {
+	Token   string   `json:"token"`
+	Note    string   `json:"note"`
+	Name    string   `json:"name"`
+	Scopes  []string `json:"scopes"`
+	Bundles []string `json:"bundles"`
+	ID      string   `json:"id"`
+	UserID  string   `json:"user_id,omitempty"`
+	// UserLogin is written beside UserID, as the two stand together.
+	UserLogin     *string             `json:"user_login,omitempty"`
+	Tools         *[]string           `json:"tools,omitempty"`
+	ExpiresAt     *time.Time          `json:"expires_at,omitempty"`
+	Webhook       *store.TokenWebhook `json:"webhook,omitempty"`
+	WebhookSecret string              `json:"webhook_secret,omitempty"`
 }
 
 func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 	if !sessionOrInstallation(w, r) {
 		return
 	}
-	var req struct {
-		Name    string   `json:"name"`
-		Scopes  []string `json:"scopes"`
-		Bundles []string `json:"bundles"`
-		Tools   []string `json:"tools"` // the token's own tool groups; absent is the installation's
-		// ExpiresAt is when the token runs out, RFC 3339; absent is no expiry. It is never edited: revoke and mint again.
-		ExpiresAt string `json:"expires_at"`
-		// For is the login of the account the token is made for. Absent: the session's own account, and the
-		// installation's for an administrator's session.
-		For string `json:"for"`
-		// Webhook is the address a change the token may read is posted to — https, a public host, 443 or no
-		// port. Absent: none. Its secret is answered once, beside the value.
-		Webhook string `json:"webhook"`
-	}
+	var req tokenCreateBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
@@ -111,21 +138,21 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	out := map[string]any{
-		"token": plaintext, "note": "shown once; store it now",
-		keyName: tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs, "id": tok.ID,
+	out := tokenCreatedView{
+		Token: plaintext, Note: "shown once; store it now",
+		Name: tok.Name, Scopes: tok.Scopes, Bundles: tok.BundleIDs, ID: tok.ID,
 	}
 	if tok.UserID != "" {
-		out["user_id"], out["user_login"] = tok.UserID, tok.UserLogin // absent: the installation's token
+		out.UserID, out.UserLogin = tok.UserID, &tok.UserLogin // absent: the installation's token
 	}
 	if tok.ToolGroups != nil {
-		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+		out.Tools = &tok.ToolGroups // absent: the token has the installation's groups
 	}
 	if tok.ExpiresAt != nil {
-		out["expires_at"] = tok.ExpiresAt // absent: the token lives until it is revoked
+		out.ExpiresAt = tok.ExpiresAt // absent: the token lives until it is revoked
 	}
 	if tok.WebhookSecret != "" {
-		out["webhook"], out["webhook_secret"] = tok.Webhook, tok.WebhookSecret // the secret beside the value, the once
+		out.Webhook, out.WebhookSecret = tok.Webhook, tok.WebhookSecret // the secret beside the value, the once
 	}
 	httpx.WriteJSON(w, http.StatusCreated, out)
 }
@@ -138,19 +165,27 @@ type tokenWebhookAnswer struct {
 	Note          string `json:"note"`
 }
 
+// tokenWebhookBody is the body that sets or changes a token's webhook: the address — absent or empty clears it.
+type tokenWebhookBody struct {
+	URL string `json:"url"`
+}
+
+// tokenWebhookClearedView is the answer of a webhook cleared.
+type tokenWebhookClearedView struct {
+	Cleared bool `json:"cleared"`
+}
+
 // setTokenWebhook sets or changes a token's webhook — an administrator's alone, as the service rules it. The
 // body is {"url": …}; an absent or empty url clears the webhook. The secret is answered here the once.
 func (h *Handler) setTokenWebhook(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		URL string `json:"url"`
-	}
+	var req tokenWebhookBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
 	}
 	id := r.PathValue("id")
 	if strings.TrimSpace(req.URL) == "" {
-		respond(w, map[string]bool{"cleared": true},
+		respond(w, tokenWebhookClearedView{Cleared: true},
 			h.svc.Tokens().ClearTokenWebhookAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), id))
 		return
 	}
@@ -163,11 +198,16 @@ func (h *Handler) setTokenWebhook(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, tokenWebhookAnswer{tokenView: view, WebhookSecret: tok.WebhookSecret, Note: "shown once; store it now"})
 }
 
+// tokenRevokedView is the revoke's answer: the id of the token revoked.
+type tokenRevokedView struct {
+	Revoked string `json:"revoked"`
+}
+
 func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
 	if !sessionOrInstallation(w, r) {
 		return
 	}
-	respond(w, map[string]string{"revoked": r.PathValue("id")},
+	respond(w, tokenRevokedView{Revoked: r.PathValue("id")},
 		h.svc.Tokens().RevokeTokenAs(r.Context(), bearer.SessionOf(r.Context()), adminActor(r), r.PathValue("id")))
 }
 

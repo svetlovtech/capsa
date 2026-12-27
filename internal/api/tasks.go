@@ -336,17 +336,21 @@ func (h *Handler) ReopenTask(w http.ResponseWriter, r *http.Request) {
 // task's path and the rank it takes, or the path and the task it goes
 // before. The admin API alone arranges the queue: agents honour it. Answers
 // the rank and how many tasks of the column were renumbered to make room.
+// TaskReorderBody is the body of a card moved in the board's order: the task, and the rank given or the task it
+// stands before.
+type TaskReorderBody struct {
+	Path   string  `json:"path"`
+	Rank   *int64  `json:"rank"`
+	Before *string `json:"before"`
+}
+
 func (h *Handler) ReorderTask(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
 		respond(w, nil, err)
 		return
 	}
-	var req struct {
-		Path   string  `json:"path"`
-		Rank   *int64  `json:"rank"`
-		Before *string `json:"before"`
-	}
+	var req TaskReorderBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
