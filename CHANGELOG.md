@@ -8,6 +8,10 @@
 - **adminui** — Graph and Replay share a spiral sky derived from the base name. Replay has illustrated covers, a full-screen player and an event strip with a shortcut to empty searches. Pausing keeps the matching stars lit.
 - **tasks** — a note by the holder renews the lease: `task_note`, and `POST …/tasks/notes` on both HTTP doors, answer `lease_expires_at` when the writer held a live lease of the task — renewed to the length of `CAPSA_TASK_LEASE_SECONDS` from the server's clock, in the note's own transaction, as a second `task_claim` renews it — and the note's audit row says `renewed` with the end. A worker that notes where it stopped is alive, and no longer loses a task it worked on for longer than the lease: before, the lease ran out under a worker that noted and did not claim again, the janitor gave the task back, and `task_update` was refused. A note by any other token, and under a lease that ran out, renews nothing.
 
+### Changed
+
+- **tree** — six helpers only the tests of their own package called are the tests' now: `WrapAdmin` and `LoopbackOnly` of `internal/bearer`, `SearchAnswer` of `internal/mcp`, `ReviewPlaceOf` of `internal/service`, `WithClient` of `internal/updatecheck` and `ByName` of `internal/mcp/hub` move into a `_test.go` of their package, unexported, their callers with them. Eight that the tests of other packages call stay exported, their godoc saying the tests are their door: `SetHomeLookup` and `LoadConfig`, `NewPass`, `Backup`, `WithClock`, and the registry's `Register`, `Unregister` and `Extension`. No behaviour changes.
+
 ### Fixed
 
 - **service** — `memory_edit` with `append` takes a text that opens with its own section's heading line: the line is the section's own and the heading is written once, where the append was refused with «the heading exists» of a heading the body never had. A heading the text doubles — inside the text, or one the body has — is refused naming the text as the carrier and the place; the heading line alone is no text.

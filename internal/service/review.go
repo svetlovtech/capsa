@@ -317,15 +317,6 @@ type ReviewAfter struct {
 	After string `json:"after"`
 }
 
-// ReviewPlaceOf is a reason's rule's place in the order of a page of the review: the six by ReviewPlace, the
-// seventh after them; -1 for a rule that is none.
-func ReviewPlaceOf(rule string) int {
-	if rule == string(ReviewSourceChanged) {
-		return sourceChangedPlace
-	}
-	return ReviewPlace(rule)
-}
-
 // ReviewPage answers one page of a stored bundle's review behind at — nil from the first — of at most limit
 // candidates, and where the page that follows opens, nil when none does. review names one reason of the seven,
 // or all: the six as ReviewHygiene ranks them, and source_changed after them by path — in all, nothing

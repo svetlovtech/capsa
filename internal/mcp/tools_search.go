@@ -128,12 +128,6 @@ func searchLimit(given int) int {
 	return given
 }
 
-// SearchAnswer is a search's answer as memory_search shapes it, before the
-// byte budget: the leaf's shaping (searchshape.Answer), answered as any.
-func SearchAnswer(r *service.Result, fields []string, bundle string) any {
-	return shapedSearch(r, fields, bundle)
-}
-
 // shapedSearch is the one shaping of a search's answer, the leaf's: no fields
 // named is the listing — the leaf's five default keys, and the hit's bundle
 // where the search named none — and every other key, the passage among them,

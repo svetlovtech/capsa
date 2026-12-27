@@ -134,7 +134,7 @@ func TestCheckTimesOut(t *testing.T) {
 		<-r.Context().Done() // until the client gives up
 	}))
 	t.Cleanup(server.Close)
-	c := New("1.1.0", true, At(server.URL), WithClient(&http.Client{Timeout: 100 * time.Millisecond}))
+	c := New("1.1.0", true, At(server.URL), withClient(&http.Client{Timeout: 100 * time.Millisecond}))
 
 	require.NoError(t, c.Check(t.Context()))
 	assert.Equal(t, FailureTimeout, c.State().Failure)
@@ -301,4 +301,10 @@ func TestACancelledCheckIsNotAFailure(t *testing.T) {
 	state := c.State()
 	assert.Equal(t, "unchecked", state.Name())
 	assert.Empty(t, state.Failure)
+}
+
+// withClient is the client a check is made with: the tests' door to the checker's client. Production builds the
+// checker with its own.
+func withClient(client *http.Client) Option {
+	return func(c *Checker) { c.client = client }
 }
