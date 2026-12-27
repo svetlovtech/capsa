@@ -77,7 +77,7 @@ type urlVerdict struct{ said string }
 // checkURLs asks every external URL the concepts carry — once each, eight at a time — and reports, on every line
 // a URL is written on, those that do not answer or answer 404, 410 or a 5xx. A 401, a 403, a 429 and a redirect
 // that ends well are answers: the client follows a redirect itself, and what a URL redirects to is never written.
-// The asks are under ctx: one that ends ends every ask in flight, and none is started after it — the report then
+// The asks are under ctx: one that ends cancels every ask in flight, and none is started after it — the report then
 // says nothing of the rule.
 func (l *linter) checkURLs(ctx context.Context) {
 	if len(l.urls) == 0 {

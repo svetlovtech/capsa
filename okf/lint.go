@@ -295,7 +295,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 }
 
 // LintBundleWithContext is LintBundle under the caller's context: a URL the rule CAPSA-W010 asks is asked under
-// it. A context that ends ends the asks at once — the URLs not yet asked are not asked, and the report carries no
+// it. A context that ends cancels the asks at once — the URLs not yet asked are not asked, and the report carries no
 // finding of that rule: a URL is not "cannot be reached" because the lint stopped asking.
 func LintBundleWithContext(ctx context.Context, b *Bundle, opts LintOptions) (*LintReport, error) {
 	if b == nil {
