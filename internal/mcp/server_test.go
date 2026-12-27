@@ -1823,7 +1823,7 @@ func TestMemoryEdit(t *testing.T) {
 	// The combinations the schema cannot refuse.
 	for args, want := range map[string]string{
 		`"section":"Verify","content":"  "`:                            "a replace is section (the heading as memory_get outline shows it) + content (the section's whole new text); a new section is append: true, its heading in section, its text in content",
-		`"content":"x"`:                                                "capsa: invalid section: a replace names section and content; a new section is append: true with its heading and text",
+		`"content":"x"`:                                                "capsa: invalid section: section names the heading to edit — a replace carries its new text in content, a new section is append: true with its heading and text, a delete is delete: true and a rename is rename: the new heading, neither taking content",
 		`"section":"New","append":true,"content":""`:                   "an append needs the new section's text in content",
 		`"section":"Verify","delete":true,"content":"x"`:               "a delete is section + delete: true, a rename is section + rename: the new heading — neither takes content",
 		`"section":"Verify","rename":"Other","content":"x"`:            "a delete is section + delete: true, a rename is section + rename: the new heading — neither takes content",

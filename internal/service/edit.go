@@ -932,7 +932,7 @@ func addressedSection(o *okf.Outline, name string) (i, heading int, err error) {
 	switch len(matches) {
 	case 0:
 		if strings.TrimSpace(name) == "" {
-			return 0, 0, fmt.Errorf("%w: a replace names section and content; a new section is append: true with its heading and text", ErrInvalidSection)
+			return 0, 0, fmt.Errorf("%w: section names the heading to edit — a replace carries its new text in content, a new section is append: true with its heading and text, a delete is delete: true and a rename is rename: the new heading, neither taking content", ErrInvalidSection)
 		}
 		return 0, 0, &SectionNotFoundError{Section: name}
 	case 1: // the one section the name addresses
