@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -25,11 +26,11 @@ func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conce
 	reason = strings.TrimSpace(reason)
 	switch {
 	case kind == okf.ReceiptDeclined && (reason == "" || !utf8.ValidString(reason) || utf8.RuneCountInString(reason) > taskReasonMax):
-		return nil, errors.New("capsa: invalid task request: a declined receipt needs its reason, one to 2000 characters")
+		return nil, fmt.Errorf("%w: a declined receipt needs its reason, one to 2000 characters", ErrInvalidTask)
 	case kind != okf.ReceiptSeen && kind != okf.ReceiptDeclined:
-		return nil, errors.New("capsa: invalid task request: the receipt is seen or declined")
+		return nil, fmt.Errorf("%w: the receipt is seen or declined", ErrInvalidTask)
 	case kind == okf.ReceiptSeen && reason != "":
-		return nil, errors.New("capsa: invalid task request: a seen receipt carries no reason")
+		return nil, fmt.Errorf("%w: a seen receipt carries no reason", ErrInvalidTask)
 	}
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
@@ -40,13 +41,18 @@ func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, err
 	}
 	if c.Assignee == "" {
-		return nil, errors.New("capsa: invalid task request: the task is addressed to nobody")
+		return nil, fmt.Errorf("%w: the task is addressed to nobody", ErrInvalidTask)
 	}
 	if tok.UserLogin == "" || tok.UserLogin != c.Assignee {
-		return nil, errors.New("capsa: forbidden: the receipt is the addressee's alone")
+		return nil, fmt.Errorf("%w: the receipt is the addressee's alone", ErrForbidden)
 	}
-	// The keys are edited line by line, never re-marshalled, as the editor does; an empty value removes the line.
-	content, err := setFrontmatterKeys(c.Content, map[string]string{okf.ReceiptKey: yamlValue(kind), okf.ReceiptReasonKey: yamlValue(reason)})
+	// The keys are edited line by line, never re-marshalled, as the editor does; an empty value removes the line —
+	// a seen carries no reason line.
+	why := ""
+	if reason != "" {
+		why = yamlValue(reason)
+	}
+	content, err := setFrontmatterKeys(c.Content, map[string]string{okf.ReceiptKey: yamlValue(kind), okf.ReceiptReasonKey: why})
 	if err != nil {
 		return nil, err
 	}
