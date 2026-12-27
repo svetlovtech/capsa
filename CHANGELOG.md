@@ -16,6 +16,7 @@
 - **okf** — a broken link's finding (`OKF-I007`) says where the link resolves from and to: the path `missing_targets` names, which the message never carried, so a finding and a missing target could not be told for one link. A link written as a path from the bundle's root — the way an agent writes a concept's id — resolves into the concept's own folder; when the file it names is in the bundle, the finding says so and gives the link from the root to write. The store's rule and the README say a link is read from the concept's own folder, and one that starts with `/` from the bundle's root.
 - **search** — `stale: only` and `stale: exclude` use the same bounded candidate pool for small pages as for the largest page. A run of filtered chunks can no longer hide matches that were visible only at a larger limit in the same pool.
 - **postgres** — search results carry the matching chunk and its concept header. The database omits the complete source and body that used to travel with every chunk.
+- **postgres** — the nearest words are asked of the chunks of the store's rule alone. The fallback scored a chunk whose normalised words another rule made — the rows of the rule before an upgrade, or of the rule after a rollback — while a pass ran, against the rule that a chunk waiting for its words is never a candidate; its statement binds the rule beside the similarity's operator.
 
 ## [0.10.0] - 2026-12-26
 

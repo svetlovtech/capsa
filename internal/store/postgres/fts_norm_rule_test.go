@@ -340,3 +340,86 @@ func TestTwoRulesOverOneDatabaseConvergeToTheNewer(t *testing.T) {
 		})
 	}
 }
+
+// The nearest words ask of the chunks of the store's rule alone: the query is made by that rule, and a chunk whose
+// words another rule made waits for the pass, as aChunkWaits counts it, whatever its words hold. A chunk of an
+// older rule is not scored while it waits — its words populated — and is once the pass has made it again; a chunk
+// of the store's rule is scored always; a chunk of a newer rule is never scored, and the pass leaves it as it is.
+func TestTheNearestWordsAskOfTheChunksOfTheStoresRuleAlone(t *testing.T) {
+	const (
+		title   = "Резервные копии"
+		heading = "Backups"
+		text    = "Nightly backup of the database"
+		// off is a word of the text one letter off: the word search matches a word whole, the nearest words find it.
+		off = "backp"
+		// after is a rule above the store's, as the next one will be: the words it makes are the store's here.
+		after = NormRuleFirstTitle + 1
+	)
+	for _, tc := range []struct {
+		name string
+		rule NormRule
+		// made is what the pass makes again; near is whether the chunk is among the nearest words before the pass,
+		// and then after it.
+		made       int
+		near, then bool
+	}{
+		{name: "the rule before", rule: NormRuleFirstTitle - 1, made: 1, then: true},
+		{name: "the store's rule", rule: NormRuleFirstTitle, near: true, then: true},
+		{name: "a rule after the store's", rule: after},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, db := wordsStore(t)
+			b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+			require.NoError(t, err)
+			in := &store.Filter{BundleID: b.ID}
+			// The chunk is written under the case's rule — its words are made by it —, and the store stands under
+			// its own rule again, as a start under it finds the base: the chunk waits.
+			underRule(s, tc.rule)
+			s.SetNormalisedWords(true)
+			titledWrite(t, s, b, "notes/backup", title, heading, text)
+			underRule(s, NormRuleFirstTitle)
+			// chunk is the row's rule and whether its words stand populated.
+			chunk := func() (rule int16, populated bool) {
+				t.Helper()
+				var words sql.NullString
+				require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
+					WHERE c.key = 'kb/notes/backup' AND k.ord = 0`).Scan(&rule, &words))
+				return rule, words.Valid && words.String != ""
+			}
+			// near is whether the chunk is among the nearest words of the query.
+			near := func() bool {
+				t.Helper()
+				hits, err := s.SearchSimilar(ctx, off, in)
+				require.NoError(t, err)
+				return len(hits) == 1 && hits[0].Path == "notes/backup"
+			}
+
+			rule, populated := chunk()
+			assert.Equal(t, int16(tc.rule), rule, "written under the case's rule")
+			assert.True(t, populated, "its words stand populated")
+			assert.Equal(t, tc.near, near(), "before the pass: a chunk of another rule waits, and is not scored")
+
+			n, err := s.CountChunksWithoutNorm(ctx)
+			require.NoError(t, err)
+			want := 0
+			if tc.rule != NormRuleFirstTitle {
+				want = 1
+			}
+			assert.Equal(t, want, n, "the search's count: a chunk of another rule waits, a newer one too")
+			made, _, more, err := s.FillTextNorm(ctx, "", 100)
+			require.NoError(t, err)
+			assert.Equal(t, tc.made, made, "the pass's count")
+			assert.False(t, more)
+
+			rule, populated = chunk()
+			wantRule := int16(tc.rule)
+			if tc.made > 0 {
+				wantRule = int16(NormRuleFirstTitle)
+			}
+			assert.Equal(t, wantRule, rule)
+			assert.True(t, populated, "its words stand populated: made again by the store's rule, or left as they were")
+			assert.Equal(t, tc.then, near(), "after the pass: scored under the store's rule alone")
+		})
+	}
+}
