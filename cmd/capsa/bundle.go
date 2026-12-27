@@ -30,8 +30,10 @@ x-capsa-write), is kept in the bundle's settings: the last import's file says wh
 
 A file is not stored over a change made in capsa since the last import: the import counts it kept when
 the file did not change, a conflict when it did. --yes takes the files of a conflict. A concept in the
-trash stays there while its file is unchanged since its import (kept_trashed): a delete is not undone in
-silence, and a file that changed brings the concept back.
+trash stays there while its file says what the concept stores (kept_trashed, and kept_trashed_paths names
+the files): a delete is not undone in silence, and a file that differs from it brings the concept back. The
+counts and the paths are as the import read the directory: a restore or a delete that lands after a file's
+way was decided is answered by the write's own rule.
 
 With a server named the import goes to that server (/api/v1): the same flags, the same document.
 The door is read as capsa mcp reads it: the process's environment first, else an env file, and the

@@ -527,7 +527,7 @@ func doorNote(st *service.ImportStats) string {
 		if note != "" {
 			note += "; "
 		}
-		note += fmt.Sprintf("%d left in the trash (deleted in capsa, and its file unchanged since the import)", st.KeptTrashed)
+		note += fmt.Sprintf("%d left in the trash (deleted in capsa, and its file says what the concept stores)", st.KeptTrashed)
 	}
 	return note
 }
@@ -869,8 +869,8 @@ left, counted, and goes to the store by the file's door — and a source you let
 files/<sha256> the folder holds, as an export writes one, is the source itself: nothing is written beside
 it. A concept deleted in the store keeps its file, and with --prune takes it to
 .trash/ — made when absent, never erased; its source stays, it is your file. A delete is not undone in
-silence: a file unchanged since its import leaves the concept in the trash, and the door counts it
-kept_trashed; a file you change brings the concept back. With no state file the first
+silence: a file that says what the concept stores leaves it in the trash, and the door counts it
+kept_trashed and names it; a file you change brings the concept back. With no state file the first
 pass is a whole export, compared file by file, and brings every Document as its text beside its source —
 and so is a pass after the base moved into a database of its own: the export's
 door refuses every cursor below the move, and the watch asks the export whole.

@@ -490,10 +490,13 @@ does — the document stays, readable, and a value left empty means no
 replacement; without the parameter it puts the document in the trash and
 answers 204. Before, the route deprecated with no replacement; the documents
 deleted that way are gone for good — nothing was kept to bring back. An
-import of a file that changed writes it as any file, and the document is
-live again; a file unchanged since its import leaves the document in the
-trash — a delete in capsa is a decision a directory synced from files does
-not take away in silence, and the import counts it `kept_trashed`. The
+import of a file that differs from what the document stores writes it as
+any file, and the document is live again; a file that says what the
+document stores leaves it in the trash — a delete in capsa is a decision a
+directory synced from files does not take away in silence, and the import
+counts it `kept_trashed`. The store holds the rule at the write: an import's
+write of what a trashed concept holds changes nothing, so a delete that
+lands between the import's read and its write is not undone either. The
 export of a base carries none of them, so a base with nothing in its trash
 exports as it did. `POST
 /bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing

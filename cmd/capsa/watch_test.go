@@ -858,7 +858,7 @@ func TestWatchLeavesADeletedConceptInTheTrash(t *testing.T) {
 	})
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stderr, "watch kb: 1 left in the trash (deleted in capsa, and its file unchanged since the import)\n")
+	assert.Contains(t, out.stderr, "watch kb: 1 left in the trash (deleted in capsa, and its file says what the concept stores)\n")
 	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 0 failed, ", "a file left in the trash is no failed one")
 
 	// The pass after: the file is known to the store as it stands, and nothing is sent.
@@ -900,7 +900,7 @@ func TestWatchCarriesAPastATrashedFile(t *testing.T) {
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stderr, "1 kept (changed in capsa since the last import), 0 in conflict, 0 held by a live lease; "+
-		"1 left in the trash (deleted in capsa, and its file unchanged since the import)")
+		"1 left in the trash (deleted in capsa, and its file says what the concept stores)")
 	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left", "the kept file got its recovery")
 	assert.Contains(t, out.stderr, "0 failed, ")
 	assert.NotContains(t, out.stderr, "no longer holds", "the trashed file's 404 is no failure")
