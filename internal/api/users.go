@@ -83,6 +83,18 @@ type userDoorView struct {
 	SessionsEnded int    `json:"sessions_ended,omitempty"`
 }
 
+// userRoleView is the role route's answer: the user's login and the role set.
+type userRoleView struct {
+	Login string `json:"login"`
+	Role  string `json:"role"`
+}
+
+// userBundlesView is the bundles route's answer: the user's login and the list as stored, in slug order.
+type userBundlesView struct {
+	Login   string   `json:"login"`
+	Bundles []string `json:"bundles"`
+}
+
 // listUsers answers every user, in login order.
 func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
@@ -154,7 +166,7 @@ func (h *Handler) userRole(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{keyLogin: typedLogin(login), keyRole: req.Role})
+	httpx.WriteJSON(w, http.StatusOK, userRoleView{Login: typedLogin(login), Role: req.Role})
 }
 
 // userBundles replaces the bases a user is given, each at a level and with the tool groups they may use there,
@@ -182,7 +194,7 @@ func (h *Handler) userBundles(w http.ResponseWriter, r *http.Request) {
 	for _, g := range grants {
 		names = append(names, g.String())
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{keyLogin: typedLogin(login), keyBundles: names})
+	httpx.WriteJSON(w, http.StatusOK, userBundlesView{Login: typedLogin(login), Bundles: names})
 }
 
 // userDisabled closes a user's door — their sessions go in the same call — or opens it again.

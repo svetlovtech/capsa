@@ -73,13 +73,18 @@ func (h *Handler) patchConnection(w http.ResponseWriter, r *http.Request) {
 	respond(w, c, err)
 }
 
+// connectionDeletedView is the answer of a connection deleted: the id of the row taken back.
+type connectionDeletedView struct {
+	Deleted int64 `json:"deleted"`
+}
+
 func (h *Handler) deleteConnection(w http.ResponseWriter, r *http.Request) {
 	slug, id, err := h.connectionRef(r)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, map[string]int64{"deleted": id}, h.svc.DeleteConnection(r.Context(), actorToken(r), slug, id))
+	respond(w, connectionDeletedView{Deleted: id}, h.svc.DeleteConnection(r.Context(), actorToken(r), slug, id))
 }
 
 func (h *Handler) syncConnection(w http.ResponseWriter, r *http.Request) {

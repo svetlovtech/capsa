@@ -49,15 +49,26 @@ func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, nil)
 }
 
+// bundleCreateBody is the body that makes a base: its slug, its title and its description.
+type bundleCreateBody struct {
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+// bundleCreatedView is the answer of a base made: its id, its slug, its title and its description.
+type bundleCreatedView struct {
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
 func (h *Handler) createBundle(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
 	}
-	var req struct {
-		Slug        string `json:"slug"`
-		Title       string `json:"title"`
-		Description string `json:"description"`
-	}
+	var req bundleCreateBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
@@ -67,7 +78,7 @@ func (h *Handler) createBundle(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": out.ID, "slug": out.Slug, keyTitle: out.Title, keyDescription: out.Description})
+	httpx.WriteJSON(w, http.StatusCreated, bundleCreatedView{ID: out.ID, Slug: out.Slug, Title: out.Title, Description: out.Description})
 }
 
 // deleteBundle deletes a base with everything in it. An owner's hand deletes under confirm, the base's slug

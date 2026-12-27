@@ -213,54 +213,24 @@ func TestRouteTable(t *testing.T) {
 	require.Len(t, ids, 41, "an operation id a line")
 }
 
-// The reasons a line of the table carries no opDoc — why the document leaves it out and docs/api.md names it.
-const (
-	// anAdministrators: a line of the installation behind the admin scope; its answer is written by the handler, not
-	// a type the table names.
-	// anAnonymousBody: the body is a struct declared inside the handler — the document derives a body from a
-	// named type, and naming it is a handler's change, which this step may not make.
-	anAnonymousBody = "the body is an anonymous struct in the handler"
-	// thePluginsConsoleRow: the tasks plugin's five rows of the console alone — OnConsole takes no document
-	// (routes_seam.go), and the plugin's file is not this step's.
-	thePluginsConsoleRow = "a plugin's console row: OnConsole takes no document"
-	// aMapOnTheSpot: the answer is a map made in the handler, not a type — a document typed by hand would drift.
-	aMapOnTheSpot = "the answer is a map made on the spot"
-	// theConsoleOwn: a line of the console alone — a screen's call, behind its scope for a session and for a bearer
-	// alike.
-	theConsoleOwn = "a map made on the spot"
-	// aTokensOwn: a token's line, reached by the session of every active account and by a bearer of the admin scope.
-	aTokensOwn = "a map made on the spot"
-)
+// A reason a line of the table carries no opDoc is a const here — why the document leaves it out and docs/api.md
+// names it — and undocumentedLines gives it to the line. None stands: every line carries its document, a console
+// line of a plugin's included (OnConsole takes a Doc, routes_seam.go).
 
 // undocumentedLines names every line of the table that carries no opDoc, with why the document leaves it out.
 // Each is named in docs/api.md under /api/admin by its method and path: a line without a document that is not
-// named here fails TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor, and so does a name of a line the table has not.
-var undocumentedLines = map[string]string{
-	"POST /bundles":                           anAnonymousBody,
-	"PUT /tokens/{id}/webhook":                anAnonymousBody,
-	"DELETE /bundles/{slug}/connections/{id}": aMapOnTheSpot,
-	"POST /users":                             anAnonymousBody,
-	"PUT /users/{login}/password":             anAnonymousBody,
-	"PUT /users/{login}/role":                 anAnonymousBody,
-	"PUT /users/{login}/bundles":              anAnonymousBody,
-	"PUT /users/{login}/disabled":             anAnonymousBody,
-	"GET /tokens":                             aTokensOwn,
-	"POST /tokens":                            aTokensOwn,
-	"DELETE /tokens/{id}":                     aTokensOwn,
-	"GET /pulse":                              theConsoleOwn,
-	"GET /bundles/{slug}/tasks/board":         thePluginsConsoleRow,
-	"POST /bundles/{slug}/tasks/move":         thePluginsConsoleRow,
-	"GET /bundles/{slug}/tasks/edit":          thePluginsConsoleRow,
-	"POST /bundles/{slug}/tasks/edit":         thePluginsConsoleRow,
-	"POST /bundles/{slug}/tasks/reorder":      thePluginsConsoleRow,
-}
+// named here fails TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor, and so does a name of a line the table
+// has not. Empty while the table carries a document on every line — a line to come without one is named here
+// with its reason, and on the page, before the test is green again.
+var undocumentedLines = map[string]string{}
 
 // DocumentPagePath is the page of the API in the repository, from a test's directory.
 const DocumentPagePath = "../../docs/api.md"
 
 // TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor holds the document to both doors: a line with an opDoc is an
 // operation under every door that mounts it; a line without one is named in undocumentedLines and in docs/api.md
-// by its method and its path under /api/admin; the document holds no operation the table has not; the operation
+// by its method and its path under /api/admin — none stands today, and the list's shape holds for a line to
+// come; the document holds no operation the table has not; the operation
 // ids are unique; and the routes that answer a loopback peer alone — the login's three, the console, the root
 // and the metrics — are in no client's document.
 func TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor(t *testing.T) {

@@ -15,6 +15,7 @@ tags:
   - name: search
   - name: lint
   - name: tasks
+  - name: tokens
   - name: connections
   - name: hooks
   - name: users
@@ -124,6 +125,55 @@ paths:
                     settings: true
                     created_at:
                       type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+    post:
+      operationId: admin-post-bundles
+      summary: 'A base made: its id, its slug, its title and its description'
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                slug:
+                  type: string
+                title:
+                  type: string
+                description:
+                  type: string
+      responses:
+        "201":
+          description: 'A base made: its id, its slug, its title and its description'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  slug:
+                    type: string
+                  title:
+                    type: string
+                  description:
+                    type: string
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -4693,6 +4743,186 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/admin/pulse:
+    get:
+      operationId: admin-get-pulse
+      summary: >-
+        The pulse: a window of the change feed by day and of the query log by weekday and hour
+      tags:
+        - installation
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: read
+      x-session-scope: read
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: >-
+            the window's days; 0: the default
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: >-
+            The pulse: a window of the change feed by day and of the query log by weekday and hour
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  changes:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      from:
+                        type: string
+                      days:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            day:
+                              type: string
+                            kinds:
+                              type: object
+                            total:
+                              type: integer
+                      kinds:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: string
+                      actors:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            actor:
+                              type: string
+                            changes:
+                              type: integer
+                      rows:
+                        type: integer
+                      cut:
+                        type: boolean
+                      oldest:
+                        type: string
+                  queries:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      from:
+                        type: string
+                      cells:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            weekday:
+                              type: integer
+                            hour:
+                              type: integer
+                            queries:
+                              type: integer
+                            empty:
+                              type: integer
+                      hours:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            hour:
+                              type: integer
+                            queries:
+                              type: integer
+                            empty:
+                              type: integer
+                            p50_ms:
+                              type: integer
+                            p95_ms:
+                              type: integer
+                      days:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            day:
+                              type: string
+                            queries:
+                              type: integer
+                            empty:
+                              type: integer
+                            p50_ms:
+                              type: integer
+                            p95_ms:
+                              type: integer
+                      bundles:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            bundle:
+                              type: string
+                            queries:
+                              type: integer
+                            empty:
+                              type: integer
+                            others:
+                              type: integer
+                      tokens:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            token:
+                              type: string
+                            queries:
+                              type: integer
+                            empty:
+                              type: integer
+                            others:
+                              type: integer
+                      rows:
+                        type: integer
+                      p50_ms:
+                        type: integer
+                      p95_ms:
+                        type: integer
+                      cut:
+                        type: boolean
+                      oldest:
+                        type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/admin/pulse/freshness:
     get:
       operationId: admin-get-pulse-freshness
@@ -7265,6 +7495,393 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/admin/bundles/{slug}/tasks/board:
+    get:
+      operationId: admin-get-bundles-slug-tasks-board
+      summary: 'The board: its lanes with their first cards, and the next task to claim'
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: read
+      x-session-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 'the cards a lane shows; 0: the default'
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 'The board: its lanes with their first cards, and the next task to claim'
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  lanes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        lane:
+                          type: string
+                        count:
+                          type: integer
+                        cards:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: object
+                            properties:
+                              path:
+                                type: string
+                              title:
+                                type: string
+                              status:
+                                type: string
+                              version:
+                                type: integer
+                              depends_on:
+                                type:
+                                  - "null"
+                                  - array
+                                items:
+                                  type: string
+                              blocked_by:
+                                type:
+                                  - "null"
+                                  - array
+                                items:
+                                  type: string
+                              ready:
+                                type: boolean
+                              lease:
+                                type:
+                                  - "null"
+                                  - object
+                                properties:
+                                  holder:
+                                    type: string
+                                  session:
+                                    type: string
+                                  harness:
+                                    type: string
+                                  machine:
+                                    type: string
+                                  claimed_at:
+                                    type: string
+                                  expires_at:
+                                    type: string
+                                  warned:
+                                    type: boolean
+                              notes:
+                                type: integer
+                              rank:
+                                type: integer
+                              assign:
+                                type: string
+                              receipt:
+                                type: string
+                              receipt_reason:
+                                type: string
+                              bundle:
+                                type: string
+                              lane:
+                                type: string
+                              reason:
+                                type: string
+                              health:
+                                type: string
+                              closed_at:
+                                type:
+                                  - "null"
+                                  - string
+                              waits_for:
+                                type:
+                                  - "null"
+                                  - array
+                                items:
+                                  type: object
+                                  properties:
+                                    path:
+                                      type: string
+                                    title:
+                                      type: string
+                              last_note:
+                                type:
+                                  - "null"
+                                  - object
+                                properties:
+                                  id:
+                                    type: integer
+                                  at:
+                                    type: string
+                                  actor:
+                                    type: string
+                                  text:
+                                    type: string
+                        more:
+                          type: boolean
+                        closed:
+                          type:
+                            - "null"
+                            - object
+                          properties:
+                            done:
+                              type: integer
+                            cancelled:
+                              type: integer
+                            today:
+                              type: integer
+                        attention:
+                          type:
+                            - "null"
+                            - object
+                          properties:
+                            in_progress:
+                              type: integer
+                            open:
+                              type: integer
+                            failed:
+                              type: integer
+                  total:
+                    type: integer
+                  next:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/bundles/{slug}/tasks/move:
+    post:
+      operationId: admin-post-bundles-slug-tasks-move
+      summary: >-
+        A drag on the board: the transition its column means, under the lease and the version as an agent's — a refused move answers the reason beside the card as it is now
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: write
+      x-session-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                to:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: >-
+            A drag on the board: the transition its column means, under the lease and the version as an agent's — a refused move answers the reason beside the card as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/bundles/{slug}/tasks/edit:
+    get:
+      operationId: admin-get-bundles-slug-tasks-edit
+      summary: >-
+        The card's editor as it opens: the task's fields and the version they were read at
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: read
+      x-session-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          description: >-
+            the task's path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: >-
+            The card's editor as it opens: the task's fields and the version they were read at
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  path:
+                    type: string
+                  title:
+                    type: string
+                  description:
+                    type: string
+                  depends_on:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  body:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+    post:
+      operationId: admin-post-bundles-slug-tasks-edit
+      summary: >-
+        The card's editor saved: the fields that change, a field absent staying as it is — the answer is the task as it stands
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: write
+      x-session-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                title:
+                  type:
+                    - "null"
+                    - string
+                description:
+                  type:
+                    - "null"
+                    - string
+                depends_on:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+                body:
+                  type:
+                    - "null"
+                    - string
+                expected_version:
+                  type:
+                    - "null"
+                    - integer
+      responses:
+        "200":
+          description: >-
+            The card's editor saved: the fields that change, a field absent staying as it is — the answer is the task as it stands
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+                  changed:
+                    type: boolean
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/tasks/claim:
     post:
       operationId: post-bundles-slug-tasks-claim
@@ -9047,6 +9664,68 @@ paths:
                 properties:
                   detail:
                     type: string
+  /api/admin/bundles/{slug}/tasks/reorder:
+    post:
+      operationId: admin-post-bundles-slug-tasks-reorder
+      summary: >-
+        A task moved in the board's order: the rank taken as it is, or the place before a task
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: write
+      x-session-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                rank:
+                  type:
+                    - "null"
+                    - integer
+                before:
+                  type:
+                    - "null"
+                    - string
+      responses:
+        "200":
+          description: >-
+            A task moved in the board's order: the rank taken as it is, or the place before a task
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  rank:
+                    type: integer
+                  renumbered:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/v1/bundles/{slug}/tasks/notes:
     get:
       operationId: get-bundles-slug-tasks-notes
@@ -9334,6 +10013,389 @@ paths:
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 404 while the tasks plugin is off, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/tokens:
+    get:
+      operationId: admin-get-tokens
+      summary: >-
+        The tokens the caller may see: an administrator's the installation's, an account's its own
+      tags:
+        - tokens
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: any
+      responses:
+        "200":
+          description: >-
+            The tokens the caller may see: an administrator's the installation's, an account's its own
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        called:
+                          type: string
+                        prefix:
+                          type: string
+                        scopes:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        bundle_ids:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        all_bundles:
+                          type: boolean
+                        tool_groups:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        created_at:
+                          type: string
+                        last_used_at:
+                          type:
+                            - "null"
+                            - string
+                        revoked_at:
+                          type:
+                            - "null"
+                            - string
+                        expires_at:
+                          type:
+                            - "null"
+                            - string
+                        user_id:
+                          type: string
+                        user_login:
+                          type: string
+                        webhook:
+                          type:
+                            - "null"
+                            - object
+                          properties:
+                            host:
+                              type: string
+                            secret:
+                              type: boolean
+                            pending:
+                              type: integer
+                            last_status:
+                              type:
+                                - "null"
+                                - integer
+                            failing_since:
+                              type:
+                                - "null"
+                                - string
+                            given_up:
+                              type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+    post:
+      operationId: admin-post-tokens
+      summary: >-
+        A token minted — its value shown the once; the audit actor is the session's account
+      tags:
+        - tokens
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: any
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                scopes:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+                bundles:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+                tools:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+                expires_at:
+                  type: string
+                for:
+                  type: string
+                webhook:
+                  type: string
+      responses:
+        "201":
+          description: >-
+            A token minted — its value shown the once; the audit actor is the session's account
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  note:
+                    type: string
+                  name:
+                    type: string
+                  scopes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  bundles:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  id:
+                    type: string
+                  user_id:
+                    type: string
+                  user_login:
+                    type:
+                      - "null"
+                      - string
+                  tools:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  expires_at:
+                    type:
+                      - "null"
+                      - string
+                  webhook:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      host:
+                        type: string
+                      secret:
+                        type: boolean
+                      pending:
+                        type: integer
+                      last_status:
+                        type:
+                          - "null"
+                          - integer
+                      failing_since:
+                        type:
+                          - "null"
+                          - string
+                      given_up:
+                        type: integer
+                  webhook_secret:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/tokens/{id}:
+    delete:
+      operationId: admin-delete-tokens-id
+      summary: 'A token revoked: its name is free for the next token'
+      tags:
+        - tokens
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: any
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: the id of what the route names
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 'A token revoked: its name is free for the next token'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/tokens/{id}/webhook:
+    put:
+      operationId: admin-put-tokens-id-webhook
+      summary: >-
+        A token's webhook set or changed, the new secret answered the once; an absent or empty url clears it and answers {"cleared": true}
+      tags:
+        - tokens
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: the id of what the route names
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url:
+                  type: string
+      responses:
+        "200":
+          description: >-
+            A token's webhook set or changed, the new secret answered the once; an absent or empty url clears it and answers {"cleared": true}
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  name:
+                    type: string
+                  called:
+                    type: string
+                  prefix:
+                    type: string
+                  scopes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  bundle_ids:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  all_bundles:
+                    type: boolean
+                  tool_groups:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+                  created_at:
+                    type: string
+                  last_used_at:
+                    type:
+                      - "null"
+                      - string
+                  revoked_at:
+                    type:
+                      - "null"
+                      - string
+                  expires_at:
+                    type:
+                      - "null"
+                      - string
+                  user_id:
+                    type: string
+                  user_login:
+                    type: string
+                  webhook:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      host:
+                        type: string
+                      secret:
+                        type: boolean
+                      pending:
+                        type: integer
+                      last_status:
+                        type:
+                          - "null"
+                          - integer
+                      failing_since:
+                        type:
+                          - "null"
+                          - string
+                      given_up:
+                        type: integer
+                  webhook_secret:
+                    type: string
+                  note:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
           content:
             application/json:
               schema:
@@ -9756,6 +10818,50 @@ paths:
                 properties:
                   detail:
                     type: string
+    delete:
+      operationId: admin-delete-bundles-slug-connections-id
+      summary: 'A connection deleted: the id of the row taken back'
+      tags:
+        - connections
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: id
+          in: path
+          required: true
+          description: the id of what the route names
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 'A connection deleted: the id of the row taken back'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
   /api/admin/bundles/{slug}/connections/{id}/sync:
     post:
       operationId: admin-post-bundles-slug-connections-id-sync
@@ -9954,6 +11060,296 @@ paths:
                           type:
                             - "null"
                             - string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+    post:
+      operationId: admin-post-users
+      summary: >-
+        An account made: a login, a password, a role and the bases given — the password is never answered
+      tags:
+        - users
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                login:
+                  type: string
+                password:
+                  type: string
+                role:
+                  type: string
+                bundles:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+      responses:
+        "201":
+          description: >-
+            An account made: a login, a password, a role and the bases given — the password is never answered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  login:
+                    type: string
+                  role:
+                    type: string
+                  bases:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        slug:
+                          type: string
+                        level:
+                          type: string
+                        groups:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                  created_at:
+                    type: string
+                  disabled_at:
+                    type:
+                      - "null"
+                      - string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/users/{login}/password:
+    put:
+      operationId: admin-put-users-login-password
+      summary: >-
+        A password replaced and the account's sessions ended — never the password
+      tags:
+        - users
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      parameters:
+        - name: login
+          in: path
+          required: true
+          description: login
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+      responses:
+        "200":
+          description: >-
+            A password replaced and the account's sessions ended — never the password
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  login:
+                    type: string
+                  password:
+                    type: string
+                  sessions_ended:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/users/{login}/role:
+    put:
+      operationId: admin-put-users-login-role
+      summary: >-
+        An account's role set; the last administrator is never demoted
+      tags:
+        - users
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      parameters:
+        - name: login
+          in: path
+          required: true
+          description: login
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+      responses:
+        "200":
+          description: >-
+            An account's role set; the last administrator is never demoted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  login:
+                    type: string
+                  role:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/users/{login}/bundles:
+    put:
+      operationId: admin-put-users-login-bundles
+      summary: The bases an account is given replaced — the list as stored, in slug order
+      tags:
+        - users
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      parameters:
+        - name: login
+          in: path
+          required: true
+          description: login
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bundles:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: The bases an account is given replaced — the list as stored, in slug order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  login:
+                    type: string
+                  bundles:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/admin/users/{login}/disabled:
+    put:
+      operationId: admin-put-users-login-disabled
+      summary: >-
+        An account's door closed — their sessions go in the same call — or opened again
+      tags:
+        - users
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      x-scope: admin
+      x-session-scope: admin
+      parameters:
+        - name: login
+          in: path
+          required: true
+          description: login
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disabled:
+                  type: boolean
+      responses:
+        "200":
+          description: >-
+            An account's door closed — their sessions go in the same call — or opened again
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  login:
+                    type: string
+                  disabled:
+                    type: boolean
+                  sessions_ended:
+                    type: integer
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -10947,9 +12343,47 @@ paths:
                 section:
                   type: string
       responses:
-        "200":
+        "201":
           description: >-
             A regression case kept from a logged search, named by the entry's number — 201 when it is new, 200 when it stood; a question's text is never sent
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  id:
+                    type: integer
+                  bundle:
+                    type: string
+                  query:
+                    type: string
+                  tool:
+                    type: string
+                  mode:
+                    type: string
+                  path:
+                    type: string
+                  section:
+                    type: string
+                  from_entry:
+                    type: integer
+                  kept_by:
+                    type: string
+                  kept_at:
+                    type: string
+                  result:
+                    type: string
+                  result_at:
+                    type:
+                      - "null"
+                      - string
+                  regressed:
+                    type: boolean
+        "200":
+          description: >-
+            A regression case kept from a logged search, named by the entry's number — 201 when it is new, 200 when it stood; a question's text is never sent — it stood already: the same answer
           content:
             application/json:
               schema:

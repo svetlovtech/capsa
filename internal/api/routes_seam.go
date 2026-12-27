@@ -28,10 +28,10 @@ func OnBoth(method, pattern, scope string, h http.HandlerFunc, d *Doc) Route {
 	return both(method, pattern, scope, h, docOf(d))
 }
 
-// OnConsole is a line of the console alone a plugin mounts: under /api/admin behind scope,
-// and on /api/v1 never, nor in its document.
-func OnConsole(method, pattern, scope string, h http.HandlerFunc) Route {
-	return consoleOnly(method, pattern, scope, h)
+// OnConsole is a line of the console alone a plugin mounts: under /api/admin behind scope, and on /api/v1
+// never, nor in its document — under /api/admin the document describes it, as it describes a line of both.
+func OnConsole(method, pattern, scope string, h http.HandlerFunc, d *Doc) Route {
+	return consoleOnly(method, pattern, scope, h).documented(docOf(d))
 }
 
 // Doc is what the document says of a plugin's operation: the fields of opDoc a line of the
@@ -39,7 +39,8 @@ func OnConsole(method, pattern, scope string, h http.HandlerFunc) Route {
 // parameters the handler reads, the Go types of its body and of its answer (nil for a body it
 // has none), the answer's code (200 unless the operation creates, then 201) and what it
 // answers 400 for beside the common causes. A header, an archive, bytes and a multipart body
-// are the core's lines' alone.
+// are the core's lines' alone. The body and the answer are types the handler decodes and
+// writes — named in the package of the handler, exported where the plugin's file names them.
 type Doc struct {
 	Summary string
 	Kind    string
