@@ -88,7 +88,7 @@ func TestPasswordHashHoldsTheScheme(t *testing.T) {
 	parts := strings.Split(h, "$")
 	require.Len(t, parts, 4)
 	require.Equal(t, "pbkdf2-sha256", parts[0])
-	require.Equal(t, "600000", parts[1])
+	require.Equal(t, strconv.Itoa(passwordIterations), parts[1], "the count the hash was made under")
 	require.Len(t, parts[2], 22) // 16 bytes, base64url
 	require.Len(t, parts[3], 43) // 32 bytes, base64url
 	require.True(t, verifyPassword(h, testPassword))
@@ -1011,7 +1011,8 @@ func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 	require.NoError(t, err)
 	for _, h := range []string{first, second} {
 		parts := strings.Split(h, "$")
-		require.Equal(t, []string{"pbkdf2-sha256", "600000"}, parts[:2])
+		require.Equal(t, []string{"pbkdf2-sha256", strconv.Itoa(passwordIterations)}, parts[:2],
+			"the count the tests run under; the production one is TestThePasswordCountIsTheProductionOne's")
 		salt, err := base64.RawURLEncoding.DecodeString(parts[2])
 		require.NoError(t, err)
 		key, err := base64.RawURLEncoding.DecodeString(parts[3])

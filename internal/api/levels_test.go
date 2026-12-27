@@ -26,8 +26,7 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	}
 	const peer = "127.0.0.2:4000"
 	give := func(login string, grants ...string) string {
-		_, err := svc.Console().AddUserAs(t.Context(), "cli", login, alicePassword, service.RoleUser, grants)
-		require.NoError(t, err)
+		addAs(t, svc, login, grants)
 		return signIn(t, h, login, peer)
 	}
 	as := func(cookie, method, path, body string) resp {
@@ -115,8 +114,7 @@ func TestAMembersGrantsAnswerTheirGroups(t *testing.T) {
 		_, err := svc.CreateBundle(t.Context(), "cli:test", slug, "", "")
 		require.NoError(t, err)
 	}
-	_, err := svc.Console().AddUserAs(t.Context(), "cli", "gated", alicePassword, service.RoleUser, []string{"gate:write:lint", "plain:read"})
-	require.NoError(t, err)
+	addAs(t, svc, "gated", []string{"gate:write:lint", "plain:read"})
 	cookie := signIn(t, h, "gated", "127.0.0.2:4000")
 	as := func(method, path, body string) resp { return get(t, h, carrying(from(t, method, path, body), cookie)) }
 

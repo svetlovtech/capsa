@@ -39,6 +39,7 @@ func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 func adminOver(t *testing.T, st store.Store) (*service.Service, http.Handler, string) {
 	t.Helper()
 	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	storesOf[svc] = st
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)

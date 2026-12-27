@@ -14,6 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// grantClient is the client the tests hand the refresh grant: bound to a minute, so an endpoint that
+// never answers ends its test instead of holding it.
+var grantClient = &http.Client{Timeout: time.Minute}
+
 // tokenServer is the provider's token endpoint: the form is checked, the status is the test's, and the answer
 // carries the access token and a lifetime.
 type tokenServer struct {
@@ -65,7 +69,7 @@ func (s *tokenServer) asked() int {
 
 func TestRefreshGrantKeepsTheTokenForItsLifetime(t *testing.T) {
 	srv := newTokenServer(t)
-	g := NewRefreshGrant(http.DefaultClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
+	g := NewRefreshGrant(grantClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
 	for range 3 {
 		at, err := g.Token(context.Background())
 		if err != nil {
@@ -84,7 +88,7 @@ func TestRefreshGrantKeepsTheTokenForItsLifetime(t *testing.T) {
 
 func TestRefreshGrantTellsTheEndpointsRefusalsApart(t *testing.T) {
 	srv := newTokenServer(t)
-	g := NewRefreshGrant(http.DefaultClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
+	g := NewRefreshGrant(grantClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -119,7 +123,7 @@ func TestRefreshGrantATransportThatDidNotAnswerIsARefusal(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	g := NewRefreshGrant(http.DefaultClient, "http://"+addr+"/token", Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
+	g := NewRefreshGrant(grantClient, "http://"+addr+"/token", Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
 	_, err = g.Token(context.Background())
 	assert.ErrorIs(t, err, ErrRefused)
 	assert.Equal(t, ErrRefused, err, "the transport's error — an address in it — is not carried")
@@ -130,7 +134,7 @@ func TestRefreshGrantATransportThatDidNotAnswerIsARefusal(t *testing.T) {
 func TestRefreshGrantKeepsTheTokenForTheLifetimeTheEndpointSaid(t *testing.T) {
 	srv := newTokenServer(t)
 	srv.set(0, `{"access_token":"at-1","expires_in":10}`)
-	g := NewRefreshGrant(http.DefaultClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
+	g := NewRefreshGrant(grantClient, srv.URL, Grant{ClientID: "i-1", ClientSecret: "s-1", RefreshToken: "r-1"})
 	clock := time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC)
 	g.now = func() time.Time { return clock }
 	ask := func() {
