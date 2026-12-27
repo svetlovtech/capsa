@@ -93,6 +93,7 @@ func ScanBundleWith(root string, opts ScanBundleOptions) (*Bundle, error) {
 	}
 	defer func() { _ = rt.Close() }()
 	s := &bundleScanner{root: root, rt: rt, opts: opts, excl: excl, b: &Bundle{Root: root}}
+	//nolint:gosec // G703: root is the bundle the caller named, and every read under the walk goes through rt
 	if err := filepath.WalkDir(root, s.walk); err != nil {
 		return nil, fmt.Errorf("okf: scan bundle: %w", err)
 	}

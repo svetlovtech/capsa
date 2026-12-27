@@ -120,7 +120,7 @@ func waitStore(ctx context.Context, c *cli) (store.Store, postgres.Facts, capsa.
 			return nil, postgres.Facts{}, nil, fmt.Errorf("serve: %w", ctx.Err())
 		}
 		if time.Now().After(deadline) {
-			//nolint:wrapcheck // the door's own error: NewStore has worded it under the setting's name, and no address is in it
+			// the door's own error: NewStore has worded it under the setting's name, and no address is in it
 			return nil, postgres.Facts{}, nil, err
 		}
 		select {

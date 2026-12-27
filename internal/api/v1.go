@@ -221,11 +221,11 @@ func (rt route) documented(d *opDoc) route { //nolint:gocritic // hugeParam: a l
 	return rt
 }
 
-// of is the line as the tool group's: the door holds a caller to the group on this line and nowhere else —
-// a second list of routes by group is never written. A line is a value of the table's literal: no pointer
+// ofLint is the line as the lint group's: the door holds a caller to plugin.GroupLint on this line and nowhere
+// else — a second list of routes by group is never written. A line is a value of the table's literal: no pointer
 // names it there.
-func (rt route) of(group string) route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
-	rt.group = group
+func (rt route) ofLint() route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.group = plugin.GroupLint
 	return rt
 }
 
@@ -371,23 +371,23 @@ func (h *Handler) routes() []route {
 			answer: reflect.TypeFor[updateView]()}),
 		adminOnly("POST", "/update/check", h.checkUpdate).documented(&opDoc{summary: "A release check asked now: the state after it — the one call capsa makes on its own to a third party", kind: kindInstallation,
 			answer: reflect.TypeFor[updateView]()}),
-		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}).of(plugin.GroupLint),
+		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}).ofLint(),
 		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, &opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
-			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}).of(plugin.GroupLint),
+			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}).ofLint(),
 		both("GET", "/bundles/{slug}/hygiene", store.ScopeRead, h.bundleHygiene, &opDoc{summary: "The hygiene of a stored bundle: where its mess is, by folder, type and writer", kind: "lint",
-			answer: reflect.TypeFor[hygieneView]()}).of(plugin.GroupLint),
+			answer: reflect.TypeFor[hygieneView]()}).ofLint(),
 		both("GET", "/bundles/{slug}/hygiene/duplicates", store.ScopeRead, h.bundleDuplicates, &opDoc{summary: "A page of a stored bundle's duplicates: the pairs of near documents, the heaviest first — identifiers and figures only", kind: "lint",
 			answer: reflect.TypeFor[duplicatesListView](),
 			query: []queryDoc{{paramLimit, typeInteger, "1 to 100; absent, anything at or under 0 and anything above 100 answer 100"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another bundle, or one another route made, is refused"}},
-			refuses: "a cursor of another bundle, one another route made, or one naming no place in the page"}).of(plugin.GroupLint),
+			refuses: "a cursor of another bundle, one another route made, or one naming no place in the page"}).ofLint(),
 		both("GET", "/bundles/{slug}/review", store.ScopeRead, h.bundleReview, &opDoc{summary: "A page of a stored bundle's review: the concepts to look at first, ranked by reason — identifiers and figures only", kind: "lint",
 			answer: reflect.TypeFor[reviewView](),
 			query: []queryDoc{{"reason", typeString, "one reason of the review — stale, shared_title, superseded_loop, links_to_deprecated, island, dangling_link, or source_changed, a note whose source was written after it, placed after them — or all; absent is all"},
 				{"list", typeString, "reviewed: the marks of source_changed that still stand, in place of its open candidates; of source_changed alone"},
 				{paramLimit, typeInteger, "1 to 100; absent is 50"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another bundle, reason or list is refused"}},
-			refuses: "a reason that is none of the review's, a limit outside 1 to 100, the reviewed list of another reason"}).of(plugin.GroupLint),
+			refuses: "a reason that is none of the review's, a limit outside 1 to 100, the reviewed list of another reason"}).ofLint(),
 		adminOnly("POST", "/bundles/{slug}/review/seen", h.markReview).documented(&opDoc{summary: "A mark of the review: the concepts a person has looked at, by reason and path", kind: "lint",
 			body: reflect.TypeFor[service.ReviewMarkRequest](), empty: true}),
 		adminOnly("DELETE", "/bundles/{slug}/review/seen", h.unmarkReview).documented(&opDoc{summary: "A mark of the review taken back from one path", kind: "lint",

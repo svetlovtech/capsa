@@ -403,7 +403,7 @@ func (s *src) open(ctx context.Context, p string, v url.Values) (*http.Response,
 func (s *src) send(ctx context.Context, p string, v url.Values) (*http.Response, error) {
 	at, err := s.token.Token(ctx)
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // the grant's own error, worded under the endpoint's status, wrapping the source's sentinel
 	}
 	u := apiBase + p
 	if len(v) > 0 {

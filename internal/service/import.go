@@ -202,7 +202,7 @@ func (s *Service) ImportBundleWith(ctx context.Context, actor, dir, slug string,
 	if opts.From != "" {
 		return s.importVault(ctx, actor, dir, slug, opts)
 	}
-	src, err := s.readImport(dir, slug, opts)
+	src, err := s.readImport(ctx, dir, slug, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ type importSource struct {
 // readImport is the scan, the lint and its gate, and the wrapped files. The gate stands before the first
 // write: the lint is made here, once. The wrapped files are read once, here, so the gate asks of the very
 // bytes that would be stored.
-func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSource, error) {
+func (s *Service) readImport(ctx context.Context, dir, slug string, opts ImportOptions) (*importSource, error) {
 	if !ValidSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
@@ -244,7 +244,7 @@ func (s *Service) readImport(dir, slug string, opts ImportOptions) (*importSourc
 	if holdsVault(src) {
 		notice = vaultNotice
 	}
-	lint, secrets, err := lintDirectory(b, opts.AllowSecrets)
+	lint, secrets, err := lintDirectory(ctx, b, opts.AllowSecrets)
 	if err != nil {
 		return nil, err
 	}
@@ -358,8 +358,8 @@ func gateWrapped(wrapped map[string][]byte, allow bool) error {
 
 // lintDirectory is the lint of an import over its directory, and its gate: a finding of okf.RuleSecret
 // refuses the import unless allow is set. Nothing else blocks it.
-func lintDirectory(b *okf.Bundle, allow bool) (ImportLint, int, error) {
-	rep := lintOrNothing(b)
+func lintDirectory(ctx context.Context, b *okf.Bundle, allow bool) (ImportLint, int, error) {
+	rep := lintOrNothing(ctx, b)
 	if rep == nil {
 		return ImportLint{}, 0, nil
 	}
@@ -370,9 +370,10 @@ func lintDirectory(b *okf.Bundle, allow bool) (ImportLint, int, error) {
 	return ImportLint{Errors: rep.Errors, Warnings: rep.Warnings, TopRules: topRules(rep.Findings)}, len(secrets), nil
 }
 
-// lintOrNothing is the linter's report over a directory; nil when the lint failed, so it counts nothing.
-func lintOrNothing(b *okf.Bundle) *okf.LintReport {
-	rep, err := okf.LintBundle(b, okf.LintOptions{})
+// lintOrNothing is the linter's report over a directory; nil when the lint failed, so it counts nothing. The lint
+// runs under the import's context: a URL it would ask is asked under it.
+func lintOrNothing(ctx context.Context, b *okf.Bundle) *okf.LintReport {
+	rep, err := okf.LintBundleWithContext(ctx, b, okf.LintOptions{})
 	if err != nil {
 		return nil
 	}

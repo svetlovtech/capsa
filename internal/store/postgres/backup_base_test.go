@@ -298,7 +298,7 @@ func TestARestoreMakesABaseDatabaseTheServerLacks(t *testing.T) {
 	path, m, names := archiveWithBases(t)
 	livePG := emptyWithExtensions(t)
 	live := home(livePG)
-	templateAtHead(t, livePG, live, store.TemplateDatabase)
+	templateAtHead(t, livePG, live)
 	for _, name := range names {
 		t.Cleanup(func() {
 			_, _ = livePG.DB(t).ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
@@ -318,10 +318,10 @@ func TestARestoreMakesABaseDatabaseTheServerLacks(t *testing.T) {
 
 // templateAtHead leaves a template as a start does: made from template0 with the two extensions, and brought to
 // the head of the migrations by one open. It is dropped whatever the test ends with.
-func templateAtHead(t *testing.T, p *testdb.PG, home Source, name string) {
+func templateAtHead(t *testing.T, p *testdb.PG, home Source) {
 	t.Helper()
-	templateOf(t, p, p.DB(t), name)
-	db, err := Open(mustInDatabase(t, home.URL, name))
+	templateOf(t, p, p.DB(t), store.TemplateDatabase)
+	db, err := Open(mustInDatabase(t, home.URL, store.TemplateDatabase))
 	require.NoError(t, err)
 	st, err := NewDim(t.Context(), db, uint(about.Width))
 	require.NoError(t, err)
@@ -335,7 +335,7 @@ func TestARestoreRefusesToMakeWhatTheRoleMayNot(t *testing.T) {
 	path, _, names := archiveWithBases(t)
 	livePG := emptyWithExtensions(t)
 	live := home(livePG)
-	templateAtHead(t, livePG, live, store.TemplateDatabase)
+	templateAtHead(t, livePG, live)
 	db := livePG.DB(t)
 	_, err := db.ExecContext(t.Context(), `CREATE ROLE "`+role+`" LOGIN NOSUPERUSER NOCREATEDB`)
 	require.NoError(t, err)
