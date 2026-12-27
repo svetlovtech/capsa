@@ -1157,7 +1157,10 @@ terms; the service judges it by no line of a base and keeps it in no history.
 Where it answers no row too, `SearchSimilar` answers the chunks nearest to the
 query:
 `word_similarity($1, k.text_norm)` above 0.6 through `<%`, the twenty most
-similar first, on the filter the two searches share. The threshold holds for its
+similar first, on the filter the two searches share, and of the chunks of the
+store's rule alone: `k.norm_rule = $2`, the rule a bound parameter. A chunk
+whose words another rule made waits for the pass as a chunk without words does,
+and is not a candidate while its words stand populated. The threshold holds for its
 statement alone: a read-only transaction, `SET LOCAL`. `<%` is a bitmap index
 scan on `chunks_by_trgm`, and the similarity is computed on the candidates alone;
 an order by a `similarity()` computed on every row is a sequential scan, and is
