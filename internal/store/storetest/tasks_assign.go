@@ -153,3 +153,62 @@ func claimNextReadyTaskPassesOverAnotherAddressed(t *testing.T, r store.Store) {
 	require.True(t, ok)
 	assert.Equal(t, "tasks/d-for-bob", got.Path)
 }
+
+// The tasks addressed to nobody are a listing of their own: TypedQuery.Unassigned keeps them alone — beside the
+// prefix, the statuses and the cursor, as an addressee's is — and the addressee's listing and the one of every task
+// answer as they did. The mix — an addressee beside the flag — never reaches the store: the service refuses it.
+func taskOfNoAddresseeIsListedAlone(t *testing.T, r store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	b := seedBundle(t, r, "nobody-listed")
+	for _, s := range []struct {
+		path, login string
+	}{{"tasks/a-for-bob", "bob"}, {"tasks/b-for-alice", "alice"}} {
+		c := assignedTask(b, s.path, s.login, int64(len(s.path)))
+		_, err := r.UpsertConceptIn(ctx, c, b, actorAgent, store.WriteOptions{})
+		require.NoError(t, err)
+	}
+	seedTask(t, r, b, "tasks/c-for-anyone")
+
+	nobody, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Unassigned: true})
+	require.NoError(t, err)
+	require.Len(t, nobody, 1, "one of the three is addressed to nobody")
+	assert.Equal(t, "tasks/c-for-anyone", nobody[0].Path)
+	assert.Empty(t, nobody[0].Assignee)
+	all, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{})
+	require.NoError(t, err)
+	assert.Len(t, all, 3, "neither named: every task, as before")
+	toBob, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Assignee: "bob"})
+	require.NoError(t, err)
+	require.Len(t, toBob, 1, "an addressee's listing is as it was")
+	assert.Equal(t, "tasks/a-for-bob", toBob[0].Path)
+
+	// Under a prefix the nobody's are read as an addressee's are, and a cursor past the last row ends the listing.
+	under, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Unassigned: true, Prefix: "tasks/c"})
+	require.NoError(t, err)
+	require.Len(t, under, 1)
+	assert.Equal(t, "tasks/c-for-anyone", under[0].Path)
+	past, err := r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Unassigned: true, After: "tasks/c-for-anyone"})
+	require.NoError(t, err)
+	assert.Empty(t, past, "the cursor names a place in the nobody's listing alone")
+
+	// The flag follows the column: a task addressed by a write leaves the listing, one cleared by a write enters it.
+	c, err := r.GetConceptOf(ctx, b, "tasks/c-for-anyone")
+	require.NoError(t, err)
+	c.Assignee = "bob"
+	_, err = r.UpsertConceptIn(ctx, c, b, actorAgent, store.WriteOptions{})
+	require.NoError(t, err)
+	nobody, err = r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Unassigned: true})
+	require.NoError(t, err)
+	assert.Empty(t, nobody, "addressed by the write: nobody's no more")
+	c, err = r.GetConceptOf(ctx, b, "tasks/a-for-bob")
+	require.NoError(t, err)
+	c.Assignee, c.Body, c.Content = "", c.Body+" again", c.Content+"\n"
+	c.ContentHash = standInHash(c.Content)
+	_, err = r.UpsertConceptIn(ctx, c, b, actorAgent, store.WriteOptions{})
+	require.NoError(t, err)
+	nobody, err = r.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Unassigned: true})
+	require.NoError(t, err)
+	require.Len(t, nobody, 1, "cleared by the write: nobody's from now on")
+	assert.Equal(t, "tasks/a-for-bob", nobody[0].Path)
+}
