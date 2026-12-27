@@ -119,7 +119,7 @@ func TestLintFormats(t *testing.T) {
 	require.Len(t, rep.Findings, 19)
 	assert.Equal(t, "README.md", rep.Findings[0].Path, "path, line, rule")
 	assert.Equal(t, okf.Finding{Rule: "OKF-E001", Severity: severityError, Path: "concepts/broken.md", Line: 2,
-		Message: "the frontmatter does not parse as YAML (§4)"}, rep.Findings[1])
+		Message: "the frontmatter does not parse as YAML (§4): did not find expected ',' or ']'"}, rep.Findings[1])
 	assert.Equal(t, "add title from the first heading", rep.Fixable()[0].Fix)
 
 	// SARIF 2.1.0: one run, the registry as the driver's rules, every result pointing at its rule.

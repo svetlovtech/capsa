@@ -176,7 +176,8 @@ const listSchema = `{
 }`
 
 // contentProperty is memory_store's `content`, the single shape's and an item's of the list: the whole file.
-const contentProperty = `{"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}`
+// The YAML sentence teaches the one mistake a hand-written frontmatter makes: a colon-space read as a mapping.
+const contentProperty = `{"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown. YAML: a value with a colon-space or a space-hash is quoted"}`
 
 // putSchema is memory_store's input, in one of two shapes: a concept — `path`, `content` and an optional
 // `expected_version` — or `items`, 1 to 16 concepts each with the same three. The conditional schema says a

@@ -4,6 +4,9 @@
 // concepts of a bundle, parsing a concept document (frontmatter + body) without ever rejecting unknown keys,
 // resolving links and path fields, and deriving the trust tier and staleness the spec defines. Like the format
 // it is minimally opinionated: only `type` is required; unknown types and extension keys are kept as they are.
+//
+// The words of the YAML parser are read in one place alone, YAMLReason: an error of a frontmatter that
+// does not parse reaches a door with the parser's problem and never with the file's text.
 package okf
 
 import (
@@ -146,6 +149,97 @@ func ParseConcept(id, dir string, content []byte) (*Concept, error) {
 	c.Body = body
 	c.Links = linksOf(c.Body)
 	return c, nil
+}
+
+// YAMLProblemMappingValues is the scanner's problem for a plain value that holds a colon-space: `title:
+// one: two` reads the second colon as the start of a mapping. It is named here because a door adds a
+// sentence to this problem alone.
+const YAMLProblemMappingValues = "mapping values are not allowed in this context"
+
+// yamlProblems are the problems the YAML scanner, parser and reader write, each a constant of go-yaml:
+// a message that ends with one of them quotes nothing of the file. A problem built with a value — an
+// anchor's name, a map key — is not here, so it never passes YAMLReason.
+var yamlProblems = map[string]bool{
+	"block sequence entries are not allowed in this context":       true,
+	"control characters are not allowed":                           true,
+	"could not find expected ':'":                                  true,
+	"could not find expected directive name":                       true,
+	"did not find expected ',' or ']'":                             true,
+	"did not find expected ',' or '}'":                             true,
+	"did not find expected '-' indicator":                          true,
+	"did not find expected <document start>":                       true,
+	"did not find expected <stream-start>":                         true,
+	"did not find expected alphabetic or numeric character":        true,
+	"did not find expected comment or line break":                  true,
+	"did not find expected digit or '.' character":                 true,
+	"did not find expected hexdecimal number":                      true,
+	"did not find expected key":                                    true,
+	"did not find expected node content":                           true,
+	"did not find expected version number":                         true,
+	"did not find expected whitespace":                             true,
+	"did not find expected whitespace or line break":               true,
+	"did not find the expected '>'":                                true,
+	"expected low surrogate area":                                  true,
+	"found a tab character that violates indentation":              true,
+	"found a tab character where an indentation space is expected": true,
+	"found an indentation indicator equal to 0":                    true,
+	"found character that cannot start any token":                  true,
+	"found duplicate %TAG directive":                               true,
+	"found duplicate %YAML directive":                              true,
+	"found extremely long version number":                          true,
+	"found incompatible YAML document":                             true,
+	"found invalid Unicode character escape code":                  true,
+	"found undefined tag handle":                                   true,
+	"found unexpected document indicator":                          true,
+	"found unexpected end of stream":                               true,
+	"found unexpected non-alphabetical character":                  true,
+	"found unknown directive name":                                 true,
+	"found unknown escape character":                               true,
+	"incomplete UTF-16 character":                                  true,
+	"incomplete UTF-16 surrogate pair":                             true,
+	"incomplete UTF-8 octet sequence":                              true,
+	"invalid Unicode character":                                    true,
+	"invalid leading UTF-8 octet":                                  true,
+	"invalid length of a UTF-8 sequence":                           true,
+	"invalid trailing UTF-8 octet":                                 true,
+	YAMLProblemMappingValues:                                       true,
+	"mapping keys are not allowed in this context":                 true,
+	"unexpected low surrogate area":                                true,
+}
+
+// yamlDepthProblem is the one problem go-yaml writes with a number in it: the depth it refused.
+var yamlDepthProblem = regexp.MustCompile(`^exceeded max depth of \d+$`)
+
+// yamlProblemPrefix cuts a parser's message to its problem: «yaml: », then «line N: » when the message
+// names a line (the block's line, the first after `---` being 1).
+var yamlProblemPrefix = regexp.MustCompile(`\Ayaml: (?:line \d+: )?`)
+
+// YAMLReason answers why a frontmatter does not parse, in the parser's own words: the problem the
+// scanner, the parser or the reader named — «mapping values are not allowed in this context» — without
+// the «yaml: line N: » before it. The answer is empty for a *yaml.TypeError, whose message quotes a
+// value of the file; for an error that is not the parser's; and for a parser's message built with a
+// value of the file (an anchor's name). The file's text never enters the answer: a door prints it
+// beside the path, or a finding's line, and nothing else of the parser's message is read anywhere.
+func YAMLReason(err error) string {
+	var te *yaml.TypeError
+	if err == nil || errors.As(err, &te) {
+		return ""
+	}
+	// The parser's message may stand under a wrap («okf: id: frontmatter: yaml: …»): its own word is read.
+	at := strings.LastIndex(err.Error(), "yaml: ")
+	if at < 0 {
+		return ""
+	}
+	msg := err.Error()[at:]
+	loc := yamlProblemPrefix.FindStringIndex(msg)
+	if loc == nil || loc[0] != 0 {
+		return ""
+	}
+	problem := msg[loc[1]:]
+	if !yamlProblems[problem] && !yamlDepthProblem.MatchString(problem) {
+		return ""
+	}
+	return problem
 }
 
 // Frontmatter is the frontmatter block of a concept file, cut the way a writer needs it: the two delimiter lines and the lines between them, each with the line break it was written with.
