@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -63,6 +64,24 @@ const tagNull = "!!null"
 
 var yamlLineRe = regexp.MustCompile(`line (\d+)`)
 
+// yamlNoScalarKey is the sentence of a TypeError: the decoder's message quotes a value of the file (up to
+// seven characters of it), so the cause is the linter's own. Read into a map of any, a frontmatter that
+// is a mapping fails so when a key is not a scalar — a list or a block where a key is written as one line.
+const yamlNoScalarKey = "a key of the block is a list or a block, not the one line a key is written as"
+
+// yamlCause ends OKF-E001's sentence with the cause: «: » and the parser's problem for a plain error of
+// the parser, «: » and the sentence of a TypeError, and nothing for an error whose words are not the
+// parser's or quote a value of the file — an anchor's name. The file's text never enters a finding.
+func yamlCause(err error) string {
+	if _, isType := errors.AsType[*yaml.TypeError](err); isType {
+		return ": " + yamlNoScalarKey
+	}
+	if reason := YAMLReason(err); reason != "" {
+		return ": " + reason
+	}
+	return ""
+}
+
 // parse lints the frontmatter block (§4, §11.1) and reads it; it reports false when the block cannot be read. A file without frontmatter parses.
 func (l *linter) parse(d *fileDoc) bool {
 	if !d.hasFrontmatter {
@@ -74,7 +93,7 @@ func (l *linter) parse(d *fileDoc) bool {
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(strings.Join(d.lines[1:d.close], "\n")+"\n"), &doc); err != nil {
-		l.emitf("OKF-E001", d.path, d.blockLine(err), "the frontmatter does not parse as YAML (§4)")
+		l.emitf("OKF-E001", d.path, d.blockLine(err), "the frontmatter does not parse as YAML (§4)%s", yamlCause(err))
 		return false
 	}
 	d.fm = map[string]any{}
@@ -92,7 +111,7 @@ func (l *linter) parse(d *fileDoc) bool {
 	d.root = root
 	if err := root.Decode(&d.fm); err != nil {
 		if !l.duplicateKeys(d, root) {
-			l.emitf("OKF-E001", d.path, d.blockLine(err), "the frontmatter does not parse as YAML (§4)")
+			l.emitf("OKF-E001", d.path, d.blockLine(err), "the frontmatter does not parse as YAML (§4)%s", yamlCause(err))
 		}
 		return false
 	}
