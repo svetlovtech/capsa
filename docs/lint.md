@@ -54,7 +54,7 @@ each edit is kept only when the result parses and holds the intended value.
 
 | id | severity | spec | what it says | fix |
 |---|---|---|---|---|
-| `OKF-E001` | error | §4, §11.1 | The frontmatter block has no closing --- line, does not parse as YAML, or is not a mapping. |  |
+| `OKF-E001` | error | §4, §11.1 | The frontmatter block has no closing --- line, does not parse as YAML — the finding says why, in the parser's words: a value holding a colon-space (`: `) or a space-hash (` #`) is quoted — or is not a mapping. |  |
 | `OKF-E002` | error | §4 | The frontmatter repeats a key; capsa refuses the file. |  |
 | `OKF-E003` | error | §4 | The file is not valid UTF-8. |  |
 | `OKF-E004` | error | §8, §9 | log.md, or an index.md below the bundle root, carries frontmatter. |  |

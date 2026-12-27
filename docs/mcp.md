@@ -92,26 +92,27 @@ keeps the instructions and, for every group set and scope profile,
 `TestCatalogKeptBytes` asks a server again and compares, and a deliberate
 change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
 -run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
-this table to the file. Measured 2026-12-27, the file made against the
-merge commit over `main` `bc30a3e2`:
+this table to the file. Measured 2026-12-27, the file made against the tree of this change over `main`
+`86551da1` — memory_store's `content` carries its YAML sentence, 120 bytes more where
+the tool lists:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 11 | 28 838 | 28 838 |
-| `all` | `write` | 22 | 50 848 | 50 848 |
-| `all` | `all` | 22 | 50 848 | 50 848 |
+| `all` | `write` | 22 | 50 968 | 50 968 |
+| `all` | `all` | 22 | 50 968 | 50 968 |
 | `memory` | `read` | 8 | 20 615 | 20 615 |
-| `memory` | `write` | 15 | 35 684 | 35 684 |
-| `memory` | `all` | 15 | 35 684 | 35 684 |
+| `memory` | `write` | 15 | 35 804 | 35 804 |
+| `memory` | `all` | 15 | 35 804 | 35 804 |
 | `memory+lint` | `read` | 10 | 26 731 | 26 731 |
-| `memory+lint` | `write` | 17 | 41 800 | 41 800 |
-| `memory+lint` | `all` | 17 | 41 800 | 41 800 |
+| `memory+lint` | `write` | 17 | 41 920 | 41 920 |
+| `memory+lint` | `all` | 17 | 41 920 | 41 920 |
 | `memory+tasks` | `read` | 9 | 22 722 | 22 722 |
-| `memory+tasks` | `write` | 20 | 44 732 | 44 732 |
-| `memory+tasks` | `all` | 20 | 44 732 | 44 732 |
+| `memory+tasks` | `write` | 20 | 44 852 | 44 852 |
+| `memory+tasks` | `all` | 20 | 44 852 | 44 852 |
 | `core` | `read` | 4 | 10 795 | 10 795 |
-| `core` | `write` | 6 | 17 535 | 17 535 |
-| `core` | `all` | 6 | 17 535 | 17 535 |
+| `core` | `write` | 6 | 17 655 | 17 655 |
+| `core` | `all` | 6 | 17 655 | 17 655 |
 | — | `instructions` | — | 2 121 |
 | — | `instructions, seven rules` | — | 1 769 |
 | — | `instructions, six rules` | — | 1 276 | 
