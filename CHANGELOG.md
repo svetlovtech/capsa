@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
+A minor release on 0.10.0: a task's addressee answers with a receipt — seen, or declined with a reason (`x-capsa-receipt`, and the linter's `CAPSA-W014` on one written wrong) —, `task_list` names the tasks of no addressee, a note by the holder renews the lease, and a reason of a review carries the rule's name beside its id; a missing target names where its links stand and a frontmatter that does not parse says why; Graph and Replay share a sky derived from the base name; the OpenAPI document describes the admin door; the `console` job runs the console's own tests and the suite's timeout is chosen. The fixes: an import leaves in the trash a concept a delete put there, `memory_edit`'s append takes its own heading line and its retry is the no-op it is, `task_claim` takes its two forms as a client sends them, a throttled login writes one audit row a window, and a concept restored from the trash gets the store's words before it is searched.
+
 ### Added
 
 - **api** — the OpenAPI document (`docs/api/openapi.yaml`) describes the admin door too: a line of the table of routes that carries a document is an operation under `/api/admin` beside its twin under `/api/v1`, with `x-scope` (the scope a bearer is held to), `x-session-scope` (the scope the cookie of the console's login is held to) and `x-owner` on a line of an owner of a base; the operations of the admin door take `bearerAuth` or `sessionCookie` and their ids begin with `admin-`. `TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor` holds the document to both doors and names the lines without a document, each with its reason — a body declared inside the handler, a map made on the spot, a plugin's console row — which `docs/api.md` lists by resource with the scope each stands behind.
@@ -871,7 +875,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/svetlovtech/capsa/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/svetlovtech/capsa/compare/v0.8.0...v0.10.0
 [0.8.0]: https://github.com/svetlovtech/capsa/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/svetlovtech/capsa/compare/v0.7.0...v0.7.1
