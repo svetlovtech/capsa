@@ -451,15 +451,17 @@ func theGraphDrawsNoEdgeToAConceptInTheTrash(t *testing.T, newStore Factory) {
 }
 
 // A concept in the trash waits for no normalised words: a chunk of its own that has none is counted by neither the
-// store's readiness nor the count, as the fill passes it by — and is counted again when the concept is brought
-// back, until the fill makes it.
+// store's readiness nor the count, as the fill passes it by. The restore makes the words in its own transaction — the
+// concept brought back waits for none — and a write of what the concept holds brings it back as its chunks stand: a
+// chunk written with the setting off is counted again then, until the fill makes it.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
 func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	seedConcept(t, r, b, &concept{path: "old/one", chunks: []store.ChunkInput{{Heading: "Заголовок", Text: "Архив журналов обновляется"}}})
+	words := []store.ChunkInput{{Heading: "Заголовок", Text: "Архив журналов обновляется"}}
+	seedConcept(t, r, b, &concept{path: "old/one", chunks: words})
 	r.SetNormalisedWords(true)
 	waiting, err := r.CountChunksWithoutNorm(ctx)
 	require.NoError(t, err)
@@ -476,8 +478,27 @@ func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory)
 	require.NoError(t, err)
 	waiting, err = r.CountChunksWithoutNorm(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 1, waiting, "and is counted again when it is brought back")
+	assert.Zero(t, waiting, "brought back with its words: the restore made them in its transaction")
 	made, _, more, err := r.FillTextNorm(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Zero(t, made, "nothing waits for the fill")
+	assert.False(t, more)
+
+	// A write of what a concept in the trash holds brings it back as its chunks stand, words or none.
+	r.SetNormalisedWords(false)
+	seedConcept(t, r, b, &concept{path: "old/two", chunks: words})
+	r.SetNormalisedWords(true)
+	_, err = r.TrashConcept(ctx, b.ID, "old/two", store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	waiting, err = r.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, waiting)
+	res := seedConcept(t, r, b, &concept{path: "old/two", chunks: words})
+	assert.True(t, res.Changed, "the write brings the concept back")
+	waiting, err = r.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, waiting, "its chunk without words is counted again")
+	made, _, more, err = r.FillTextNorm(ctx, "", 10)
 	require.NoError(t, err)
 	assert.Equal(t, 1, made)
 	assert.False(t, more, "one concept was all that waited")

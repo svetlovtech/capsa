@@ -333,7 +333,15 @@ service's decision.
   serving nothing of the order.
 - **The restore's request.** `RestoreConcept` brings a concept back in one
   transaction: `UPDATE concepts SET deleted_at = NULL, version = version + 1`
-  under the version the read saw, with the audit row `concept.restore` last. A
+  under the version the read saw, with the audit row `concept.restore` last.
+  The concept's chunks take the store's normalised words in the same
+  transaction: a chunk that waits — another rule's words, or none — is made
+  by the store's rule before the commit, and waits for no pass; the pass
+  never reads a concept in the trash, and brought back as it was written the
+  chunk would turn the word search of the database to the text until the pass
+  reached the concept
+  ([The normalised words](#the-normalised-words)). With the normalisation off
+  nothing is written to `text_norm`, as by no write. A
   path that is not in the trash — an unknown one, or one in the trash no
   longer — is `ErrNotFound`; a path that is live again is the write's
   `VersionConflictError`; a live lease on it, `ErrLeaseHeld`. A write of a path

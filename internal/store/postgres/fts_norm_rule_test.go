@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -422,4 +423,139 @@ func TestTheNearestWordsAskOfTheChunksOfTheStoresRuleAlone(t *testing.T) {
 			assert.Equal(t, tc.then, near(), "after the pass: scored under the store's rule alone")
 		})
 	}
+}
+
+// A concept restored from the trash gets the store's words in the restore's own transaction. Its chunks carry into
+// the trash the words of whatever rule stood when they were written — the pass never reads a concept there — and
+// brought back as they were, a chunk of another rule's words would wait from the commit: the word search of the whole
+// database would read a text until the pass reached the concept. After the restore the chunks carry the store's rule
+// and its words, with no pass run: a word of the title — in the column alone under the store's rule — is found, and
+// the count of the chunks without words is the same before the restore, in the trash, and after it. A chunk of a
+// newer rule's takes the store's words too: a concept brought back never carries the words of another rule.
+func TestARestoredConceptGetsTheStoresWords(t *testing.T) {
+	const (
+		title   = "Заголовок заметки"
+		heading = "Заголовок"
+		text    = "Текст единственной секции."
+		// titleWord is in the title alone: found through the column alone under the store's rule, and under the rule
+		// before — made without the title — by no road.
+		titleWord = "заметки"
+		// after is a rule above the store's, as the next one will be: the words it makes are the store's here.
+		after = NormRuleFirstTitle + 1
+	)
+	for _, tc := range []struct {
+		name string
+		rule NormRule
+		// waits is whether the chunk waits for the search before the trash, written under the case's rule: another
+		// rule's — a newer one too —, and then the text is read and the title's word is not found.
+		waits bool
+	}{
+		{name: "the rule before", rule: NormRuleFirstTitle - 1, waits: true},
+		{name: "the store's rule", rule: NormRuleFirstTitle},
+		{name: "a rule after the store's", rule: after, waits: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, db := wordsStore(t)
+			// The answer would stand for an hour: after the restore the search asks again by the commit's own expiry.
+			s.normRefresh = time.Hour
+			b, err := s.UpsertBundle(ctx, "kb", "Titled", "", "0.3", json.RawMessage(`{}`))
+			require.NoError(t, err)
+			in := &store.Filter{BundleID: b.ID}
+			// chunk is the first chunk's rule and words.
+			chunk := func() (int16, string) {
+				t.Helper()
+				var rule int16
+				var w sql.NullString
+				require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
+					WHERE c.key = 'kb/notes/one' AND k.ord = 0`).Scan(&rule, &w))
+				return rule, w.String
+			}
+			// count asks the search's question — the chunks that wait — and the answer it keeps.
+			count := func() int {
+				t.Helper()
+				n, err := s.CountChunksWithoutNorm(ctx)
+				require.NoError(t, err)
+				assert.False(t, s.normWaiting.Load(), "no chunk waits for the search")
+				return n
+			}
+			// found is whether the word search answers the concept to the title's word.
+			found := func() bool {
+				t.Helper()
+				hits, err := s.SearchFTS(ctx, titleWord, in, 10)
+				require.NoError(t, err)
+				return len(hits) == 1 && hits[0].Path == "notes/one"
+			}
+			// The chunk is written under the case's rule — its words are made by it —, and the store stands under its own
+			// rule again, as a start under it finds the base.
+			underRule(s, tc.rule)
+			s.SetNormalisedWords(true)
+			titledWrite(t, s, b, "notes/one", title, heading, text)
+			underRule(s, NormRuleFirstTitle)
+			rule, _ := chunk()
+			require.Equal(t, int16(tc.rule), rule, "written under the case's rule")
+			n, err := s.CountChunksWithoutNorm(ctx)
+			require.NoError(t, err)
+			if tc.waits {
+				assert.Equal(t, 1, n, "before the trash: a chunk of another rule waits")
+				assert.True(t, s.normWaiting.Load())
+			} else {
+				assert.Zero(t, n)
+			}
+			assert.Equal(t, !tc.waits, found(), "before the trash: through the column alone, or not while the chunk waits")
+
+			// In the trash the chunk is nobody's to make: no chunk waits, and the answer stands.
+			_, err = s.TrashConcept(ctx, b.ID, "notes/one", store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+			require.NoError(t, err)
+			assert.Zero(t, count(), "in the trash")
+
+			_, err = s.RestoreConcept(ctx, b.ID, "notes/one", store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptRestore})
+			require.NoError(t, err)
+			assert.Zero(t, s.normChecked.Load(), "the commit that brings the concept back expires the answer")
+			rule, words := chunk()
+			assert.Equal(t, int16(NormRuleFirstTitle), rule, "the store's rule at once, no pass run")
+			assert.Equal(t, normChunkText(title, heading, text, firstChunkOrd, NormRuleFirstTitle), words)
+			assert.Zero(t, count(), "after the restore: the count of the trash's")
+			assert.True(t, found(), "the title's word, through the column alone")
+			made, _, more, err := s.FillTextNorm(ctx, "", 100)
+			require.NoError(t, err)
+			assert.Zero(t, made, "the pass has nothing to make")
+			assert.False(t, more)
+		})
+	}
+}
+
+// With the normalisation off the restore writes nothing to a chunk's words, as no write does: the words the concept
+// was deleted under stand as they were, under their rule, and the restore answers no error.
+func TestARestoredConceptKeepsItsWordsWithTheNormalisationOff(t *testing.T) {
+	const before = NormRuleFirstTitle - 1
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	// Written with the setting on, under the rule before the store's: the chunk carries that rule's words.
+	underRule(s, before)
+	s.SetNormalisedWords(true)
+	b, err := s.UpsertBundle(ctx, "kb", "Titled", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	titledWrite(t, s, b, "notes/one", "Заголовок заметки", "Заголовок", "Текст единственной секции.")
+	_, err = s.TrashConcept(ctx, b.ID, "notes/one", store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
+	s.SetNormalisedWords(false)
+	// chunk is the first chunk's rule and words.
+	chunk := func() (int16, string) {
+		t.Helper()
+		var rule int16
+		var w sql.NullString
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT k.norm_rule, k.text_norm FROM chunks k JOIN concepts c ON c.id = k.concept_id
+			WHERE c.key = 'kb/notes/one' AND k.ord = 0`).Scan(&rule, &w))
+		return rule, w.String
+	}
+	rule, words := chunk()
+	require.Equal(t, int16(before), rule, "written under the rule before")
+	require.NotEmpty(t, words)
+
+	_, err = s.RestoreConcept(ctx, b.ID, "notes/one", store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptRestore})
+	require.NoError(t, err)
+	after, afterWords := chunk()
+	assert.Equal(t, rule, after, "the rule it was deleted under")
+	assert.Equal(t, words, afterWords, "the words it was deleted under")
 }
