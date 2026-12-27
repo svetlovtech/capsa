@@ -26,7 +26,7 @@ func TestASessionIsTheMembersLevelOnTheBase(t *testing.T) {
 	}
 	const peer = "127.0.0.2:4000"
 	give := func(login string, grants ...string) string {
-	addAs(t, svc, login, grants)
+		addAs(t, svc, login, grants)
 		return signIn(t, h, login, peer)
 	}
 	as := func(cookie, method, path, body string) resp {
