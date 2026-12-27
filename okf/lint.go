@@ -45,18 +45,19 @@ type Finding struct {
 	Fix string `json:"fix,omitempty"`
 }
 
-// Rule is one entry of the registry.
+// Rule is one entry of the registry. Its JSON keys are its fields' names, as `capsa lint --rules --format json`
+// always printed them.
 type Rule struct {
 	// ID is the stable id a Finding carries.
-	ID string
+	ID string `json:"ID"`
 	// Name is a short stable name of the rule (the SARIF rule name).
-	Name string
+	Name string `json:"Name"`
 	// Severity is the rule's severity; a Finding carries the same.
-	Severity Severity
+	Severity Severity `json:"Severity"`
 	// Section is the part of the spec the rule cites, "capsa: Task" or "capsa: hygiene".
-	Section string
+	Section string `json:"Section"`
 	// Description is one line.
-	Description string
+	Description string `json:"Description"`
 }
 
 // The parts of the spec, and of the Task model, that more than two rules cite.
