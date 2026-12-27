@@ -571,6 +571,13 @@ func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
 // A file whose way is keep, leaveTrashed or conflict is not sent; yes takes a conflict.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
+	// The answer names the files left in the trash as the run ends, failed or not: the counts and the paths
+	// collected before a failed write stand in the answer a client reads.
+	defer func() {
+		if len(r.keptTrashed) > 0 {
+			r.st.KeptTrashedPaths = capPaths(r.keptTrashed)
+		}
+	}()
 	rows := r.s.importRows(r.bundle.ID, concepts, sourceHashes)
 	paths = make([]string, 0, len(concepts))
 	for _, c := range concepts {
@@ -638,9 +645,6 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		} else {
 			r.st.Updated++
 		}
-	}
-	if len(r.keptTrashed) > 0 {
-		r.st.KeptTrashedPaths = capPaths(r.keptTrashed)
 	}
 	return paths, left, nil
 }

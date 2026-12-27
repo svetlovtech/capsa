@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -436,4 +438,42 @@ func TestTheTrashOfABaseOfItsOwnIsListedAndPurgedThere(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, idle, "a second pass is idle")
 	assert.False(t, more)
+}
+
+// refusingWrites is a store whose concept's write refuses one path: the connection went away mid-run. Every
+// other call goes through to the store it wraps.
+type refusingWrites struct {
+	store.Store
+
+	path string
+}
+
+func (f *refusingWrites) UpsertConceptInSeq(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions, opts ...store.SendOption) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's signature
+	if c.Path == f.path {
+		return store.UpsertConceptResult{}, errors.New("the connection closed")
+	}
+	return f.Store.UpsertConceptInSeq(ctx, c, b, actor, o, opts...)
+}
+
+// A run that fails after a file was left in the trash names that file beside its count, as a run that ended
+// does: the answer a client reads on the failure is the one it would have read without it, and a client that
+// sends the folder again asks nothing of the concept's door for the path it is named.
+func TestImportNamesTheKeptTrashedPathsOfAFailedRun(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	root := writeFiles(t, map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)})
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	require.NoError(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), ExpectVersion(1)))
+
+	// The second file changed — the import's write — and the store refuses that write; the first says what its
+	// trashed concept stores, and is counted before it.
+	changed := noteAt(1) + "Changed on purpose.\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(changed), 0o600))
+	svc := New(&refusingWrites{Store: f.repo, path: notePath(1)}, nil, f.svc.logger, f.svc.cfg)
+	st, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.Error(t, err, "the run failed on the second file")
+	assert.Equal(t, 1, st.KeptTrashed, "the count collected before the failure stands")
+	assert.Equal(t, []string{notePath(0)}, st.KeptTrashedPaths.Paths, "and the answer names the file")
+	assert.Zero(t, st.KeptTrashedPaths.More)
 }
