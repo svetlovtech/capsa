@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
@@ -28,18 +30,31 @@ var pagesNamingTools = []string{
 }
 
 // pageNamesNotTools is a name shaped like a tool that the tree holds as
-// something else, with the file that holds it — a table, a column, a file of
-// the service. A name goes here only with its place, which the test reads.
+// something else, with the file that holds it — a table, a column. A name
+// goes here only with its place, which the test reads. The service's task
+// files are not entered: the test derives them from the tree by the same
+// glob the root's document test runs, so a new file of the task family is
+// entered nowhere.
 var pageNamesNotTools = map[string]string{
-	"task_notes":   "internal/store/postgres/migrations/0001_store_tables.sql",
-	"okf_version":  "internal/store/postgres/migrations/0001_store_tables.sql",
-	"task_caller":  "internal/service/task_caller.go",
-	"task_close":   "internal/service/task_close.go",
-	"task_context": "internal/service/task_context.go",
-	"task_edit":    "internal/service/task_edit.go",
-	"task_janitor": "internal/service/task_janitor.go",
-	"task_assign":  "internal/service/task_assign.go",
-	"task_receipt": "internal/service/task_receipt.go",
+	"task_notes":  "internal/store/postgres/migrations/0001_store_tables.sql",
+	"okf_version": "internal/store/postgres/migrations/0001_store_tables.sql",
+}
+
+// serviceTaskStems are the stems of the service's task family — `task_*.go`
+// under internal/service, its tests aside — the same files the root's
+// documents test reads by the same glob.
+func serviceTaskStems(t *testing.T) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join("..", "service", "task_*.go"))
+	require.NoError(t, err)
+	stems := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if !strings.HasSuffix(m, "_test.go") {
+			stems = append(stems, strings.TrimSuffix(filepath.Base(m), ".go"))
+		}
+	}
+	sort.Strings(stems)
+	return stems
 }
 
 // pageNamesRefused is a tool a page names as refused — never built. The
@@ -80,6 +95,17 @@ func TestPagesNameTheCatalogsTools(t *testing.T) {
 		}
 		require.False(t, known[name], "%s is a tool of the catalog: it leaves pageNamesNotTools", name)
 	}
+	notTools := make(map[string]string, len(pageNamesNotTools))
+	maps.Copy(notTools, pageNamesNotTools)
+	// A stem of the service's task family is exempt as a file unless the
+	// catalog holds a tool of the same name: a page naming that bare means
+	// the tool, which is why the hand list never entered task_create,
+	// task_claim or task_list.
+	for _, stem := range serviceTaskStems(t) {
+		if notTools[stem] == "" && !known[stem] {
+			notTools[stem] = "internal/service/" + stem + ".go"
+		}
+	}
 
 	refused := map[string]bool{}
 	for _, name := range pageNamesRefused {
@@ -91,7 +117,7 @@ func TestPagesNameTheCatalogsTools(t *testing.T) {
 		for i, line := range strings.Split(document(t, path), "\n") {
 			for _, name := range pageTools(line) {
 				named[name] = true
-				if !known[name] && pageNamesNotTools[name] == "" && !refused[name] {
+				if !known[name] && notTools[name] == "" && !refused[name] {
 					unknown = append(unknown, fmt.Sprintf("%s:%d %s", path, i+1, name))
 				}
 			}

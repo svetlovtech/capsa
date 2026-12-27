@@ -672,9 +672,13 @@ func (t *tools) released(ctx context.Context, tok *store.Token, in *taskUpdateIn
 func (t *tools) taskUpdateFailure(ctx context.Context, in *taskUpdateInput, err error) *gomcp.CallToolResult {
 	switch {
 	case errors.Is(err, service.ErrTaskNotClaimed):
-		// No lease of this token is on the task — never claimed, or
-		// released: the way in is the claim.
-		return t.door.Fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path))
+		// No lease of this token is on the task — never claimed, released,
+		// or run out: the claim is the way in, the same call follows it.
+		return t.door.Fail("task_update", fmt.Errorf("%s/%s has no claim of this token (never claimed, released, or run out); task_claim %s/%s, then repeat the call with the same token", in.Bundle, in.Path, in.Bundle, in.Path))
+	case service.TaskHeldByAnother(err):
+		// Another token's lease: its holder's word stands, and the claim
+		// takes the task once the lease runs out.
+		return t.door.Fail("task_update", fmt.Errorf("%s — its holder renews or releases it; task_claim takes the task once the lease runs out", err.Error()))
 	case errors.Is(err, service.ErrNotFound):
 		return t.door.NotFoundResult(ctx, "task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err)
 	}
