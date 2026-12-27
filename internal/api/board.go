@@ -35,6 +35,16 @@ func (h *Handler) TaskForm(w http.ResponseWriter, r *http.Request) {
 // the one every concept takes, under the lease rule: a card another
 // token holds is refused with who holds it, and a version that moved is a
 // conflict, never an overwrite.
+// TaskEditView is the editor's answer: the task as it stands after the write, and whether the write changed it.
+type TaskEditView struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Title   string `json:"title"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+	Changed bool   `json:"changed"`
+}
+
 func (h *Handler) TaskEdit(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
@@ -59,8 +69,8 @@ func (h *Handler) TaskEdit(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		keyBundle: v.Bundle, keyPath: v.Path, keyTitle: v.Title, keyStatus: v.Status, keyVersion: v.Version, "changed": v.Changed,
+	httpx.WriteJSON(w, http.StatusOK, TaskEditView{
+		Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version, Changed: v.Changed,
 	})
 }
 
@@ -71,6 +81,14 @@ func (h *Handler) TaskEdit(w http.ResponseWriter, r *http.Request) {
 // drag is a wish until the answer comes: a move the service refuses answers
 // the reason and the card as it is now, so a card moved while an agent held
 // it comes back with who holds it and until when.
+// TaskMoveView is a drag's answer: the task as it stands after the transition.
+type TaskMoveView struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+}
+
 func (h *Handler) TaskMove(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if err := h.existingBundle(r, slug); err != nil {
@@ -88,7 +106,7 @@ func (h *Handler) TaskMove(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := h.svc.MoveTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req)
 	if err == nil {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{keyBundle: v.Bundle, keyPath: v.Path, keyStatus: v.Status, keyVersion: v.Version})
+		httpx.WriteJSON(w, http.StatusOK, TaskMoveView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
 		return
 	}
 	// The card as it is now: read after the refusal, so a move that landed

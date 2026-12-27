@@ -5,7 +5,14 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
 )
+
+// pulseView is the pulse's answer: a window of the change feed by day and of the query log by weekday and hour.
+type pulseView struct {
+	Changes *service.ChangeDays `json:"changes"`
+	Queries *service.QueryHours `json:"queries"`
+}
 
 // pulse answers the counts the console's pulse draws when its two listings
 // do not hold the rows: a window of the change feed by day and of the query
@@ -24,5 +31,5 @@ func (h *Handler) pulse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queries, err := h.svc.QueriesByHour(r.Context(), tok, days, now)
-	respond(w, map[string]any{"changes": changes, "queries": queries}, err)
+	respond(w, pulseView{Changes: changes, Queries: queries}, err)
 }
