@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -30,6 +29,14 @@ const APIVersion = "v1"
 // The document's tag of a concept's line: the kind of resource a line of the table is about. A plugin's
 // tag is the plugin's own, spelled in its package.
 const kindConcepts = "concepts"
+
+// usageDaysDoc is what the document says of days on the usage's route: the service's default, read from it.
+func usageDaysDoc() string {
+	return "the window in days; absent is " + strconv.Itoa(service.DefaultUsageDays) + ", a word or a number out of range is refused"
+}
+
+// kindInstallation is the document's tag of a line about the installation as a whole: its status, its use.
+const kindInstallation = "installation"
 
 // defaultPageDoc is what the document says of a limit left at 0.
 const defaultPageDoc = "0: the default page"
@@ -57,6 +64,19 @@ func queryBound() string {
 
 // paramLimit is the query parameter every page has: its size.
 const paramLimit = "limit"
+
+// searchQueryDoc is what the document says of the search's query — the one parsing both searches share
+// (searchRun), so the console's line and /api/v1's say the same.
+func searchQueryDoc() []queryDoc {
+	return []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
+		{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
+		{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"},
+		{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"},
+		{paramExcludePathPrefixes, typeString, "given once a prefix, at most 16 of 256 characters: never the concepts whose path starts with any of them; with path_prefix both hold; any other value is refused"},
+		{paramSource, typeString, "1 to 256 characters: only the concepts with a sources entry whose resource starts with it, as path_prefix stands to a path; absent is every source; any other value is refused"},
+		{paramGeneratedAfter, typeString, "the same two shapes: the document's own date, generated.at in its frontmatter, at or after it — a concept without the stamp is left out; any other value is refused"}, {paramGeneratedBefore, typeString, "the same two shapes: generated.at at or before it; any other value is refused"},
+		{paramInspect, typeBoolean, "true: a look, not a use — the search is not logged and counts no show, and no row is written in the journal; false or absent: as any search. Any other value is refused"}}
+}
 
 // route is one line of the table: a method, a pattern under a prefix, the handler, where the line
 // is mounted — under /api/admin behind the admin scope, under /api/v1 behind the least scope that fits
@@ -194,6 +214,13 @@ func openRoute(method, pattern string, h http.HandlerFunc, d *opDoc) route {
 	return route{method: method, pattern: pattern, h: h, v1: true, open: true, doc: d, group: plugin.GroupMemory}
 }
 
+// documented is a line of the admin API alone that the document describes too: its opDoc, as a line of both
+// doors carries one — under /api/admin alone, since the line is mounted nowhere else.
+func (rt route) documented(d *opDoc) route { //nolint:gocritic // hugeParam: a line of the table's literal is a value
+	rt.doc = d
+	return rt
+}
+
 // of is the line as the tool group's: the door holds a caller to the group on this line and nowhere else —
 // a second list of routes by group is never written. A line is a value of the table's literal: no pointer
 // names it there.
@@ -236,12 +263,18 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles", store.ScopeRead, h.listBundles, &opDoc{summary: "The bundles the token may see", kind: "bundles", answer: reflect.TypeFor[[]service.BundleInfo]()}),
 		adminOnly("POST", "/bundles", h.createBundle),
 		// The base under an owner's hand: its deletion, its record, its members and its tokens (owner.go).
-		consoleOnly("DELETE", "/bundles/{slug}", store.ScopeRead, h.deleteBundle).byOwner(),
-		consoleOnly("PATCH", "/bundles/{slug}", store.ScopeRead, h.patchBundle).byOwner(),
-		consoleOnly("GET", "/bundles/{slug}/members", store.ScopeRead, h.bundleMembers).byOwner(),
-		consoleOnly("PUT", "/bundles/{slug}/members/{login}", store.ScopeRead, h.putMember).byOwner(),
-		consoleOnly("DELETE", "/bundles/{slug}/members/{login}", store.ScopeRead, h.removeMember).byOwner(),
-		consoleOnly("GET", "/bundles/{slug}/tokens", store.ScopeRead, h.bundleTokens).byOwner(),
+		consoleOnly("DELETE", "/bundles/{slug}", store.ScopeRead, h.deleteBundle).byOwner().documented(&opDoc{summary: "A base deleted by its owner: its concepts, or the base itself when confirm names it", kind: "bundles",
+			answer: reflect.TypeFor[map[string]string](), query: []queryDoc{{"confirm", typeString, "the base's slug: the base itself goes; absent, its concepts alone"}}}),
+		consoleOnly("PATCH", "/bundles/{slug}", store.ScopeRead, h.patchBundle).byOwner().documented(&opDoc{summary: "A base's record changed by its owner: its title and its description", kind: "bundles",
+			body: reflect.TypeFor[bundlePatchBody](), answer: reflect.TypeFor[bundleRecordView]()}),
+		consoleOnly("GET", "/bundles/{slug}/members", store.ScopeRead, h.bundleMembers).byOwner().documented(&opDoc{summary: "The accounts given a base, each with its level and its tool groups", kind: "bundles",
+			answer: reflect.TypeFor[membersView]()}),
+		consoleOnly("PUT", "/bundles/{slug}/members/{login}", store.ScopeRead, h.putMember).byOwner().documented(&opDoc{summary: "An account's grant on a base set by its owner: the level and the tool groups", kind: "bundles",
+			body: reflect.TypeFor[memberBody](), answer: reflect.TypeFor[*store.Member]()}),
+		consoleOnly("DELETE", "/bundles/{slug}/members/{login}", store.ScopeRead, h.removeMember).byOwner().documented(&opDoc{summary: "An account's grant on a base taken back by its owner", kind: "bundles",
+			answer: reflect.TypeFor[memberRemovedView]()}),
+		consoleOnly("GET", "/bundles/{slug}/tokens", store.ScopeRead, h.bundleTokens).byOwner().documented(&opDoc{summary: "The tokens an owner's base is given", kind: "bundles",
+			answer: reflect.TypeFor[bundleTokensView]()}),
 		both("POST", "/bundles/{slug}/import", store.ScopeWrite, h.importBundle, &opDoc{summary: "A bundle imported: a tar archive in gzip in the body, unpacked and imported as a directory on the server would be", kind: "bundles", archive: true,
 			answer: reflect.TypeFor[*importAnswer](),
 			query: []queryDoc{{"prune", typeBoolean, "remove the concepts the archive no longer holds: true or 1"}, {"wrap", typeBoolean, "turn the plain markdown files (no type) into concepts: true or 1"},
@@ -284,8 +317,10 @@ func (h *Handler) routes() []route {
 			refuses: "404 a path not in the trash, as an unknown one; 409 a path that is live; 403 a read_only base"}),
 		// The curator's two writes name their kind before the path, as the restore does: a document confirmed current
 		// under the console's login, and the open document merged into the one it duplicates.
-		adminOnly("POST", "/bundles/{slug}/verify/{path...}", h.verifyConcept),
-		adminOnly("POST", "/bundles/{slug}/merge/{path...}", h.mergeConcept),
+		adminOnly("POST", "/bundles/{slug}/verify/{path...}", h.verifyConcept).documented(&opDoc{summary: "A document confirmed current under the console's login: a verified event in its frontmatter, stale_after renewed for a year where it was stale — the same login the same day changes nothing", kind: kindConcepts,
+			body: reflect.TypeFor[conceptVersionBody](), answer: reflect.TypeFor[*service.ConceptView]()}),
+		adminOnly("POST", "/bundles/{slug}/merge/{path...}", h.mergeConcept).documented(&opDoc{summary: "The open document merged into the one it duplicates: the kept one takes its blocks, every link finds the kept one, the dropped one is deprecated naming it", kind: kindConcepts,
+			body: reflect.TypeFor[conceptMergeBody](), answer: reflect.TypeFor[*service.MergeResult]()}),
 		// The trash is the base's, a literal of its own: the listing answers what the restore takes.
 		both("GET", "/bundles/{slug}/trash", store.ScopeRead, h.listTrash, &opDoc{summary: "A base's trash: the deleted concepts, the newest deletion first, each with the days left to the purge and whether the restore would take it", kind: kindConcepts,
 			answer: reflect.TypeFor[trashListView](),
@@ -303,29 +338,39 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles/{slug}/succession/{path...}", store.ScopeRead, h.getSuccession, &opDoc{summary: "A concept's succession: the walk over superseded_by to what replaces it, or the stop that ended it", kind: kindConcepts, answer: reflect.TypeFor[*service.Succession]()}),
 		both("GET", "/bundles/{slug}/chunks/{path...}", store.ScopeRead, h.listChunks, &opDoc{summary: "A concept's chunks in ordinal order", kind: kindConcepts, answer: reflect.TypeFor[*service.ChunkPage](),
 			query: []queryDoc{{"after", typeInteger, "the last ordinal the previous page showed"}, {paramLimit, typeInteger, defaultPageDoc}, {paramInspect, typeBoolean, inspectFactDoc}}}),
-		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease),
-		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph),
-		adminOnly("GET", "/bundles/{slug}/tree", h.bundleTree),
-		adminOnly("GET", "/bundles/{slug}/reads", h.bundleReads),
-		adminOnly("GET", "/bundles/{slug}/eval", h.bundleEval),
+		consoleOnly("GET", "/bundles/{slug}/lease/{path...}", store.ScopeRead, h.getLease).documented(&opDoc{summary: "The lease on a concept that is a task — null when none sits on it; a lease that ran out is answered too, with live false", kind: kindConcepts,
+			answer: reflect.TypeFor[leaseView]()}),
+		consoleOnly("GET", "/bundles/{slug}/graph", store.ScopeRead, h.bundleGraph).documented(&opDoc{summary: "A base's link graph — the concepts and the links between them; near=1 the near edges instead", kind: "bundles",
+			answer: reflect.TypeFor[*service.Graph](), query: []queryDoc{{paramLimit, typeInteger, defaultPageDoc}, {"near", typeString, "1: the near edges, made from the stored vectors; absent: the links"}}}),
+		adminOnly("GET", "/bundles/{slug}/tree", h.bundleTree).documented(&opDoc{summary: "A base's tree by prefix: the folders and the concepts under it, one depth at a time", kind: "bundles", answer: reflect.TypeFor[treeView](),
+			query: []queryDoc{{"prefix", typeString, "the folder the tree starts at"}, {"after", typeString, "the name the last page stopped after"}, {"depth", typeInteger, "1 to 8; absent is 1; a word is refused"}}}),
+		adminOnly("GET", "/bundles/{slug}/reads", h.bundleReads).documented(&opDoc{summary: "Who read a base: by token or by document, a page of the journal's reads with their counts; the whole installation's data, 403 to a restricted token", kind: "bundles",
+			answer: reflect.TypeFor[readsListView](),
+			query: []queryDoc{{"by", typeString, "token or document — what a row stands for"}, {"token", typeString, "one token's name; absent is every token"}, {keyPath, typeString, "one document's path; absent is every document"}, {"prefix", typeString, "only the paths under it"},
+				{"sort", typeString, "use, opened, shown or path"}, {"order", typeString, "asc or desc"}, {"unopened", typeBoolean, "only the documents never opened directly: true"}, {"unshown", typeBoolean, "only the documents never in a search's answer: true"},
+				{paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped, next_cursor's value; one of another listing is refused"}}}),
+		adminOnly("GET", "/bundles/{slug}/eval", h.bundleEval).documented(&opDoc{summary: "A base's regression cases as they last scored, by result — the figures and the cases, never a question's text", kind: "eval",
+			answer: reflect.TypeFor[evalListView](),
+			query:  []queryDoc{{"result", typeString, "the result a case last had; absent is every one"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped; one of another result is refused"}}}),
 		consoleOnly("GET", "/pulse", store.ScopeRead, h.pulse),
-		consoleOnly("GET", "/pulse/freshness", store.ScopeRead, h.freshness),
-		consoleOnly("GET", "/pulse/growth", store.ScopeRead, h.growth),
-		consoleOnly("GET", "/search", store.ScopeRead, h.search).namesBundle(),
+		consoleOnly("GET", "/pulse/freshness", store.ScopeRead, h.freshness).documented(&opDoc{summary: "The pulse's freshness: when each base was last written", kind: kindInstallation,
+			answer: reflect.TypeFor[*service.FreshnessView]()}),
+		consoleOnly("GET", "/pulse/growth", store.ScopeRead, h.growth).documented(&opDoc{summary: "The pulse's growth: the concepts and the changes over the days", kind: kindInstallation,
+			answer: reflect.TypeFor[*service.GrowthView]()}),
+		consoleOnly("GET", "/search", store.ScopeRead, h.search).namesBundle().documented(&opDoc{summary: "A search as the console's playground asks it: the service's answer, the hits with their counters of use, and the agent's answer as memory_search would shape it — the same query as /api/v1/search", kind: "search",
+			answer: reflect.TypeFor[searchView](), query: searchQueryDoc()}),
 		v1Only("GET", "/search", store.ScopeRead, h.searchV1, &opDoc{summary: "A search, the answer memory_search gives", kind: "search", answer: reflect.TypeFor[*service.Result](),
-			query: []queryDoc{{"q", typeString, queryDescription()}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default"}, {"mode", typeString, "hybrid (the default: both searches, fused by reciprocal rank), vector or word; empty is the default"}, {"rerank", typeString, "on asks a configured reranker, off leaves it out; empty is the mode's default"},
-				{paramPathPrefix, typeString, "only the concepts whose path starts with it; empty is any"}, {paramStale, typeString, "only, exclude, or empty: either"},
-				{paramCreatedAfter, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or after it; any other value is refused"}, {paramCreatedBefore, typeString, "a stamp with its offset, or a full date read as midnight UTC: first written at or before it; any other value is refused"},
-				{paramUpdatedAfter, typeString, "the same two shapes: last changed in the store at or after it; any other value is refused"}, {paramUpdatedBefore, typeString, "the same two shapes: last changed in the store at or before it; any other value is refused"},
-				{paramExcludePathPrefixes, typeString, "given once a prefix, at most 16 of 256 characters: never the concepts whose path starts with any of them; with path_prefix both hold; any other value is refused"},
-				{paramSource, typeString, "1 to 256 characters: only the concepts with a sources entry whose resource starts with it, as path_prefix stands to a path; absent is every source; any other value is refused"},
-				{paramGeneratedAfter, typeString, "the same two shapes: the document's own date, generated.at in its frontmatter, at or after it — a concept without the stamp is left out; any other value is refused"}, {paramGeneratedBefore, typeString, "the same two shapes: generated.at at or before it; any other value is refused"},
-				{paramInspect, typeBoolean, "true: a look, not a use — the search is not logged and counts no show, and no row is written in the journal; false or absent: as any search. Any other value is refused"}}}).namesBundle(),
-		adminOnly("GET", "/status", h.status),
-		adminOnly("GET", "/usage", h.usage),
+			query: searchQueryDoc()}).namesBundle(),
+		adminOnly("GET", "/status", h.status).documented(&opDoc{summary: "The installation's status: the embeddings provider and its failure, the indexing, the database's version and extensions, and the schema's ledger", kind: kindInstallation,
+			answer: reflect.TypeFor[statusView]()}),
+		adminOnly("GET", "/usage", h.usage).documented(&opDoc{summary: "What the providers were asked over the days asked — the rows and their sums per role and kind; whole-installation data, 403 to a restricted token", kind: kindInstallation,
+			answer: reflect.TypeFor[*service.UsageView](),
+			query:  []queryDoc{{"days", typeInteger, usageDaysDoc()}}}),
 		// The release check: what the last check read, and one asked now.
-		adminOnly("GET", "/update", h.update),
-		adminOnly("POST", "/update/check", h.checkUpdate),
+		adminOnly("GET", "/update", h.update).documented(&opDoc{summary: "What the last release check read: the running version, the latest it found, the class of a failure", kind: kindInstallation,
+			answer: reflect.TypeFor[updateView]()}),
+		adminOnly("POST", "/update/check", h.checkUpdate).documented(&opDoc{summary: "A release check asked now: the state after it — the one call capsa makes on its own to a third party", kind: kindInstallation,
+			answer: reflect.TypeFor[updateView]()}),
 		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}).of(plugin.GroupLint),
 		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, &opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
 			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}).of(plugin.GroupLint),
@@ -343,8 +388,10 @@ func (h *Handler) routes() []route {
 				{paramLimit, typeInteger, "1 to 100; absent is 50"},
 				{"cursor", typeString, "where the last page stopped, next_cursor's value; one of another bundle, reason or list is refused"}},
 			refuses: "a reason that is none of the review's, a limit outside 1 to 100, the reviewed list of another reason"}).of(plugin.GroupLint),
-		adminOnly("POST", "/bundles/{slug}/review/seen", h.markReview),
-		adminOnly("DELETE", "/bundles/{slug}/review/seen", h.unmarkReview),
+		adminOnly("POST", "/bundles/{slug}/review/seen", h.markReview).documented(&opDoc{summary: "A mark of the review: the concepts a person has looked at, by reason and path", kind: "lint",
+			body: reflect.TypeFor[service.ReviewMarkRequest](), empty: true}),
+		adminOnly("DELETE", "/bundles/{slug}/review/seen", h.unmarkReview).documented(&opDoc{summary: "A mark of the review taken back from one path", kind: "lint",
+			query: []queryDoc{{keyPath, typeString, "the concept's path under the bundle"}}, empty: true}),
 	}
 	table = append(table, h.extensionRoutes(plugin.GroupTasks)...)
 	table = append(table,
@@ -355,12 +402,18 @@ func (h *Handler) routes() []route {
 		adminOnly("PUT", "/tokens/{id}/webhook", h.setTokenWebhook),
 		// A connection — a folder of a provider one bundle's files are followed by: the admin API's alone (connections.go).
 		// A base's assets are listed for the console's page of its files — the admin API's alone, the rows and no byte (assets.go).
-		adminOnly("GET", "/bundles/{slug}/assets", h.listAssets),
-		adminOnly("GET", "/bundles/{slug}/connections", h.listConnections),
-		adminOnly("POST", "/bundles/{slug}/connections", h.createConnection),
-		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection),
+		adminOnly("GET", "/bundles/{slug}/assets", h.listAssets).documented(&opDoc{summary: "A base's assets, their rows and no byte — by state and by connection, one page", kind: "bundles",
+			answer: reflect.TypeFor[assetListView](),
+			query:  []queryDoc{{"state", typeString, "the assets' state; absent is every one"}, {"connection", typeString, "one connection's id; absent is every connection"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped; one of another base is refused"}}}),
+		adminOnly("GET", "/bundles/{slug}/connections", h.listConnections).documented(&opDoc{summary: "A base's connections — a folder of a provider its files are followed by — and the providers capsa can follow", kind: "connections",
+			answer: reflect.TypeFor[connectionListView]()}),
+		adminOnly("POST", "/bundles/{slug}/connections", h.createConnection).documented(&opDoc{summary: "A connection made: the base follows a folder of a provider; its files land as the pass runs", kind: "connections",
+			status: http.StatusCreated, body: reflect.TypeFor[service.ConnectionInput](), answer: reflect.TypeFor[*store.Connection]()}),
+		adminOnly("PATCH", "/bundles/{slug}/connections/{id}", h.patchConnection).documented(&opDoc{summary: "A connection changed — the folder, the mime types it takes; a secret asked is written, never answered", kind: "connections",
+			body: reflect.TypeFor[service.ConnectionInput](), answer: reflect.TypeFor[*store.Connection]()}),
 		adminOnly("DELETE", "/bundles/{slug}/connections/{id}", h.deleteConnection),
-		adminOnly("POST", "/bundles/{slug}/connections/{id}/sync", h.syncConnection),
+		adminOnly("POST", "/bundles/{slug}/connections/{id}/sync", h.syncConnection).documented(&opDoc{summary: "A connection followed now: what the pass counted — the pages, the assets it wrote, changed and took back", kind: "connections",
+			answer: reflect.TypeFor[*service.ConnectionCounts]()}),
 		// Dropbox's webhook — the provider's own call, the first inbound one capsa takes: no bearer, no session
 		// (hooks.go). The verification echoes the challenge; the notification is signed and wakes connections.
 		openRoute("GET", "/hooks/dropbox", h.dropboxChallenge, &opDoc{summary: "Dropbox's verification of its webhook: the challenge of the query echoed as text/plain; no token — the route is the provider's", kind: "hooks",
@@ -370,20 +423,29 @@ func (h *Handler) routes() []route {
 			header: []headerDoc{{"X-Dropbox-Signature", hookSignatureDoc}},
 			body:   reflect.TypeFor[hookNotifyBody](), answer: reflect.TypeFor[hookWakeView](), refuses: hookRefusesDoc}),
 		// The users: the installation's — the command line's six calls in their HTTP form, a screen's (users.go).
-		adminOnly("GET", "/users", h.listUsers),
+		adminOnly("GET", "/users", h.listUsers).documented(&opDoc{summary: "The installation's accounts: logins, roles, the bases each is given — no password, no session", kind: "users",
+			answer: reflect.TypeFor[usersView]()}),
 		adminOnly("POST", "/users", h.createUser),
 		adminOnly("PUT", "/users/{login}/password", h.userPassword),
 		adminOnly("PUT", "/users/{login}/role", h.userRole),
 		adminOnly("PUT", "/users/{login}/bundles", h.userBundles),
 		adminOnly("PUT", "/users/{login}/disabled", h.userDisabled),
 		// The plugins: what is on, and turning one — of the whole installation (plugins.go).
-		adminOnly("GET", "/plugins", h.listPlugins),
-		adminOnly("PUT", "/plugins/{id}", h.setPlugin),
-		adminOnly("GET", "/stats", h.stats),
-		adminOnly("GET", "/queries", h.queries),
-		adminOnly("GET", "/recent", h.recent),
-		adminOnly("GET", "/trends", h.trends),
-		adminOnly("GET", "/queries/{id}", h.query),
+		adminOnly("GET", "/plugins", h.listPlugins).documented(&opDoc{summary: "The plugins: each on or off, its default and its tool group", kind: "plugins",
+			answer: reflect.TypeFor[pluginsView]()}),
+		adminOnly("PUT", "/plugins/{id}", h.setPlugin).documented(&opDoc{summary: "A plugin turned on or off; its data stays — off, its tools are unknown and its routes 404; CAPSA_PLUGINS set, 409", kind: "plugins",
+			body: reflect.TypeFor[pluginBody](), answer: reflect.TypeFor[service.PluginStatus]()}),
+		adminOnly("GET", "/stats", h.stats).documented(&opDoc{summary: "The aggregates of the installation, the query log's pages folded in", kind: kindInstallation,
+			answer: reflect.TypeFor[*service.Stats]()}),
+		adminOnly("GET", "/queries", h.queries).documented(&opDoc{summary: "The query log, one page: what the agents asked — the text is on the screen and travels here; the whole installation's data, 403 to a restricted token", kind: "queries",
+			answer: reflect.TypeFor[*service.QueryPage](),
+			query:  []queryDoc{{"before", typeInteger, "the id the last page ended at; absent is the head"}, {"tool", typeString, "one tool's name"}, {"mode", typeString, "one search mode"}, {paramLimit, typeInteger, defaultPageDoc}}}),
+		adminOnly("GET", "/recent", h.recent).documented(&opDoc{summary: "The searches of the last days, the newest first; the whole installation's data, 403 to a restricted token", kind: "queries",
+			answer: reflect.TypeFor[*service.RecentView](), query: []queryDoc{{"days", typeInteger, "the window in days; absent is the service's default"}}}),
+		adminOnly("GET", "/trends", h.trends).documented(&opDoc{summary: "The searches by day and by mode over the window — the counts, never a text; the whole installation's data, 403 to a restricted token", kind: "queries",
+			answer: reflect.TypeFor[*service.TrendsView](), query: []queryDoc{{"days", typeInteger, "the window in days; absent is the service's default"}}}),
+		adminOnly("GET", "/queries/{id}", h.query).documented(&opDoc{summary: "One logged search by its id — what a history row re-runs from; the whole installation's data, 403 to a restricted token", kind: "queries",
+			answer: reflect.TypeFor[store.QueryLogEntry]()}),
 		// What the agents asked and did not find: a read of content, on both doors (misses.go).
 		both("GET", "/queries/misses", store.ScopeRead, h.queryMisses, &opDoc{summary: "What the agents asked and did not find: the searches whose newest ask found nothing or weakly, with the counts of the window's searches, and attempts, the same window counted by ask — empty, weak with their shares of the searches, and the recoveries, a search with hits after an empty ask of the same words, base, tool and mode in the window; weak is the row's own signal, never a threshold of this read's, and a row logged before the signal was kept is not counted weak; a later result can reflect changed filters and does not prove relevance", kind: "queries",
 			answer: reflect.TypeFor[*service.QueryMisses](),
@@ -394,13 +456,20 @@ func (h *Handler) routes() []route {
 		// The reviewed set: a base's regression cases, kept from a logged search and dropped — of the whole
 		// installation, behind the admin scope (eval_cases.go). A question's text is never sent: the keep
 		// names the logged search by its id.
-		adminOnly("GET", "/eval/cases", h.listEvalCases),
-		adminOnly("POST", "/eval/cases", h.keepEvalCase),
-		adminOnly("DELETE", "/eval/cases/{id}", h.dropEvalCase),
+		adminOnly("GET", "/eval/cases", h.listEvalCases).documented(&opDoc{summary: "The reviewed set: a base's regression cases, kept from a logged search, oldest first — a question's text is never sent", kind: "eval",
+			answer: reflect.TypeFor[evalCasesView](),
+			query:  []queryDoc{{keyBundle, typeString, "one bundle by its slug"}}}),
+		adminOnly("POST", "/eval/cases", h.keepEvalCase).documented(&opDoc{summary: "A regression case kept from a logged search, named by the entry's number — 201 when it is new, 200 when it stood; a question's text is never sent", kind: "eval",
+			body: reflect.TypeFor[evalCaseBody](), answer: reflect.TypeFor[*service.EvalCaseView]()}),
+		adminOnly("DELETE", "/eval/cases/{id}", h.dropEvalCase).documented(&opDoc{summary: "A regression case dropped from the reviewed set", kind: "eval",
+			empty: true}),
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor over one log; absent is a baseline at the head, 0 the beginning"}, {"cursor", typeString, "the last page's next_cursor when it is a text: a feed over several logs; not with since"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", typeBoolean, "the newest rows first, with no cursor: true"}}}).namesBundle(),
-		adminOnly("GET", "/audit", h.audit),
-		consoleOnly("GET", "/journal", store.ScopeRead, h.journal).byAdminBearer().unjournaled(),
+		adminOnly("GET", "/audit", h.audit).documented(&opDoc{summary: "The change feed — the audit log — one page: identifiers and versions only, no content; the whole installation's data, 403 to a restricted token", kind: "audit",
+			answer: reflect.TypeFor[*service.AuditPage](),
+			query:  []queryDoc{{"since", typeInteger, "the cursor over the log; absent is a baseline at the head, 0 the beginning"}, {"cursor", typeString, "the last page's cursor; not with since"}, {paramLimit, typeInteger, "absent is 100"}}}),
+		consoleOnly("GET", "/journal", store.ScopeRead, h.journal).byAdminBearer().unjournaled().documented(&opDoc{summary: "A page of the journal — what was read, by whom and where — within what the session may see; the call is no row of it", kind: "journal",
+			answer: reflect.TypeFor[*journalView](), query: []queryDoc{{"since", typeString, "the stamp the page starts after"}, {"kind", typeString, "a tool's or a route's kind"}, {"token", typeString, "one token's name"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, "0: the default page"}}}),
 		// The edit is the write MCP has and the admin API has not: /api/v1 alone, its body the memory tool's
 		// input without the bundle.
 		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
@@ -491,7 +560,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 // publicPath is a route's pattern as a client writes it: under /api/v1, a
 // wildcard shown as one name.
 func publicPath(pattern string) string {
-	return V1Prefix + strings.ReplaceAll(pattern, "{path...}", "{path}")
+	return doorPath(V1Prefix, pattern)
 }
 
 // The bodies and the answers of the routes both APIs share, named once: the handlers write them,
