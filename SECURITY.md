@@ -419,7 +419,9 @@ the name. Every sentence of this section is held by a test, in
   there as `capsa user passwd` ends them: the route keeps none.
 - **The sign-in is throttled.** The fifth failed login of one login name, or of
   one peer, inside a minute is 429 for the rest of the minute, the right
-  password included. The count is in the memory of one process, so replicas
+  password included. The refusals are one audit row a window: the first of a
+  key's window writes it, and the attempts after it write none until the
+  minute ends. The count is in the memory of one process, so replicas
   count apart. The peer is the TCP peer and never a header: behind a tunnel or a
   proxy every browser is that one peer — unless the proxy is named in
   `CAPSA_TRUSTED_PROXIES`, and then its `X-Forwarded-For` names the browser to
