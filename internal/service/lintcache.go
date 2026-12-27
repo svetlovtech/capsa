@@ -265,7 +265,7 @@ func lintBundleOnce(ctx context.Context, repo store.Store, b *store.Bundle, head
 			files = append(files, r)
 		}
 	}
-	rep, err := okf.LintBundle(scan, okf.LintOptions{})
+	rep, err := okf.LintBundleWithContext(ctx, scan, okf.LintOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("lint bundle %s: %w", b.Slug, err)
 	}

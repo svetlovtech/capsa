@@ -27,6 +27,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/fetch"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -53,7 +54,7 @@ type Options struct {
 	Wake *feedsignal.Signal
 	// FetchAllow is CAPSA_FETCH_ALLOW as the configuration read it: the addresses and ranges memory_attach may fetch a
 	// file from although they are not on the public Internet. Empty: every one is refused.
-	FetchAllow bearer.TrustedProxies
+	FetchAllow httpx.TrustedProxies
 	// FileRoots is CAPSA_FILE_ROOTS: the absolute paths memory_attach may read a file from by its path. Empty: by URL
 	// alone.
 	FileRoots []string
@@ -192,7 +193,7 @@ func New(svc *service.Service, opts *Options) *Server {
 // is kept between requests, so N replicas serve one URL).
 func (s *Server) Handler() http.Handler {
 	transport := gomcp.NewStreamableHTTPHandler(func(r *http.Request) *gomcp.Server {
-		return s.serverFor(bearer.From(r.Context()))
+		return s.serverFor(bearer.From(r.Context())) //nolint:contextcheck // the plugins' state is held in memory: no context is the request's to pass
 	}, &gomcp.StreamableHTTPOptions{
 		Stateless:                    true,
 		JSONResponse:                 true,
@@ -219,7 +220,7 @@ func (s *Server) Handler() http.Handler {
 // transport of the caller's own, in a process. A client far away is reached
 // by /mcp, and `capsa mcp` carries a stdio client there.
 func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport) error {
-	sdk := s.serverFor(tok)
+	sdk := s.serverFor(tok) //nolint:contextcheck // the plugins' state is held in memory: no context is the request's to pass
 	s.mu.Lock()
 	s.fixed = tok
 	s.mu.Unlock()
@@ -245,6 +246,10 @@ func (s *Server) token(ctx context.Context) *store.Token {
 // A server is kept by the groups it was built with, so a plugin turned in this process makes the
 // next call build another: off, the tools of its group are unknown tools (-32602), as a group
 // CAPSA_TOOLS leaves out is; on again, the server kept before answers.
+//
+// The plugins' state the groups are cut by is held in memory: the table is read at the process's first ask
+// and once a tick, under no request's context — a request that ends does not end that load, which would
+// otherwise leave every plugin in its default for a minute.
 func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	set, eff := scopesOf(tok), s.effective(tok)
 	key := catalogKey{set, strings.Join(eff, ",")}

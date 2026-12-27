@@ -39,7 +39,7 @@ type Handler struct {
 	measure func(http.Handler) http.Handler
 	// trusted are the proxies whose X-Forwarded-For names the client to the login's throttle. Nil-listed until
 	// Trusting names them: the throttle then counts a caller by its TCP peer.
-	trusted bearer.TrustedProxies
+	trusted httpx.TrustedProxies
 	// database is what the door read of the store's database at the start.
 	// Nil on a handler told nothing: /status answers no database then.
 	database *DatabaseFacts

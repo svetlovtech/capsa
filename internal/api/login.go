@@ -38,7 +38,7 @@ func (h *Handler) registerLogin(mux *http.ServeMux) {
 
 // Trusting names the proxies whose X-Forwarded-For names the client to the login's throttle
 // (CAPSA_TRUSTED_PROXIES). It is set before Register; a handler told nothing trusts nobody.
-func (h *Handler) Trusting(trusted bearer.TrustedProxies) *Handler {
+func (h *Handler) Trusting(trusted httpx.TrustedProxies) *Handler {
 	h.trusted = trusted
 	return h
 }

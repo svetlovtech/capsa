@@ -100,7 +100,7 @@ func (f *Fake) Embed(_ context.Context, texts []string, _ Kind) ([][]float32, er
 			}
 			h := fnv.New32a()
 			_, _ = h.Write([]byte(string(key)))
-			v[int(h.Sum32()%uint32(f.dim))]++ //nolint:gosec // G115: dim is a small positive constant
+			v[int(h.Sum32()%uint32(f.dim))]++ // dim is a small positive constant
 		}
 		var norm float64
 		for _, x := range v {
