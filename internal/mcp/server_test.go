@@ -1822,10 +1822,11 @@ func TestMemoryEdit(t *testing.T) {
 
 	// The combinations the schema cannot refuse.
 	for args, want := range map[string]string{
-		`"section":"Verify","content":"  "`:                            "a replace needs the section's new text in content",
+		`"section":"Verify","content":"  "`:                            "a replace is section (the heading as memory_get outline shows it) + content (the section's whole new text); a new section is append: true, its heading in section, its text in content",
+		`"content":"x"`:                                                "capsa: invalid section: a replace names section and content; a new section is append: true with its heading and text",
 		`"section":"New","append":true,"content":""`:                   "an append needs the new section's text in content",
-		`"section":"Verify","delete":true,"content":"x"`:               "a delete or a rename takes no content",
-		`"section":"Verify","rename":"Other","content":"x"`:            "a delete or a rename takes no content",
+		`"section":"Verify","delete":true,"content":"x"`:               "a delete is section + delete: true, a rename is section + rename: the new heading — neither takes content",
+		`"section":"Verify","rename":"Other","content":"x"`:            "a delete is section + delete: true, a rename is section + rename: the new heading — neither takes content",
 		`"section":"Verify","delete":true,"rename":"Other"`:            "a section is deleted or renamed, not both",
 		`"section":"New","append":true,"delete":true,"content":"x"`:    "append takes a heading and text, nothing else",
 		`"section":"New","append":true,"rename":"Other","content":"x"`: "append takes a heading and text, nothing else",
@@ -1839,7 +1840,7 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
 	// A call that names no operation is the handler's — the schema requires bundle and path alone; the rest
 	// the schema refuses before it.
-	assert.Equal(t, "Error: memory_edit: a replace needs the section's new text in content", e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`))
+	assert.Equal(t, "Error: memory_edit: a replace is section (the heading as memory_get outline shows it) + content (the section's whole new text); a new section is append: true, its heading in section, its text in content", e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`))
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
 	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
 

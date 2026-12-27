@@ -767,6 +767,9 @@ func TestEditConceptOperations(t *testing.T) {
 	// Nothing can be replaced in a body without headings, and the error says so.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: "Anything", Content: "x"})
 	require.EqualError(t, err, `capsa: section not found: "Anything"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`)
+	// An edit that names no section names its forms: a replace is section and content; a new section is append.
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Content: "x"})
+	require.EqualError(t, err, "capsa: invalid section: a replace names section and content; a new section is append: true with its heading and text")
 	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: fixtureNotes, Content: "Appended.", Append: true})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: Note\n---\nJust a paragraph.\n\n# Notes\n\nAppended.\n", v.Content)
