@@ -44,8 +44,8 @@ func TestRoleAndKindAreTheVocabulary(t *testing.T) {
 	assert.Equal(t, "document", KindDocument.String())
 	assert.Equal(t, "query", KindQuery.String())
 	assert.Equal(t, "search", KindSearch.String())
-	assert.Empty(t, Role(0).String())
-	assert.Empty(t, Kind(0).String())
+	assert.Empty(t, role(0).String())
+	assert.Empty(t, kind(0).String())
 }
 
 // A Call is passed by value on the path of a search: it stays under the size the linter holds a parameter to.

@@ -85,7 +85,7 @@ const (
 // account the token was given for — dbid:… as the provider writes it — when the administrator pastes it: the
 // notification of the webhook names an account by it. No access token is kept: one is short-lived, and the
 // grant exchanges the refresh token for it when it is asked for.
-type Credential struct {
+type credential struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
 	RefreshToken string `json:"refresh_token"`
@@ -96,7 +96,7 @@ type Credential struct {
 // three fields missing is source.ErrInvalidSecret — and the root a folder's path as the provider writes it, the
 // empty string the root of the account: the other settings are refused as source.ErrInvalidOptions.
 func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
-	var c Credential
+	var c credential
 	if json.Unmarshal(secret, &c) != nil || c.ClientID == "" || c.ClientSecret == "" || c.RefreshToken == "" {
 		return nil, source.ErrInvalidSecret
 	}

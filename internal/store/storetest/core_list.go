@@ -20,7 +20,7 @@ func listWrite(c *store.Concept, expected int) store.ConceptWrite {
 }
 
 // WriteList is the family of a list of concepts stored in one transaction.
-func WriteList(t *testing.T, newStore Factory) {
+func WriteList(t *testing.T, newStore factory) {
 	t.Helper()
 	t.Run("a list lands whole, a row of the audit log each", func(t *testing.T) { aListLandsWhole(t, newStore) })
 	t.Run("one item refused refuses the list", func(t *testing.T) { aRefusedItemRefusesTheList(t, newStore) })
@@ -30,7 +30,7 @@ func WriteList(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func aListLandsWhole(t *testing.T, newStore Factory) {
+func aListLandsWhole(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "list")
@@ -57,7 +57,7 @@ func aListLandsWhole(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func aRefusedItemRefusesTheList(t *testing.T, newStore Factory) {
+func aRefusedItemRefusesTheList(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "refused")
@@ -88,7 +88,7 @@ func aRefusedItemRefusesTheList(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func aListMakesItsBaseOnce(t *testing.T, newStore Factory) {
+func aListMakesItsBaseOnce(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	draft := store.DraftBundle("fresh-list", "Fresh", "", "0.3", nil)
@@ -128,7 +128,7 @@ func aListMakesItsBaseOnce(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func anUnchangedItemAmongChangedOnes(t *testing.T, newStore Factory) {
+func anUnchangedItemAmongChangedOnes(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "unchanged")
@@ -147,7 +147,7 @@ func anUnchangedItemAmongChangedOnes(t *testing.T, newStore Factory) {
 }
 
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func aLeasedTaskRefusesTheList(t *testing.T, newStore Factory) {
+func aLeasedTaskRefusesTheList(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "list-lease")

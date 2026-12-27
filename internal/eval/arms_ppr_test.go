@@ -117,19 +117,19 @@ func TestParseArmTakesThePPRArms(t *testing.T) {
 		assert.True(t, isPPR(a.Fusion))
 	}
 	_, err := ParseArm("ppr")
-	require.ErrorIs(t, err, ErrUnknownArm)
+	require.ErrorIs(t, err, errUnknownArm)
 	require.ErrorContains(t, err, "ppr-passage")
-	one, err := ParseArm(ArmPPRTerm)
+	one, err := ParseArm(armPPRTerm)
 	require.NoError(t, err)
-	two, err := ParseArm(ArmPPRPassageFTS)
+	two, err := ParseArm(armPPRPassageFTS)
 	require.NoError(t, err)
 	assert.True(t, PPRWordsOnly([]Fusion{one, two}))
 	assert.False(t, PPRWordsOnly(nil))
-	three, err := ParseArm(ArmPPRPassage)
+	three, err := ParseArm(armPPRPassage)
 	require.NoError(t, err)
 	assert.False(t, PPRWordsOnly([]Fusion{one, three}), "the vector leg is in the list")
-	assert.False(t, isPPR(ArmRRF60), "a fusion is not a PPR arm")
-	assert.True(t, slices.Contains(PPRArms, ArmPPRTerm))
+	assert.False(t, isPPR(armRRF60), "a fusion is not a PPR arm")
+	assert.True(t, slices.Contains(PPRArms, armPPRTerm))
 }
 
 // The rule against the engine itself: ten made-up chunks are written, and for

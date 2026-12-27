@@ -114,7 +114,7 @@ func TestATokenIsMintedWithItsWebhook(t *testing.T) {
 	require.NoError(t, err)
 	st, err := svc.WebhookPass(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st)
+	assert.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, st)
 	require.Equal(t, 1, rec.count())
 	post := rec.at(0)
 	mac := hmac.New(sha256.New, []byte(tok.WebhookSecret))

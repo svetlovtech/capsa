@@ -78,7 +78,7 @@ func TestConnectionPassFollowsYandexDiskByTheModifiedTime(t *testing.T) {
 	// The first pass: a page of two, the oldest first, and the cursor the second's modified time as it came.
 	st, err := f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 2, Created: 2}, st, "the folder itself is no row")
+	assert.Equal(t, connectionPassStats{Connections: 1, Changes: 2, Created: 2}, st, "the folder itself is no row")
 	a, p, _ := f.asset(t, c.ID, "disk:/notes/a.txt")
 	assert.Equal(t, "a", p, "the concept's path: the file's name with .md in the place of its extension")
 	assert.Equal(t, store.AssetPending, a.State)
@@ -263,7 +263,7 @@ func TestConnectionPassListsYandexDiskAndGoesTheOldRootsAssetsAfterTheLastPage(t
 	for i, inner := range []string{"2026-12-20T10:00:01+03:00", "2026-12-20T11:00:01+03:00", "2026-12-20T12:00:01+03:00"} {
 		st, err := f.svc.ConnectionPass(t.Context())
 		require.NoError(t, err)
-		assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1}, st)
+		assert.Equal(t, connectionPassStats{Connections: 1, Changes: 1, Created: 1}, st)
 		row, err := f.repo.GetConnection(t.Context(), c.ID)
 		require.NoError(t, err)
 		got, first, _, reading := source.UnwrapListing(row.Cursor)
@@ -302,7 +302,7 @@ func TestConnectionPassListsYandexDiskAndGoesTheOldRootsAssetsAfterTheLastPage(t
 	// The new root's first page: a number is taken, and nothing of the old root is gone.
 	st, err := f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 3, Created: 3}, st)
+	assert.Equal(t, connectionPassStats{Connections: 1, Changes: 3, Created: 3}, st)
 	row, err := f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	got, first, last, reading := source.UnwrapListing(row.Cursor)
@@ -316,7 +316,7 @@ func TestConnectionPassListsYandexDiskAndGoesTheOldRootsAssetsAfterTheLastPage(t
 	f.now = row.NextPassAt.Add(time.Second)
 	st, err = f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1, Gone: 3}, st)
+	assert.Equal(t, connectionPassStats{Connections: 1, Changes: 1, Created: 1, Gone: 3}, st)
 	row, err = f.repo.GetConnection(t.Context(), c.ID)
 	require.NoError(t, err)
 	_, _, _, reading = source.UnwrapListing(row.Cursor)

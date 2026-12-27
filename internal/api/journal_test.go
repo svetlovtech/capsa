@@ -265,8 +265,8 @@ func TestJournalKeepsACallThatAborted(t *testing.T) {
 // prefix — the raw path, which holds a slug or a concept's path, never.
 func TestJournalRouteNameIsThePattern(t *testing.T) {
 	rt := adminOnly(http.MethodGet, "/bundles/{slug}/concepts/{path...}", nil)
-	assert.Equal(t, "GET /api/admin/bundles/{slug}/concepts/{path...}", routeName(Prefix, &rt))
-	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", routeName(V1Prefix, &rt))
+	assert.Equal(t, "GET /api/admin/bundles/{slug}/concepts/{path...}", routeName(prefix, &rt))
+	assert.Equal(t, "GET /api/v1/bundles/{slug}/concepts/{path...}", routeName(v1Prefix, &rt))
 }
 
 // The facts under the reader — a concept's chunks, a next page of them, its versions and one of its

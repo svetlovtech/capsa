@@ -149,7 +149,7 @@ func TestBridgeReadsNoSessionCookie(t *testing.T) {
 	_, address := f.door(t, "")
 
 	err = Bridge(context.Background(), &stdinUnread{t}, io.Discard, BridgeOptions{ServerURL: address, Token: session})
-	require.ErrorIs(t, err, ErrTokenRefused)
+	require.ErrorIs(t, err, errTokenRefused)
 	assert.NotContains(t, err.Error(), session)
 	assert.NotContains(t, err.Error(), bearer.SessionCookie)
 }

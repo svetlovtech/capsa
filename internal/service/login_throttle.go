@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	// loginWindow and LoginFailures are the throttle: the fifth failed login of
+	// loginWindow and loginFailures are the throttle: the fifth failed login of
 	// one login, or of one peer, inside the window is refused for the rest of it.
 	loginWindow   = time.Minute
-	LoginFailures = 4
+	loginFailures = 4
 
 	// throttleSweep is where the throttle's map is swept of windows that ended.
 	throttleSweep = 1024
@@ -68,7 +68,7 @@ func (t *loginThrottle) refused(keys ...string) (spent, first bool) {
 		if k == "" {
 			continue // no peer: not a key
 		}
-		if f, ok := t.fails[k]; ok && t.live(now, f) && f.n >= LoginFailures {
+		if f, ok := t.fails[k]; ok && t.live(now, f) && f.n >= loginFailures {
 			spent = true
 			if !f.refused {
 				f.refused = true

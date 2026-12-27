@@ -34,7 +34,7 @@ type ConceptView struct {
 	// Source is the concept's when it is a Document with a source (DocumentSource): the hash and the reader
 	// as the server parsed the frontmatter. Absent on any other concept and on a version's answer, and
 	// never null.
-	Source *ConceptSource `json:"source,omitempty"`
+	Source *conceptSource `json:"source,omitempty"`
 	// Reads is the concept's counts of use, on a direct read at a door alone (OpenConcept, Opened);
 	// absent on the reads the server makes on its own, which count nothing.
 	Reads *Reads `json:"reads,omitempty"`
@@ -225,13 +225,13 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 
 // Page sizes of a bundle listing.
 const (
-	DefaultListLimit = 200
-	MaxListLimit     = 1000
+	defaultListLimit = 200
+	maxListLimit     = 1000
 )
 
 // ConceptPage is one page of a bundle's concepts, in path order. NextCursor
 // is the path of the last concept of the page, and empty on the last page.
-type ConceptPage struct {
+type conceptPage struct {
 	Concepts   []store.ConceptSummary `json:"concepts"`
 	NextCursor string                 `json:"next_cursor,omitempty"`
 }
@@ -239,9 +239,9 @@ type ConceptPage struct {
 // ListConceptsPage lists up to limit concepts of a bundle under a prefix, in
 // path order, starting after cursor (the path the previous page ended at).
 // where keeps the concepts whose frontmatter carries every named key with
-// the value as its scalar text; nil is no filter. limit 0 is DefaultListLimit;
+// the value as its scalar text; nil is no filter. limit 0 is defaultListLimit;
 // anything else is clamped to 1..MaxListLimit.
-func (s *Service) listConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, where map[string]string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
+func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, where map[string]string, limit int, includeNotCurrent bool) (*conceptPage, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -255,16 +255,16 @@ func (s *Service) listConceptsPage(ctx context.Context, tok *store.Token, slug, 
 	}
 	switch limit {
 	case 0:
-		limit = DefaultListLimit
+		limit = defaultListLimit
 	default:
-		limit = min(max(limit, 1), MaxListLimit)
+		limit = min(max(limit, 1), maxListLimit)
 	}
 	rows, err := repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, where, limit+1, includeNotCurrent)
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}
 	showDescriptions(rows)
-	page := &ConceptPage{Concepts: rows}
+	page := &conceptPage{Concepts: rows}
 	if len(rows) > limit {
 		page.Concepts, page.NextCursor = rows[:limit], rows[limit-1].Path
 	}
@@ -313,7 +313,7 @@ func validKey(p string) error {
 // ErrMalformedFrontmatter marks frontmatter that does not parse as YAML.
 // The error names the path and, through okf.YAMLReason alone, the parser's problem: a line number and a
 // problem, never a value — the parser's own message may quote the file, and is read nowhere else.
-var ErrMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
+var errMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
 
 // yamlColonSpaceAdvice follows the scanner's problem of a plain value holding a colon-space unquoted —
 // the rule the row of OKF-E001 in docs/lint.md writes once.
@@ -337,9 +337,9 @@ func parse(p, content string) (*okf.Concept, error) {
 	}
 	if err != nil {
 		if reason := yamlReason(err); reason != "" {
-			return nil, fmt.Errorf("%w: %s: %s", ErrMalformedFrontmatter, p, reason)
+			return nil, fmt.Errorf("%w: %s: %s", errMalformedFrontmatter, p, reason)
 		}
-		return nil, fmt.Errorf("%w: %s", ErrMalformedFrontmatter, p)
+		return nil, fmt.Errorf("%w: %s", errMalformedFrontmatter, p)
 	}
 	return c, nil
 }

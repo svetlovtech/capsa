@@ -16,7 +16,7 @@ import (
 
 const (
 	v1ContentDeploy = "---\ntype: How-to\n---\nDeploy\n\n## Rollback\n\nRun the rollback script.\n\n## Verify\n\nCheck the row counts.\n"
-	v1PathDeploy    = V1Prefix + "/bundles/ops/concepts/howto/deploy"
+	v1PathDeploy    = v1Prefix + "/bundles/ops/concepts/howto/deploy"
 )
 
 // newV1WriteFix is newV1Fix with the concept to edit, put through the write
@@ -77,15 +77,15 @@ func TestV1Edit(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{`+replace+`,"expected_version":-1}`).status, "a negative version is no version")
 
 	// The service's refusals.
-	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ops/concepts/tasks/first", f.writer, `{`+replace+`}`).status, "a task's body is the task tools'")
+	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPatch, v1Prefix+"/bundles/ops/concepts/tasks/first", f.writer, `{`+replace+`}`).status, "a task's body is the task tools'")
 	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{"section":"Verify","delete":true,"rename":"Checks"}`).status, "two operations at once")
 	assert.Equal(t, http.StatusBadRequest, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{"section":"Verify","delete":true,"content":"x"}`).status, "a delete takes no content")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{"section":"Nowhere","content":"x"}`).status, "a heading the body has not")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ops/concepts/howto/none", f.writer, `{`+replace+`}`).status, "a concept that is not there")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, v1Prefix+"/bundles/ops/concepts/howto/none", f.writer, `{`+replace+`}`).status, "a concept that is not there")
 
 	// /api/v1's refusals: the bundle, the scope.
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/ghost/concepts/a", f.writer, `{`+replace+`}`).status, "an unknown bundle")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, V1Prefix+"/bundles/else/concepts/howto/x", f.other, `{`+replace+`}`).status, "a bundle outside the token's list")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, v1Prefix+"/bundles/ghost/concepts/a", f.writer, `{`+replace+`}`).status, "an unknown bundle")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodPatch, v1Prefix+"/bundles/else/concepts/howto/x", f.other, `{`+replace+`}`).status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodPatch, v1PathDeploy, f.reader, `{`+replace+`}`).status, "no write scope")
 	assert.Equal(t, http.StatusUnprocessableEntity, call(t, f.h, http.MethodPatch, v1PathDeploy, f.writer, `{`).status, "a malformed body")
 
@@ -126,14 +126,14 @@ func TestV1Deprecate(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, call(t, f.h, http.MethodDelete, v1PathDeploy+"?expected_version=7", f.writer, "").status, "n must match")
 
 	// Without a replacement: the parameter is there, its value empty.
-	r = call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/x?superseded_by=", f.writer, "")
+	r = call(t, f.h, http.MethodDelete, v1Prefix+"/bundles/ops/concepts/howto/x?superseded_by=", f.writer, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "deprecated", r.obj()["status"])
 	assert.Empty(t, r.obj()["superseded_by"])
 
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/none?superseded_by=", f.writer, "").status, "a concept that is not there")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ghost/concepts/a?superseded_by=", f.writer, "").status, "an unknown bundle")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/else/concepts/howto/x?superseded_by=", f.other, "").status, "a bundle outside the token's list")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, v1Prefix+"/bundles/ops/concepts/howto/none?superseded_by=", f.writer, "").status, "a concept that is not there")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, v1Prefix+"/bundles/ghost/concepts/a?superseded_by=", f.writer, "").status, "an unknown bundle")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodDelete, v1Prefix+"/bundles/else/concepts/howto/x?superseded_by=", f.other, "").status, "a bundle outside the token's list")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, http.MethodDelete, v1PathDeploy, f.reader, "").status, "no write scope")
 
 	// A deprecation that changed nothing is still a write: its row is there, with the two that changed
@@ -144,10 +144,10 @@ func TestV1Deprecate(t *testing.T) {
 
 	// Without the parameter the route is the trash: 204 and no body, and the concept answers 404 from then on,
 	// with its own row.
-	gone := call(t, f.h, http.MethodDelete, V1Prefix+"/bundles/ops/concepts/howto/x", f.writer, "")
+	gone := call(t, f.h, http.MethodDelete, v1Prefix+"/bundles/ops/concepts/howto/x", f.writer, "")
 	require.Equal(t, http.StatusNoContent, gone.status, gone.raw)
 	assert.Empty(t, gone.raw)
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, V1Prefix+"/bundles/ops/concepts/howto/x", f.reader, "").status, "in the trash")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, v1Prefix+"/bundles/ops/concepts/howto/x", f.reader, "").status, "in the trash")
 	require.Len(t, doorRows(auditRows(t, &f, "concept.delete")), 1)
 }
 
@@ -155,7 +155,7 @@ func TestV1Deprecate(t *testing.T) {
 // the routes it may call, and nothing is planned.
 func TestV1WriteIndex(t *testing.T) {
 	f := newV1Fix(t)
-	r := call(t, f.h, http.MethodGet, V1Prefix, f.writer, "")
+	r := call(t, f.h, http.MethodGet, v1Prefix, f.writer, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	routes, _ := r.obj()["routes"].([]any)
 	lines := make([]string, 0, len(routes))

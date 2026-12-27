@@ -51,7 +51,7 @@ func readXLSX(_ context.Context, _ *Reader, src *source) (*draft, error) {
 	d := &draft{
 		reader: "xlsx",
 		text:   strings.TrimRight(w.sb.String(), "\n"),
-		facts:  Facts{Sheets: w.sheets},
+		facts:  facts{Sheets: w.sheets},
 	}
 	if w.cut > 0 {
 		d.warnings = append(d.warnings, fmt.Sprintf("%d cell(s) are cut at %d characters", w.cut, sheetCellChars))
@@ -82,7 +82,7 @@ func sharedStrings(zr *zip.Reader) ([]string, error) {
 type xlsxWriter struct {
 	sb     strings.Builder
 	shared []string
-	sheets []Sheet
+	sheets []sheet
 	// cut counts the cells that were over sheetCellChars.
 	cut int
 }
@@ -111,7 +111,7 @@ func (w *xlsxWriter) sheet(zr *zip.Reader, name, target string) error {
 			rows = append(rows, cells)
 		}
 	}
-	w.sheets = append(w.sheets, Sheet{Name: name, Rows: count})
+	w.sheets = append(w.sheets, sheet{Name: name, Rows: count})
 	fmt.Fprintf(&w.sb, "# %s\n\n", escapeText(name))
 	if count == 0 {
 		return nil

@@ -142,7 +142,7 @@ func TestLeaseSoonIsPostedToAWebhook(t *testing.T) {
 
 	st, err := f.svc.WebhookPass(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, WebhookPassStats{Tokens: 2, Posted: 1}, st, "posted once: to the token that may read the bundle")
+	require.Equal(t, webhookPassStats{Tokens: 2, Posted: 1}, st, "posted once: to the token that may read the bundle")
 	require.Zero(t, other.count(), "the stranger's receiver was posted nothing")
 
 	posts := 0

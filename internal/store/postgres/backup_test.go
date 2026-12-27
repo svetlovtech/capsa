@@ -48,7 +48,7 @@ func restoreOf(t *testing.T, path string, targets ...Source) (Manifest, error) {
 }
 
 // countsOf is the rows of the tables the manifest names, by name.
-func countsOf(t *testing.T, db *sql.DB, d *DatabaseBackup) map[string]int64 {
+func countsOf(t *testing.T, db *sql.DB, d *databaseBackup) map[string]int64 {
 	t.Helper()
 	out := make(map[string]int64, len(d.Tables))
 	for _, tb := range d.Tables {
@@ -60,7 +60,7 @@ func countsOf(t *testing.T, db *sql.DB, d *DatabaseBackup) map[string]int64 {
 }
 
 // sequenceStates is `last_value/is_called` of every sequence the manifest names, by name.
-func sequenceStates(t *testing.T, db *sql.DB, d *DatabaseBackup) map[string]string {
+func sequenceStates(t *testing.T, db *sql.DB, d *databaseBackup) map[string]string {
 	t.Helper()
 	out := make(map[string]string, len(d.Sequences))
 	for _, name := range d.Sequences {
@@ -82,7 +82,7 @@ func wordHits(t *testing.T, s *Store, bundleID, text string, n int) []store.Hit 
 }
 
 // tableBytesOf reads a table's bytes of an archive as the copy wrote them: through the compression its entry names.
-func tableBytesOf(t *testing.T, path string, a *Archive, database, table int) []byte {
+func tableBytesOf(t *testing.T, path string, a *archive, database, table int) []byte {
 	t.Helper()
 	file, err := os.Open(path)
 	require.NoError(t, err)
@@ -263,7 +263,7 @@ func TestRestoreRefuses(t *testing.T) {
 		require.NoError(t, err)
 		was := countsOf(t, db, &m.Databases[0])
 		_, err = restoreOf(t, path, live)
-		require.ErrorIs(t, err, ErrNotEmpty)
+		require.ErrorIs(t, err, errNotEmpty)
 		assert.Contains(t, err.Error(), HomeName)
 		assert.Equal(t, was, countsOf(t, db, &m.Databases[0]), "nothing changed")
 	})
@@ -272,7 +272,7 @@ func TestRestoreRefuses(t *testing.T) {
 		live := home(emptyWithExtensions(t))
 		damaged := rewrite(t, path, func(b []byte) []byte { b[len(b)-1] ^= 0xff; return b })
 		_, err := restoreOf(t, damaged, live)
-		require.ErrorIs(t, err, ErrDamaged)
+		require.ErrorIs(t, err, errDamaged)
 		assert.Contains(t, err.Error(), "digest")
 		untouched(t, live)
 	})
@@ -281,7 +281,7 @@ func TestRestoreRefuses(t *testing.T) {
 		live := home(emptyWithExtensions(t))
 		cut := rewrite(t, path, func(b []byte) []byte { return b[:len(b)/3] })
 		_, err := restoreOf(t, cut, live)
-		require.ErrorIs(t, err, ErrDamaged)
+		require.ErrorIs(t, err, errDamaged)
 		assert.Contains(t, err.Error(), "cut short")
 		untouched(t, live)
 	})
@@ -290,7 +290,7 @@ func TestRestoreRefuses(t *testing.T) {
 		live := home(emptyWithExtensions(t))
 		cut := rewrite(t, path, func(b []byte) []byte { return b[:40] })
 		_, err := restoreOf(t, cut, live)
-		require.ErrorIs(t, err, ErrDamaged)
+		require.ErrorIs(t, err, errDamaged)
 		assert.Contains(t, err.Error(), "manifest")
 		untouched(t, live)
 	})
@@ -299,7 +299,7 @@ func TestRestoreRefuses(t *testing.T) {
 		other := filepath.Join(t.TempDir(), "notes.bak")
 		require.NoError(t, os.WriteFile(other, []byte("PGDMP, not a backup of capsa"), 0o600))
 		_, err := restoreOf(t, other, home(emptyWithExtensions(t)))
-		require.ErrorIs(t, err, ErrNotArchive)
+		require.ErrorIs(t, err, errNotArchive)
 	})
 
 	t.Run("a database the configuration does not name", func(t *testing.T) {
@@ -347,22 +347,22 @@ func TestHeldMigrations(t *testing.T) {
 		return out
 	}
 
-	held, err := heldMigrations(&DatabaseBackup{Ledger: rows(len(known))}, known)
+	held, err := heldMigrations(&databaseBackup{Ledger: rows(len(known))}, known)
 	require.NoError(t, err)
 	assert.Equal(t, known, held, "the whole ledger: every file, ascending")
 
-	held, err = heldMigrations(&DatabaseBackup{Ledger: rows(len(known) - 2)}, known)
+	held, err = heldMigrations(&databaseBackup{Ledger: rows(len(known) - 2)}, known)
 	require.NoError(t, err)
 	assert.Equal(t, known[:len(known)-2], held, "an older ledger: its files alone, and the next start moves it forward")
 
 	ahead := &LedgerAheadError{}
-	_, err = heldMigrations(&DatabaseBackup{Ledger: append(rows(len(known)), LedgerRow{Version: last + 1, Name: "new", Checksum: "c"})}, known)
+	_, err = heldMigrations(&databaseBackup{Ledger: append(rows(len(known)), LedgerRow{Version: last + 1, Name: "new", Checksum: "c"})}, known)
 	require.ErrorAs(t, err, &ahead)
 	assert.Equal(t, last+1, ahead.Applied)
 	assert.Equal(t, last, ahead.Known)
 
 	changed := &MigrationChangedError{}
-	_, err = heldMigrations(&DatabaseBackup{Ledger: []LedgerRow{{Version: known[0].Version, Name: known[0].Name, Checksum: "another"}}}, known)
+	_, err = heldMigrations(&databaseBackup{Ledger: []LedgerRow{{Version: known[0].Version, Name: known[0].Name, Checksum: "another"}}}, known)
 	require.ErrorAs(t, err, &changed)
 	assert.Equal(t, known[0].Version, changed.Version)
 
@@ -370,7 +370,7 @@ func TestHeldMigrations(t *testing.T) {
 	gap := versionGap(known)
 	foreign := append([]LedgerRow{}, rows(3)...)
 	foreign = append(foreign, LedgerRow{Version: gap, Name: "another_family", Checksum: "c"})
-	_, err = heldMigrations(&DatabaseBackup{Ledger: foreign}, known)
+	_, err = heldMigrations(&databaseBackup{Ledger: foreign}, known)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("version %d (", gap), "named by its version")
 }
@@ -388,7 +388,7 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 		cut--
 	}
 	older := fstest.MapFS{}
-	kept := make([]Migration, 0, cut)
+	kept := make([]migration, 0, cut)
 	for _, m := range all[:cut] {
 		f, err := fsys.Open(fmt.Sprintf("%04d_%s.sql", m.Version, m.Name))
 		require.NoError(t, err)
@@ -465,14 +465,14 @@ func TestRestoreOfAnOlderLedger(t *testing.T) {
 	require.NotEmpty(t, made, "a file the open applied makes a table, and the open made it")
 	assert.True(t, hasTable(t, target, made[0]))
 	var concepts int64
-	i := slices.IndexFunc(d.Tables, func(tb TableCount) bool { return tb.Name == "concepts" })
+	i := slices.IndexFunc(d.Tables, func(tb tableCount) bool { return tb.Name == "concepts" })
 	require.NoError(t, target.QueryRowContext(t.Context(), `SELECT count(*) FROM concepts`).Scan(&concepts))
 	assert.Equal(t, d.Tables[i].Rows, concepts, "the data stayed")
 }
 
 // versionGap is a number below the last migration this capsa carries that no file has: a row of it in a ledger
 // is another's, and no schema can be made from it.
-func versionGap(known []Migration) int {
+func versionGap(known []migration) int {
 	gap := known[0].Version
 	for _, m := range known {
 		if m.Version > gap {
@@ -484,7 +484,7 @@ func versionGap(known []Migration) int {
 }
 
 // appliedOf is a ledger of the first n files this capsa carries, as the table of the ledger holds their rows.
-func appliedOf(known []Migration, n int) []appliedRow {
+func appliedOf(known []migration, n int) []appliedRow {
 	out := make([]appliedRow, 0, n)
 	for _, m := range known[:n] {
 		out = append(out, appliedRow{version: m.Version, name: m.Name, checksum: m.Checksum})
@@ -552,7 +552,7 @@ func TestLedgerHolds(t *testing.T) {
 			err := ledgerHolds(v.ledger, known, made)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), v.refused)
-			_, err = heldMigrations(&DatabaseBackup{Ledger: ledgerOf(v.ledger)}, known)
+			_, err = heldMigrations(&databaseBackup{Ledger: ledgerOf(v.ledger)}, known)
 			require.Error(t, err, "a restore refuses the same ledger")
 			assert.Contains(t, err.Error(), v.refused)
 		})

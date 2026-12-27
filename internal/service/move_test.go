@@ -56,7 +56,7 @@ func TestMoveConcept(t *testing.T) {
 
 	res, err := svc.MoveConcept(t.Context(), writer, f.slug, fromPath, toPath, ExpectVersion(1))
 	require.NoError(t, err)
-	assert.Equal(t, &MoveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3, Content: moveMovedFile}, res)
+	assert.Equal(t, &moveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3, Content: moveMovedFile}, res)
 
 	moved := mustGet(t, svc, writer, f.slug, toPath)
 	assert.Equal(t, moveMovedFile, moved.Content, "the moved file: every byte as it was, its own relative targets from the new directory")
@@ -129,8 +129,8 @@ func TestMoveConceptRefused(t *testing.T) {
 		want  error
 	}{
 		{name: "the target stands with another content", from: fromPath, to: "notes/linker", want: ErrVersionConflict},
-		{name: "the same path twice", from: fromPath, to: fromPath + ".md", want: ErrInvalidMove},
-		{name: "a task is not moved", from: "tasks/t", to: "tasks/t2", want: ErrInvalidMove},
+		{name: "the same path twice", from: fromPath, to: fromPath + ".md", want: errInvalidMove},
+		{name: "a task is not moved", from: "tasks/t", to: "tasks/t2", want: errInvalidMove},
 		{name: "the old path is not there", from: "runbooks/none", to: "runbooks/x", want: store.ErrNotFound},
 		{name: "the version moved", from: fromPath, to: toPath, opts: []WriteOption{ExpectVersion(2)}, want: ErrVersionConflict},
 		{name: "the version makes no sense", from: fromPath, to: toPath, opts: []WriteOption{MustNotExist()}, want: ErrInvalidVersion},
@@ -206,7 +206,7 @@ func TestMoveConceptStoppedThenTakenUp(t *testing.T) {
 	// The same call again: the target standing is the move's own, and the move ends.
 	res, err := svc.MoveConcept(t.Context(), writer, f.slug, fromPath, toPath, ExpectVersion(1))
 	require.NoError(t, err)
-	assert.Equal(t, &MoveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3, Content: moveMovedFile}, res)
+	assert.Equal(t, &moveResult{Bundle: f.slug, From: fromPath, To: toPath, Version: 1, Relinked: 3, Content: moveMovedFile}, res)
 	_, err = svc.GetConcept(t.Context(), writer, f.slug, fromPath)
 	assert.ErrorIs(t, err, store.ErrNotFound)
 	assert.Equal(t, true, mustKey(t, mustAudit(t, repo, "concept.move", toPath).Detail, "complete"))

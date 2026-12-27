@@ -131,7 +131,7 @@ func TestNormWordsStemEN(t *testing.T) {
 		{"ёжики ЁЖИКИ", "ежик ежик", "ежик ежик"},
 	}
 	for _, c := range cases {
-		require.Equal(t, c.stem, normWordsBy(c.text, NormRuleStem), "stem: %q", c.text)
-		require.Equal(t, c.before, normWordsBy(c.text, NormRuleDigit), "before: %q", c.text)
+		require.Equal(t, c.stem, normWordsBy(c.text, normRuleStem), "stem: %q", c.text)
+		require.Equal(t, c.before, normWordsBy(c.text, normRuleDigit), "before: %q", c.text)
 	}
 }

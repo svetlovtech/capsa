@@ -124,7 +124,7 @@ const (
 // (source.RefreshGrant, the step the providers share). The two forms are not mixed.
 // The grant's answer carries a new refresh token, which the shared grant does not keep: the form's is sent
 // again, and a refresh token the provider invalidated is the credential's refusal, as a ran-out token is.
-type Credential struct {
+type credential struct {
 	AccessToken  string `json:"access_token"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
@@ -132,13 +132,13 @@ type Credential struct {
 }
 
 // String says nothing of the secret: a credential never reaches a log line by a format verb.
-func (Credential) String() string { return "yandex.Credential" }
+func (credential) String() string { return "yandex.Credential" }
 
 // Build is the source.Build the registry stands under Name: the secret read before any request and the root a
 // folder's path as the provider takes one — the empty string the Disk's root, else disk:/foo or /foo, written
 // clean; the other settings are refused as source.ErrInvalidOptions.
 func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
-	var c Credential
+	var c credential
 	if json.Unmarshal(secret, &c) != nil {
 		return nil, source.ErrInvalidSecret
 	}

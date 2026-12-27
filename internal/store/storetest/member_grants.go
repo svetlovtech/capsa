@@ -14,7 +14,7 @@ import (
 // MemberGrants is the suite of one grant of one user, through the store: a give, a change and a take-off move one
 // row and leave the user's other grants as they were; an owner's hand touches no grant at owner; a member keeps at
 // least one base; and the grants of one base are listed in login order.
-func MemberGrants(t *testing.T, newStore Factory) {
+func MemberGrants(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 

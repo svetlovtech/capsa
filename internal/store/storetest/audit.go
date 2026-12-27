@@ -12,7 +12,7 @@ import (
 )
 
 // Audit is the suite of the audit log and the change feed, through the store.
-func Audit(t *testing.T, newStore Factory) {
+func Audit(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("an audit row on its own is one transaction", func(t *testing.T) {

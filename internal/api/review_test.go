@@ -107,7 +107,7 @@ func TestReviewEmptyPageIsAnArray(t *testing.T) {
 		_, _, err := f.svc.PutConcept(t.Context(), tok, "quiet", at, body)
 		require.NoError(t, err, at)
 	}
-	for _, door := range []struct{ path, jwt string }{{"/api/admin/bundles/quiet/review", f.admin}, {V1Prefix + "/bundles/quiet/review", f.reader}} {
+	for _, door := range []struct{ path, jwt string }{{"/api/admin/bundles/quiet/review", f.admin}, {v1Prefix + "/bundles/quiet/review", f.reader}} {
 		r := call(t, f.h, methodGET, door.path+"?reason=island", door.jwt, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		assert.Contains(t, r.raw, `"candidates":[]`, "%s: an empty array, not null: %s", door.path, r.raw)
@@ -121,8 +121,8 @@ func TestReviewRoute(t *testing.T) {
 	f := newReviewFix(t)
 	for _, door := range []struct{ name, path, jwt string }{
 		{"the admin API", "/api/admin/bundles/revu/review", f.admin},
-		{"/api/v1, a reader", V1Prefix + "/bundles/revu/review", f.reader},
-		{"/api/v1, read and write", V1Prefix + "/bundles/revu/review", f.full},
+		{"/api/v1, a reader", v1Prefix + "/bundles/revu/review", f.reader},
+		{"/api/v1, read and write", v1Prefix + "/bundles/revu/review", f.full},
 	} {
 		r := call(t, f.h, methodGET, door.path, door.jwt, "")
 		require.Equal(t, http.StatusOK, r.status, "%s: %s", door.name, r.raw)
@@ -136,7 +136,7 @@ func TestReviewRoute(t *testing.T) {
 		}
 	}
 
-	r := call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review", f.reader, "")
+	r := call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review", f.reader, "")
 	rows, _ := r.obj()["candidates"].([]any)
 	require.Len(t, rows, 10, r.raw)
 	first, _ := rows[0].(map[string]any)
@@ -171,18 +171,18 @@ func TestReviewRoute(t *testing.T) {
 		{"links_to_deprecated", []string{"services/chat"}},
 		{"dangling_link", []string{"run/deploy"}},
 	} {
-		r := call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?reason="+tc.reason, f.reader, "")
+		r := call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?reason="+tc.reason, f.reader, "")
 		require.Equal(t, http.StatusOK, r.status, "%s: %s", tc.reason, r.raw)
 		body := r.obj()
 		assert.EqualValues(t, len(tc.wants), body["total"], tc.reason)
 		assert.Equal(t, tc.wants, candidatePaths(body), tc.reason)
 		assert.Equal(t, reviewByReason, body["by_reason"], tc.reason)
 	}
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?reason=superseded_loop", f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?reason=superseded_loop", f.reader, "")
 	loop, _ := r.obj()["candidates"].([]any)[0].(map[string]any)
 	assert.Equal(t, "deprecated", loop["status"], "a loop's candidates are its deprecated concepts: %s", r.raw)
 	// A reason nobody carries is an empty page with the bundle's figures.
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/else/review?reason=superseded_loop", f.full, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/else/review?reason=superseded_loop", f.full, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
 	assert.EqualValues(t, 0, body["total"], r.raw)
@@ -221,7 +221,7 @@ func TestReviewPages(t *testing.T) {
 	seen, cursor := []string{}, ""
 	for page := 0; ; page++ {
 		require.Less(t, page, 5, "ten candidates, three a page: four pages")
-		r := call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=3&cursor="+url.QueryEscape(cursor), f.reader, "")
+		r := call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?limit=3&cursor="+url.QueryEscape(cursor), f.reader, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		body := r.obj()
 		assert.EqualValues(t, 10, body["total"], "the bundle's, whatever the page holds")
@@ -235,32 +235,32 @@ func TestReviewPages(t *testing.T) {
 	assert.Equal(t, reviewAll, seen, "every candidate once, in the order of the review")
 
 	// A hundred is the most a page holds: ten is a hundred's page, whole, with no cursor.
-	r := call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=100", f.reader, "")
+	r := call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?limit=100", f.reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.NotContains(t, r.obj(), "next_cursor")
 	// One is the least.
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=1", f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?limit=1", f.reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, []string{"services/joy"}, candidatePaths(r.obj()), r.raw)
 	require.NotEmpty(t, r.obj()["next_cursor"], r.raw)
 
 	// The cursor of a page names its list: one of the open candidates, read with the reason it was made for,
 	// is refused on the reviewed list — the list alone moves.
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=1&reason=source_changed", f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?limit=1&reason=source_changed", f.reader, "")
 	cursor, _ = r.obj()["next_cursor"].(string)
 	require.NotEmpty(t, cursor, r.raw)
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=1&reason=source_changed&list=reviewed&cursor="+url.QueryEscape(cursor), f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?limit=1&reason=source_changed&list=reviewed&cursor="+url.QueryEscape(cursor), f.reader, "")
 	assert.Equal(t, http.StatusBadRequest, r.status, "another list: %s", r.raw)
 	assert.Contains(t, r.raw, "another review", "another list")
 
 	// The cursor of a page names its bundle and its reason.
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?limit=3", f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?limit=3", f.reader, "")
 	cursor, _ = r.obj()["next_cursor"].(string)
 	require.NotEmpty(t, cursor, r.raw)
 	for _, tc := range []struct{ name, path, wants string }{
-		{"another reason", V1Prefix + "/bundles/revu/review?limit=3&reason=island&cursor=" + url.QueryEscape(cursor), "another review"},
-		{"another bundle", V1Prefix + "/bundles/else/review?limit=3&cursor=" + url.QueryEscape(cursor), "another review"},
-		{"a cursor this route did not make", V1Prefix + "/bundles/revu/review?cursor=bm90LWFjdXJzb3I", "not one this route made"},
+		{"another reason", v1Prefix + "/bundles/revu/review?limit=3&reason=island&cursor=" + url.QueryEscape(cursor), "another review"},
+		{"another bundle", v1Prefix + "/bundles/else/review?limit=3&cursor=" + url.QueryEscape(cursor), "another review"},
+		{"a cursor this route did not make", v1Prefix + "/bundles/revu/review?cursor=bm90LWFjdXJzb3I", "not one this route made"},
 	} {
 		r := call(t, f.h, methodGET, tc.path, f.full, "")
 		assert.Equal(t, http.StatusBadRequest, r.status, "%s: %s", tc.name, r.raw)
@@ -268,13 +268,13 @@ func TestReviewPages(t *testing.T) {
 	}
 
 	// One reason, two a page: the cursor walks that reason's candidates alone.
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?reason=island&limit=2", f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?reason=island&limit=2", f.reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
 	assert.Equal(t, []string{"run/notes", "run/other-notes"}, candidatePaths(body), r.raw)
 	cursor, _ = body["next_cursor"].(string)
 	require.NotEmpty(t, cursor, r.raw)
-	r = call(t, f.h, methodGET, V1Prefix+"/bundles/revu/review?reason=island&limit=2&cursor="+url.QueryEscape(cursor), f.reader, "")
+	r = call(t, f.h, methodGET, v1Prefix+"/bundles/revu/review?reason=island&limit=2&cursor="+url.QueryEscape(cursor), f.reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	assert.Equal(t, []string{"notes/orphan"}, candidatePaths(body), r.raw)
@@ -286,17 +286,17 @@ func TestReviewPages(t *testing.T) {
 // 1 to 100 and a limit that is not a number are 400.
 func TestReviewRefuses(t *testing.T) {
 	f := newReviewFix(t)
-	const path = V1Prefix + "/bundles/revu/review"
+	const path = v1Prefix + "/bundles/revu/review"
 	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, methodGET, path, "", "").status, "no credential")
 	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, path, f.writer, "").status, "a token without read")
 
 	// The token's restriction: another bundle's is not found, as an unknown one is; its own answers.
 	foreign := call(t, f.h, methodGET, path, f.other, "")
-	unknown := call(t, f.h, methodGET, V1Prefix+"/bundles/ghost/review", f.other, "")
+	unknown := call(t, f.h, methodGET, v1Prefix+"/bundles/ghost/review", f.other, "")
 	assert.Equal(t, http.StatusNotFound, foreign.status, foreign.raw)
 	assert.Equal(t, http.StatusNotFound, unknown.status, unknown.raw)
 	assert.Equal(t, unknown.raw, strings.Replace(foreign.raw, "revu", "ghost", 1), "a foreign bundle answers as an unknown one")
-	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/review", f.other, "").status, "its own bundle answers")
+	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/review", f.other, "").status, "its own bundle answers")
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, "/api/admin/bundles/ghost/review", f.admin, "").status, "an unknown bundle on the admin API")
 
 	// A session: a member reads the review of a base they are given, at read as at any level; a base the
@@ -329,7 +329,7 @@ func TestReviewRefuses(t *testing.T) {
 // on every one of them.
 func TestReviewSourceChangedRoute(t *testing.T) {
 	f := newReviewFix(t)
-	const v1, admin = V1Prefix + "/bundles/revu/review", "/api/admin/bundles/revu/review"
+	const v1, admin = v1Prefix + "/bundles/revu/review", "/api/admin/bundles/revu/review"
 	page := func(t *testing.T, path, jwt string) map[string]any {
 		t.Helper()
 		r := call(t, f.h, methodGET, path, jwt, "")

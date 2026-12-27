@@ -28,7 +28,7 @@ const (
 const FieldText = "text"
 
 // FieldBundle is a hit's base: the bundle the concept is in.
-const FieldBundle = "bundle"
+const fieldBundle = "bundle"
 
 // The four keys beside the passage: a line or two of the chunk about the match (snippet), the concept's links both
 // ways (links), its tags (tags) and the time of its last change (updated).
@@ -171,14 +171,14 @@ func Answer(r *service.Result, fields []string, bundle string) Output {
 	case r.Similar != "":
 		keep = Projection(SimilarKeys)
 		if bundle == "" {
-			keep[FieldBundle] = true
+			keep[fieldBundle] = true
 		}
 	case len(fields) > 0:
 		keep = Projection(fields)
 	default:
 		keep = Projection(DefaultKeys)
 		if bundle == "" {
-			keep[FieldBundle] = true
+			keep[fieldBundle] = true
 		}
 	}
 	out.Hits = Hits(r.Hits, keep)

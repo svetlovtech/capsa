@@ -18,7 +18,7 @@ import (
 const FromObsidian = "obsidian"
 
 // ErrImportFrom is a --from the import does not know.
-var ErrImportFrom = errors.New("unknown --from")
+var errImportFrom = errors.New("unknown --from")
 
 // vaultDir is what makes a directory an Obsidian vault. The scan leaves a dot-path out, so nothing
 // of it is ever stored.
@@ -32,7 +32,7 @@ const vaultNotice = "the directory holds .obsidian/: an Obsidian vault is import
 // became is stored as any bundle is. Nothing of the vault is kept beside its concepts.
 func (s *Service) importVault(ctx context.Context, actor, dir, slug string, opts ImportOptions) (*ImportStats, error) {
 	if opts.From != FromObsidian {
-		return nil, fmt.Errorf("import bundle: %w: %q", ErrImportFrom, opts.From)
+		return nil, fmt.Errorf("import bundle: %w: %q", errImportFrom, opts.From)
 	}
 	out, lint, secrets, vst, err := convertVault(ctx, dir, opts)
 	if err != nil {

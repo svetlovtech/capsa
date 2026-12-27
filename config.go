@@ -337,11 +337,11 @@ const envFileName = ".env"
 const homeDirName = ".config/capsa"
 
 // EnvRule is why an env file was the one a load read.
-type EnvRule uint8
+type envRule uint8
 
 const (
 	// EnvNone: no file stood — the environment alone.
-	EnvNone EnvRule = iota
+	EnvNone envRule = iota
 	// EnvNamed: ENV_FILE names the file, and it wins over the environment.
 	EnvNamed
 	// EnvHere: .env of the working directory, when ENV_FILE names none; it wins over the environment.
@@ -355,7 +355,7 @@ type EnvFile struct {
 	// Path is the file as it was named: by ENV_FILE, as .env, or as the default home's. Empty when none was read.
 	Path string
 	// Rule says which of the three it is, and so which wins: the file or the environment.
-	Rule EnvRule
+	Rule envRule
 }
 
 // String is the file and its rule, as `capsa config show` names where the settings came from.

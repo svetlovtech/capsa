@@ -13,23 +13,23 @@ import (
 // ErrPerBaseOff: the move of the home's bases is for an installation that turned a base's database of its own on
 // (CAPSA_DATABASE_PER_BASE). With it off no base has a database, and a registry row naming one would make the base
 // invisible. Nothing is read.
-var ErrPerBaseOff = errors.New("capsa: the move is for an installation with a base's database of its own on")
+var errPerBaseOff = errors.New("capsa: the move is for an installation with a base's database of its own on")
 
-// The states of one base in a BasesMigration.
+// The states of one base in a basesMigration.
 const (
 	// MovePlanned: a dry run — the base would move into the database named.
-	MovePlanned = "would_move"
+	movePlanned = "would_move"
 	// MoveDone: the base moved.
-	MoveDone = "moved"
+	moveDone = "moved"
 	// MoveHas: the base has a database of its own — moved before, or made there by its first write — and is left.
-	MoveHas = "has_database"
+	moveHas = "has_database"
 )
 
 // BaseMove is one base's line in the answer of MigrateBases: identifiers and counts, never a text.
-type BaseMove struct {
+type baseMove struct {
 	// Bundle is the base's slug.
 	Bundle string `json:"bundle"`
-	// State is MovePlanned, MoveDone or MoveHas.
+	// State is movePlanned, moveDone or moveHas.
 	State string `json:"state"`
 	// Database is the database the base would take, took, or has.
 	Database string `json:"database"`
@@ -43,11 +43,11 @@ type BaseMove struct {
 }
 
 // BasesMigration is the answer of MigrateBases.
-type BasesMigration struct {
+type basesMigration struct {
 	// Apply says whether the bases were moved (true) or the answer is the plan of the move, read with nothing written.
 	Apply bool `json:"apply"`
 	// Bases are the bases asked for, in the registry's order: moved, planned, or named as left in a database of their own.
-	Bases []BaseMove `json:"bases"`
+	Bases []baseMove `json:"bases"`
 	// Moved is how many bases the run moved.
 	Moved int `json:"moved"`
 	// Complete is false when the run failed after it moved a base: the base named by Stopped did not move, and the
@@ -71,9 +71,9 @@ type BasesMigration struct {
 // waits, and when it runs it reads the registry as the first left it: a base the first moved it names as one that
 // has a database, and no database under another run's hands is dropped. The bases are read from the registry by
 // their slug, or — none named — a page at a time: never through the listing, which refuses past ten thousand.
-func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string, apply bool) (*BasesMigration, error) {
+func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string, apply bool) (*basesMigration, error) {
 	if !s.cfg.DatabasePerBase {
-		return nil, fmt.Errorf("%w: turn CAPSA_DATABASE_PER_BASE on first — with it off no base has a database, and a registry row naming one would make a base invisible", ErrPerBaseOff)
+		return nil, fmt.Errorf("%w: turn CAPSA_DATABASE_PER_BASE on first — with it off no base has a database, and a registry row naming one would make a base invisible", errPerBaseOff)
 	}
 	if s.cfg.OpenDatabase == nil {
 		return nil, errors.New("capsa: no opener of a base's database is configured; the move cannot open one")
@@ -87,7 +87,7 @@ func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string
 	if err != nil {
 		return nil, err
 	}
-	out := &BasesMigration{Apply: apply, Complete: true, Bases: make([]BaseMove, 0, len(home))}
+	out := &basesMigration{Apply: apply, Complete: true, Bases: make([]baseMove, 0, len(home))}
 	if !apply {
 		return out, s.planBases(ctx, home, out)
 	}
@@ -96,18 +96,18 @@ func (s *Service) MigrateBases(ctx context.Context, actor string, slugs []string
 
 // planBases is the dry run: one pass in the registry's order, nothing written. A base that has a database is named
 // and left; another would move into the database the registry's rule gives, with the rows the home holds by table.
-func (s *Service) planBases(ctx context.Context, home []store.Bundle, out *BasesMigration) error {
+func (s *Service) planBases(ctx context.Context, home []store.Bundle, out *basesMigration) error {
 	for i := range home {
 		b := &home[i]
 		if b.Database != "" {
-			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: b.Database})
+			out.Bases = append(out.Bases, baseMove{Bundle: b.Slug, State: moveHas, Database: b.Database})
 			continue
 		}
 		counts, err := s.repo.CountBaseRows(ctx, b.ID)
 		if err != nil {
 			return fmt.Errorf("count the rows of the base %s: %w", b.Slug, err)
 		}
-		out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MovePlanned, Database: store.DatabaseName(b.ID, b.Slug), Rows: counts})
+		out.Bases = append(out.Bases, baseMove{Bundle: b.Slug, State: movePlanned, Database: store.DatabaseName(b.ID, b.Slug), Rows: counts})
 	}
 	return nil
 }
@@ -116,12 +116,12 @@ func (s *Service) planBases(ctx context.Context, home []store.Bundle, out *Bases
 // named and left. The role's right is asked once, before the first base that would move; a base that names a
 // database meanwhile — another process moved it — is left as one that has one (the store's ErrMoved). The first
 // failure stops the run: the bases after it are not asked.
-func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bundle, out *BasesMigration) error {
+func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bundle, out *basesMigration) error {
 	asked := false
 	for i := range home {
 		b := &home[i]
 		if b.Database != "" {
-			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: b.Database})
+			out.Bases = append(out.Bases, baseMove{Bundle: b.Slug, State: moveHas, Database: b.Database})
 			continue
 		}
 		if !asked {
@@ -153,7 +153,7 @@ func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bund
 				out.Stopped = b.Slug
 				return errors.Join(fmt.Errorf("move the base %s: another run moved it, and the registry could not be read again", b.Slug), readErr)
 			}
-			out.Bases = append(out.Bases, BaseMove{Bundle: b.Slug, State: MoveHas, Database: current.Database})
+			out.Bases = append(out.Bases, baseMove{Bundle: b.Slug, State: moveHas, Database: current.Database})
 			continue
 		}
 		if err != nil {
@@ -161,7 +161,7 @@ func (s *Service) moveBases(ctx context.Context, actor string, home []store.Bund
 			out.Stopped = b.Slug
 			return s.templateStood(ctx, fmt.Errorf("move the base %s: %w", b.Slug, err))
 		}
-		out.Bases = append(out.Bases, BaseMove{Bundle: moved.Bundle, State: MoveDone, Database: moved.Database, Rows: moved.Rows, Head: moved.Head, Stray: moved.Stray})
+		out.Bases = append(out.Bases, baseMove{Bundle: moved.Bundle, State: moveDone, Database: moved.Database, Rows: moved.Rows, Head: moved.Head, Stray: moved.Stray})
 		out.Moved++
 	}
 	return nil

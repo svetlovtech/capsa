@@ -187,7 +187,7 @@ func TestAFileOverAClaimedTaskIsRefused(t *testing.T) {
 func withoutSources(tree map[string][]byte) map[string]string {
 	out := map[string]string{}
 	for rel, data := range tree {
-		if top, _, _ := strings.Cut(rel, string(filepath.Separator)); data != nil && top != SourceDir {
+		if top, _, _ := strings.Cut(rel, string(filepath.Separator)); data != nil && top != sourceDir {
 			out[rel] = string(data)
 		}
 	}

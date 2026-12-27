@@ -62,7 +62,7 @@ const (
 // Credential is the secret's shape — the JSON an administrator pastes once: the application's id and secret and
 // the refresh token the application was given for the scope drive.readonly. No access token is kept: one runs
 // out within the hour, and the grant exchanges the refresh token for it when it is asked for.
-type Credential struct {
+type credential struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
 	RefreshToken string `json:"refresh_token"`
@@ -72,7 +72,7 @@ type Credential struct {
 // missing is source.ErrInvalidSecret — and the root a folder's id as the provider writes it, never «root» (the
 // parents of a file name the folder by its id): the other settings are refused as source.ErrInvalidOptions.
 func Build(o source.Options, secret json.RawMessage) (source.Source, error) {
-	var c Credential
+	var c credential
 	if json.Unmarshal(secret, &c) != nil || c.ClientID == "" || c.ClientSecret == "" || c.RefreshToken == "" {
 		return nil, source.ErrInvalidSecret
 	}

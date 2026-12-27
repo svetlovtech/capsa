@@ -45,12 +45,12 @@ func TestTheDeleteAndTheRestoreWriteABaseOfItsOwn(t *testing.T) {
 
 	head, err := svc.FeedHead(ctx, "own")
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNoContent, call(t, h, http.MethodDelete, V1Prefix+"/bundles/own/concepts/notes/one", full, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, V1Prefix+"/bundles/own/concepts/notes/one", full, "").status, "a concept in the trash")
-	back := call(t, h, methodPOST, V1Prefix+"/bundles/own/restore/notes/one", full, "")
+	assert.Equal(t, http.StatusNoContent, call(t, h, http.MethodDelete, v1Prefix+"/bundles/own/concepts/notes/one", full, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, v1Prefix+"/bundles/own/concepts/notes/one", full, "").status, "a concept in the trash")
+	back := call(t, h, methodPOST, v1Prefix+"/bundles/own/restore/notes/one", full, "")
 	require.Equal(t, http.StatusOK, back.status, back.raw)
 	assert.EqualValues(t, 2, back.obj()["version"])
-	assert.Equal(t, http.StatusOK, call(t, h, methodGET, V1Prefix+"/bundles/own/concepts/notes/one", full, "").status)
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, v1Prefix+"/bundles/own/concepts/notes/one", full, "").status)
 
 	// The base's own log carries the delete and the restore in its feed since the cursor below it, and both rows
 	// stand in the audit.

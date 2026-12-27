@@ -13,7 +13,7 @@ import (
 
 // ChangeTicks is the suite of the feed's pulse: the changes at or since a time, newest first, cut to a number of
 // rows, under a token's bundles. The walk of the query log is each store's own, and is not here.
-func ChangeTicks(t *testing.T, newStore Factory) {
+func ChangeTicks(t *testing.T, newStore factory) {
 	t.Helper()
 
 	r := newStore(t)

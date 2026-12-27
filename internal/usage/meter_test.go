@@ -50,13 +50,13 @@ func (s *sink) sent() [][]Delta {
 	return append([][]Delta(nil), s.batches...)
 }
 
-func call(kind Kind, failed bool, tokens int64) Call {
+func call(kind kind, failed bool, tokens int64) Call {
 	return Call{Role: RoleEmbeddings, Kind: kind, Model: model, Host: hostA, Texts: 3, Failed: failed, Tokens: tokens, NoUsage: tokens == 0}
 }
 
-func withInterval(d time.Duration) MeterOption { return func(m *Meter) { m.interval = d } }
-func withTimeout(d time.Duration) MeterOption  { return func(m *Meter) { m.timeout = d } }
-func withClock(now func() time.Time) MeterOption {
+func withInterval(d time.Duration) meterOption { return func(m *Meter) { m.interval = d } }
+func withTimeout(d time.Duration) meterOption  { return func(m *Meter) { m.timeout = d } }
+func withClock(now func() time.Time) meterOption {
 	return func(m *Meter) { m.now = now }
 }
 
@@ -93,7 +93,7 @@ func TestMeterHoldsAndFlushesByHand(t *testing.T) {
 	assert.Zero(t, rows)
 }
 
-// A flush the meter starts itself comes Interval after the last: the test waits for the batch, never for a clock.
+// A flush the meter starts itself comes interval after the last: the test waits for the batch, never for a clock.
 func TestMeterFlushesWhatItHoldsOnItsInterval(t *testing.T) {
 	s := &sink{got: make(chan struct{}, 4)}
 	m := NewMeter(s, nil, withInterval(5*time.Millisecond), withTimeout(time.Second))

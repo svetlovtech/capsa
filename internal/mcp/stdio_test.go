@@ -70,7 +70,7 @@ func startBridge(t *testing.T, address, token string) *stdioBinding {
 }
 
 // startHub starts the hub over a pipe against servers of the file.
-func startHub(t *testing.T, servers ...HubServer) *stdioBinding {
+func startHub(t *testing.T, servers ...hubServer) *stdioBinding {
 	t.Helper()
 	return startBinding(t, func(ctx context.Context, in io.Reader, out io.Writer) error {
 		return Hub(ctx, in, out, HubOptions{Servers: servers})

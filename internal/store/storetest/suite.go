@@ -12,4 +12,4 @@ import (
 
 // Factory gives a test an empty store with every index built. The store is
 // the test's alone: a subtest asks for its own.
-type Factory func(testing.TB) store.Store
+type factory func(testing.TB) store.Store

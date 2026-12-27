@@ -89,7 +89,7 @@ var (
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
 	// ErrTextNotFound marks a substitute whose text stands nowhere in the section it names.
-	ErrTextNotFound = errors.New("capsa: text not found")
+	errTextNotFound = errors.New("capsa: text not found")
 	// ErrTaskBody marks a section edit of a Task. Its body is the work and the outcome, not shared knowledge:
 	// the task tools write it, and a claimed task by its holder only.
 	ErrTaskBody = errors.New("capsa: the body of a task is written by the task tools")
@@ -98,15 +98,15 @@ var (
 // SectionNotFoundError names a section the body does not have. It carries the name that was asked for and
 // nothing of the body: a heading is content, and an error travels wherever a transport sends it — to a
 // token that may hold `write` without `read`.
-type SectionNotFoundError struct {
+type sectionNotFoundError struct {
 	Section string
 }
 
-func (e *SectionNotFoundError) Error() string {
+func (e *sectionNotFoundError) Error() string {
 	return fmt.Sprintf("%v: %q; memory_get returns the concept: name the heading as it is written, or as \"Parent > Child\"", ErrSectionNotFound, e.Section)
 }
 
-func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
+func (e *sectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
 
 // EditConcept replaces the text of one section of a concept, appends, deletes or renames a section, and
 // stores the result the way PutConcept does: one write path, a new version, one audit row (`concept.edit`,
@@ -435,7 +435,7 @@ func frontmatterEdit(front okf.Frontmatter, body string, e *Edit) (string, editI
 	if set {
 		verb = "setting"
 	}
-	refused := func() error { return fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verb, key) }
+	refused := func() error { return fmt.Errorf("%w after %s %q", errMalformedFrontmatter, verb, key) }
 	lines := front.Lines
 	at, end, indent, err := keyLine(front, key)
 	if err != nil {
@@ -493,7 +493,7 @@ func fmValues(text string) (map[string]any, error) {
 func frontmatterGuard(before map[string]any, text, key, value string, set bool) error {
 	after, err := fmValues(text)
 	if err != nil {
-		return fmt.Errorf("%w after %s %q", ErrMalformedFrontmatter, verbOf(set), key)
+		return fmt.Errorf("%w after %s %q", errMalformedFrontmatter, verbOf(set), key)
 	}
 	for k, v := range before {
 		if w, ok := after[k]; k != key && (!ok || !equalValues(v, w)) {
@@ -814,7 +814,7 @@ func substituteSection(body string, o *okf.Outline, i int, e *Edit, nl string) (
 	n = strings.Count(body[from:to], find)
 	switch {
 	case n == 0:
-		return "", 0, fmt.Errorf("%w: the text stands 0 times in the section %q; memory_get with section returns it as it is written", ErrTextNotFound, name)
+		return "", 0, fmt.Errorf("%w: the text stands 0 times in the section %q; memory_get with section returns it as it is written", errTextNotFound, name)
 	case n > 1 && !e.All:
 		return "", 0, fmt.Errorf("%w: the text stands %d times in the section %q; name all: true to replace every one", ErrInvalidSection, n, name)
 	}
@@ -934,7 +934,7 @@ func addressedSection(o *okf.Outline, name string) (i, heading int, err error) {
 		if strings.TrimSpace(name) == "" {
 			return 0, 0, fmt.Errorf("%w: name the heading to edit, or use append", ErrInvalidSection)
 		}
-		return 0, 0, &SectionNotFoundError{Section: name}
+		return 0, 0, &sectionNotFoundError{Section: name}
 	case 1: // the one section the name addresses
 	default:
 		return 0, 0, fmt.Errorf("%w: %q names %d sections; name it as \"Parent > Child\"", ErrInvalidSection, name, len(matches))

@@ -110,7 +110,7 @@ func TestASearchDoesNotAskAProviderThatTimedOutInsideThePause(t *testing.T) {
 	// A provider that answers inside its timeout is never cut: every search asks it and both legs answer.
 	for range 2 {
 		res, _ := f.search(t)
-		assert.Equal(t, ModeHybrid, res.Mode)
+		assert.Equal(t, modeHybrid, res.Mode)
 		assert.Empty(t, res.Fallback)
 	}
 	calls := f.calls.Load()
@@ -125,7 +125,7 @@ func TestASearchDoesNotAskAProviderThatTimedOutInsideThePause(t *testing.T) {
 	assert.GreaterOrEqual(t, took, 150*time.Millisecond, "the search waited for the provider")
 	assert.Equal(t, calls+1, f.calls.Load())
 	open := f.svc.Embeddings()
-	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: BreakerOpen, Failures: 1,
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerOpen, Failures: 1,
 		Since: f.began.Add(10 * time.Second).Format(time.RFC3339), LastError: "embed 0..1 of 1 with m: embeddings API: timeout"}, open)
 
 	// Inside the pause: at once, the breaker's reason, and the server is asked nothing.
@@ -152,10 +152,10 @@ func TestASearchDoesNotAskAProviderThatTimedOutInsideThePause(t *testing.T) {
 	f.hung.Store(false)
 	f.clock.Store(f.began.Add(80 * time.Second).UnixNano())
 	res, _ = f.search(t)
-	assert.Equal(t, ModeHybrid, res.Mode)
+	assert.Equal(t, modeHybrid, res.Mode)
 	assert.Empty(t, res.Fallback)
 	assert.Equal(t, calls+2, f.calls.Load(), "the provider was asked once more")
-	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: BreakerClosed}, f.svc.Embeddings())
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, f.svc.Embeddings())
 }
 
 // After the pause one request asks the provider again: a provider still silent opens the breaker for a new
@@ -175,7 +175,7 @@ func TestABreakerHalfOpenAsksOnceAndOpensAgainOnAFailure(t *testing.T) {
 	assert.Contains(t, res.Fallback, "embedding provider failed", "the request that asked met the failure")
 	assert.Equal(t, calls+1, f.calls.Load())
 	st := f.svc.Embeddings()
-	assert.Equal(t, BreakerOpen, st.Breaker)
+	assert.Equal(t, breakerOpen, st.Breaker)
 	assert.EqualValues(t, 2, st.Failures)
 
 	// Inside the new pause nothing is asked again.
@@ -196,7 +196,7 @@ func TestARefusalThatRepeatsLeavesTheBreakerClosed(t *testing.T) {
 		assert.Equal(t, "embedding provider failed: embed 0..1 of 1 with m: embeddings API status 400", res.Fallback)
 	}
 	assert.Equal(t, calls+2, f.calls.Load(), "the provider is asked on every search")
-	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: BreakerClosed}, f.svc.Embeddings())
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, f.svc.Embeddings())
 }
 
 // A provider that is slow inside its timeout is never cut, and nothing of it stands in the breaker's state.
@@ -215,10 +215,10 @@ func TestAProviderSlowInsideItsTimeoutIsNeverCut(t *testing.T) {
 	for range 2 {
 		res, err := svc.Search(t.Context(), writer, &Query{Text: "canary", Bundle: "kb"})
 		require.NoError(t, err)
-		assert.Equal(t, ModeHybrid, res.Mode)
+		assert.Equal(t, modeHybrid, res.Mode)
 		assert.Empty(t, res.Fallback)
 	}
-	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: BreakerClosed}, svc.Embeddings())
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, svc.Embeddings())
 }
 
 // axis is a vector of n floats along the first axis, as JSON.

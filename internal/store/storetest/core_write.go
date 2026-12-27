@@ -17,7 +17,7 @@ import (
 // none behind.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func theWriteCreatesItsBundle(t *testing.T, newStore Factory) {
+func theWriteCreatesItsBundle(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	draft := store.DraftBundle("fresh", "Fresh", "", "0.3", nil)
@@ -60,7 +60,7 @@ func theWriteCreatesItsBundle(t *testing.T, newStore Factory) {
 // is written.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func anAuditDetailThatDoesNotMarshalRefusesTheWrite(t *testing.T, newStore Factory) {
+func anAuditDetailThatDoesNotMarshalRefusesTheWrite(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -76,7 +76,7 @@ func anAuditDetailThatDoesNotMarshalRefusesTheWrite(t *testing.T, newStore Facto
 // four writers at one expected version, one lands and the rest conflict.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func concurrentWritesOfOneKey(t *testing.T, newStore Factory) {
+func concurrentWritesOfOneKey(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -135,7 +135,7 @@ func concurrentWritesOfOneKey(t *testing.T, newStore Factory) {
 // no-op with the stored version.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func conceptWriteAnswersItsConflicts(t *testing.T, newStore Factory) {
+func conceptWriteAnswersItsConflicts(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -189,7 +189,7 @@ func conceptWriteAnswersItsConflicts(t *testing.T, newStore Factory) {
 // interface: the concept's chunks, their state, its versions.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func conceptWriteTakesOneOfItsLanes(t *testing.T, newStore Factory) {
+func conceptWriteTakesOneOfItsLanes(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

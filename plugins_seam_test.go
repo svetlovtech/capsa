@@ -19,8 +19,8 @@ type fakePasses struct{ runs atomic.Int32 }
 
 func (*fakePasses) Rules() []sdk.TypeRule { return nil }
 
-func (f *fakePasses) Passes(worker.Door) []Pass {
-	return []Pass{worker.NewPass("fake-pass", nil, time.Second, func(context.Context) error {
+func (f *fakePasses) Passes(worker.Door) []pass {
+	return []pass{worker.NewPass("fake-pass", nil, time.Second, func(context.Context) error {
 		f.runs.Add(1)
 		return nil
 	})}
@@ -34,7 +34,7 @@ func TestAnExtensionsPassJoinsTheListAndRunsOnlyWhileItsPluginIsOn(t *testing.T)
 	require.NoError(t, plugin.Register(plugin.Info{ID: "fake", Title: "Fake", Default: true, Section: "/"}, ext))
 	t.Cleanup(func() { plugin.Unregister("fake") })
 
-	srv := &Server{}
+	srv := &server{}
 	all := srv.allPasses(true)
 	assert.Contains(t, passNames(all), "fake-pass", "the extension's row is in the list of every pass")
 	assert.Contains(t, passNames(all), "release-expired-tasks", "and the tasks' own row stands in it while its extension is attached")

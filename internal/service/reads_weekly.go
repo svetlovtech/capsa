@@ -20,7 +20,7 @@ import (
 const (
 	// GrowthMinReads is how many reads — as Use weighs them — a document needs in the last closed week to stand in
 	// the list: under five a ratio is noise, one read more a doubling. The page's empty state names the figure.
-	GrowthMinReads = 5
+	growthMinReads = 5
 	// GrowthRows is how many documents the list names.
 	GrowthRows = 20
 	// growthRowsBound is how many rows one database's statement answers at the most, in the growth's own order —
@@ -50,15 +50,15 @@ func closedWeeks(now time.Time) (last, before time.Time) {
 
 // ReadsWeeklyCount is what one pass of the record did in one database: the rows of the weeks older than WeeksKept
 // that went. Database is "" for the home's, else the name the registry gives a base's database.
-type ReadsWeeklyCount struct {
+type readsWeeklyCount struct {
 	Database string `json:"database"`
 	Pruned   int    `json:"pruned"`
 }
 
 // ReadsWeeklyPass is one pass of the record: the last closed week it ran at, and a count a database that pruned.
-type ReadsWeeklyPass struct {
+type readsWeeklyPass struct {
 	Week      time.Time          `json:"week"`
-	Databases []ReadsWeeklyCount `json:"databases"`
+	Databases []readsWeeklyCount `json:"databases"`
 }
 
 // ReadsWeeklyPass is the worker's pass over the record of the weeks, at now. In every database — the home's, and
@@ -66,9 +66,9 @@ type ReadsWeeklyPass struct {
 // is written, for a read writes its own week's row. The prune is idempotent, and one that failed is the next
 // pass's. A database that pruned no row is in no count. A database that cannot be opened is left out and named in
 // the log, as every pass's; another error ends the pass with it — what the databases before it pruned stands.
-func (s *Service) ReadsWeeklyPass(ctx context.Context, now time.Time) (*ReadsWeeklyPass, error) {
+func (s *Service) ReadsWeeklyPass(ctx context.Context, now time.Time) (*readsWeeklyPass, error) {
 	last, _ := closedWeeks(now)
-	out := &ReadsWeeklyPass{Week: last, Databases: []ReadsWeeklyCount{}}
+	out := &readsWeeklyPass{Week: last, Databases: []readsWeeklyCount{}}
 	keep := last.AddDate(0, 0, -7*(store.WeeksKept-1))
 	err := s.walkDatabases(ctx, "reads-weekly", func(ctx context.Context, repo store.Store, database string) error {
 		pruned, err := repo.PruneReadsWeekly(ctx, keep)
@@ -76,7 +76,7 @@ func (s *Service) ReadsWeeklyPass(ctx context.Context, now time.Time) (*ReadsWee
 			return fmt.Errorf("%s: %w", passDatabase(database), err)
 		}
 		if pruned > 0 {
-			out.Databases = append(out.Databases, ReadsWeeklyCount{Database: database, Pruned: pruned})
+			out.Databases = append(out.Databases, readsWeeklyCount{Database: database, Pruned: pruned})
 		}
 		return nil
 	})
@@ -112,7 +112,7 @@ type GrowthWeeks struct {
 // first week being later than it —, and Growth, the ratio of the two, is null then and when New is true: a document
 // with no reads the week before is new, and a ratio against nothing is not a number. A read is a count and a
 // figure to three decimals at the most.
-type GrowthRow struct {
+type growthRow struct {
 	Bundle          string      `json:"bundle"`
 	Path            string      `json:"path"`
 	Title           string      `json:"title"`
@@ -130,7 +130,7 @@ type GrowthRow struct {
 type GrowthView struct {
 	Ready  bool        `json:"ready"`
 	Reason string      `json:"reason,omitempty"`
-	Rows   []GrowthRow `json:"rows"`
+	Rows   []growthRow `json:"rows"`
 }
 
 // Growth lists the documents that grow fastest, at now: the last closed week against the one before it, in the
@@ -149,10 +149,10 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 		return nil, fmt.Errorf("the growth: %w", ErrForbidden)
 	}
 	last, before := closedWeeks(now)
-	out := &GrowthView{Rows: []GrowthRow{}}
+	out := &GrowthView{Rows: []growthRow{}}
 	var answered []growthPart
 	ask := func(repo store.Store, name string) error {
-		rows, stood, err := repo.ReadsGrowth(ctx, last, before, GrowthMinReads*readWeight, growthRowsBound, tok.BundleIDs)
+		rows, stood, err := repo.ReadsGrowth(ctx, last, before, growthMinReads*readWeight, growthRowsBound, tok.BundleIDs)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -192,7 +192,7 @@ func (s *Service) Growth(ctx context.Context, tok *store.Token, now time.Time) (
 			batch.release()
 		}
 	}
-	var rows []GrowthRow
+	var rows []growthRow
 	for _, part := range answered {
 		names, err := s.namesOfBundles(ctx, part.rows)
 		if err != nil {
@@ -254,11 +254,11 @@ func (s *Service) namesOfBundles(ctx context.Context, rows []store.WeekReads) (m
 // row there had no reads in it, and is new. Where the record's first week in the database is later than the week
 // before, that week's reads are not measured, and the row says so. The store has left out every document under
 // GrowthMinReads; the order is growthOrder's.
-func growthRows(rows []store.WeekReads, last, before time.Time, stood store.WeeksStanding, names map[string]store.Bundle) []GrowthRow {
+func growthRows(rows []store.WeekReads, last, before time.Time, stood store.WeeksStanding, names map[string]store.Bundle) []growthRow {
 	weeks := GrowthWeeks{Last: last.Format(growthDay), Before: before.Format(growthDay)}
-	out := make([]GrowthRow, 0, len(rows))
+	out := make([]growthRow, 0, len(rows))
 	for _, r := range rows {
-		row := GrowthRow{Bundle: r.BundleID, Path: r.Path, Title: r.Title, Weeks: weeks, ReadsLastWeek: rounded(float64(r.Last) / readWeight)}
+		row := growthRow{Bundle: r.BundleID, Path: r.Path, Title: r.Title, Weeks: weeks, ReadsLastWeek: rounded(float64(r.Last) / readWeight)}
 		if b, named := names[r.BundleID]; named {
 			row.Bundle = b.Slug
 		}
@@ -287,7 +287,7 @@ func growthRows(rows []store.WeekReads, last, before time.Time, stood store.Week
 // the bundle, then the path — two keys, compared in bytes, as the store's statement orders one database's rows
 // before it cuts them. So a page cut there is cut here: had the keys been another's, a document this order puts
 // first could be missing from every page.
-func growthOrder(a, b *GrowthRow) int {
+func growthOrder(a, b *growthRow) int {
 	if ka, kb := growthKind(a), growthKind(b); ka != kb {
 		return ka - kb
 	}
@@ -304,12 +304,12 @@ func growthOrder(a, b *GrowthRow) int {
 }
 
 // sortGrowth orders the rows as the list answers them: growthOrder over the merged page of several databases.
-func sortGrowth(rows []GrowthRow) {
-	slices.SortFunc(rows, func(a, b GrowthRow) int { return growthOrder(&a, &b) })
+func sortGrowth(rows []growthRow) {
+	slices.SortFunc(rows, func(a, b growthRow) int { return growthOrder(&a, &b) })
 }
 
 // growthKind is the class a row is ordered in: 0 the new, 1 those with a ratio, 2 those whose week before is not measured.
-func growthKind(r *GrowthRow) int {
+func growthKind(r *growthRow) int {
 	switch {
 	case r.New:
 		return 0

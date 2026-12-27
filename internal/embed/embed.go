@@ -32,7 +32,7 @@ type Modality uint8
 const (
 	ModalityText Modality = 1 << iota
 	ModalityImage
-	ModalityDocument
+	modalityDocument
 )
 
 // Has says whether m takes every modality of want.
@@ -47,7 +47,7 @@ func (m Modality) String() string {
 	if m.has(ModalityImage) {
 		names = append(names, "image")
 	}
-	if m.has(ModalityDocument) {
+	if m.has(modalityDocument) {
 		names = append(names, "document")
 	}
 	if len(names) == 0 {

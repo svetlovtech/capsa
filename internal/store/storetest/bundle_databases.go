@@ -12,7 +12,7 @@ import (
 // BundleDatabases is the suite of the registry read by its databases: the read a search or a pulse that names no
 // base discovers the databases by — one row a database, the caller's bases alone, a page at a time, and no bound
 // of the listing's.
-func BundleDatabases(t *testing.T, newStore Factory) {
+func BundleDatabases(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// A base in the home, two bases in one database of its own and one in another.

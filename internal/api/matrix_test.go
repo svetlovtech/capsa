@@ -278,7 +278,7 @@ func TestTheMatrixOfRights(t *testing.T) {
 		for i, c := range callers {
 			path := matrixPath(rt.pattern, c.slug)
 			if rt.admin {
-				req := from(t, rt.method, Prefix+path, "")
+				req := from(t, rt.method, prefix+path, "")
 				if c.cookie != "" {
 					carrying(req, c.cookie)
 				}
@@ -323,7 +323,7 @@ func TestTheMatrixOfRights(t *testing.T) {
 			}
 			// /api/v1 reads no cookie: a session is nobody here; a token is held to the route's own scope, and an
 			// admin scope alone opens none of its routes.
-			req := from(t, rt.method, V1Prefix+path, "")
+			req := from(t, rt.method, v1Prefix+path, "")
 			if c.cookie != "" {
 				carrying(req, c.cookie)
 			}
@@ -403,7 +403,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 		onDoor, onFree := matrixPath(rt.pattern, "door"), matrixPath(rt.pattern, "free")
 		if rt.admin {
 			line := aWriter(key)
-			status, detail := ask(rt.method, Prefix+onDoor, session, "")
+			status, detail := ask(rt.method, prefix+onDoor, session, "")
 			switch {
 			case rt.group == plugin.GroupTasks:
 				// A route of the group the grant leaves out: 403 — naming the group where the level lets them in.
@@ -417,14 +417,14 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 				assert.Equal(t, line, strconv.Itoa(status), "the session on %s: %s", key, detail)
 			}
 			// The same session on the base whose grant names every group: as the matrix says.
-			status, detail = ask(rt.method, Prefix+onFree, session, "")
+			status, detail = ask(rt.method, prefix+onFree, session, "")
 			if line == allowed {
 				assert.True(t, behind(status, line), "the session on the base of every group, %s: %d %s", key, status, detail)
 			} else {
 				assert.Equal(t, line, strconv.Itoa(status), "the session on the base of every group, %s: %s", key, detail)
 			}
 			// The token: the admin scope stands, and the door answers for the group.
-			status, detail = ask(rt.method, Prefix+onDoor, "", plaintext)
+			status, detail = ask(rt.method, prefix+onDoor, "", plaintext)
 			if rt.group == plugin.GroupTasks {
 				assert.Equal(t, http.StatusForbidden, status, "the token on %s: %s", key, detail)
 				assert.Contains(t, detail, `"tasks"`, "the token on %s: the refusal names the group", key)
@@ -433,7 +433,7 @@ func TestTheDoorOfToolGroups(t *testing.T) {
 			}
 		}
 		if rt.v1 {
-			status, detail := ask(rt.method, V1Prefix+onDoor, "", plaintext)
+			status, detail := ask(rt.method, v1Prefix+onDoor, "", plaintext)
 			if rt.group == plugin.GroupTasks {
 				assert.Equal(t, http.StatusForbidden, status, "the token on /api/v1 %s: %s", key, detail)
 				assert.Contains(t, detail, `"tasks"`, "the token on /api/v1 %s: the refusal names the group", key)

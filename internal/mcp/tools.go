@@ -314,7 +314,7 @@ func (s *Server) effective(tok *store.Token) groups {
 	}
 	out := slices.DeleteFunc(slices.Clone(eff), func(group string) bool { return !s.svc.GroupOn(group) })
 	if len(out) == 0 {
-		return groups{GroupCore}
+		return groups{groupCore}
 	}
 	return out
 }

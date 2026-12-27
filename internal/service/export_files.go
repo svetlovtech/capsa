@@ -53,7 +53,7 @@ func (f *Files) Put(name string, data []byte) (bool, error) {
 // SourceOf is the hash a name of an export carries a Document's source under — files/<sha256> — and false
 // for any other name.
 func SourceOf(name string) (string, bool) {
-	sum, ok := strings.CutPrefix(name, SourceDir+"/")
+	sum, ok := strings.CutPrefix(name, sourceDir+"/")
 	if !ok || !validSourceHash(sum) {
 		return "", false
 	}

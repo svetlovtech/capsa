@@ -42,7 +42,7 @@ func seedTree(t *testing.T, r store.Store) {
 // Tree is the suite of a bundle's tree, through the store: the folders under the prefix asked, each level down to
 // the depth asked, with the documents under each and their bytes; a document as the default listing counts it and
 // an asset's bytes as its row's size; the page and its cursor; and the rows of another bundle never in the answer.
-func Tree(t *testing.T, newStore Factory) {
+func Tree(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("the prefix asked, then its folders, each level to the depth asked, with their documents and bytes", func(t *testing.T) {

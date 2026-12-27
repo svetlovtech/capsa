@@ -16,17 +16,17 @@ import (
 
 // DeprecateCap is how many concepts one confirm retires at the most. A filter that keeps more is refused before
 // anything is written, and the dry run's count tells before.
-const DeprecateCap = 200
+const deprecateCap = 200
 
 // deprecateShown is how many paths a dry run and a confirm name.
 const deprecateShown = 20
 
 // ErrInvalidDeprecate marks a retirement by a filter that cannot be made as it was asked: no filter named, or
 // a type that is a task's.
-var ErrInvalidDeprecate = errors.New("capsa: invalid deprecate")
+var errInvalidDeprecate = errors.New("capsa: invalid deprecate")
 
 // ErrTooManyToDeprecate marks a filter that keeps more concepts than one confirm retires.
-var ErrTooManyToDeprecate = errors.New("capsa: too many concepts in the filter")
+var errTooManyToDeprecate = errors.New("capsa: too many concepts in the filter")
 
 // DeprecateStop names a write that failed and ended the run: the path, and the reason in the write's own words.
 type DeprecateStop struct {
@@ -40,7 +40,7 @@ type DeprecateStop struct {
 // store committed, Already how many under the filter stood deprecated when the confirm began, Paths the first
 // written, and Stopped the write that failed — a concept replaced since the listing, a Task met under a path, a
 // store call whose answer did not arrive —; nil when every one was written.
-type DeprecateManyResult struct {
+type deprecateManyResult struct {
 	Bundle     string         `json:"bundle"`
 	Count      int            `json:"count"`
 	Paths      []string       `json:"paths"`
@@ -66,19 +66,19 @@ func (q *Query) filters() bool {
 // audit row, in the listing's order; a write that fails ends the run there and the answer names it, and the same
 // confirm again retires the rest. A write the store committed counts as written when the view read after it fails;
 // a write whose store call failed stops the run — a refusal in its own words, and any other failure with the
-// write's outcome unknown, the reason saying so. A filter that keeps more than DeprecateCap is refused before
+// write's outcome unknown, the reason saying so. A filter that keeps more than deprecateCap is refused before
 // anything is written. The refusals write nothing: a
 // token without write, a bundle the token may not touch or that is read-only, a query that names no filter, the
 // type Task — a task's status is the task tools' to write. No model is called.
-func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query, confirm bool) (*DeprecateManyResult, error) {
+func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query, confirm bool) (*deprecateManyResult, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, err
 	}
 	if q.Type == okf.TaskType {
-		return nil, fmt.Errorf("%w: type Task retires nothing; a task's status is the task tools' to write", ErrInvalidDeprecate)
+		return nil, fmt.Errorf("%w: type Task retires nothing; a task's status is the task tools' to write", errInvalidDeprecate)
 	}
 	if !q.filters() {
-		return nil, fmt.Errorf("%w: name a filter; a bundle's whole content is an administrator's to delete, not a tool's to retire", ErrInvalidDeprecate)
+		return nil, fmt.Errorf("%w: name a filter; a bundle's whole content is an administrator's to delete, not a tool's to retire", errInvalidDeprecate)
 	}
 	if !q.Stale.Valid() {
 		return nil, ErrInvalidStale
@@ -100,7 +100,7 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 	// retired too, and one gone is not.
 	limit := deprecateShown
 	if confirm {
-		limit = DeprecateCap + 1
+		limit = deprecateCap + 1
 	}
 	rows, count, err := repo.ListConceptPaths(ctx, &filter, limit)
 	if err != nil {
@@ -111,7 +111,7 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 		paths = append(paths, row.Path)
 	}
 	// The listing's paths, made an empty slice when it kept none: an answer is an array, never null.
-	res := &DeprecateManyResult{Bundle: b.Slug, Count: count, Paths: paths, Cap: DeprecateCap}
+	res := &deprecateManyResult{Bundle: b.Slug, Count: count, Paths: paths, Cap: deprecateCap}
 	if res.Paths == nil {
 		res.Paths = []string{}
 	}
@@ -119,8 +119,8 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 		res.Truncated = count > deprecateShown
 		return res, nil
 	}
-	if count > DeprecateCap {
-		return nil, fmt.Errorf("%w: %d concepts stand in the filter; the cap is %d — name a narrower filter", ErrTooManyToDeprecate, count, DeprecateCap)
+	if count > deprecateCap {
+		return nil, fmt.Errorf("%w: %d concepts stand in the filter; the cap is %d — name a narrower filter", errTooManyToDeprecate, count, deprecateCap)
 	}
 	// A concept deprecated under this filter before — between the dry run and the confirm, or by a run that stopped —
 	// is counted as the store reads its status, and written no more; a status outside the vocabulary is neither.
@@ -136,7 +136,7 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 	for _, row := range rows {
 		// The row the write reads is checked for its type first: a Task met under the path is not written.
 		if stored, err := repo.StoredConceptOf(ctx, b, row.Path); err == nil && stored.Type == okf.TaskType {
-			failure, stoppedAt = fmt.Errorf("%w: a task's status is the task tools' to write", ErrInvalidDeprecate), row.Path
+			failure, stoppedAt = fmt.Errorf("%w: a task's status is the task tools' to write", errInvalidDeprecate), row.Path
 			break
 		}
 		// The version the listing read is the write's expected one: a concept replaced since is a conflict, and the
@@ -164,7 +164,7 @@ func (s *Service) DeprecateMany(ctx context.Context, tok *store.Token, q *Query,
 	if unviewed > 0 {
 		s.logger.Warn("capsa: concepts deprecated by a filter, their view not read", "count", unviewed)
 	}
-	res = &DeprecateManyResult{Bundle: b.Slug, Deprecated: len(written), Already: res.Already, Paths: written}
+	res = &deprecateManyResult{Bundle: b.Slug, Deprecated: len(written), Already: res.Already, Paths: written}
 	if len(res.Paths) > deprecateShown {
 		res.Paths = res.Paths[:deprecateShown]
 	}
@@ -189,6 +189,6 @@ func stopReason(err error) string {
 func refused(err error) bool {
 	return errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) || errors.Is(err, store.ErrNotFound) ||
 		errors.Is(err, store.ErrMoved) || errors.Is(err, ErrReadOnly) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNoBundle) ||
-		errors.Is(err, ErrInvalidVersion) || errors.Is(err, ErrInvalidPath) || errors.Is(err, ErrMalformedFrontmatter) ||
-		errors.Is(err, ErrTaskBody) || errors.Is(err, ErrInvalidDeprecate)
+		errors.Is(err, ErrInvalidVersion) || errors.Is(err, ErrInvalidPath) || errors.Is(err, errMalformedFrontmatter) ||
+		errors.Is(err, ErrTaskBody) || errors.Is(err, errInvalidDeprecate)
 }

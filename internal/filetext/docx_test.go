@@ -51,7 +51,7 @@ func TestAZipIsNamedByItsPart(t *testing.T) {
 	assert.Equal(t, "zip", sniff("x.zip", "application/zip", []byte("PK\x05\x06"+strings.Repeat("\x00", 18))))
 
 	_, err := readRaw(t, other)
-	var unsupported *UnsupportedError
+	var unsupported *unsupportedError
 	require.ErrorAs(t, err, &unsupported)
 	assert.Equal(t, "zip", unsupported.Format)
 	assert.Contains(t, unsupported.Taken, "docx")
@@ -90,7 +90,7 @@ func TestDOCXReadsCodeAndSaysWhatItDoesNot(t *testing.T) {
 }
 
 // readRaw reads bytes as a DOCX document, as Read answers them.
-func readRaw(t *testing.T, data []byte) (*Result, error) {
+func readRaw(t *testing.T, data []byte) (*result, error) {
 	t.Helper()
 	return New(Options{}).Read(t.Context(), "notes.docx", docxMediaType, bytes.NewReader(data), int64(len(data)))
 }

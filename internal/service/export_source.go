@@ -23,10 +23,10 @@ import (
 // under files/. The import takes a source back by the hash (import_source.go).
 
 // SourceDir is the directory of an export where a Document's source is carried.
-const SourceDir = "files"
+const sourceDir = "files"
 
-// SourceName is a source's name under an export's root: SourceDir and the SHA-256 of its bytes.
-func SourceName(sum string) string { return SourceDir + "/" + sum }
+// SourceName is a source's name under an export's root: sourceDir and the SHA-256 of its bytes.
+func SourceName(sum string) string { return sourceDir + "/" + sum }
 
 // ErrSourcePath is a collision in an export: a concept stands under files/<sha256>/ and a Document's source
 // goes to files/<sha256>. One path cannot be a file and a directory, and an export omits neither: the export
@@ -50,7 +50,7 @@ func sourceHashOf(c *store.ConceptContent) (string, bool) {
 // concept under it.
 func sourceDirOf(p string) (string, bool) {
 	first, rest, split := strings.Cut(p, "/")
-	if !split || first != SourceDir {
+	if !split || first != sourceDir {
 		return "", false
 	}
 	name, _, under := strings.Cut(rest, "/")
@@ -181,7 +181,7 @@ func writeSource(root *os.Root, sum string, size int64, r io.Reader, changedOnly
 	if info, err := root.Lstat(rel); err == nil && info.IsDir() {
 		return false, fmt.Errorf("write %s: %w", rel, ErrSourcePath)
 	}
-	if err := root.MkdirAll(SourceDir, 0o750); err != nil {
+	if err := root.MkdirAll(sourceDir, 0o750); err != nil {
 		return false, fmt.Errorf("create the files directory: %w", err)
 	}
 	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)

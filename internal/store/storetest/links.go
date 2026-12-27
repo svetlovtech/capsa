@@ -31,7 +31,7 @@ func linksOfLine(src store.RelinkSource) ([]store.LinkInput, error) {
 // dependencies of the tasks and the relink pass. Every link is the one
 // write's: a source is written after its targets, and a link it gains later
 // is a new version of its file.
-func Links(t *testing.T, newStore Factory) {
+func Links(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// The neighbours of a concept are the concepts one link away, both ways:

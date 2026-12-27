@@ -50,7 +50,7 @@ func TestEnvFileOrder(t *testing.T) {
 		wantURL    string
 		wantLevel  string
 		wantPrefix string
-		wantRule   EnvRule
+		wantRule   envRule
 	}{
 		{name: "a home's file and an exported variable: the variable wins", home: true,
 			env:     map[string]string{envDatabaseURL: exportedURL, envLogLevel: "debug"},

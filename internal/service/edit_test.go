@@ -700,7 +700,7 @@ func TestPutConceptMalformedFrontmatter(t *testing.T) {
 	} {
 		_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/x", content)
 		require.Error(t, err, name)
-		require.ErrorIs(t, err, ErrMalformedFrontmatter, name)
+		require.ErrorIs(t, err, errMalformedFrontmatter, name)
 		assert.NotContains(t, err.Error(), "yaml:", name)
 		assert.NotContains(t, err.Error(), "CANARY", name)
 		assert.Contains(t, err.Error(), "notes/x", name)
@@ -810,7 +810,7 @@ func TestEditConceptOperations(t *testing.T) {
 	// at memory_get — and carries nothing of the body, whose headings are content;
 	// an edit that makes no sense; a concept or a bundle that is not there.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Missing", Content: "x"})
-	var notFound *SectionNotFoundError
+	var notFound *sectionNotFoundError
 	require.ErrorAs(t, err, &notFound)
 	require.ErrorIs(t, err, ErrSectionNotFound)
 	assert.Equal(t, "Missing", notFound.Section)
@@ -906,13 +906,13 @@ func TestEditConceptSubstitutes(t *testing.T) {
 		{"twice without all", listed, &Edit{Section: "Items", Find: "x b", ReplaceWith: with("x")}, nil,
 			"", 0, 0, ErrInvalidSection, `the text stands 2 times in the section "Items"; name all: true to replace every one`},
 		{"nowhere", file, &Edit{Section: fixtureSetup, Find: "ghost", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `capsa: text not found: the text stands 0 times in the section "Setup"`},
 		{"the same text under another heading is not counted", file, &Edit{Section: fixtureSetup, Find: "CLI again", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `0 times in the section "Setup"`},
 		{"case-sensitive", file, &Edit{Section: fixtureSetup, Find: "INSTALL", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `0 times in the section "Setup"`},
 		{"the heading line is not searched", file, &Edit{Section: fixtureSetup, Find: "Setup", ReplaceWith: with("x")}, nil,
-			"", 0, 0, ErrTextNotFound, `0 times in the section "Setup"`},
+			"", 0, 0, errTextNotFound, `0 times in the section "Setup"`},
 		{"across a line break", file, &Edit{Section: fixtureSetup, Find: "first.\nThen", ReplaceWith: with("FIRST.\nTHEN")}, nil,
 			edited(file, "Install the CLI first.\nThen run it once.", "Install the CLI FIRST.\nTHEN run it once.", 1), 1, 2, nil, ""},
 		{"an empty replacement removes", file, &Edit{Section: fixtureSetup, Find: "first.\n", ReplaceWith: with("")}, nil,
@@ -1042,7 +1042,7 @@ func TestEditConceptFrontmatter(t *testing.T) {
 		{"the model's verified, cleared", &Edit{Clear: "verified"}, nil,
 			"", false, 0, "", ErrInvalidSection, "verified is the administrator's: a person confirms a document"},
 		{"a value that breaks the YAML", &Edit{Set: one("x-broken", "[unterminated")}, nil,
-			"", false, 0, "", ErrMalformedFrontmatter, `capsa: frontmatter does not parse after setting "x-broken"`},
+			"", false, 0, "", errMalformedFrontmatter, `capsa: frontmatter does not parse after setting "x-broken"`},
 		{"a value of two lines", &Edit{Set: one("title", "a\nb")}, nil,
 			"", false, 0, "", ErrInvalidSection, "the value of title is one line"},
 		{"an empty key", &Edit{Set: one("", "x")}, nil,
@@ -1824,9 +1824,9 @@ func TestListConceptsPage(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "elsewhere", "", "")
 	require.NoError(t, err)
 
-	page, err := svc.listConceptsPage(t.Context(), writer, "kb", "", "", nil, 0, false)
+	page, err := svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 0, false)
 	require.NoError(t, err)
-	assert.Len(t, page.Concepts, DefaultListLimit)
+	assert.Len(t, page.Concepts, defaultListLimit)
 	assert.Equal(t, "notes/199", page.NextCursor)
 	assert.Equal(t, "notes/000", page.Concepts[0].Path)
 	raw, err := json.Marshal(page)
@@ -1834,43 +1834,43 @@ func TestListConceptsPage(t *testing.T) {
 	assert.Contains(t, string(raw), `"next_cursor":"notes/199"`, "the page is JSON in snake_case")
 	assert.Contains(t, string(raw), `"concepts":[{"bundle_id":"`+b.ID+`","path":"notes/000"`)
 
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "", "notes/199", nil, 0, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "notes/199", nil, 0, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 50, "the last page")
 	assert.Empty(t, page.NextCursor, "and no cursor after it")
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "", "", nil, 1, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 1, false)
 	require.NoError(t, err)
 	require.Len(t, page.Concepts, 1, "a limit of one is one")
 	assert.Equal(t, "notes/000", page.NextCursor)
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "", "", nil, -7, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, -7, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 1, "a negative limit is clamped to one")
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "", "", nil, 5000, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "", nil, 5000, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 250, "above the maximum is the whole bundle here")
 	assert.Empty(t, page.NextCursor)
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "", "notes/999", nil, 10, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "", "notes/999", nil, 10, false)
 	require.NoError(t, err)
 	assert.Empty(t, page.Concepts, "a cursor past the end is an empty page")
 	assert.Empty(t, page.NextCursor)
 
 	// The prefix, the not-current switch and the restriction.
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "notes/1", "", nil, 1000, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/1", "", nil, 1000, false)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 100)
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "notes/deprecated", "---\ntype: Note\nstatus: deprecated\n---\nold\n")
 	require.NoError(t, err)
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, false)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, false)
 	require.NoError(t, err)
 	assert.Empty(t, page.Concepts, "a deprecated concept is not current knowledge")
-	page, err = svc.listConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, true)
+	page, err = svc.ListConceptsPage(t.Context(), writer, "kb", "notes/dep", "", nil, 10, true)
 	require.NoError(t, err)
 	assert.Len(t, page.Concepts, 1)
 	_, restricted, err := svc.tokens.CreateToken(t.Context(), "admin", "elsewhere-only", []string{store.ScopeRead}, []string{"elsewhere"})
 	require.NoError(t, err)
-	_, err = svc.listConceptsPage(t.Context(), restricted, "kb", "", "", nil, 10, false)
+	_, err = svc.ListConceptsPage(t.Context(), restricted, "kb", "", "", nil, 10, false)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found")
-	_, err = svc.listConceptsPage(t.Context(), writer, "ghost", "", "", nil, 10, false)
+	_, err = svc.ListConceptsPage(t.Context(), writer, "ghost", "", "", nil, 10, false)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 

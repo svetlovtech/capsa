@@ -62,7 +62,7 @@ func TestSearchAnswersOneOrderForOneQuestion(t *testing.T) {
 	for _, tc := range []struct{ name, mode, text string }{
 		{"vector", ModeVector, "harbor"},
 		{"word", ModeWord, "harbor"},
-		{"hybrid", ModeHybrid, "harbor"},
+		{"hybrid", modeHybrid, "harbor"},
 		{"similar", ModeWord, "harbour"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +98,7 @@ func TestSearchBreaksATieByThePath(t *testing.T) {
 	}{
 		{"vector", ModeVector, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
 		{"word", ModeWord, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
-		{"hybrid", ModeHybrid, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
+		{"hybrid", modeHybrid, "harbor", append(slices.Clone(ties), "kb/notes/apart")},
 		// The nearest words: five at one similarity, the path's order — and an answer of them alone names the
 		// first three of it (nearestOnly).
 		{"similar", ModeWord, "harbour", []string{"kb/notes/alpha", "kb/notes/apart", "kb/notes/mid"}},

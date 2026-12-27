@@ -15,7 +15,7 @@ import (
 // the interface — the page of a concept's chunks, and the pending of one concept.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func anEditCarriesTheStoredVectors(t *testing.T, newStore Factory) {
+func anEditCarriesTheStoredVectors(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -52,7 +52,7 @@ func anEditCarriesTheStoredVectors(t *testing.T, newStore Factory) {
 // measured on.
 //
 //nolint:thelper // a test lifted as it was, run as the body of its own subtest
-func aWriteCarriesAThousandChunks(t *testing.T, newStore Factory) {
+func aWriteCarriesAThousandChunks(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

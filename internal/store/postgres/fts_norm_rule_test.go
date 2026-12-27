@@ -14,7 +14,7 @@ import (
 
 // underRule puts the store under another rule, as a start under it would leave it: until a statement says none
 // does, a chunk is taken to wait.
-func underRule(s *Store, rule NormRule) {
+func underRule(s *Store, rule normRule) {
 	s.normRule = rule
 	s.normWaiting.Store(true)
 }
@@ -63,17 +63,17 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	}
 
 	// The base, by the first rule: an identifier stays whole, and its parts find nothing.
-	underRule(s, NormRuleWhole)
+	underRule(s, normRuleWhole)
 	s.SetNormalisedWords(true)
 	writeNorm(t, s, b, "notes/one", "H", "Резервная копия: the tool "+identifier+" lists")
 	rule, words := ruleAndWords("notes/one")
-	assert.Equal(t, int16(NormRuleWhole), rule)
+	assert.Equal(t, int16(normRuleWhole), rule)
 	assert.Contains(t, words.String, "memorylist")
 	assert.Equal(t, []string{"notes/one"}, paths(otherCase), "the column is read")
 	assert.Empty(t, paths(byParts))
 
 	// The store's own rule: the base waits, and the search reads the text — the other form is not in it.
-	underRule(s, NormRuleDigit)
+	underRule(s, normRuleDigit)
 	assert.True(t, s.normWaiting.Load(), "until a statement says none does, a chunk is taken to wait")
 	assert.Empty(t, paths(otherCase), "a chunk waits: the text is read, as with the setting off")
 	n, err := s.CountChunksWithoutNorm(ctx)
@@ -82,7 +82,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	pass(1)
 	assert.False(t, s.normWaiting.Load())
 	rule, words = ruleAndWords("notes/one")
-	assert.Equal(t, int16(NormRuleDigit), rule)
+	assert.Equal(t, int16(normRuleDigit), rule)
 	assert.Contains(t, words.String, byParts)
 	assert.NotContains(t, words.String, "memorylist")
 	assert.Equal(t, []string{"notes/one"}, paths(byParts), "found by its parts")
@@ -91,7 +91,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	// A write under the rule carries it, and the pass makes nothing again.
 	writeNorm(t, s, b, "notes/two", "H", "Резервная копия: "+identifier+" again")
 	rule, words = ruleAndWords("notes/two")
-	assert.Equal(t, int16(NormRuleDigit), rule)
+	assert.Equal(t, int16(normRuleDigit), rule)
 	assert.Contains(t, words.String, byParts)
 	n, err = s.CountChunksWithoutNorm(ctx)
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	// A store on the first rule finds the base made by a newer rule: its search reads the text — a chunk of another
 	// rule waits, a newer one too — and its pass leaves every chunk as the newer rule made them: an older binary
 	// does not undo what a newer one wrote.
-	underRule(s, NormRuleWhole)
+	underRule(s, normRuleWhole)
 	assert.Empty(t, paths(otherCase), "asked again under another rule: the text is read")
 	assert.True(t, s.normWaiting.Load())
 	n, err = s.CountChunksWithoutNorm(ctx)
@@ -111,7 +111,7 @@ func TestABaseOfAnotherRuleIsMadeAgainAndReadThroughTheTextUntilThen(t *testing.
 	assert.True(t, s.normWaiting.Load(), "the pass made nothing: the chunks wait for the search as before")
 	for _, path := range []string{"notes/one", "notes/two"} {
 		rule, words = ruleAndWords(path)
-		assert.Equal(t, int16(NormRuleDigit), rule, path)
+		assert.Equal(t, int16(normRuleDigit), rule, path)
 		assert.NotContains(t, words.String, "memorylist", path)
 	}
 	assert.Empty(t, paths(otherCase))
@@ -125,7 +125,7 @@ func TestTheRuleIsNothingWithTheNormalisationOff(t *testing.T) {
 	ctx := t.Context()
 	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
 	require.NoError(t, err)
-	underRule(s, NormRuleCase)
+	underRule(s, normRuleCase)
 	s.SetNormalisedWords(false)
 	writeNorm(t, s, b, "notes/one", "H", "the tool memoryList lists")
 	var bare, rules int
@@ -151,18 +151,18 @@ func TestThePassMakesAgainAnOlderRulesChunkAndLeavesANewerRules(t *testing.T) {
 		asWritten = "единственной"
 	)
 	// after is a rule above the store's, as the next one will be: the words it makes are the store's here.
-	const after = NormRuleFirstTitle + 1
+	const after = normRuleFirstTitle + 1
 	for _, tc := range []struct {
 		name string
-		rule NormRule
+		rule normRule
 		// made is what the pass makes again; count what waits for the search — another rule's chunk, a newer one too;
 		// waiting whether the search reads the text after the pass.
 		made    int
 		count   int
 		waiting bool
 	}{
-		{name: "the rule before", rule: NormRuleFirstTitle - 1, made: 1, count: 1},
-		{name: "the store's rule", rule: NormRuleFirstTitle},
+		{name: "the rule before", rule: normRuleFirstTitle - 1, made: 1, count: 1},
+		{name: "the store's rule", rule: normRuleFirstTitle},
 		{name: "a rule after the store's", rule: after, count: 1, waiting: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,7 +177,7 @@ func TestThePassMakesAgainAnOlderRulesChunkAndLeavesANewerRules(t *testing.T) {
 			// The chunk as the case's rule made it: the words of the heading and the text alone before the store's rule
 			// — the title came with it —, and with the title from it on.
 			words := normChunkText("", "Заголовок", "Текст единственной секции.", firstChunkOrd, tc.rule)
-			if tc.rule >= NormRuleFirstTitle {
+			if tc.rule >= normRuleFirstTitle {
 				words = normChunkText(title, "Заголовок", "Текст единственной секции.", firstChunkOrd, tc.rule)
 			}
 			_, err = db.ExecContext(ctx, `UPDATE chunks k SET text_norm = $1, norm_rule = $2
@@ -201,7 +201,7 @@ func TestThePassMakesAgainAnOlderRulesChunkAndLeavesANewerRules(t *testing.T) {
 			}
 			wantRule, wantWords := int16(tc.rule), words
 			if tc.made > 0 {
-				wantRule, wantWords = int16(NormRuleFirstTitle), normChunkText(title, "Заголовок", "Текст единственной секции.", firstChunkOrd, NormRuleFirstTitle)
+				wantRule, wantWords = int16(normRuleFirstTitle), normChunkText(title, "Заголовок", "Текст единственной секции.", firstChunkOrd, normRuleFirstTitle)
 			}
 
 			n, err := s.CountChunksWithoutNorm(ctx)
@@ -235,7 +235,7 @@ func TestTwoRulesOverOneDatabaseConvergeToTheNewer(t *testing.T) {
 	const (
 		heading = "Руководство"
 		text    = "Текст документа не повторяет название."
-		before  = NormRuleFirstTitle - 1
+		before  = normRuleFirstTitle - 1
 	)
 	for _, tc := range []struct {
 		name       string
@@ -272,7 +272,7 @@ func TestTwoRulesOverOneDatabaseConvergeToTheNewer(t *testing.T) {
 			}
 			// base is the rule and the words of every concept's one chunk of the paths, in their order, as the rule
 			// given made them.
-			base := func(paths []string, rule NormRule) (rules []int16, words []string) {
+			base := func(paths []string, rule normRule) (rules []int16, words []string) {
 				rules, words = make([]int16, 0, len(paths)), make([]string, 0, len(paths))
 				for _, path := range paths {
 					rules = append(rules, int16(rule))
@@ -316,7 +316,7 @@ func TestTwoRulesOverOneDatabaseConvergeToTheNewer(t *testing.T) {
 			// moves nothing.
 			both(2)
 			both(0)
-			wantRules, wantWords = base(paths, NormRuleFirstTitle)
+			wantRules, wantWords = base(paths, normRuleFirstTitle)
 			rules, words = rows()
 			assert.Equal(t, wantRules, rules)
 			assert.Equal(t, wantWords, words)
@@ -326,7 +326,7 @@ func TestTwoRulesOverOneDatabaseConvergeToTheNewer(t *testing.T) {
 			titledWrite(t, older, b, "notes/three", "Название notes/three", heading, text)
 			both(1)
 			both(0)
-			wantRules, wantWords = base([]string{"notes/one", "notes/three", "notes/two"}, NormRuleFirstTitle) // the order of the keys
+			wantRules, wantWords = base([]string{"notes/one", "notes/three", "notes/two"}, normRuleFirstTitle) // the order of the keys
 			rules, words = rows()
 			assert.Equal(t, wantRules, rules)
 			assert.Equal(t, wantWords, words)
@@ -354,18 +354,18 @@ func TestTheNearestWordsAskOfTheChunksOfTheStoresRuleAlone(t *testing.T) {
 		// off is a word of the text one letter off: the word search matches a word whole, the nearest words find it.
 		off = "backp"
 		// after is a rule above the store's, as the next one will be: the words it makes are the store's here.
-		after = NormRuleFirstTitle + 1
+		after = normRuleFirstTitle + 1
 	)
 	for _, tc := range []struct {
 		name string
-		rule NormRule
+		rule normRule
 		// made is what the pass makes again; near is whether the chunk is among the nearest words before the pass,
 		// and then after it.
 		made       int
 		near, then bool
 	}{
-		{name: "the rule before", rule: NormRuleFirstTitle - 1, made: 1, then: true},
-		{name: "the store's rule", rule: NormRuleFirstTitle, near: true, then: true},
+		{name: "the rule before", rule: normRuleFirstTitle - 1, made: 1, then: true},
+		{name: "the store's rule", rule: normRuleFirstTitle, near: true, then: true},
 		{name: "a rule after the store's", rule: after},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -379,7 +379,7 @@ func TestTheNearestWordsAskOfTheChunksOfTheStoresRuleAlone(t *testing.T) {
 			underRule(s, tc.rule)
 			s.SetNormalisedWords(true)
 			titledWrite(t, s, b, "notes/backup", title, heading, text)
-			underRule(s, NormRuleFirstTitle)
+			underRule(s, normRuleFirstTitle)
 			// chunk is the row's rule and whether its words stand populated.
 			chunk := func() (rule int16, populated bool) {
 				t.Helper()
@@ -404,7 +404,7 @@ func TestTheNearestWordsAskOfTheChunksOfTheStoresRuleAlone(t *testing.T) {
 			n, err := s.CountChunksWithoutNorm(ctx)
 			require.NoError(t, err)
 			want := 0
-			if tc.rule != NormRuleFirstTitle {
+			if tc.rule != normRuleFirstTitle {
 				want = 1
 			}
 			assert.Equal(t, want, n, "the search's count: a chunk of another rule waits, a newer one too")
@@ -416,7 +416,7 @@ func TestTheNearestWordsAskOfTheChunksOfTheStoresRuleAlone(t *testing.T) {
 			rule, populated = chunk()
 			wantRule := int16(tc.rule)
 			if tc.made > 0 {
-				wantRule = int16(NormRuleFirstTitle)
+				wantRule = int16(normRuleFirstTitle)
 			}
 			assert.Equal(t, wantRule, rule)
 			assert.True(t, populated, "its words stand populated: made again by the store's rule, or left as they were")
@@ -441,17 +441,17 @@ func TestARestoredConceptGetsTheStoresWords(t *testing.T) {
 		// before — made without the title — by no road.
 		titleWord = "заметки"
 		// after is a rule above the store's, as the next one will be: the words it makes are the store's here.
-		after = NormRuleFirstTitle + 1
+		after = normRuleFirstTitle + 1
 	)
 	for _, tc := range []struct {
 		name string
-		rule NormRule
+		rule normRule
 		// waits is whether the chunk waits for the search before the trash, written under the case's rule: another
 		// rule's — a newer one too —, and then the text is read and the title's word is not found.
 		waits bool
 	}{
-		{name: "the rule before", rule: NormRuleFirstTitle - 1, waits: true},
-		{name: "the store's rule", rule: NormRuleFirstTitle},
+		{name: "the rule before", rule: normRuleFirstTitle - 1, waits: true},
+		{name: "the store's rule", rule: normRuleFirstTitle},
 		{name: "a rule after the store's", rule: after, waits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -491,7 +491,7 @@ func TestARestoredConceptGetsTheStoresWords(t *testing.T) {
 			underRule(s, tc.rule)
 			s.SetNormalisedWords(true)
 			titledWrite(t, s, b, "notes/one", title, heading, text)
-			underRule(s, NormRuleFirstTitle)
+			underRule(s, normRuleFirstTitle)
 			rule, _ := chunk()
 			require.Equal(t, int16(tc.rule), rule, "written under the case's rule")
 			n, err := s.CountChunksWithoutNorm(ctx)
@@ -513,8 +513,8 @@ func TestARestoredConceptGetsTheStoresWords(t *testing.T) {
 			require.NoError(t, err)
 			assert.Zero(t, s.normChecked.Load(), "the commit that brings the concept back expires the answer")
 			rule, words := chunk()
-			assert.Equal(t, int16(NormRuleFirstTitle), rule, "the store's rule at once, no pass run")
-			assert.Equal(t, normChunkText(title, heading, text, firstChunkOrd, NormRuleFirstTitle), words)
+			assert.Equal(t, int16(normRuleFirstTitle), rule, "the store's rule at once, no pass run")
+			assert.Equal(t, normChunkText(title, heading, text, firstChunkOrd, normRuleFirstTitle), words)
 			assert.Zero(t, count(), "after the restore: the count of the trash's")
 			assert.True(t, found(), "the title's word, through the column alone")
 			made, _, more, err := s.FillTextNorm(ctx, "", 100)
@@ -528,7 +528,7 @@ func TestARestoredConceptGetsTheStoresWords(t *testing.T) {
 // With the normalisation off the restore writes nothing to a chunk's words, as no write does: the words the concept
 // was deleted under stand as they were, under their rule, and the restore answers no error.
 func TestARestoredConceptKeepsItsWordsWithTheNormalisationOff(t *testing.T) {
-	const before = NormRuleFirstTitle - 1
+	const before = normRuleFirstTitle - 1
 	s, db := wordsStore(t)
 	ctx := t.Context()
 	// Written with the setting on, under the rule before the store's: the chunk carries that rule's words.

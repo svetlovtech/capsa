@@ -386,7 +386,7 @@ func Signature(appSecret string, body []byte) string {
 }
 
 // ErrForeignHost is the client's refusal of a request to a host that is not the provider's.
-var ErrForeignHost = errors.New("dropboxtest: a host that is not the provider's")
+var errForeignHost = errors.New("dropboxtest: a host that is not the provider's")
 
 // Client answers the client a test hands a source: the provider's two hosts go to the fake's server, and any
 // other host is refused before the network.
@@ -400,7 +400,7 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch r.URL.Host {
 	case "api.dropboxapi.com", "content.dropboxapi.com":
 	default:
-		return nil, ErrForeignHost
+		return nil, errForeignHost
 	}
 	u := *r.URL
 	u.Scheme, u.Host = "http", strings.TrimPrefix(t.f.URL, "http://")

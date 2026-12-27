@@ -28,7 +28,7 @@ func TestRecentReadsEveryBasesDatabase(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 7, got.Days)
 	assert.Equal(t, 5, got.Concepts, "the two databases' counts sum")
-	assert.Equal(t, []RecentBundle{{Bundle: "ops", Concepts: 3}, {Bundle: "beta", Concepts: 2}}, got.ByBundle, "the largest first")
+	assert.Equal(t, []recentBundle{{Bundle: "ops", Concepts: 3}, {Bundle: "beta", Concepts: 2}}, got.ByBundle, "the largest first")
 	require.Len(t, got.Newest, 5)
 	assert.Equal(t, [][2]string{{"beta", "notes/five"}, {"beta", "notes/four"}, {"ops", "notes/three"}, {"ops", "notes/two"}, {"ops", "notes/one"}},
 		[][2]string{{got.Newest[0].Bundle, got.Newest[0].Path}, {got.Newest[1].Bundle, got.Newest[1].Path}, {got.Newest[2].Bundle, got.Newest[2].Path},
@@ -39,7 +39,7 @@ func TestRecentReadsEveryBasesDatabase(t *testing.T) {
 	got, err = svc.Recent(ctx, restricted, 7)
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.Concepts, "one base's documents alone")
-	assert.Equal(t, []RecentBundle{{Bundle: "beta", Concepts: 2}}, got.ByBundle)
+	assert.Equal(t, []recentBundle{{Bundle: "beta", Concepts: 2}}, got.ByBundle)
 	for _, n := range got.Newest {
 		assert.Equal(t, "beta", n.Bundle)
 	}

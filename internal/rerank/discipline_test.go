@@ -30,7 +30,7 @@ func TestAnEchoedAnswerIsNotInTheError(t *testing.T) {
 	srv := httptest.NewServer(echoing(http.StatusBadRequest))
 	t.Cleanup(srv.Close)
 	for name, cfg := range map[string]*Config{
-		"generic": {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: APIGeneric},
+		"generic": {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: aPIGeneric},
 		"voyage":  {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: APIVoyage},
 		"cohere":  {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: APICohere},
 	} {
@@ -83,7 +83,7 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	for name, cfg := range map[string]*Config{
-		"generic": {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: APIGeneric},
+		"generic": {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: aPIGeneric},
 		"voyage":  {BaseURL: srv.URL + "/v1", APIKey: marker, Model: "m", API: APIVoyage},
 	} {
 		t.Run(name, func(t *testing.T) {

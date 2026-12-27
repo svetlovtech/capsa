@@ -167,7 +167,7 @@ func TestS3RoundTrip(t *testing.T) {
 		assert.Equal(t, b, f.objects[sum[:2]+"/"+sum[2:4]+"/"+sum], "the key is aa/bb/<sha256>")
 	}
 	f.signed(t, "the-id")
-	assert.Equal(t, int64(DefaultMax), s.Max())
+	assert.Equal(t, int64(defaultMax), s.Max())
 	assert.Equal(t, "bucket", s.Bucket())
 }
 
@@ -330,7 +330,7 @@ func TestNewS3RefusesByName(t *testing.T) {
 	s := openS3(t, new(f.options()), 7<<20)
 	assert.Equal(t, int64(7<<20), s.Max())
 	_, err := NewS3(&S3Options{}, 0)
-	assert.ErrorIs(t, err, ErrNoBucket)
+	assert.ErrorIs(t, err, errNoBucket)
 }
 
 func TestS3MapsTheServiceAnswer(t *testing.T) {
@@ -347,7 +347,7 @@ func TestS3MapsTheServiceAnswer(t *testing.T) {
 	f.mu.Lock()
 	f.status = http.StatusForbidden
 	f.mu.Unlock()
-	var call *CallError
+	var call *callError
 	err = s.Put(ctx, sum, 4, bytes.NewReader([]byte("four")))
 	require.ErrorAs(t, err, &call)
 	assert.Equal(t, "head", call.Op, "a put asks the bucket first, and the refusal is met there")
@@ -356,7 +356,7 @@ func TestS3MapsTheServiceAnswer(t *testing.T) {
 	_, openErr := s.Open(ctx, sum)
 	for _, err := range []error{statErr, openErr, s.Delete(ctx, sum)} {
 		require.Error(t, err)
-		var c *CallError
+		var c *callError
 		require.ErrorAs(t, err, &c)
 	}
 	assert.NotContains(t, err.Error(), f.message, "the service's message never leaves the package")

@@ -43,7 +43,7 @@ func TestOneConceptAnswerCarriesItsSource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := svc.PutConcept(t.Context(), tok, "kb", "docs/spec", "---\n"+tc.keys+"---\n\nA body.\n")
 			require.NoError(t, err)
-			for door, bearer := range map[string]string{Prefix: jwt, V1Prefix: read} {
+			for door, bearer := range map[string]string{prefix: jwt, v1Prefix: read} {
 				res := call(t, h, http.MethodGet, door+"/bundles/kb/concepts/docs/spec", bearer, "")
 				require.Equal(t, http.StatusOK, res.status, res.raw)
 				got, has := res.obj()["source"]

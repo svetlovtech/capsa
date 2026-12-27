@@ -19,7 +19,7 @@ import (
 )
 
 // Actor is the name the adapter writes in a `generated.by` of its own: actor form (§7), as the linter reads it.
-const Actor = "process:obsidian-import"
+const actor = "process:obsidian-import"
 
 // Vault is what a directory holds, as the scan of the plain import reads it: every Markdown file with its
 // content — the concepts, the files without a type, the reserved ones — and the other files by path alone.
@@ -93,7 +93,7 @@ type outcome struct {
 }
 
 // convertFile converts one Markdown file of a vault.
-func convertFile(ix *Index, f File, st *Stats) outcome {
+func convertFile(ix *index, f File, st *Stats) outcome {
 	id, dir := okf.ConceptID(f.Path), path.Dir(f.Path)
 	bom := strings.HasPrefix(string(f.Content), "\ufeff")
 	raw := strings.TrimPrefix(string(f.Content), "\ufeff")
@@ -153,7 +153,7 @@ func convertFile(ix *Index, f File, st *Stats) outcome {
 // own name and with no clock. The body is the file as it is.
 func wrap(id, dir, body string, tags map[string]bool) string {
 	c := okf.WrapDocument(id, dir, []byte(body), time.Time{})
-	c.Frontmatter["generated"] = map[string]any{"by": Actor}
+	c.Frontmatter["generated"] = map[string]any{"by": actor}
 	if len(tags) > 0 {
 		c.Frontmatter["tags"] = sortedTags(tags)
 	}

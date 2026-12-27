@@ -89,7 +89,7 @@ func figure(f *float64) string {
 
 // rowLines are the rows of a list as the tests compare them: the base and the path, the reads of the two weeks, the
 // ratio, new, and the weeks. The title is the store's, read from the frontmatter: none of these notes names one.
-func rowLines(rows []GrowthRow) []string {
+func rowLines(rows []growthRow) []string {
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, fmt.Sprintf("%s/%s %s against %s growth %s new %v %s..%s", r.Bundle, r.Path, figure(&r.ReadsLastWeek),
@@ -124,7 +124,7 @@ func TestReadsWeeklyPassPrunesInEveryDatabase(t *testing.T) {
 	pass, err := svc.ReadsWeeklyPass(ctx, saturday)
 	require.NoError(t, err)
 	assert.Equal(t, closed, pass.Week)
-	assert.ElementsMatch(t, []ReadsWeeklyCount{{Database: "", Pruned: 1}, {Database: ops.Database, Pruned: 1}}, pass.Databases,
+	assert.ElementsMatch(t, []readsWeeklyCount{{Database: "", Pruned: 1}, {Database: ops.Database, Pruned: 1}}, pass.Databases,
 		"the home's database and the base's own — named as the registry names it —: a row each")
 	for _, c := range []struct {
 		repo store.Store

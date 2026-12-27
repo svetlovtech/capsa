@@ -24,14 +24,14 @@ import (
 var (
 	// ErrNotEmpty: the target of a restore holds a table of its own. A restore goes into an empty database alone, and
 	// nothing is written.
-	ErrNotEmpty = errors.New("the database is not empty")
+	errNotEmpty = errors.New("the database is not empty")
 	// ErrNoCreatedB: the role may not make a database (CREATEDB) that a restore has to make for a base of the archive,
 	// and the archive is refused with nothing written. The error names the grant an administrator runs.
-	ErrNoCreatedB = errors.New("the role may not make a database")
+	errNoCreatedB = errors.New("the role may not make a database")
 	// ErrNoTemplate: the template a base's database is made from is missing and the role may not stand it — a start,
 	// the making of a base and a restore stand it from template0 and the two extensions —, and the archive is refused
 	// with nothing written. The error names the statements an administrator runs.
-	ErrNoTemplate = errors.New("the template database is missing")
+	errNoTemplate = errors.New("the template database is missing")
 	// The audit row of a restore names the command and its own action.
 	restoreActor  = "cli:restore"
 	restoreAction = "backup.restore"
@@ -65,7 +65,7 @@ type RestoreOptions struct {
 // says base is a base's: its target is the home's server, under the archive's name, and it is asked what the home
 // is — empty, with the two extensions. Another database is refused, naming it.
 //
-// Nothing is written before every target is read to be empty (ErrNotEmpty) and to have the two extensions, and
+// Nothing is written before every target is read to be empty (errNotEmpty) and to have the two extensions, and
 // before the archive's ledger is held against the migrations this capsa carries: a ledger past the last of them was
 // made by a newer capsa and is refused naming the two versions (LedgerAheadError); a migration of another family is
 // refused naming its version, since its file cannot be run. An archive that holds a base's own database is refused
@@ -120,7 +120,7 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 	}
 	opened = append(opened, homeDB)
 	// Every ledger is held against this capsa's migrations first: nothing of the archive is replayable or nothing is.
-	migs := make([][]Migration, 0, len(a.Manifest.Databases))
+	migs := make([][]migration, 0, len(a.Manifest.Databases))
 	for i := range a.Manifest.Databases {
 		held, err := heldMigrations(&a.Manifest.Databases[i], known)
 		if err != nil {
@@ -167,7 +167,7 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 		}
 	}()
 	for _, name := range lacking {
-		i := slices.IndexFunc(a.Manifest.Databases, func(d DatabaseBackup) bool { return d.Name == name })
+		i := slices.IndexFunc(a.Manifest.Databases, func(d databaseBackup) bool { return d.Name == name })
 		db, err := Open(srcs[i].URL)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("%s: %w", name, err)
@@ -196,7 +196,7 @@ func Restore(ctx context.Context, file *os.File, targets []Source, opt RestoreOp
 // restoreBlobs writes the part of the blobs — the bytes of every blob the archive's databases keep in a file
 // store — into the file store of the configuration, each checked against its sum as it is written. An archive
 // with no part writes nothing; one with a part and no file store set is refused, with nothing written.
-func restoreBlobs(ctx context.Context, file *os.File, a *Archive, files store.BlobFileStore) error {
+func restoreBlobs(ctx context.Context, file *os.File, a *archive, files store.BlobFileStore) error {
 	p := a.Manifest.Blobs
 	if p == nil {
 		return nil
@@ -212,7 +212,7 @@ func restoreBlobs(ctx context.Context, file *os.File, a *Archive, files store.Bl
 			return fmt.Errorf("the blob %s: %w", f.SHA256, err)
 		}
 		if hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
-			return fmt.Errorf("the blob %s: %w", f.SHA256, ErrDamaged)
+			return fmt.Errorf("the blob %s: %w", f.SHA256, errDamaged)
 		}
 		off += f.Size
 	}
@@ -220,7 +220,7 @@ func restoreBlobs(ctx context.Context, file *os.File, a *Archive, files store.Bl
 }
 
 // lackingOf is every base's database of the archive that the home's server does not have, in the archive's order.
-func lackingOf(ctx context.Context, homeDB *sql.DB, databases []DatabaseBackup) ([]string, error) {
+func lackingOf(ctx context.Context, homeDB *sql.DB, databases []databaseBackup) ([]string, error) {
 	var bases []string
 	for _, d := range databases {
 		if d.Base {
@@ -264,7 +264,7 @@ func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []str
 		return nil, err
 	}
 	if !may {
-		return nil, fmt.Errorf("%w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", ErrNoCreatedB, role, role)
+		return nil, fmt.Errorf("%w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", errNoCreatedB, role, role)
 	}
 	templateStands, err := hasDatabase(ctx, homeDB, store.TemplateDatabase)
 	if err != nil {
@@ -295,11 +295,11 @@ func makeLacking(ctx context.Context, home Source, homeDB *sql.DB, lacking []str
 // standTemplate stands the template a restore found missing as a start stands it: made from template0, with the
 // two extensions, and opened once at the width given — which brings it to the head of the migrations — and closed
 // before a copy is made of it, for the server refuses a copy from a template another session holds. A role that
-// may not reads ErrNoTemplate with the statements an administrator runs and the cause beside them; what was made
+// may not reads errNoTemplate with the statements an administrator runs and the cause beside them; what was made
 // of the template is dropped, since a copy of it would carry no extension.
 func standTemplate(ctx context.Context, home Source, homeDB *sql.DB, width uint) error {
 	refusal := func(cause error) error {
-		return errors.Join(fmt.Errorf("%w: the role may not stand it; an administrator runs %s — %s", ErrNoTemplate,
+		return errors.Join(fmt.Errorf("%w: the role may not stand it; an administrator runs %s — %s", errNoTemplate,
 			store.TemplateStatements, store.TemplateOwnership), cause)
 	}
 	if err := createDatabase(ctx, homeDB, store.TemplateDatabase, "template0"); err != nil {
@@ -388,7 +388,7 @@ func emptyTheCopy(ctx context.Context, dsn string) error {
 // name; one it does not name and whose entry says base is a base's — the home's server, under the archive's name.
 // Another is refused, naming it: the archive holds a database the configuration names nowhere. The first target
 // is the home.
-func targetOf(d *DatabaseBackup, byName map[string]Source, home Source, opt RestoreOptions) (Source, error) {
+func targetOf(d *databaseBackup, byName map[string]Source, home Source, opt RestoreOptions) (Source, error) {
 	if src, ok := byName[d.Name]; ok {
 		return src, nil
 	}
@@ -407,7 +407,7 @@ func targetOf(d *DatabaseBackup, byName map[string]Source, home Source, opt Rest
 }
 
 // namesOf is the names of the databases, in the archive's order.
-func namesOf(databases []DatabaseBackup) []string {
+func namesOf(databases []databaseBackup) []string {
 	out := make([]string, 0, len(databases))
 	for _, d := range databases {
 		out = append(out, d.Name)
@@ -417,7 +417,7 @@ func namesOf(databases []DatabaseBackup) []string {
 
 // heldMigrations is what makes the schema of a database of the archive: the files this capsa carries for the rows
 // of its ledger, ascending, of a ledger a restore can replay (replayable).
-func heldMigrations(d *DatabaseBackup, known []Migration) ([]Migration, error) {
+func heldMigrations(d *databaseBackup, known []migration) ([]migration, error) {
 	applied := make([]appliedRow, 0, len(d.Ledger))
 	for _, row := range d.Ledger {
 		applied = append(applied, appliedRow{version: row.Version, name: row.Name, checksum: row.Checksum})
@@ -426,7 +426,7 @@ func heldMigrations(d *DatabaseBackup, known []Migration) ([]Migration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the backup's ledger: %w", err)
 	}
-	var out []Migration
+	var out []migration
 	for _, m := range known {
 		if held[m.Version] {
 			out = append(out, m)
@@ -440,7 +440,7 @@ func heldMigrations(d *DatabaseBackup, known []Migration) ([]Migration, error) {
 // this capsa does not carry is refused too: a start leaves such a row as it is, but no schema can be made from it.
 // A restore asks it of an archive's ledger, and a backup of the database it reads: nothing is published that a
 // restore would refuse.
-func replayable(applied []appliedRow, known []Migration) (map[int]bool, error) {
+func replayable(applied []appliedRow, known []migration) (map[int]bool, error) {
 	if _, err := pendingMigrations(applied, known); err != nil {
 		return nil, err
 	}
@@ -498,7 +498,7 @@ func sequenceNames(ctx context.Context, q querier, schema string) ([]string, err
 	return out, nil
 }
 
-// emptyTarget reads the catalog: a table of any kind, outside the server's and the extensions' own, is ErrNotEmpty
+// emptyTarget reads the catalog: a table of any kind, outside the server's and the extensions' own, is errNotEmpty
 // and names the first.
 func emptyTarget(ctx context.Context, q querier) error {
 	rels, err := relations(ctx, q)
@@ -509,14 +509,14 @@ func emptyTarget(ctx context.Context, q querier) error {
 		if r.extension || slices.Contains(systemSchemas, r.schema) {
 			continue
 		}
-		return fmt.Errorf("%w: it holds the table %s.%s", ErrNotEmpty, r.schema, r.name)
+		return fmt.Errorf("%w: it holds the table %s.%s", errNotEmpty, r.schema, r.name)
 	}
 	return nil
 }
 
 // restoreDatabase makes one database from its part of the archive, in one transaction.
-func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *DatabaseBackup, tables []tableBytes, seqs []sequence,
-	migs []Migration, digest string,
+func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *databaseBackup, tables []tableBytes, seqs []sequence,
+	migs []migration, digest string,
 ) error {
 	// The ledger's lock: a start that opens this database waits here, and finds the ledger as it stands.
 	conn, pid, err := lockAdvisory(ctx, db, ledgerLock)
@@ -557,7 +557,7 @@ func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *Database
 		return err
 	}
 	// The archive writes into the tables the schema holds, and into no other a manifest may name.
-	if len(carried) != len(d.Tables) || slices.ContainsFunc(d.Tables, func(t TableCount) bool {
+	if len(carried) != len(d.Tables) || slices.ContainsFunc(d.Tables, func(t tableCount) bool {
 		return !slices.Contains(carried, t.Name)
 	}) {
 		return errors.New("the archive's manifest does not name the tables of the schema it says it was made from")
@@ -567,7 +567,7 @@ func restoreDatabase(ctx context.Context, file *os.File, db *sql.DB, d *Database
 		return err
 	}
 	for _, name := range order {
-		i := slices.IndexFunc(d.Tables, func(t TableCount) bool { return t.Name == name })
+		i := slices.IndexFunc(d.Tables, func(t tableCount) bool { return t.Name == name })
 		q := pgx.Identifier{schema, name}.Sanitize()
 		rows, err := copyIn(ctx, conn, file, q, d.Tables[i], tables[i])
 		if err != nil {
@@ -708,7 +708,7 @@ func (r *keptErrorReader) keptErr() error {
 // copyIn loads one table's bytes of the archive into the table, in the driver's binary form, and answers how many
 // rows it wrote. The copy runs on the connection the transaction is open on; the bytes are read as the copy wrote
 // them, through the compression the manifest names.
-func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string, t TableCount, b tableBytes) (int64, error) {
+func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string, t tableCount, b tableBytes) (int64, error) {
 	r, _, err := tableReader(file, t, b)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", qualified, err)
@@ -723,7 +723,7 @@ func copyIn(ctx context.Context, conn *sql.Conn, file *os.File, qualified string
 		tag, err := c.Conn().PgConn().CopyFrom(ctx, rd, `COPY `+qualified+` FROM STDIN (FORMAT BINARY)`)
 		if err != nil {
 			if kept := rd.keptErr(); kept != nil {
-				return fmt.Errorf("%w: the table's bytes: %w", ErrDamaged, kept)
+				return fmt.Errorf("%w: the table's bytes: %w", errDamaged, kept)
 			}
 			return mapErr(err)
 		}

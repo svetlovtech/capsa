@@ -185,7 +185,7 @@ func (s *Service) RefreshSearchStatistics(ctx context.Context) error {
 // DatabaseFailure is a database of the registry a start could not bring to the head: its name and the error of its
 // open. Identifiers alone — the opener's error names no address. The server names it in its log and no transport
 // hands it on: both fields are out of every JSON shape.
-type DatabaseFailure struct {
+type databaseFailure struct {
 	Database string `json:"-"`
 	Err      error  `json:"-"`
 }
@@ -196,7 +196,7 @@ type DatabaseFailure struct {
 // with the setting off nothing is asked and nothing fails. A database that could not be opened is answered with its
 // error and the walk goes on to the next: the caller names in its log one that is not there, and refuses the start on
 // the rest, as the home's own open would.
-func (s *Service) StartDatabases(ctx context.Context) (int, []DatabaseFailure, error) {
+func (s *Service) StartDatabases(ctx context.Context) (int, []databaseFailure, error) {
 	if s.baseStores == nil {
 		return 0, nil, nil
 	}
@@ -206,7 +206,7 @@ func (s *Service) StartDatabases(ctx context.Context) (int, []DatabaseFailure, e
 	}
 	var (
 		opened  int
-		failed  []DatabaseFailure
+		failed  []databaseFailure
 		visited = map[string]bool{}
 	)
 	for i := range rows {
@@ -220,7 +220,7 @@ func (s *Service) StartDatabases(ctx context.Context) (int, []DatabaseFailure, e
 			err = st.Close()
 		}
 		if err != nil {
-			failed = append(failed, DatabaseFailure{Database: database, Err: err})
+			failed = append(failed, databaseFailure{Database: database, Err: err})
 			continue
 		}
 		opened++

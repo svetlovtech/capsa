@@ -34,7 +34,7 @@ func TestLintStoredBundle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "kb", rep.Bundle)
 	assert.Equal(t, "0.3", rep.OKFVersion)
-	assert.Equal(t, LintSourceStored, rep.Source)
+	assert.Equal(t, lintSourceStored, rep.Source)
 	assert.Equal(t, 2, rep.Files)
 	assert.Zero(t, rep.Errors, "the log.md is not stored, so its date is not the stored bundle's problem")
 	// The two one-word titles of the fixture (chat, joy) are worth an info each.
@@ -213,7 +213,7 @@ func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.Equal(t, 1, n)
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, okf.TaskOpen, got.Status)
-	assert.Equal(t, JanitorActor, f.versions(t, "tasks/held")[0].Actor)
+	assert.Equal(t, janitorActor, f.versions(t, "tasks/held")[0].Actor)
 }
 
 // assertActor checks who stored one version of a concept.

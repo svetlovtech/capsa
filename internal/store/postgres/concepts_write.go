@@ -487,7 +487,7 @@ func (s *Store) writeListOnce(ctx context.Context, ws []store.ConceptWrite, b *s
 // it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, assignee string, norm NormRule) (id int64, made *store.Bundle, inserted bool, err error) {
+func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.Bundle, stands bool, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, assignee string, norm normRule) (id int64, made *store.Bundle, inserted bool, err error) {
 	if !stands {
 		// The bundle is stored as a draft is made: its id when it names one, a fresh one when it names none — two
 		// bundles cannot share an empty one — and the defaults of an empty version and empty settings.
@@ -564,7 +564,7 @@ func createConcept(ctx context.Context, tx *sql.Tx, c *store.Concept, b *store.B
 // the cycle (40P01) and the transaction that was the victim takes the round again (race, transactAgain).
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, assignee string, norm NormRule) error {
+func changeConcept(ctx context.Context, tx *sql.Tx, c, stored *store.Concept, chunks []chunkRow, slug, key, actor string, o store.WriteOptions, d conceptData, isTask bool, rank *int64, assignee string, norm normRule) error {
 	d.CreatedBy = stored.CreatedBy
 	raw, err := d.raw()
 	if err != nil {
@@ -771,7 +771,7 @@ func queuedOf(key string, ord int) string { return fmt.Sprintf("%s %06d", key, o
 // writeChunks stores chunks as new pending ones: no vector, a place in the indexer's page, and its text_norm with
 // the rule it was made by only under the word search's normalisation (normColumns, fts_norm.go) — the concept's
 // title among the words of the first chunk alone.
-func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string, rows []store.ChunkInput, norm NormRule) error {
+func writeChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string, rows []store.ChunkInput, norm normRule) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -795,7 +795,7 @@ type chunkTake struct{ from, to int }
 // stays as it stands. Another row with a stored twin takes that chunk: the chunk keeps its vector, its model and its
 // flag, and takes the row's ordinal — and, while it is pending, its place in the indexer's page. A row without one
 // is a new pending chunk. When the new chunking is the stored one, no statement is sent.
-func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string, rows []store.ChunkInput, stored []chunkRow, norm NormRule) error {
+func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string, rows []store.ChunkInput, stored []chunkRow, norm normRule) error {
 	byOrd := make(map[int]chunkRow, len(stored))
 	for _, k := range stored {
 		byOrd[k.ord] = k
@@ -880,7 +880,7 @@ func replaceChunks(ctx context.Context, tx *sql.Tx, id int64, key, title string,
 // another's — the rule before made the first chunk's words of a heading and a text, as a title without a word does —
 // takes the write's rule, and waits no longer. Under the normalisation off a row that had words loses them, as a chunk
 // written with the setting off has none: the pass makes them again.
-func retitleFirst(ctx context.Context, tx *sql.Tx, id int64, title string, rows []chunkRow, norm NormRule) error {
+func retitleFirst(ctx context.Context, tx *sql.Tx, id int64, title string, rows []chunkRow, norm normRule) error {
 	if len(rows) == 0 {
 		return nil
 	}

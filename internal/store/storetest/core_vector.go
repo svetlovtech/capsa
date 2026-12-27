@@ -14,7 +14,7 @@ import (
 // vector, or a count that does not match, refuses the page before anything is written.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func vectorsAreStoredUnderTheVersionOfTheirConcept(t *testing.T, newStore Factory) {
+func vectorsAreStoredUnderTheVersionOfTheirConcept(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b, res := putChunks(t, r)
@@ -58,7 +58,7 @@ func vectorsAreStoredUnderTheVersionOfTheirConcept(t *testing.T, newStore Factor
 // the model's own, and a late answer for a version that is not the concept's any more stores nothing.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func theIndexersWriteStoresAVectorOnAPendingChunkAlone(t *testing.T, newStore Factory) {
+func theIndexersWriteStoresAVectorOnAPendingChunkAlone(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -120,7 +120,7 @@ func theIndexersWriteStoresAVectorOnAPendingChunkAlone(t *testing.T, newStore Fa
 // tells what was made again from what still waits.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aModelSwitchFlagsTheOldVectorsAndKeepsThem(t *testing.T, newStore Factory) {
+func aModelSwitchFlagsTheOldVectorsAndKeepsThem(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -190,7 +190,7 @@ func aModelSwitchFlagsTheOldVectorsAndKeepsThem(t *testing.T, newStore Factory) 
 // that made it, the flag and the place on the page. The pass then heals it under the rewrite's version.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aKeptChunkKeepsItsPlaceWhilePending(t *testing.T, newStore Factory) {
+func aKeptChunkKeepsItsPlaceWhilePending(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")

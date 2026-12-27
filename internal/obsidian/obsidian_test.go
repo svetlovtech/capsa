@@ -127,7 +127,7 @@ func TestConvert(t *testing.T) {
 	require.Equal(t, "---\ntype: Document\naliases: [plan]\ndate: 2024-01-02\ntags:\n  - project/capsa\n  - urgent\n  - work\ngenerated:\n  by: process:obsidian-import\n---\n"+
 		"# Plan\n\nSee [Note](/Note.md) and [[Nowhere]]. work\n\n```md\n[[Note]] #code\n```\n", plan.Content)
 	require.Equal(t, []string{"project/capsa", "urgent", "work"}, plan.Tags)
-	require.Equal(t, Actor, plan.Generated.By)
+	require.Equal(t, actor, plan.Generated.By)
 	require.False(t, plan.Generated.HasAt, "no clock: the same vault is the same bytes")
 
 	note := b.Concepts[1]

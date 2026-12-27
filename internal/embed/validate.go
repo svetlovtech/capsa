@@ -11,7 +11,7 @@ import (
 // an address.
 var (
 	// ErrBaseURLRequired: the address is empty once trimmed.
-	ErrBaseURLRequired = errors.New("embeddings base URL is required")
+	errBaseURLRequired = errors.New("embeddings base URL is required")
 	// ErrBaseURLShape: the address as written is not an http or https URL with a host.
 	ErrBaseURLShape = errors.New("not an http(s) URL")
 	// ErrModelRequired: the model is empty once trimmed.
@@ -23,7 +23,7 @@ var (
 // requireBaseURL refuses an address that is empty once trimmed: the space around it and the slash at its end.
 func requireBaseURL(raw string) error {
 	if strings.TrimSuffix(strings.TrimSpace(raw), "/") == "" {
-		return ErrBaseURLRequired
+		return errBaseURLRequired
 	}
 	return nil
 }

@@ -103,7 +103,7 @@ func ReadQueryOf(prefix, sort, order string, unopened, unshown, includeNotCurren
 
 // ListConceptsByReads lists up to limit concepts of a bundle under the query's prefix, ordered and filtered as
 // it asks — by the path or by a figure of the reads — each with its reads as they are answered, after the
-// cursor. limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit. The page is one statement
+// cursor. limit 0 is defaultListLimit; anything else is clamped to 1..MaxListLimit. The page is one statement
 // of the store: nothing is sorted here. The token's bundle restriction holds as on every read.
 func (s *Service) ListConceptsByReads(ctx context.Context, tok *store.Token, slug string, q store.ReadQuery, after store.ReadCursor, limit int) (*ReadPage, error) {
 	if !knownReadSort(q.Sort) {
@@ -118,9 +118,9 @@ func (s *Service) ListConceptsByReads(ctx context.Context, tok *store.Token, slu
 	}
 	switch limit {
 	case 0:
-		limit = DefaultListLimit
+		limit = defaultListLimit
 	default:
-		limit = min(max(limit, 1), MaxListLimit)
+		limit = min(max(limit, 1), maxListLimit)
 	}
 	q.Prefix = NormalizePath(q.Prefix)
 	repo, err := s.storeOf(ctx, b)
@@ -293,7 +293,7 @@ type ReadsQuery struct {
 
 // ReadDocument is one document of the page by documents: the listing's row — the concept as a listing answers it,
 // with its own reads — and the count of its readers: the callers that read it, from the journal.
-type ReadDocument struct {
+type readDocument struct {
 	ReadRow
 	Readers int64 `json:"readers"`
 }
@@ -301,10 +301,10 @@ type ReadDocument struct {
 // ReadsPage is one page of a base's reads: the side it is by, and its rows — the callers, or the documents; the
 // one the side leaves out is empty. NextReads is where the journal's next page starts (the zero value on the last
 // page), next the listing's. Identifiers and numbers alone; a content is never here.
-type ReadsPage struct {
+type readsPage struct {
 	By        string                   `json:"by"`
 	Readers   []store.JournalReadsRow  `json:"readers,omitempty"`
-	Documents []ReadDocument           `json:"documents,omitempty"`
+	Documents []readDocument           `json:"documents,omitempty"`
 	Next      store.ReadCursor         `json:"next"`
 	NextReads store.JournalReadsCursor `json:"-"`
 }
@@ -316,7 +316,7 @@ type ReadsPage struct {
 // opened, shown — are the listing's, and its readers the journal's: two reads, in two databases where a base's
 // concepts sit in one of their own. The side, the path and the page's bound are refused before anything is read,
 // and the token's restriction holds as on every read: a bundle it was not given answers as an unknown one.
-func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q *ReadsQuery) (*ReadsPage, error) {
+func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q *ReadsQuery) (*readsPage, error) {
 	switch q.By {
 	case "", store.ReadsByToken:
 		q.By = store.ReadsByToken
@@ -343,7 +343,7 @@ func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q 
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	out := &ReadsPage{By: q.By}
+	out := &readsPage{By: q.By}
 	// The documents' page: the listing pages the documents — its own order and cursor — and the journal answers the
 	// readers of the page's keys.
 	if q.By == store.ReadsByDocument && q.Path == "" {
@@ -363,9 +363,9 @@ func (s *Service) ReadsOf(ctx context.Context, tok *store.Token, slug string, q 
 		for _, r := range readers.Rows {
 			byPath[r.Path] = r.Readers
 		}
-		out.Documents = make([]ReadDocument, 0, len(listing.Concepts))
+		out.Documents = make([]readDocument, 0, len(listing.Concepts))
 		for i := range listing.Concepts {
-			out.Documents = append(out.Documents, ReadDocument{ReadRow: listing.Concepts[i], Readers: byPath[keys[i]]})
+			out.Documents = append(out.Documents, readDocument{ReadRow: listing.Concepts[i], Readers: byPath[keys[i]]})
 		}
 		out.Next = listing.Next
 		return out, nil

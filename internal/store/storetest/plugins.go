@@ -30,7 +30,7 @@ func assertState(t *testing.T, want, got store.PluginState) {
 
 // Plugins is the suite of the plugins' state through the store: a row is written with its audit row in one
 // transaction, read back by id, written over, and shown in the feed.
-func Plugins(t *testing.T, newStore Factory) {
+func Plugins(t *testing.T, newStore factory) {
 	t.Helper()
 
 	set := func(t *testing.T, r store.Store, id string, on bool, by string, at time.Time) error {

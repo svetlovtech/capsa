@@ -15,7 +15,7 @@ import (
 )
 
 // versionsOf answers the numbers of a concept's versions, the newest first, as the reader lists them.
-func versionsOf(t *testing.T, srv *Server, tok *store.Token, path string) []int {
+func versionsOf(t *testing.T, srv *server, tok *store.Token, path string) []int {
 	t.Helper()
 	page, err := srv.svc.ConceptVersions(t.Context(), tok, "kb", path, 0, 0)
 	require.NoError(t, err)
@@ -37,7 +37,7 @@ var fiveFiles = []string{
 
 // workerOnce is a server with a concept written five times, its worker run through its first pass and stopped at a
 // log line of that pass — the sync point instead of a sleep. It answers the server and what the worker logged.
-func workerOnce(t *testing.T, cfg *Config, line string) (srv *Server, said string) {
+func workerOnce(t *testing.T, cfg *Config, line string) (srv *server, said string) {
 	t.Helper()
 	st, _, _ := teststore.StoreOnDB(t)
 	cfg.IndexInterval = 40 * time.Millisecond

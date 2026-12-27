@@ -357,9 +357,9 @@ func TestASearchMakesTheQueryVectorOnceForEveryDatabase(t *testing.T) {
 		wantMode   string
 		wantFall   string
 	}{
-		{name: "hybrid, the provider answers", mode: ModeHybrid, wantMode: ModeHybrid},
+		{name: "hybrid, the provider answers", mode: modeHybrid, wantMode: modeHybrid},
 		{name: "vectors, the provider answers", mode: ModeVector, wantMode: ModeVector},
-		{name: "hybrid, the provider fails once", mode: ModeHybrid, failsFirst: true, wantMode: modeFTS, wantFall: "embedding provider failed"},
+		{name: "hybrid, the provider fails once", mode: modeHybrid, failsFirst: true, wantMode: modeFTS, wantFall: "embedding provider failed"},
 		{name: "vectors, the provider fails once", mode: ModeVector, failsFirst: true, wantMode: modeFTS, wantFall: "embedding provider failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

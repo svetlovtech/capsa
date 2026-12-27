@@ -135,7 +135,7 @@ func TestABlobIsStoredAsWrittenAndFoundAgain(t *testing.T) {
 func TestABlobOverTheBoundIsRefusedWhole(t *testing.T) {
 	s, _ := opened(t)
 	b := baseOf(t, s, "files")
-	assert.EqualValues(t, DefaultFileMax, s.fileMaxOf(), "the default until a setting names one")
+	assert.EqualValues(t, defaultFileMax, s.fileMaxOf(), "the default until a setting names one")
 
 	s.SetFileMax(1 << 20)
 	content := blobBytes(1<<20 + 1)
@@ -332,7 +332,7 @@ func TestABlobSurvivesABackupAndARestore(t *testing.T) {
 	m := putBlob(t, s, b, content, "image/png", nil)
 
 	path, manifest := backupOf(t, Source{Name: HomeName, URL: from.URL})
-	var carried *TableCount
+	var carried *tableCount
 	for i, tb := range manifest.Databases[0].Tables {
 		if tb.Name == "blobs" {
 			carried = &manifest.Databases[0].Tables[i]

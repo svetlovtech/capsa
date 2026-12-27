@@ -17,7 +17,7 @@ import (
 // record's first week, and the prune of the ninth week. Every row is seeded before the first subtest, and no
 // subtest leans on another's: each stands alone under -run. The clock is the test's — a Monday, and the Mondays
 // around it.
-func ReadsWeekly(t *testing.T, newStore Factory) {
+func ReadsWeekly(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)

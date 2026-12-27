@@ -418,7 +418,7 @@ func oneLogSince(since *int64, cursor string) (*int64, error) {
 		return since, nil
 	}
 	if since != nil {
-		return nil, ErrFeedTwoCursors
+		return nil, errFeedTwoCursors
 	}
 	p, err := decodeFeedPosition(cursor)
 	if err != nil {
@@ -440,7 +440,7 @@ var ErrFeedPathCursor = fmt.Errorf("%w: a cursor is a position of the feed that 
 // others as they were.
 func (s *Service) feedPageOfBase(ctx context.Context, tok *store.Token, since *int64, cursor, bundle string, limit int) (*ChangePage, error) {
 	if since != nil {
-		return nil, ErrFeedTwoCursors
+		return nil, errFeedTwoCursors
 	}
 	pos, err := decodeFeedPosition(cursor)
 	if err != nil {
@@ -519,7 +519,7 @@ func (s *Service) ChangesCursor(ctx context.Context, tok *store.Token, since *in
 var ErrFeedTimeCursor = fmt.Errorf("%w: since_time and cursor are both given — one opens the feed", ErrFeedRefusal)
 
 // ErrFeedNewestCursor: the newest page is a read of its own, and goes without a cursor.
-var ErrFeedNewestCursor = fmt.Errorf("%w: newest goes without a cursor", ErrFeedRefusal)
+var errFeedNewestCursor = fmt.Errorf("%w: newest goes without a cursor", ErrFeedRefusal)
 
 // ChangesAtCursor is changesAt opened by a cursor too. A cursor beside the time is refused: one opens the
 // feed. Over several logs the seek — the row before the first at or after the time, or the head where no
@@ -547,7 +547,7 @@ func (s *Service) ChangesAtCursor(ctx context.Context, tok *store.Token, at time
 // every head after them leaves in next_cursor.
 func (s *Service) RecentChangesCursor(ctx context.Context, tok *store.Token, cursor, bundle string, limit int) (*ChangePage, error) {
 	if cursor != "" {
-		return nil, ErrFeedNewestCursor
+		return nil, errFeedNewestCursor
 	}
 	dbs, several := everyBase{}, false
 	if bundle == "" {

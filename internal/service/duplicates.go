@@ -22,7 +22,7 @@ type DuplicatesQuery struct {
 // pairs stand and how many both ways, next where the next page starts (nil on the last page), and Identity, false
 // when no embeddings provider is configured: the page is then empty, and the screen says why. Identifiers and
 // figures alone: no title, no description and no line of a body is in a field of it.
-type DuplicatesPage struct {
+type duplicatesPage struct {
 	Identity bool                   `json:"identity"`
 	Pairs    []store.NearPair       `json:"pairs"`
 	Total    int64                  `json:"total"`
@@ -33,7 +33,7 @@ type DuplicatesPage struct {
 // DuplicatesOf is one page of a base's duplicates: the pairs of near documents as the near pass left them, in one
 // read of the store — a base in a database of its own is read there. A base the token was not given answers as an
 // unknown one. Without an identity no edge was ever made, and the page is answered empty without a read.
-func (s *Service) DuplicatesOf(ctx context.Context, tok *store.Token, bundle string, q *DuplicatesQuery) (*DuplicatesPage, error) {
+func (s *Service) DuplicatesOf(ctx context.Context, tok *store.Token, bundle string, q *DuplicatesQuery) (*duplicatesPage, error) {
 	if q.Limit <= 0 || q.Limit > store.NearPairsLimit {
 		q.Limit = store.NearPairsLimit
 	}
@@ -43,7 +43,7 @@ func (s *Service) DuplicatesOf(ctx context.Context, tok *store.Token, bundle str
 	}
 	model := s.chunkIdentity()
 	if model == "" {
-		return &DuplicatesPage{Pairs: []store.NearPair{}}, nil
+		return &duplicatesPage{Pairs: []store.NearPair{}}, nil
 	}
 	repo, err := s.storeOf(ctx, b)
 	if err != nil {
@@ -53,5 +53,5 @@ func (s *Service) DuplicatesOf(ctx context.Context, tok *store.Token, bundle str
 	if err != nil {
 		return nil, fmt.Errorf("the pairs of near documents: %w", err)
 	}
-	return &DuplicatesPage{Identity: true, Pairs: page.Pairs, Total: page.Total, Mutual: page.Mutual, Next: page.Next}, nil
+	return &duplicatesPage{Identity: true, Pairs: page.Pairs, Total: page.Total, Mutual: page.Mutual, Next: page.Next}, nil
 }

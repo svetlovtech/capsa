@@ -19,8 +19,8 @@ import (
 
 // Page sizes of a concept's versions and chunks.
 const (
-	DefaultPartLimit = 200
-	MaxPartLimit     = 1000
+	defaultPartLimit = 200
+	maxPartLimit     = 1000
 )
 
 // VersionPage is one page of a concept's versions, newest first. NextBefore
@@ -41,9 +41,9 @@ type ChunkPage struct {
 func partLimit(limit int) int {
 	switch limit {
 	case 0:
-		return DefaultPartLimit
+		return defaultPartLimit
 	default:
-		return min(max(limit, 1), MaxPartLimit)
+		return min(max(limit, 1), maxPartLimit)
 	}
 }
 
@@ -111,13 +111,13 @@ func (s *Service) ConceptVersion(ctx context.Context, tok *store.Token, slug, co
 type NoVersionError struct{ Asked, Latest int }
 
 func (e *NoVersionError) Error() string {
-	return fmt.Sprintf("%v: %d, the latest is %d", ErrNoVersion, e.Asked, e.Latest)
+	return fmt.Sprintf("%v: %d, the latest is %d", errNoVersion, e.Asked, e.Latest)
 }
 
 func (e *NoVersionError) Unwrap() error { return store.ErrNotFound }
 
 // ErrNoVersion marks a version the concept never had.
-var ErrNoVersion = errors.New("capsa: no such version")
+var errNoVersion = errors.New("capsa: no such version")
 
 // ConceptAtVersion is a concept with the file of one of its versions: every field is the concept's as
 // it stands, and Content is what version n wrote. A version the concept never had is a NoVersionError,
@@ -188,7 +188,7 @@ func sectionOf(content, name string) (*SectionView, error) {
 		return nil, err
 	}
 	i, _, err := addressedSection(o, name)
-	if _, missing := errors.AsType[*SectionNotFoundError](err); missing {
+	if _, missing := errors.AsType[*sectionNotFoundError](err); missing {
 		return &SectionView{Headings: headingsOf(o)}, nil
 	}
 	if err != nil {
@@ -262,7 +262,7 @@ func fileOutline(content, section string) (*SectionView, []OutlineEntry, error) 
 	under := -1
 	if section != "" {
 		i, _, err := addressedSection(o, section)
-		if _, missing := errors.AsType[*SectionNotFoundError](err); missing {
+		if _, missing := errors.AsType[*sectionNotFoundError](err); missing {
 			return &SectionView{Headings: headingsOf(o)}, nil, nil
 		}
 		if err != nil {

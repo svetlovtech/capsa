@@ -13,7 +13,7 @@ import (
 // actor. An unchanged write makes none.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func theVersionsOfAConceptAreTheNewestFirst(t *testing.T, newStore Factory) {
+func theVersionsOfAConceptAreTheNewestFirst(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -44,7 +44,7 @@ func theVersionsOfAConceptAreTheNewestFirst(t *testing.T, newStore Factory) {
 // it wrote; and one version opened whole.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aPageOfTheVersionsCarriesTheSizeAndOneOpensWhole(t *testing.T, newStore Factory) {
+func aPageOfTheVersionsCarriesTheSizeAndOneOpensWhole(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

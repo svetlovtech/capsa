@@ -36,9 +36,9 @@ func gateFile(t *testing.T, body string) string {
 func runUnder(t *testing.T, g *Gate) *Scored {
 	t.Helper()
 	return &Scored{
-		Schema: Schema, At: time.Unix(0, 0).UTC(), Answerable: 5,
+		Schema: schema, At: time.Unix(0, 0).UTC(), Answerable: 5,
 		Metrics: afterFig, Rank: afterRanks,
-		Arm:  &Arm{Mode: ModeFTS, Limit: DefaultLimit, Modes: map[string]int{"fts": 6}},
+		Arm:  &arm{Mode: ModeFTS, Limit: DefaultLimit, Modes: map[string]int{"fts": 6}},
 		Gate: g.record(),
 	}
 }
@@ -59,8 +59,8 @@ func TestGateIsRecordedInARun(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	_, err = Write(dir, &Report{
-		Schema: Schema, At: time.Unix(0, 0).UTC(),
-		Arm:        Arm{Mode: ModeFTS, Limit: DefaultLimit, Modes: map[string]int{"fts": 6}},
+		Schema: schema, At: time.Unix(0, 0).UTC(),
+		Arm:        arm{Mode: ModeFTS, Limit: DefaultLimit, Modes: map[string]int{"fts": 6}},
 		Answerable: a.Answerable, Negative: a.Negative, Metrics: a.Metrics, Rank: a.Rank, Gate: rec,
 	})
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestGateIsRecordedInARun(t *testing.T) {
 	assert.JSONEq(t, string(asRead), string(asKept), "the gate as read at the start")
 	assert.Equal(t, rec.File, got.Gate.File)
 	assert.Equal(t, "fts", armName(got.Arm))
-	assert.Equal(t, "vector+x", armName(&Arm{Mode: ModeVector, Reranker: "x"}), "a reranker is named after the door")
+	assert.Equal(t, "vector+x", armName(&arm{Mode: ModeVector, Reranker: "x"}), "a reranker is named after the door")
 }
 
 // A gate file that is not whole is refused by name, without quoting its
@@ -95,11 +95,11 @@ func TestLoadGateRefuses(t *testing.T) {
 		{"decision", `" "`, "no decision"},
 	} {
 		_, err := LoadGate(gateFile(t, whole(tc.field, tc.value)))
-		require.ErrorIs(t, err, ErrNotGate, tc.field)
+		require.ErrorIs(t, err, errNotGate, tc.field)
 		assert.Contains(t, err.Error(), tc.says)
 	}
 	_, err := LoadGate(gateFile(t, `{"name": "PRIVATE MATERIAL`))
-	require.ErrorIs(t, err, ErrNotGate)
+	require.ErrorIs(t, err, errNotGate)
 	assert.Contains(t, err.Error(), "gate.json: not valid JSON")
 	assert.NotContains(t, err.Error(), "PRIVATE MATERIAL")
 
@@ -116,7 +116,7 @@ func judged(t *testing.T, body string) (*Comparison, *Gate, *Scored) {
 	require.NoError(t, err)
 	g, err := LoadGate(gateFile(t, body))
 	require.NoError(t, err)
-	before := &Scored{Schema: Schema, Answerable: 5, Metrics: beforeFig, Rank: beforeRanks}
+	before := &Scored{Schema: schema, Answerable: 5, Metrics: beforeFig, Rank: beforeRanks}
 	after := runUnder(t, g)
 	c, err := Compare(before, after, "before.json", "after.json")
 	require.NoError(t, err)
@@ -173,31 +173,31 @@ func TestCompareRefusesWhatTheGateDoesNotJudge(t *testing.T) {
 	edited, err := LoadGate(gateFile(t, strings.Replace(gateBody, `"max_drop_questions":0`, `"max_drop_questions":1`, 1)))
 	require.NoError(t, err)
 	err = c.Judge(edited, s, after)
-	require.ErrorIs(t, err, ErrGateAnother)
+	require.ErrorIs(t, err, errGateAnother)
 	assert.Contains(t, err.Error(), "after.json records the hash of another content of it")
 
 	none := *after
 	none.Gate = nil
 	err = c.Judge(g, s, &none)
-	require.ErrorIs(t, err, ErrGateAnother)
+	require.ErrorIs(t, err, errGateAnother)
 	assert.Contains(t, err.Error(), "after.json records no gate")
 
 	otherArm := *after
-	otherArm.Arm = &Arm{Mode: ModeVector}
+	otherArm.Arm = &arm{Mode: ModeVector}
 	err = c.Judge(g, s, &otherArm)
-	require.ErrorIs(t, err, ErrGateAnotherArm)
+	require.ErrorIs(t, err, errGateAnotherArm)
 	assert.Contains(t, err.Error(), "the gate judges another arm: fts, and the after document is vector")
 
 	vector, err := LoadGate(gateFile(t, strings.Replace(gateBody, `"arm":"fts"`, `"arm":"vector+x"`, 1)))
 	require.NoError(t, err)
 	reranked := *after
-	reranked.Arm, reranked.Gate = &Arm{Mode: ModeVector, Reranker: "x"}, vector.record()
+	reranked.Arm, reranked.Gate = &arm{Mode: ModeVector, Reranker: "x"}, vector.record()
 	require.NoError(t, c.Judge(vector, s, &reranked))
 
 	otherSet, err := LoadGate(gateFile(t, strings.Replace(gateBody, `"set":"made"`, `"set":"another"`, 1)))
 	require.NoError(t, err)
 	reranked.Gate = otherSet.record()
 	err = c.Judge(otherSet, s, &reranked)
-	require.ErrorIs(t, err, ErrGateAnotherSet)
+	require.ErrorIs(t, err, errGateAnotherSet)
 	assert.Contains(t, err.Error(), "the gate is written for another set: another, and the split is made's")
 }

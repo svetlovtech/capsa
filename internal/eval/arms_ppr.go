@@ -24,27 +24,27 @@ import (
 
 const (
 	// ArmPPRPassage seeds every chunk node of the vector leg with its own
-	// score — min–max inside the candidates — times PPRPassageSeed; the
+	// score — min–max inside the candidates — times pPRPassageSeed; the
 	// terms only receive.
-	ArmPPRPassage = "ppr-passage"
-	// ArmPPRPassageFTS is ArmPPRPassage over the word leg's candidates.
-	ArmPPRPassageFTS = "ppr-passage-fts" //nolint:gosec // G101: an arm's name over the words, not a credential
+	armPPRPassage = "ppr-passage"
+	// ArmPPRPassageFTS is armPPRPassage over the word leg's candidates.
+	armPPRPassageFTS = "ppr-passage-fts" //nolint:gosec // G101: an arm's name over the words, not a credential
 	// ArmPPRTerm seeds the terms of the word leg's graph that the query
 	// carries, by exact match; a chunk's score is the sum of its terms' PPR
 	// times 1 / the number of candidates carrying the term.
-	ArmPPRTerm = "ppr-term"
-	// PPRPassageMode and PPRWordMode are the modes a PPR answer is recorded
+	armPPRTerm = "ppr-term"
+	// PPRPassageMode and pPRWordMode are the modes a PPR answer is recorded
 	// under, as the service records `vector+rerank`.
-	PPRPassageMode = "vector+ppr"
-	PPRWordMode    = "fts+ppr"
+	pPRPassageMode = "vector+ppr"
+	pPRWordMode    = "fts+ppr"
 )
 
-// PPRDamping is the damping of both arms; PPRPassageSeed is the weight of a chunk's seed in
+// PPRDamping is the damping of both arms; pPRPassageSeed is the weight of a chunk's seed in
 // HippoRAG 2 (0,05: the best of five in its Table 5); pprSteps is the most iterations and pprEpsilon
 // the total change that ends them.
 const (
-	PPRDamping     = 0.5
-	PPRPassageSeed = 0.05
+	pPRDamping     = 0.5
+	pPRPassageSeed = 0.05
 	pprSteps       = 200
 	pprEpsilon     = 1e-9
 )
@@ -52,8 +52,8 @@ const (
 // PPRArms is every PPR arm `--arm` takes, in the order the document's tables
 // carry them; pprWordArms the ones over the word leg's candidates.
 var (
-	PPRArms     = []string{ArmPPRPassage, ArmPPRPassageFTS, ArmPPRTerm}
-	pprWordArms = []string{ArmPPRPassageFTS, ArmPPRTerm}
+	PPRArms     = []string{armPPRPassage, armPPRPassageFTS, armPPRTerm}
+	pprWordArms = []string{armPPRPassageFTS, armPPRTerm}
 )
 
 // IsPPR says whether an arm name is a PPR arm's.
@@ -136,9 +136,9 @@ func (g *pprGraph) ppr(seed []float64) []float64 {
 		clear(next)
 		total := 0.0
 		for v := range seed {
-			next[v] = (1 - PPRDamping) * seed[v]
+			next[v] = (1 - pPRDamping) * seed[v]
 			for _, u := range g.adj[v] {
-				next[v] += PPRDamping * p[u] / float64(len(g.adj[u]))
+				next[v] += pPRDamping * p[u] / float64(len(g.adj[u]))
 			}
 			total += math.Abs(next[v] - p[v])
 		}
@@ -152,7 +152,7 @@ func (g *pprGraph) ppr(seed []float64) []float64 {
 
 // Passage ranks a leg's candidates by Personalized PageRank seeded with each
 // chunk's own score: min–max inside the candidates — a leg of one score seeds
-// every chunk as its best — times PPRPassageSeed; the terms only receive. The
+// every chunk as its best — times pPRPassageSeed; the terms only receive. The
 // hits are the leg's own, score the chunk's PPR, best first; a tie keeps the
 // leg's order.
 func passage(hits []service.Hit) []service.Hit {
@@ -167,9 +167,9 @@ func passage(hits []service.Hit) []service.Hit {
 	seed := make([]float64, len(g.adj))
 	for i := range hits {
 		if hi > lo {
-			seed[i] = PPRPassageSeed * (legScore(&hits[i]) - lo) / (hi - lo)
+			seed[i] = pPRPassageSeed * (legScore(&hits[i]) - lo) / (hi - lo)
 		} else {
-			seed[i] = PPRPassageSeed
+			seed[i] = pPRPassageSeed
 		}
 	}
 	return rankPPR(hits, g.ppr(seed)[:g.chunks])
@@ -229,18 +229,18 @@ func askPPR(ctx context.Context, svc *service.Service, tok *store.Token, text st
 		return nil, fmt.Errorf("the %s leg: %w", leg, err)
 	}
 	if res.Mode != mode {
-		return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, leg, res.Mode)
+		return nil, fmt.Errorf("%w: the %s leg answered as %s", errLegFellBack, leg, res.Mode)
 	}
-	answer := PPRWordMode
+	answer := pPRWordMode
 	switch arm {
-	case ArmPPRPassage:
-		answer, res.Hits = PPRPassageMode, passage(res.Hits)
-	case ArmPPRPassageFTS:
+	case armPPRPassage:
+		answer, res.Hits = pPRPassageMode, passage(res.Hits)
+	case armPPRPassageFTS:
 		res.Hits = passage(res.Hits)
-	case ArmPPRTerm:
+	case armPPRTerm:
 		res.Hits = term(res.Hits, text)
 	default:
-		return nil, fmt.Errorf("%w: %q — %s", ErrUnknownArm, arm, strings.Join(PPRArms, ", "))
+		return nil, fmt.Errorf("%w: %q — %s", errUnknownArm, arm, strings.Join(PPRArms, ", "))
 	}
 	res.Mode = answer
 	return res, nil

@@ -36,22 +36,22 @@ func TestUsageTotalsSumPerRoleAndKind(t *testing.T) {
 	}
 	price, zero := 2.0, 0.0
 
-	totals := usageTotals(rows, "", UsagePrices{Embeddings: &price})
+	totals := usageTotals(rows, "", usagePrices{Embeddings: &price})
 	require.Len(t, totals, 3, "one a role and kind, whatever the models and the hosts")
 	assertSum(t, &UsageSum{Role: "embeddings", Kind: "document", Calls: 8, Errors: 1, Texts: 42, Tokens: 1_501_000, NoUsage: 1}, &totals[0], 3.002)
 	assertSum(t, &UsageSum{Role: "rerank", Kind: "search", Calls: 2, Texts: 20, Tokens: 500}, &totals[1])
 	assertSum(t, &UsageSum{Role: "embeddings", Kind: "query", Calls: 1, Texts: 1, Tokens: 40}, &totals[2], 0.00008)
 
-	today := usageTotals(rows, "2026-03-04", UsagePrices{Embeddings: &price, Rerank: &zero})
+	today := usageTotals(rows, "2026-03-04", usagePrices{Embeddings: &price, Rerank: &zero})
 	require.Len(t, today, 2, "the other day's rows are not in today's sums")
 	assertSum(t, &UsageSum{Role: "embeddings", Kind: "document", Calls: 3, Errors: 1, Texts: 12, Tokens: 1000, NoUsage: 1}, &today[0], 0.002)
 	assertSum(t, &UsageSum{Role: "rerank", Kind: "search", Calls: 2, Texts: 20, Tokens: 500}, &today[1], 0)
 
-	assert.Equal(t, []UsageSum{}, usageTotals(nil, "", UsagePrices{}), "no rows: empty sums, never none")
-	assert.Equal(t, []UsageSum{}, usageTotals(rows, "2026-01-01", UsagePrices{}), "a day no row is of")
-	assert.Nil(t, (UsagePrices{}).of("embeddings"))
-	assert.Nil(t, (UsagePrices{Rerank: &price}).of("embeddings"), "the reranker's price is not the embeddings'")
-	assert.Nil(t, (UsagePrices{Embeddings: &price}).of("other"))
+	assert.Equal(t, []UsageSum{}, usageTotals(nil, "", usagePrices{}), "no rows: empty sums, never none")
+	assert.Equal(t, []UsageSum{}, usageTotals(rows, "2026-01-01", usagePrices{}), "a day no row is of")
+	assert.Nil(t, (usagePrices{}).of("embeddings"))
+	assert.Nil(t, (usagePrices{Rerank: &price}).of("embeddings"), "the reranker's price is not the embeddings'")
+	assert.Nil(t, (usagePrices{Embeddings: &price}).of("other"))
 }
 
 // The answer's order: the newest day first, and inside a day by role, kind, model and host.

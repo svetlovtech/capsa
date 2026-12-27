@@ -24,7 +24,7 @@ func imageUnembeddedReason(err error) (string, bool) {
 		return store.AssetUnembeddedType, true
 	case errors.Is(err, embed.ErrImageLarge):
 		return store.AssetUnembeddedLarge, true
-	case errors.Is(err, embed.ErrImageEmpty), errors.Is(err, ErrAssetBytes), errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, embed.ErrImageEmpty), errors.Is(err, errAssetBytes), errors.Is(err, store.ErrNotFound):
 		return store.AssetUnembeddedNoBytes, true
 	case embed.Classify(err) == embed.ClassRefused && !embed.Retryable(err):
 		return store.AssetUnembeddedRefused, true
@@ -44,7 +44,7 @@ func imageUnembeddedReason(err error) (string, bool) {
 // log line, an error or an answer: a path and a reason alone.
 func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, total *IndexResult) error {
 	if s.embed == nil {
-		return ErrNoEmbeddings
+		return errNoEmbeddings
 	}
 	ie, ok := embed.ImageEmbedderOf(s.embed)
 	if !ok {

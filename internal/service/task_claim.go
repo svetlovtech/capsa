@@ -263,7 +263,7 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 
 // ReleasedTask is a task given back: the task as it stands, and the note when the release carried
 // a handoff.
-type ReleasedTask struct {
+type releasedTask struct {
 	*ConceptView
 	// Note is the handoff, written with the release's version in one request.
 	// Absent when the release carried none or wrote no version.
@@ -285,7 +285,7 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 // store.MaxTaskNoteText characters after trimming, written in the SAME request as the release's version:
 // a refused release leaves no version, no note and no row, and a retry after another token claimed the
 // task cannot write over that claim.
-func (s *Service) ReleaseTaskWithHandoff(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*ReleasedTask, error) {
+func (s *Service) ReleaseTaskWithHandoff(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*releasedTask, error) {
 	text, err := handoffText(handoff)
 	if err != nil {
 		return nil, err
@@ -307,7 +307,7 @@ func handoffText(handoff string) (string, error) {
 }
 
 // releaseTaskWith is the release with or without a handoff: held, the write, the lease released after.
-func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*ReleasedTask, error) {
+func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, conceptPath, handoff string) (*releasedTask, error) {
 	b, repo, c, lease, err := s.held(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
@@ -323,13 +323,13 @@ func (s *Service) releaseTaskWith(ctx context.Context, tok *store.Token, slug, c
 // releaseHeld is the write of a release once held() has said the lease is the token's — a step of
 // its own, as closeHeld is, so that the guard can be tested against a claim that lands between the check
 // and the write.
-func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, handoff string) (*ReleasedTask, error) {
+func (s *Service) releaseHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, handoff string) (*releasedTask, error) {
 	v, res, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
 		auditAs(store.ActionTaskRelease, leaseDetail(lease)), withHandoff(handoff))
 	if err != nil {
 		return nil, err
 	}
-	return &ReleasedTask{ConceptView: v, Note: res.Note}, nil
+	return &releasedTask{ConceptView: v, Note: res.Note}, nil
 }
 
 // held resolves the bundle, the task and the lease the token holds on it: complete, fail and release

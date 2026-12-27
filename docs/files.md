@@ -290,7 +290,7 @@ type Source interface {
     // Changes answers at most n changes after the cursor and the cursor to keep.
     Changes(ctx context.Context, cursor string, n int) ([]Change, string, error)
     // Fetch answers the bytes and the facts; the stream is counted by the caller.
-    Fetch(ctx context.Context, ref Ref) (io.ReadCloser, Facts, error)
+    Fetch(ctx context.Context, ref Ref) (io.ReadCloser, facts, error)
 }
 ```
 
@@ -648,7 +648,7 @@ capability takes text alone, and the service asks through `embed.ImageEmbedderOf
 ```go
 // internal/embed
 type Modality uint8
-const (ModalityText Modality = 1 << iota; ModalityImage; ModalityDocument)
+const (ModalityText Modality = 1 << iota; ModalityImage; modalityDocument)
 type Image struct{ MediaType string; Data []byte }
 // ImageEmbedder is a Provider that embeds pictures too.
 Modalities() Modality

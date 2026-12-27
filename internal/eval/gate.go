@@ -14,7 +14,7 @@ import (
 )
 
 // GateSchema is the version of a gate file.
-const GateSchema = 1
+const gateSchema = 1
 
 // Gate is a gate written before the run it judges — the metric, the arm, the threshold and the
 // decision — so that a number is read by a line drawn before it was seen. `run --gate FILE` records the
@@ -45,7 +45,7 @@ type Gate struct {
 
 // GateRecord is what a run's JSON carries of the gate file it was run under: the gate as it was read
 // at the start, the file's base name and its SHA-256.
-type GateRecord struct {
+type gateRecord struct {
 	Gate
 	File   string `json:"file"`
 	SHA256 string `json:"sha256"`
@@ -53,14 +53,14 @@ type GateRecord struct {
 
 var (
 	// ErrNotGate: a file that is not a gate, or one that is not whole — no name, a metric that is not judged, no decision.
-	ErrNotGate = errors.New("capsa eval: not a gate file")
+	errNotGate = errors.New("capsa eval: not a gate file")
 	// ErrGateAnother: an after-document that was not run under this content of the gate file — it
 	// records another hash, or none.
-	ErrGateAnother = errors.New("capsa eval: the after document was not run under this gate file")
+	errGateAnother = errors.New("capsa eval: the after document was not run under this gate file")
 	// ErrGateAnotherArm: a gate written for an arm the after-document is not.
-	ErrGateAnotherArm = errors.New("capsa eval: the gate judges another arm")
+	errGateAnotherArm = errors.New("capsa eval: the gate judges another arm")
 	// ErrGateAnotherSet: a gate written for another question set than the split's.
-	ErrGateAnotherSet = errors.New("capsa eval: the gate is written for another set")
+	errGateAnotherSet = errors.New("capsa eval: the gate is written for another set")
 )
 
 // LoadGate reads a gate file and refuses one that is not whole. The file is hashed as it is read:
@@ -72,12 +72,12 @@ func LoadGate(path string) (*Gate, error) {
 	}
 	var g Gate
 	if err := json.Unmarshal(raw, &g); err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrNotGate, shapeError(filepath.Base(path), err).Error())
+		return nil, fmt.Errorf("%w: %s", errNotGate, shapeError(filepath.Base(path), err).Error())
 	}
 	sum := sha256.Sum256(raw)
 	g.path, g.sum = path, hex.EncodeToString(sum[:])
 	if err := g.whole(); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrNotGate, filepath.Base(path), err)
+		return nil, fmt.Errorf("%w: %s: %w", errNotGate, filepath.Base(path), err)
 	}
 	return &g, nil
 }
@@ -85,8 +85,8 @@ func LoadGate(path string) (*Gate, error) {
 // whole says whether the gate names everything a verdict needs.
 func (g *Gate) whole() error {
 	switch {
-	case g.Schema != GateSchema:
-		return fmt.Errorf("schema %d; this binary reads %d", g.Schema, GateSchema)
+	case g.Schema != gateSchema:
+		return fmt.Errorf("schema %d; this binary reads %d", g.Schema, gateSchema)
 	case g.Name == "":
 		return errors.New("no name")
 	case g.Set == "":
@@ -115,8 +115,8 @@ func countOfQuestions(v float64) bool {
 }
 
 // Record is what a run's JSON carries of the gate as read at its start.
-func (g *Gate) record() *GateRecord {
-	return &GateRecord{Gate: *g, File: filepath.Base(g.path), SHA256: g.sum}
+func (g *Gate) record() *gateRecord {
+	return &gateRecord{Gate: *g, File: filepath.Base(g.path), SHA256: g.sum}
 }
 
 // Sum is the SHA-256 of the file as it was read.
@@ -124,7 +124,7 @@ func (g *Gate) Sum() string { return g.sum }
 
 // armName is an arm as a gate file names it: the search mode asked and, when a reranker ordered
 // the answers, `+` and the reranker.
-func armName(a *Arm) string {
+func armName(a *arm) string {
 	name := a.Mode
 	if a.Reranker != "" {
 		name += "+" + a.Reranker
@@ -139,8 +139,8 @@ func armName(a *Arm) string {
 
 // GateVerdict is a gate file's judgement of a comparison: the file as the after-document recorded
 // it, the drop of its metric over the holdout and the verdict.
-type GateVerdict struct {
-	GateRecord
+type gateVerdict struct {
+	gateRecord
 	// Drop is the metric's drop over the holdout, in questions.
 	Drop       float64 `json:"drop_questions"`
 	Regression bool    `json:"regression"`
@@ -160,17 +160,17 @@ func (c *Comparison) Judge(g *Gate, split *Split, after *Scored) error {
 		if after.Gate != nil {
 			recorded = "the hash of another content of it"
 		}
-		return fmt.Errorf("%w: %s records %s", ErrGateAnother, c.After, recorded)
+		return fmt.Errorf("%w: %s records %s", errGateAnother, c.After, recorded)
 	}
 	if g.Set != split.Set {
-		return fmt.Errorf("%w: %s, and the split is %s's", ErrGateAnotherSet, g.Set, split.Set)
+		return fmt.Errorf("%w: %s, and the split is %s's", errGateAnotherSet, g.Set, split.Set)
 	}
 	if after.Arm == nil || armName(after.Arm) != g.Arm {
 		arm := "none"
 		if after.Arm != nil {
 			arm = armName(after.Arm)
 		}
-		return fmt.Errorf("%w: %s, and the after document is %s", ErrGateAnotherArm, g.Arm, arm)
+		return fmt.Errorf("%w: %s, and the after document is %s", errGateAnotherArm, g.Arm, arm)
 	}
 	hold := c.Holdout
 	drop := float64(hold.Drop.R5)
@@ -178,13 +178,13 @@ func (c *Comparison) Judge(g *Gate, split *Split, after *Scored) error {
 		drop = rounded(hold.Drop.MRR10, 3)
 	}
 	hold.MaxDrop, hold.Regression = g.MaxDrop, drop > g.MaxDrop
-	hold.Judged = &GateVerdict{GateRecord: *g.record(), Drop: drop, Regression: hold.Regression}
+	hold.Judged = &gateVerdict{gateRecord: *g.record(), Drop: drop, Regression: hold.Regression}
 	return nil
 }
 
 // gateText is the gate's verdict as a person reads it: its name, the verdict, the metric's drop on
 // the holdout, the threshold, and the decision written before the run.
-func (v *GateVerdict) Text() string {
+func (v *gateVerdict) Text() string {
 	state := "no regression"
 	if v.Regression {
 		state = "REGRESSION"

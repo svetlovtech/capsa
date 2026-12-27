@@ -89,7 +89,7 @@ func reviewAuditRows(t *testing.T, r store.Store) []store.AuditEntry {
 // source was written after it is one candidate, however many of its sources changed; a self-link, a deleted
 // target and an unchanged source are none; the page is bounded behind a path; a mark keeps the candidate out
 // for the revisions it was left on alone, and is written and cleared with its audit row.
-func Review(t *testing.T, newStore Factory) {
+func Review(t *testing.T, newStore factory) {
 	t.Helper()
 	at := time.Date(2026, 12, 15, 6, 30, 0, 0, time.UTC)
 	mark := func(t *testing.T, r store.Store, b *store.Bundle, path string, version int, sources []store.ReviewSource) error {

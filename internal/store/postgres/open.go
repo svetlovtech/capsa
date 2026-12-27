@@ -88,7 +88,7 @@ func OpenWithNotices(dsn string) (*sql.DB, error) {
 // ErrDatabaseName: a database's name is not as capsa writes one — 1 to 63 runes of a-z, 0-9 and _, a letter the
 // first: the server's own bound on a name (NAMEDATALEN less its end, PostgreSQL 17), and what a statement may carry
 // quoted with no other character to escape.
-var ErrDatabaseName = errors.New("is not a database's name: 1 to 63 runes of a-z, 0-9 and _, a letter the first")
+var errDatabaseName = errors.New("is not a database's name: 1 to 63 runes of a-z, 0-9 and _, a letter the first")
 
 // maxDatabaseName is the longest name a database takes: the server truncates an identifier to NAMEDATALEN - 1.
 const maxDatabaseName = 63
@@ -97,7 +97,7 @@ const maxDatabaseName = 63
 // name of a base's database (store.DatabaseName), which travels in no parameter.
 func checkDatabaseName(name string) error {
 	if name == "" || len(name) > maxDatabaseName || name[0] < 'a' || name[0] > 'z' || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-		return ErrDatabaseName
+		return errDatabaseName
 	}
 	return nil
 }

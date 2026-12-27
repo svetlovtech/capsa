@@ -64,7 +64,7 @@ func pageTools(text string) (found []string) {
 // TestPagesNameTheCatalogsTools holds the pages that say what the product has
 // to the catalog: a tool a page names is in it.
 func TestPagesNameTheCatalogsTools(t *testing.T) {
-	tools, _ := listedTools(t, allScopes, []string{GroupMemory, GroupTasks, GroupLint, GroupLiteral})
+	tools, _ := listedTools(t, allScopes, []string{groupMemory, GroupTasks, groupLint, GroupLiteral})
 	require.NotEmpty(t, tools.Tools)
 	known := map[string]bool{}
 	for _, tool := range tools.Tools {

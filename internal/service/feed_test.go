@@ -215,10 +215,10 @@ func TestOpenFeedRefusesABareInteger(t *testing.T) {
 	}{
 		{"a bare number names no log", &five, "", ErrFeedBareSince, nil},
 		{"a negative number names no log", &minus, "", ErrFeedBareSince, nil},
-		{"since beside cursor", &five, encoded, ErrFeedTwoCursors, nil},
-		{"a cursor that does not decode", nil, "bm90LWEtcG9zaXRpb24=", ErrBadFeedCursor, nil},
-		{"a cursor of another listing", nil, feedCursorText(`{"l":"list","p":[["",410]]}`), ErrBadFeedCursor, nil},
-		{"a cursor past its bound", nil, string(make([]byte, MaxFeedCursorBytes+1)), ErrBadFeedCursor, nil},
+		{"since beside cursor", &five, encoded, errFeedTwoCursors, nil},
+		{"a cursor that does not decode", nil, "bm90LWEtcG9zaXRpb24=", errBadFeedCursor, nil},
+		{"a cursor of another listing", nil, feedCursorText(`{"l":"list","p":[["",410]]}`), errBadFeedCursor, nil},
+		{"a cursor past its bound", nil, string(make([]byte, maxFeedCursorBytes+1)), errBadFeedCursor, nil},
 		{"0 is the beginning of every log", &zero, "", nil, &FeedPosition{}},
 		{"a position", nil, encoded, nil, &pos},
 		{"neither: the baseline at every head", nil, "", nil, nil},
@@ -273,7 +273,7 @@ func TestFeedPositionTravels(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := decodeFeedPosition(text)
-			require.ErrorIs(t, err, ErrBadFeedCursor)
+			require.ErrorIs(t, err, errBadFeedCursor)
 		})
 	}
 	// A name twice: the last entry stands.
@@ -311,10 +311,10 @@ func TestAPositionPastTheCursorBoundIsRefusedByTheEncoder(t *testing.T) {
 		p.set(strings.Repeat("d", 31)+strconv.Itoa(i), int64(1000+i))
 	}
 	cursor, err := p.encode()
-	require.ErrorIs(t, err, ErrFeedCursorBound)
+	require.ErrorIs(t, err, errFeedCursorBound)
 	assert.ErrorIs(t, err, ErrFeedRefusal, "a usage error on every door")
 	assert.Empty(t, cursor)
-	assert.ErrorContains(t, err, strconv.Itoa(MaxFeedCursorBytes)+" bytes")
+	assert.ErrorContains(t, err, strconv.Itoa(maxFeedCursorBytes)+" bytes")
 	assert.ErrorContains(t, err, "150 logs")
 
 	// Under the bound the cursor travels both ways.
@@ -324,7 +324,7 @@ func TestAPositionPastTheCursorBoundIsRefusedByTheEncoder(t *testing.T) {
 	}
 	cursor, err = p.encode()
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(cursor), MaxFeedCursorBytes)
+	assert.LessOrEqual(t, len(cursor), maxFeedCursorBytes)
 	back, err := decodeFeedPosition(cursor)
 	require.NoError(t, err)
 	assert.Equal(t, p.places, back.places)
@@ -436,9 +436,9 @@ func TestOneLogSinceReadsACursorAsTheLogsNumber(t *testing.T) {
 	assert.Nil(t, since)
 
 	_, err = oneLogSince(&five, encoded)
-	require.ErrorIs(t, err, ErrFeedTwoCursors)
+	require.ErrorIs(t, err, errFeedTwoCursors)
 	_, err = oneLogSince(nil, "bm90LWEtcG9zaXRpb24")
-	require.ErrorIs(t, err, ErrBadFeedCursor)
+	require.ErrorIs(t, err, errBadFeedCursor)
 }
 
 // A page over several logs carries each row's log — the database's name — beside its number, which is its own

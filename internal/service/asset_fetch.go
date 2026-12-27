@@ -99,7 +99,7 @@ func sameInstant(x, y *time.Time) bool {
 	return x.Equal(*y)
 }
 
-// openStored is the file store's stream under a hash: a blob the store holds not is ErrAssetBytes, named by
+// openStored is the file store's stream under a hash: a blob the store holds not is errAssetBytes, named by
 // the asset's path; the store's own failure is itself.
 func (s *Service) openStored(ctx context.Context, fs filestore.Store, sha256, path string) (io.ReadCloser, error) {
 	rc, err := fs.Open(ctx, sha256)
@@ -107,7 +107,7 @@ func (s *Service) openStored(ctx context.Context, fs filestore.Store, sha256, pa
 	case err == nil:
 		return rc, nil
 	case errors.Is(err, store.ErrNotFound):
-		return nil, fmt.Errorf("%w: the store holds nothing under the hash of the asset %s", ErrAssetBytes, path)
+		return nil, fmt.Errorf("%w: the store holds nothing under the hash of the asset %s", errAssetBytes, path)
 	default:
 		return nil, fmt.Errorf("open asset: the store: %w", err)
 	}

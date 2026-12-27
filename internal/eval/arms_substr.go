@@ -21,20 +21,20 @@ import (
 
 const (
 	// ArmSubstring is the name `--arm` takes.
-	ArmSubstring = "substr"
-	// ArmSubstringRare is ArmSubstring over the needles few chunks carry: one whose lookup answers
+	armSubstring = "substr"
+	// ArmSubstringRare is armSubstring over the needles few chunks carry: one whose lookup answers
 	// SubstrRare chunks or more is a word of the corpus, not an identifier, and lends the arm nothing.
-	ArmSubstringRare = "substr-rare"
-	// ArmSubstringFew is ArmSubstring over the needles that few concepts carry: one whose literal
-	// matches lie in more than SubstrFewConcepts concepts is a word of the corpus, not an identifier.
+	armSubstringRare = "substr-rare"
+	// ArmSubstringFew is armSubstring over the needles that few concepts carry: one whose literal
+	// matches lie in more than substrFewConcepts concepts is a word of the corpus, not an identifier.
 	// Counted by concepts, not chunks: a needle of the identifier set sits in a median of fifteen sections.
-	ArmSubstringFew = "substr-few"
+	armSubstringFew = "substr-few"
 	// SubstrFewConcepts is how many concepts at most carry an identifier for
 	// the few arm — the identifier set's own bound (one to three).
-	SubstrFewConcepts = 3
+	substrFewConcepts = 3
 	// SubstrMode is the mode a re-ranked answer is recorded under, as the
 	// service records `vector+rerank`.
-	SubstrMode = "fts+substr"
+	substrMode = "fts+substr"
 	// SubstrRare is how many chunks at most carry an identifier for the rare
 	// arm; the lookup is asked for one more than it.
 	SubstrRare = 16
@@ -45,14 +45,14 @@ const (
 )
 
 // ErrNoLiteral: the arm without the engine's literal lookup.
-var ErrNoLiteral = errors.New("capsa eval: --arm substr needs the engine's literal lookup, and none is given")
+var errNoLiteral = errors.New("capsa eval: --arm substr needs the engine's literal lookup, and none is given")
 
 // Literal is where the arm reads the engine's literal matches from: the chunks whose text carries
 // needle, whatever the case (the store's word search matches a chunk's text whole).
 type Literal func(ctx context.Context, needle string) ([]store.Hit, error)
 
 // SubstrArms is every substring arm `--arm` takes.
-var SubstrArms = []string{ArmSubstring, ArmSubstringRare, ArmSubstringFew}
+var SubstrArms = []string{armSubstring, armSubstringRare, armSubstringFew}
 
 // IsSubstring says whether an arm name is the substring arm's.
 func IsSubstring(name string) bool { return slices.Contains(SubstrArms, name) }
@@ -250,7 +250,7 @@ func splitByLiteral(answer []service.Hit, count map[string]int) (held, rest []se
 // back to another mode — re-ranked by the literal matches of its needles.
 func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, arm string, lookup Literal) (*service.Result, error) {
 	if lookup == nil {
-		return nil, ErrNoLiteral
+		return nil, errNoLiteral
 	}
 	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
 	if err != nil {
@@ -258,7 +258,7 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 	}
 	if res.Mode != ModeFTS {
 		// The reason names no query.
-		return nil, fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
+		return nil, fmt.Errorf("%w: the words answered as %s", errLegFellBack, res.Mode)
 	}
 	matches, err := literalMatchesOf(ctx, text, arm, lookup)
 	if err != nil {
@@ -267,7 +267,7 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 	if len(matches) == 0 {
 		return res, nil
 	}
-	return &service.Result{Mode: SubstrMode, Hits: rankSubstring(res.Hits, matches)}, nil
+	return &service.Result{Mode: substrMode, Hits: rankSubstring(res.Hits, matches)}, nil
 }
 
 // literalMatchesOf is the literal lookup's chunks for a question's needles, kept by the arm
@@ -293,10 +293,10 @@ func literalMatchesOf(ctx context.Context, text, arm string, lookup Literal) ([]
 // leftOut says whether the arm leaves a needle's matches out of the re-rank.
 func leftOut(m []store.Hit, arm string) bool {
 	switch {
-	case arm == ArmSubstringRare && len(m) >= SubstrRare:
+	case arm == armSubstringRare && len(m) >= SubstrRare:
 		// a word of the corpus, however it is written
 		return true
-	case arm == ArmSubstringFew && len(conceptsOf(m)) > SubstrFewConcepts:
+	case arm == armSubstringFew && len(conceptsOf(m)) > substrFewConcepts:
 		// carried by more concepts than an identifier of the set
 		return true
 	default:

@@ -87,7 +87,7 @@ func TestAnImportThatChangesNothingWritesNoRow(t *testing.T) {
 		require.NoError(t, err)
 		want := ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: st.Pending, Lint: st.Lint, Complete: true}
 		if prune {
-			want.Prune = &PruneOutcome{Of: 2}
+			want.Prune = &pruneOutcome{Of: 2}
 		}
 		assert.Equal(t, want, *st, "the numbers are what any run prints")
 		assertImportRows(t, svc, repo, 1)
@@ -199,7 +199,7 @@ func TestAnUnchangedImportLeavesADeltaExportEmpty(t *testing.T) {
 	before := mtimesOf(t, mirror)
 	d, err := svc.ExportBundleSince(t.Context(), "smoke", mirror, next, true)
 	require.NoError(t, err)
-	assert.Equal(t, ExportDelta{Since: next, Cursor: next}, *d, "an empty window: the import is no row")
+	assert.Equal(t, exportDelta{Since: next, Cursor: next}, *d, "an empty window: the import is no row")
 	for rel, at := range before {
 		assert.Equal(t, at, modTime(t, filepath.Join(mirror, rel)), "%s is not written", rel)
 	}

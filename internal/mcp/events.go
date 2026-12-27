@@ -29,7 +29,7 @@ const (
 	eventsExtension = "io.modelcontextprotocol/events"
 	// EventMemoryChanged is the one event type capsa sends: one occurrence a
 	// row of the change feed, identifiers only.
-	EventMemoryChanged = "memory.changed"
+	eventMemoryChanged = "memory.changed"
 	// resultComplete: every result of the extension says it is complete.
 	resultComplete = "complete"
 	// heartbeatInterval is how often a stream at rest is sent a heartbeat,
@@ -132,7 +132,7 @@ type eventsPollResult struct {
 // memoryChanged is the one event type capsa sends, by both modes.
 func memoryChanged() eventDescriptor {
 	return eventDescriptor{
-		Name:        EventMemoryChanged,
+		Name:        eventMemoryChanged,
 		Description: "A concept, a task or a bundle of the knowledge changed: one occurrence a row of the change feed, as memory_changes lists it. Identifiers only, never content.",
 		Delivery:    []string{"poll", "push"},
 		InputSchema: json.RawMessage(memoryChangedInput), PayloadSchema: json.RawMessage(memoryChangedPayload),
@@ -162,7 +162,7 @@ func (s *Server) poll(ctx context.Context, in *eventsPollParams) (*eventsPollRes
 	if tok == nil || !tok.HasScope(store.ScopeRead) {
 		return nil, eventsError(codeForbidden, map[string]string{"reason": "read scope"})
 	}
-	if in.Name != EventMemoryChanged {
+	if in.Name != eventMemoryChanged {
 		return nil, eventsError(codeNotFound, map[string]string{"kind": "event"})
 	}
 	since, cursor, err := pollCursor(in.Cursor)
@@ -267,7 +267,7 @@ func occurrenceOf(c *service.Change, overLogs bool) eventOccurrence {
 		id = c.Log + eventLogSeparator + id
 	}
 	return eventOccurrence{
-		EventID: id, Name: EventMemoryChanged,
+		EventID: id, Name: eventMemoryChanged,
 		Timestamp: c.At.UTC().Format(time.RFC3339Nano), Data: *c,
 	}
 }

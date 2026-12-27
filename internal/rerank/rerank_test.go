@@ -75,9 +75,9 @@ func TestNewAndAPIForHost(t *testing.T) {
 	require.Error(t, err, "voyage names its model")
 
 	cases := map[string]API{
-		"https://openrouter.ai/api/v1": APIGeneric,
-		"https://api.jina.ai/v1":       APIGeneric,
-		"http://127.0.0.1:8080/v1":     APIGeneric,
+		"https://openrouter.ai/api/v1": aPIGeneric,
+		"https://api.jina.ai/v1":       aPIGeneric,
+		"http://127.0.0.1:8080/v1":     aPIGeneric,
 		urlVoyage:                      APIVoyage,
 		urlCohere:                      APICohere,
 	}
@@ -88,8 +88,8 @@ func TestNewAndAPIForHost(t *testing.T) {
 		assert.Equal(t, "rerank:m", p.Name())
 	}
 	assert.Equal(t, APICohere, APIForHost("https://API.Cohere.AI/v2"), "any case, either domain")
-	assert.Equal(t, APIGeneric, APIForHost("https://voyageai.com.evil.example/v1"), "a suffix is a host suffix, not a string one: evil.example")
-	assert.Equal(t, APIGeneric, APIForHost("tei:8080"), "no host to tell")
+	assert.Equal(t, aPIGeneric, APIForHost("https://voyageai.com.evil.example/v1"), "a suffix is a host suffix, not a string one: evil.example")
+	assert.Equal(t, aPIGeneric, APIForHost("tei:8080"), "no host to tell")
 }
 
 // A provider is recognised by its domain only: the host itself or a subdomain of it. A look-alike that merely ends
@@ -107,17 +107,17 @@ func TestAPIForHostMatchesOnADomainBoundary(t *testing.T) {
 		"https://Cohere.com:8443":                 APICohere,
 		"https://dashboard.api.cohere.com/rerank": APICohere,
 		// look-alikes: the name is the end of the string, not of the domain
-		"https://notvoyageai.com/v1":           APIGeneric,
-		"https://api.notvoyageai.com/v1":       APIGeneric,
-		"https://voyageai.com.evil.example/v1": APIGeneric,
-		"https://evil-voyageai.com/v1":         APIGeneric,
-		"https://fakevoyageai.com:443/v1":      APIGeneric,
-		"https://notcohere.com/v2":             APIGeneric, // "not" + cohere.com
-		"https://cohere.com.evil.example/v2":   APIGeneric,
-		"https://xcohere.ai":                   APIGeneric,
+		"https://notvoyageai.com/v1":           aPIGeneric,
+		"https://api.notvoyageai.com/v1":       aPIGeneric,
+		"https://voyageai.com.evil.example/v1": aPIGeneric,
+		"https://evil-voyageai.com/v1":         aPIGeneric,
+		"https://fakevoyageai.com:443/v1":      aPIGeneric,
+		"https://notcohere.com/v2":             aPIGeneric, // "not" + cohere.com
+		"https://cohere.com.evil.example/v2":   aPIGeneric,
+		"https://xcohere.ai":                   aPIGeneric,
 		// nobody in particular
-		"https://127.0.0.1:8080/v1":    APIGeneric,
-		"https://tei.internal:8080/v1": APIGeneric,
+		"https://127.0.0.1:8080/v1":    aPIGeneric,
+		"https://tei.internal:8080/v1": aPIGeneric,
 	}
 	for base, want := range cases {
 		assert.Equal(t, want, APIForHost(base), base)

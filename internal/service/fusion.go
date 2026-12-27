@@ -6,11 +6,11 @@ import (
 	"slices"
 )
 
-// RRFK is the k of the reciprocal-rank fusion: a rank's share is 1 / (RRFK + rank).
-const RRFK = 60
+// RRFK is the k of the reciprocal-rank fusion: a rank's share is 1 / (rRFK + rank).
+const rRFK = 60
 
-// FuseRRF fuses the two legs' ranked answers by reciprocal-rank fusion at k = RRFK, keyed by
-// the chunk `keyOf` names: a chunk's score is 1 / (RRFK + rank) summed over the legs that
+// FuseRRF fuses the two legs' ranked answers by reciprocal-rank fusion at k = rRFK, keyed by
+// the chunk `keyOf` names: a chunk's score is 1 / (rRFK + rank) summed over the legs that
 // found it, each rank one-based in its leg; a tie keeps the vector leg's rank, then the word
 // leg's, and a full tie keeps the legs' own order. It answers the entries in the fused order,
 // best first, with their fused scores beside them. One copy: the benchmark's rrf-60 arm
@@ -61,7 +61,7 @@ func rrfScore(ranks ...int) float64 {
 	s := 0.0
 	for _, r := range ranks {
 		if r > 0 {
-			s += 1 / (RRFK + float64(r))
+			s += 1 / (rRFK + float64(r))
 		}
 	}
 	return s

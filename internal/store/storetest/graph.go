@@ -12,7 +12,7 @@ import (
 
 // Graph is the suite's read of a bundle's whole link graph: every concept in path order with the count of its chunks
 // and its links in and out, each link once, and the near edges of the model when a view asks for them.
-func Graph(t *testing.T, factory Factory) {
+func Graph(t *testing.T, factory factory) {
 	t.Helper()
 	t.Run("the stars and the lines", func(t *testing.T) { graphStarsAndLines(t, factory(t)) })
 	t.Run("the near edges are answered when asked", func(t *testing.T) { graphNearWhenAsked(t, factory(t)) })

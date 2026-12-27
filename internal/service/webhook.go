@@ -42,7 +42,7 @@ func mintWebhookSecret() (string, error) {
 
 // WebhookEvent is the body of a post: the feed's own row and nothing more. Identifiers alone — never a title, a
 // body, a query or a secret — and every key stands, empty or not, so a receiver reads one shape.
-type WebhookEvent struct {
+type webhookEvent struct {
 	Cursor  int64     `json:"cursor"`
 	At      time.Time `json:"at"`
 	Kind    string    `json:"kind"`
@@ -54,9 +54,9 @@ type WebhookEvent struct {
 
 // The three headers of a post.
 const (
-	HeaderWebhookEvent     = "X-Capsa-Event"
-	HeaderWebhookTimestamp = "X-Capsa-Timestamp"
-	HeaderWebhookSignature = "X-Capsa-Signature"
+	headerWebhookEvent     = "X-Capsa-Event"
+	headerWebhookTimestamp = "X-Capsa-Timestamp"
+	headerWebhookSignature = "X-Capsa-Signature"
 )
 
 // signWebhook is the value of X-Capsa-Signature: `sha256=` and the hex of the HMAC-SHA256 over

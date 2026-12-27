@@ -18,8 +18,8 @@ import (
 func TestParseGroupsHoldsCore(t *testing.T) {
 	for in, want := range map[string][]string{
 		"":         AllGroups,
-		GroupTasks: {GroupMemory, GroupTasks},
-		GroupCore:  {GroupCore},
+		GroupTasks: {groupMemory, GroupTasks},
+		groupCore:  {groupCore},
 	} {
 		got, err := parseGroups(in)
 		require.NoError(t, err, "%q", in)
@@ -30,7 +30,7 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 	require.ErrorContains(t, err, `unknown tool group "CORE"`)
 	got, err := parseGroups("memory, core")
 	require.NoError(t, err)
-	assert.Equal(t, []string{GroupCore, GroupMemory}, got, "both are kept as written: the meet reads core within memory")
+	assert.Equal(t, []string{groupCore, groupMemory}, got, "both are kept as written: the meet reads core within memory")
 	// The service's names for a token's groups are the server's.
 	assert.ElementsMatch(t, groupNames, service.TokenGroups())
 	assert.Len(t, groupNames, len(AllGroups)+2) // beside the default groups: core, and literal — the one that is off by default
@@ -41,7 +41,7 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 // are the groups normalizeGroups has on, in the order of TokenGroups, which is not a parsed list's.
 func TestServiceNamesTheGroupsTheServerHasOn(t *testing.T) {
 	rank := func(name string) int { return slices.Index(service.TokenGroups(), name) }
-	for _, list := range [][]string{{GroupTasks}, {GroupLiteral}, {GroupCore}, {GroupCore, GroupTasks}, nil} {
+	for _, list := range [][]string{{GroupTasks}, {GroupLiteral}, {groupCore}, {groupCore, GroupTasks}, nil} {
 		svc := service.New(nil, nil, nil, service.Config{Tools: list})
 		named := svc.Tokens().ToolGroups()
 		assert.ElementsMatch(t, normalizeGroups(list), named, "%v", list)
@@ -66,13 +66,13 @@ func TestGroupsMet(t *testing.T) {
 	for name, c := range map[string]struct{ installation, token, want string }{
 		"a token without the field sees the installation's":  {groupsMemoryTasks, "", groupsMemoryTasks},
 		"on every group, nothing given":                      {"", "", "lint,memory,tasks"},
-		"core narrows memory to its tools":                   {"", GroupCore, GroupCore},
+		"core narrows memory to its tools":                   {"", groupCore, groupCore},
 		"core with a group":                                  {"", " core,tasks ", groupsCoreTasks},
-		"core is within memory":                              {"", "core,memory", GroupMemory},
-		"a group the installation leaves out is on no token": {groupsMemoryTasks, "core,literal", GroupCore},
+		"core is within memory":                              {"", "core,memory", groupMemory},
+		"a group the installation leaves out is on no token": {groupsMemoryTasks, "core,literal", groupCore},
 		"one both hold":                                      {groupsMemoryTasks, groupsCoreTasks, groupsCoreTasks},
-		"the installation's core and the token's memory":     {GroupCore, "memory,lint", GroupCore},
-		"an installation of core alone":                      {GroupCore, "", GroupCore},
+		"the installation's core and the token's memory":     {groupCore, "memory,lint", groupCore},
+		"an installation of core alone":                      {groupCore, "", groupCore},
 		"every group on both sides":                          {"", "tasks,lint,memory", "lint,memory,tasks"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -81,12 +81,12 @@ func TestGroupsMet(t *testing.T) {
 			met := normalizeGroups(server).met(list(c.token))
 			assert.Equal(t, c.want, strings.Join(met, ","))
 			// A set always holds memory or core: a token is never shown nothing.
-			assert.True(t, met.has(GroupMemory) || met.has(GroupCore), "%v", met)
+			assert.True(t, met.has(groupMemory) || met.has(groupCore), "%v", met)
 		})
 	}
 	// A stored list that names nothing the installation holds leaves the
 	// core tools — the least a token is shown.
-	assert.Equal(t, groups{GroupCore}, groups{GroupMemory}.met([]string{"bogus"}))
+	assert.Equal(t, groups{groupCore}, groups{groupMemory}.met([]string{"bogus"}))
 }
 
 // A token's own tool groups narrow its catalog: the installation's groups
@@ -95,9 +95,9 @@ func TestGroupsMet(t *testing.T) {
 // the hash of memory_whoami is the token's catalog's.
 func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 	f := newFixture(t)
-	plain, lean, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, GroupTasks})
+	plain, lean, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{groupCore, GroupTasks})
 	require.NoError(t, err)
-	assert.Equal(t, []string{GroupCore, GroupTasks}, lean.ToolGroups)
+	assert.Equal(t, []string{groupCore, GroupTasks}, lean.ToolGroups)
 	core := []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryEdit, toolMemoryStore}
 	tasks := []string{toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote}
 	e := f.endpoint(t, plain)
@@ -113,7 +113,7 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 
 	// The scopes still take their tools away: a read token given core is
 	// shown three tools, and a write is refused by its scope — not by a group.
-	readPlain, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "reader-lean", []string{store.ScopeRead}, nil, []string{GroupCore})
+	readPlain, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "reader-lean", []string{store.ScopeRead}, nil, []string{groupCore})
 	require.NoError(t, err)
 	reader := f.endpoint(t, readPlain)
 	assert.Equal(t, []string{toolMemorySearch, toolMemoryGet, toolMemoryLinks, toolMemoryWhoami}, mustNames(t, reader))
@@ -124,9 +124,9 @@ func TestTokenGroupsNarrowTheCatalog(t *testing.T) {
 
 	// The installation's groups are met with the token's: a group the
 	// installation leaves out is on no token's listing.
-	srv := New(f.svc, &Options{Version: testVersion, Groups: []string{GroupMemory, GroupTasks}})
+	srv := New(f.svc, &Options{Version: testVersion, Groups: []string{groupMemory, GroupTasks}})
 	assert.Equal(t, slices.Concat(core, tasks, []string{toolMemoryWhoami}), mustNames(t, f.served(t, srv, plain)))
-	literalPlain, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "literal-lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{GroupCore, "literal"})
+	literalPlain, _, err := f.svc.Tokens().CreateTokenWithGroups(t.Context(), testCompany, "literal-lean", []string{store.ScopeRead, store.ScopeWrite}, nil, []string{groupCore, "literal"})
 	require.NoError(t, err)
 	assert.Equal(t, slices.Concat(core, []string{toolMemoryWhoami}), mustNames(t, f.served(t, srv, literalPlain)), "the installation holds no literal search: core alone is left")
 

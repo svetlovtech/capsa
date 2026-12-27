@@ -16,12 +16,12 @@ import (
 )
 
 // AHome answers the home's store, its connection string and the opener of a database of the same server.
-type AHome func(tb testing.TB) (store.Store, string, store.OpenDatabase)
+type aHome func(tb testing.TB) (store.Store, string, store.OpenDatabase)
 
 // BaseMove runs the suite of a move. The move's row stands in both logs under ONE number — the home's next at the
 // move, read under the audit's lock there and given to the row the base's database writes — so a cursor of either
 // log goes on from the move, and the next write of each log takes its own one past it.
-func BaseMove(t *testing.T, home AHome) {
+func BaseMove(t *testing.T, home aHome) {
 	t.Helper()
 
 	t.Run("a moved base's row stands in both logs under one number", func(t *testing.T) {

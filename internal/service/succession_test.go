@@ -107,70 +107,70 @@ func TestSuccessionWalk(t *testing.T) {
 	}{
 		{name: "an old name leads to the current rule in two steps", start: "a",
 			nodes: map[string]*fakeNode{"a": deprecated("a", "/b.md"), "b": deprecated("b", "/c.md"), "c": current("c")},
-			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{
 				{Path: "a", Status: "deprecated", Version: 1, To: "b"},
 				{Path: "b", Status: "deprecated", Version: 1, To: "c"},
-			}, Successor: &SuccessionConcept{Path: "c", Status: "stable", Version: 3}},
+			}, Successor: &successionConcept{Path: "c", Status: "stable", Version: 3}},
 			wantReads: 3},
 		{name: "two competing replacements name no successor and list both ways", start: "old", nodes: competing,
-			want: &Succession{Path: "old", Status: "deprecated", Version: 2, Steps: []SuccessionStep{}, Stop: SuccessionStopTwoWays,
-				Ways: []SuccessionConcept{{Path: "c", Status: "stable", Version: 3}, {Path: "b", Status: "stable", Version: 3}}},
+			want: &Succession{Path: "old", Status: "deprecated", Version: 2, Steps: []successionStep{}, Stop: successionStopTwoWays,
+				Ways: []successionConcept{{Path: "c", Status: "stable", Version: 3}, {Path: "b", Status: "stable", Version: 3}}},
 			wantReads: 4},
 		{name: "a naming over the versions that the base no longer holds is no second way", start: "old",
 			nodes: map[string]*fakeNode{"old": deprecated("old", "/c.md", "/gone.md"), "c": current("c")},
-			want: &Succession{Path: "old", Status: "deprecated", Version: 2, Steps: []SuccessionStep{
+			want: &Succession{Path: "old", Status: "deprecated", Version: 2, Steps: []successionStep{
 				{Path: "old", Status: "deprecated", Version: 2, To: "c"},
-			}, Successor: &SuccessionConcept{Path: "c", Status: "stable", Version: 3}},
+			}, Successor: &successionConcept{Path: "c", Status: "stable", Version: 3}},
 			wantReads: 4},
 		{name: "a second way the caller is not given is counted and never named", start: "old",
 			nodes:  map[string]*fakeNode{"old": deprecated("old", "/c.md", "/hidden-way.md"), "c": current("c")},
 			hidden: map[string]bool{"hidden-way": true},
-			want: &Succession{Path: "old", Status: "deprecated", Version: 2, Steps: []SuccessionStep{}, Stop: SuccessionStopTwoWays,
-				Ways: []SuccessionConcept{{Path: "c", Status: "stable", Version: 3}}},
+			want: &Succession{Path: "old", Status: "deprecated", Version: 2, Steps: []successionStep{}, Stop: successionStopTwoWays,
+				Ways: []successionConcept{{Path: "c", Status: "stable", Version: 3}}},
 			notNamed:  []string{"hidden-way"},
 			wantReads: 4},
 		{name: "a name written without a leading slash resolves from the concept's directory", start: "old/name",
 			nodes: map[string]*fakeNode{"old/name": relative, "old/renamed": current("old/renamed")},
-			want: &Succession{Path: "old/name", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+			want: &Succession{Path: "old/name", Status: "deprecated", Version: 1, Steps: []successionStep{
 				{Path: "old/name", Status: "deprecated", Version: 1, To: "old/renamed"},
-			}, Successor: &SuccessionConcept{Path: "old/renamed", Status: "stable", Version: 3}},
+			}, Successor: &successionConcept{Path: "old/renamed", Status: "stable", Version: 3}},
 			wantReads: 2},
 		{name: "a target the caller is not given ends the walk, and nothing of it is named", start: "a",
 			nodes:     map[string]*fakeNode{"a": deprecated("a", "/hidden.md"), "hidden": deprecated("hidden", "/rule.md")},
 			hidden:    map[string]bool{"hidden": true},
-			want:      &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{}, Stop: SuccessionStopRestricted},
+			want:      &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{}, Stop: successionStopRestricted},
 			notNamed:  []string{"hidden"},
 			wantReads: 2},
 		{name: "a chain that closes on a concept already met is a cycle", start: "a",
 			nodes: map[string]*fakeNode{"a": deprecated("a", "/b.md"), "b": deprecated("b", "/c.md"), "c": deprecated("c", "/a.md")},
-			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{
 				{Path: "a", Status: "deprecated", Version: 1, To: "b"},
 				{Path: "b", Status: "deprecated", Version: 1, To: "c"},
 				{Path: "c", Status: "deprecated", Version: 1, To: "a"},
-			}, Stop: SuccessionStopCycle},
+			}, Stop: successionStopCycle},
 			wantReads: 4},
 		{name: "a self-reference is a cycle of one", start: "a",
 			nodes: map[string]*fakeNode{"a": deprecated("a", "/a.md")},
-			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{
 				{Path: "a", Status: "deprecated", Version: 1, To: "a"},
-			}, Stop: SuccessionStopCycle},
+			}, Stop: successionStopCycle},
 			wantReads: 2},
 		{name: "a target the base no longer holds is missing", start: "a",
 			nodes: map[string]*fakeNode{"a": deprecated("a", "/gone.md")},
-			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+			want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{
 				{Path: "a", Status: "deprecated", Version: 1, To: "gone"},
-			}, Stop: SuccessionStopMissing},
+			}, Stop: successionStopMissing},
 			wantReads: 2},
 		{name: "a deprecated concept that names nothing stops there", start: "a",
 			nodes:     map[string]*fakeNode{"a": deprecated("a", "")},
-			want:      &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{}, Stop: SuccessionStopNone},
+			want:      &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{}, Stop: successionStopNone},
 			wantReads: 1},
 		{name: "a name outside the bundle names nothing", start: "a",
 			nodes:     map[string]*fakeNode{"a": deprecated("a", "https://example.com/rule.md")},
-			want:      &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{}, Stop: SuccessionStopNone},
+			want:      &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{}, Stop: successionStopNone},
 			wantReads: 1},
 		{name: "a chain of twelve is walked eight steps and then is unbounded", start: "c0", nodes: line(12),
-			want: &Succession{Path: "c0", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+			want: &Succession{Path: "c0", Status: "deprecated", Version: 1, Steps: []successionStep{
 				{Path: "c0", Status: "deprecated", Version: 1, To: "c1"},
 				{Path: "c1", Status: "deprecated", Version: 1, To: "c2"},
 				{Path: "c2", Status: "deprecated", Version: 1, To: "c3"},
@@ -179,10 +179,10 @@ func TestSuccessionWalk(t *testing.T) {
 				{Path: "c5", Status: "deprecated", Version: 1, To: "c6"},
 				{Path: "c6", Status: "deprecated", Version: 1, To: "c7"},
 				{Path: "c7", Status: "deprecated", Version: 1, To: "c8"},
-			}, Stop: SuccessionStopUnbounded},
+			}, Stop: successionStopUnbounded},
 			wantReads: 9},
 		{name: "a current concept gains nothing", start: "rule", nodes: map[string]*fakeNode{"rule": current("rule")},
-			want:      &Succession{Path: "rule", Status: "stable", Version: 3, Steps: []SuccessionStep{}, Stop: SuccessionStopCurrent},
+			want:      &Succession{Path: "rule", Status: "stable", Version: 3, Steps: []successionStep{}, Stop: successionStopCurrent},
 			wantReads: 1},
 	}
 	for _, tc := range cases {
@@ -210,20 +210,20 @@ func TestSuccessionHistoryIsReadToItsEnd(t *testing.T) {
 	}{
 		{name: "the oldest version named another concept, under eight versions naming the same one",
 			older: append(repeated("/b.md", 8), "/c.md"),
-			want: &Succession{Path: "a", Status: "deprecated", Version: 10, Steps: []SuccessionStep{}, Stop: SuccessionStopTwoWays,
-				Ways: []SuccessionConcept{{Path: "b", Status: "stable", Version: 3}, {Path: "c", Status: "stable", Version: 3}}},
+			want: &Succession{Path: "a", Status: "deprecated", Version: 10, Steps: []successionStep{}, Stop: successionStopTwoWays,
+				Ways: []successionConcept{{Path: "b", Status: "stable", Version: 3}, {Path: "c", Status: "stable", Version: 3}}},
 			wantReads: 12},
 		{name: "the same over more versions than one page holds",
 			older: append(repeated("/b.md", 16), "/c.md"),
-			want: &Succession{Path: "a", Status: "deprecated", Version: 18, Steps: []SuccessionStep{}, Stop: SuccessionStopTwoWays,
-				Ways: []SuccessionConcept{{Path: "b", Status: "stable", Version: 3}, {Path: "c", Status: "stable", Version: 3}}},
+			want: &Succession{Path: "a", Status: "deprecated", Version: 18, Steps: []successionStep{}, Stop: successionStopTwoWays,
+				Ways: []successionConcept{{Path: "b", Status: "stable", Version: 3}, {Path: "c", Status: "stable", Version: 3}}},
 			wantReads: 20},
 		{name: "a history the bound stops before its end names no successor",
 			older: append(repeated("/b.md", 30), "/c.md"),
-			want: &Succession{Path: "a", Status: "deprecated", Version: 32, Steps: []SuccessionStep{
+			want: &Succession{Path: "a", Status: "deprecated", Version: 32, Steps: []successionStep{
 				{Path: "a", Status: "deprecated", Version: 32, To: "b"},
-			}, Stop: SuccessionStopUnbounded},
-			wantReads: MaxSuccessionReads},
+			}, Stop: successionStopUnbounded},
+			wantReads: maxSuccessionReads},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nodes := map[string]*fakeNode{"a": deprecated("a", "/b.md", tc.older...), "b": current("b"), "c": current("c")}
@@ -247,8 +247,8 @@ func TestSuccessionBoundOfReads(t *testing.T) {
 		ways      int
 		wantReads int
 	}{
-		{count: 15, stop: SuccessionStopTwoWays, ways: 16, wantReads: MaxSuccessionReads},
-		{count: 16, stop: SuccessionStopUnbounded, wantReads: MaxSuccessionReads},
+		{count: 15, stop: successionStopTwoWays, ways: 16, wantReads: maxSuccessionReads},
+		{count: 16, stop: successionStopUnbounded, wantReads: maxSuccessionReads},
 	} {
 		t.Run(fmt.Sprintf("%d others", others.count), func(t *testing.T) {
 			nodes := map[string]*fakeNode{"b": current("b")}
@@ -286,11 +286,11 @@ func TestSuccessionStepKeptWhenTheTargetIsNotRead(t *testing.T) {
 	src := &successionFake{nodes: nodes}
 	got, err := walkSuccession(context.Background(), src, "c0")
 	require.NoError(t, err)
-	assert.Equal(t, &Succession{Path: "c0", Status: "deprecated", Version: 17, Steps: []SuccessionStep{
+	assert.Equal(t, &Succession{Path: "c0", Status: "deprecated", Version: 17, Steps: []successionStep{
 		{Path: "c0", Status: "deprecated", Version: 17, To: "c1"},
 		{Path: "c1", Status: "deprecated", Version: 1},
-	}, Stop: SuccessionStopUnbounded}, got)
-	assert.Equal(t, MaxSuccessionReads, src.reads, "reads")
+	}, Stop: successionStopUnbounded}, got)
+	assert.Equal(t, maxSuccessionReads, src.reads, "reads")
 }
 
 // TestSuccessionNamingCountsFromADeprecatedVersion: superseded_by has its meaning with status: deprecated. A
@@ -301,11 +301,11 @@ func TestSuccessionNamingCountsFromADeprecatedVersion(t *testing.T) {
 		status string
 		want   *Succession
 	}{
-		{status: okf.StatusStable, want: &Succession{Path: "a", Status: "deprecated", Version: 2, Steps: []SuccessionStep{
+		{status: okf.StatusStable, want: &Succession{Path: "a", Status: "deprecated", Version: 2, Steps: []successionStep{
 			{Path: "a", Status: "deprecated", Version: 2, To: "b"},
-		}, Successor: &SuccessionConcept{Path: "b", Status: "stable", Version: 3}}},
-		{status: okf.StatusDeprecated, want: &Succession{Path: "a", Status: "deprecated", Version: 2, Steps: []SuccessionStep{}, Stop: SuccessionStopTwoWays,
-			Ways: []SuccessionConcept{{Path: "b", Status: "stable", Version: 3}, {Path: "c", Status: "stable", Version: 3}}}},
+		}, Successor: &successionConcept{Path: "b", Status: "stable", Version: 3}}},
+		{status: okf.StatusDeprecated, want: &Succession{Path: "a", Status: "deprecated", Version: 2, Steps: []successionStep{}, Stop: successionStopTwoWays,
+			Ways: []successionConcept{{Path: "b", Status: "stable", Version: 3}, {Path: "c", Status: "stable", Version: 3}}}},
 	} {
 		t.Run("a naming on a "+tc.status+" version", func(t *testing.T) {
 			a := deprecated("a", "/b.md", "/c.md")
@@ -328,12 +328,12 @@ func TestSuccessionEndIsCurrentKnowledge(t *testing.T) {
 		end  *fakeNode
 		want *Succession
 	}{
-		{name: "a draft is", end: draft, want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+		{name: "a draft is", end: draft, want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{
 			{Path: "a", Status: "deprecated", Version: 1, To: "draft"},
-		}, Successor: &SuccessionConcept{Path: "draft", Status: "draft", Version: 1}}},
-		{name: "a concept of a status capsa does not know as current is not", end: archived, want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []SuccessionStep{
+		}, Successor: &successionConcept{Path: "draft", Status: "draft", Version: 1}}},
+		{name: "a concept of a status capsa does not know as current is not", end: archived, want: &Succession{Path: "a", Status: "deprecated", Version: 1, Steps: []successionStep{
 			{Path: "a", Status: "deprecated", Version: 1, To: "archived"},
-		}, Stop: SuccessionStopNotCurrent}},
+		}, Stop: successionStopNotCurrent}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			nodes := map[string]*fakeNode{"a": deprecated("a", "/"+tc.end.node.path+".md"), tc.end.node.path: tc.end}

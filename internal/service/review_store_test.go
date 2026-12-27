@@ -139,7 +139,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, after.Candidates, 4)
 	assert.Equal(t, ReviewCandidate{Path: "run/deploy", Type: "How-to", Status: "stable", Version: 2,
-		Reasons: []ReviewFinding{{Rule: "OKF-I007", Name: "broken-link", Figures: ReviewFigure{Findings: 3}}}}, after.Candidates[3],
+		Reasons: []ReviewFinding{{Rule: "OKF-I007", Name: "broken-link", Figures: reviewFigure{Findings: 3}}}}, after.Candidates[3],
 		"three dangling links at version 2: a finding of version 1 is never labelled 2")
 	assert.Equal(t, 3, moved.listings, "a lint under the new number")
 	_, once, err := again.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
@@ -179,7 +179,7 @@ func TestAReviewIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	_, rev, err := svc.ReviewHygiene(t.Context(), reader, "fresh-review", ReviewAll)
 	require.NoError(t, err)
 	assert.Equal(t, []ReviewCandidate{{Path: "services/joy", Type: "Service", Status: "stable", Version: 1,
-		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: ReviewFigure{AgeDays: rev.Candidates[0].Reasons[0].Figures.AgeDays}}}}},
+		Reasons: []ReviewFinding{{Rule: "OKF-I005", Name: "stale", Figures: reviewFigure{AgeDays: rev.Candidates[0].Reasons[0].Figures.AgeDays}}}}},
 		rev.Candidates, "the base's stale concept alone: the other base's island stands in another database")
 	assert.Equal(t, map[ReviewReason]int{"stale": 1, "shared_title": 0, "superseded_loop": 0, "links_to_deprecated": 0, "island": 0, "dangling_link": 0}, rev.ByReason)
 	_, other, err := svc.ReviewHygiene(t.Context(), reader, "other-review", ReviewAll)
@@ -228,19 +228,19 @@ func TestReviewPageIsReadAgainWhenTheSlugIsTaken(t *testing.T) {
 		_, _, err := plain.PutConcept(t.Context(), admin, "kb", "policy/rule", reviewPolicy+"Changed after the note.\n")
 		require.NoError(t, err)
 	}
-	rev, _, err := paged.ReviewPage(t.Context(), reader, "kb", string(ReviewSourceChanged), ReviewOpen, nil, 50)
+	rev, _, err := paged.ReviewPage(t.Context(), reader, "kb", string(reviewSourceChanged), reviewOpen, nil, 50)
 	require.NoError(t, err)
 	require.Len(t, rev.Candidates, 1, "the seventh's count is the bundle's that stands under the slug")
 	c := rev.Candidates[0]
 	assert.Equal(t, "notes/after", c.Path)
 	require.Len(t, c.Reasons, 1)
 	assert.Equal(t, []store.ReviewSource{{Path: "policy/rule", Version: 2}}, c.Reasons[0].Figures.Sources)
-	assert.Equal(t, 1, rev.ByReason[ReviewSourceChanged])
+	assert.Equal(t, 1, rev.ByReason[reviewSourceChanged])
 
-	all, _, err := paged.ReviewPage(t.Context(), reader, "kb", ReviewAll, ReviewOpen, nil, 50)
+	all, _, err := paged.ReviewPage(t.Context(), reader, "kb", ReviewAll, reviewOpen, nil, 50)
 	require.NoError(t, err)
 	for _, c := range all.Candidates {
 		assert.Equal(t, "notes/after", c.Path, "no candidate of the deleted bundle stands in the page of the one under its slug")
 	}
-	assert.Equal(t, 1, all.ByReason[ReviewSourceChanged])
+	assert.Equal(t, 1, all.ByReason[reviewSourceChanged])
 }

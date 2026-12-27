@@ -110,7 +110,7 @@ func TestTheWebhookPassReadsEveryBaseUnderTheSetting(t *testing.T) {
 	f.withWebhook()
 
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "the first pass places the cursors and posts nothing")
+	require.Equal(t, webhookPassStats{Tokens: 1}, st, "the first pass places the cursors and posts nothing")
 	require.Zero(t, f.rec.count())
 	due := f.due()
 	require.Len(t, due.WebhookCursors, 2, "a cursor a base")
@@ -123,11 +123,11 @@ func TestTheWebhookPassReadsEveryBaseUnderTheSetting(t *testing.T) {
 	f.write("ops", "notes/two")
 	f.clock = f.clock.Add(time.Second)
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 3}, st)
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: 3}, st)
 	assert.ElementsMatch(t, []string{"ops/notes/one", "lab/notes/alpha", "ops/notes/two"}, f.postedPaths())
 	assert.Less(t, f.postedAt("ops/notes/one"), f.postedAt("ops/notes/two"), "in order within a base")
 
-	require.Equal(t, WebhookPassStats{Tokens: 1}, f.pass(), "a pass that finds nothing does nothing")
+	require.Equal(t, webhookPassStats{Tokens: 1}, f.pass(), "a pass that finds nothing does nothing")
 	require.Equal(t, 3, f.rec.count(), "posted once")
 }
 
@@ -143,7 +143,7 @@ func TestAWebhookFailingOnOneBaseHoldsNoOther(t *testing.T) {
 	f.write("lab", "notes/fine")
 	f.clock = f.clock.Add(time.Second)
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1, Failed: 1}, st)
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1, Failed: 1}, st)
 	ops, lab := f.cursorOf("ops"), f.cursorOf("lab")
 	require.NotNil(t, ops)
 	require.Equal(t, 1, ops.Attempts)
@@ -157,12 +157,12 @@ func TestAWebhookFailingOnOneBaseHoldsNoOther(t *testing.T) {
 	f.clock = f.clock.Add(30 * time.Second)
 	f.write("lab", "notes/again")
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st, "not due on the failing base; the other goes on")
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, st, "not due on the failing base; the other goes on")
 	require.Equal(t, 3, f.rec.count())
 
 	f.clock = f.clock.Add(30 * time.Second)
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st, "the backoff ended: the change is tried again")
+	require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1}, st, "the backoff ended: the change is tried again")
 	ops = f.cursorOf("ops")
 	require.Equal(t, 2, ops.Attempts)
 	require.Equal(t, f.clock.Add(5*time.Minute), *ops.NextAttemptAt, "the second failure's backoff, five minutes")
@@ -189,7 +189,7 @@ func TestAWebhookWalksTheBasesTheAccountHoldsToDay(t *testing.T) {
 	f.hooked = made
 
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "the first pass places a cursor on every base the account holds, and posts nothing")
+	require.Equal(t, webhookPassStats{Tokens: 1}, st, "the first pass places a cursor on every base the account holds, and posts nothing")
 	due := f.due()
 	require.Len(t, due.WebhookCursors, 2, "both bases of the account")
 	require.NotNil(t, due.Account, "the token comes with the account it is made for")
@@ -201,7 +201,7 @@ func TestAWebhookWalksTheBasesTheAccountHoldsToDay(t *testing.T) {
 
 	require.NoError(t, f.repo.SetUserBundles(t.Context(), ada.ID, []store.Grant{{ID: ops.ID, Level: store.LevelRead}}, nil))
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st)
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, st)
 	assert.Equal(t, []string{"ops/notes/one"}, f.postedPaths(), "nothing of the base the account lost")
 	after := f.cursorOf("lab")
 	require.NotNil(t, after)
@@ -211,7 +211,7 @@ func TestAWebhookWalksTheBasesTheAccountHoldsToDay(t *testing.T) {
 	require.NoError(t, f.repo.SetUserDisabled(t.Context(), ada.ID, true, nil))
 	f.write("ops", "notes/two")
 	st = f.pass()
-	assert.Equal(t, WebhookPassStats{}, st, "a disabled account's token is skipped as at a door: not a token of the pass")
+	assert.Equal(t, webhookPassStats{}, st, "a disabled account's token is skipped as at a door: not a token of the pass")
 	assert.Equal(t, 1, f.rec.count(), "nothing more was posted")
 }
 
@@ -225,12 +225,12 @@ func TestABaseRegisteredUnderABackoffMakesTheTokenDue(t *testing.T) {
 	f.failsFor("ops")
 	f.write("ops", "notes/stubborn")
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st)
+	require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1}, st)
 	f.failsFor("gone")
 	require.NoError(t, f.svc.DeleteBundle(t.Context(), "agent", "gone"))
 	f.clock = f.clock.Add(time.Second)
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Failed: 1}, st, "the home's log takes the deletion and is not given it")
+	require.Equal(t, webhookPassStats{Tokens: 1, Failed: 1}, st, "the home's log takes the deletion and is not given it")
 	posted := f.rec.count()
 	require.NotNil(t, f.row().WebhookNextAttemptAt, "the home's log is in a backoff")
 	ops := f.cursorOf("ops")
@@ -243,7 +243,7 @@ func TestABaseRegisteredUnderABackoffMakesTheTokenDue(t *testing.T) {
 	require.Nil(t, f.cursorOf("lab"), "no cursor yet")
 
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "due by the base that has no cursor; nothing posted: every log stands in its backoff")
+	require.Equal(t, webhookPassStats{Tokens: 1}, st, "due by the base that has no cursor; nothing posted: every log stands in its backoff")
 	require.Equal(t, posted, f.rec.count())
 	lab := f.cursorOf("lab")
 	require.NotNil(t, lab, "the new base's cursor is placed")
@@ -259,7 +259,7 @@ func TestAWebhookWalksTheBasesTheTokenMayRead(t *testing.T) {
 	f.write("ops", "notes/hidden")
 	f.write("lab", "notes/shown")
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st)
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, st)
 	assert.Equal(t, []string{"lab/notes/shown"}, f.postedPaths())
 	due := f.due()
 	require.Len(t, due.WebhookCursors, 1, "the base the token may not read has no cursor")
@@ -276,7 +276,7 @@ func TestAWebhookPassSkipsABaseWhoseDatabaseIsMissing(t *testing.T) {
 	dropNow(t, db, f.databaseOf("ops"))
 
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: 1}, st, "the pass ends well: the base that stands is posted")
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: 1}, st, "the pass ends well: the base that stands is posted")
 	assert.Equal(t, []string{"lab/notes/two"}, f.postedPaths())
 	assert.Contains(t, lines.String(), "the webhook's pass goes on without it")
 	assert.Contains(t, lines.String(), "base=ops")
@@ -301,7 +301,7 @@ func TestAWebhookClearedUnderAPostEndsTheTokensTurn(t *testing.T) {
 	})
 
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1}, st, "posted once, recorded nowhere: the webhook was gone under the post")
+	require.Equal(t, webhookPassStats{Tokens: 1}, st, "posted once, recorded nowhere: the webhook was gone under the post")
 	require.Equal(t, 1, f.rec.count(), "one post, then the token's turn ends — whichever log the registry walks first")
 	require.Len(t, f.postedPaths(), 1)
 	require.Nil(t, f.row().Webhook, "the webhook is cleared")
@@ -315,22 +315,22 @@ func TestAWebhookPassCountsEveryPostAttempted(t *testing.T) {
 	f.withWebhook()
 	f.pass()
 	for _, slug := range []string{"ops", "lab"} {
-		for i := range WebhookPassChanges {
+		for i := range webhookPassChanges {
 			f.write(slug, "notes/many-"+strconv.Itoa(i))
 		}
 	}
-	failsFor(f, "notes/many-"+strconv.Itoa(WebhookPassChanges-1)) // the fiftieth change of either base is not taken
+	failsFor(f, "notes/many-"+strconv.Itoa(webhookPassChanges-1)) // the fiftieth change of either base is not taken
 
 	st := f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: WebhookPassChanges - 1, Failed: 1}, st)
-	require.Equal(t, WebhookPassChanges, f.rec.count(), "no fifty-first post: the base walked second waits for the next pass")
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: webhookPassChanges - 1, Failed: 1}, st)
+	require.Equal(t, webhookPassChanges, f.rec.count(), "no fifty-first post: the base walked second waits for the next pass")
 	for len(f.rec.seen) > 0 {
 		<-f.rec.seen // the receiver's signal holds one value a post, sixty-four at most: drained before the next pass
 	}
 
 	st = f.pass()
-	require.Equal(t, WebhookPassStats{Tokens: 1, Posted: WebhookPassChanges - 1, Failed: 1}, st, "the base walked second has its turn; the first is in its backoff")
-	require.Equal(t, 2*WebhookPassChanges, f.rec.count())
+	require.Equal(t, webhookPassStats{Tokens: 1, Posted: webhookPassChanges - 1, Failed: 1}, st, "the base walked second has its turn; the first is in its backoff")
+	require.Equal(t, 2*webhookPassChanges, f.rec.count())
 }
 
 // dropNow drops a database at once — a base's database dropped by hand while the server runs.

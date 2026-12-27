@@ -27,8 +27,8 @@ func TestSuccessionRoute(t *testing.T) {
 
 	for _, door := range []struct{ name, path, jwt string }{
 		{"the admin API", "/api/admin/bundles/ops/succession/rules/old", f.admin},
-		{"/api/v1, a reader", V1Prefix + "/bundles/ops/succession/rules/old", f.reader},
-		{"/api/v1, read and write", V1Prefix + "/bundles/ops/succession/rules/old", f.full},
+		{"/api/v1, a reader", v1Prefix + "/bundles/ops/succession/rules/old", f.reader},
+		{"/api/v1, read and write", v1Prefix + "/bundles/ops/succession/rules/old", f.full},
 	} {
 		r := call(t, f.h, methodGET, door.path, door.jwt, "")
 		require.Equal(t, http.StatusOK, r.status, "%s: %s", door.name, r.raw)
@@ -57,16 +57,16 @@ func TestSuccessionRoute(t *testing.T) {
 	}
 
 	// A current concept gains nothing: the walk does not start.
-	r := call(t, f.h, methodGET, V1Prefix+"/bundles/ops/succession/rules/current", f.reader, "")
+	r := call(t, f.h, methodGET, v1Prefix+"/bundles/ops/succession/rules/current", f.reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "current", r.obj()["stop"])
 	assert.Len(t, r.obj()["steps"], 0)
 
 	// The least scope that fits it is read.
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/succession/rules/old", f.writer, "").status, "a token without read")
+	assert.Equal(t, http.StatusForbidden, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/succession/rules/old", f.writer, "").status, "a token without read")
 	// The token's restriction: another bundle's is not found, as an unknown one; a concept not there is too.
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, V1Prefix+"/bundles/else/succession/rules/old", f.other, "").status)
-	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/succession/rules/old", f.other, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, v1Prefix+"/bundles/else/succession/rules/old", f.other, "").status)
+	assert.Equal(t, http.StatusOK, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/succession/rules/old", f.other, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, "/api/admin/bundles/ghost/succession/rules/old", f.admin, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, V1Prefix+"/bundles/ops/succession/rules/never", f.reader, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, methodGET, v1Prefix+"/bundles/ops/succession/rules/never", f.reader, "").status)
 }

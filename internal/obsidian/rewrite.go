@@ -9,7 +9,7 @@ import (
 
 // rewriter walks the text of one note outside its code: fenced blocks and inline code are left as they are.
 type rewriter struct {
-	ix *Index
+	ix *index
 	st *Stats
 	// tags are the tags the note's body held, each once.
 	tags map[string]bool

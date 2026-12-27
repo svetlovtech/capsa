@@ -4,7 +4,7 @@ package mcp
 // goconst asks for a name where a literal carries one meaning three times or
 // more. The same bytes in another role take another name of their own
 // (testVersion, testCompany, groupsAll beside tokenAll); a name the package
-// already has (GroupMemory, GroupCore, GroupTasks) is reused,
+// already has (groupMemory, groupCore, GroupTasks) is reused,
 // not redefined.
 const (
 	// The fixture server and its tokens.

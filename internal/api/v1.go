@@ -21,10 +21,10 @@ import (
 // openapi.go; served at two paths, openapi_serve.go) and the index a token reads first.
 
 // V1Prefix is where the HTTP API for automations is mounted.
-const V1Prefix = "/api/v1"
+const v1Prefix = "/api/v1"
 
 // APIVersion names the API's contract: the index answers it, and the document's info.version carries it.
-const APIVersion = "v1"
+const aPIVersion = "v1"
 
 // The document's tag of a concept's line: the kind of resource a line of the table is about. A plugin's
 // tag is the plugin's own, spelled in its package.
@@ -491,14 +491,14 @@ type doorKey struct{}
 // token's context from it: the actor of a write and the caller of a claim read the route.
 func throughV1(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), doorKey{}, APIVersion)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), doorKey{}, aPIVersion)))
 	})
 }
 
 // viaV1 tells whether the request came through /api/v1.
 func viaV1(r *http.Request) bool {
 	door, _ := r.Context().Value(doorKey{}).(string)
-	return door == APIVersion
+	return door == aPIVersion
 }
 
 // v1IndexView is the index's answer: the version, the routes the calling
@@ -516,7 +516,7 @@ type v1IndexView struct {
 
 // openAPIPaths is where the document of /api/v1 is served, in the index.
 func openAPIPaths() []string {
-	return []string{OpenAPIYAMLPath, OpenAPIJSONPath}
+	return []string{openAPIYAMLPath, openAPIJSONPath}
 }
 
 // v1RouteView is one route of the index.
@@ -531,7 +531,7 @@ type v1RouteView struct {
 // allow, and the ones planned that it would be allowed once they are built.
 func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
-	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
+	view := v1IndexView{Version: aPIVersion, Routes: []v1RouteView{}, Document: openAPIPaths(),
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "a token's webhook (the admin API's alone)", "the console's session cookie",
 			"the installation's routes of /api/admin: tokens, status, the release check, stats, usage, queries, audit, the journal, the pulse, the link graph, the board, the reorder, creating a bundle, the plugins, the management of a base by its owner"}}
 	for _, rt := range h.routes() {
@@ -560,7 +560,7 @@ func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 // publicPath is a route's pattern as a client writes it: under /api/v1, a
 // wildcard shown as one name.
 func publicPath(pattern string) string {
-	return doorPath(V1Prefix, pattern)
+	return doorPath(v1Prefix, pattern)
 }
 
 // The bodies and the answers of the routes both APIs share, named once: the handlers write them,

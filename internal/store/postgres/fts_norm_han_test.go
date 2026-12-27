@@ -18,7 +18,7 @@ func hanOnly(text string) bool {
 	return text != ""
 }
 
-// The cut of NormRuleHanPairs: a run of Han characters is its overlapping pairs, joined by one space; one
+// The cut of normRuleHanPairs: a run of Han characters is its overlapping pairs, joined by one space; one
 // character stands as itself; a run beside a Latin identifier or a digit is cut from it, and the Latin cut is as
 // under the rule before; anything that is not a term rune separates the runs, as it separates terms.
 func TestNormWordsHanPairs(t *testing.T) {
@@ -35,25 +35,25 @@ func TestNormWordsHanPairs(t *testing.T) {
 		{"東京メトロ", "東京 メトロ"},
 		{"", ""},
 	} {
-		assert.Equal(t, c.want, normWordsBy(c.text, NormRuleHanPairs), "index: %q", c.text)
-		assert.Equal(t, c.want, normWordsWith(c.text, NormRuleHanPairs, normTerm), "the term's own form: %q", c.text)
+		assert.Equal(t, c.want, normWordsBy(c.text, normRuleHanPairs), "index: %q", c.text)
+		assert.Equal(t, c.want, normWordsWith(c.text, normRuleHanPairs, normTerm), "the term's own form: %q", c.text)
 		if hanOnly(c.text) {
-			assert.Equal(t, c.want, normWordsQuery(c.text, NormRuleHanPairs), "query: %q", c.text)
+			assert.Equal(t, c.want, normWordsQuery(c.text, normRuleHanPairs), "query: %q", c.text)
 		}
 	}
 	// The query is cut by the same rule as the index: 图书馆 is asked as its two pairs, which the document's
 	// run holds.
-	assert.Equal(t, "图书 书馆", normWordsQuery("图书馆", NormRuleHanPairs))
-	assert.Equal(t, "读者 者证", normWordsQuery("读者证", NormRuleHanPairs))
+	assert.Equal(t, "图书 书馆", normWordsQuery("图书馆", normRuleHanPairs))
+	assert.Equal(t, "读者 者证", normWordsQuery("读者证", normRuleHanPairs))
 }
 
-// The cut is of NormRuleHanPairs alone: under the rule before it a run of Han characters is one term, as it is
+// The cut is of normRuleHanPairs alone: under the rule before it a run of Han characters is one term, as it is
 // on the plain index. And the rules of the other scripts change nowhere: what the rule before made of a Latin
 // identifier, a Russian word, a French or a Spanish word, an Arabic one and a digit beside a letter, the rule
 // after makes the same.
 func TestTheHanCutIsOfItsRuleAlone(t *testing.T) {
 	for _, run := range []string{"公共图书馆", "人", "AI公共图书馆", "读者证"} {
-		for _, rule := range []NormRule{NormRuleWhole, NormRuleCase, NormRuleDigit, NormRuleStem, NormRuleStemLang, NormRuleStemArabic} {
+		for _, rule := range []normRule{normRuleWhole, normRuleCase, normRuleDigit, normRuleStem, normRuleStemLang, normRuleStemArabic} {
 			assert.Zero(t, strings.Count(normWordsBy(run, rule), " "), "under %d, the run is one term: %q", rule, run)
 		}
 	}
@@ -65,8 +65,8 @@ func TestTheHanCutIsOfItsRuleAlone(t *testing.T) {
 		"المكتبات والمنظمات: حيوان البلدان",
 		"don't deployWithAnsible, всё деплоится",
 	} {
-		assert.Equal(t, normWordsBy(text, NormRuleStemArabic), normWordsBy(text, NormRuleHanPairs), "index: %q", text)
-		assert.Equal(t, normWordsQuery(text, NormRuleStemArabic), normWordsQuery(text, NormRuleHanPairs), "query: %q", text)
+		assert.Equal(t, normWordsBy(text, normRuleStemArabic), normWordsBy(text, normRuleHanPairs), "index: %q", text)
+		assert.Equal(t, normWordsQuery(text, normRuleStemArabic), normWordsQuery(text, normRuleHanPairs), "query: %q", text)
 	}
 }
 
@@ -83,16 +83,16 @@ var hanTitles = []string{
 func TestWhatTheHanPairsCost(t *testing.T) {
 	var before, after int
 	for _, title := range hanTitles {
-		b, a := normChunkText("", title, "the text of the concept", 0, NormRuleStemArabic), normChunkText("", title, "the text of the concept", 0, NormRuleHanPairs)
+		b, a := normChunkText("", title, "the text of the concept", 0, normRuleStemArabic), normChunkText("", title, "the text of the concept", 0, normRuleHanPairs)
 		run := []rune(title)
-		assert.Equal(t, len(run)-1, strings.Count(normWordsBy(title, NormRuleHanPairs), " ")+1, "terms: %q", title)
-		assert.Equal(t, 1, strings.Count(normWordsBy(title, NormRuleStemArabic), " ")+1, "terms before: %q", title)
+		assert.Equal(t, len(run)-1, strings.Count(normWordsBy(title, normRuleHanPairs), " ")+1, "terms: %q", title)
+		assert.Equal(t, 1, strings.Count(normWordsBy(title, normRuleStemArabic), " ")+1, "terms before: %q", title)
 		before += len(b)
 		after += len(a)
 		t.Logf("%q: the title and its text, %d bytes -> %d bytes; the title's terms, %d -> %d", title, len(b), len(a), 1, len(run)-1)
 	}
 	t.Logf("the ten titles, each with a text without Han: %d bytes -> %d bytes", before, after)
 	for _, text := range []string{"Hepatitis B is a disease of the liver.", "Резервная копия: the tool memoryList lists"} {
-		assert.Equal(t, normChunkText("", "H", text, 0, NormRuleStemArabic), normChunkText("", "H", text, 0, NormRuleHanPairs), "no Han: %q", text)
+		assert.Equal(t, normChunkText("", "H", text, 0, normRuleStemArabic), normChunkText("", "H", text, 0, normRuleHanPairs), "no Han: %q", text)
 	}
 }

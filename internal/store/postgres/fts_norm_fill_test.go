@@ -152,12 +152,12 @@ func TestTheFillWritesAChunkWordsOnlyOnTheTextItRead(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// rule is the rule the second connection makes its words by: the zero value, the normalisation off, none.
-		rule NormRule
+		rule normRule
 		// again is the concept as the second connection rewrites it meanwhile: a chunk at an ordinal, under its heading.
 		again []store.ChunkInput
 	}{
 		{name: "words empty", rule: 0, again: reshuffled},
-		{name: "words of another rule", rule: NormRuleCase, again: reshuffled},
+		{name: "words of another rule", rule: normRuleCase, again: reshuffled},
 		{
 			// The first chunk stays, the second keeps its ordinal and its text under another heading, and the third
 			// is gone: the second write carries no words, as the first case's does.
@@ -172,7 +172,7 @@ func TestTheFillWritesAChunkWordsOnlyOnTheTextItRead(t *testing.T) {
 			s := wordsStoreOn(t, db)
 			s.SetNormalisedWords(true)
 			w := wordsStoreOn(t, pg.DB(t))
-			leftRule := int16(NormRuleWhole) // the column's default, written with the setting off
+			leftRule := int16(normRuleWhole) // the column's default, written with the setting off
 			if tc.rule != 0 {
 				underRule(w, tc.rule)
 				w.SetNormalisedWords(true)

@@ -23,7 +23,7 @@ type API string
 
 const (
 	// APIGeneric is `{model, query, documents, top_n}` with a bearer token: OpenRouter, Jina, vLLM, TEI.
-	APIGeneric API = "generic"
+	aPIGeneric API = "generic"
 	// APIVoyage is `{model, query, documents, top_k, truncation}` with an x-api-key header.
 	APIVoyage API = "voyage"
 	// APICohere is `{model, query, documents:[{text}], top_n}` with a bearer token.
@@ -77,7 +77,7 @@ func APIForHost(baseURL string) API {
 			return api
 		}
 	}
-	return APIGeneric
+	return aPIGeneric
 }
 
 func hostOf(baseURL string) string {
@@ -150,11 +150,11 @@ func shapeOf(cfg *Config) (API, error) {
 		api = APIForHost(cfg.BaseURL)
 	}
 	switch api {
-	case APIGeneric, APIVoyage, APICohere:
+	case aPIGeneric, APIVoyage, APICohere:
 	default:
 		return "", fmt.Errorf("unknown rerank API %q (generic, voyage or cohere)", api)
 	}
-	if strings.TrimSpace(cfg.Model) == "" && api != APIGeneric {
+	if strings.TrimSpace(cfg.Model) == "" && api != aPIGeneric {
 		return "", errors.New("rerank model is required")
 	}
 	return api, nil
@@ -278,7 +278,7 @@ func (h *httpProvider) modelName() string {
 func (h *httpProvider) request(query string, texts []string) (io.Reader, error) {
 	payload := map[string]any{"model": h.model, "query": query, "documents": texts, "top_n": len(texts)}
 	switch h.api {
-	case APIGeneric:
+	case aPIGeneric:
 		// The payload as built: the generic shape is what the map already holds.
 	case APIVoyage:
 		delete(payload, "top_n")

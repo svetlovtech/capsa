@@ -98,7 +98,7 @@ var ruleCountWords = [...]string{"", "one", "two", "three", "four", "five", "six
 // which every set has — and the rest name no tool; the rules are numbered as they stand, and the
 // instructions name no tool the token does not have. The house's own text (CAPSA_INSTRUCTIONS_FILE)
 // stands after them all. TestCatalogRatchet holds the ceiling.
-var DefaultInstructions = agreement(true, true)
+var defaultInstructions = agreement(true, true)
 
 // agreement is the built-in instructions of a scope set: its rules in their order, each
 // numbered in its place. The task's rule and the store's stand in their places, each only when
@@ -293,11 +293,11 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 // registry's — a plugin owns a group by its name — and are re-declared here under the names the
 // door has always read.
 const (
-	GroupMemory  = plugin.GroupMemory
+	groupMemory  = plugin.GroupMemory
 	GroupTasks   = plugin.GroupTasks
-	GroupLint    = plugin.GroupLint
+	groupLint    = plugin.GroupLint
 	GroupLiteral = plugin.GroupLiteral
-	GroupCore    = plugin.GroupCore
+	groupCore    = plugin.GroupCore
 )
 
 // AllGroups is every built-in group that is on by default, in the order they are documented; the
@@ -306,7 +306,7 @@ const (
 var AllGroups = plugin.AllGroups
 
 // groupNames is every name a group list may hold: the groups and core.
-var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
+var groupNames = append(slices.Clone(AllGroups), groupCore, GroupLiteral)
 
 // groups is an enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off, only narrowed to core.
@@ -328,12 +328,12 @@ func normalizeGroups(list []string) groups {
 
 // has says whether the set lists the group; a set that holds memory holds core.
 func (g groups) has(name string) bool {
-	memory := slices.Contains(g, GroupMemory) || !slices.Contains(g, GroupCore)
+	memory := slices.Contains(g, groupMemory) || !slices.Contains(g, groupCore)
 	switch name {
-	case GroupMemory:
+	case groupMemory:
 		return memory
-	case GroupCore:
-		return memory || slices.Contains(g, GroupCore)
+	case groupCore:
+		return memory || slices.Contains(g, groupCore)
 	}
 	return slices.Contains(g, name)
 }
@@ -348,13 +348,13 @@ func (g groups) met(tokGroups []string) groups {
 	}
 	t := normalizeGroups(tokGroups)
 	var out groups
-	if slices.Contains(g, GroupMemory) && slices.Contains(t, GroupMemory) {
-		out = append(out, GroupMemory)
-	} else if g.has(GroupCore) && t.has(GroupCore) {
-		out = append(out, GroupCore)
+	if slices.Contains(g, groupMemory) && slices.Contains(t, groupMemory) {
+		out = append(out, groupMemory)
+	} else if g.has(groupCore) && t.has(groupCore) {
+		out = append(out, groupCore)
 	}
 	for _, name := range g {
-		if name == GroupMemory || name == GroupCore {
+		if name == groupMemory || name == groupCore {
 			continue // met above: memory and core stand to each other
 		}
 		if slices.Contains(t, name) {
@@ -362,7 +362,7 @@ func (g groups) met(tokGroups []string) groups {
 		}
 	}
 	if len(out) == 0 {
-		return groups{GroupCore}
+		return groups{groupCore}
 	}
 	slices.Sort(out)
 	return out
@@ -451,7 +451,7 @@ func (s *Server) extensionLines(eff groups) []toolLine {
 // inGroups says whether the group set holds the row's tool: its own group, or the core group
 // for a core tool.
 func inGroups(eff groups, line toolLine) bool {
-	return eff.has(line.group) || (line.core && eff.has(GroupCore))
+	return eff.has(line.group) || (line.core && eff.has(groupCore))
 }
 
 // addTool registers one tool under its handler and records its place. Its output schema is the

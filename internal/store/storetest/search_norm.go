@@ -20,7 +20,7 @@ const fillBatchOfStore = 201
 
 // NormalisedWords is the suite of the word search's normalisation, for a store whose switch builds the index the
 // normalised search reads: turned on, the search finds what a write carries from then on.
-func NormalisedWords(t *testing.T, newStore Factory) {
+func NormalisedWords(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// With the setting off nothing changes: a write leaves the normalised column alone and the word search reads a

@@ -116,7 +116,7 @@ func TestPutFileRefusedBeforeAByte(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &countedBody{data: strings.NewReader("0123456789")}
-			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/spec.txt", tc.jwt, body, tc.declared, tc.contentType))
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, v1Prefix+"/bundles/ops/files/spec.txt", tc.jwt, body, tc.declared, tc.contentType))
 			assert.Equal(t, tc.want, status, raw)
 			assert.Contains(t, raw, tc.detail)
 			assert.Zero(t, body.reads, "no byte of the body was read")
@@ -175,7 +175,7 @@ func TestPutFileRefusedWhole(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFileFix(t, &tc.cfg)
-			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/spec.pdf", f.write, strings.NewReader(tc.body), tc.declared, tc.contentType))
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, v1Prefix+"/bundles/ops/files/spec.pdf", f.write, strings.NewReader(tc.body), tc.declared, tc.contentType))
 			assert.Equal(t, tc.want, status, raw)
 			assert.Contains(t, detailOf(raw), tc.detail)
 			assert.Equal(t, http.StatusNotFound, call(t, f.h, http.MethodGet, "/api/admin/bundles/ops/concepts/spec", f.admin, "").status, "nothing was stored")
@@ -202,7 +202,7 @@ func TestPutFileStores(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFileFix(t, &tc.cfg)
-			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write, strings.NewReader(string(pdfBytes)), int64(len(pdfBytes)), tc.contentType))
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, v1Prefix+"/bundles/ops/files/"+tc.path, f.write, strings.NewReader(string(pdfBytes)), int64(len(pdfBytes)), tc.contentType))
 			require.Equal(t, http.StatusCreated, status, raw)
 			answer := objOf(t, raw)
 			assert.Equal(t, "spec", answer["path"])
@@ -219,7 +219,7 @@ func TestPutFileStores(t *testing.T) {
 			assert.Contains(t, c.raw, "x-capsa-source-sha256: "+hash)
 			assert.Contains(t, c.raw, "x-capsa-source-reader: "+tc.by)
 
-			got, head, raw := serve(f.h, fileRequest(http.MethodGet, V1Prefix+"/bundles/ops/files/"+hash, f.write, nil, 0, ""))
+			got, head, raw := serve(f.h, fileRequest(http.MethodGet, v1Prefix+"/bundles/ops/files/"+hash, f.write, nil, 0, ""))
 			assert.Equal(t, http.StatusOK, got, raw)
 			assert.Equal(t, string(pdfBytes), raw, "the bytes as they were written")
 			assert.Equal(t, tc.contentType, head.Get("Content-Type"))
@@ -328,7 +328,7 @@ func TestGetFileDisposition(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The source goes in by the agent's door: one file, the whole body, its type in Content-Type.
-			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write,
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, v1Prefix+"/bundles/ops/files/"+tc.path, f.write,
 				bytes.NewReader(tc.body), int64(len(tc.body)), tc.contentType))
 			require.Equal(t, http.StatusCreated, status, raw)
 			sum := objOf(t, raw)["sha256"].(string)
@@ -336,7 +336,7 @@ func TestGetFileDisposition(t *testing.T) {
 				name, prefix, token string
 				wrap                func(*http.Request) *http.Request
 			}{
-				{name: "v1, a bearer", prefix: V1Prefix, token: f.write},
+				{name: "v1, a bearer", prefix: v1Prefix, token: f.write},
 				{name: "admin, a bearer", prefix: "/api/admin", token: f.admin},
 				{name: "admin, the console's session", prefix: "/api/admin", wrap: asSession},
 			} {
@@ -364,7 +364,7 @@ func TestGetFileDisposition(t *testing.T) {
 		{name: "a source the store does not hold", hash: strings.Repeat("ab", 32), want: http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, head, raw := serve(f.h, fileRequest(http.MethodGet, V1Prefix+"/bundles/ops/files/"+tc.hash, f.write, nil, -1, ""))
+			status, head, raw := serve(f.h, fileRequest(http.MethodGet, v1Prefix+"/bundles/ops/files/"+tc.hash, f.write, nil, -1, ""))
 			assert.Equal(t, tc.want, status, raw)
 			assert.Empty(t, head.Get("Content-Disposition"))
 			assert.Empty(t, head.Get("X-Content-Type-Options"))
@@ -390,14 +390,14 @@ func TestGetFileAnswersTheFourHeaders(t *testing.T) {
 			disposition: func(string) string { return "inline" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write,
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, v1Prefix+"/bundles/ops/files/"+tc.path, f.write,
 				bytes.NewReader(tc.body), int64(len(tc.body)), tc.contentType))
 			require.Equal(t, http.StatusCreated, status, raw)
 			sum := objOf(t, raw)["sha256"].(string)
 			for _, door := range []struct {
 				name, prefix, token string
 			}{
-				{name: "v1", prefix: V1Prefix, token: f.write},
+				{name: "v1", prefix: v1Prefix, token: f.write},
 				{name: "admin", prefix: "/api/admin", token: f.admin},
 			} {
 				t.Run(door.name, func(t *testing.T) {

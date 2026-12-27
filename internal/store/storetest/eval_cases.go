@@ -37,7 +37,7 @@ func dropCase(t *testing.T, r store.Store, c *store.EvalCase, by string) error {
 // EvalCases is the suite of the reviewed set through the store: a case is written with its audit row in one
 // transaction, a repeated save is the same case, the list is by base under the restriction, a case is dropped
 // with its audit row, and a run's results are written on the rows.
-func EvalCases(t *testing.T, newStore Factory) {
+func EvalCases(t *testing.T, newStore factory) {
 	t.Helper()
 	at := time.Date(2026, 12, 15, 2, 0, 0, 0, time.UTC)
 

@@ -24,9 +24,9 @@ import (
 const (
 	// WebhookPassChanges is how many changes one token's pass posts at most: a webhook with a long backlog
 	// leaves the other tokens their turn on the same ticker.
-	WebhookPassChanges = 50
+	webhookPassChanges = 50
 	// webhookTimeout is one post's bound on the whole exchange: a receiver that does not answer holds the pass
-	// by this alone, and at most WebhookPassChanges such waits a token.
+	// by this alone, and at most webhookPassChanges such waits a token.
 	webhookTimeout = 10 * time.Second
 	// webhookMaxAttempts is how many times one change is posted before it is given up.
 	webhookMaxAttempts = 5
@@ -88,7 +88,7 @@ func newWebhookClient() *http.Client {
 }
 
 // WebhookPassStats is one pass's answer: counts alone.
-type WebhookPassStats struct {
+type webhookPassStats struct {
 	Tokens  int `json:"tokens"`
 	Posted  int `json:"posted"`
 	Failed  int `json:"failed"`
@@ -96,7 +96,7 @@ type WebhookPassStats struct {
 }
 
 // WebhookPass is one pass of the delivery, on the worker's ticker — it needs no provider. Every live token whose
-// webhook is due, the oldest first, posts the changes after its cursor, in order, at most WebhookPassChanges of
+// webhook is due, the oldest first, posts the changes after its cursor, in order, at most webhookPassChanges of
 // them. A token whose life ran out is skipped: nothing is posted for it, as nothing is read at a door. One with
 // no cursor takes the head of the feed and posts nothing in that pass: what stood before its webhook was set
 // is not its news. A post the receiver does not take ends the token's pass: the next attempt is the backoff's
@@ -106,8 +106,8 @@ type WebhookPassStats struct {
 // stands on another change of another log. A pass that finds nothing does nothing. The token's account is read
 // with it, as at every door, and the token is cut to what the account holds to-day before a log is asked: a base
 // whose grant was revoked is walked no more, and its cursor stays where it was.
-func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
-	var out WebhookPassStats
+func (s *Service) WebhookPass(ctx context.Context) (webhookPassStats, error) {
+	var out webhookPassStats
 	now := s.now()
 	due, err := s.repo.WebhookDue(ctx, now)
 	if err != nil {
@@ -137,8 +137,8 @@ func (s *Service) WebhookPass(ctx context.Context) (WebhookPassStats, error) {
 // backoff on one log holds no other. The pass's changes are counted in all — the home's log and every base's — and
 // the order is each feed's own: the delivery is at least once and ordered within a base, never across. A database
 // that cannot be opened is skipped with a line at debug, and its cursor left where it is: one base holds no other.
-func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *WebhookPassStats) {
-	budget := WebhookPassChanges
+func (s *Service) deliverWebhook(ctx context.Context, tok *store.Token, out *webhookPassStats) {
+	budget := webhookPassChanges
 	home := &webhookLog{cursor: tok.WebhookCursor, attempts: tok.WebhookAttempts, next: tok.WebhookNextAttemptAt}
 	if !s.deliverWebhookLog(ctx, tok, home, s.repo, out, &budget) {
 		return // the webhook is gone under the pass: nothing more is posted with the loaded address
@@ -215,7 +215,7 @@ func webhookLogsOf(tok *store.Token, rows []store.BundleDatabase) []*webhookLog 
 // stands is not asked. The state is written in the home — the token's columns, or the cursors' row of that log. It
 // answers whether the token's turn goes on: false when a write answered ErrNotFound — the webhook was cleared, or
 // the token revoked or gone, under a post — and no change of another log is posted with the loaded address.
-func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.AuditLog, out *WebhookPassStats, budget *int) bool {
+func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *webhookLog, repo store.AuditLog, out *webhookPassStats, budget *int) bool {
 	if log.next != nil && log.next.After(s.now()) {
 		return true
 	}
@@ -293,12 +293,12 @@ func (s *Service) deliverWebhookLog(ctx context.Context, tok *store.Token, log *
 	return true
 }
 
-// postWebhook sends one change: the feed's row as the body — WebhookEvent, identifiers alone — signed over
+// postWebhook sends one change: the feed's row as the body — webhookEvent, identifiers alone — signed over
 // `<timestamp>.<body>`. The answer is the status the receiver gave (0 when none answered) and whether the post
 // was taken. A failure's error may carry the address (a client's does): it is never logged, and the pass logs
 // the status and the token's name.
 func (s *Service) postWebhook(ctx context.Context, tok *store.Token, ch *store.Change) (int, error) {
-	body, err := json.Marshal(WebhookEvent{
+	body, err := json.Marshal(webhookEvent{
 		Cursor: ch.Cursor, At: ch.At, Kind: ch.Kind, Actor: ch.Actor, Bundle: ch.Bundle, Path: ch.Path, Version: ch.Version,
 	})
 	if err != nil {
@@ -310,9 +310,9 @@ func (s *Service) postWebhook(ctx context.Context, tok *store.Token, ch *store.C
 	}
 	ts := s.now().Unix()
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(HeaderWebhookEvent, ch.Kind)
-	req.Header.Set(HeaderWebhookTimestamp, strconv.FormatInt(ts, 10))
-	req.Header.Set(HeaderWebhookSignature, signWebhook(tok.WebhookSecret, ts, body))
+	req.Header.Set(headerWebhookEvent, ch.Kind)
+	req.Header.Set(headerWebhookTimestamp, strconv.FormatInt(ts, 10))
+	req.Header.Set(headerWebhookSignature, signWebhook(tok.WebhookSecret, ts, body))
 	res, err := s.webhookClient.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("webhook post: %w", err)

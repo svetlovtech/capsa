@@ -51,8 +51,8 @@ func ParseTimeBound(s string) (time.Time, error) {
 
 const (
 	// ModeHybrid is the search's default: both legs asked at once, their answers fused by
-	// reciprocal rank (FuseRRF, k = RRFK).
-	ModeHybrid = "hybrid"
+	// reciprocal rank (FuseRRF, k = rRFK).
+	modeHybrid = "hybrid"
 	ModeVector = "vector"
 	ModeWord   = "word"
 	// modeFTS is what an answer calls the word search — Result.Mode and the query log's row.
@@ -377,7 +377,7 @@ func (q *Query) textOf() (text string, cutFrom int, err error) {
 	if text == "" {
 		return "", 0, ErrInvalidQuery
 	}
-	if q.Mode != "" && q.Mode != ModeHybrid && q.Mode != ModeVector && q.Mode != ModeWord {
+	if q.Mode != "" && q.Mode != modeHybrid && q.Mode != ModeVector && q.Mode != ModeWord {
 		return "", 0, ErrInvalidMode
 	}
 	return text, cutFrom, nil

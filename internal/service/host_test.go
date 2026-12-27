@@ -187,7 +187,7 @@ func TestAPluginsWriteNamesOneLeaseRule(t *testing.T) {
 	concept := okf.Concept{ID: "notes/plugin", Content: playbookFile()}
 
 	_, err = svc.Put(t.Context(), caller, bundleOf(b), concept, sdk.WriteOptions{ExceptLeaseOf: caller.ID, AnyLeaseRefuses: true})
-	require.ErrorIs(t, err, ErrLeaseRulesDisagree, "two lease rules are refused")
+	require.ErrorIs(t, err, errLeaseRulesDisagree, "two lease rules are refused")
 	page, err := svc.Changes(t.Context(), tok, &head.Next, f.slug, 0)
 	require.NoError(t, err)
 	require.Empty(t, page.Changes, "a refusal writes no row")

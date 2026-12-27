@@ -11,7 +11,7 @@ import (
 )
 
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aBundleIsCreatedRefreshedAndReadBack(t *testing.T, newStore Factory) {
+func aBundleIsCreatedRefreshedAndReadBack(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 
@@ -43,7 +43,7 @@ func aBundleIsCreatedRefreshedAndReadBack(t *testing.T, newStore Factory) {
 // A bundle created on one slug by several writers at once: one bundle, one uuid.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func severalWritersOfOneNewBundleMakeOneBundle(t *testing.T, newStore Factory) {
+func severalWritersOfOneNewBundleMakeOneBundle(t *testing.T, newStore factory) {
 	r := newStore(t)
 	type made struct {
 		b   *store.Bundle
@@ -78,7 +78,7 @@ func severalWritersOfOneNewBundleMakeOneBundle(t *testing.T, newStore Factory) {
 // is not found, and nothing is written.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aRecordIsChangedAndItsRowIsWrittenWithIt(t *testing.T, newStore Factory) {
+func aRecordIsChangedAndItsRowIsWrittenWithIt(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	made, err := r.CreateBundle(ctx, "kb", "Knowledge", "what we know", "0.3", json.RawMessage(`{"a":1}`), nil)
@@ -118,7 +118,7 @@ func aRecordIsChangedAndItsRowIsWrittenWithIt(t *testing.T, newStore Factory) {
 // own, and the lookup and the listing read the same of it.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aBundleMadeNamesNoDatabaseOfItsOwn(t *testing.T, newStore Factory) {
+func aBundleMadeNamesNoDatabaseOfItsOwn(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b, err := r.CreateBundle(ctx, "home", "Home", "", "0.3", nil, nil)
@@ -137,7 +137,7 @@ func aBundleMadeNamesNoDatabaseOfItsOwn(t *testing.T, newStore Factory) {
 // A deletion takes everything under the bundle; an unknown slug is not found, once and again.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aDeletedBundleIsGoneWithWhatHungUnderIt(t *testing.T, newStore Factory) {
+func aDeletedBundleIsGoneWithWhatHungUnderIt(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b, err := r.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", nil)
@@ -162,7 +162,7 @@ func aDeletedBundleIsGoneWithWhatHungUnderIt(t *testing.T, newStore Factory) {
 // over the bundle that holds the slug.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aTakenSlugIsRefusedByTheContract(t *testing.T, newStore Factory) {
+func aTakenSlugIsRefusedByTheContract(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	first, err := r.StoreBundle(ctx, store.DraftBundle("kb", "Knowledge", "", "0.3", nil), nil)

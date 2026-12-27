@@ -58,9 +58,9 @@ type EvalCaseResultWrite struct {
 // each by its id.
 const (
 	EvalRankRegressed     = 1
-	EvalRankNotSolved     = 2
-	EvalRankTargetMissing = 3
-	EvalRankUnrun         = 4
+	evalRankNotSolved     = 2
+	evalRankTargetMissing = 3
+	evalRankUnrun         = 4
 	EvalRankSolved        = 5
 )
 
@@ -83,11 +83,11 @@ func EvalRankOf(filter string) (int, bool) {
 	case EvalFilterRegressed:
 		return EvalRankRegressed, true
 	case string(EvalCaseNotSolved):
-		return EvalRankNotSolved, true
+		return evalRankNotSolved, true
 	case string(EvalCaseTargetMissing):
-		return EvalRankTargetMissing, true
+		return evalRankTargetMissing, true
 	case EvalFilterUnrun:
-		return EvalRankUnrun, true
+		return evalRankUnrun, true
 	case string(EvalCaseSolved):
 		return EvalRankSolved, true
 	}

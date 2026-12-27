@@ -12,7 +12,7 @@ import (
 const blobMoveActor = "system:blobs"
 
 // BlobMoveResult is what the pass that moves the blobs' bytes to the file store answers over every database.
-type BlobMoveResult struct {
+type blobMoveResult struct {
 	// Moved is the rows the pass moved; Waiting the rows that still carry their bytes in the column — every blob
 	// where no file store is set.
 	Moved   int `json:"moved"`
@@ -26,11 +26,11 @@ type BlobMoveResult struct {
 // home's first, then every base that has a database, one after another (walkDatabases) —, page by awaited page
 // until the end of them there, and what the pass answers is the sum. With no file store set nothing moves and the
 // answer counts what waits. Each database's pass writes its one audit row (blob.move) when it moved a row.
-func (s *Service) MoveBlobsPass(ctx context.Context, page int) (BlobMoveResult, error) {
+func (s *Service) MoveBlobsPass(ctx context.Context, page int) (blobMoveResult, error) {
 	if page <= 0 {
 		page = defaultBatch
 	}
-	var total BlobMoveResult
+	var total blobMoveResult
 	total.Complete = true
 	audit := &store.AuditRow{Actor: blobMoveActor, Action: "blob.move"}
 	err := s.walkDatabases(ctx, "move_blobs", func(ctx context.Context, repo store.Store, _ string) error {

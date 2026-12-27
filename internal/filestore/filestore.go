@@ -38,7 +38,7 @@ var ErrNoStore = errors.New("capsa: no file store is set: CAPSA_S3_BUCKET or CAP
 var ErrTwoStores = errors.New("capsa: CAPSA_S3_BUCKET and CAPSA_FILES_DIR are both set: one file store serves an installation — name one")
 
 // Options names the store an installation serves, by its settings: the bucket's five, the directory's one,
-// and the bound of a write in bytes (zero or below: DefaultMax).
+// and the bound of a write in bytes (zero or below: defaultMax).
 type Options struct {
 	S3Options
 	// Dir is CAPSA_FILES_DIR: the directory of the local store.
@@ -77,4 +77,4 @@ func Open(o *Options) (Store, error) {
 }
 
 // DefaultMax is the bound of a write when none is given: CAPSA_FILE_MAX_MB's default, 50 MB.
-const DefaultMax = 50 << 20
+const defaultMax = 50 << 20

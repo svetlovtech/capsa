@@ -140,7 +140,7 @@ func TestWebhookSignature(t *testing.T) {
 // query has no field to stand in.
 func TestWebhookBodyIsTheFeedRowAlone(t *testing.T) {
 	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-	raw, err := json.Marshal(WebhookEvent{Cursor: 42, At: at, Kind: store.ActionConceptPut, Actor: "agent", Bundle: "kb", Path: "notes/a", Version: 3})
+	raw, err := json.Marshal(webhookEvent{Cursor: 42, At: at, Kind: store.ActionConceptPut, Actor: "agent", Bundle: "kb", Path: "notes/a", Version: 3})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"cursor":42,"at":"2026-12-20T09:00:00Z","kind":"concept.put","actor":"agent","bundle":"kb","path":"notes/a","version":3}`, string(raw))
 	var keys map[string]json.RawMessage

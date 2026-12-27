@@ -18,7 +18,7 @@ import (
 )
 
 // metricsServer is a started server on the test store, with a fake provider.
-func metricsServer(t *testing.T) *Server {
+func metricsServer(t *testing.T) *server {
 	t.Helper()
 	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
 	require.NoError(t, srv.Start(context.Background(), teststore.Store(t), quietLogger()))

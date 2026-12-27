@@ -48,7 +48,7 @@ func (s *search) rerankWanted(mode string, q *Query) bool {
 		return false
 	case q.RerankOn:
 		return true
-	case mode == ModeVector, mode == ModeHybrid:
+	case mode == ModeVector, mode == modeHybrid:
 		return s.rerankVector
 	default:
 		return s.rerankWords
@@ -79,7 +79,7 @@ func (s *search) hitsView(st *searchState, start time.Time) *Result {
 		switch strings.TrimSuffix(st.mode, rerankSuffix) {
 		case ModeVector:
 			return ModeVector
-		case ModeHybrid:
+		case modeHybrid:
 			if _, byVector := st.vecScore[keyOf(h)]; byVector {
 				return ModeVector
 			}
@@ -198,7 +198,7 @@ func lowConfidenceOf(st *searchState) bool {
 	if wordAnswered(st) {
 		return wordDoubt(st)
 	}
-	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != ModeHybrid {
+	if st.mode != ModeVector && strings.TrimSuffix(st.mode, rerankSuffix) != modeHybrid {
 		return false
 	}
 	cosines := make([]float32, 0, len(st.hits))

@@ -136,12 +136,12 @@ func TestFixturesAreJudgedByHandMadeAnswers(t *testing.T) {
 
 // The judgment reads letters' case and whitespace aside, and a heading by the section's last name.
 func TestJudgmentReadsCaseAndWhitespaceAside(t *testing.T) {
-	j := &Judgment{Heading: "Refunds", Fact: "by Friday"}
+	j := &judgment{Heading: "Refunds", Fact: "by Friday"}
 	assert.True(t, j.right(" Conference   desk >\nREFUNDS ", "x"))
 	assert.True(t, j.right("", "The desk closes   BY\nfriday."))
 	assert.False(t, j.right("Conference desk > Registration", "The desk closes at noon."))
 	assert.False(t, j.right("Refunds policy", "The desk closes at noon."), "a section is named whole, not by its beginning")
-	assert.False(t, (&Judgment{}).right("Refunds", "by Friday"), "a judgment naming neither judges nothing right")
+	assert.False(t, (&judgment{}).right("Refunds", "by Friday"), "a judgment naming neither judges nothing right")
 }
 
 // A run judges every hit of a judged question through the service in process — the fake embedder, no
@@ -248,7 +248,7 @@ func TestCompareListsTheWrongExcerptIds(t *testing.T) {
 	assert.Equal(t, []string{"q3", "q4"}, c.WrongExcerptBefore)
 	assert.Equal(t, []string{"q1", "q4"}, c.WrongExcerptAfter)
 	require.Len(t, c.Passage, 5)
-	assert.Equal(t, PassageJudged{Before: 4, After: 4}, *c.PassageJudged)
+	assert.Equal(t, passageJudged{Before: 4, After: 4}, *c.PassageJudged)
 	assert.Contains(t, c.Text(), "right file, a wrong excerpt among the first five — after 2: q1 q4\n")
 	assert.Contains(t, c.Text(), "by passage: judged before 4, after 4\n")
 

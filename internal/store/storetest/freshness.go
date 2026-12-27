@@ -14,7 +14,7 @@ import (
 // their stale_after at the clock, those whose stale_after is malformed apart and in no other count —, the
 // bundles' restriction as the statement's filter, a Task in no count, and a concept in the trash counted
 // nowhere. The rows are written now; the clock is moved around them.
-func Freshness(t *testing.T, newStore Factory) {
+func Freshness(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)

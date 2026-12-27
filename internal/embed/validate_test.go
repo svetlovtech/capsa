@@ -18,15 +18,15 @@ func TestValidateAnswersEachFindingByItsSentinel(t *testing.T) {
 	}{
 		{"a whole configuration", OpenAIConfig{BaseURL: "https://x/v1", Model: "m"}, nil},
 		{"a slash at the end, a model of space around", OpenAIConfig{BaseURL: "https://x/v1/", Model: " m "}, nil},
-		{"no address", OpenAIConfig{Model: "m"}, []error{ErrBaseURLRequired}},
-		{"an address of space alone", OpenAIConfig{BaseURL: "  ", Model: "m"}, []error{ErrBaseURLRequired, ErrBaseURLShape}},
-		{"an address of one slash", OpenAIConfig{BaseURL: "/"}, []error{ErrBaseURLRequired, ErrBaseURLShape, ErrModelRequired}},
+		{"no address", OpenAIConfig{Model: "m"}, []error{errBaseURLRequired}},
+		{"an address of space alone", OpenAIConfig{BaseURL: "  ", Model: "m"}, []error{errBaseURLRequired, ErrBaseURLShape}},
+		{"an address of one slash", OpenAIConfig{BaseURL: "/"}, []error{errBaseURLRequired, ErrBaseURLShape, ErrModelRequired}},
 		{"an address padded", OpenAIConfig{BaseURL: " https://x/v1 ", Model: "m"}, []error{ErrBaseURLShape}},
 		{"an address that is not http(s)", OpenAIConfig{BaseURL: "tei:8080", Model: "m"}, []error{ErrBaseURLShape}},
 		{"an address without a host", OpenAIConfig{BaseURL: "http://", Model: "m"}, []error{ErrBaseURLShape}},
 		{"a model of space alone", OpenAIConfig{BaseURL: "https://x/v1", Model: " "}, []error{ErrModelRequired}},
-		{"the data collection denied, no address", OpenAIConfig{DataCollection: DenyDataCollection}, []error{ErrBaseURLRequired}},
-		{"a data collection that is not deny, no address", OpenAIConfig{DataCollection: "allow"}, []error{ErrBaseURLRequired, ErrDataCollection}},
+		{"the data collection denied, no address", OpenAIConfig{DataCollection: DenyDataCollection}, []error{errBaseURLRequired}},
+		{"a data collection that is not deny, no address", OpenAIConfig{DataCollection: "allow"}, []error{errBaseURLRequired, ErrDataCollection}},
 		{"a data collection that is not deny", OpenAIConfig{BaseURL: "https://x/v1", Model: "m", DataCollection: "allow"}, []error{ErrDataCollection}},
 		{"everything refused, in the root's order", OpenAIConfig{BaseURL: "tei:8080", DataCollection: "allow"}, []error{ErrBaseURLShape, ErrModelRequired, ErrDataCollection}},
 	}
@@ -83,7 +83,7 @@ func TestTheConstructorAsksTheSamePredicates(t *testing.T) {
 
 // The four are sentinels of the package, distinct one from another, and the data collection's names the constant.
 func TestTheSentinelsAreDistinct(t *testing.T) {
-	all := []error{ErrBaseURLRequired, ErrBaseURLShape, ErrModelRequired, ErrDataCollection}
+	all := []error{errBaseURLRequired, ErrBaseURLShape, ErrModelRequired, ErrDataCollection}
 	for i, a := range all {
 		for j, b := range all {
 			if i != j {
@@ -92,7 +92,7 @@ func TestTheSentinelsAreDistinct(t *testing.T) {
 		}
 	}
 	assert.Contains(t, ErrDataCollection.Error(), DenyDataCollection)
-	assert.True(t, strings.HasPrefix(ErrBaseURLRequired.Error(), "embeddings "), "the package's name is the constructor's to add")
+	assert.True(t, strings.HasPrefix(errBaseURLRequired.Error(), "embeddings "), "the package's name is the constructor's to add")
 }
 
 // The constructor trims once: the predicates read the address and the model as written, and its two trims stand after

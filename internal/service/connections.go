@@ -24,7 +24,7 @@ import (
 
 const (
 	// ConnectionActor is who the pass writes through and as whom its audit rows stand.
-	ConnectionActor = "worker:connection"
+	connectionActor = "worker:connection"
 	// defaultConnectionPage is the most changes one pass of a connection reads unless the setting names another.
 	defaultConnectionPage = 100
 	// connectionInterval is when the next pass is due after one that kept its cursor.
@@ -52,7 +52,7 @@ func connectionGoneBody(a *store.Asset) string {
 }
 
 // connectionToken is what the pass writes through: a token of the whole installation, named for the audit log.
-var connectionToken = &store.Token{Name: ConnectionActor, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+var connectionToken = &store.Token{Name: connectionActor, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 
 // SetSources names the registry of the providers a connection's Source is built by — the composition root
 // registers gdrive, dropbox and yandex. Nil: no provider is known, and no connection is made.
@@ -332,7 +332,7 @@ func (c ConnectionCounts) plus(o ConnectionCounts) ConnectionCounts {
 }
 
 // ConnectionPassStats are what the worker's pass did, over every database.
-type ConnectionPassStats struct {
+type connectionPassStats struct {
 	Connections int `json:"connections"`
 	ConnectionCounts
 	// Skipped: a change refused by a write's rule, or a page another replica kept first.
@@ -347,8 +347,8 @@ type ConnectionPassStats struct {
 // every database, the home's first, one page of each. A provider's refusal is counted and never returned: the
 // connection's backoff grows. An error of the store ends the pass where it stood; the cursor is not moved, and
 // the next pass reads the page again — each change's write is its own, and the same hash changes nothing.
-func (s *Service) ConnectionPass(ctx context.Context) (ConnectionPassStats, error) {
-	var out ConnectionPassStats
+func (s *Service) ConnectionPass(ctx context.Context) (connectionPassStats, error) {
+	var out connectionPassStats
 	err := s.walkDatabases(ctx, "connections", func(ctx context.Context, repo store.Store, _ string) error {
 		due, err := repo.ConnectionsDue(ctx, s.now(), store.ConnectionPageLimit)
 		if err != nil {
@@ -663,7 +663,7 @@ func trashGone(ctx context.Context, repo store.Concepts, b *store.Bundle, concep
 	if listing > 0 {
 		o.Asset = &store.AssetInput{ConnectionID: conn, UnderListing: listing}
 	}
-	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, o, store.AuditRow{Actor: ConnectionActor, Action: store.ActionConceptDelete}); err != nil {
+	if _, err := repo.TrashConcept(ctx, b.ID, conceptPath, o, store.AuditRow{Actor: connectionActor, Action: store.ActionConceptDelete}); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// In the trash already — another replica's deletion landed between this pass's read and its trash.
 			return errTakenAlready

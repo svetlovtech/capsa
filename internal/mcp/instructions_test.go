@@ -68,13 +68,13 @@ func openingCount(text string) (int, bool) {
 
 // agreements are the three agreements a scope set reads, by the count of their rules.
 var agreements = map[string]string{
-	"eight rules": DefaultInstructions,
+	"eight rules": defaultInstructions,
 	"seven rules": agreement(false, true),
 	"six rules":   agreement(false, false),
 }
 
 func TestAgreementIsEightRulesInOrder(t *testing.T) {
-	text := DefaultInstructions
+	text := defaultInstructions
 	assert.True(t, opensWithCount(text, 8), "the opening names eight rules")
 	place, ok := inOrder(text, ruleOpenings)
 	assert.True(t, ok, "rule %d is not at its place", place)
@@ -171,8 +171,8 @@ func TestInstructionsFileStandsAfterTheAgreement(t *testing.T) {
 	i := slices.IndexFunc(scopeProfiles, func(p scopeProfile) bool { return p.name == "read" })
 	require.GreaterOrEqual(t, i, 0, "the read profile")
 	tok := scopeProfiles[i].token()
-	_, alone := listedTools(t, tok, []string{GroupMemory})
-	srv := New(nil, &Options{Version: testVersion, Instructions: house, Groups: []string{GroupMemory}})
+	_, alone := listedTools(t, tok, []string{groupMemory})
+	srv := New(nil, &Options{Version: testVersion, Instructions: house, Groups: []string{groupMemory}})
 	_, after := servedTools(t, srv, tok)
 	assert.Equal(t, alone+"\n\n"+house, after, "the agreement, one blank line, the file's text")
 	assert.True(t, strings.HasPrefix(after, alone), "the file stands after the agreement, never in its place")

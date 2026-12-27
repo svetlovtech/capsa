@@ -267,12 +267,12 @@ a pass: the `test` job of CI builds the image from the tree and names it in
 ## 3. The ledger
 
 `internal/store/postgres` holds the schema's ledger, with no dependency for
-it. The migrations are in the binary: `Schema()` gives the `fs.FS` the ledger
+it. The migrations are in the binary: `schema()` gives the `fs.FS` the ledger
 reads them through, and `New` applies it before it answers a store.
 
 | Call | Input | Output |
 | --- | --- | --- |
-| `Load(fsys fs.FS) ([]Migration, error)` | Files named `NNNN_name.sql`, numbered from `0001`: four digits, then small letters and digits joined by single underscores. | The migrations in the order of their numbers, each with the SHA-256 of its bytes. |
+| `Load(fsys fs.FS) ([]migration, error)` | Files named `NNNN_name.sql`, numbered from `0001`: four digits, then small letters and digits joined by single underscores. | The migrations in the order of their numbers, each with the SHA-256 of its bytes. |
 | `Apply(ctx, db *sql.DB, fsys fs.FS) error` | A database and the migrations. | The table `schema_migrations` (`version`, `name`, `checksum`, `applied_at`) holding a row for each. |
 
 `Load` refuses a file of another shape, two files of one number and an empty

@@ -409,7 +409,7 @@ func (s *Store) MigrateBase(ctx context.Context, b *store.Bundle, homeURL string
 		return nil, fmt.Errorf("move the base %s: %w", b.Slug, err)
 	}
 	if !may {
-		return nil, fmt.Errorf("move the base %s: %w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", b.Slug, ErrNoCreatedB, role, role)
+		return nil, fmt.Errorf("move the base %s: %w: the role %s; an administrator runs ALTER ROLE %s CREATEDB", b.Slug, errNoCreatedB, role, role)
 	}
 	moved := &store.BaseMigration{Bundle: b.Slug, Database: name}
 	// A base that names a database was moved: it is left, and nothing below runs.

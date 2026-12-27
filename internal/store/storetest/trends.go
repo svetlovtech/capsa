@@ -15,7 +15,7 @@ import (
 // live concepts and the live bundles) —, the bundles' restriction as the statement's filter, and that a Task is
 // not a document but is a concept live on Home's figure, and a concept in the trash is counted nowhere. The rows
 // are written now; the windows are moved around them.
-func Trends(t *testing.T, newStore Factory) {
+func Trends(t *testing.T, newStore factory) {
 	t.Helper()
 	ctx := t.Context()
 	r := newStore(t)

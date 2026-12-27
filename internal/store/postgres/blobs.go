@@ -25,7 +25,7 @@ import (
 )
 
 // DefaultFileMax is the bound of a blob's write when no setting names one: CAPSA_FILE_MAX_MB's default, 50 MB.
-const DefaultFileMax = 50 << 20
+const defaultFileMax = 50 << 20
 
 // blobPiece is how much of a stored blob one tuple of its copy carries: the driver holds one message of a copy
 // whole, so this — not the blob — is what a read holds at the most.
@@ -77,7 +77,7 @@ func (s *Store) fileStoreOf() store.BlobFileStore { return s.files }
 // SetFileMax is the bound of a blob's write, in bytes. Zero or below is the store's default.
 func (s *Store) SetFileMax(n int64) {
 	if n <= 0 {
-		n = DefaultFileMax
+		n = defaultFileMax
 	}
 	s.fileMax.Store(n)
 }
@@ -87,7 +87,7 @@ func (s *Store) fileMaxOf() int64 {
 	if n := s.fileMax.Load(); n > 0 {
 		return n
 	}
-	return DefaultFileMax
+	return defaultFileMax
 }
 
 // lockBlob takes the transaction's advisory lock of a blob's write on its row of lockKeys: two words, the row's

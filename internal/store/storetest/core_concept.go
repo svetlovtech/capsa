@@ -13,7 +13,7 @@ import (
 // upper case before the lower, as Go's strings order and a database's collation does not.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aConceptIsStoredReadBackAndListedInPathOrder(t *testing.T, newStore Factory) {
+func aConceptIsStoredReadBackAndListedInPathOrder(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -83,7 +83,7 @@ func aConceptIsStoredReadBackAndListedInPathOrder(t *testing.T, newStore Factory
 // A tag named twice is stored as written: the concept answers the list as its file names it, twice.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aTagNamedTwiceComesBackTwice(t *testing.T, newStore Factory) {
+func aTagNamedTwiceComesBackTwice(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -100,7 +100,7 @@ func aTagNamedTwiceComesBackTwice(t *testing.T, newStore Factory) {
 // The guards of the one write: the expected version, a creation only, and a bundle nobody wrote into.
 //
 //nolint:thelper // a case of the core, run as the body of its own subtest
-func aWriteIsRefusedByItsGuardsAndWritesNothing(t *testing.T, newStore Factory) {
+func aWriteIsRefusedByItsGuardsAndWritesNothing(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

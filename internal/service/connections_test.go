@@ -78,7 +78,7 @@ func TestConnectionPassListsTheFolderThenFollowsTheChangeLog(t *testing.T) {
 
 	st, err := f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Changes: 1, Created: 1}, st)
+	assert.Equal(t, connectionPassStats{Connections: 1, Changes: 1, Created: 1}, st)
 	a, p, v := f.asset(t, c.ID, "f1")
 	assert.Equal(t, "notes", p, "the concept's path: the file's name with .md in the place of its extension")
 	assert.Equal(t, 1, v)
@@ -153,7 +153,7 @@ func TestConnectionPassRefusedPageAnswersBackoffAndWritesNothingPastIt(t *testin
 	f.fake.SetPages(map[string]gdrivetest.Page{"start-1": {Status: http.StatusServiceUnavailable}})
 	st, err := f.svc.ConnectionPass(t.Context())
 	require.NoError(t, err, "a refusal is counted, never the pass's error")
-	assert.Equal(t, ConnectionPassStats{Connections: 1, Failed: 1}, st)
+	assert.Equal(t, connectionPassStats{Connections: 1, Failed: 1}, st)
 	row2, _ := f.repo.GetConnection(t.Context(), c.ID)
 	assert.Equal(t, row.Cursor, row2.Cursor, "the cursor stands where the last page that stood left it")
 	assert.Equal(t, 1, row2.Backoff)

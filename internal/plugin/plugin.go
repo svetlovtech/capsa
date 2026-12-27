@@ -35,12 +35,12 @@ var Tasks = Info{
 
 // All is every plugin, in the order the console lists them. A plugin whose code stays in the core carries no
 // extension yet; one registered (Register) carries it beside its Info.
-var All = []Entry{{Info: Tasks}}
+var All = []entry{{Info: Tasks}}
 
 // Entry is one plugin of the registry: its Info, and its Extension — nil until the plugin's code is
 // registered. The extension is held from the start whatever the plugin's state: its Rules are read by
 // the search and the listings whichever way the plugin is set (docs/plugins-contract.md §1.4).
-type Entry struct {
+type entry struct {
 	Info
 	Ext sdk.Extension
 }
@@ -89,7 +89,7 @@ func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the con
 	if _, ok := Lookup(info.ID); ok {
 		return fmt.Errorf("plugin %q is registered twice", info.ID)
 	}
-	All = append(All, Entry{Info: info, Ext: ext})
+	All = append(All, entry{Info: info, Ext: ext})
 	return nil
 }
 

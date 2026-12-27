@@ -32,14 +32,14 @@ var hubServerKeys = map[string]bool{"name": true, "url": true, "token_env": true
 
 // HubFileError is a defect of the hub's file or of a variable its servers name: a usage error of
 // `capsa hub` (exit 2).
-type HubFileError struct{ err error }
+type hubFileError struct{ err error }
 
-func (e *HubFileError) Error() string { return e.err.Error() }
+func (e *hubFileError) Error() string { return e.err.Error() }
 
-func (e *HubFileError) Unwrap() error { return e.err }
+func (e *hubFileError) Unwrap() error { return e.err }
 
 func hubFileErrorf(format string, args ...any) error {
-	return &HubFileError{err: fmt.Errorf(format, args...)}
+	return &hubFileError{err: fmt.Errorf(format, args...)}
 }
 
 // HubServer is one server of the hub's file.

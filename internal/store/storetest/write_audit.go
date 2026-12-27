@@ -18,7 +18,7 @@ type writeAuditer interface {
 
 // WriteAudit is the suite of a concept write's row on its own: the detail carries what the concept write adds —
 // created, changed, the version after the write and the content hash — beside the caller's own.
-func WriteAudit(t *testing.T, newStore Factory) {
+func WriteAudit(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("a concept write's row carries its detail", func(t *testing.T) {

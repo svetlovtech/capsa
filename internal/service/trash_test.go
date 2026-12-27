@@ -363,7 +363,7 @@ func TestServicePurgesTheTrash(t *testing.T) {
 
 	gone, more, err := f.svc.PurgeTrash(t.Context(), before)
 	require.NoError(t, err)
-	assert.Equal(t, []TrashPurge{{Slug: "", Purged: 1}}, gone, "the home's store: the one of thirty-one days")
+	assert.Equal(t, []trashPurge{{Slug: "", Purged: 1}}, gone, "the home's store: the one of thirty-one days")
 	assert.False(t, more)
 	_, err = f.svc.RestoreConcept(t.Context(), writer, "kb", notePath(0))
 	assert.ErrorIs(t, err, store.ErrNotFound, "purged for good: as an unknown one")
@@ -376,7 +376,7 @@ func TestServicePurgesTheTrash(t *testing.T) {
 		if e.Action == store.ActionConceptPurge {
 			purged++
 			assert.Equal(t, notePath(0), e.Path)
-			assert.Equal(t, PurgeActor, e.Actor)
+			assert.Equal(t, purgeActor, e.Actor)
 		}
 	}
 	assert.Equal(t, 1, purged, "one row, under the pass's actor")
@@ -426,7 +426,7 @@ func TestTheTrashOfABaseOfItsOwnIsListedAndPurgedThere(t *testing.T) {
 	gone, more, err := svc.PurgeTrash(ctx, before)
 	require.NoError(t, err)
 	assert.False(t, more, "one page held everything")
-	assert.Equal(t, []TrashPurge{{Slug: "own", Purged: 1}}, gone, "the count is the base's, from its own database")
+	assert.Equal(t, []trashPurge{{Slug: "own", Purged: 1}}, gone, "the count is the base's, from its own database")
 	page, err = svc.ListTrash(ctx, reader, "own", store.TrashCursor{}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/three"}, trashedPathsOf(page.Concepts), "the younger one stays")

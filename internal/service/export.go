@@ -380,7 +380,7 @@ func indexTitle(title, p string) string {
 // Changed is how many concepts the feed named, Written how many files were written (index.md among them
 // when the bundle's list changed), Removed how many were taken away, and Whole whether the feed showed a
 // change of the whole bundle (an import), after which every concept was compared.
-type ExportDelta struct {
+type exportDelta struct {
 	Since   int64 `json:"since"`
 	Cursor  int64 `json:"cursor"`
 	Changed int   `json:"changed"`
@@ -418,7 +418,7 @@ func (s *Service) FeedHead(ctx context.Context, slug string) (int64, error) {
 // The folder ends as a whole export into an empty one would write it, for what the feed shows: a path the
 // feed does not name is not looked at. The directory rule is the export's (ExportBundle): not empty needs
 // overwrite. Returns the head of the feed when it was read, as the next cursor.
-func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since int64, overwrite bool) (*ExportDelta, error) {
+func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since int64, overwrite bool) (*exportDelta, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -440,7 +440,7 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	e := &deltaExport{root: root, d: &ExportDelta{Since: w.since, Cursor: w.cursor, Changed: len(w.paths), Whole: w.whole}}
+	e := &deltaExport{root: root, d: &exportDelta{Since: w.since, Cursor: w.cursor, Changed: len(w.paths), Whole: w.whole}}
 	if err := s.writeDelta(ctx, repo, b, e, w); err != nil {
 		return nil, err
 	}
@@ -521,7 +521,7 @@ func openExportDir(dir string) (*os.Root, error) {
 // are written and removed through, and the numbers the command prints.
 type deltaExport struct {
 	root *os.Root
-	d    *ExportDelta
+	d    *exportDelta
 }
 
 // file writes a concept's file as it is stored, unless the one there has

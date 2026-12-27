@@ -41,9 +41,9 @@ type body struct {
 }
 
 func TestStatusErrorUnwrap(t *testing.T) {
-	tooLarge := &StatusError{Code: http.StatusRequestEntityTooLarge, Message: ErrBodyTooLarge.Error(), cause: ErrBodyTooLarge}
+	tooLarge := &StatusError{Code: http.StatusRequestEntityTooLarge, Message: errBodyTooLarge.Error(), cause: errBodyTooLarge}
 	assert.Equal(t, "request body too large", tooLarge.Error())
-	require.ErrorIs(t, tooLarge, ErrBodyTooLarge, "the sentinel stays reachable through the chain")
+	require.ErrorIs(t, tooLarge, errBodyTooLarge, "the sentinel stays reachable through the chain")
 
 	malformed := &StatusError{Code: http.StatusUnprocessableEntity, Message: msgInvalidBody}
 	assert.Equal(t, msgInvalidBody, malformed.Error())
@@ -139,8 +139,8 @@ func TestReadJSON(t *testing.T) {
 		{"whitespace only", " \n", http.StatusUnprocessableEntity, msgInvalidBody},
 		{"a malformed body", `{"n":`, http.StatusUnprocessableEntity, msgInvalidBody},
 		{"a number where text is", `{"s": 7}`, http.StatusUnprocessableEntity, msgInvalidBody},
-		{"one byte over the limit", sized(1), http.StatusRequestEntityTooLarge, ErrBodyTooLarge.Error()},
-		{"far over the limit", sized(1 << 20), http.StatusRequestEntityTooLarge, ErrBodyTooLarge.Error()},
+		{"one byte over the limit", sized(1), http.StatusRequestEntityTooLarge, errBodyTooLarge.Error()},
+		{"far over the limit", sized(1 << 20), http.StatusRequestEntityTooLarge, errBodyTooLarge.Error()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -49,7 +49,7 @@ func uploadBody(t *testing.T, name, mediaType string, content []byte) (string, *
 // postFile calls the upload's door with a token's bearer.
 func postFile(t *testing.T, mux http.Handler, jwt, contentType string, body *bytes.Buffer, title string) resp {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, V1Prefix+"/bundles/"+nameTest+"/files", body)
+	req := httptest.NewRequest(http.MethodPost, v1Prefix+"/bundles/"+nameTest+"/files", body)
 	req.Header.Set("Content-Type", contentType)
 	if title != "" {
 		req.Header.Set(headerTitle, title)
@@ -100,7 +100,7 @@ func TestPostFileIsAnAsset(t *testing.T) {
 	assert.Equal(t, "The harbour", c.Title)
 
 	// Not multipart: 415, and nothing is stored under that name.
-	r = call(t, mux, http.MethodPost, V1Prefix+"/bundles/"+nameTest+"/files", jwt, "plain bytes")
+	r = call(t, mux, http.MethodPost, v1Prefix+"/bundles/"+nameTest+"/files", jwt, "plain bytes")
 	assert.Equal(t, http.StatusUnsupportedMediaType, r.status, r.raw)
 	_, err = svc.GetConcept(t.Context(), tok, nameTest, "plain")
 	assert.ErrorIs(t, err, service.ErrNotFound)
@@ -149,9 +149,9 @@ func TestGetAssetAnswersTheRowAndTheBytes(t *testing.T) {
 	upload("harbour.txt", "text/plain", text)
 	// The door takes the concept's path — the file's name without its extension; the row keeps the name.
 	upload("page.html", "text/html", []byte(page))
-	require.Equal(t, http.StatusCreated, call(t, mux, http.MethodPut, V1Prefix+"/bundles/"+nameTest+"/concepts/howto/x", writer, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один.\n"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, mux, http.MethodPut, v1Prefix+"/bundles/"+nameTest+"/concepts/howto/x", writer, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один.\n"}`).status)
 
-	const door = V1Prefix + "/bundles/" + nameTest + "/assets/"
+	const door = v1Prefix + "/bundles/" + nameTest + "/assets/"
 	// The row: the facts memory_file answers, the path the concept's.
 	r := call(t, mux, http.MethodGet, door+"harbour", reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -254,7 +254,7 @@ func TestAnAssetInABucketIsServedByTheReadDoor(t *testing.T) {
 	require.True(t, ok, "the bytes are the object under their hash")
 	assert.Equal(t, text, got)
 
-	const door = V1Prefix + "/bundles/" + nameTest + "/assets/"
+	const door = v1Prefix + "/bundles/" + nameTest + "/assets/"
 	r = call(t, mux, http.MethodGet, door+"harbour", reader, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Contains(t, r.raw, `"sha256":"`+hex.EncodeToString(sum[:])+`"`)
@@ -370,7 +370,7 @@ func TestGetAssetAnswersTheFourHeaders(t *testing.T) {
 	require.Equal(t, http.StatusCreated, postFile(t, mux, uploader, ct, body, "").status)
 	sum := sha256.Sum256([]byte(page))
 
-	head := callHead(t, mux, V1Prefix+"/bundles/"+nameTest+"/assets/page?content=1", uploader)
+	head := callHead(t, mux, v1Prefix+"/bundles/"+nameTest+"/assets/page?content=1", uploader)
 	assert.Equal(t, "text/html", head.Get("Content-Type"), "the type as the reader of the bytes named it")
 	assert.Equal(t, "nosniff", head.Get("X-Content-Type-Options"))
 	assert.Equal(t, attach(hex.EncodeToString(sum[:])), head.Get("Content-Disposition"), "an HTML is saved, never run under capsa's origin")

@@ -23,7 +23,7 @@ func TestParseSaysWhyAFrontmatterDoesNotParse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parse("notes/one.md", tc.content)
-			require.ErrorIs(t, err, ErrMalformedFrontmatter)
+			require.ErrorIs(t, err, errMalformedFrontmatter)
 			assert.Equal(t, tc.want, err.Error())
 			assert.NotContains(t, err.Error(), "v4lue-th4t-must-n0t-sh0w", "a value of the file never enters the error")
 		})

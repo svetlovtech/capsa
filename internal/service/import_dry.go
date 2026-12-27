@@ -12,34 +12,34 @@ import (
 
 // CappedPaths is one list of a plan's document: the first pruneNamed paths in path order, and how many
 // more there are. A path is an identifier: it names no body.
-type CappedPaths struct {
+type cappedPaths struct {
 	Paths []string `json:"paths"`
 	More  int      `json:"more,omitempty"`
 }
 
-func capPaths(paths []string) CappedPaths {
+func capPaths(paths []string) cappedPaths {
 	sorted := slices.Sorted(slices.Values(paths))
 	if sorted == nil {
 		sorted = []string{}
 	}
-	return CappedPaths{Paths: sorted[:min(pruneNamed, len(sorted))], More: max(0, len(sorted)-pruneNamed)}
+	return cappedPaths{Paths: sorted[:min(pruneNamed, len(sorted))], More: max(0, len(sorted)-pruneNamed)}
 }
 
 // ImportPaths is the plan's lists: the files of the directory by what the import would do with them.
-type ImportPaths struct {
-	Created   CappedPaths `json:"created"`
-	Updated   CappedPaths `json:"updated"`
-	Unchanged CappedPaths `json:"unchanged"`
-	Kept      CappedPaths `json:"kept"`
+type importPaths struct {
+	Created   cappedPaths `json:"created"`
+	Updated   cappedPaths `json:"updated"`
+	Unchanged cappedPaths `json:"unchanged"`
+	Kept      cappedPaths `json:"kept"`
 	// KeptTrashed is what the import leaves in the trash: a concept there whose file says what it stores.
-	KeptTrashed CappedPaths `json:"kept_trashed"`
-	Conflicts   CappedPaths `json:"conflicts"`
-	ClaimedLeft CappedPaths `json:"claimed_left"`
+	KeptTrashed cappedPaths `json:"kept_trashed"`
+	Conflicts   cappedPaths `json:"conflicts"`
+	ClaimedLeft cappedPaths `json:"claimed_left"`
 	// Pruned is what --prune would take. Refused is what it would take and the tenth keeps from it without Yes.
-	Pruned  CappedPaths `json:"pruned"`
-	Refused CappedPaths `json:"refused"`
+	Pruned  cappedPaths `json:"pruned"`
+	Refused cappedPaths `json:"refused"`
 	// KeptNative is what the directory no longer holds and the prune leaves: another way wrote its newest version.
-	KeptNative CappedPaths `json:"kept_native"`
+	KeptNative cappedPaths `json:"kept_native"`
 }
 
 // ImportPlan is an import as it would run, written nowhere: the import's own counts, and the files by
@@ -52,7 +52,7 @@ type ImportPlan struct {
 	// Record is true when the import would write the bundle's own record: its title, description, OKF
 	// version or manifest.
 	Record bool        `json:"record,omitempty"`
-	Paths  ImportPaths `json:"paths"`
+	Paths  importPaths `json:"paths"`
 }
 
 // PlanImport is ImportBundleWith as it would run, written nowhere: for every file of the directory what
@@ -176,7 +176,7 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 	if plan.Pending, err = r.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity()); err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
-	plan.Paths = ImportPaths{
+	plan.Paths = importPaths{
 		Created: capPaths(created), Updated: capPaths(updated), Unchanged: capPaths(unchanged), Kept: capPaths(kept),
 		KeptTrashed: capPaths(keptTrashed),
 		Conflicts:   capPaths(conflicts), ClaimedLeft: capPaths(left), Pruned: capPaths(pruned), Refused: capPaths(refused),

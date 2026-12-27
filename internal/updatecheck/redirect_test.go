@@ -31,7 +31,7 @@ func TestACheckFollowsNoRedirect(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, c.Check(t.Context()))
-			assert.Equal(t, FailureStatus, c.State().Failure)
+			assert.Equal(t, failureStatus, c.State().Failure)
 			assert.Nil(t, c.Latest())
 		})
 	}

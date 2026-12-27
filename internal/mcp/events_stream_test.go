@@ -49,7 +49,7 @@ var payloadKeys = []string{"cursor", "at", "kind", "actor", "token_id", "bundle"
 // streamHeaders are what a client of the revision sends with an events/stream: as endpoint.post sends them.
 var streamHeaders = map[string]string{
 	"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-	"MCP-Protocol-Version": revision, "Mcp-Method": methodStream, "Mcp-Name": EventMemoryChanged,
+	"MCP-Protocol-Version": revision, "Mcp-Method": methodStream, "Mcp-Name": eventMemoryChanged,
 }
 
 // streamFrame is one message of a stream as the tests read it.
@@ -238,7 +238,7 @@ func TestEventsStreamSendsEachWriteAsAFrame(t *testing.T) {
 	second := s.until(t, notifyEvent)
 	assert.Equal(t, []string{"stream/one", "stream/two"}, pathsOf([]streamFrame{first, second}), "in the feed's order, oldest first")
 	for _, event := range []streamFrame{first, second} {
-		assert.Equal(t, EventMemoryChanged, event.Params.Name)
+		assert.Equal(t, eventMemoryChanged, event.Params.Name)
 		assert.Equal(t, meta, event.Params.Meta, "the subscription's id on every message")
 		assert.Equal(t, event.Params.EventID, event.Params.Cursor, "a frame carries the position after it")
 		assert.Equal(t, "concept.put", event.Params.Data["kind"])

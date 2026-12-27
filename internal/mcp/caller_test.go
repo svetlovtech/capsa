@@ -73,7 +73,7 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 
 	// The headers name all three; the client's own name does not override.
 	task := claimWith(t, e, "tasks/one", map[string]string{
-		HeaderSession: "ses_abc", HeaderHarness: "opencode@2.4.1", HeaderMachine: "host-a"})
+		headerSession: "ses_abc", headerHarness: "opencode@2.4.1", headerMachine: "host-a"})
 	assert.Equal(t, "ses_abc", task.Session)
 	assert.Equal(t, "opencode@2.4.1", task.Harness)
 	assert.Equal(t, "host-a", task.Machine)
@@ -82,7 +82,7 @@ func TestTaskClaimNamesWhoHolds(t *testing.T) {
 
 	// No header of the harness and none of a session: the client's own name
 	// as name@version; a session no source named reads unknown.
-	task = claimWith(t, e, "tasks/two", map[string]string{HeaderMachine: "host-b"})
+	task = claimWith(t, e, "tasks/two", map[string]string{headerMachine: "host-b"})
 	assert.Equal(t, "harness-x@9.1", task.Harness)
 	assert.Equal(t, "host-b", task.Machine)
 	assert.Equal(t, service.Unknown, task.Session)

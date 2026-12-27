@@ -33,10 +33,10 @@ import (
 )
 
 // DefaultAddress is GitHub's latest release of capsa: what a check asks when a test sets no address.
-const DefaultAddress = "https://api.github.com/repos/svetlovtech/capsa/releases/latest"
+const defaultAddress = "https://api.github.com/repos/svetlovtech/capsa/releases/latest"
 
 // DefaultTimeout is how long a check waits for GitHub's answer.
-const DefaultTimeout = 5 * time.Second
+const defaultTimeout = 5 * time.Second
 
 const (
 	// firstCheck is how long after the start the first check is made.
@@ -60,17 +60,17 @@ type Failure string
 
 const (
 	// FailureTimeout: no answer in five seconds.
-	FailureTimeout Failure = "timeout"
+	failureTimeout Failure = "timeout"
 	// FailureUnreachable: GitHub was not reached at all.
-	FailureUnreachable Failure = "unreachable"
+	failureUnreachable Failure = "unreachable"
 	// FailureStatus: an answer that is not 200 — the rate limit's 403 or 429 among them.
-	FailureStatus Failure = "status"
+	failureStatus Failure = "status"
 	// FailureShape: an answer that does not parse as a release.
-	FailureShape Failure = "shape"
+	failureShape Failure = "shape"
 )
 
 // Release is what a check reads of GitHub's latest release.
-type Release struct {
+type release struct {
 	Tag         string    `json:"tag"`
 	URL         string    `json:"url"`
 	PublishedAt time.Time `json:"published_at"`
@@ -83,7 +83,7 @@ type State struct {
 	// Current is the version this binary says it is.
 	Current string
 	// Latest is the last release a check read: nil until one did, and it stands after a failed check.
-	Latest *Release
+	Latest *release
 	// CheckedAt is when the last check ended, answered or failed; zero when none was made.
 	CheckedAt time.Time
 	// Failure is the class of the last check's failure; "" when it answered.
@@ -153,7 +153,7 @@ func digitsOf(part string) (uint64, bool) {
 }
 
 // ErrTooSoon is the refusal of a check asked inside a minute of the last one: nothing was asked.
-var ErrTooSoon = errors.New("a release check was made less than a minute ago")
+var errTooSoon = errors.New("a release check was made less than a minute ago")
 
 // Checker asks GitHub about the latest release and keeps what it read. A nil
 // checker is off: nothing is asked, and its state says so.
@@ -167,7 +167,7 @@ type Checker struct {
 	first     time.Duration
 	every     time.Duration
 	mu        sync.Mutex
-	latest    *Release
+	latest    *release
 	checkedAt time.Time
 	failure   Failure
 	// lastAsk is when the last check started: the throttle counts from it.
@@ -175,27 +175,27 @@ type Checker struct {
 }
 
 // Option replaces a part of a checker that a test sets.
-type Option func(*Checker)
+type option func(*Checker)
 
 // At is the address asked for the latest release: a test server's.
-func At(address string) Option {
+func At(address string) option {
 	return func(c *Checker) { c.address = address }
 }
 
 // WithClock is the clock a check is stamped with and the throttle counts by. The tests are its door: a test of
 // another package sets it through New's options, and production keeps the checker's own.
-func WithClock(clock func() time.Time) Option {
+func WithClock(clock func() time.Time) option {
 	return func(c *Checker) { c.clock = clock }
 }
 
 // New builds the checker of the running version. A check that is off asks
 // nothing, however it is called, and its state says so.
-func New(current string, on bool, opt ...Option) *Checker {
+func New(current string, on bool, opt ...option) *Checker {
 	c := &Checker{
 		current: current,
 		on:      on,
-		address: DefaultAddress,
-		client:  &http.Client{Timeout: DefaultTimeout, CheckRedirect: noRedirect},
+		address: defaultAddress,
+		client:  &http.Client{Timeout: defaultTimeout, CheckRedirect: noRedirect},
 		clock:   time.Now,
 		after:   time.After,
 		first:   firstCheck,
@@ -223,13 +223,13 @@ func (c *Checker) State() State {
 }
 
 // Latest is the last release a check read: nil until one did, and for a check that is off.
-func (c *Checker) Latest() *Release {
+func (c *Checker) Latest() *release {
 	return c.State().Latest
 }
 
 // Check asks GitHub now and keeps what it answered — the release read, or
 // the class of the failure, which is never an error. At most one check leaves
-// a minute, whatever asked: inside the minute it answers ErrTooSoon — 429 on
+// a minute, whatever asked: inside the minute it answers errTooSoon — 429 on
 // the route — and asks nothing. A nil checker or an off one is no error and asks nothing.
 func (c *Checker) Check(ctx context.Context) error {
 	if c == nil || !c.on {
@@ -283,7 +283,7 @@ func (c *Checker) Run(ctx context.Context) {
 
 // ask makes the one request: the release read, or the class of the failure. An
 // error is the caller's: its context ended, or the address is no URL.
-func (c *Checker) ask(ctx context.Context) (*Release, Failure, error) {
+func (c *Checker) ask(ctx context.Context) (*release, Failure, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.address, http.NoBody)
 	if err != nil {
 		return nil, "", fmt.Errorf("the address of the release check: %w", err)
@@ -297,20 +297,20 @@ func (c *Checker) ask(ctx context.Context) (*Release, Failure, error) {
 			return nil, "", fmt.Errorf("the release check's context ended: %w", ctx.Err())
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, FailureTimeout, nil
+			return nil, failureTimeout, nil
 		}
-		return nil, FailureUnreachable, nil
+		return nil, failureUnreachable, nil
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, FailureStatus, nil
+		return nil, failureStatus, nil
 	}
 	release, failure := releaseOf(resp.Body)
 	return release, failure, nil
 }
 
 // releaseOf reads a 200's body: a release with its tag, or the shape of a failure.
-func releaseOf(body io.Reader) (*Release, Failure) {
+func releaseOf(body io.Reader) (*release, Failure) {
 	var answer struct {
 		TagName     string `json:"tag_name"`
 		HTMLURL     string `json:"html_url"`
@@ -319,10 +319,10 @@ func releaseOf(body io.Reader) (*Release, Failure) {
 	err := json.NewDecoder(io.LimitReader(body, answerLimit)).Decode(&answer)
 	tag := strings.TrimSpace(answer.TagName)
 	if err != nil || tag == "" {
-		return nil, FailureShape
+		return nil, failureShape
 	}
 	published, _ := time.Parse(time.RFC3339, answer.PublishedAt)
-	return &Release{Tag: tag, URL: answer.HTMLURL, PublishedAt: published}, ""
+	return &release{Tag: tag, URL: answer.HTMLURL, PublishedAt: published}, ""
 }
 
 // tooSoon is the throttle's refusal: a 429 on the route, carrying the time to wait.
@@ -334,11 +334,11 @@ func newTooSoon(after time.Duration) error {
 	return &tooSoonError{after: after}
 }
 
-func (e *tooSoonError) Error() string { return ErrTooSoon.Error() }
+func (e *tooSoonError) Error() string { return errTooSoon.Error() }
 
-// Unwrap is the refusal's two faces: a 429 on HTTP, and ErrTooSoon.
+// Unwrap is the refusal's two faces: a 429 on HTTP, and errTooSoon.
 func (e *tooSoonError) Unwrap() []error {
-	return []error{&httpx.StatusError{Code: http.StatusTooManyRequests, Message: ErrTooSoon.Error()}, ErrTooSoon}
+	return []error{&httpx.StatusError{Code: http.StatusTooManyRequests, Message: errTooSoon.Error()}, errTooSoon}
 }
 
 // RetryAfter answers how long another check must wait — the seconds of the

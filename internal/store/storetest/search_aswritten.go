@@ -13,7 +13,7 @@ import (
 // row, the plain index — the BM25 over a chunk's text as written — is asked with the text as written, over the
 // same filter. It answers nothing where its answer would be the word search's own: the normalisation off, or a
 // chunk waiting for its normalised words.
-func AsWritten(t *testing.T, newStore Factory) {
+func AsWritten(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// The normaliser cuts an identifier where a capital stands: memoryList is `memory list` in the normalised words

@@ -20,7 +20,7 @@ func TestTheToolsTableIsOneRowATool(t *testing.T) {
 	for _, line := range lines {
 		require.False(t, seen[line.tool.Name], "%s is one row", line.tool.Name)
 		seen[line.tool.Name] = true
-		require.Contains(t, []string{GroupMemory, GroupLiteral, GroupLint, GroupTasks}, line.group, line.tool.Name)
+		require.Contains(t, []string{groupMemory, GroupLiteral, groupLint, GroupTasks}, line.group, line.tool.Name)
 		require.Contains(t, []scopes{scRead, scWrite}, line.scope, line.tool.Name)
 		require.Contains(t, []string{store.ScopeRead, store.ScopeWrite}, line.scope.name(), line.tool.Name)
 		require.NotNil(t, line.register, line.tool.Name)

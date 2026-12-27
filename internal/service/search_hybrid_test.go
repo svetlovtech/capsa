@@ -33,10 +33,10 @@ func TestSearchHybridIsTheDefault(t *testing.T) {
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
 
-	for _, mode := range []string{"", ModeHybrid} {
+	for _, mode := range []string{"", modeHybrid} {
 		res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Mode: mode})
 		require.NoError(t, err)
-		assert.Equal(t, ModeHybrid, res.Mode, "mode %q", mode)
+		assert.Equal(t, modeHybrid, res.Mode, "mode %q", mode)
 		assert.Empty(t, res.Fallback, "both legs answered: nothing fell back")
 		require.Len(t, res.Hits, 1)
 		assert.InDelta(t, 2.0/61.0, res.Hits[0].Score, 1e-6,
@@ -47,7 +47,7 @@ func TestSearchHybridIsTheDefault(t *testing.T) {
 	queries, err := repo.RecentQueries(t.Context(), 5)
 	require.NoError(t, err)
 	require.NotEmpty(t, queries)
-	assert.Equal(t, ModeHybrid, queries[0].Mode, "the query log's row says hybrid")
+	assert.Equal(t, modeHybrid, queries[0].Mode, "the query log's row says hybrid")
 }
 
 // The hybrid carries a chunk that waits for its vector: the word leg places it, the answer
@@ -67,7 +67,7 @@ func TestSearchHybridCarriesAChunkThatWaitsForItsVector(t *testing.T) {
 
 	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, ModeHybrid, res.Mode)
+	assert.Equal(t, modeHybrid, res.Mode)
 	placed := map[string]string{}
 	for _, h := range res.Hits {
 		placed[h.Path] = h.Source
@@ -87,7 +87,7 @@ func TestSearchRefusesAnUnknownMode(t *testing.T) {
 		_, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Mode: mode})
 		require.ErrorIs(t, err, ErrInvalidMode, mode)
 	}
-	for _, mode := range []string{ModeHybrid, ModeVector, ModeWord} {
+	for _, mode := range []string{modeHybrid, ModeVector, ModeWord} {
 		_, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Mode: mode})
 		require.NoError(t, err, mode, "the three modes are the search's own")
 	}
@@ -133,7 +133,7 @@ func TestSearchHybridReranksTheFusedOrder(t *testing.T) {
 	}
 	res, err := svc.Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"})
 	require.NoError(t, err)
-	assert.Equal(t, ModeHybrid+rerankSuffix, res.Mode)
+	assert.Equal(t, modeHybrid+rerankSuffix, res.Mode)
 	assert.Equal(t, "fake-reranker", res.Reranker)
 	require.NotEmpty(t, res.Hits)
 	require.NotNil(t, res.Hits[0].SearchScore, "the fused score stays beside the reranker's")

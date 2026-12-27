@@ -35,7 +35,7 @@ func headsOf(hits []store.Hit) map[string]string {
 }
 
 // listingsCarryTheBodyHead: every statement that answers a summary reads the head with it.
-func listingsCarryTheBodyHead(t *testing.T, newStore Factory) {
+func listingsCarryTheBodyHead(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	ctx := t.Context()
@@ -76,7 +76,7 @@ func listingsCarryTheBodyHead(t *testing.T, newStore Factory) {
 
 // searchesCarryTheBodyHead: the one column list of every statement that answers a hit reads the head with it — the
 // vector search, the word search, the similar words and the grep.
-func searchesCarryTheBodyHead(t *testing.T, newStore Factory) {
+func searchesCarryTheBodyHead(t *testing.T, newStore factory) {
 	t.Helper()
 	r := newStore(t)
 	r.SetNormalisedWords(true) // before the write: the chunks get their normalised words with it

@@ -90,7 +90,7 @@ func TestEventsListAdvertisesTheOneTypeAndTheExtension(t *testing.T) {
 	assert.Empty(t, env.Result.NextCursor, "one page")
 	require.Len(t, env.Result.Events, 1, "one event type")
 	event := env.Result.Events[0]
-	assert.Equal(t, EventMemoryChanged, event.Name)
+	assert.Equal(t, eventMemoryChanged, event.Name)
 	assert.Equal(t, []string{"poll", "push"}, event.Delivery, "both delivery modes")
 	assert.Contains(t, event.Description, "never content")
 	props := event.PayloadSchema["properties"].(map[string]any)
@@ -270,8 +270,8 @@ func TestEventsPollChecksTheNameHeader(t *testing.T) {
 		name, header string
 		refused      bool
 	}{
-		{"the name", EventMemoryChanged, false},
-		{"the name in the sentinel", "=?base64?" + base64.StdEncoding.EncodeToString([]byte(EventMemoryChanged)) + "?=", false},
+		{"the name", eventMemoryChanged, false},
+		{"the name in the sentinel", "=?base64?" + base64.StdEncoding.EncodeToString([]byte(eventMemoryChanged)) + "?=", false},
 		{"another name", "email.received", true},
 		{"the method's name", methodPoll, true},
 		{"a sentinel that does not decode", "=?base64?%%%%?=", true},

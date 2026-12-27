@@ -15,7 +15,7 @@ import (
 // admin is never demoted — two demoting themselves at once leave one —, a user is made only where a bundle is
 // given, a grant goes with its bundle, carries its level, and a session is read with the user's grants as they
 // stand.
-func UserRoles(t *testing.T, newStore Factory) {
+func UserRoles(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("two admins demoting themselves at once leave one", func(t *testing.T) {

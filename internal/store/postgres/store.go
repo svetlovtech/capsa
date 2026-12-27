@@ -27,9 +27,9 @@ type Store struct {
 	// it, since the setter answers nothing.
 	norm    bool
 	normErr error
-	// normRule is the rule this store makes the normalised words by (NormRule): a write's text_norm, the pass's and
+	// normRule is the rule this store makes the normalised words by (normRule): a write's text_norm, the pass's and
 	// the query's words come from it. It is the normaliser's own rule, set at the open; nothing changes it.
-	normRule NormRule
+	normRule normRule
 	// currentStatuses and neverCurrent are the store's two lists from the table of the types' rules (store.TypeRules),
 	// built once at the open by listsOf: the statuses that are current knowledge, and the types whose concepts never
 	// are. Every read asks them through currentLists — a Store built by hand, in a test, holds none and is answered
@@ -49,7 +49,7 @@ type Store struct {
 	// with its unit spelled. Empty: the server's own value stands.
 	buildMem string
 	// fileMax is the bound of a blob's write in bytes (SetFileMax, CAPSA_FILE_MAX_MB). Zero stands for the store's
-	// default, DefaultFileMax: read by every write of a blob, so it is an atomic.
+	// default, defaultFileMax: read by every write of a blob, so it is an atomic.
 	fileMax atomic.Int64
 	// files is the file store of the installation — where a blob's bytes go by their hash, as an asset's do, its row
 	// written with content NULL (SetFileStore, Options.FileStore). nil: no store is set, and a blob's bytes stay in
@@ -95,7 +95,7 @@ func NewDimWith(ctx context.Context, db *sql.DB, dim uint, opts Options) (*Store
 	if err := Apply(ctx, db, fsys); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: NormRuleFirstTitle, buildMem: opts.IndexBuildMem, files: opts.FileStore}
+	s := &Store{db: db, dim: int(dim), normRefresh: normRefreshEvery, normRule: normRuleFirstTitle, buildMem: opts.IndexBuildMem, files: opts.FileStore}
 	s.currentStatuses, s.neverCurrent = listsOf(store.TypeRules())
 	// The index of the vector search is built at the width of the model in use: every process that opens the store
 	// passes here, and a second start changes nothing.

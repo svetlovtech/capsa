@@ -17,7 +17,7 @@ import (
 type Doors func(dims ...uint) []store.Store
 
 // ADatabase answers the doors of one empty database.
-type ADatabase func(tb testing.TB) Doors
+type aDatabase func(tb testing.TB) Doors
 
 // beside is a unit vector halfway between the first two axes: its cosine with either of them is the square root of
 // a half.
@@ -30,7 +30,7 @@ func beside(dim int) []float32 {
 // WidthSwitch runs the suite of a change of the width under one model. A vector's identity carries the width at every
 // width but the first, so the change reads like a model switch: every chunk is pending for the model and counted
 // stale, the pass makes every vector again at the new width, and a vector of the old one is ranked by no store.
-func WidthSwitch(t *testing.T, database ADatabase) {
+func WidthSwitch(t *testing.T, database aDatabase) {
 	t.Helper()
 	doors := database(t)
 	wide := doors(256, 128)
@@ -127,7 +127,7 @@ func WidthSwitch(t *testing.T, database ADatabase) {
 // rule makes it pending whatever its recorded identity, the counts read the adoption's flag beside the rule, and
 // the pass makes it again at the store's width. The page says of each row whether its vector stands at another
 // width — never of a chunk that has no vector.
-func WidthUnderTheBareName(t *testing.T, database ADatabase) {
+func WidthUnderTheBareName(t *testing.T, database aDatabase) {
 	t.Helper()
 	doors := database(t)
 	wide := doors(256, 128, 64)
@@ -198,7 +198,7 @@ func WidthUnderTheBareName(t *testing.T, database ADatabase) {
 // a picture's vector at another width under the model's own identity waits for the model — the rule by identity
 // alone would leave it out for good — a model that takes no pictures judges it by the same rule, it is made again
 // at the store's width, and it waits again at a store that opens at the width it was made at first.
-func APictureUnderTheBareName(t *testing.T, database ADatabase) {
+func APictureUnderTheBareName(t *testing.T, database aDatabase) {
 	t.Helper()
 	doors := database(t)
 	wide := doors(256, 128)
@@ -249,7 +249,7 @@ func APictureUnderTheBareName(t *testing.T, database ADatabase) {
 // new one — a server that was not restarted. A store judges by the width it opened at: its pass adopts the old width
 // again, lists every chunk and makes its vector at the old width, and no vector of the new one is left to rank. So
 // every running server is restarted at the new width before the pass.
-func WidthLeftAtTheOldWidth(t *testing.T, database ADatabase) {
+func WidthLeftAtTheOldWidth(t *testing.T, database aDatabase) {
 	t.Helper()
 	doors := database(t)
 	wide := doors(256, 128, 256)

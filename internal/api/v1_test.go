@@ -81,7 +81,7 @@ func (f *v1Fix) path(pattern, slug string) string {
 	path := strings.ReplaceAll(pattern, "{slug}", slug)
 	path = strings.ReplaceAll(path, "{path...}", "howto/x")
 	path = strings.ReplaceAll(path, "{n}", "1")
-	return V1Prefix + path
+	return v1Prefix + path
 }
 
 // TestV1Routes walks every line of /api/v1: with a token that has its scope the answer's status is
@@ -171,12 +171,12 @@ func TestV1Routes(t *testing.T) {
 
 		// The version check: 0 creates only, n must match, absent is no check.
 		if rt.pattern == "/bundles/{slug}/concepts/{path...}" && rt.method == http.MethodPut {
-			fresh := V1Prefix + "/bundles/ops/concepts/howto/new"
+			fresh := v1Prefix + "/bundles/ops/concepts/howto/new"
 			assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nНовый\n"}`).status)
 			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"x","expected_version":0}`).status, "0 creates only")
 			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"x","expected_version":7}`).status, "n must match")
 			assert.Equal(t, http.StatusOK, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nНовый\n"}`).status, "unchanged content is a success")
-			assert.Equal(t, http.StatusNotFound, call(t, f.h, "PUT", V1Prefix+"/bundles/ghost/concepts/a", f.full, `{"content":"x"}`).status, "the admin API's rule: no bundle is created here")
+			assert.Equal(t, http.StatusNotFound, call(t, f.h, "PUT", v1Prefix+"/bundles/ghost/concepts/a", f.full, `{"content":"x"}`).status, "the admin API's rule: no bundle is created here")
 		}
 
 		if rt.open {
@@ -282,18 +282,18 @@ func TestV1BundleRestriction(t *testing.T) {
 	}
 	assert.Len(t, walked, 35, "every route of /api/v1 that takes a slug is in the list above")
 	// Its own bundle is written as before; the seeded concept stays for the search below.
-	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", V1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
+	assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", v1Prefix+"/bundles/ops/concepts/howto/kept", f.other,
 		`{"content":"---\ntype: How-to\n---\nWritten by a token of the bundle.\n"}`).status, "a put into its own bundle")
 	assert.Equal(t, http.StatusCreated, call(t, f.h, "POST", f.path("/bundles/{slug}/tasks/notes", "ops"), f.other, `{"path":"tasks/first","text":"kept"}`).status, "a note into its own bundle")
 	// A read that names a foreign bundle answers 404, named in the query as
 	// in the path; one that names no bundle answers the token's own view.
-	r := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=else", f.other, "")
+	r := call(t, f.h, "GET", v1Prefix+"/search?q=деплой&bundle=else", f.other, "")
 	assert.Equal(t, http.StatusNotFound, r.status, "a search of a foreign bundle: %s", r.raw)
-	r = call(t, f.h, "GET", V1Prefix+"/search?q=деплой", f.other, "")
+	r = call(t, f.h, "GET", v1Prefix+"/search?q=деплой", f.other, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Len(t, r.obj()["hits"], 1, "the search of what the token may see")
-	assert.Equal(t, http.StatusNotFound, call(t, f.h, "GET", V1Prefix+"/changes?bundle=else&since=0", f.other, "").status, "the change feed of a foreign bundle")
-	assert.Equal(t, http.StatusOK, call(t, f.h, "GET", V1Prefix+"/changes?since=0", f.other, "").status, "the change feed of what the token may see")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, "GET", v1Prefix+"/changes?bundle=else&since=0", f.other, "").status, "the change feed of a foreign bundle")
+	assert.Equal(t, http.StatusOK, call(t, f.h, "GET", v1Prefix+"/changes?since=0", f.other, "").status, "the change feed of what the token may see")
 
 	r = call(t, f.h, "GET", "/api/v1/bundles", f.other, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -321,14 +321,14 @@ func TestV1Index(t *testing.T) {
 	}{{"full", f.full, 20, 19}, {"reader", f.reader, 20, 0}, {"writer", f.writer, 0, 19}, {"other", f.other, 20, 19}} {
 		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
-		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
+		require.Equal(t, aPIVersion, r.obj()["version"], tok.name)
 		routes, _ := r.obj()["routes"].([]any)
 		reads, writes, open := 0, 0, []string{}
 		for _, line := range routes {
 			m := line.(map[string]any)
 			require.True(t, strings.HasPrefix(m["path"].(string), "/api/v1/"), tok.name)
 			if _, scoped := m["scope"]; !scoped {
-				open = append(open, m["method"].(string)+" "+strings.TrimPrefix(m["path"].(string), V1Prefix))
+				open = append(open, m["method"].(string)+" "+strings.TrimPrefix(m["path"].(string), v1Prefix))
 				continue
 			}
 			if m["method"] == http.MethodGet {
@@ -345,10 +345,10 @@ func TestV1Index(t *testing.T) {
 		_, planned := r.obj()["planned"]
 		assert.False(t, planned, "%s: nothing is planned; the two writes are among the routes", tok.name)
 	}
-	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
-	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")
+	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", v1Prefix+"/bundles", "", "").status, "no token")
+	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", v1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")
 	// A session cookie is nobody's on /api/v1: a browser is not an automation.
-	req := httptest.NewRequest(http.MethodGet, V1Prefix+"/bundles", http.NoBody)
+	req := httptest.NewRequest(http.MethodGet, v1Prefix+"/bundles", http.NoBody)
 	req.AddCookie(&http.Cookie{Name: "capsa_session", Value: "whatever"})
 	rec := httptest.NewRecorder()
 	f.h.ServeHTTP(rec, req)
@@ -378,21 +378,21 @@ func TestV1Actor(t *testing.T) {
 // answers — and none of the playground's explanation.
 func TestV1SearchIsTheAgentsAnswer(t *testing.T) {
 	f := newV1Fix(t)
-	v1 := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=ops", f.reader, "")
+	v1 := call(t, f.h, "GET", v1Prefix+"/search?q=деплой&bundle=ops", f.reader, "")
 	require.Equal(t, http.StatusOK, v1.status, v1.raw)
 	require.Len(t, v1.obj()["hits"], 1)
 	assert.NotContains(t, v1.raw, "agent_answer")
 	assert.NotContains(t, v1.raw, "latency_ms")
-	admin := call(t, f.h, "GET", Prefix+"/search?q=деплой&bundle=ops", f.admin, "")
+	admin := call(t, f.h, "GET", prefix+"/search?q=деплой&bundle=ops", f.admin, "")
 	require.Equal(t, http.StatusOK, admin.status, admin.raw)
 	assert.Contains(t, admin.raw, "agent_answer")
 	// An argument the schema could not refuse.
 	for _, query := range []string{"&rerank=maybe", "&stale=maybe", "&created_before=2026-13-40", "&created_after=2999-01-01T00:00:00"} {
-		assert.Equal(t, http.StatusBadRequest, call(t, f.h, "GET", V1Prefix+"/search?q=x"+query, f.reader, "").status, query)
+		assert.Equal(t, http.StatusBadRequest, call(t, f.h, "GET", v1Prefix+"/search?q=x"+query, f.reader, "").status, query)
 	}
 	// What narrows the tool narrows the route: a path no concept has, a first write in the future.
 	for _, query := range []string{"&path_prefix=none/", "&created_after=2999-01-01", "&created_before=2000-01-01", "&stale=only"} {
-		r := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=ops"+query, f.reader, "")
+		r := call(t, f.h, "GET", v1Prefix+"/search?q=деплой&bundle=ops"+query, f.reader, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		assert.Empty(t, r.obj()["hits"], query)
 	}

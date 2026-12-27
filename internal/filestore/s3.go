@@ -30,7 +30,7 @@ type S3 struct {
 }
 
 // ErrNoBucket marks a store asked without a bucket: CAPSA_S3_BUCKET names none.
-var ErrNoBucket = errors.New("capsa: no bucket is named: CAPSA_S3_BUCKET")
+var errNoBucket = errors.New("capsa: no bucket is named: CAPSA_S3_BUCKET")
 
 // S3Options is what a bucket's store is opened with: the four settings as the configuration read them.
 type S3Options struct {
@@ -47,18 +47,18 @@ type S3Options struct {
 	SecretAccessKey string
 }
 
-// NewS3 opens a bucket as a store, with the bound of a write in bytes (zero or below: DefaultMax). Nothing is
+// NewS3 opens a bucket as a store, with the bound of a write in bytes (zero or below: defaultMax). Nothing is
 // asked of the service here: the first call is the first request. A bucket, a region and both credentials are
 // required by name; an endpoint is an http or https address with a host (validate).
 func NewS3(o *S3Options, bound int64) (*S3, error) {
 	if o.Bucket == "" {
-		return nil, ErrNoBucket
+		return nil, errNoBucket
 	}
 	if err := o.validate(); err != nil {
 		return nil, err
 	}
 	if bound <= 0 {
-		bound = DefaultMax
+		bound = defaultMax
 	}
 	opts := s3.Options{
 		Region:      o.Region,
@@ -113,12 +113,12 @@ func keyOf(sum string) string { return pathOf(sum) }
 
 // CallError says which call the service refused and by what status, and nothing else: the service's message
 // never leaves the package. A status of zero is a call that did not reach the service.
-type CallError struct {
+type callError struct {
 	Op     string
 	Status int
 }
 
-func (e *CallError) Error() string {
+func (e *callError) Error() string {
 	if e.Status == 0 {
 		return fmt.Sprintf("filestore: s3: %s: the call did not reach the service", e.Op)
 	}
@@ -126,7 +126,7 @@ func (e *CallError) Error() string {
 }
 
 // callErr maps an SDK error to the package's own: an unknown object is store.ErrNotFound, a context that
-// ended is itself, and the rest is a CallError — the SDK's text dropped, with it whatever the service said.
+// ended is itself, and the rest is a callError — the SDK's text dropped, with it whatever the service said.
 func callErr(op string, err error) error {
 	if err == nil {
 		return nil
@@ -138,14 +138,14 @@ func callErr(op string, err error) error {
 	if !errors.As(err, &re) {
 		var sre *smithyhttp.ResponseError
 		if !errors.As(err, &sre) {
-			return &CallError{Op: op}
+			return &callError{Op: op}
 		}
 		re = &awshttp.ResponseError{ResponseError: sre}
 	}
 	if re.HTTPStatusCode() == http.StatusNotFound {
 		return store.ErrNotFound
 	}
-	return &CallError{Op: op, Status: re.HTTPStatusCode()}
+	return &callError{Op: op, Status: re.HTTPStatusCode()}
 }
 
 // Put is Store.Put. The declared size is asked against the bound before a byte is read, and the stream is
@@ -248,7 +248,7 @@ func (s *S3) Stat(ctx context.Context, sum string) (int64, error) {
 		return 0, callErr("head", err)
 	}
 	if out.ContentLength == nil {
-		return 0, &CallError{Op: "head"}
+		return 0, &callError{Op: "head"}
 	}
 	return *out.ContentLength, nil
 }

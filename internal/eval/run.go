@@ -34,7 +34,7 @@ const (
 
 // Schema is the version of a run's JSON. A field added is no new version; a
 // field renamed, moved or given another meaning is.
-const Schema = 1
+const schema = 1
 
 // LastFile is the report of the run that wrote last under a directory
 // (`capsa eval run --out DIR`): what the next step reads.
@@ -44,7 +44,7 @@ const LastFile = "last.json"
 const DefaultLimit = 50
 
 // Arm is what a run asked and what answered.
-type Arm struct {
+type arm struct {
 	// Mode is the mode asked: ModeVector or ModeFTS.
 	Mode string `json:"mode"`
 	// Fusion, with `--arm`, is the arm as it names itself (`rrf-60`, `w-06+cut-05`): the two legs were asked and fused (arms_fusion.go).
@@ -65,7 +65,7 @@ type Arm struct {
 
 // Binary is what ran: its version (`capsa version`) and the commit it was
 // built from — "" without the record of it.
-type Binary struct {
+type binary struct {
 	Version string `json:"version"`
 	Commit  string `json:"commit"`
 }
@@ -74,7 +74,7 @@ type Binary struct {
 // the directory reads; Concepts and PendingChunks what the bundle holds
 // after the import, the chunks without a vector of the configured model
 // among them.
-type Corpus struct {
+type corpus struct {
 	Slug          string `json:"slug"`
 	Files         int    `json:"files"`
 	Concepts      int64  `json:"concepts"`
@@ -101,7 +101,7 @@ type Import struct {
 }
 
 // Figures are the metrics of a run.
-type Figures struct {
+type figures struct {
 	R1                float64 `json:"R@1"`
 	R3                float64 `json:"R@3"`
 	R5                float64 `json:"R@5"`
@@ -116,16 +116,16 @@ type Figures struct {
 type Report struct {
 	Schema int       `json:"schema"`
 	At     time.Time `json:"at"`
-	Arm    Arm       `json:"arm"`
-	Binary Binary    `json:"binary"`
-	Corpus Corpus    `json:"corpus"`
+	Arm    arm       `json:"arm"`
+	Binary binary    `json:"binary"`
+	Corpus corpus    `json:"corpus"`
 	Import Import    `json:"import"`
 	// Answerable and Negative count the question set.
 	Answerable int     `json:"answerable"`
 	Negative   int     `json:"negative"`
-	Metrics    Figures `json:"metrics"`
+	Metrics    figures `json:"metrics"`
 	// ByCategory is R@5 for the question set's named answerable categories.
-	ByCategory []CategoryScore `json:"by_category"`
+	ByCategory []categoryScore `json:"by_category"`
 	Rank       map[string]int  `json:"rank"`
 	// SearchP50Ms and SearchP95Ms are a search's wall through the service —
 	// the provider's calls in it — by the nearest rank; SearchN how many.
@@ -134,21 +134,21 @@ type Report struct {
 	SearchN     int     `json:"search_n"`
 	// Split is the figures over dev, over holdout and over the whole set
 	// against a split file (--split): nil without one.
-	Split *Columns `json:"split,omitempty"`
+	Split *columns `json:"split,omitempty"`
 	// Gate is the gate file the run was run under (--gate): its SHA-256,
 	// read before the import, and the gate as it was then. nil without one.
-	Gate *GateRecord `json:"gate,omitempty"`
+	Gate *gateRecord `json:"gate,omitempty"`
 	// Answer is what an answer holds, as a mean over the questions: the
 	// hits and the bytes of their text (arms_fusion.go).
-	Answer Answer `json:"answer"`
+	Answer answer `json:"answer"`
 	// Baseline is the run's when it is one of the two beside the product's
 	// (--baseline, baselines.go): nil for the product's own arm.
 	Baseline *BaselineFigures `json:"baseline,omitempty"`
 	// Prior is what the prior did (arms_priors.go): nil without one.
-	Prior *PriorFigures `json:"prior,omitempty"`
+	Prior *priorFigures `json:"prior,omitempty"`
 	// NDCG10 is nDCG@10 over the whole set and over each column, for every
 	// arm alike (arms_priors.go).
-	NDCG10 *NDCGColumns `json:"ndcg10,omitempty"`
+	NDCG10 *nDCGColumns `json:"ndcg10,omitempty"`
 	// Shape is what an answer holds by folder — the share whose first five
 	// hold two or more — and, under a shape arm, its counts (arms_shape.go).
 	Shape *ShapeFigures `json:"shape,omitempty"`
@@ -157,7 +157,7 @@ type Report struct {
 	Passage *PassageFigures `json:"passage,omitempty"`
 	// Cases is the run over the reviewed set (Options.Cases): the counts and the ids of the cases
 	// that regressed — nil for a run over a question file.
-	Cases *CasesFigures `json:"cases,omitempty"`
+	Cases *casesFigures `json:"cases,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -203,7 +203,7 @@ type Options struct {
 	IndexStep func(ctx context.Context) (IndexStep, error)
 	// Reranker names the model the run asked for, "" for none: the product's
 	// own arm asks for it on every question, whatever the switch of the mode
-	// says. Arm.Reranker names it only when an answer came in its order.
+	// says. arm.Reranker names it only when an answer came in its order.
 	Reranker string
 	// Version and Commit are the binary's.
 	Version string
@@ -220,12 +220,12 @@ type Options struct {
 	// question is asked of the vectors and of the words and the fused order
 	// answers. nil: the search Mode names.
 	Arm *Fusion
-	// BM25Max, with ArmFusionAbs, is where the query's BM25 bound is read
+	// BM25Max, with armFusionAbs, is where the query's BM25 bound is read
 	// (arms_fusion.go); the arm is refused without it, before the import.
-	BM25Max BM25Max
+	BM25Max bM25Max
 	// Baseline, when set, is one of the two beside the product's arm
 	// (baselines.go): BaselineNone or BaselineFull. A baseline asks no
-	// search, so Mode, Limit, Arm and Reranker mean nothing to it.
+	// search, so Mode, Limit, arm and Reranker mean nothing to it.
 	Baseline string
 	// ContextTokens, with BaselineFull, is the context window the arm fills:
 	// the answering model's own, named by whoever runs the arm.
@@ -234,7 +234,7 @@ type Options struct {
 	// (arms_priors.go): every hit's score gets it and the order is made again.
 	// nil: none.
 	Prior *Prior
-	// Literal, with the substring arm (ArmSubstring), is where the arm reads
+	// Literal, with the substring arm (armSubstring), is where the arm reads
 	// the engine's literal matches from (arms_substr.go). nil: none.
 	Literal Literal
 	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
@@ -248,22 +248,22 @@ type Options struct {
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does not hold.
-var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
+var errNoBundle = errors.New("capsa eval: the bundle is not stored")
 
 // ErrNoCases is a run over the reviewed set and a base that keeps no case.
-var ErrNoCases = errors.New("capsa eval: the base keeps no case")
+var errNoCases = errors.New("capsa eval: the base keeps no case")
 
 // ErrCasesWithQuestions: the reviewed set and a question file in one run.
-var ErrCasesWithQuestions = errors.New("capsa eval: the reviewed set is asked in place of a question file")
+var errCasesWithQuestions = errors.New("capsa eval: the reviewed set is asked in place of a question file")
 
 // ErrCasesOwnArm: the reviewed set measures the product's own arm — no fusion, prior or baseline.
-var ErrCasesOwnArm = errors.New("capsa eval: the reviewed set measures the product's own arm: it takes no arm, prior or baseline")
+var errCasesOwnArm = errors.New("capsa eval: the reviewed set measures the product's own arm: it takes no arm, prior or baseline")
 
 // CasesFigures is a run over the reviewed set: how many cases the base keeps, how many this run
 // solved, did not solve and found with their target gone — the file or the section no longer in the
 // base, apart from a regression — and the ids of the cases that regressed: solved at the run
 // before and not at this one. Ids and counts alone: no question and no path.
-type CasesFigures struct {
+type casesFigures struct {
 	Bundle        string  `json:"bundle"`
 	Cases         int     `json:"cases"`
 	Solved        int     `json:"solved"`
@@ -274,7 +274,7 @@ type CasesFigures struct {
 
 // ErrRerankerOrderedNothing: a run named a reranker and no answer came in the
 // order it made. Its figures are not a measurement of what the run asked for.
-var ErrRerankerOrderedNothing = errors.New("capsa eval: the reranker ordered no answer")
+var errRerankerOrderedNothing = errors.New("capsa eval: the reranker ordered no answer")
 
 // Run measures one arm through the product, in process: the corpus is
 // imported (unless NoImport), every question is one search of the service —
@@ -315,9 +315,9 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 // not named here: an answer that came in its order names it.
 func newReport(opts *Options) *Report {
 	rep := &Report{
-		Schema: Schema, At: time.Now().UTC(),
-		Arm:    Arm{Mode: opts.Mode, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration, Restricted: opts.Restrict},
-		Binary: Binary{Version: opts.Version, Commit: opts.Commit},
+		Schema: schema, At: time.Now().UTC(),
+		Arm:    arm{Mode: opts.Mode, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration, Restricted: opts.Restrict},
+		Binary: binary{Version: opts.Version, Commit: opts.Commit},
 		Rank:   map[string]int{},
 	}
 	if opts.Limit == 0 {
@@ -333,20 +333,20 @@ func newReport(opts *Options) *Report {
 }
 
 // refuseArm is the arm that cannot score, refused before the import costs
-// anything: a fusion by an absolute bound with no BM25Max, the substring arm
+// anything: a fusion by an absolute bound with no bM25Max, the substring arm
 // without the engine's literal lookup, a full-context arm with no window to fill.
 func refuseArm(opts *Options) error {
 	// An arm that cannot score is refused before the import costs anything.
-	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
-		return ErrNoBM25Max
+	if opts.Arm != nil && opts.Arm.Fusion == armFusionAbs && opts.BM25Max == nil {
+		return errNoBM25Max
 	}
 	// So is the substring arm without the engine's literal lookup.
 	if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) && opts.Literal == nil {
-		return ErrNoLiteral
+		return errNoLiteral
 	}
 	// So is a full-context arm with no window to fill.
 	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
-		return ErrNoWindow
+		return errNoWindow
 	}
 	return nil
 }
@@ -360,9 +360,9 @@ func refuseCases(opts *Options) error {
 	}
 	switch {
 	case len(opts.Questions) > 0:
-		return ErrCasesWithQuestions
+		return errCasesWithQuestions
 	case opts.Arm != nil || opts.Prior != nil || opts.Baseline != "":
-		return ErrCasesOwnArm
+		return errCasesOwnArm
 	}
 	return nil
 }
@@ -370,7 +370,7 @@ func refuseCases(opts *Options) error {
 // scanCorpus counts the directory's files into the report. With NoImport
 // and no directory there is nothing to scan: Files stays 0.
 func scanCorpus(opts *Options, rep *Report) error {
-	rep.Corpus = Corpus{Slug: opts.Slug}
+	rep.Corpus = corpus{Slug: opts.Slug}
 	if opts.Corpus != "" || !opts.NoImport {
 		b, err := okf.ScanBundle(opts.Corpus)
 		if err != nil {
@@ -383,7 +383,7 @@ func scanCorpus(opts *Options, rep *Report) error {
 
 // importCorpus imports the corpus unless NoImport reads the bundle as stored,
 // then finds the bundle among the installation's. A bundle that is not
-// stored is ErrNoBundle.
+// stored is errNoBundle.
 func importCorpus(ctx context.Context, svc *service.Service, opts *Options, rep *Report) error {
 	if !opts.NoImport {
 		if err := importAndIndex(ctx, svc, opts, rep); err != nil {
@@ -396,7 +396,7 @@ func importCorpus(ctx context.Context, svc *service.Service, opts *Options, rep 
 	}
 	i := slices.IndexFunc(bundles, func(b service.BundleInfo) bool { return b.Slug == opts.Slug })
 	if i < 0 {
-		return fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
+		return fmt.Errorf("%w: %s (import it: the same command without --no-import)", errNoBundle, opts.Slug)
 	}
 	rep.Corpus.Concepts, rep.Corpus.PendingChunks = bundles[i].Concepts, bundles[i].Pending
 	rep.bundleID = bundles[i].ID
@@ -476,7 +476,7 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 		return nil, err
 	}
 	rep.record(s, a.arm, a.walls)
-	rep.Answer = Answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
+	rep.Answer = answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
 	rep.Shape = shapeFigures(a.arm, opts.Shape)
 	rep.NDCG10 = ndcg10(opts.Questions, a.arm, opts.Split)
 	if opts.Prior != nil {
@@ -511,7 +511,7 @@ func rerankerOrdered(opts *Options, rep *Report) error {
 		modes = append(modes, fmt.Sprintf("%s %d", mode, n))
 	}
 	slices.Sort(modes)
-	return fmt.Errorf("%w: %s; modes: %s", ErrRerankerOrderedNothing, opts.Reranker, strings.Join(modes, ", "))
+	return fmt.Errorf("%w: %s; modes: %s", errRerankerOrderedNothing, opts.Reranker, strings.Join(modes, ", "))
 }
 
 // asked is what the questions' answers gave: each answer's paths and mode in
@@ -575,14 +575,14 @@ func caseMode(mode string) string {
 // section; a case whose target is gone is not asked, and is written target missing. It answers
 // each question's mode — the one the case was kept in, as the log wrote it — and the ids of the
 // cases not asked. The report's cases block is begun: the bundle, how many cases the base
-// keeps and how many lost their target. A base that keeps no case is ErrNoCases; one whose every case
+// keeps and how many lost their target. A base that keeps no case is errNoCases; one whose every case
 // lost its target answers no question, and its cases are written target missing.
 func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options, tok *store.Token, rep *Report) (askedModes []string, missing []int64, err error) {
 	cases, err := svc.EvalCases(ctx, tok, opts.Cases)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the reviewed set: %w", err)
 	}
-	fig := &CasesFigures{Bundle: opts.Cases, Cases: len(cases), Regressed: []int64{}}
+	fig := &casesFigures{Bundle: opts.Cases, Cases: len(cases), Regressed: []int64{}}
 	qs := make([]Question, 0, len(cases))
 	askedModes, missing = make([]string, 0, len(cases)), []int64{}
 	for i := range cases {
@@ -599,7 +599,7 @@ func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options,
 		}
 		q := Question{ID: strconv.FormatInt(c.ID, 10), Question: c.Query, Gold: []string{opts.Cases + "/" + c.Path + ".md"}}
 		if c.Section != "" {
-			q.Passage = &Judgment{Heading: c.Section}
+			q.Passage = &judgment{Heading: c.Section}
 		}
 		qs = append(qs, q)
 		askedModes = append(askedModes, c.Mode)
@@ -607,7 +607,7 @@ func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options,
 	// A base that keeps no case is refused; one whose every case lost its target is asked nothing, and its
 	// cases are written target missing as a run's own.
 	if len(cases) == 0 {
-		return nil, nil, fmt.Errorf("%w: %s keeps no case", ErrNoCases, opts.Cases)
+		return nil, nil, fmt.Errorf("%w: %s keeps no case", errNoCases, opts.Cases)
 	}
 	opts.Questions = qs
 	rep.Cases = fig
@@ -621,7 +621,7 @@ func reviewedQuestions(ctx context.Context, svc *service.Service, opts *Options,
 // service answers the ids of the cases that regressed — solved at the run before and not at this
 // one — and they go in the block: no question and no path does. The run that asked nothing brings
 // no result: only the cases not asked are written.
-func recordCases(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token, s *Result, missing []int64) error {
+func recordCases(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token, s *result, missing []int64) error {
 	writes := make([]store.EvalCaseResultWrite, 0, len(opts.Questions)+len(missing))
 	for _, q := range opts.Questions {
 		id, err := strconv.ParseInt(q.ID, 10, 64)
@@ -719,7 +719,7 @@ func judge(q *Question, hits []service.Hit, kept Hits) []bool {
 }
 
 // right judges one excerpt: under the heading or holding the fact.
-func (j *Judgment) right(heading, text string) bool {
+func (j *judgment) right(heading, text string) bool {
 	return under(heading, j.Heading) || j.Fact != "" && strings.Contains(fold(text), fold(j.Fact))
 }
 
@@ -754,7 +754,7 @@ func runBaseline(ctx context.Context, svc *service.Service, opts *Options, rep *
 			return nil, err
 		}
 		paths, window = p, &c
-		rep.Answer = Answer{Hits: float64(c.Concepts), Bytes: float64(c.Bytes)}
+		rep.Answer = answer{Hits: float64(c.Concepts), Bytes: float64(c.Bytes)}
 	}
 	arm := make(map[string]Hits, len(opts.Questions))
 	for _, q := range opts.Questions {
@@ -778,10 +778,10 @@ func runBaseline(ctx context.Context, svc *service.Service, opts *Options, rep *
 
 // record puts a scored arm and the walls of its searches in the report:
 // aggregates and ids, the arm's paths stay out of it.
-func (r *Report) record(s *Result, arm map[string]Hits, walls []float64) {
+func (r *Report) record(s *result, arm map[string]Hits, walls []float64) {
 	r.raw = arm
 	r.Answerable, r.Negative = s.Answerable, s.Negative
-	r.Metrics = Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
+	r.Metrics = figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
 	r.ByCategory, r.Rank, r.Passage = s.ByCategory, s.Ranks, s.Passage
 	r.SearchP50Ms, r.SearchP95Ms = round1(percentile(walls, 50)), round1(percentile(walls, 95))
 	r.SearchN = len(walls)

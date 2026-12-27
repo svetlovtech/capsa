@@ -31,7 +31,7 @@ func TestParsePriorTakesTheGrid(t *testing.T) {
 		s, name string
 		lambda  float64
 	}{
-		{"use-00", PriorUse, 0}, {"use-05", PriorUse, 0.05}, {"links-10", PriorLinks, 0.1}, {"age-20", PriorAge, 0.2},
+		{"use-00", priorUse, 0}, {"use-05", priorUse, 0.05}, {"links-10", priorLinks, 0.1}, {"age-20", priorAge, 0.2},
 	} {
 		p, err := parsePrior(tc.s)
 		require.NoError(t, err, tc.s)
@@ -41,9 +41,9 @@ func TestParsePriorTakesTheGrid(t *testing.T) {
 	}
 	for _, s := range []string{"", "use", "use-5", "use-15", "use-25", "vector-05", "use-05-10", "use-0a"} {
 		_, err := parsePrior(s)
-		require.ErrorIs(t, err, ErrUnknownPrior, s)
+		require.ErrorIs(t, err, errUnknownPrior, s)
 	}
-	assert.NotEmpty(t, ErrUnknownPrior.Error())
+	assert.NotEmpty(t, errUnknownPrior.Error())
 	// A list is read apart by commas; nothing is nil.
 	list, err := ParsePriors("use-05, links-20")
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestPriorAtLambdaZeroIsTheArmItRidesOn(t *testing.T) {
 	for _, s := range []string{"use-05", "age-10"} {
 		p, err := parsePrior(s)
 		require.NoError(t, err)
-		require.ErrorIs(t, p.prepare(context.Background(), nil, nil, &Options{}), ErrPriorNeedsSplit, s)
+		require.ErrorIs(t, p.prepare(context.Background(), nil, nil, &Options{}), errPriorNeedsSplit, s)
 	}
 	// Links reads nothing until an answer is ranked.
 	p, err := parsePrior("links-05")

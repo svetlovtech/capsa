@@ -116,7 +116,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		return th, clock
 	}
 	spend := func(th *loginThrottle, keys ...string) {
-		for range LoginFailures {
+		for range loginFailures {
 			require.False(t, spentKeys(th, keys...))
 			th.fail(keys...)
 		}
@@ -184,7 +184,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		th.fail("login:beyond")
 		require.Equal(t, throttleCap, th.size(), "the map stops at its cap")
 		require.False(t, spentKeys(th, "login:beyond"), "a key that could not enter counts nothing")
-		for range LoginFailures - 1 {
+		for range loginFailures - 1 {
 			th.fail(in)
 		}
 		require.True(t, spentKeys(th, in), "a key that is in still counts")
@@ -211,7 +211,7 @@ func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
 		return th, clock
 	}
 	spend := func(th *loginThrottle, keys ...string) {
-		for range LoginFailures {
+		for range loginFailures {
 			spent, first := th.refused(keys...)
 			require.False(t, spent)
 			require.False(t, first, "a key that is not spent refuses nobody: no window's first refusal")
@@ -304,7 +304,7 @@ func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	addUser(t, svc, fixtureAlice)
 	clock := throttled(t, svc)
 	ctx := context.Background()
-	for range LoginFailures {
+	for range loginFailures {
 		_, _, err := svc.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
@@ -364,7 +364,7 @@ func TestAThrottledLoginWritesOneAuditRowAWindow(t *testing.T) {
 		_, _, err := svc.console.Login(ctx, login, testPassword, peer)
 		require.ErrorIs(t, err, ErrLoginThrottled)
 	}
-	for range LoginFailures {
+	for range loginFailures {
 		wrong(fixtureAlice, "10.0.0.1")
 	}
 	for range 5 {
@@ -372,7 +372,7 @@ func TestAThrottledLoginWritesOneAuditRowAWindow(t *testing.T) {
 	}
 	require.Equal(t, []string{"10.0.0.1"}, throttledPeers(), "five refusals inside the minute: one row")
 	// Another peer, spent by failures of its own: its first refusal is its own row.
-	for range LoginFailures {
+	for range loginFailures {
 		wrong("bob", "10.0.0.2")
 	}
 	refused("bob", "10.0.0.2")
@@ -383,7 +383,7 @@ func TestAThrottledLoginWritesOneAuditRowAWindow(t *testing.T) {
 	// The windows end: a key that spends its failures again is refused in a new window, and its first
 	// refusal is a row again.
 	clock.at = clock.at.Add(loginWindow)
-	for range LoginFailures {
+	for range loginFailures {
 		wrong(fixtureAlice, "10.0.0.1")
 	}
 	refused(fixtureAlice, "10.0.0.1")
@@ -1181,7 +1181,7 @@ func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	quiet := slog.New(slog.DiscardHandler)
 	a, b := New(repo, nil, quiet, Config{}), New(repo, nil, quiet, Config{})
 	addUser(t, a, fixtureAlice)
-	for range LoginFailures {
+	for range loginFailures {
 		_, _, err := a.console.Login(ctx, "nobody", "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
@@ -1189,7 +1189,7 @@ func TestTheThrottleIsOneProcessesState(t *testing.T) {
 	require.ErrorIs(t, err, ErrLoginThrottled, "its own key, from another peer")
 	_, _, err = a.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.2")
 	require.NoError(t, err, "another login, another peer: not refused")
-	for range LoginFailures {
+	for range loginFailures {
 		_, _, err = a.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.3")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}
@@ -1224,7 +1224,7 @@ func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadLogin)
 	require.Contains(t, logs.String(), "the audit row of a refused login", "the capture sees the lines")
 	allowAudit(t, db)
-	for range LoginFailures - 2 {
+	for range loginFailures - 2 {
 		_, _, err = svc.console.Login(ctx, fixtureAlice, "wrong password", "10.0.0.1")
 		require.ErrorIs(t, err, ErrBadLogin)
 	}

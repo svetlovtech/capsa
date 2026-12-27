@@ -17,7 +17,7 @@ import (
 
 const (
 	// MaxFeedCursorBytes bounds the text of a position over several logs: 8 KiB, about a hundred logs.
-	MaxFeedCursorBytes = 8 * 1024
+	maxFeedCursorBytes = 8 * 1024
 	// feedListing names the feed's position among the listings' cursors, in the house style of the MCP
 	// doors' cursors.
 	feedListing = "feed"
@@ -29,14 +29,14 @@ var (
 	ErrFeedRefusal = errors.New("capsa: the feed cannot be opened so")
 	// ErrBadFeedCursor: the cursor is not a position this server issued — it does not decode, is of another
 	// listing or stands past its bound.
-	ErrBadFeedCursor = fmt.Errorf("%w: the cursor is not one this server issued", ErrFeedRefusal)
+	errBadFeedCursor = fmt.Errorf("%w: the cursor is not one this server issued", ErrFeedRefusal)
 	// ErrFeedTwoCursors: since and cursor are both given — one opens the feed.
-	ErrFeedTwoCursors = fmt.Errorf("%w: since and cursor are both given — one opens the feed", ErrFeedRefusal)
+	errFeedTwoCursors = fmt.Errorf("%w: since and cursor are both given — one opens the feed", ErrFeedRefusal)
 	// ErrFeedBareSince: over several logs a number other than 0 says not which log it is of.
 	ErrFeedBareSince = fmt.Errorf("%w: over several logs since is 0 or absent — the page's own position leaves in cursor", ErrFeedRefusal)
-	// ErrFeedCursorBound: a position over several logs stands past MaxFeedCursorBytes — a cursor the decoder
+	// ErrFeedCursorBound: a position over several logs stands past maxFeedCursorBytes — a cursor the decoder
 	// would refuse is never answered.
-	ErrFeedCursorBound = fmt.Errorf("%w: the position is past the bound of its cursor", ErrFeedRefusal)
+	errFeedCursorBound = fmt.Errorf("%w: the position is past the bound of its cursor", ErrFeedRefusal)
 )
 
 // feedPlace is one log's entry in a position over several logs: the log, named by its database — "" the
@@ -57,14 +57,14 @@ func (p feedPlace) MarshalJSON() ([]byte, error) {
 func (p *feedPlace) UnmarshalJSON(raw []byte) error {
 	var pair []json.RawMessage
 	if err := json.Unmarshal(raw, &pair); err != nil || len(pair) != 2 {
-		return ErrBadFeedCursor
+		return errBadFeedCursor
 	}
 	var place feedPlace
 	if err := json.Unmarshal(pair[0], &place.Log); err != nil {
-		return ErrBadFeedCursor
+		return errBadFeedCursor
 	}
 	if err := json.Unmarshal(pair[1], &place.After); err != nil || place.After < 0 {
-		return ErrBadFeedCursor
+		return errBadFeedCursor
 	}
 	*p = place
 	return nil
@@ -112,7 +112,7 @@ func (p *FeedPosition) isZero() bool {
 }
 
 // encode is the position as a cursor: the base64url of a JSON object, not signed. One constant bounds both
-// ways: a position whose cursor stands past MaxFeedCursorBytes is refused here, by the count of its logs —
+// ways: a position whose cursor stands past maxFeedCursorBytes is refused here, by the count of its logs —
 // never answered for the decoder to refuse.
 func (p *FeedPosition) encode() (string, error) {
 	raw, err := json.Marshal(feedCursorJSON{Listing: feedListing, Places: p.places})
@@ -120,25 +120,25 @@ func (p *FeedPosition) encode() (string, error) {
 		return "", errors.ErrUnsupported
 	}
 	cursor := base64.RawURLEncoding.EncodeToString(raw)
-	if len(cursor) > MaxFeedCursorBytes {
-		return "", fmt.Errorf("%w of %d bytes: %d logs stand in it; name a bundle — one log's page goes by a number", ErrFeedCursorBound, MaxFeedCursorBytes, len(p.places))
+	if len(cursor) > maxFeedCursorBytes {
+		return "", fmt.Errorf("%w of %d bytes: %d logs stand in it; name a bundle — one log's page goes by a number", errFeedCursorBound, maxFeedCursorBytes, len(p.places))
 	}
 	return cursor, nil
 }
 
 // decodeFeedPosition reads a cursor the feed issued: one that does not decode, is of another listing or
-// stands past its bound is ErrBadFeedCursor, never read as a position.
+// stands past its bound is errBadFeedCursor, never read as a position.
 func decodeFeedPosition(s string) (FeedPosition, error) {
-	if len(s) > MaxFeedCursorBytes {
-		return FeedPosition{}, ErrBadFeedCursor
+	if len(s) > maxFeedCursorBytes {
+		return FeedPosition{}, errBadFeedCursor
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return FeedPosition{}, ErrBadFeedCursor
+		return FeedPosition{}, errBadFeedCursor
 	}
 	var c feedCursorJSON
 	if err := json.Unmarshal(bytes.TrimSpace(raw), &c); err != nil || c.Listing != feedListing {
-		return FeedPosition{}, ErrBadFeedCursor
+		return FeedPosition{}, errBadFeedCursor
 	}
 	p := FeedPosition{}
 	for _, place := range c.Places {
@@ -153,7 +153,7 @@ func decodeFeedPosition(s string) (FeedPosition, error) {
 func openFeed(since *int64, cursor string) (*FeedPosition, error) {
 	switch {
 	case since != nil && cursor != "":
-		return nil, ErrFeedTwoCursors
+		return nil, errFeedTwoCursors
 	case cursor != "":
 		p, err := decodeFeedPosition(cursor)
 		if err != nil {

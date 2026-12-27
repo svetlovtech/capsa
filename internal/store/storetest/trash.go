@@ -15,7 +15,7 @@ import (
 // Trash is the suite of the trash: a delete hides a concept and takes nothing, every read skips it, a restore
 // brings it back, and a write of its path makes it live again. The prune is the door that trashes: a test seeds
 // through it and asserts through the reads.
-func Trash(t *testing.T, newStore Factory) {
+func Trash(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("the prune puts a concept in the trash", func(t *testing.T) { thePrunePutsAConceptInTheTrash(t, newStore) })
@@ -46,7 +46,7 @@ func Trash(t *testing.T, newStore Factory) {
 // version the caller had read is judged — another version is the write's conflict, and a live lease keeps it.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aDeletePutsOneConceptInTheTrash(t *testing.T, newStore Factory) {
+func aDeletePutsOneConceptInTheTrash(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -157,7 +157,7 @@ func theRestoreAction(entries []store.AuditEntry, path string) *store.AuditEntry
 // it is of no later prune — neither a candidate again, nor a concept an import gave — while the others stand.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func thePrunePutsAConceptInTheTrash(t *testing.T, newStore Factory) {
+func thePrunePutsAConceptInTheTrash(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -203,7 +203,7 @@ func thePrunePutsAConceptInTheTrash(t *testing.T, newStore Factory) {
 // bundle answer ErrNotFound; a live path — brought back, written again or never deleted — the write's conflict.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theRestoreBringsAConceptBack(t *testing.T, newStore Factory) {
+func theRestoreBringsAConceptBack(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -267,7 +267,7 @@ func theRestoreBringsAConceptBack(t *testing.T, newStore Factory) {
 // the version it stands at, and nothing is written.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore Factory) {
+func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -295,7 +295,7 @@ func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore Factory) {
 // path that stands. An import's write of the same content is the exception, the case after this one.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
+func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -344,7 +344,7 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 // content takes the changed lane and brings the concept back: a changed file wins.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func anImportsWriteOfWhatATrashedConceptHoldsLeavesItThere(t *testing.T, newStore Factory) {
+func anImportsWriteOfWhatATrashedConceptHoldsLeavesItThere(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -393,7 +393,7 @@ func anImportsWriteOfWhatATrashedConceptHoldsLeavesItThere(t *testing.T, newStor
 // hands out none of it, its journal shows no note, and it is nobody's held task.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore Factory) {
+func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -433,7 +433,7 @@ func aTaskInTheTrashIsInNoListingAndNoClaim(t *testing.T, newStore Factory) {
 // before the trash kept it, and no row is written.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aMarkIsWrittenOnNoNoteInTheTrash(t *testing.T, newStore Factory) {
+func aMarkIsWrittenOnNoNoteInTheTrash(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -457,7 +457,7 @@ func aMarkIsWrittenOnNoNoteInTheTrash(t *testing.T, newStore Factory) {
 // links — names the live concepts alone, and the page's count with them.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aConceptInTheTrashIsNoNeighbour(t *testing.T, newStore Factory) {
+func aConceptInTheTrashIsNoNeighbour(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -482,7 +482,7 @@ func aConceptInTheTrashIsNoNeighbour(t *testing.T, newStore Factory) {
 // is brought back.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theGraphDrawsNoEdgeToAConceptInTheTrash(t *testing.T, newStore Factory) {
+func theGraphDrawsNoEdgeToAConceptInTheTrash(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -511,7 +511,7 @@ func theGraphDrawsNoEdgeToAConceptInTheTrash(t *testing.T, newStore Factory) {
 // chunk written with the setting off is counted again then, until the fill makes it.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory) {
+func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -567,7 +567,7 @@ func aConceptInTheTrashWaitsForNoNormalisedWords(t *testing.T, newStore Factory)
 // back, it is returned as any other.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func aTaskInTheTrashIsTheJanitorsNeither(t *testing.T, newStore Factory) {
+func aTaskInTheTrashIsTheJanitorsNeither(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

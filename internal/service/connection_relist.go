@@ -40,7 +40,7 @@ func connectionSyncRow(id int64, counts *ConnectionCounts, relisted bool) *store
 	if relisted {
 		extra["relisted"] = true
 	}
-	return &store.AuditRow{Actor: ConnectionActor, Action: store.ActionConnectionSync, Extra: extra}
+	return &store.AuditRow{Actor: connectionActor, Action: store.ActionConnectionSync, Extra: extra}
 }
 
 // reconcileAsks is the most pages of the absent one turn asks: the turn is bounded, and what is left beyond them

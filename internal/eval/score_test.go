@@ -69,7 +69,7 @@ func TestScoreOnAMadeUpSet(t *testing.T) {
 	// exact 2 of 2, morph 1 of 2, xling 0 of 1; multi and current have no
 	// question and are named by no row.
 	require.Len(t, s.ByCategory, 3)
-	assert.Equal(t, []CategoryScore{{categoryExact, 100.0, 2}, {categoryMorph, 50.0, 2}, {categoryXling, 0.0, 1}}, s.ByCategory)
+	assert.Equal(t, []categoryScore{{categoryExact, 100.0, 2}, {categoryMorph, 50.0, 2}, {categoryXling, 0.0, 1}}, s.ByCategory)
 }
 
 // The figures print as the script's do: to one decimal, and the MRR to three.
@@ -110,17 +110,17 @@ func TestScoreRefusesWhatTheScriptWouldNotRead(t *testing.T) {
 	qs, arm := madeUp()
 	t.Run("an id twice", func(t *testing.T) {
 		_, err := score(append(qs, qs[0]), arm)
-		require.ErrorIs(t, err, ErrDuplicateID)
+		require.ErrorIs(t, err, errDuplicateID)
 	})
 	t.Run("a gold file with no bundle", func(t *testing.T) {
 		odd := append([]Question(nil), qs...)
 		odd[0].Gold = []string{"a.md"}
 		_, err := score(odd, arm)
-		require.ErrorIs(t, err, ErrGoldPath)
+		require.ErrorIs(t, err, errGoldPath)
 	})
 	t.Run("no answerable question", func(t *testing.T) {
 		_, err := score(qs[5:], arm)
-		require.ErrorIs(t, err, ErrNoAnswerable)
+		require.ErrorIs(t, err, errNoAnswerable)
 	})
 	t.Run("an answer missing", func(t *testing.T) {
 		short := map[string]Hits{}
@@ -130,7 +130,7 @@ func TestScoreRefusesWhatTheScriptWouldNotRead(t *testing.T) {
 			}
 		}
 		_, err := score(qs, short)
-		require.ErrorIs(t, err, ErrIncompleteArm)
+		require.ErrorIs(t, err, errIncompleteArm)
 		assert.Contains(t, err.Error(), "2 of 5")
 	})
 }
@@ -161,7 +161,7 @@ func TestScoreOrdersNewCategoriesAfterTheOriginalCategories(t *testing.T) {
 	s, err := score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "q2": {Paths: []string{"x"}}, "q3": {}})
 	require.NoError(t, err)
 	assert.InDelta(t, 33.3, s.R1, 1e-9)
-	assert.Equal(t, []CategoryScore{{categoryExact, 0, 1}, {"1", 0, 1}, {"2", 100, 1}}, s.ByCategory)
+	assert.Equal(t, []categoryScore{{categoryExact, 0, 1}, {"1", 0, 1}, {"2", 100, 1}}, s.ByCategory)
 }
 
 func TestLoadQuestionsAndLoadArm(t *testing.T) {
@@ -220,7 +220,7 @@ func TestScoreMarshals(t *testing.T) {
 	s, err := score(qs, arm)
 	require.NoError(t, err)
 	assert.False(t, math.IsNaN(s.MRR10))
-	raw, err := json.Marshal(s.Metrics)
+	raw, err := json.Marshal(s.metrics)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"questions":6,"answerable":5,"negative":1,"R@1":20,"R@3":40,"R@5":60,"R@10":80,"MRR@10":0.383,`+
 		`"R@5_by_category":[{"category":"exact","R@5":100,"n":2},{"category":"morph","R@5":50,"n":2},`+
@@ -236,12 +236,12 @@ func TestScoreMarshals(t *testing.T) {
 // judged is a made-up set over the files of madeUp, each question naming the passage its right excerpt
 // holds, and the arm with a run's flags beside its paths.
 func judgedSet() (set []Question, arm map[string]Hits) {
-	byHeading := &Judgment{Heading: "Refunds"}
+	byHeading := &judgment{Heading: "Refunds"}
 	set = []Question{
 		{ID: "q1", Question: "one", Category: categoryExact, Gold: []string{goldPathA}, Passage: byHeading},
-		{ID: "q2", Question: "two", Category: categoryExact, Gold: []string{"made/b.md", "made/c.md"}, Passage: &Judgment{Fact: "by Friday"}},
+		{ID: "q2", Question: "two", Category: categoryExact, Gold: []string{"made/b.md", "made/c.md"}, Passage: &judgment{Fact: "by Friday"}},
 		{ID: "q3", Question: "three", Category: categoryMorph, Gold: []string{"made/d.md"}, Passage: byHeading},
-		{ID: "q4", Question: "four", Category: categoryMorph, Gold: []string{"made/e.md"}, Passage: &Judgment{Heading: "ignored", Fact: "nothing"}},
+		{ID: "q4", Question: "four", Category: categoryMorph, Gold: []string{"made/e.md"}, Passage: &judgment{Heading: "ignored", Fact: "nothing"}},
 		{ID: "n1", Question: "six", Category: categoryNegative},
 	}
 	arm = map[string]Hits{
@@ -352,7 +352,7 @@ func TestPublicSplitsStillLoadAndScoreAsToday(t *testing.T) {
 		require.NoError(t, err, file)
 		assert.Nil(t, s.Passage, file)
 		assert.InDelta(t, 100.0, s.R1, 1e-9, file)
-		cols, err := sp.Columns(s.Ranks, Figures{R1: s.R1}, "")
+		cols, err := sp.Columns(s.Ranks, figures{R1: s.R1}, "")
 		require.NoError(t, err, file)
 		assert.InDelta(t, 100.0, cols.Holdout.R1, 1e-9, file)
 	}

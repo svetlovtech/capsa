@@ -14,7 +14,7 @@ const ServersFileEnv = hub.ServersFileEnv
 // value, so errors.Is holds. The five functions are the hub's and the bridge's: called as before,
 // they answer as before.
 var (
-	ErrTokenRefused = hub.ErrTokenRefused
+	errTokenRefused = hub.ErrTokenRefused
 	Hub             = hub.Hub
 	Check           = hub.Check
 	ReadHubServers  = hub.ReadHubServers
@@ -25,7 +25,7 @@ var (
 // The hub's types and the bridge's options as the door kept them: an alias is the same type.
 type (
 	HubOptions    = hub.HubOptions
-	HubServer     = hub.HubServer
+	hubServer     = hub.HubServer
 	HubLine       = hub.HubLine
 	BridgeOptions = hub.BridgeOptions
 )

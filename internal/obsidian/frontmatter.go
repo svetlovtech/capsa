@@ -57,7 +57,7 @@ func (r *rewriter) frontmatter(front okf.Frontmatter) (string, error) {
 	}
 	if keyAt(m, "generated") < 0 {
 		m.Content = append(m.Content, scalar("generated"), &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map",
-			Content: []*yaml.Node{scalar("by"), scalar(Actor)}})
+			Content: []*yaml.Node{scalar("by"), scalar(actor)}})
 		edited = true
 	}
 	if !edited {

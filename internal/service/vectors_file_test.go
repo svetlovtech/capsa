@@ -105,10 +105,10 @@ func TestVectorsFileRefused(t *testing.T) {
 		concepts, refused int
 		note              bool
 	}{
-		{name: "another format", lines: []string{headerLine(vectorsHeader{Format: "other", Version: 1, Dim: 4})}, openErr: ErrVectorsFormat},
-		{name: "another version", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 2, Dim: 4})}, openErr: ErrVectorsFormat},
-		{name: "no width", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 1, Dim: 0})}, openErr: ErrVectorsFormat},
-		{name: "no header", lines: nil, openErr: ErrVectorsFormat},
+		{name: "another format", lines: []string{headerLine(vectorsHeader{Format: "other", Version: 1, Dim: 4})}, openErr: errVectorsFormat},
+		{name: "another version", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 2, Dim: 4})}, openErr: errVectorsFormat},
+		{name: "no width", lines: []string{headerLine(vectorsHeader{Format: "capsa-vectors", Version: 1, Dim: 0})}, openErr: errVectorsFormat},
+		{name: "no header", lines: nil, openErr: errVectorsFormat},
 		{name: "a line that does not parse", lines: []string{headerLine(ok), line(vectorRecord{Ord: 0, InputHash: "a", V: good}), "{not json"}, concepts: 1, refused: 1, note: true},
 		{name: "a record with no chunks", lines: []string{headerLine(ok), line(vectorRecord{Ord: 0, InputHash: "a", V: good}), line(), line(vectorRecord{Ord: 0, InputHash: "c", V: good})}, concepts: 1, refused: 1, note: true},
 		{name: "a record with an empty list of chunks", lines: []string{headerLine(ok), `{"path":"a.md","hash":"h","chunks":[]}`, line(vectorRecord{Ord: 0, InputHash: "c", V: good})}, concepts: 0, refused: 1, note: true},
@@ -164,7 +164,7 @@ func TestVectorsFileHeaderCut(t *testing.T) {
 	require.NoError(t, os.Truncate(p, 20)) // inside the header's compressed bytes
 
 	_, err = openVectors(p)
-	require.ErrorIs(t, err, ErrVectorsFormat, "the reason: %v", err)
+	require.ErrorIs(t, err, errVectorsFormat, "the reason: %v", err)
 }
 
 // TestVectorsFileTruncated is a file cut before its end: the lines that

@@ -13,7 +13,7 @@ import (
 )
 
 // Literal is the suite of the literal search, through the store.
-func Literal(t *testing.T, newStore Factory) {
+func Literal(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("the literal search pages in the order of the keys", func(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 
 // CoreAudit is the core's suite as far as it reads the audit log: RecentAudit and AuditHead are the core's own, so
 // a lifted test of any family asserts through them on either store.
-func CoreAudit(t *testing.T, newStore Factory) {
+func CoreAudit(t *testing.T, newStore factory) {
 	t.Helper()
 
 	auditDetail := func(t *testing.T, entry *store.AuditEntry) map[string]any {

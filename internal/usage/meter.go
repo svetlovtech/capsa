@@ -10,11 +10,11 @@ import (
 
 // Interval is how long a meter holds what it was told before it sends it: a constant, not a setting. A flush
 // contends with every other writer of the row it grows, so the fewer there are the better.
-const Interval = 10 * time.Second
+const interval = 10 * time.Second
 
 // FlushTimeout bounds a flush the meter starts itself and its last one, so that a process's end never hangs on
 // the database.
-const FlushTimeout = 2 * time.Second
+const flushTimeout = 2 * time.Second
 
 // Delta is what flushes add to the row of one day, role, kind, model and host: names and counts, never a text that
 // went to a provider.
@@ -55,7 +55,7 @@ type Sink interface {
 
 // Meter is a process's Reporter. It holds the calls its clients report in the memory and, when something is held and
 // Interval has passed since its last flush, grows the rows in one request; a request that fails leaves its deltas held
-// for the next call's flush or for Close, and is one log line of counts. Close is the last flush, under FlushTimeout;
+// for the next call's flush or for Close, and is one log line of counts. Close is the last flush, under flushTimeout;
 // a call reported after it is nobody's. A nil Meter counts nothing.
 //
 // The sink is the repository, bound once it stands (Bind): until then a meter holds what it is told and sends nothing.
@@ -78,15 +78,15 @@ type Meter struct {
 	wg   sync.WaitGroup
 }
 
-// A MeterOption is a test's: the interval, the timeout and the clock of a meter.
-type MeterOption func(*Meter)
+// A meterOption is a test's: the interval, the timeout and the clock of a meter.
+type meterOption func(*Meter)
 
 // NewMeter is a meter over the sink, which may be nil until Bind.
-func NewMeter(sink Sink, logger *slog.Logger, opts ...MeterOption) *Meter {
+func NewMeter(sink Sink, logger *slog.Logger, opts ...meterOption) *Meter {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	m := &Meter{sink: sink, logger: logger, interval: Interval, timeout: FlushTimeout, now: time.Now,
+	m := &Meter{sink: sink, logger: logger, interval: interval, timeout: flushTimeout, now: time.Now,
 		held: map[Delta]Delta{}, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	for _, opt := range opts {
 		opt(m)
@@ -175,7 +175,7 @@ func (m *Meter) run() {
 	}
 }
 
-// settle flushes what is held, each flush Interval after the last, until nothing is held or one wrote nothing.
+// settle flushes what is held, each flush interval after the last, until nothing is held or one wrote nothing.
 func (m *Meter) settle() {
 	for {
 		m.mu.Lock()
@@ -212,7 +212,7 @@ func (m *Meter) sleep(d time.Duration) bool {
 	}
 }
 
-// Flush sends what the meter holds now, whatever Interval says, in one request: the runner's flush and Close's. An
+// Flush sends what the meter holds now, whatever interval says, in one request: the runner's flush and Close's. An
 // error leaves the deltas held and logs one line of counts.
 func (m *Meter) Flush(ctx context.Context) error {
 	if m == nil {
@@ -251,7 +251,7 @@ func (m *Meter) Flush(ctx context.Context) error {
 	return nil
 }
 
-// Close is the last flush, under FlushTimeout, after the runner has ended: a command's end, the
+// Close is the last flush, under flushTimeout, after the runner has ended: a command's end, the
 // bridge's, a server's shutdown. What it cannot send is lost, and is the same one log line.
 func (m *Meter) Close(ctx context.Context) error {
 	if m == nil {

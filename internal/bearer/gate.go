@@ -180,7 +180,7 @@ func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Ha
 		}
 		http.NotFound(w, r)
 		if onRefusal != nil {
-			onRefusal(Refusal{Peer: peer(r), Route: route, ByHost: loopback(r)})
+			onRefusal(refusal{Peer: peer(r), Route: route, ByHost: loopback(r)})
 		}
 	})
 }

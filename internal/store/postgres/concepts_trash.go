@@ -102,7 +102,7 @@ const setWordsSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $3
 // restore's from liveAgain's statement to the commit, and every write of its chunks takes that row first (the pass
 // holds it FOR SHARE): the heading and the text read are the statement's own, and no guard stands on it. Nothing is
 // counted and no row is written: the restore's audit row carries identifiers alone.
-func wordsAgain(ctx context.Context, tx *sql.Tx, conceptID int64, rule NormRule) error {
+func wordsAgain(ctx context.Context, tx *sql.Tx, conceptID int64, rule normRule) error {
 	if rule == 0 {
 		return nil
 	}

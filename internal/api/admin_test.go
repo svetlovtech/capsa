@@ -282,7 +282,7 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 	require.NoError(t, err)
 
 	adminPath := func(pattern, slug string) string {
-		return Prefix + strings.NewReplacer("{slug}", slug, "{path...}", "howto/x", "{n}", "1").Replace(pattern)
+		return prefix + strings.NewReplacer("{slug}", slug, "{path...}", "howto/x", "{n}", "1").Replace(pattern)
 	}
 	walked := map[string]bool{}
 	for _, rt := range (&Handler{}).routes() {
@@ -319,7 +319,7 @@ func TestAdminForeignBundleIsUnknown(t *testing.T) {
 	}
 
 	// The writes the admin API alone has: its own bundle reaches them.
-	base := Prefix + "/bundles/ops/tasks"
+	base := prefix + "/bundles/ops/tasks"
 	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/edit", restricted, `{"path":"tasks/first","title":"Renamed"}`).status, "the card's editor")
 	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/reorder", restricted, `{"path":"tasks/first","rank":1}`).status, "the reorder")
 	assert.Equal(t, http.StatusOK, call(t, h, methodPOST, base+"/move", restricted, `{"path":"tasks/first","to":"in_progress"}`).status, "a move")

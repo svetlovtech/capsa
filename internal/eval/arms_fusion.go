@@ -31,48 +31,48 @@ const (
 	// ArmFusionAbs is the fusion of absolute scores: half the cosine in
 	// [0, 1], half the BM25 divided by the query's bound (Σ idf × (k1 + 1)
 	// over its terms) — Options.BM25Max, which the store does not export.
-	ArmFusionAbs = "fusion-abs"
+	armFusionAbs = "fusion-abs"
 	// ArmRRF60 is the reciprocal rank fusion at k = 60: a chunk's ranks in
 	// the two legs, each as 1 / (60 + rank), summed.
-	ArmRRF60 = "rrf-60"
+	armRRF60 = "rrf-60"
 	// ArmRRFDoc gives each distinct file one rank per leg, even when the legs matched different chunks.
-	ArmRRFDoc = "rrf-doc"
+	armRRFDoc = "rrf-doc"
 	// ArmW06 is 0,6 of the vectors and 0,4 of the words, each divided by
 	// its leg's best score among the candidates.
-	ArmW06 = "w-06"
+	armW06 = "w-06"
 	// ArmMaxMin03 is the larger of the two scores and 0,3 of the smaller:
 	// the cosine in [0, 1], the BM25 divided by its best among the
 	// candidates.
-	ArmMaxMin03 = "maxmin-03"
+	armMaxMin03 = "maxmin-03"
 	// Cut05 is the cut, a switch on every fusion: of the first ten fused
 	// hits, the ones scoring at least half the best — the first one always.
 	Cut05 = "cut-05"
 	// FusionMode is the mode a fused answer is recorded under, in the
 	// service's own words for the two legs — `vector` and `fts` — as it
 	// records `vector+rerank`.
-	FusionMode = "vector+fts"
+	fusionMode = "vector+fts"
 )
 
-// CutTop and CutShare are the cut's: the window it looks at and the share of
+// CutTop and cutShare are the cut's: the window it looks at and the share of
 // the best a hit keeps.
 const (
-	CutTop   = 10
-	CutShare = 0.5
+	cutTop   = 10
+	cutShare = 0.5
 )
 
 // Arms is every fusion `--arm` takes, in the order the document's tables
 // carry them.
-var Arms = []string{ArmFusionAbs, ArmRRF60, ArmRRFDoc, ArmW06, ArmMaxMin03}
+var Arms = []string{armFusionAbs, armRRF60, armRRFDoc, armW06, armMaxMin03}
 
 // Errors of the arms.
 var (
 	// ErrUnknownArm: a name `--arm` does not take.
-	ErrUnknownArm = errors.New("capsa eval: not an arm")
+	errUnknownArm = errors.New("capsa eval: not an arm")
 	// ErrNoBM25Max: fusion-abs without the word score's bound of a query.
-	ErrNoBM25Max = errors.New("capsa eval: fusion-abs needs the BM25 bound of a query, and none is given")
+	errNoBM25Max = errors.New("capsa eval: fusion-abs needs the BM25 bound of a query, and none is given")
 	// ErrLegFellBack: a leg answered as another — the vector leg fell back
 	// to the words, and a fusion of the words with the words is no arm.
-	ErrLegFellBack = errors.New("capsa eval: a leg of the fusion answered in another mode")
+	errLegFellBack = errors.New("capsa eval: a leg of the fusion answered in another mode")
 )
 
 // Fusion is what `--arm` asked: a fusion and, when asked, the cut.
@@ -96,37 +96,37 @@ func ParseArm(s string) (Fusion, error) {
 	// The PPR arms (arms_ppr.go), the substring arms (arms_substr.go) and the
 	// shape arms (arms_shape.go) ride the same flag, without the cut.
 	if !slices.Contains(Arms, name) && !isPPR(name) && !IsSubstring(name) && !IsShape(name) {
-		return Fusion{}, fmt.Errorf("%w: %q — %s", ErrUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms, SubstrArms, ShapeArms), ", "))
+		return Fusion{}, fmt.Errorf("%w: %q — %s", errUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms, SubstrArms, ShapeArms), ", "))
 	}
 	if found && (cut != Cut05 || IsSubstring(name) || IsShape(name)) {
 		// The substring and the shape arms ride without the cut, as the PPR arms do.
-		return Fusion{}, fmt.Errorf("%w: %q — the switch is +%s, and not for this arm", ErrUnknownArm, s, Cut05)
+		return Fusion{}, fmt.Errorf("%w: %q — the switch is +%s, and not for this arm", errUnknownArm, s, Cut05)
 	}
 	return Fusion{Fusion: name, Cut: found}, nil
 }
 
 // Fuse ranks the chunks of the two legs by a fusion and, with the cut, keeps
 // part of the order. The hits are the legs' own — path, heading and text as
-// the service gave them — with score the fused one, best first; a tie keeps
+// the service gave them — with Score the fused one, best first; a tie keeps
 // the vector leg's order, then the word leg's. bm25max is the query's BM25
 // bound, which fusion-abs alone reads; it is read before anything else, so
 // an arm that cannot score fails before it is asked.
 func fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit, error) {
-	if a.Fusion == ArmFusionAbs && !boundOK(bm25max) {
-		return nil, ErrNoBM25Max
+	if a.Fusion == armFusionAbs && !boundOK(bm25max) {
+		return nil, errNoBM25Max
 	}
-	if a.Fusion == ArmRRF60 || a.Fusion == ArmRRFDoc {
+	if a.Fusion == armRRF60 || a.Fusion == armRRFDoc {
 		key := chunkKey
-		if a.Fusion == ArmRRFDoc {
+		if a.Fusion == armRRFDoc {
 			vector, word = firstPerFile(vector), firstPerFile(word)
 			key = priorKey
 		}
 		fused, scores := service.FuseRRF(vector, word, key)
 		for i := range fused {
-			fused[i].Score, fused[i].Source = float32(scores[i]), FusionMode
+			fused[i].Score, fused[i].Source = float32(scores[i]), fusionMode
 		}
 		if a.Cut {
-			fused = cut(fused, CutTop, CutShare)
+			fused = Cut(fused, cutTop, cutShare)
 		}
 		return fused, nil
 	}
@@ -144,29 +144,29 @@ func fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 	slices.SortStableFunc(u, func(x, y *candidate) int { return cmp.Compare(y.score, x.score) })
 	out := make([]service.Hit, 0, len(u))
 	for _, c := range u {
-		c.hit.Score, c.hit.Source = float32(c.score), FusionMode
+		c.hit.Score, c.hit.Source = float32(c.score), fusionMode
 		out = append(out, c.hit)
 	}
 	if a.Cut {
-		out = cut(out, CutTop, CutShare)
+		out = Cut(out, cutTop, cutShare)
 	}
 	return out, nil
 }
 
 // scoreBy gives every chunk of the union its fused score by the fusion: the
 // bound is fusion-abs's alone, vmax and fmax the legs' best. A fusion that is
-// no arm is ErrUnknownArm. Both RRF arms use the service's FuseRRF before
+// no arm is errUnknownArm. Both RRF arms use the service's FuseRRF before
 // the union is laid.
 func scoreBy(a Fusion, u []*candidate, bm25max, vmax, fmax float64) error {
 	switch a.Fusion {
-	case ArmFusionAbs:
+	case armFusionAbs:
 		scoreAbs(u, bm25max)
-	case ArmW06:
+	case armW06:
 		scoreWeighted(u, vmax, fmax)
-	case ArmMaxMin03:
+	case armMaxMin03:
 		scoreMaxMin(u, fmax)
 	default:
-		return fmt.Errorf("%w: %q — %s", ErrUnknownArm, a.Fusion, strings.Join(Arms, ", "))
+		return fmt.Errorf("%w: %q — %s", errUnknownArm, a.Fusion, strings.Join(Arms, ", "))
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func scoreMaxMin(u []*candidate, fmax float64) {
 
 // Cut keeps, of the first top hits in their order, the ones scoring at least
 // share of the best — the first one always, so an answer is never emptied.
-func cut(hits []service.Hit, top int, share float64) []service.Hit {
+func Cut(hits []service.Hit, top int, share float64) []service.Hit {
 	if len(hits) == 0 {
 		return nil
 	}
@@ -288,7 +288,7 @@ func boundOK(bm25max float64) bool {
 // BM25Max is where fusion-abs reads a query's BM25 bound from: Σ idf ×
 // (k1 + 1) over the query's terms, as the index counts them. The store
 // exports none today.
-type BM25Max func(ctx context.Context, text string) (float64, error)
+type bM25Max func(ctx context.Context, text string) (float64, error)
 
 // ask is one question's search: the service's own, or — with a fusion — the
 // two legs asked apart and fused. The product's own arm asks the mode the run
@@ -299,7 +299,7 @@ type BM25Max func(ctx context.Context, text string) (float64, error)
 // asked as a server without a reranker answers them (SkipRerank: the fusion
 // is without a model), the vector leg by name so that a fallback is seen, and
 // a leg that answered as another refuses the arm.
-func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max BM25Max, rerankOn bool, mode string) (*service.Result, error) {
+func ask(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int, a *Fusion, bm25max bM25Max, rerankOn bool, mode string) (*service.Result, error) {
 	if a == nil || a.Fusion == "" {
 		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, RerankOn: rerankOn})
 		if err != nil {
@@ -310,7 +310,7 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 	if isPPR(a.Fusion) {
 		// A PPR arm ranks one leg's candidates (arms_ppr.go).
 		if a.Cut {
-			return nil, fmt.Errorf("%w: %q — %s takes no +%s", ErrUnknownArm, a.String(), a.Fusion, Cut05)
+			return nil, fmt.Errorf("%w: %q — %s takes no +%s", errUnknownArm, a.String(), a.Fusion, Cut05)
 		}
 		return askPPR(ctx, svc, tok, text, limit, a.Fusion)
 	}
@@ -319,7 +319,7 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 		return nil, err
 	}
 	var bound float64
-	if a.Fusion == ArmFusionAbs {
+	if a.Fusion == armFusionAbs {
 		if bound, err = bm25max(ctx, text); err != nil {
 			return nil, err
 		}
@@ -328,7 +328,7 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 	if err != nil {
 		return nil, err
 	}
-	return &service.Result{Mode: FusionMode, Hits: fused}, nil
+	return &service.Result{Mode: fusionMode, Hits: fused}, nil
 }
 
 // twoLegs asks a fusion's two legs apart, by name, as a server without a reranker answers them
@@ -345,7 +345,7 @@ func twoLegs(ctx context.Context, svc *service.Service, tok *store.Token, text s
 			// The product's fallback is the vector arm's own; a fusion
 			// of the words with the words is no arm. The reason names
 			// no query.
-			return legs, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, leg[0], res.Mode)
+			return legs, fmt.Errorf("%w: the %s leg answered as %s", errLegFellBack, leg[0], res.Mode)
 		}
 		legs[i] = res.Hits
 	}
@@ -368,7 +368,7 @@ func serviceMode(mode string) string {
 // Answer is what an answer holds, as a mean over the questions asked: its
 // hits, and the bytes of their text — heading and chunk, the bytes an agent
 // reads. The cut is read here: the hits left and the bytes against R@5.
-type Answer struct {
+type answer struct {
 	Hits  float64 `json:"hits"`
 	Bytes float64 `json:"bytes"`
 }

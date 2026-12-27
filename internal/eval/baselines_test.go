@@ -33,9 +33,9 @@ func TestParseBaseline(t *testing.T) {
 		require.Equal(t, name, b)
 	}
 	_, err = ParseBaseline("no-memory ")
-	require.ErrorIs(t, err, ErrBaseline)
+	require.ErrorIs(t, err, errBaseline)
 	_, err = ParseBaseline(ModeVector)
-	require.ErrorIs(t, err, ErrBaseline)
+	require.ErrorIs(t, err, errBaseline)
 }
 
 // What the baseline's one answer means over a set: a question is served when
@@ -69,7 +69,7 @@ func TestBaselineFiguresShareWhoseGoldIsInTheAnswer(t *testing.T) {
 	for _, c := range f.ByCategory {
 		categories = append(categories, c.Category)
 	}
-	// `Categories` first, in its order; a category it does not name after.
+	// `categories` first, in its order; a category it does not name after.
 	require.Equal(t, []string{categoryExact, categoryMorph, categoryMulti, "5"}, categories)
 	require.Equal(t, 90, f.AnswerTokens)
 	require.Len(t, f.ByCategory, 4)
@@ -106,13 +106,13 @@ func TestNoMemoryRunsWithNoService(t *testing.T) {
 func TestFullContextIsRefusedWithoutAWindow(t *testing.T) {
 	// The run refuses before anything is read: no service is there to panic on.
 	_, err := Run(context.Background(), nil, &Options{Questions: slices.Clone(set), Slug: slugEvaltest, NoImport: true, Baseline: BaselineFull})
-	require.ErrorIs(t, err, ErrNoWindow)
+	require.ErrorIs(t, err, errNoWindow)
 	// With a window and no service to read the bundle through: an error.
 	_, _, err = fullContext(context.Background(), nil, slugEvaltest, 0)
-	require.ErrorIs(t, err, ErrNoWindow)
+	require.ErrorIs(t, err, errNoWindow)
 	_, _, err = fullContext(context.Background(), nil, slugEvaltest, 8_000)
 	require.Error(t, err)
-	require.NotErrorIs(t, err, ErrNoWindow)
+	require.NotErrorIs(t, err, errNoWindow)
 }
 
 // With the test server: the full context is the concepts as the service

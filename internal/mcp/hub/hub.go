@@ -58,7 +58,7 @@ type HubOptions struct {
 }
 
 // HubCheck is one server's answer to the probe of the start, as `capsa hub --check` prints it.
-type HubCheck struct {
+type hubCheck struct {
 	Name    string `json:"name"`
 	URL     string `json:"url"`
 	Reached bool   `json:"reached"`
@@ -100,13 +100,13 @@ func Hub(ctx context.Context, in io.Reader, out io.Writer, opts HubOptions) erro
 // Check asks each server once, in parallel, whether it is there and its token is active: one answer
 // a server, in the file's order. A server is reached by a ping's answer alone — its token active or
 // refused; any other outcome is a server not reached, which says token `unknown`.
-func Check(ctx context.Context, opts HubOptions) ([]HubCheck, error) {
+func Check(ctx context.Context, opts HubOptions) ([]hubCheck, error) {
 	h := newHub(opts)
-	rows := make([]HubCheck, len(h.peers))
+	rows := make([]hubCheck, len(h.peers))
 	var wg sync.WaitGroup
 	for i, p := range h.peers {
 		wg.Go(func() {
-			rows[i] = HubCheck{Name: p.server.Name, URL: p.server.URL, Token: "unknown"}
+			rows[i] = hubCheck{Name: p.server.Name, URL: p.server.URL, Token: "unknown"}
 			conn, err := dial(ctx, p.server.URL, p.server.Token, h.who, h.b)
 			if err != nil {
 				return

@@ -59,11 +59,11 @@ func TestSearchesAreCountedByDoorAndMode(t *testing.T) {
 	}
 
 	before := seriesOf(t)
-	run(none, DoorMCP, ModeHybrid)
+	run(none, DoorMCP, modeHybrid)
 	run(none, DoorAdmin, ModeWord)
-	run(cached, DoorAPI, ModeHybrid)
+	run(cached, DoorAPI, modeHybrid)
 	run(dead, DoorMCP, ModeVector)
-	run(dead, DoorAPI, ModeHybrid)
+	run(dead, DoorAPI, modeHybrid)
 	run(cached, "", ModeWord)
 	after := seriesOf(t)
 

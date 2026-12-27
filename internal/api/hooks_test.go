@@ -83,22 +83,22 @@ func hook(t *testing.T, h http.Handler, method, path, signature string, body []b
 
 func TestDropboxWebhookVerificationEchoesTheChallenge(t *testing.T) {
 	f := newHookFix(t)
-	rec := hook(t, f.h, http.MethodGet, V1Prefix+"/hooks/dropbox?challenge=echo-me-7f3a", "", nil)
+	rec := hook(t, f.h, http.MethodGet, v1Prefix+"/hooks/dropbox?challenge=echo-me-7f3a", "", nil)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "echo-me-7f3a", rec.Body.String(), "the challenge alone is the body")
 	assert.Equal(t, "text/plain; charset=utf-8", rec.Header().Get("Content-Type"))
 	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
 
-	empty := hook(t, f.h, http.MethodGet, V1Prefix+"/hooks/dropbox", "", nil)
+	empty := hook(t, f.h, http.MethodGet, v1Prefix+"/hooks/dropbox", "", nil)
 	assert.Equal(t, http.StatusOK, empty.Code)
 	assert.Empty(t, empty.Body.String(), "no challenge: nothing echoed")
 
 	long := strings.Repeat("a", maxChallengeBytes+1)
-	assert.Equal(t, http.StatusBadRequest, hook(t, f.h, http.MethodGet, V1Prefix+"/hooks/dropbox?challenge="+long, "", nil).Code, "a challenge over its bound")
+	assert.Equal(t, http.StatusBadRequest, hook(t, f.h, http.MethodGet, v1Prefix+"/hooks/dropbox?challenge="+long, "", nil).Code, "a challenge over its bound")
 
 	// The webhook is /api/v1's alone, and answers the two methods alone.
-	assert.Equal(t, http.StatusNotFound, hook(t, f.h, http.MethodGet, Prefix+"/hooks/dropbox?challenge=x", "", nil).Code, "the admin API has no webhook")
-	assert.Equal(t, http.StatusMethodNotAllowed, hook(t, f.h, http.MethodPut, V1Prefix+"/hooks/dropbox", "", nil).Code)
+	assert.Equal(t, http.StatusNotFound, hook(t, f.h, http.MethodGet, prefix+"/hooks/dropbox?challenge=x", "", nil).Code, "the admin API has no webhook")
+	assert.Equal(t, http.StatusMethodNotAllowed, hook(t, f.h, http.MethodPut, v1Prefix+"/hooks/dropbox", "", nil).Code)
 }
 
 func TestDropboxWebhookNotificationWakesTheSignedAccounts(t *testing.T) {
@@ -109,7 +109,7 @@ func TestDropboxWebhookNotificationWakesTheSignedAccounts(t *testing.T) {
 	entries, err := f.st.AuditAfter(t.Context(), 0, 100)
 	require.NoError(t, err)
 
-	rec := hook(t, f.h, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body, "Content-Type", "application/json")
+	rec := hook(t, f.h, http.MethodPost, v1Prefix+"/hooks/dropbox", right, body, "Content-Type", "application/json")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var view hookWakeView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
@@ -130,7 +130,7 @@ func TestDropboxWebhookNotificationWakesTheSignedAccounts(t *testing.T) {
 	// A token carried changes nothing: the route asks for none, and a read-only one is neither refused nor needed.
 	plaintext, _, err := f.svc.Tokens().CreateToken(t.Context(), "cli:test", "reader-of-hooks", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	again := hook(t, f.h, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body, "Authorization", "Bearer "+plaintext)
+	again := hook(t, f.h, http.MethodPost, v1Prefix+"/hooks/dropbox", right, body, "Authorization", "Bearer "+plaintext)
 	assert.Equal(t, http.StatusOK, again.Code, again.Body.String())
 }
 
@@ -153,7 +153,7 @@ func TestDropboxWebhookRefusesWhatNoSecretSigned(t *testing.T) {
 		"over the bound":      {dropboxtest.Signature("app-s", over), over, http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := hook(t, f.h, http.MethodPost, V1Prefix+"/hooks/dropbox", in.signature, in.body)
+			rec := hook(t, f.h, http.MethodPost, v1Prefix+"/hooks/dropbox", in.signature, in.body)
 			assert.Equal(t, in.want, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `"detail"`)
 			assert.NotContains(t, rec.Body.String(), "dbid:", "the body's accounts are echoed nowhere")
@@ -161,8 +161,8 @@ func TestDropboxWebhookRefusesWhatNoSecretSigned(t *testing.T) {
 		})
 	}
 
-	assert.Equal(t, http.StatusNotFound, hook(t, f.h, http.MethodPost, Prefix+"/hooks/dropbox", right, body).Code, "the admin API has no webhook")
-	assert.Equal(t, http.StatusMethodNotAllowed, hook(t, f.h, http.MethodDelete, V1Prefix+"/hooks/dropbox", right, body).Code)
+	assert.Equal(t, http.StatusNotFound, hook(t, f.h, http.MethodPost, prefix+"/hooks/dropbox", right, body).Code, "the admin API has no webhook")
+	assert.Equal(t, http.StatusMethodNotAllowed, hook(t, f.h, http.MethodDelete, v1Prefix+"/hooks/dropbox", right, body).Code)
 }
 
 // The setting on (CAPSA_DATABASE_PER_BASE): a base's database that cannot be opened ends the wake where it stood,
@@ -211,7 +211,7 @@ func TestDropboxWebhookAnswersUnavailableWhenABaseDatabaseCannotBeOpened(t *test
 
 	body := []byte(`{"list_folder":{"accounts":["dbid:A"]}}`)
 	right := dropboxtest.Signature("app-s", body)
-	rec := hook(t, mux, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body)
+	rec := hook(t, mux, http.MethodPost, v1Prefix+"/hooks/dropbox", right, body)
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), `"detail"`)
 	assert.NotContains(t, rec.Body.String(), "dbid:", "the body's accounts are echoed nowhere")
@@ -221,7 +221,7 @@ func TestDropboxWebhookAnswersUnavailableWhenABaseDatabaseCannotBeOpened(t *test
 
 	// The database answers again: the next notification repeats the wake that stood and wakes the base's own.
 	dark = ""
-	rec = hook(t, mux, http.MethodPost, V1Prefix+"/hooks/dropbox", right, body)
+	rec = hook(t, mux, http.MethodPost, v1Prefix+"/hooks/dropbox", right, body)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var view hookWakeView
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))

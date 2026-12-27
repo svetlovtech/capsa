@@ -43,7 +43,7 @@ func sortedPaths(hits []store.Hit) []string {
 
 // Search is the suite of the two searches and of the literal lookup, through
 // the store.
-func Search(t *testing.T, newStore Factory) {
+func Search(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// The vector search ranks the chunks whose vector the configured model

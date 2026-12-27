@@ -20,23 +20,23 @@ import (
 // given —, the client the transport introduces itself as, and last the call's
 // own parameters.
 const (
-	// HeaderSession, HeaderHarness and HeaderMachine are sent on every
+	// HeaderSession, headerHarness and headerMachine are sent on every
 	// request: by a remote client (a static header of its configuration), and
 	// by the bridge, from CAPSA_SESSION, CAPSA_HARNESS and CAPSA_MACHINE.
 	// A static value is the same for every session of that client: one per
 	// session is the harness's own to send.
-	HeaderSession = hub.HeaderSession
-	HeaderHarness = hub.HeaderHarness
-	HeaderMachine = hub.HeaderMachine
+	headerSession = hub.HeaderSession
+	headerHarness = hub.HeaderHarness
+	headerMachine = hub.HeaderMachine
 )
 
 // headerCaller is the three headers of a request: a remote client's, or the
 // bridge's.
 func headerCaller(r *http.Request) service.Caller {
 	return service.Caller{
-		Session: r.Header.Get(HeaderSession),
-		Harness: r.Header.Get(HeaderHarness),
-		Machine: r.Header.Get(HeaderMachine),
+		Session: r.Header.Get(headerSession),
+		Harness: r.Header.Get(headerHarness),
+		Machine: r.Header.Get(headerMachine),
 	}
 }
 

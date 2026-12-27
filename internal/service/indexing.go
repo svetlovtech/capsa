@@ -95,7 +95,7 @@ func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, to
 // It runs on the store the concept was written to (repo): a concept's id is its database's alone.
 func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID int64) error {
 	if s.embed == nil {
-		return ErrNoEmbeddings
+		return errNoEmbeddings
 	}
 	pending, err := repo.ListPendingChunksOf(ctx, conceptID, s.chunkIdentity())
 	if err != nil {
@@ -308,7 +308,7 @@ func (s *Service) normalisedWordsOf(ctx context.Context, repo store.Chunks, page
 // indexBatch is one step of a pass: the batch of pending chunks after the cursor, in the listing's order.
 func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, after store.ChunkKey) (indexStep, error) {
 	if s.embed == nil {
-		return indexStep{}, ErrNoEmbeddings
+		return indexStep{}, errNoEmbeddings
 	}
 	if batch <= 0 {
 		batch = defaultBatch

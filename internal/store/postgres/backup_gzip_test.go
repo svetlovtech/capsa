@@ -20,7 +20,7 @@ import (
 var gzipMagic = []byte{0x1f, 0x8b}
 
 // storedBytesOf reads a table's bytes of an archive as they stand in its file.
-func storedBytesOf(t *testing.T, path string, a *Archive, database, table int) []byte {
+func storedBytesOf(t *testing.T, path string, a *archive, database, table int) []byte {
 	t.Helper()
 	file, err := os.Open(path)
 	require.NoError(t, err)
@@ -174,7 +174,7 @@ func TestARestoreRefusesACorruptedCompressedTable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			live := home(emptyWithExtensions(t))
 			_, err := restoreOf(t, rewrite(t, path, change), live)
-			require.ErrorIs(t, err, ErrDamaged)
+			require.ErrorIs(t, err, errDamaged)
 			untouched(t, live)
 		})
 	}

@@ -37,7 +37,7 @@ func webhookChange(t *testing.T, r store.Store, b *store.Bundle, path string) {
 
 // Webhook is the suite of a token's webhook: set and cleared in a request with its row, answered by the host of
 // its address alone and never by the secret, and the delivery's state behind a cursor the worker's pass moves.
-func Webhook(t *testing.T, newStore Factory) {
+func Webhook(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("a token made before has no webhook, and no answer of it carries the property", func(t *testing.T) {
@@ -500,7 +500,7 @@ func Webhook(t *testing.T, newStore Factory) {
 // WebhookListingUnderThePool is the suite of a listing made over the pool at its own size — given by the
 // implementation's test file, through the opener the server uses: a count of the changes pending never waits for
 // a connection a listing's own rows hold.
-func WebhookListingUnderThePool(t *testing.T, newStore Factory) {
+func WebhookListingUnderThePool(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("more listings at once than the pool holds connections each answer well inside their context", func(t *testing.T) {

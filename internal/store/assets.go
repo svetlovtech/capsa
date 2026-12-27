@@ -232,9 +232,9 @@ type AssetListPage struct {
 }
 
 // AssetStates is every state an asset's row stands at, as the listing's filter takes them.
-var AssetStates = []string{AssetPending, AssetRead, AssetEmbedded, AssetFailed, AssetGone}
+var assetStates = []string{AssetPending, AssetRead, AssetEmbedded, AssetFailed, AssetGone}
 
 // KnownAssetState says whether a state is one of the five the table keeps.
 func KnownAssetState(state string) bool {
-	return slices.Contains(AssetStates, state)
+	return slices.Contains(assetStates, state)
 }

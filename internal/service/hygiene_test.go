@@ -143,7 +143,7 @@ func TestLintHygieneAs(t *testing.T) {
 	}
 	report, h, err := svc.LintHygieneAs(t.Context(), "kb")
 	require.NoError(t, err)
-	assert.Equal(t, LintSourceStored, report.Source)
+	assert.Equal(t, lintSourceStored, report.Source)
 	assert.Equal(t, 2, report.Files)
 	assert.Equal(t, 2, h.Concepts)
 	assert.Equal(t, h.Warnings, report.Warnings)

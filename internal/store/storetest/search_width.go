@@ -13,7 +13,7 @@ import (
 )
 
 // AtWidth opens a store whose vectors are dim wide: another than the first one, or none at all (0).
-type AtWidth func(tb testing.TB, dim uint) store.Store
+type atWidth func(tb testing.TB, dim uint) store.Store
 
 // unitAs is a unit vector dim wide: 1 at i, 0 elsewhere.
 func unitAs(dim, i int) []float32 {
@@ -24,7 +24,7 @@ func unitAs(dim, i int) []float32 {
 
 // AnotherWidth runs the suite over a store at another width than the first: a vector of another width is refused
 // before anything is sent, and never ranked; a store without a width takes no vector and searches none.
-func AnotherWidth(t *testing.T, open AtWidth) {
+func AnotherWidth(t *testing.T, open atWidth) {
 	t.Helper()
 
 	// The width of the vectors is the store's, never a constant: a corpus of the store's width is searched by

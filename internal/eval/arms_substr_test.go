@@ -50,6 +50,6 @@ func TestParseArmTakesTheSubstringArmsWithoutTheCut(t *testing.T) {
 		require.True(t, IsSubstring(a.Fusion))
 		require.False(t, a.Cut)
 	}
-	_, err := ParseArm(ArmSubstring + "+" + Cut05)
-	require.ErrorIs(t, err, ErrUnknownArm)
+	_, err := ParseArm(armSubstring + "+" + Cut05)
+	require.ErrorIs(t, err, errUnknownArm)
 }

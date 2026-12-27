@@ -80,7 +80,7 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	switch {
 	case requireBaseURL(base) != nil:
-		return nil, fmt.Errorf("embed: %w", ErrBaseURLRequired)
+		return nil, fmt.Errorf("embed: %w", errBaseURLRequired)
 	case requireModel(model) != nil:
 		return nil, fmt.Errorf("embed: %w", ErrModelRequired)
 	case cfg.Dim <= 0:

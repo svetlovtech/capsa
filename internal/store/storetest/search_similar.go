@@ -11,7 +11,7 @@ import (
 
 // Similar is the suite of the similar-words fallback: when the word search answers no row, the chunks nearest to
 // the query answer — over the normalised words, inside the same filter, and with nothing else asked.
-func Similar(t *testing.T, newStore Factory) {
+func Similar(t *testing.T, newStore factory) {
 	t.Helper()
 
 	// A query one letter off a word finds no row by the word search and the chunk by the fallback, the most

@@ -12,7 +12,7 @@ import (
 )
 
 // Tokens is the suite of the tokens: stored, read back, revoked and touched through the store.
-func Tokens(t *testing.T, newStore Factory) {
+func Tokens(t *testing.T, newStore factory) {
 	t.Helper()
 
 	t.Run("a token is stored with its hash and read back by hash and name", func(t *testing.T) {

@@ -20,7 +20,7 @@ import (
 
 // Categories preserves the original report order for the agentops set; additional categories in the
 // input follow in lexical order.
-var Categories = []string{"exact", "morph", "paraphrase", "xling", "multi", "current"}
+var categories = []string{"exact", "morph", "paraphrase", "xling", "multi", "current"}
 
 // Question is one of a question set. Gold holds the files that answer it — whole paths,
 // `<bundle>/<path>.md` — and is empty for a negative: a question whose answer is in no file, left out of
@@ -33,13 +33,13 @@ type Question struct {
 	// Passage, when the example names its passage, is what the right excerpt of a gold file holds; it is
 	// asked of every gold file of the example. nil — or a judgment naming neither field — is a path-only
 	// example: it loads and scores by its file, and takes no part in the passage figures.
-	Passage *Judgment `json:"passage,omitempty"`
+	Passage *judgment `json:"passage,omitempty"`
 }
 
 // Judgment is an example's passage judgment: the section a hit must stand under and the fact its text
 // must hold. Either names the right excerpt — a hit under the heading or containing the fact is right —
 // so a judgment may name one alone.
-type Judgment struct {
+type judgment struct {
 	// Heading is the section's text as the file writes it: a hit stands under it when its breadcrumb is
 	// it or ends with it, letters' case and whitespace aside.
 	Heading string `json:"heading,omitempty"`
@@ -48,7 +48,7 @@ type Judgment struct {
 }
 
 // none: a judgment that names neither field judges nothing.
-func (j *Judgment) none() bool { return j == nil || j.Heading == "" && j.Fact == "" }
+func (j *judgment) none() bool { return j == nil || j.Heading == "" && j.Fact == "" }
 
 // Hits is one answer in the runner's shape (evalrun.py, `capsa eval run --raw`): the files of a
 // `memory_search` answer in answer order — a path without the bundle and without ".md", as the tool spells
@@ -66,7 +66,7 @@ type Hits struct {
 }
 
 // CategoryScore is R@5 over the answerable questions of one category.
-type CategoryScore struct {
+type categoryScore struct {
 	Category string  `json:"category"`
 	R5       float64 `json:"R@5"`
 	N        int     `json:"n"`
@@ -74,7 +74,7 @@ type CategoryScore struct {
 
 // Metrics are one arm's figures over a question set, as recompute_agentops.py prints them: the recall
 // at four cuts and MRR@10, rounded as it rounds them.
-type Metrics struct {
+type metrics struct {
 	Questions  int     `json:"questions"`
 	Answerable int     `json:"answerable"`
 	Negative   int     `json:"negative"`
@@ -85,7 +85,7 @@ type Metrics struct {
 	MRR10      float64 `json:"MRR@10"`
 	// ByCategory is R@5 of every category that has an answerable question, in the original category
 	// order, then any additional named categories.
-	ByCategory []CategoryScore `json:"R@5_by_category"`
+	ByCategory []categoryScore `json:"R@5_by_category"`
 	// NegativesReturned is how many of the negatives got an answer.
 	NegativesReturned int `json:"negative_returned"`
 	// Passage is the figures by passage over the examples judged by passage: nil when there is none,
@@ -111,44 +111,44 @@ type PassageFigures struct {
 // Result is one arm over a question set: the metrics, and the rank of the gold file of every
 // answerable question by id — its position among the first distinct files of the answer, 0 when no gold
 // file is among them. The ranks are what two arms are compared on, question by question.
-type Result struct {
-	Metrics
+type result struct {
+	metrics
 	Ranks map[string]int `json:"rank"`
 }
 
 var (
 	// ErrDuplicateID: a question id twice in a set.
-	ErrDuplicateID = errors.New("capsa eval: a question id twice in the set")
+	errDuplicateID = errors.New("capsa eval: a question id twice in the set")
 	// ErrGoldPath: a gold file without a bundle prefix (`<bundle>/<path>`).
-	ErrGoldPath = errors.New("capsa eval: a gold file without a bundle prefix")
+	errGoldPath = errors.New("capsa eval: a gold file without a bundle prefix")
 	// ErrIncompleteArm: an answerable question the hit list has no answer for.
-	ErrIncompleteArm = errors.New("capsa eval: the hit list has no answer for an answerable question")
+	errIncompleteArm = errors.New("capsa eval: the hit list has no answer for an answerable question")
 	// ErrNoAnswerable: a question set with no answerable question.
-	ErrNoAnswerable = errors.New("capsa eval: the question set has no answerable question")
+	errNoAnswerable = errors.New("capsa eval: the question set has no answerable question")
 )
 
 // Score computes one arm over a question set, by recompute_agentops.py's definitions: a hit is a
 // gold file among the first k distinct files of the answer, in answer order; MRR counts the ranks 1 to 10
 // over the answerable questions; a negative is left out of the recall and counted when its answer
 // returned anything. A gold file is matched as the tool spells it: the bundle dropped, ".md" removed.
-func score(qs []Question, arm map[string]Hits) (*Result, error) {
-	m := Metrics{Questions: len(qs)}
+func score(qs []Question, arm map[string]Hits) (*result, error) {
+	m := metrics{Questions: len(qs)}
 	answerable, err := answerables(qs)
 	if err != nil {
 		return nil, err
 	}
 	m.Answerable, m.Negative = len(answerable), len(qs)-len(answerable)
 	if m.Answerable == 0 {
-		return nil, ErrNoAnswerable
+		return nil, errNoAnswerable
 	}
 	ranks, missing, err := ranksOf(answerable, arm)
 	if err != nil {
 		return nil, err
 	}
 	if missing > 0 {
-		return nil, fmt.Errorf("%w: %d of %d", ErrIncompleteArm, missing, m.Answerable)
+		return nil, fmt.Errorf("%w: %d of %d", errIncompleteArm, missing, m.Answerable)
 	}
-	s := &Result{Ranks: ranks}
+	s := &result{Ranks: ranks}
 	// The sum runs in the set's order, as the script's does: floating-point
 	// addition is not commutative at the last digit.
 	cut := make([]int, 0, m.Answerable)
@@ -167,7 +167,7 @@ func score(qs []Question, arm map[string]Hits) (*Result, error) {
 	if m.Passage, err = passageFigures(answerable, arm); err != nil {
 		return nil, err
 	}
-	s.Metrics = m
+	s.metrics = m
 	return s, nil
 }
 
@@ -247,7 +247,7 @@ func answerables(qs []Question) ([]Question, error) {
 	seen := make(map[string]struct{}, len(qs))
 	for _, q := range qs {
 		if _, dup := seen[q.ID]; dup {
-			return nil, fmt.Errorf("%w: %s", ErrDuplicateID, q.ID)
+			return nil, fmt.Errorf("%w: %s", errDuplicateID, q.ID)
 		}
 		seen[q.ID] = struct{}{}
 		if len(q.Gold) > 0 {
@@ -269,7 +269,7 @@ func goldFilesOf(q Question) (map[scoredFile]struct{}, error) {
 	for _, g := range q.Gold {
 		_, rest, found := strings.Cut(g, "/")
 		if !found {
-			return nil, fmt.Errorf("%w: question %s", ErrGoldPath, q.ID)
+			return nil, fmt.Errorf("%w: question %s", errGoldPath, q.ID)
 		}
 		want[scoredFile{path: strings.TrimSuffix(rest, ".md")}] = struct{}{}
 	}
@@ -296,24 +296,24 @@ func ranksOf(answerable []Question, arm map[string]Hits) (byQuestion map[string]
 	return ranks, missing, nil
 }
 
-// recallByCategory is R@5 by category: the known ones in Categories' order, then any other, by name.
-func recallByCategory(answerable []Question, ranks map[string]int) []CategoryScore {
+// recallByCategory is R@5 by category: the known ones in categories' order, then any other, by name.
+func recallByCategory(answerable []Question, ranks map[string]int) []categoryScore {
 	grouped := make(map[string][]int)
 	for _, q := range answerable {
 		if q.Category != "" {
 			grouped[q.Category] = append(grouped[q.Category], ranks[q.ID])
 		}
 	}
-	var out []CategoryScore
-	for _, c := range Categories {
+	var out []categoryScore
+	for _, c := range categories {
 		if of := grouped[c]; len(of) > 0 {
-			out = append(out, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
+			out = append(out, categoryScore{Category: c, R5: recall(of, 5), N: len(of)})
 			delete(grouped, c)
 		}
 	}
 	for _, c := range slices.Sorted(maps.Keys(grouped)) {
 		of := grouped[c]
-		out = append(out, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
+		out = append(out, categoryScore{Category: c, R5: recall(of, 5), N: len(of)})
 	}
 	return out
 }

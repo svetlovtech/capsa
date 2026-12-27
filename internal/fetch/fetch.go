@@ -30,10 +30,10 @@ const (
 
 	// Timeout is the time a fetch takes at most when the options name none: from the first byte to the last,
 	// the redirects between.
-	Timeout = 30 * time.Second
+	timeout = 30 * time.Second
 
 	// MaxRedirects is how many redirects a fetch follows; a fourth is refused.
-	MaxRedirects = 3
+	maxRedirects = 3
 
 	// connectTimeout is how long one connection may take to be made.
 	connectTimeout = 10 * time.Second
@@ -50,19 +50,19 @@ const (
 
 var (
 	// ErrScheme marks a URL whose scheme is neither http nor https.
-	ErrScheme = errors.New("capsa: the URL is neither http nor https")
+	errScheme = errors.New("capsa: the URL is neither http nor https")
 
 	// ErrUserInfo marks a URL that carries a user and a password: refused, and never sent.
-	ErrUserInfo = errors.New("capsa: a URL with a user and a password is refused")
+	errUserInfo = errors.New("capsa: a URL with a user and a password is refused")
 
 	// ErrRedirects marks a fetch that would follow a fourth redirect.
-	ErrRedirects = errors.New("capsa: more than three redirects")
+	errRedirects = errors.New("capsa: more than three redirects")
 
 	// ErrTimeout marks a fetch that ran out of its time.
-	ErrTimeout = errors.New("capsa: the fetch ran out of its time")
+	errTimeout = errors.New("capsa: the fetch ran out of its time")
 
 	// ErrNoName marks a URL whose path names no file.
-	ErrNoName = errors.New("capsa: the URL's path names no file")
+	errNoName = errors.New("capsa: the URL's path names no file")
 
 	// reserved are ranges that are neither private nor link-local and are not on the public Internet either:
 	// this network, the shared address space (a carrier's NAT, an overlay network's), benchmarking, the block
@@ -83,28 +83,28 @@ var (
 
 // AddressError is a refused address: the host asked, the address it resolved to and why it is not on the public
 // Internet. The text names the setting whose list lifts the refusal for it.
-type AddressError struct {
+type addressError struct {
 	Host string
 	Addr netip.Addr
 	Why  string
 }
 
-func (e *AddressError) Error() string {
+func (e *addressError) Error() string {
 	return e.Host + " is " + e.Addr.String() + ", which is " + e.Why + " and refused; " + EnvAllow +
 		" names the ranges and addresses the refusal lifts for"
 }
 
 // StatusError is an answer whose status is not 200: a file is what a 200 answers, and nothing else is read.
-type StatusError struct {
+type statusError struct {
 	Code int
 }
 
-func (e *StatusError) Error() string {
+func (e *statusError) Error() string {
 	return "the server answered " + strconv.Itoa(e.Code) + ", not 200"
 }
 
 // Options is what a fetch is asked with. Allow is CAPSA_FETCH_ALLOW as the configuration read it; MaxBytes is
-// the file's bound (CAPSA_FILE_MAX_MB), zero for none; Timeout zero is Timeout. Lookup resolves a host to its
+// the file's bound (CAPSA_FILE_MAX_MB), zero for none; timeout zero is timeout. Lookup resolves a host to its
 // addresses: a test's seam, and the system's resolver when nil.
 type Options struct {
 	Allow    httpx.TrustedProxies
@@ -115,7 +115,7 @@ type Options struct {
 
 // Result is a file fetched: its bytes as a stream under the bound, which the caller closes, and what the answer
 // said of them.
-type Result struct {
+type result struct {
 	Body        io.ReadCloser
 	URL         string // the address at the end of the redirects
 	Name        string // the file's name: the last segment of the address's path
@@ -126,8 +126,8 @@ type Result struct {
 // Fetch reads a file by its URL. Every address the host resolves to is checked before one is connected to, and
 // the connection goes to that address itself; a redirect is a new request by the same rules, and three are the
 // most. A length over the bound is refused before a byte of the body is read; a stream without one is counted
-// by the Result's body and refused at the bound. The whole takes Timeout at most, the body's reading included.
-func Fetch(ctx context.Context, raw string, o Options) (*Result, error) {
+// by the result's body and refused at the bound. The whole takes timeout at most, the body's reading included.
+func Fetch(ctx context.Context, raw string, o Options) (*result, error) {
 	u, err := parseURL(raw)
 	if err != nil {
 		return nil, err
@@ -149,7 +149,7 @@ func Fetch(ctx context.Context, raw string, o Options) (*Result, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, &StatusError{Code: resp.StatusCode}
+		return nil, &statusError{Code: resp.StatusCode}
 	}
 	if o.MaxBytes > 0 && resp.ContentLength > o.MaxBytes {
 		_ = resp.Body.Close()
@@ -159,9 +159,9 @@ func Fetch(ctx context.Context, raw string, o Options) (*Result, error) {
 	name := fileName(final)
 	if name == "" {
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("%w: %s", ErrNoName, place(final))
+		return nil, fmt.Errorf("%w: %s", errNoName, place(final))
 	}
-	return &Result{
+	return &result{
 		Body:        &boundedBody{rc: resp.Body, max: maxBytesOf(o.MaxBytes), limit: c.Timeout},
 		URL:         final.String(),
 		Name:        name,
@@ -178,10 +178,10 @@ func parseURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("fetch: the URL: %w", err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("%w: %q", ErrScheme, u.Scheme)
+		return nil, fmt.Errorf("%w: %q", errScheme, u.Scheme)
 	}
 	if u.User != nil {
-		return nil, ErrUserInfo
+		return nil, errUserInfo
 	}
 	if u.Host == "" {
 		return nil, fmt.Errorf("fetch: the URL names no host: %q", place(u))
@@ -212,13 +212,13 @@ func fileName(u *url.URL) string {
 // the first — the scheme, and never a user and a password.
 func hop(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return fmt.Errorf("%w: the redirect's scheme is %q", ErrScheme, req.URL.Scheme)
+		return fmt.Errorf("%w: the redirect's scheme is %q", errScheme, req.URL.Scheme)
 	}
 	if req.URL.User != nil {
-		return fmt.Errorf("%w: in the redirect's address", ErrUserInfo)
+		return fmt.Errorf("%w: in the redirect's address", errUserInfo)
 	}
-	if len(via) > MaxRedirects {
-		return fmt.Errorf("%w: %s", ErrRedirects, place(req.URL))
+	if len(via) > maxRedirects {
+		return fmt.Errorf("%w: %s", errRedirects, place(req.URL))
 	}
 	return nil
 }
@@ -226,7 +226,7 @@ func hop(req *http.Request, via []*http.Request) error {
 // fetchError words a failure of the exchange: a refused address as it is; one that ran out of time with the
 // bound and what to do; the rest without the address's query, which a client's error carries.
 func fetchError(err error, limit time.Duration) error {
-	if refused, ok := errors.AsType[*AddressError](err); ok {
+	if refused, ok := errors.AsType[*addressError](err); ok {
 		return refused
 	}
 	if ue, ok := errors.AsType[*url.Error](err); ok {
@@ -234,17 +234,17 @@ func fetchError(err error, limit time.Duration) error {
 	}
 	var ne net.Error
 	if (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w: %s is the whole of a fetch; a file nearer or smaller is fetched in time", ErrTimeout, limit)
+		return fmt.Errorf("%w: %s is the whole of a fetch; a file nearer or smaller is fetched in time", errTimeout, limit)
 	}
 	return fmt.Errorf("fetch: %w", err)
 }
 
-// timeout is the options' time bound, Timeout when none is named.
+// timeout is the options' time bound, timeout when none is named.
 func (o Options) timeout() time.Duration {
 	if o.Timeout > 0 {
 		return o.Timeout
 	}
-	return Timeout
+	return timeout
 }
 
 // maxBytesOf is the options' bound; a negative one is none.
@@ -391,7 +391,7 @@ func check(host string, ip netip.Addr, allow httpx.TrustedProxies) error {
 	if why == "" || allow.Trusted(ip.String()) {
 		return nil
 	}
-	return &AddressError{Host: host, Addr: ip, Why: why}
+	return &addressError{Host: host, Addr: ip, Why: why}
 }
 
 // notPublic is why an address is not on the public Internet — loopback, a private range, link-local, the

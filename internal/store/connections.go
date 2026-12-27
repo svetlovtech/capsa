@@ -21,7 +21,7 @@ const (
 )
 
 // ErrInvalidConnection marks a connection whose facts are not well-formed: a state not of the three, an empty
-// provider, title or root, one of them over MaxConnectionText, a mime type not written as one is, a size bound
+// provider, title or root, one of them over maxConnectionText, a mime type not written as one is, a size bound
 // under one.
 var ErrInvalidConnection = errors.New("capsa: the connection's facts are not well-formed")
 
@@ -38,7 +38,7 @@ func (e *TakenTitleError) Error() string {
 func (e *TakenTitleError) Unwrap() error { return ErrExists }
 
 // MaxConnectionText is the bound of a connection's provider, title and root, in bytes.
-const MaxConnectionText = 1024
+const maxConnectionText = 1024
 
 // ConnectionPageLimit is the most due connections one page answers.
 const ConnectionPageLimit = 100
@@ -71,7 +71,7 @@ type Connection struct {
 // Check refuses a connection whose facts are not well-formed, before anything is sent. The size bound's ceiling
 // is the service's to ask: CAPSA_FILE_MAX_MB is the configuration's, and the store knows no setting.
 func (c *Connection) Check() error {
-	text := func(s string) bool { return s != "" && len(s) <= MaxConnectionText }
+	text := func(s string) bool { return s != "" && len(s) <= maxConnectionText }
 	switch {
 	case c.State != ConnectionActive && c.State != ConnectionPaused && c.State != ConnectionRefused:
 		return ErrInvalidConnection

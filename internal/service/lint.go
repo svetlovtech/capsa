@@ -12,7 +12,7 @@ import (
 
 // LintSourceStored marks a report over stored concepts: the rules that need the files capsa does
 // not keep did not run, and a link to such a file reads as broken.
-const LintSourceStored = "stored"
+const lintSourceStored = "stored"
 
 // LintSourceDirectory marks a report over a bundle directory, where every file of the bundle is there to be linted.
 const LintSourceDirectory = "directory"
@@ -53,7 +53,7 @@ func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string,
 	if err != nil {
 		return nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}
-	return &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}, nil
+	return &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: lintSourceStored, LintReport: *rep}, nil
 }
 
 // LintBundleAs is LintBundle on the CLI's behalf: no calling token, so every bundle is visible.

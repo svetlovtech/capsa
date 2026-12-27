@@ -19,7 +19,7 @@ func TestXLSXReadsAWorkbook(t *testing.T) {
 	assert.Equal(t, "xlsx", res.Reader)
 	assert.Equal(t, "zip", res.Facts.Format)
 	assert.False(t, res.NoText)
-	assert.Equal(t, []Sheet{{Name: "Prices", Rows: 3}, {Name: "Empty", Rows: 0}, {Name: "Long", Rows: 53}}, res.Facts.Sheets)
+	assert.Equal(t, []sheet{{Name: "Prices", Rows: 3}, {Name: "Empty", Rows: 0}, {Name: "Long", Rows: 53}}, res.Facts.Sheets)
 	assert.Equal(t, []string{"1 cell(s) are cut at 200 characters"}, res.Warnings)
 	assert.Contains(t, res.Text, "# Prices\n\n| name | count |\n| --- | --- |\n| a\\|b c | 2 | 1 | #DIV/0! | 5 | result |\n|  |  | "+strings.Repeat("x", 200)+" |\n")
 	assert.Contains(t, res.Text, "\n# Empty\n\n# Long\n\n| h |\n| --- |\n")
@@ -33,7 +33,7 @@ func TestXLSXReadsAWorkbook(t *testing.T) {
 func TestXLSXIsNamedByItsPart(t *testing.T) {
 	assert.Equal(t, "xlsx", sniff("book.bin", "", zipOf(t, "xl/workbook.xml", "<workbook/>")))
 	_, err := readRaw(t, zipOf(t, "content.xml", "<x/>"))
-	var unsupported *UnsupportedError
+	var unsupported *unsupportedError
 	require.ErrorAs(t, err, &unsupported)
 	assert.Equal(t, []string{"txt", "html", "docx", "xlsx", "pdf", "image"}, unsupported.Taken)
 }

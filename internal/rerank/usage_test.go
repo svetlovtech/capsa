@@ -41,14 +41,14 @@ func TestRerankCountsOneCallPerExchange(t *testing.T) {
 		reply  string
 		want   usage.Call
 	}{
-		{"generic with usage", APIGeneric, "m", 0, `{"data":[` + one + `],"usage":{"total_tokens":11}}`, with(counted, 11)},
-		{"a bare array reports none", APIGeneric, "m", 0, `[{"index":0,"score":0.3}]`, without(counted)},
+		{"generic with usage", aPIGeneric, "m", 0, `{"data":[` + one + `],"usage":{"total_tokens":11}}`, with(counted, 11)},
+		{"a bare array reports none", aPIGeneric, "m", 0, `[{"index":0,"score":0.3}]`, without(counted)},
 		{"voyage", APIVoyage, "m", 0, `{"results":[` + one + `],"usage":{"total_tokens":8}}`, with(counted, 8)},
 		{"cohere", APICohere, "m", 0, `{"results":[` + one + `]` + cohere, with(counted, 196)},
 		{"cohere without tokens", APICohere, "m", 0, `{"results":[` + one + `],"meta":{"api_version":{"version":"2"}}}`, without(counted)},
-		{"an endpoint that names no model is reported by its host", APIGeneric, "", 0, `[{"index":0,"score":0.3}]`, without(counted)},
-		{"an error status is a call that failed", APIGeneric, "m", http.StatusBadGateway, `upstream error`, failed(counted)},
-		{"a body that does not parse is a call that failed", APIGeneric, "m", 0, `{not json`, failed(counted)},
+		{"an endpoint that names no model is reported by its host", aPIGeneric, "", 0, `[{"index":0,"score":0.3}]`, without(counted)},
+		{"an error status is a call that failed", aPIGeneric, "m", http.StatusBadGateway, `upstream error`, failed(counted)},
+		{"a body that does not parse is a call that failed", aPIGeneric, "m", 0, `{not json`, failed(counted)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

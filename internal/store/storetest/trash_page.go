@@ -20,7 +20,7 @@ const day = 24 * time.Hour
 // came back full goes on at the next pass. A test seeds through the delete and writes the
 // instant of a delete as the dated searches do: the store reads the clock at a delete and no door of it takes
 // that time.
-func TrashPage(t *testing.T, newStore Factory, dated DatedStore) {
+func TrashPage(t *testing.T, newStore factory, dated datedStore) {
 	t.Helper()
 
 	t.Run("the trash is listed, the newest deletion first, one page after a cursor", func(t *testing.T) {
@@ -39,7 +39,7 @@ func TrashPage(t *testing.T, newStore Factory, dated DatedStore) {
 // row repeated and none skipped. A base with nothing in the trash, and an unknown one, answer an empty page.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func theTrashIsListedNewestFirstPageAfterACursor(t *testing.T, dated DatedStore) {
+func theTrashIsListedNewestFirstPageAfterACursor(t *testing.T, dated datedStore) {
 	r, date := dated(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -97,7 +97,7 @@ func trashedPaths(rows []store.TrashedConcept) []string {
 // have none.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func thePurgeTakesWhatIsOlderThanItsBound(t *testing.T, dated DatedStore) {
+func thePurgeTakesWhatIsOlderThanItsBound(t *testing.T, dated datedStore) {
 	r, date := dated(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -153,7 +153,7 @@ func thePurgeTakesWhatIsOlderThanItsBound(t *testing.T, dated DatedStore) {
 // the next is idle.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
-func thePurgeIsBoundedByItsPageAndASecondPassIsIdle(t *testing.T, newStore Factory) {
+func thePurgeIsBoundedByItsPageAndASecondPassIsIdle(t *testing.T, newStore factory) {
 	r := newStore(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")

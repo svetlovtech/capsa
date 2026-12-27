@@ -21,7 +21,7 @@ import (
 const grepFile = "---\ntype: Playbook\ntitle: Hosts\n---\nIntro line.\nThe port 8115 is taken by runet-ip.\nPlain.\naxb is not it\na.b is ( not * a pattern\nlast a.b\n"
 
 // grepGroups is a group list that turns the literal search on beside memory.
-var grepGroups = []string{GroupMemory, GroupLiteral}
+var grepGroups = []string{groupMemory, GroupLiteral}
 
 // grepServer is the fixture's server with the literal group on — the one way
 // memory_grep is in a catalog.

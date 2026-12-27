@@ -11,7 +11,7 @@ import (
 
 // BundlesAfter is the suite of the registry read by slug, a page at a time: the read a run of the bases' move takes
 // every base of the home by, in the registry's order, under no bound of the listing's.
-func BundlesAfter(t *testing.T, newStore Factory) {
+func BundlesAfter(t *testing.T, newStore factory) {
 	t.Helper()
 
 	r := newStore(t)

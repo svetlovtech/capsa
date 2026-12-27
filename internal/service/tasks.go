@@ -27,7 +27,7 @@ const (
 	// DefaultTaskLease holds a task for this long when none is configured.
 	DefaultTaskLease = 15 * time.Minute
 	// JanitorActor is the audit actor of the lease janitor: a process.
-	JanitorActor = "process:lease-janitor"
+	janitorActor = "process:lease-janitor"
 	// taskJanitorBatch is how many stale tasks one janitor pass handles.
 	taskJanitorBatch = 1000
 	// maxHolder bounds the holder name: an identifier.
