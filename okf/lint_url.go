@@ -102,12 +102,10 @@ func (l *linter) checkURLs(ctx context.Context) {
 			return
 		case free <- struct{}{}:
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-free }()
 			verdicts[i] = askURL(ctx, l.urlClient, key)
-		}()
+		})
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
