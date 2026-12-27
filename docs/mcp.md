@@ -92,7 +92,8 @@ keeps the instructions and, for every group set and scope profile,
 `TestCatalogKeptBytes` asks a server again and compares, and a deliberate
 change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
 -run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
-this table to the file:
+this table to the file. Measured 2026-12-27, the file made against
+`c909266d` over `main` `f0cfb181`:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
