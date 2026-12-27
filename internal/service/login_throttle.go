@@ -30,7 +30,9 @@ var (
 
 // loginThrottle counts failed logins per key — a login, a peer — in memory, on an injectable clock. The
 // LoginFailures-th failure inside loginWindow refuses until the window ends, and a refusal writes nothing
-// to the count. The state is one process's: replicas throttle apart.
+// to the count. It also says whether a refusal is the first of its key's window: the login writes its
+// audit row of the reason throttled on that alone — one row a key a window, however many are refused.
+// The state is one process's: replicas throttle apart.
 type loginThrottle struct {
 	mu    sync.Mutex
 	now   func() time.Time
@@ -40,6 +42,9 @@ type loginThrottle struct {
 type loginFailure struct {
 	since time.Time
 	n     int
+	// refused is set by the first refusal answered inside the window; a window that ended is not
+	// this one — the next failure of the key starts a window with it clear.
+	refused bool
 }
 
 func newLoginThrottle() *loginThrottle {
@@ -50,8 +55,12 @@ func (t *loginThrottle) live(now time.Time, f loginFailure) bool {
 	return now.Sub(f.since) < loginWindow
 }
 
-// refused tells whether any of the keys has spent its failures.
-func (t *loginThrottle) refused(keys ...string) bool {
+// refused tells whether any of the keys has spent its failures, and whether that is the first refusal
+// answered inside the window of a key that has: true once a window for a key — the row of the throttled
+// login is written on it alone — and false for every refusal after, until the window ends and a new one
+// spends its failures. Every key spent in the call is refused in this call: where the login and the peer
+// are both spent, the call answers first once, and answers it to none that follow.
+func (t *loginThrottle) refused(keys ...string) (spent, first bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -60,10 +69,15 @@ func (t *loginThrottle) refused(keys ...string) bool {
 			continue // no peer: not a key
 		}
 		if f, ok := t.fails[k]; ok && t.live(now, f) && f.n >= LoginFailures {
-			return true
+			spent = true
+			if !f.refused {
+				f.refused = true
+				t.fails[k] = f
+				first = true
+			}
 		}
 	}
-	return false
+	return spent, first
 }
 
 // fail counts one failure for each key.

@@ -125,7 +125,7 @@ var packProperties = map[string]json.RawMessage{
 const getSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string"},
+    "bundle": {"type": "string", "description": "Required: one bundle's slug, as a search's hit or memory_whoami names it"},
     "path": {"type": "string"},
     "near": {"type": "boolean", "description": "Also answer the concept's three nearest by their vectors"},
     "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"},
@@ -206,8 +206,9 @@ const putSchema = `{
 }`
 
 // fileSchema is memory_file's input: a bundle and the path of an asset — the concept's, as memory_attach
-// answered it, bare as memory_get's own (docs/mcp.md §6: a parameter carries a description only for a call
-// an agent got wrong) — with the window of a text the byte budget cut.
+// answered it, bare (docs/mcp.md §6: a parameter carries a description only for a call an agent got wrong;
+// memory_get's bundle is the one an agent got wrong, and is the one described) — with the window of a text
+// the byte budget cut.
 const fileSchema = `{
   "type": "object",
   "properties": {
