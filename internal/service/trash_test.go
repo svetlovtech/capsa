@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,8 +15,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A file whose concept the prune put in the trash is written by the next import, the same file as a changed
-// one: the concept is live again, at a new version. The plan of that import counts it an update, never unchanged.
+// A concept the prune put in the trash stays there while its file says what it stores: a delete in capsa is a
+// decision an import does not undo in silence. The plan counts the file kept_trashed and the import the same,
+// and the import writes nothing — no version, no row. A file that changed brings the concept back: an update.
 func TestImportBringsAFileOfTheTrashBack(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := token(t, f.svc, store.ScopeRead)
@@ -30,20 +33,53 @@ func TestImportBringsAFileOfTheTrashBack(t *testing.T) {
 	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
 	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash")
 
-	// The file comes back as it was: the plan says updated, the import writes it, and the concept is live.
+	// The file comes back as it was: the delete stands. The plan and the import count it the same way, and
+	// the import writes nothing — no version, no row.
 	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(noteAt(1)), 0o600))
-	plan, err := f.svc.PlanImport(t.Context(), root, "kb", ImportOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, []string{notePath(1)}, plan.Paths.Updated.Paths, "a file of the trash is an update, whatever it says")
+	rows := len(auditEntries(t, f.repo))
+	plan := planned(t, f, root, ImportOptions{})
+	assert.Equal(t, []string{notePath(1)}, plan.Paths.KeptTrashed.Paths, "an unchanged file leaves the trash alone")
+	assert.Equal(t, 1, plan.KeptTrashed)
+	assert.Equal(t, []string{}, plan.Paths.Updated.Paths, "nothing is an update")
 	assert.Equal(t, []string{notePath(0)}, plan.Paths.Unchanged.Paths, "the other file says what its concept stores")
-	assert.Equal(t, 1, plan.Updated)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+	page, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Concepts, 1)
+	assert.Equal(t, 1, page.Concepts[0].Version, "no version is added")
+	assert.Len(t, auditEntries(t, f.repo), rows, "no row: the import changed nothing")
+
+	// The import's answer names the file beside its count: a client that sends the folder again asks nothing of
+	// the concept's door for it.
+	kept, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, kept.KeptTrashed)
+	assert.Equal(t, []string{notePath(1)}, kept.KeptTrashedPaths.Paths, "the answer names the file left in the trash")
+	assert.Zero(t, kept.KeptTrashedPaths.More)
+	assert.Len(t, auditEntries(t, f.repo), rows, "and the import wrote nothing")
+
+	// A file absent from the directory leaves the trash alone too: the prune is the person's, by its flag.
+	require.NoError(t, os.Remove(filepath.Join(root, notePath(1)+".md")))
 	st, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, st.Updated)
+	assert.Zero(t, st.KeptTrashed, "the file is not there to be left")
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash, with its file gone")
+
+	// The file changed: the person's change brings the concept back — an update, its row written.
+	changed := noteAt(1) + "Changed on purpose.\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(changed), 0o600))
+	rows = len(auditEntries(t, f.repo))
+	plan = planned(t, f, root, ImportOptions{})
+	assert.Equal(t, []string{notePath(1)}, plan.Paths.Updated.Paths, "a changed file brings a concept out of the trash")
+	assert.Equal(t, []string{}, plan.Paths.KeptTrashed.Paths)
+	assert.Equal(t, 1, plan.Updated)
 	v, err := f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
 	require.NoError(t, err, "live again")
 	assert.Equal(t, 2, v.Version)
-	assert.Contains(t, v.Content, "Text 001.")
+	assert.Contains(t, v.Content, "Changed on purpose.")
+	assert.Len(t, auditEntries(t, f.repo), rows+1, "the import's row: the run changed something")
 	// A prune with the file back among the directory's takes nothing.
 	_, err = f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true})
 	require.NoError(t, err)
@@ -402,4 +438,42 @@ func TestTheTrashOfABaseOfItsOwnIsListedAndPurgedThere(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, idle, "a second pass is idle")
 	assert.False(t, more)
+}
+
+// refusingWrites is a store whose concept's write refuses one path: the connection went away mid-run. Every
+// other call goes through to the store it wraps.
+type refusingWrites struct {
+	store.Store
+
+	path string
+}
+
+func (f *refusingWrites) UpsertConceptInSeq(ctx context.Context, c *store.Concept, b *store.Bundle, actor string, o store.WriteOptions, opts ...store.SendOption) (store.UpsertConceptResult, error) { //nolint:gocritic // the store's signature
+	if c.Path == f.path {
+		return store.UpsertConceptResult{}, errors.New("the connection closed")
+	}
+	return f.Store.UpsertConceptInSeq(ctx, c, b, actor, o, opts...)
+}
+
+// A run that fails after a file was left in the trash names that file beside its count, as a run that ended
+// does: the answer a client reads on the failure is the one it would have read without it, and a client that
+// sends the folder again asks nothing of the concept's door for the path it is named.
+func TestImportNamesTheKeptTrashedPathsOfAFailedRun(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	root := writeFiles(t, map[string]string{notePath(0) + ".md": noteAt(0), notePath(1) + ".md": noteAt(1)})
+	_, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	require.NoError(t, f.svc.TrashConcept(t.Context(), writer, "kb", notePath(0), ExpectVersion(1)))
+
+	// The second file changed — the import's write — and the store refuses that write; the first says what its
+	// trashed concept stores, and is counted before it.
+	changed := noteAt(1) + "Changed on purpose.\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(changed), 0o600))
+	svc := New(&refusingWrites{Store: f.repo, path: notePath(1)}, nil, f.svc.logger, f.svc.cfg)
+	st, err := svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.Error(t, err, "the run failed on the second file")
+	assert.Equal(t, 1, st.KeptTrashed, "the count collected before the failure stands")
+	assert.Equal(t, []string{notePath(0)}, st.KeptTrashedPaths.Paths, "and the answer names the file")
+	assert.Zero(t, st.KeptTrashedPaths.More)
 }

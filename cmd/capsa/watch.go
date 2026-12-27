@@ -344,6 +344,10 @@ type watch struct {
 	passed chan struct{}
 	// fresh says no state stood at the start: the store's side is taken whole, since the beginning.
 	fresh bool
+	// trashed is the base's trash as a pass read its listing: a path it holds, by the name the listing
+	// gives it. A pass's own: it is read at the first 404 the concept's door answers, kept only whole, and
+	// the pass after reads it again.
+	trashed map[string]bool
 	// cache is the run's: what the walk saw when it last hashed a source.
 	cache sourceCache
 }
@@ -369,6 +373,7 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 // --prune asked the door to take it.
 func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	started := time.Now()
+	w.trashed = nil // the listing is a pass's own: a refusal of it is not the pass after's
 	now, err := walkFolder(w.dir, &w.cache)
 	if err != nil {
 		return watchCounts{}, fmt.Errorf("watch %s: %w", w.slug, err)
@@ -512,13 +517,24 @@ func answered(slug string, err error) error {
 }
 
 // doorNote is the door's account, by counts, of the files it did not store as the folder has them. The
-// route's document carries counts and never a path, so a count is all a client can name.
+// route's document carries counts and never a path, so a count is all a client can name. A file left in
+// the trash is apart: the store holds it as the folder has it, and the delete in capsa stands.
 func doorNote(st *service.ImportStats) string {
-	if st.Kept+st.Conflicts+st.ClaimedLeft == 0 {
+	if st.Kept+st.Conflicts+st.ClaimedLeft+st.KeptTrashed == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the store did not take them as the folder has them: %d kept (changed in capsa since the last import), "+
-		"%d in conflict, %d held by a live lease", st.Kept, st.Conflicts, st.ClaimedLeft)
+	note := ""
+	if st.Kept+st.Conflicts+st.ClaimedLeft > 0 {
+		note = fmt.Sprintf("the store did not take them as the folder has them: %d kept (changed in capsa since the last import), "+
+			"%d in conflict, %d held by a live lease", st.Kept, st.Conflicts, st.ClaimedLeft)
+	}
+	if st.KeptTrashed > 0 {
+		if note != "" {
+			note += "; "
+		}
+		note += fmt.Sprintf("%d left in the trash (deleted in capsa, and its file says what the concept stores)", st.KeptTrashed)
+	}
+	return note
 }
 
 // save writes the state after a pass that succeeded; a state not written is a pass that did not.
@@ -857,10 +873,16 @@ X.<ext>, the extension by the bytes. A file of yours under that name is never wr
 left, counted, and goes to the store by the file's door — and a source you let go is not brought back. A
 files/<sha256> the folder holds, as an export writes one, is the source itself: nothing is written beside
 it. A concept deleted in the store keeps its file, and with --prune takes it to
-.trash/ — made when absent, never erased; its source stays, it is your file. With no state file the first
-pass is a whole export, compared file by file, and brings every Document as its text beside its source —
-and so is a pass after the base moved into a database of its own: the export's
-door refuses every cursor below the move, and the watch asks the export whole.
+.trash/ — made when absent, never erased; its source stays, it is your file. A delete is not undone in
+silence: a file that says what the concept stores leaves it in the trash, and the door counts it
+kept_trashed and names it — the first twenty paths. A file whose concept the door answers 404 for — one the
+answer leaves unnamed, or one it counted kept — is looked for in the listing of the trash and left there too.
+A file that differs from what the concept stores and from what the last import wrote — the file, the stored
+content and the last import all differ — brings the concept back only as --yes writes a conflict; a file that
+differs from what the concept stores while it is as the last import wrote it is written, and brings it back.
+With no state file the first pass is a whole export, compared file by file, and brings every Document as its
+text beside its source — and so is a pass after the base moved into a database of its own: the export's door
+refuses every cursor below the move, and the watch asks the export whole.
 
 A conflict is a file changed on both sides — in the folder since the last pass, and in the store since
 the cursor. The store's version is written to name.conflict.md beside, its first line saying whose
