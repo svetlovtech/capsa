@@ -20,7 +20,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -107,7 +107,7 @@ func (e *StatusError) Error() string {
 // the file's bound (CAPSA_FILE_MAX_MB), zero for none; Timeout zero is Timeout. Lookup resolves a host to its
 // addresses: a test's seam, and the system's resolver when nil.
 type Options struct {
-	Allow    bearer.TrustedProxies
+	Allow    httpx.TrustedProxies
 	MaxBytes int64
 	Timeout  time.Duration
 	Lookup   func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -314,7 +314,7 @@ func (b *boundedBody) timed(err error) error {
 // or by a test's seam —, every address it answers is checked, and the connection goes to an address itself,
 // never to the name again.
 type dialer struct {
-	allow  bearer.TrustedProxies
+	allow  httpx.TrustedProxies
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	dial   *net.Dialer
 }
@@ -385,7 +385,7 @@ func (d *dialer) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 
 // check refuses an address that is not on the public Internet unless the setting's list lifts the refusal for
 // it: the error names the host, the address, why, and the setting.
-func check(host string, ip netip.Addr, allow bearer.TrustedProxies) error {
+func check(host string, ip netip.Addr, allow httpx.TrustedProxies) error {
 	ip = ip.WithZone("").Unmap()
 	why := notPublic(ip)
 	if why == "" || allow.Trusted(ip.String()) {

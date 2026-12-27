@@ -11,6 +11,7 @@
 ### Changed
 
 - **tree** — six helpers only the tests of their own package called are the tests' now: `WrapAdmin` and `LoopbackOnly` of `internal/bearer`, `SearchAnswer` of `internal/mcp`, `ReviewPlaceOf` of `internal/service`, `WithClient` of `internal/updatecheck` and `ByName` of `internal/mcp/hub` move into a `_test.go` of their package, unexported, their callers with them. Eight that the tests of other packages call stay exported, their godoc saying the tests are their door: `SetHomeLookup` and `LoadConfig`, `NewPass`, `Backup`, `WithClock`, and the registry's `Register`, `Unregister` and `Extension`. No behaviour changes.
+- **fetch** — the list of trusted proxies and its parser (`TrustedProxies`, `ParseTrustedProxies`) stand in `internal/httpx`, a leaf: the login's throttle (`CAPSA_TRUSTED_PROXIES`) and the fetch's allow-list (`CAPSA_FETCH_ALLOW`) read them from there, and `internal/fetch` imports the gate of the doors (`internal/bearer`) no more. No behaviour changes: the list's grammar, its errors and its answers are as they were.
 
 ### Fixed
 

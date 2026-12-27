@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -43,9 +43,9 @@ func address(t *testing.T, s *httptest.Server) (host, port string) {
 }
 
 // allow is CAPSA_FETCH_ALLOW as the configuration reads it.
-func allow(t *testing.T, list string) bearer.TrustedProxies {
+func allow(t *testing.T, list string) httpx.TrustedProxies {
 	t.Helper()
-	a, err := bearer.ParseTrustedProxies(list)
+	a, err := httpx.ParseTrustedProxies(list)
 	require.NoError(t, err)
 	return a
 }

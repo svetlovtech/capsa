@@ -27,6 +27,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/feedsignal"
 	"github.com/svetlovtech/capsa/internal/fetch"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -53,7 +54,7 @@ type Options struct {
 	Wake *feedsignal.Signal
 	// FetchAllow is CAPSA_FETCH_ALLOW as the configuration read it: the addresses and ranges memory_attach may fetch a
 	// file from although they are not on the public Internet. Empty: every one is refused.
-	FetchAllow bearer.TrustedProxies
+	FetchAllow httpx.TrustedProxies
 	// FileRoots is CAPSA_FILE_ROOTS: the absolute paths memory_attach may read a file from by its path. Empty: by URL
 	// alone.
 	FileRoots []string

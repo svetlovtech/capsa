@@ -21,6 +21,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/filestore"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -182,7 +183,7 @@ type Config struct {
 	// (CAPSA_TRUSTED_PROXIES): IP addresses and CIDR ranges. Empty, nothing is read from a header and the
 	// throttle counts a caller by its TCP peer, as it always did. The list moves that key alone: the rule of
 	// the loopback-only routes and the bearer read the TCP peer whatever it names.
-	TrustedProxies bearer.TrustedProxies
+	TrustedProxies httpx.TrustedProxies
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
 	LogLevel  string
 	LogFormat string
@@ -230,7 +231,7 @@ type Config struct {
 
 	// FetchAllow is the list CAPSA_FETCH_ALLOW names: IP addresses and CIDR ranges that memory_attach may fetch a
 	// file from although they are not on the public Internet. Empty, every such address is refused.
-	FetchAllow bearer.TrustedProxies
+	FetchAllow httpx.TrustedProxies
 	// FileRoots are the absolute paths CAPSA_FILE_ROOTS names, the directories memory_attach may read a file from by
 	// its path. Empty, a file goes in by its URL alone.
 	FileRoots []string
@@ -649,7 +650,7 @@ func (c *Config) FileMaxBytes() int64 { return int64(c.FileMaxMB) << 20 }
 // they are not on the public Internet. Unset or empty: every one is refused. An entry that is neither is refused
 // by name at the load.
 func (c *Config) readFetchAllow() error {
-	allow, err := bearer.ParseTrustedProxies(os.Getenv("CAPSA_FETCH_ALLOW"))
+	allow, err := httpx.ParseTrustedProxies(os.Getenv("CAPSA_FETCH_ALLOW"))
 	if err != nil {
 		return fmt.Errorf("CAPSA_FETCH_ALLOW: %w", err)
 	}
@@ -876,7 +877,7 @@ func (c *Config) readUpdateCheck() error {
 // nobody's. An entry that is neither an address nor a range is refused by name, at the load — a server never
 // starts with a list it misread.
 func (c *Config) readTrustedProxies() error {
-	trusted, err := bearer.ParseTrustedProxies(os.Getenv(bearer.EnvTrustedProxies))
+	trusted, err := httpx.ParseTrustedProxies(os.Getenv(bearer.EnvTrustedProxies))
 	if err != nil {
 		return fmt.Errorf("%s: %w", bearer.EnvTrustedProxies, err)
 	}
