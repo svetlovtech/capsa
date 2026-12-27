@@ -93,10 +93,9 @@ keeps the instructions and, for every group set and scope profile,
 change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
 -run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
 this table to the file. Measured 2026-12-27, the file made against the tree of this change over `main`
-`1f697115` — two changes moved the bytes: the receipt's clauses — task_update takes `seen` and
-`declined`, and the answers carry `receipt` and `receipt_reason` — 63 bytes more on a read
-token's catalog that lists the tasks and 155 on a write token's; and memory_store's `content`
-carries its YAML sentence, 120 bytes more on every profile that writes:
+`6036230f` — the task's rule of the instructions gained the claim's sentence — a claim is the
+token's that made it and runs out at lease_expires_at — 161 bytes more on the full listing;
+the seven and six rule listings carry no task rule and stand:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
@@ -115,7 +114,7 @@ carries its YAML sentence, 120 bytes more on every profile that writes:
 | `core` | `read` | 4 | 10 795 | 10 795 |
 | `core` | `write` | 6 | 17 655 | 17 655 |
 | `core` | `all` | 6 | 17 655 | 17 655 |
-| — | `instructions` | — | 2 121 |
+| — | `instructions` | — | 2 282 |
 | — | `instructions, seven rules` | — | 1 769 |
 | — | `instructions, six rules` | — | 1 276 | 
 
@@ -379,7 +378,8 @@ one, so no path of another bundle is named.
 | `memory_changes` with a `path` and `cursor` | `Error: memory_changes: capsa: the feed cannot be opened so: a cursor is a position of the feed that names no base; a path's rows open after since` |
 | `memory_changes` with `since` and `cursor` | `Error: memory_changes: capsa: the feed cannot be opened so: since and cursor are both given — one opens the feed` |
 | `memory_changes` with `since: 5` over several logs | `Error: memory_changes: capsa: the feed cannot be opened so: over several logs since is 0 or absent — the page's own position leaves in cursor` |
-| `task_update` on a task this token does not hold | `Error: task_update: <bundle>/<path> is not claimed by this token; task_claim it first` |
+| `task_update` on a task this token does not hold | `Error: task_update: <bundle>/<path> has no claim of this token (never claimed, released, or run out); task_claim <bundle>/<path>, then repeat the call with the same token` |
+| `task_update` on a task another token's lease holds | `Error: task_update: <path> is held by another token (<holder>) — its holder renews or releases it; task_claim takes the task once the lease runs out` |
 | `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>`; a path of the bundle near it: `Error: task_update: not found: <bundle>/<path>; nearest: <path> (0.93) — task_list shows the tasks of <bundle>` |
 | any tool, an unknown bundle or one the token may not read — except a store into a bundle that does not exist by a token without a restriction, which makes the bundle and says so by `bundle_created` | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
 | `memory_store` with `expected_version` of a path the bundle does not hold | `Error: memory_store: <path> does not exist; expected version 3 — put without expected_version, or 0, to create it`; a path of the bundle near it: `Error: memory_store: not found: <bundle>/<path>; nearest: <path> (0.93) — put without expected_version, or 0, to create it` |
