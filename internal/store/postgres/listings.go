@@ -82,12 +82,23 @@ const orderByKey = ` ORDER BY c.key`
 // first, by its key. The range ends where the prefix does: a listing under a narrow prefix of a large bundle reads
 // no row of another path.
 func (s *Store) listBundle(ctx context.Context, slug, prefix, after, typ string, statuses []string, assignee string, where map[string]string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
+	return s.listBundleOf(ctx, slug, prefix, after, typ, statuses, assignee, false, where, limit, columns, each, gathered)
+}
+
+// listBundleOf is listBundle judging the addressee two ways: assignee names an account, and unassigned keeps the
+// tasks addressed to nobody alone.
+func (s *Store) listBundleOf(ctx context.Context, slug, prefix, after, typ string, statuses []string, assignee string, unassigned bool, where map[string]string, limit int, columns string, each func(*sql.Rows) (string, error), gathered func() int) error {
 	_, never := s.currentLists()
-	// addressed keeps the tasks addressed to one account alone — the column the write keeps beside the rank; no account
-	// named, every row of the range is read. The condition stands before the order, as a where key's does.
+	// addressed keeps the tasks addressed to one account alone, or to nobody alone — the column the write keeps
+	// beside the rank; neither named, every row of the range is read. The condition stands before the order, as a
+	// where key's does. The two are never named together: the service refuses the mix before the store is asked.
 	addressed := func(q string, args []any) (string, []any) {
-		if assignee == "" {
+		if assignee == "" && !unassigned {
 			return q, args
+		}
+		if unassigned {
+			// No parameter: the tasks addressed to nobody are told by the column alone.
+			return strings.TrimSuffix(q, orderByKey) + ` AND c.assignee IS NULL` + orderByKey, args
 		}
 		args = append(slices.Clone(args), assignee)
 		return strings.TrimSuffix(q, orderByKey) + fmt.Sprintf(` AND c.assignee = $%d`, len(args)) + orderByKey, args
@@ -236,10 +247,11 @@ func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int
 // ListConceptsByType lists the concepts of the bundle with the type, in path order: under TypedQuery.Prefix, with
 // one of TypedQuery.Statuses (none given: every status — a task's status is its lifecycle, not its currency, so
 // not-current concepts are listed here on purpose), after the cursor TypedQuery.After. TypedQuery.Limit caps the
-// page; zero or less is every concept of the type. TypedQuery.Assignee keeps the tasks addressed to one account.
+// page; zero or less is every concept of the type. TypedQuery.Assignee keeps the tasks addressed to one account,
+// and TypedQuery.Unassigned the ones addressed to nobody.
 func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q store.TypedQuery) ([]store.TypedConcept, error) {
 	var out []store.TypedConcept
-	err := s.listBundle(ctx, slug, q.Prefix, q.After, typ, q.Statuses, q.Assignee, nil, q.Limit,
+	err := s.listBundleOf(ctx, slug, q.Prefix, q.After, typ, q.Statuses, q.Assignee, q.Unassigned, nil, q.Limit,
 		// The frontmatter is read as it stands — absent is nil, an empty one is empty bytes — never filled in.
 		`c.id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, c.data->>'frontmatter', c.rank, COALESCE(c.assignee, '')`,
 		func(rows *sql.Rows) (string, error) {

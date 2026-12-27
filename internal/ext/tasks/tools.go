@@ -119,7 +119,8 @@ type taskListInput struct {
 	Prefix string `json:"prefix"`
 	Limit  int    `json:"limit"`
 	Cursor string `json:"cursor"`
-	// Assignee is the account the tasks are addressed to: a login, or mine for the caller's.
+	// Assignee is the account the tasks are addressed to: a login, mine for the caller's, or unassigned for the
+	// tasks addressed to nobody.
 	Assignee string `json:"assignee"`
 }
 
@@ -320,24 +321,28 @@ func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskL
 	if res != nil {
 		return res, out, nil
 	}
-	rows, next, err := t.door.Service().ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
-		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after, Assignee: assignee,
-	})
+	rows, next, err := t.door.Service().ListTasks(ctx, tok, in.Bundle, taskListFilter(&in, assignee, after))
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}
 	return t.taskListFitted(&in, assignee, rows, next)
 }
 
+// taskAssigneeUnassigned is task_list's assignee that asks for the tasks addressed to nobody.
+const taskAssigneeUnassigned = service.LoginUnassigned
+
 // taskAssignee is the addressee task_list was asked by: mine is the caller's account — the login the token
-// was made for, or the login of a session — and any other value is a login, as the accounts are named. asked
-// says the listing is by an addressee. A token of the installation has no account: mine from it asks for the
-// account that is none, and the page is the empty one — nothing is addressed to an account the caller has none
-// of.
+// was made for, or the login of a session —, unassigned is the tasks addressed to nobody, a scope of its own that
+// consults no account, and any other value is a login, as the accounts are named. asked says the listing is by an
+// addressee. A token of the installation has no account: mine from it asks for the account that is none, and the
+// page is the empty one — nothing is addressed to an account the caller has none of; unassigned from it is
+// answered as from any token, for nothing of it is the caller's.
 func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (assignee string, asked bool) {
 	switch a := strings.ToLower(strings.TrimSpace(in.Assignee)); {
 	case a == "":
 		return "", false
+	case a == taskAssigneeUnassigned:
+		return a, true
 	case a == taskAssigneeMine && tok.UserLogin == "":
 		return "", true
 	case a == taskAssigneeMine:
@@ -345,6 +350,17 @@ func (t *tools) taskAssignee(in *taskListInput, tok *store.Token) (assignee stri
 	default:
 		return a, true
 	}
+}
+
+// taskListFilter is the service's filter of a listing. The word unassigned asks for the tasks addressed to nobody:
+// Assignee stays empty beside Unassigned, as the service requires. The cursor's scope keeps the word itself, in the
+// addressee's place, so a page of the unassigned is continued as its own listing and refused by any other.
+func taskListFilter(in *taskListInput, assignee, after string) service.TaskFilter {
+	f := service.TaskFilter{Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after, Assignee: assignee}
+	if assignee == taskAssigneeUnassigned {
+		f.Assignee, f.Unassigned = "", true
+	}
+	return f
 }
 
 // taskListAddressed is task_list with an addressee and no bundle: every bundle the token reads, the bundles in
@@ -355,9 +371,9 @@ func (t *tools) taskListAddressed(ctx context.Context, tok *store.Token, in *tas
 	if res != nil {
 		return res, out, nil
 	}
-	rows, _, next, err := t.door.Service().ListTasksAddressed(ctx, tok, &service.TaskFilter{
-		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after, CursorBundle: bundle, Assignee: assignee,
-	})
+	filter := taskListFilter(in, assignee, after)
+	filter.CursorBundle = bundle
+	rows, _, next, err := t.door.Service().ListTasksAddressed(ctx, tok, &filter)
 	if err != nil {
 		return t.door.Fail("task_list", err), out, nil
 	}

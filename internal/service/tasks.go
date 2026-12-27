@@ -73,6 +73,9 @@ type TaskFilter struct {
 	// Assignee keeps the tasks addressed to one account — a login, as the accounts of the installation are
 	// named. Empty asks for every task, whoever it is addressed to.
 	Assignee string `json:"assignee"`
+	// Unassigned keeps the tasks addressed to nobody: whoever asks may claim them. Assignee stays empty beside
+	// it — the two together are refused by ErrInvalidTask before anything is read.
+	Unassigned bool `json:"-"`
 }
 
 // Unknown is what a view says of an identifier no source named: never guessed, and never an empty cell on the board.
