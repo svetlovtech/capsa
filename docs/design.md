@@ -494,7 +494,7 @@ file that says what the document stores leaves it in the trash — a delete in
 capsa is a decision a directory synced from files does not take away in
 silence, and the import counts it `kept_trashed` — and so does a file that
 says what the last import wrote, counted `kept`; a file that differs from
-both is a conflict, which `--yes` alone writes, and the document is live
+both — and the two differ from each other — is a conflict, which `--yes` alone writes, and the document is live
 again; a file that differs from what the document stores while the document
 is as the last import wrote it is written as any file, and is live again. The store holds the rule at the write: an import's
 write of what a trashed concept holds changes nothing, so a delete that
