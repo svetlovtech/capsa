@@ -328,10 +328,19 @@ func (s *Store) writeIn(ctx context.Context, tx *sql.Tx, c *store.Concept, bp **
 			// back only to be put away again; the pass's trash after it finds the concept gone and goes on.
 			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read}
 			return res, read, false, nil
+		case stored.Trashed && stored.ContentHash == c.ContentHash && o.Imported:
+			// An import's write of what a concept in the trash holds leaves it there, answered as the gone-write
+			// above is: no liveAgain, no version row, no row. The import chooses its ways from a read made before its
+			// writes, and a delete that lands between the two is a decision an import does not undo in silence — the
+			// write changes nothing, so it undoes nothing. A file that differs takes the changed lane below and
+			// brings the concept back: a changed file wins.
+			res = store.UpsertConceptResult{ID: stored.ID, Changed: false, Version: read, LeftTrashed: true}
+			return res, read, false, nil
 		case stored.Trashed && stored.ContentHash == c.ContentHash:
-			// A write of what a concept in the trash holds makes it live again: the version grows, the chunks,
-			// the links and the near edges stand as they were, and the row is written as of a changed write where
-			// its facts moved — a row gone comes back pending — and marked elsewhere.
+			// A write of what a concept in the trash holds makes it live again — the house rule of memory_store, of
+			// PUT and of the restore; an import's write is the exception, the lane above. The version grows, the
+			// chunks, the links and the near edges stand as they were, and the row is written as of a changed write
+			// where its facts moved — a row gone comes back pending — and marked elsewhere.
 			if err := liveAgain(ctx, tx, stored, o); err != nil {
 				return res, read, false, err
 			}

@@ -24,6 +24,9 @@ func Trash(t *testing.T, newStore Factory) {
 		aRestoreOfALivePathIsTheWritesConflict(t, newStore)
 	})
 	t.Run("a write of a path in the trash makes it live", func(t *testing.T) { aWriteOfAPathInTheTrashMakesItLive(t, newStore) })
+	t.Run("an import's write of what a trashed concept holds leaves it there", func(t *testing.T) {
+		anImportsWriteOfWhatATrashedConceptHoldsLeavesItThere(t, newStore)
+	})
 	t.Run("a Task in the trash is in no listing and no claim", func(t *testing.T) { aTaskInTheTrashIsInNoListingAndNoClaim(t, newStore) })
 	t.Run("a mark is written on no note in the trash", func(t *testing.T) { aMarkIsWrittenOnNoNoteInTheTrash(t, newStore) })
 	t.Run("a Task in the trash is the janitor's neither", func(t *testing.T) { aTaskInTheTrashIsTheJanitorsNeither(t, newStore) })
@@ -274,8 +277,8 @@ func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 	putInTheTrash(t, r, b, "notes/kept")
 
-	// An import writes the path again: live, at a new version.
-	live, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
+	// A write takes the path again, as no import writes: live, at a new version.
+	live, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "agent", store.WriteOptions{})
 	require.NoError(t, err)
 	require.True(t, live.Changed)
 	_, err = restore(t, r, b, "notes/a")
@@ -289,7 +292,7 @@ func aRestoreOfALivePathIsTheWritesConflict(t *testing.T, newStore Factory) {
 
 // A write of a path in the trash makes the concept live again: the same row, a new version and its audit row of
 // a write — whether the write holds what the concept held or other content. A creation alone is refused, as on a
-// path that stands.
+// path that stands. An import's write of the same content is the exception, the case after this one.
 //
 //nolint:thelper // a case of the suite, run as the body of its own subtest
 func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
@@ -302,9 +305,9 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 	require.NoError(t, err)
 
 	putInTheTrash(t, r, b, "notes/kept")
-	// The same content: live again, the version grown, the row written as of a changed write.
-	again, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true,
-		Audit: &store.AuditRow{Actor: "cli:import", Action: store.ActionConceptPut}})
+	// The same content, written as no import writes: live again, the version grown, the row written as of a changed write.
+	again, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "agent", store.WriteOptions{
+		Audit: &store.AuditRow{Actor: "agent:ada", Action: store.ActionConceptPut}})
 	require.NoError(t, err)
 	assert.True(t, again.Changed)
 	assert.False(t, again.Created)
@@ -317,7 +320,9 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 	require.ErrorAs(t, err, &conflict, "and no longer in the trash: the path is live")
 
 	// Other content: the changed lane, on the row of the trash — an import's write, so the path is the prune's again.
-	putInTheTrash(t, r, b, "notes/kept")
+	// The delete is the door's: a concept a write made live again is no longer one an import gave.
+	_, err = r.TrashConcept(ctx, b.ID, "notes/a", store.WriteOptions{}, store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+	require.NoError(t, err)
 	changed, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "two"), b, "cli", store.WriteOptions{Imported: true})
 	require.NoError(t, err)
 	require.True(t, changed.Changed)
@@ -332,6 +337,56 @@ func aWriteOfAPathInTheTrashMakesItLive(t *testing.T, newStore Factory) {
 	require.ErrorAs(t, err, &conflict, "a creation alone")
 	_, err = r.GetConcept(ctx, b.ID, "notes/a")
 	assert.ErrorIs(t, err, store.ErrNotFound, "the refused write left it in the trash")
+}
+
+// An import's write of what a concept in the trash holds leaves it there: nothing is written — the row of the
+// trash, the version and the audit log stand as they were — and the answer says so. Under Imported a differing
+// content takes the changed lane and brings the concept back: a changed file wins.
+//
+//nolint:thelper // a case of the suite, run as the body of its own subtest
+func anImportsWriteOfWhatATrashedConceptHoldsLeavesItThere(t *testing.T, newStore Factory) {
+	r := newStore(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	_, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/kept", "kept"), b, "agent", store.WriteOptions{})
+	require.NoError(t, err)
+	putInTheTrash(t, r, b, "notes/kept")
+	page, err := r.ListTrash(ctx, b.ID, store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	before := page.Rows[0]
+	entries, err := r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+
+	// The same content under Imported: left in the trash, and nothing written.
+	left, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "one"), b, "cli", store.WriteOptions{Imported: true,
+		Audit: &store.AuditRow{Actor: "cli:import", Action: store.ActionConceptPut}})
+	require.NoError(t, err)
+	assert.False(t, left.Changed)
+	assert.True(t, left.LeftTrashed, "the answer says the concept was left in the trash")
+	assert.Equal(t, before.Version, left.Version, "the version read is the one it stands at in the trash")
+	_, err = r.GetConcept(ctx, b.ID, "notes/a")
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+	page, err = r.ListTrash(ctx, b.ID, store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Rows, 1)
+	assert.Equal(t, before.DeletedAt, page.Rows[0].DeletedAt, "its delete stands as it was")
+	assert.Equal(t, before.Version, page.Rows[0].Version, "no version is added")
+	after, err := r.AuditAfter(ctx, 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, entries, after, "no row: the audit log stands as it was")
+
+	// Other content under Imported: the changed lane, and the concept is live again.
+	changed, err := r.UpsertConceptIn(ctx, coreConcept(b.ID, "notes/a", "two"), b, "cli", store.WriteOptions{Imported: true})
+	require.NoError(t, err)
+	assert.True(t, changed.Changed)
+	assert.False(t, changed.LeftTrashed)
+	stored, err := r.GetConcept(ctx, b.ID, "notes/a")
+	require.NoError(t, err, "a changed file brings the concept back")
+	assert.Equal(t, before.Version+1, stored.Version)
+	assert.Equal(t, coreConcept(b.ID, "notes/a", "two").Content, stored.Content)
 }
 
 // A Task in the trash is in no listing and no claim: the typed listing carries the live tasks alone, the queue
