@@ -574,11 +574,11 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 
 // newEnvAdminService is a service whose settings name login the first administrator: the account
 // every hand's change is refused on.
-func newEnvAdminService(t *testing.T, login string) (*Service, store.Store) {
+func newEnvAdminService(t *testing.T, login string) *Service {
 	t.Helper()
 	repo := teststore.Store(t)
 	svc := New(repo, nil, slog.New(slog.DiscardHandler), Config{EnvAdmin: login})
-	return svc, repo
+	return svc
 }
 
 // The start's assertion: the account the environment names is made, promoted, enabled, given the
@@ -692,7 +692,7 @@ func TestTheAdministratorTheEnvironmentNamesIsProtected(t *testing.T) {
 	// A second admin stands beside it: the protection is not the last admin's rule.
 	addUser(t, svc, "alice")
 
-	protected, _ := newEnvAdminService(t, "root")
+	protected := newEnvAdminService(t, "root")
 	require.ErrorIs(t, func() error {
 		_, err := protected.console.SetUserPassword(ctx, "cli:user", "ROOT", testPassword, false)
 		return err
@@ -1548,7 +1548,7 @@ func TestAUsersRefusalsReadAsTheyDo(t *testing.T) {
 	require.EqualError(t, err, `capsa: a user is given at least one bundle`)
 
 	// The administrator of the environment is refused first, whatever else is wrong with the request.
-	protected, _ := newEnvAdminService(t, "root")
+	protected := newEnvAdminService(t, "root")
 	_, err = protected.console.AddUserAs(ctx, "cli:user", "ROOT", "short", "boss", nil)
 	require.EqualError(t, err, `capsa: the administrator named by CAPSA_ADMIN_LOGIN is set by the environment: change the setting`)
 	require.EqualError(t, protected.console.SetUserRole(ctx, "cli:user", "ROOT", RoleUser),

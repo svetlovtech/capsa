@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -286,7 +287,16 @@ func (r *LintReport) Fixable() []Finding {
 // and, against the files the Bundle lists, the rules that need the other files of the bundle.
 // A Bundle built in memory (no Root, no Reserved, no Assets) has concepts only: its non-concept .md files are not
 // read, and a link to an asset, to a plain .md file or to a directory reads as broken.
+// The asks of CAPSA-W010 run under no caller's context here, each bounded by its own ten seconds; a lint whose
+// end another decides is LintBundleWithContext.
 func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
+	return LintBundleWithContext(context.Background(), b, opts)
+}
+
+// LintBundleWithContext is LintBundle under the caller's context: a URL the rule CAPSA-W010 asks is asked under
+// it. A context that ends ends the asks at once — the URLs not yet asked are not asked, and the report carries no
+// finding of that rule: a URL is not "cannot be reached" because the lint stopped asking.
+func LintBundleWithContext(ctx context.Context, b *Bundle, opts LintOptions) (*LintReport, error) {
 	if b == nil {
 		return nil, errors.New("okf: lint: nil bundle")
 	}
@@ -327,7 +337,7 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	l.sharedTitles()
 	l.caseCollisions()
 	l.versionRules()
-	l.checkURLs()
+	l.checkURLs(ctx)
 	return l.report(), nil
 }
 

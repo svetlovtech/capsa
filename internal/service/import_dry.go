@@ -58,7 +58,7 @@ type ImportPlan struct {
 // take. Nothing is written: no concept, no chunk, no link, no vector, no audit row. The lint runs as an
 // import's does and its gate stands the same: a line that looks like a secret refuses the plan.
 func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportOptions) (*ImportPlan, error) {
-	src, err := s.readImport(dir, slug, opts)
+	src, err := s.readImport(ctx, dir, slug, opts)
 	if err != nil {
 		return nil, err
 	}

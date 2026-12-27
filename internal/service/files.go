@@ -209,7 +209,7 @@ type spooled struct {
 
 func (s *spooled) close() {
 	_ = s.f.Close()
-	_ = os.Remove(s.f.Name())
+	_ = os.Remove(s.f.Name()) //nolint:gosec // G703: the name is the private file spool made (os.CreateTemp), never a caller's
 }
 
 // rewind puts the private file at its first byte, for a reader or the store.

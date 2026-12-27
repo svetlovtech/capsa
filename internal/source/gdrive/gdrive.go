@@ -403,7 +403,7 @@ func (s *src) open(ctx context.Context, p string, v url.Values) (*http.Response,
 func (s *src) send(ctx context.Context, p string, v url.Values) (*http.Response, error) {
 	at, err := s.token.Token(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("gdrive: access token: %w", err)
 	}
 	u := apiBase + p
 	if len(v) > 0 {

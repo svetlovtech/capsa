@@ -196,7 +196,7 @@ func (s *Store) ListPendingChunksAfter(ctx context.Context, limit int, model str
 	q := pendingAfterHead + pendingAfterOrder
 	if limit > 0 {
 		args = append(args, limit)
-		q += fmt.Sprintf(` LIMIT $%d`, len(args))
+		q += fmt.Sprintf(` LIMIT $%d`, len(args)) //nolint:gosec // G202: the piece is a parameter's number — an int — never a value of a request
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
