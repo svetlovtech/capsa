@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -130,7 +131,9 @@ func TestTransferCommandsAgainstTheDoor(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer "+plain)
 		req.Header.Set("Content-Type", "application/json")
-		res, err := http.DefaultClient.Do(req)
+		// The client carries a Timeout: a handler that never answers fails the test inside the minute,
+		// by name, where the suite's timeout would end the binary naming no test.
+		res, err := (&http.Client{Timeout: time.Minute}).Do(req)
 		require.NoError(t, err)
 		defer func() { _ = res.Body.Close() }()
 		assert.Contains(t, []int{http.StatusOK, http.StatusCreated}, res.StatusCode, "the concept stored")

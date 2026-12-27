@@ -83,7 +83,11 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Thirty minutes: the suite's own timeout (below) lets a package run to fifteen before go test
+    # names the test that hung, and the job's ceiling stands over that package, the build and the
+    # image. Twenty stood over a job of 16.6 minutes (2026-12-26): a slow runner was killed before
+    # go test could report.
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -122,8 +126,13 @@ jobs:
       # slowest tests and packages are named in the job's summary. The store
       # packages ran a second time only to count their skips; the stream
       # counts them with the rest.
+      #
+      # -timeout 15m: a package may run to fifteen minutes before go test
+      # panics with every goroutine's stack and names the test that ran — the
+      # longest package ran 482.6 s of the default's ten (2026-12-26), a fifth
+      # from a cliff nobody chose.
       - name: Test
-        run: go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out -json ./... > suite.json
+        run: go test -race -shuffle=on -count=1 -timeout 15m -coverpkg=./... -coverprofile=coverage.out -json ./... > suite.json
 
       # The skips allowed on this runner, one test a name: the private
       # corpora, whose material is never carried here. Every other skip is
@@ -392,7 +401,9 @@ jobs:
 
       # -count=1: the tests run on this runner, a cached answer says nothing
       # about it. go test's own status is kept: a run that passed and did not
-      # end cleanly is red too.
+      # end cleanly is red too. -timeout 15m as the Test job's: a package that
+      # hangs is named by go test, and one hung package stands with the
+      # slowest leg observed (thirteen minutes) under the forty of the job.
       - name: Test and count
         run: |
           packages=(./cmd/capsa/ . ./internal/adminui/ ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/mcp/ ./internal/mcp/hub/)
@@ -410,7 +421,7 @@ jobs:
             fi
           done
           echo "directories of the PATH with a docker, out of the tests' PATH: $((${#path_entries[@]} - kept))"
-          PATH="$test_path" go test -json -count=1 "${packages[@]}" > tests.json || status=$?
+          PATH="$test_path" go test -json -count=1 -timeout 15m "${packages[@]}" > tests.json || status=$?
           go list -f '{{.ImportPath}} {{.Dir}}' "${packages[@]}" > packages.txt
           py=""
           for candidate in python3 python; do
