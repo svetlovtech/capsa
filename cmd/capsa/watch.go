@@ -345,7 +345,8 @@ type watch struct {
 	// fresh says no state stood at the start: the store's side is taken whole, since the beginning.
 	fresh bool
 	// trashed is the base's trash as a pass read its listing: a path it holds, by the name the listing
-	// gives it. Read once a pass, at the first 404 the import's answer left unnamed, and kept whole.
+	// gives it. A pass's own: it is read at the first 404 the concept's door answers, kept only whole, and
+	// the pass after reads it again.
 	trashed map[string]bool
 	// cache is the run's: what the walk saw when it last hashed a source.
 	cache sourceCache
@@ -372,6 +373,7 @@ func newWatch(dir, slug string, cl *remote, prune bool, interval time.Duration, 
 // --prune asked the door to take it.
 func (w *watch) pass(ctx context.Context, dry bool) (watchCounts, error) {
 	started := time.Now()
+	w.trashed = nil // the listing is a pass's own: a refusal of it is not the pass after's
 	now, err := walkFolder(w.dir, &w.cache)
 	if err != nil {
 		return watchCounts{}, fmt.Errorf("watch %s: %w", w.slug, err)
@@ -873,10 +875,10 @@ files/<sha256> the folder holds, as an export writes one, is the source itself: 
 it. A concept deleted in the store keeps its file, and with --prune takes it to
 .trash/ — made when absent, never erased; its source stays, it is your file. A delete is not undone in
 silence: a file that says what the concept stores leaves it in the trash, and the door counts it
-kept_trashed and names it — the first twenty paths; one the answer leaves unnamed the watch looks for in
-the listing of the trash when the concept's door answers 404, and leaves there too; so does a file that says
-what the last import wrote (kept); a file that differs
-from both brings the concept back only as --yes writes a conflict; a file that differs from what the concept
+kept_trashed and names it — the first twenty paths. A file whose concept the door answers 404 for — one the
+answer leaves unnamed, or one it counted kept — is looked for in the listing of the trash and left there too;
+a file that differs
+from both — and the two differ from each other — brings the concept back only as --yes writes a conflict; a file that differs from what the concept
 stores while it is as the last import wrote it is written, and brings it back. With no state file the first
 pass is a whole export, compared file by file, and brings every Document as its text beside its source —
 and so is a pass after the base moved into a database of its own: the export's

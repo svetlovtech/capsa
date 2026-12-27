@@ -75,6 +75,9 @@ type watchDoor struct {
 	trash     []string
 	trashPage int
 	trashAsks []string
+	// trashDown, by the number of an ask of the listing — the first is 1 — is what asks the door refuses
+	// with 503: the door is away, or stops before the listing's last page.
+	trashDown map[int]bool
 }
 
 // doorFile is one request of the file's door as the stand read it.
@@ -244,7 +247,12 @@ func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		trash, page := slices.Clone(d.trash), d.trashPage
 		d.trashAsks = append(d.trashAsks, r.URL.Query().Encode())
+		down := d.trashDown[len(d.trashAsks)]
 		d.mu.Unlock()
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if page <= 0 {
 			if page, _ = strconv.Atoi(r.URL.Query().Get("limit")); page <= 0 {
 				page = 100 // the route's own page when none is named
@@ -957,22 +965,27 @@ func TestWatchCarriesAPastATrashedFile(t *testing.T) {
 // leaves unnamed is met by the concept's door's 404 before a kept file that sorts after it: it is looked for
 // in the listing of the trash, page by page, and left there as a named one is — the kept file gets its
 // recovery, the pass saves its state, and the pass after is quiet. Without the lookup the unnamed file's
-// 404 ended the pass, at every pass again.
+// 404 ended the pass, at every pass again. The document counts a kept file whose concept is in the trash
+// too — imported, edited in capsa, deleted, its file as the import left it — and names no path for it: its
+// 404 is asked of the same listing, whatever the document counted.
 func TestWatchCarriesAPastTwentyTrashedFiles(t *testing.T) {
 	st := syncSetup(t)
 	// Twenty-one files in the trash — a.md and b01.md … b20.md, so the unnamed one, the last in path order,
-	// is met before notes/b.md — beside notes/b.md, kept: the state lacks them all, as after a loss of the
-	// watch's state, and the listing of the trash answers ten paths at a time.
+	// is met before notes/b.md — beside c.md, kept and in the trash all the same, and notes/b.md, kept: the
+	// state lacks them all, as after a loss of the watch's state, and the listing of the trash answers ten
+	// paths at a time.
 	files := map[string]string{}
 	for i := range 20 {
 		files[fmt.Sprintf("b%02d.md", i+1)] = fmt.Sprintf("---\ntype: Document\n---\n# B%02d\n\nThe note %d.\n", i+1, i+1)
 	}
 	st.put(t, files)
-	trashed := make([]string, 1, len(files)+1)
+	st.put(t, map[string]string{"c.md": "---\ntype: Document\n---\n# C\n\nImported, edited in capsa, deleted.\n"})
+	trashed := make([]string, 1, len(files)+2)
 	trashed[0] = "a"
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		trashed = append(trashed, strings.TrimSuffix(name, ".md"))
 	}
+	trashed = append(trashed, "c")
 	data, err := os.ReadFile(st.statePath())
 	require.NoError(t, err)
 	var doc map[string]any
@@ -995,20 +1008,20 @@ func TestWatchCarriesAPastTwentyTrashedFiles(t *testing.T) {
 	named, err := json.Marshal(trashed[:20])
 	require.NoError(t, err)
 	st.door.document(func(int) string {
-		return fmt.Sprintf(`{"concepts":22,"created":0,"kept":1,"kept_trashed":21,"complete":true,"kept_trashed_paths":{"paths":%s,"more":1}}`, named)
+		return fmt.Sprintf(`{"concepts":23,"created":0,"kept":2,"kept_trashed":21,"complete":true,"kept_trashed_paths":{"paths":%s,"more":1}}`, named)
 	})
 	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stderr, "1 kept (changed in capsa since the last import), 0 in conflict, 0 held by a live lease; "+
+	assert.Contains(t, out.stderr, "2 kept (changed in capsa since the last import), 0 in conflict, 0 held by a live lease; "+
 		"21 left in the trash (deleted in capsa, and its file says what the concept stores)")
 	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left", "the kept file got its recovery")
-	assert.NotContains(t, out.stderr, "no longer holds", "the unnamed trashed file's 404 is no failure")
+	assert.NotContains(t, out.stderr, "no longer holds", "a trashed file's 404 is no failure, named or not")
 	puts := st.door.putsOf()
 	require.Len(t, puts, 1, "the kept file alone goes through the concept's door")
 	assert.Equal(t, "notes/b.md", puts[0].name)
 	state, ok := stateOf(t, st.statePath())
 	require.True(t, ok, "the pass saved its state")
-	assert.Equal(t, append([]string{"a.md"}, append(slices.Sorted(maps.Keys(files)), "notes/b.md")...), watchKeys(state.Files),
+	assert.Equal(t, append([]string{"a.md"}, append(slices.Sorted(maps.Keys(files)), "c.md", "notes/b.md")...), watchKeys(state.Files),
 		"every file's place is written")
 
 	// The pass after: every file is known to the store as it stands, nothing is sent, and the trash is not
@@ -1016,10 +1029,92 @@ func TestWatchCarriesAPastTwentyTrashedFiles(t *testing.T) {
 	st.door.document(nil)
 	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stderr, "watch kb: 0 sent, 22 unchanged, 0 failed, ")
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 23 unchanged, 0 failed, ")
 	st.close()
 	assert.Len(t, st.door.putsOf(), 1, "and nothing more through the concept's door")
 	assert.Equal(t, []string{"", "cursor=10", "cursor=20"}, st.door.trashAsks, "the listing was walked once, to its end")
+}
+
+// The listing of the trash is a pass's own, and is kept only whole. A door that refuses a page of it, as a
+// door away does, ends the pass as any refusal of its route does — nothing of the listing stands — and the
+// pass after, on the same watch, reads the listing again from its first page: a path the cut listing did
+// not reach is not missed for good.
+func TestWatchReadsTheTrashAgainAfterAFailedListing(t *testing.T) {
+	st := syncSetup(t)
+	// a.md in the trash, named by the door's document, and ten more it leaves unnamed beside it, so the
+	// listing is three pages of five; notes/b.md is kept and gets its recovery. The state lacks them all, as
+	// after a loss of the watch's state.
+	files := map[string]string{}
+	for i := range 10 {
+		files[fmt.Sprintf("b%02d.md", i+1)] = fmt.Sprintf("---\ntype: Document\n---\n# B%02d\n\nThe note %d.\n", i+1, i+1)
+	}
+	st.put(t, files)
+	trashed := make([]string, 1, len(files)+1)
+	trashed[0] = "a"
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		trashed = append(trashed, strings.TrimSuffix(name, ".md"))
+	}
+	data, err := os.ReadFile(st.statePath())
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc))
+	delete(doc["files"].(map[string]any), "notes/b.md")
+	for _, p := range trashed {
+		delete(doc["files"].(map[string]any), p+".md")
+	}
+	data, err = json.Marshal(doc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(st.statePath(), data, 0o600))
+	before, _ := stateOf(t, st.statePath())
+	st.door.mu.Lock()
+	st.door.store["notes/b.md"] = byAgent
+	st.door.vers["notes/b.md"] = 1
+	for _, p := range trashed {
+		delete(st.door.store, p+".md")
+	}
+	st.door.trash, st.door.trashPage = trashed, 5
+	st.door.trashDown = map[int]bool{2: true} // the first pass: the second page is refused
+	st.door.mu.Unlock()
+	st.door.document(func(int) string {
+		return `{"concepts":12,"created":0,"kept":1,"kept_trashed":11,"complete":true,"kept_trashed_paths":{"paths":["a"],"more":10}}`
+	})
+	w := st.watchOf(t, false, "")
+
+	// The first pass: the first page is read, the second refused — the pass ends, its state stands and
+	// nothing went through the concept's door.
+	_, err = w.pass(context.Background(), false)
+	require.Error(t, err, "the listing's refusal ends the pass")
+	assert.Contains(t, err.Error(), "503")
+	after, ok := stateOf(t, st.statePath())
+	require.True(t, ok)
+	assert.Equal(t, before, after, "the state stands: the pass is taken again")
+	for _, p := range st.door.putsOf() {
+		assert.NotContains(t, p.name, "b0", "nothing went through the concept's door for a file in the trash")
+	}
+
+	// The pass after, on the same watch: the listing is read again from its first page, and answers.
+	st.door.mu.Lock()
+	st.door.trashDown = nil
+	st.door.mu.Unlock()
+	_, err = w.pass(context.Background(), false)
+	require.NoError(t, err)
+	puts := st.door.putsOf()
+	require.NotEmpty(t, puts)
+	for _, p := range puts {
+		assert.Equal(t, "notes/b.md", p.name, "the kept file alone goes through the concept's door")
+	}
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok, "the pass saved its state")
+	assert.Equal(t, append([]string{"a.md"}, append(slices.Sorted(maps.Keys(files)), "notes/b.md")...), watchKeys(state.Files))
+	assert.Equal(t, []string{"", "cursor=5", "", "cursor=5", "cursor=10"}, st.door.trashAsks,
+		"the second pass began at the first page, not where the first was cut")
+
+	// The pass after that has nothing to send, and asks nothing of the trash.
+	_, err = w.pass(context.Background(), false)
+	assert.ErrorContains(t, err, "nothing to send")
+	assert.Len(t, st.door.putsOf(), len(puts), "and nothing more through the concept's door")
+	assert.Len(t, st.door.trashAsks, 5, "the listing was not read again")
+	st.close()
 }
 
 // watchOf is a watch of the stand's folder against its door, run by a test a pass at a time.

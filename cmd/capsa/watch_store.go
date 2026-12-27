@@ -535,8 +535,10 @@ func (w *watch) putConcept(ctx context.Context, p put, data []byte) error {
 // feed. A refusal of the concept's door writes none, and the pass is taken again. A file the door left in the
 // trash is none of this: it is no failure, its concept's 404 is the rule, and its place in the state is written
 // as a carried one's is — so one such file beside a kept or a conflicting one keeps the other from its recovery
-// no more. The door's answer names its first twenty kept-trashed paths and says how many more there are; one
-// of those, met by a 404, is looked for in the listing of the trash (inTrash), and is left there as a named one is.
+// no more. A file the concept's door answers 404 for is asked of the trash's listing, whatever the door's
+// document counted it — kept_trashed, or kept because it says what the last import wrote while the concept
+// was edited natively and then deleted: a path the listing names is left there as a named one is, and one it
+// does not name is a concept the store lost, and the pass is taken again.
 func (w *watch) throughDoor(ctx context.Context, n *watchCounts, c *storeCounts, now snapshot, synced map[string]string, st *service.ImportStats, pack packResult) error {
 	if c.remote == nil {
 		c.remote = map[string]string{}
@@ -557,7 +559,7 @@ func (w *watch) throughDoor(ctx context.Context, n *watchCounts, c *storeCounts,
 			return err
 		}
 		if !slices.Contains(st.KeptTrashedPaths.Paths, strings.TrimSuffix(name, ".md")) {
-			if err := w.putChanged(ctx, name, data, c, st); err != nil {
+			if err := w.putChanged(ctx, name, data, c); err != nil {
 				if !errors.Is(err, errLeftInTrash) {
 					return err
 				}
@@ -591,21 +593,19 @@ var errLeftInTrash = errors.New("the concept is in the trash")
 // version is read first, and is the one the door expects. The store's bytes are the file's own when the
 // door took it with the archive; the folder's as the last pass left them when the store changed nothing
 // since — and anything else is the store's own change, written beside. A 404 is a concept the store no
-// longer holds as live: when the door's answer cut its list of the kept-trashed paths, the concept is asked
-// of the trash's listing before the pass is given up — it is one of those, left there by the import, and
-// errLeftInTrash is the answer.
-func (w *watch) putChanged(ctx context.Context, name string, data []byte, c *storeCounts, st *service.ImportStats) error {
+// longer holds as live: it is asked of the trash's listing before the pass is given up, on every 404 — the
+// document counts a kept file whose concept was deleted after a native edit as kept, not kept_trashed, and
+// names its first twenty kept-trashed paths alone — and one the listing holds answers errLeftInTrash.
+func (w *watch) putChanged(ctx context.Context, name string, data []byte, c *storeCounts) error {
 	var view conceptView
 	if err := w.getJSON(ctx, w.conceptRoute(name), url.Values{}, &view); err != nil {
 		if a, ok := errors.AsType[refusal](err); ok && a.status == http.StatusNotFound {
-			if st.KeptTrashedPaths.More > 0 {
-				inTrash, err := w.inTrash(ctx, strings.TrimSuffix(name, ".md"))
-				if err != nil {
-					return answered(w.slug, err)
-				}
-				if inTrash {
-					return errLeftInTrash
-				}
+			inTrash, err := w.inTrash(ctx, strings.TrimSuffix(name, ".md"))
+			if err != nil {
+				return answered(w.slug, err)
+			}
+			if inTrash {
+				return errLeftInTrash
 			}
 			return fmt.Errorf("watch %s: the store no longer holds %s; the pass is taken again", w.slug, name)
 		}
@@ -640,12 +640,14 @@ type trashListing struct {
 	NextCursor string `json:"next_cursor"`
 }
 
-// inTrash says whether the base's trash holds a path, by the listing the restore reads: read once a pass, a
-// page at a time until no cursor stands, and kept — a pass asks it of a 404 at most once a path. A door that
-// refuses the listing is answered as any other refusal of its route is.
+// inTrash says whether the base's trash holds a path, by the listing the restore reads: a page at a time
+// until no cursor stands, and kept for the pass once it is whole — a pass asks it of a 404 at most once a
+// path. A listing a door refuses, or that stops before its last page, is kept not at all: the refusal is
+// the answer, and the pass after reads the listing again from its first page. A door that refuses the
+// listing is answered as any other refusal of its route is.
 func (w *watch) inTrash(ctx context.Context, p string) (bool, error) {
 	if w.trashed == nil {
-		w.trashed = map[string]bool{}
+		paths := map[string]bool{}
 		q := url.Values{}
 		for {
 			var page trashListing
@@ -653,13 +655,14 @@ func (w *watch) inTrash(ctx context.Context, p string) (bool, error) {
 				return false, err
 			}
 			for i := range page.Concepts {
-				w.trashed[page.Concepts[i].Path] = true
+				paths[page.Concepts[i].Path] = true
 			}
 			if page.NextCursor == "" {
 				break
 			}
 			q.Set("cursor", page.NextCursor)
 		}
+		w.trashed = paths
 	}
 	return w.trashed[p], nil
 }
