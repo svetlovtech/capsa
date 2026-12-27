@@ -221,8 +221,7 @@ var yamlProblemPrefix = regexp.MustCompile(`\Ayaml: (?:line \d+: )?`)
 // value of the file (an anchor's name). The file's text never enters the answer: a door prints it
 // beside the path, or a finding's line, and nothing else of the parser's message is read anywhere.
 func YAMLReason(err error) string {
-	var te *yaml.TypeError
-	if err == nil || errors.As(err, &te) {
+	if _, isType := errors.AsType[*yaml.TypeError](err); err == nil || isType {
 		return ""
 	}
 	// The parser's message may stand under a wrap («okf: id: frontmatter: yaml: …»): its own word is read.
@@ -231,8 +230,9 @@ func YAMLReason(err error) string {
 		return ""
 	}
 	msg := err.Error()[at:]
+	// The pattern is anchored: a match starts the message, or there is none.
 	loc := yamlProblemPrefix.FindStringIndex(msg)
-	if loc == nil || loc[0] != 0 {
+	if loc == nil {
 		return ""
 	}
 	problem := msg[loc[1]:]

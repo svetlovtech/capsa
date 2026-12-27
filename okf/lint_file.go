@@ -73,8 +73,7 @@ const yamlNoScalarKey = "a key of the block is a list or a block, not the one li
 // the parser, «: » and the sentence of a TypeError, and nothing for an error whose words are not the
 // parser's or quote a value of the file — an anchor's name. The file's text never enters a finding.
 func yamlCause(err error) string {
-	var te *yaml.TypeError
-	if errors.As(err, &te) {
+	if _, isType := errors.AsType[*yaml.TypeError](err); isType {
 		return ": " + yamlNoScalarKey
 	}
 	if reason := YAMLReason(err); reason != "" {
