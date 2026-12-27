@@ -19,6 +19,7 @@
 - **postgres** — search results carry the matching chunk and its concept header. The database omits the complete source and body that used to travel with every chunk.
 - **postgres** — the nearest words are asked of the chunks of the store's rule alone. The fallback scored a chunk whose normalised words another rule made — the rows of the rule before an upgrade, or of the rule after a rollback — while a pass ran, against the rule that a chunk waiting for its words is never a candidate; its statement binds the rule beside the similarity's operator.
 - **service** — a login refused by the throttle writes one audit row a window, not one an attempt: the first refusal of a key's window — the login's, or the peer's — writes the row of the reason `throttled`, and the refusals after it write none until the window ends. Behind a proxy, a caller without a password no longer grows the audit log by a row an attempt. The row of a login — refused or made — wakes no reader of the change feed: it is the audit log's alone, as every row of an action the feed does not show.
+- **mcp** — `memory_get`'s `bundle` carries its description — «Required: one bundle's slug, as a search's hit or memory_whoami names it» — and `task_note`'s description says where a long text goes — «A note is 2000 characters at most; longer work is memory_store's.» —: two calls an agent's validator refused for an omitted bundle and a note over the bound, which capsa never saw. The kept catalog, the ceilings and the rows of docs/mcp.md move with the bytes.
 
 ## [0.10.0] - 2026-12-26
 
