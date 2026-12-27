@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,7 +81,7 @@ func TestTaskReceiptIsTheAddresseesAnswer(t *testing.T) {
 	for _, e := range auditEntries(t, f.repo) {
 		assert.NotContains(t, string(e.Detail), reason, "the reason reaches no audit row")
 	}
-	assert.True(t, slicesContains(store.ChangeKinds(), store.ActionTaskReceipt), "the feed shows a receipt")
+	assert.True(t, slices.Contains(store.ChangeKinds(), store.ActionTaskReceipt), "the feed shows a receipt")
 
 	// The listing of the addressee shows the receipt and its reason; another task carries neither.
 	anyone, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone"})
@@ -139,13 +140,4 @@ func TestTaskReceiptUnderTheLease(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, okf.ReceiptDeclined, v.Receipt)
 	assert.Equal(t, okf.TaskInProgress, v.Status, "the status in progress survives the receipt")
-}
-
-func slicesContains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
