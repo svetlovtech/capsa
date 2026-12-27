@@ -7,48 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/httpx"
 )
-
-// The list: addresses and ranges apart by commas, an address in IPv6's dress as the IPv4 it carries, and the
-// entries that are refused by name.
-func TestParseTrustedProxies(t *testing.T) {
-	for _, tc := range []struct{ name, raw, want string }{
-		{"unset", "", ""},
-		{"spaces alone", " , ", ""},
-		{"one address", "127.0.0.1", "127.0.0.1"},
-		{"spaces around an entry", " 10.0.0.1 , 2001:db8::1 ", "10.0.0.1,2001:db8::1"},
-		{"a range is masked, and in the order named", "10.0.0.0/8, 192.0.2.1, 2001:db8::/48", "10.0.0.0/8,192.0.2.1,2001:db8::/48"},
-		{"an address in IPv6's dress", "::ffff:127.0.0.1", "127.0.0.1"},
-		{"a range in IPv6's dress", "::ffff:10.0.0.0/104", "10.0.0.0/8"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := ParseTrustedProxies(tc.raw)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got.String())
-		})
-	}
-	for _, entry := range []string{"localhost", "proxy.example.test", "10.0.0.0/33", "2001:db8::/129", "fe80::1%eth0",
-		"::ffff:10.0.0.0/80", "127.0.0.1:8116", "http://127.0.0.1", "10.0.0.1 10.0.0.2"} {
-		got, err := ParseTrustedProxies("127.0.0.1, " + entry)
-		require.Error(t, err, entry)
-		assert.Equal(t, `"`+entry+`" is neither an IP address nor a CIDR range`, err.Error(), entry)
-		assert.Empty(t, got.String(), "a refused list is nobody's")
-	}
-}
-
-// The list holds an address by a range, as the address itself, and through IPv6's dress; the zero value trusts
-// nobody.
-func TestTrustedProxiesTrusted(t *testing.T) {
-	trusted, err := ParseTrustedProxies("127.0.0.1, 10.0.0.0/8, 2001:db8::/48")
-	require.NoError(t, err)
-	for _, addr := range []string{"127.0.0.1", "10.1.2.3", "2001:db8::1", "::ffff:127.0.0.1", "::ffff:10.1.2.3"} {
-		assert.True(t, trusted.Trusted(addr), addr)
-	}
-	for _, addr := range []string{"127.0.0.2", "192.0.2.1", "2001:db9::1", "fe80::1%eth0", "", "localhost", "@"} {
-		assert.False(t, trusted.Trusted(addr), addr)
-		assert.False(t, (TrustedProxies{}).Trusted(addr), "the zero value trusts nobody: %s", addr)
-	}
-}
 
 // A request from peer with the X-Forwarded-For lines given, as the tests of ClientAddr send it.
 func forwarded(peer string, lines ...string) *http.Request {
@@ -63,7 +24,7 @@ func forwarded(peer string, lines ...string) *http.Request {
 // The client's address: the peer — its host, as Peer names it —, and for a peer in the list what X-Forwarded-For
 // names: read from the right, past the trusted addresses, to the first outside the list.
 func TestClientAddr(t *testing.T) {
-	trusted, err := ParseTrustedProxies("127.0.0.1, 10.0.0.0/8")
+	trusted, err := httpx.ParseTrustedProxies("127.0.0.1, 10.0.0.0/8")
 	require.NoError(t, err)
 	const proxy, other = "127.0.0.1:4000", "192.0.2.9:4000"
 	for _, tc := range []struct {
@@ -98,7 +59,7 @@ func TestClientAddr(t *testing.T) {
 		})
 	}
 	// No list: the peer, whatever the header says.
-	assert.Equal(t, "127.0.0.1", ClientAddr(forwarded(proxy, "203.0.113.5"), TrustedProxies{}))
+	assert.Equal(t, "127.0.0.1", ClientAddr(forwarded(proxy, "203.0.113.5"), httpx.TrustedProxies{}))
 }
 
 // A trusted proxy's header moves the throttle's key alone, and the rest reads the TCP peer.
@@ -106,7 +67,7 @@ func TestClientAddr(t *testing.T) {
 // A trusted proxy from outside whose header names loopback: ClientAddr says loopback, and the peer is not
 // loopback to Loopback, nor to the gate of every loopback-only route, which answers as an unknown path.
 func TestATrustedProxysHeaderMakesNoPeerLoopback(t *testing.T) {
-	trusted, err := ParseTrustedProxies("192.0.2.1")
+	trusted, err := httpx.ParseTrustedProxies("192.0.2.1")
 	require.NoError(t, err)
 	const outside = "192.0.2.1:1234"
 
@@ -140,7 +101,7 @@ func TestATrustedProxysHeaderMakesNoPeerLoopback(t *testing.T) {
 // A trusted proxy on the loopback is still loopback to the gate: the console and the login answer through it,
 // whatever address its header names.
 func TestATrustedProxyOnLoopbackIsStillLoopback(t *testing.T) {
-	trusted, err := ParseTrustedProxies("127.0.0.1")
+	trusted, err := httpx.ParseTrustedProxies("127.0.0.1")
 	require.NoError(t, err)
 	const proxy = "127.0.0.1:4000"
 
@@ -151,7 +112,7 @@ func TestATrustedProxyOnLoopbackIsStillLoopback(t *testing.T) {
 	assert.True(t, LoopbackHost(req))
 
 	reached := 0
-	h := LoopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
+	h := loopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
 	for _, path := range pathsOf(RouteConsoleTree) {
 		req := forwarded(proxy, "203.0.113.5")
 		req.Host = hostLoopback

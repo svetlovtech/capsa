@@ -232,16 +232,6 @@ func hubAddress(who, address string) error {
 	return nil
 }
 
-// ByName answers the server of a name; ok is false when the file does not have it.
-func ByName(servers []HubServer, name string) (HubServer, bool) {
-	for _, s := range servers {
-		if s.Name == name {
-			return s, true
-		}
-	}
-	return HubServer{}, false
-}
-
 // Names is the servers' names in the file's order.
 func Names(servers []HubServer) []string {
 	names := make([]string, len(servers))

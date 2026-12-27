@@ -177,7 +177,13 @@ func TestTitleOfTheViews(t *testing.T) {
 	}
 }
 
-// The console's copy of what the agent gets is made by SearchAnswer, the
+// searchAnswer is a search's answer as memory_search shapes it, before the byte budget: the leaf's shaping, answered
+// as any — the tests' door to what the tool's own handler goes through.
+func searchAnswer(r *service.Result, fields []string, bundle string) any {
+	return shapedSearch(r, fields, bundle)
+}
+
+// The console's copy of what the agent gets is made by searchAnswer, the
 // shaping the tool's own handler goes through: the listing of five keys with no
 // fields — the hit's bundle where the search named none —, exactly the keys
 // fields names, and a title that is never empty.
@@ -187,7 +193,7 @@ func TestSearchAnswerIsTheToolsShaping(t *testing.T) {
 		{Bundle: opsBundle, Path: "titled", Title: "A title of its own", Heading: "Own", Text: "its passage"},
 	}}
 	hit := func(i int, fields []string, bundle string) map[string]any {
-		raw, err := json.Marshal(SearchAnswer(r, fields, bundle))
+		raw, err := json.Marshal(searchAnswer(r, fields, bundle))
 		require.NoError(t, err)
 		var out struct {
 			Mode string           `json:"mode"`

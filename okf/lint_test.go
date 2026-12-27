@@ -1248,3 +1248,32 @@ func TestLintURLsEightAtATime(t *testing.T) {
 	defer mu.Unlock()
 	assert.LessOrEqual(t, most, 8)
 }
+
+// OKF-E001 carries the cause: the parser's problem for a frontmatter that does not parse, the linter's
+// own sentence for a TypeError — and a value of the file is in neither.
+func TestLintFrontmatterCause(t *testing.T) {
+	for _, tc := range []struct {
+		name, fm, want string
+		line           int
+	}{
+		{"a value holding a colon-space unquoted", "type: Note\ntitle: one: two\n",
+			"the frontmatter does not parse as YAML (§4): " + YAMLProblemMappingValues, 3},
+		{"a list as a key, a TypeError", "type: Note\n[a, b]: 1\n", "the frontmatter does not parse as YAML (§4): " + yamlNoScalarKey, 3},
+		{"a sequence that never closes", "type: [oops\n", "the frontmatter does not parse as YAML (§4): did not find expected ',' or ']'", 2},
+		{"an anchor that is nowhere, a message quoting the file", "type: Note\ntags: *v4lue-th4t-must-n0t-sh0w\n", "the frontmatter does not parse as YAML (§4)", 1}, // the parser's message names no line: the block's first
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := LintContent("concepts/x", "concepts", []byte(concept(tc.fm, "# T\n\nBody.\n")), LintOptions{})
+			var got []string
+			for _, f := range findings {
+				if f.Rule == "OKF-E001" {
+					got = append(got, f.Message)
+					assert.Equal(t, tc.line, f.Line, "the finding keeps its line: the file's")
+					assert.Equal(t, SeverityError, f.Severity, "the finding keeps its severity")
+				}
+				assert.NotContains(t, f.Message, "v4lue-th4t-must-n0t-sh0w", "a value of the file never enters a finding")
+			}
+			assert.Equal(t, []string{tc.want}, got)
+		})
+	}
+}

@@ -15,6 +15,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// serverByName answers the server of a name; ok is false when the file does not have it. The tests are its door:
+// nothing of production calls it.
+func serverByName(servers []HubServer, name string) (HubServer, bool) {
+	for _, s := range servers {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return HubServer{}, false
+}
+
 // writeHubFile writes the hub's file for a test and answers its path.
 func writeHubFile(t *testing.T, body string) string {
 	t.Helper()
@@ -43,10 +54,10 @@ func TestHubFileRead(t *testing.T) {
 	assert.Equal(t, "a token", servers[0].Token, "the spaces around a token are not the token")
 	assert.Equal(t, HubServer{Name: "home-2", URL: "http://127.0.0.1:8116", TokenEnv: "CAPSA_HOME_2", Token: "another"}, servers[1])
 
-	home, ok := ByName(servers, "home-2")
+	home, ok := serverByName(servers, "home-2")
 	assert.True(t, ok)
 	assert.Equal(t, servers[1], home)
-	_, ok = ByName(servers, "elsewhere")
+	_, ok = serverByName(servers, "elsewhere")
 	assert.False(t, ok)
 
 	// A name of thirty-two characters is the longest; a variable may hold digits and underscores.

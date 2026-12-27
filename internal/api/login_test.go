@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/teststore"
@@ -723,7 +724,7 @@ func TestAUserWithNoBundleIsClosedOut(t *testing.T) {
 // is named.
 func TestTheThrottleBehindATrustedProxy(t *testing.T) {
 	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), service.Config{})
-	trusted, err := bearer.ParseTrustedProxies("127.0.0.1")
+	trusted, err := httpx.ParseTrustedProxies("127.0.0.1")
 	require.NoError(t, err)
 	behind, plain := http.NewServeMux(), http.NewServeMux()
 	NewHandler(svc).Trusting(trusted).Register(behind)

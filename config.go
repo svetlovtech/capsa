@@ -21,6 +21,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/filestore"
+	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -182,7 +183,7 @@ type Config struct {
 	// (CAPSA_TRUSTED_PROXIES): IP addresses and CIDR ranges. Empty, nothing is read from a header and the
 	// throttle counts a caller by its TCP peer, as it always did. The list moves that key alone: the rule of
 	// the loopback-only routes and the bearer read the TCP peer whatever it names.
-	TrustedProxies bearer.TrustedProxies
+	TrustedProxies httpx.TrustedProxies
 	// LogLevel is debug, info, warn or error; LogFormat is text or json.
 	LogLevel  string
 	LogFormat string
@@ -230,7 +231,7 @@ type Config struct {
 
 	// FetchAllow is the list CAPSA_FETCH_ALLOW names: IP addresses and CIDR ranges that memory_attach may fetch a
 	// file from although they are not on the public Internet. Empty, every such address is refused.
-	FetchAllow bearer.TrustedProxies
+	FetchAllow httpx.TrustedProxies
 	// FileRoots are the absolute paths CAPSA_FILE_ROOTS names, the directories memory_attach may read a file from by
 	// its path. Empty, a file goes in by its URL alone.
 	FileRoots []string
@@ -377,7 +378,8 @@ var userHome = os.UserHomeDir
 
 // SetHomeLookup names how the default home is found and answers the lookup it replaces. A test binary
 // puts an empty directory of its own there, so none of its tests reads the host's home; a test of the
-// order puts os.UserHomeDir back and sets HOME and USERPROFILE itself.
+// order puts os.UserHomeDir back and sets HOME and USERPROFILE itself. The tests are its door — this
+// package's and cmd/capsa's, which no test file of this package reaches; production never calls it.
 func SetHomeLookup(lookup func() (string, error)) (previous func() (string, error)) {
 	userHome, previous = lookup, userHome
 	return previous
@@ -450,14 +452,17 @@ func readEnvFile(named string) (EnvFile, error) {
 	return f, nil
 }
 
-// LoadConfig reads the settings from the environment and from an env file: the file ENV_FILE names, else
-// .env of the working directory, else the default home's (readEnvFile).
+// LoadConfig is LoadConfigFrom without the env file it names: the settings from the environment and from
+// an env file — the file ENV_FILE names, else .env of the working directory, else the default home's
+// (readEnvFile). The tests are its door — this package's and cmd/capsa's; production goes by LoadConfigFrom.
 func LoadConfig(envFile string) (Config, error) {
 	cfg, _, err := LoadConfigFrom(envFile)
 	return cfg, err
 }
 
-// LoadConfigFrom is LoadConfig, and names the env file that was read and the rule that chose it.
+// LoadConfigFrom reads the settings from the environment and from an env file — the file ENV_FILE names, else
+// .env of the working directory, else the default home's (readEnvFile) — and names the env file that was read
+// and the rule that chose it.
 func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 	file, err := readEnvFile(envFile)
 	if err != nil {
@@ -645,7 +650,7 @@ func (c *Config) FileMaxBytes() int64 { return int64(c.FileMaxMB) << 20 }
 // they are not on the public Internet. Unset or empty: every one is refused. An entry that is neither is refused
 // by name at the load.
 func (c *Config) readFetchAllow() error {
-	allow, err := bearer.ParseTrustedProxies(os.Getenv("CAPSA_FETCH_ALLOW"))
+	allow, err := httpx.ParseTrustedProxies(os.Getenv("CAPSA_FETCH_ALLOW"))
 	if err != nil {
 		return fmt.Errorf("CAPSA_FETCH_ALLOW: %w", err)
 	}
@@ -872,7 +877,7 @@ func (c *Config) readUpdateCheck() error {
 // nobody's. An entry that is neither an address nor a range is refused by name, at the load — a server never
 // starts with a list it misread.
 func (c *Config) readTrustedProxies() error {
-	trusted, err := bearer.ParseTrustedProxies(os.Getenv(bearer.EnvTrustedProxies))
+	trusted, err := httpx.ParseTrustedProxies(os.Getenv(bearer.EnvTrustedProxies))
 	if err != nil {
 		return fmt.Errorf("%s: %w", bearer.EnvTrustedProxies, err)
 	}
