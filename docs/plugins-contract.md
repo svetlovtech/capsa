@@ -46,7 +46,8 @@ its two rows `internal/mcp` and `internal/ext/tasks` at `47c48d79`
 the `Plugins` field, `readMCP`, `Validate`); the two routes (`pluginOff`
 behind `pluginsDoor`, both of `internal/api/plugins.go`); a tool group on
 every row `registerTools` walks (`internal/mcp/server.go`; the tasks' five
-among `toolLines` of `internal/mcp/tools_table.go`); 18 routes under the
+from `Tools` of `internal/ext/tasks/tasks.go`, appended apart from the
+table's walk); 18 routes under the
 tasks' group (`extensionRoutes` of `internal/api/v1.go`, the rows
 `internal/ext/tasks/routes.go`); the tasks' two passes as rows of the
 worker's list (`internal/ext/tasks/passes.go`: `release-expired-tasks`,

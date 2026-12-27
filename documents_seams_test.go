@@ -151,7 +151,7 @@ func TestPagesCountWhatTheTreeHolds(t *testing.T) {
 		before, after string
 		want          int
 	}{
-		{"docs/plugins-contract.md", "tools_table.go`); ", " routes under", both + console},
+		{"docs/plugins-contract.md", "table's walk); ", " routes under", both + console},
 		{"docs/plugins-contract.md", "The tasks' ", " rows are the", both + console},
 		{"docs/plugins-contract.md", ". ", " rows are the plugin's", both + console},
 		{"AGENTS.md", "the tasks' ", " are (`internal/ext/tasks/", both + console},
