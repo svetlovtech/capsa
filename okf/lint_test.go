@@ -317,6 +317,26 @@ func TestLintRules(t *testing.T) {
 			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW013}},
 		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a rank")+"x-capsa-rank: five\n", "# T\n")},
 			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW004}},
+		{name: "task receipt that is neither seen nor declined", files: map[string]string{tName: concept(strings.Replace(titled("A task with a strange receipt"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt: banana\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W014"}},
+		{name: "task receipt that is a list", files: map[string]string{tName: concept(strings.Replace(titled("A task with a receipt as a list"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt: [seen]\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W014"}},
+		{name: "task receipt that is empty", files: map[string]string{tName: concept(strings.Replace(titled("A task with an empty receipt"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt:\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W014"}},
+		{name: "a declined receipt with no reason", files: map[string]string{tName: concept(strings.Replace(titled("A task that declines without a word"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt: declined\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W014"}},
+		{name: "a reason beside a seen receipt", files: map[string]string{tName: concept(strings.Replace(titled("A task that saw and explains"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt: seen\nx-capsa-receipt-reason: not mine\n", "# T\n")},
+			want: []string{"t.md:9:CAPSA-W014"}},
+		{name: "a reason with no receipt at all", files: map[string]string{tName: concept(strings.Replace(titled("A task with a stray reason"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt-reason: gone\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W014"}},
+		{name: "a receipt that was seen", files: map[string]string{tName: concept(strings.Replace(titled("A task that was seen"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt: seen\n", "# T\n")},
+			want: nil, noWant: []string{"CAPSA-W014"}},
+		{name: "a declined receipt with its reason", files: map[string]string{tName: concept(strings.Replace(titled("A task that declines and says why"), "type: Playbook", "type: Task", 1)+"x-capsa-receipt: declined\nx-capsa-receipt-reason: the assignee is gone\n", "# T\n")},
+			want: nil, noWant: []string{"CAPSA-W014"}},
+		{name: "a task with no receipt", files: map[string]string{tName: concept(strings.Replace(titled("A task without a receipt"), "type: Playbook", "type: Task", 1), "# T\n")},
+			want: nil, noWant: []string{"CAPSA-W014"}},
+		{name: "a receipt on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a receipt")+"x-capsa-receipt: banana\n", "# T\n")},
+			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{"CAPSA-W014"}},
 
 		// ---- hygiene: what capsa knows of a bundle the spec is silent about ----
 		{name: "a key nobody knows", files: map[string]string{cName: concept("type: x\nkind: fact\nowner: team\nx-acme-owner: team-a\n", "# T\n")},
@@ -748,7 +768,7 @@ func TestLintContentHygiene(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 63)
+	require.Len(t, rules, 64)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

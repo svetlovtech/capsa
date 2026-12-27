@@ -169,6 +169,20 @@ func (d *fileDoc) keyLine(k string) int {
 // typeLine is the line of `type:`: where a missing key would be inserted.
 func (d *fileDoc) typeLine() int { return d.keyLine("type") }
 
+// asWritten names a top-level value as the file holds it: a scalar's text, else the shape's name.
+func (d *fileDoc) asWritten(k string) string {
+	_, v := d.key(k)
+	switch {
+	case v == nil || v.Tag == tagNull:
+		return "nothing"
+	case v.Kind == yaml.SequenceNode:
+		return "a list"
+	case v.Kind != yaml.ScalarNode:
+		return "a mapping"
+	}
+	return quoteValue(v.Value)
+}
+
 // sub returns the value node of key k in mapping m, or nil.
 func sub(m *yaml.Node, k string) *yaml.Node {
 	if m == nil || m.Kind != yaml.MappingNode {
@@ -344,6 +358,7 @@ func (f *fileLint) status() {
 		}
 		f.rank()
 		f.assign()
+		f.receipt()
 	} else if c.Status != StatusStable && c.Status != StatusDraft && c.Status != StatusDeprecated {
 		l.emitf("OKF-W006", p, d.keyLine("status"), "status %s is not draft, stable or deprecated; capsa excludes the concept from current knowledge (§5.4)", quoteValue(c.Status))
 	}
@@ -363,6 +378,25 @@ func (f *fileLint) rank() {
 func (f *fileLint) assign() {
 	if f.c.TaskAssignMalformed() {
 		f.l.emitf("CAPSA-W013", f.p, f.d.keyLine(AssignKey), "task addressee %s is not one login as the accounts are named: a list, a second line, an upper-case letter, a space, another character or past %d bytes", AssignKey, loginMaxBytes)
+	}
+}
+
+// receipt lints a Task's receipt (x-capsa-receipt) and its reason (x-capsa-receipt-reason) the way the
+// reader reads them (Concept.TaskReceipt): the receipt is seen or declined, and any other value reads as
+// no receipt — which is why this warns where a write refuses. A decline names its reason; a reason stands
+// beside a decline alone. Nothing of a receipt is rewritten by a machine, so the rule has no fix.
+func (f *fileLint) receipt() {
+	_, val := f.d.key(ReceiptKey)
+	s, _ := f.d.fm[ReceiptKey].(string)
+	_, reason := f.d.key(ReceiptReasonKey)
+	reasonStands := reason != nil && reason.Tag != tagNull && strings.TrimSpace(reason.Value) != ""
+	switch {
+	case val != nil && s != ReceiptSeen && s != ReceiptDeclined:
+		f.l.emitf("CAPSA-W014", f.p, f.d.keyLine(ReceiptKey), "task receipt %s holds %s, which is neither seen nor declined: a reader takes it for no receipt", ReceiptKey, f.d.asWritten(ReceiptKey))
+	case s == ReceiptDeclined && !reasonStands:
+		f.l.emitf("CAPSA-W014", f.p, f.d.keyLine(ReceiptKey), "task receipt %s is declined and names no reason: say why the task was declined under %s", ReceiptKey, ReceiptReasonKey)
+	case reasonStands && s != ReceiptDeclined:
+		f.l.emitf("CAPSA-W014", f.p, f.d.keyLine(ReceiptReasonKey), "%s stands beside a receipt that is seen or with no receipt at all: a reason goes with a decline alone", ReceiptReasonKey)
 	}
 }
 

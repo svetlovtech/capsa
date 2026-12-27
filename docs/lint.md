@@ -116,9 +116,10 @@ each edit is kept only when the result parses and holds the intended value.
 | `CAPSA-W011` | warning | capsa: hygiene | A line, or a value of the frontmatter, looks like personal data: an email address, a phone number, a bank card number, a passport-like number. capsa stores it as written and sends it to the embeddings provider. An email address under a key the spec gives to an actor — `sources[].author` (§5.1), `generated.by` and a `verified` event's `by` (§5.2) — is the bundle's own record and no finding. The message names the kind and the place — the key, or the line — and never the value; `--fix` offers nothing. |  |
 | `CAPSA-W012` | warning | capsa: hygiene | The bundle's manifest names, for the concept's type (x-capsa-required in the root index.md), a frontmatter field the concept does not carry. memory_store does not check it. |  |
 | `CAPSA-W013` | warning | capsa: Task | A Task's x-capsa-assign is not one login as the accounts of an installation are named — lower-case letters, digits, '.', '_', '@' and '-', at most 64 bytes: a list, a second line, an upper-case letter, a space or another form. A write refuses the file. |  |
+| `CAPSA-W014` | warning | capsa: Task | A Task's x-capsa-receipt is neither seen nor declined, a declined receipt carries no x-capsa-receipt-reason, or the reason stands beside a seen receipt or with no receipt. A reader takes any other receipt for no receipt, and a reason beside no decline is shown by nobody; `--fix` offers nothing. |  |
 | `CAPSA-I019` | info | capsa: hygiene | The body is over 400 words: the 90th percentile of the words of a document's body on the public corpus, rounded to the next hundred. Split it in concepts that each hold one thing, linked. |  |
 
-63 rules: 5 errors, 38 warnings, 20 infos. `capsa lint --rules` prints the same
+64 rules: 5 errors, 39 warnings, 20 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
 of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
