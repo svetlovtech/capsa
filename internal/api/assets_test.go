@@ -352,3 +352,27 @@ func TestAssetsAreListedForAnAdministratorAlone(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, list("ghost/assets", admin).status, "an unknown base")
 	assert.Equal(t, http.StatusOK, list("else/assets", restricted).status, "its own base it reads")
 }
+
+// TestGetAssetAnswersTheFourHeaders: an asset's bytes carry the four headers the two doors that serve bytes
+// set through one function — the row's mime type, nosniff, the disposition of a Document's source (an HTML
+// an attachment always) — and the door of the assets keeps the console's own Content-Security-Policy, never
+// the sandbox of a source.
+func TestGetAssetAnswersTheFourHeaders(t *testing.T) {
+	st := teststore.Store(t)
+	svc, mux, _ := adminOver(t, st)
+	_, err := svc.CreateBundle(t.Context(), nameTest, nameTest, "Test", "")
+	require.NoError(t, err)
+	svc.SetFileDir(t.TempDir())
+	uploader, _, err := svc.Tokens().CreateToken(t.Context(), nameTest, "asset-uploader", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	const page = "<html><script>alert(1)</script></html>"
+	ct, body := uploadBody(t, "page.html", "text/html", []byte(page))
+	require.Equal(t, http.StatusCreated, postFile(t, mux, uploader, nameTest, ct, body, "").status)
+	sum := sha256.Sum256([]byte(page))
+
+	head := callHead(t, mux, V1Prefix+"/bundles/"+nameTest+"/assets/page?content=1", uploader)
+	assert.Equal(t, "text/html", head.Get("Content-Type"), "the type as the reader of the bytes named it")
+	assert.Equal(t, "nosniff", head.Get("X-Content-Type-Options"))
+	assert.Equal(t, attach(hex.EncodeToString(sum[:])), head.Get("Content-Disposition"), "an HTML is saved, never run under capsa's origin")
+	assert.Equal(t, adminui.CSP, head.Get("Content-Security-Policy"))
+}
