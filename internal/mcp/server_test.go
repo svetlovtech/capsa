@@ -32,6 +32,13 @@ import (
 // revision is the protocol revision the tests speak.
 const revision = "2026-07-28"
 
+// testClient is the client of every request the tests send to their own server, under a bound of a
+// minute: a handler that takes the request and never answers fails its test inside the minute, by
+// name, where the suite's timeout would end the binary naming no test. A stream (events/stream)
+// is held under the same bound: no test reads one for a minute — a frame is waited for under
+// frameWait — so a live stream is never cut by the client.
+var testClient = &http.Client{Timeout: time.Minute}
+
 type fixture struct {
 	srv *Server
 	svc *service.Service
@@ -152,7 +159,7 @@ func (e *endpoint) post(method string, body []byte, extra map[string]string) (st
 
 func (e *endpoint) do(req *http.Request) (status int, body string) {
 	e.t.Helper()
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testClient.Do(req)
 	require.NoError(e.t, err)
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(e.t, err)

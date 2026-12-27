@@ -93,7 +93,7 @@ func openStream(t *testing.T, e *endpoint, params string) *streamClient {
 		req.Header.Set(key, value)
 	}
 	req.Header.Set("Authorization", "Bearer "+e.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testClient.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cancel()
@@ -457,7 +457,7 @@ func TestEventsStreamRefusesAsTheExtensionSays(t *testing.T) {
 	}
 	req.Header.Del("Mcp-Method")
 	req.Header.Set("Authorization", "Bearer "+e.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testClient.Do(req)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, resp.Header.Get("Content-Type"), "text/event-stream")
