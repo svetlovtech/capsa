@@ -2,6 +2,7 @@ package capsa
 
 import (
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -108,8 +109,15 @@ func TestContributingNamesTheJobsOfCI(t *testing.T) {
 	}
 }
 
+// suiteCommand is a line of a run script that runs go test: the suite's line wherever in the line the
+// command stands — a one-line run's, behind the assignments a command opens with, after another
+// command's `&&`, `;` or `|`, after a then — with its packages and flags in any order. A word that is
+// not a command's start before it, an echo's quoted text or a step's name, is no go test line. The
+// fuzz job's line is one too: it is told apart by its -fuzz where the lines are read.
+var suiteCommand = regexp.MustCompile(`(?:^|[;&|({]|\b(?:then|do|else)\b)\s*(?:run:\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*go test(?:\s|$)`)
+
 // The page says the suite's timeout where it names the jobs that run go test, and the numbers are the
-// workflow's own: the `-timeout` of each job's go test line of the suite, and the ceiling of the
+// workflow's own: the `-timeout` of each of a job's go test lines of the suite, and the ceiling of the
 // `test` job. A number moved in the workflow without its sentence in the page is red here, and so is
 // a go test line of the suite left with the default's timeout — a number nobody chose.
 func TestContributingNamesTheTimeoutsOfCI(t *testing.T) {
@@ -120,12 +128,27 @@ func TestContributingNamesTheTimeoutsOfCI(t *testing.T) {
 	raw, err := os.ReadFile(workflow)
 	require.NoError(t, err)
 	type job struct {
-		goTest, ceiling string // the -timeout of its go test line of the suite; its own timeout-minutes
+		goTests []string // the -timeout of each of its go test lines of the suite, in the workflow's order
+		ceiling string   // its own timeout-minutes
+	}
+	// The workflow's lines, a command wrapped by a backslash joined into the line it began, which keeps its number.
+	type row struct {
+		n    int
+		text string
+	}
+	var rows []row
+	for n, text := range strings.Split(string(raw), "\n") {
+		if last := len(rows) - 1; last >= 0 && strings.HasSuffix(rows[last].text, "\\") {
+			rows[last].text = strings.TrimSuffix(rows[last].text, "\\") + " " + strings.TrimSpace(text)
+			continue
+		}
+		rows = append(rows, row{n + 1, text})
 	}
 	jobs := map[string]*job{}
 	var current *job
 	inJobs := false
-	for n, line := range strings.Split(string(raw), "\n") {
+	for _, r := range rows {
+		line := r.text
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "jobs:" {
 			inJobs = true
@@ -150,17 +173,16 @@ func TestContributingNamesTheTimeoutsOfCI(t *testing.T) {
 		if indent == 4 && strings.HasPrefix(trimmed, "timeout-minutes:") {
 			current.ceiling = strings.TrimSpace(strings.TrimPrefix(trimmed, "timeout-minutes:"))
 		}
-		// A line that runs go test on its flags: the fuzz line names -fuzztime and is not a suite line.
-		if strings.Contains(trimmed, "go test -") && !strings.Contains(trimmed, "-fuzz") {
+		// A line that runs go test: the fuzz line names -fuzztime and is not a line of the suite.
+		if suiteCommand.MatchString(trimmed) && !strings.Contains(trimmed, "-fuzz") {
 			_, after, found := strings.Cut(trimmed, "-timeout ")
-			require.True(t, found, "%s:%d: a go test line of the suite names its -timeout: %q", workflow, n+1, line)
-			if current.goTest == "" {
-				current.goTest, _, _ = strings.Cut(after, " ")
-			}
+			require.True(t, found, "%s:%d: a go test line of the suite names its -timeout: %q", workflow, r.n, line)
+			timeout, _, _ := strings.Cut(after, " ")
+			current.goTests = append(current.goTests, timeout)
 		}
 	}
 	require.NotNil(t, jobs["test"], "%s holds no job test", workflow)
-	require.NotEmpty(t, jobs["test"].goTest, "%s: the job test runs no go test line of the suite", workflow)
+	require.NotEmpty(t, jobs["test"].goTests, "%s: the job test runs no go test line of the suite", workflow)
 
 	raw, err = os.ReadFile(page)
 	require.NoError(t, err)
@@ -187,11 +209,10 @@ func TestContributingNamesTheTimeoutsOfCI(t *testing.T) {
 		return i >= 0 && (i+len(token) == len(bullet) || strings.ContainsAny(bullet[i+len(token):i+len(token)+1], "` ,;)"))
 	}
 	for name, j := range jobs {
-		if j.goTest == "" {
-			continue
+		for _, timeout := range j.goTests {
+			assert.True(t, names(bullets[name], "-timeout "+timeout),
+				"%s: the bullet of the job %q names the -timeout %s of its go test lines in %s", page, name, timeout, workflow)
 		}
-		assert.True(t, names(bullets[name], "-timeout "+j.goTest),
-			"%s: the bullet of the job %q names the -timeout of its go test line in %s", page, name, workflow)
 		if name == "test" {
 			assert.True(t, names(bullets[name], "timeout-minutes: "+j.ceiling),
 				"%s: the bullet of the job %q names the ceiling of the job in %s", page, name, workflow)
