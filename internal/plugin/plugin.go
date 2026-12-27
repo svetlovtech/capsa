@@ -45,13 +45,16 @@ type Entry struct {
 	Ext sdk.Extension
 }
 
-// Register adds a plugin to the registry with its extension, at the end of the console's order: the
-// composition root's call, once a process. An id a plugin has is refused, and so is an upper-case one:
+// Register adds a plugin to the registry with its extension, at the end of the console's order. An id a plugin has
+// is refused, and so is an upper-case one:
 // an id is stable and lower case. So is an id with a comma or a whitespace in it: CAPSA_PLUGINS is a list
 // of ids apart by commas and trimmed, which could not name it. So is `none`: it is CAPSA_PLUGINS' word for
 // no plugin at all, and a plugin under it could be set by no setting. A group is a group's name — lower
 // case, no separator of a list or of a grant in it, and never a group that left capsa — for a registered
 // plugin's group is what the group lists accept from then on (ParseGroups).
+//
+// The tests are its door: a test of another package stands a fake plugin with it and takes it out with Unregister.
+// The plugins of the tree are in All from the start, and the composition root gives each its extension by Attach.
 func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the contract names an Info by value: a plugin hands its entry as it writes it
 	if info.ID == "" || info.ID != strings.ToLower(info.ID) {
 		return fmt.Errorf("plugin id %q is not a lower-case id", info.ID)
@@ -91,7 +94,8 @@ func Register(info Info, ext sdk.Extension) error { //nolint:gocritic // the con
 }
 
 // Unregister takes the plugin of an id out of the registry: a test's way to leave the registry as it
-// found it. False for an id no plugin has, and for the core's own entries — the first one stands.
+// found it. False for an id no plugin has, and for the core's own entries — the first one stands. The
+// tests are its door: nothing of production calls it.
 func Unregister(id string) bool {
 	for i, p := range All {
 		if p.ID == id && i > 0 {
@@ -103,7 +107,8 @@ func Unregister(id string) bool {
 }
 
 // Extension answers the extension the plugin of an id registered; false for an id no plugin has, and for
-// one whose code carries none.
+// one whose code carries none. The tests are its door: the seam tests of the doors read a plugin's extension
+// by it; nothing of production calls it.
 func Extension(id string) (sdk.Extension, bool) {
 	for _, p := range All {
 		if p.ID == id && p.Ext != nil {

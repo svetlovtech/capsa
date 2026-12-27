@@ -440,7 +440,8 @@ func BackupWith(ctx context.Context, file *os.File, about About, sources []Sourc
 	return m, nil
 }
 
-// Backup is BackupWith with no file store: an archive of an installation where no blob stands in one.
+// Backup is BackupWith with no file store: an archive of an installation where no blob stands in one. The tests
+// are its door — this package's suites and a test of the root package; production goes by BackupWith.
 func Backup(ctx context.Context, file *os.File, about About, sources []Source) (Manifest, error) {
 	return BackupWith(ctx, file, about, sources, nil)
 }
