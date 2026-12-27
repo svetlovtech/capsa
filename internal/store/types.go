@@ -142,6 +142,10 @@ type UpsertConceptResult struct {
 	// write carried none — and when it changed nothing, which writes no
 	// note.
 	Note *TaskNote `json:"note,omitempty"`
+	// LeftTrashed is true when the write found the concept in the trash holding the content written and
+	// left it there: an import's write alone (WriteOptions.Imported) answers so, and nothing is written —
+	// no version, no row. Changed is false with it.
+	LeftTrashed bool `json:"left_trashed,omitempty"`
 }
 
 // LinkInput is one OKF link of a concept — link, source, resource,

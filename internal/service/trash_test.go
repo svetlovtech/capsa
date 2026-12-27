@@ -48,6 +48,15 @@ func TestImportBringsAFileOfTheTrashBack(t *testing.T) {
 	assert.Equal(t, 1, page.Concepts[0].Version, "no version is added")
 	assert.Len(t, auditEntries(t, f.repo), rows, "no row: the import changed nothing")
 
+	// The import's answer names the file beside its count: a client that sends the folder again asks nothing of
+	// the concept's door for it.
+	kept, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, kept.KeptTrashed)
+	assert.Equal(t, []string{notePath(1)}, kept.KeptTrashedPaths.Paths, "the answer names the file left in the trash")
+	assert.Zero(t, kept.KeptTrashedPaths.More)
+	assert.Len(t, auditEntries(t, f.repo), rows, "and the import wrote nothing")
+
 	// A file absent from the directory leaves the trash alone too: the prune is the person's, by its flag.
 	require.NoError(t, os.Remove(filepath.Join(root, notePath(1)+".md")))
 	st, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})

@@ -871,6 +871,55 @@ func TestWatchLeavesADeletedConceptInTheTrash(t *testing.T) {
 	assert.Equal(t, 1, hits, "one archive: the pass after sends nothing")
 }
 
+// A file the door left in the trash beside one the door kept: the first is no failure and asks nothing of the
+// concept's door — its 404 is the rule, a concept in the trash answering as an unknown one — so the second gets
+// its recovery, the pass saves its state with both files, and the pass after is quiet. Without the paths in the
+// door's document the pass stopped at the first file's 404 and wrote no state.
+func TestWatchCarriesAPastATrashedFile(t *testing.T) {
+	st := syncSetup(t)
+	// The state lacks both files, as after a loss of the watch's state; the store changed notes/b.md as an agent
+	// would, with no row of it in the feed yet, and holds a.md in the trash: the concept's door answers 404 for
+	// a.md, as for an unknown one.
+	data, err := os.ReadFile(st.statePath())
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc))
+	delete(doc["files"].(map[string]any), "a.md")
+	delete(doc["files"].(map[string]any), "notes/b.md")
+	data, err = json.Marshal(doc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(st.statePath(), data, 0o600))
+	st.door.mu.Lock()
+	st.door.store["notes/b.md"] = byAgent
+	st.door.vers["notes/b.md"] = 1
+	delete(st.door.store, "a.md")
+	st.door.mu.Unlock()
+	st.door.document(func(int) string {
+		return `{"concepts":2,"created":0,"kept":1,"kept_trashed":1,"complete":true,"kept_trashed_paths":{"paths":["a"]}}`
+	})
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "1 kept (changed in capsa since the last import), 0 in conflict, 0 held by a live lease; "+
+		"1 left in the trash (deleted in capsa, and its file unchanged since the import)")
+	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left", "the kept file got its recovery")
+	assert.Contains(t, out.stderr, "0 failed, ")
+	assert.NotContains(t, out.stderr, "no longer holds", "the trashed file's 404 is no failure")
+	puts := st.door.putsOf()
+	require.Len(t, puts, 1, "the kept file alone goes through the concept's door")
+	assert.Equal(t, "notes/b.md", puts[0].name)
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok, "the pass saved its state")
+	assert.Equal(t, []string{"a.md", "notes/b.md"}, watchKeys(state.Files), "the trashed file's place is written with the other")
+
+	// The pass after: both files are known to the store as it stands, and nothing is sent.
+	st.door.document(nil)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+	st.close()
+	assert.Len(t, st.door.putsOf(), 1, "and nothing more through the concept's door")
+}
+
 // watchOf is a watch of the stand's folder against its door, run by a test a pass at a time.
 func (st *watchStand) watchOf(t *testing.T, prune bool, from string) *watch {
 	t.Helper()

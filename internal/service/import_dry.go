@@ -161,6 +161,9 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 	}
 	plan.Created, plan.Updated, plan.Unchanged = len(created), len(updated), len(unchanged)
 	plan.Kept, plan.Conflicts, plan.KeptTrashed = len(kept), len(conflicts), len(keptTrashed)
+	if len(keptTrashed) > 0 {
+		plan.KeptTrashedPaths = capPaths(keptTrashed) // the plan's document says what the import's answer says
+	}
 	pruned, refused := r.planPruned(opts, live, &left)
 	plan.Removed, plan.ClaimedLeft = len(pruned), len(left)
 	if plan.Prune != nil {

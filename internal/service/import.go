@@ -36,8 +36,13 @@ type ImportStats struct {
 	// did not, so what capsa holds stands.
 	Kept int `json:"kept,omitempty"`
 	// KeptTrashed is how many files were not stored: their concepts are in the trash and the files say what
-	// they store, so the delete stands. A file that changed brings its concept back, and counts as an update.
+	// the concepts store, so the delete stands. A file that changed brings its concept back, and counts as an update.
 	KeptTrashed int `json:"kept_trashed,omitempty"`
+	// KeptTrashedPaths names the files counted KeptTrashed, the first twenty in path order and how many more there
+	// are: a client that sends a folder again asks nothing of the concept's door for them — their being in the
+	// trash is the rule, not a failure. The counts and the paths are as the import read the bundle: a restore or a
+	// delete that lands after a file's way was decided is answered by the write's own rule.
+	KeptTrashedPaths CappedPaths `json:"kept_trashed_paths,omitzero"`
 	// Conflicts is how many files were not stored: the stored concept changed since the last import by
 	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
 	Conflicts int `json:"conflicts,omitempty"`
@@ -426,6 +431,9 @@ type importRun struct {
 	// base on record; over, those Yes stored over what capsa held; noSource, the Documents met whose source
 	// is in neither the directory nor the store.
 	conflicts, noBase, over, noSource []string
+	// keptTrashed names, by path, the files left in the trash: the way leaveTrashed chose, and a write the store
+	// answered LeftTrashed — a delete that landed between the read and the write.
+	keptTrashed []string
 	// record says the run wrote the bundle's own record, and became how many links it made edges.
 	// Neither is printed: with the concepts they say whether the run is a change.
 	record bool
@@ -580,6 +588,7 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			continue
 		case leaveTrashed:
 			r.st.KeptTrashed++
+			r.keptTrashed = append(r.keptTrashed, row.Path)
 			continue
 		case takeNoBase:
 			noBase = true
@@ -603,6 +612,13 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 			return nil, nil, fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
 				row.Path, err, r.st.Created+r.st.Updated, len(concepts))
 		}
+		if res.LeftTrashed {
+			// The concept was deleted between the read that chose the way and the write: the store left it in the
+			// trash, and the file counts as one left there.
+			r.st.KeptTrashed++
+			r.keptTrashed = append(r.keptTrashed, row.Path)
+			continue
+		}
 		if !res.Changed {
 			r.st.Unchanged++
 			continue
@@ -620,6 +636,9 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		} else {
 			r.st.Updated++
 		}
+	}
+	if len(r.keptTrashed) > 0 {
+		r.st.KeptTrashedPaths = capPaths(r.keptTrashed)
 	}
 	return paths, left, nil
 }
