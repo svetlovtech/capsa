@@ -70,24 +70,26 @@ func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conce
 
 // mayWriteReceipt applies the addressee's rule to the receipt of a whole-document write — the path the line edit
 // refuses the receipt's keys on (refuseModelKey). The receipt is compared with the STORED task's, never with the
-// incoming file alone: a write that changes the kind or the reason is refused unless the token's account is the
-// stored task's addressee, as ReceiptTask judges it; a write that leaves both as they stand passes, so another
-// writer edits the body of a task that carries a receipt. A task addressed to nobody takes none. A new task is
-// judged by the addressee its own file names — the only one there is. ownsFields is the write of a task tool that
-// owns the fields: not asked, since an assign clears a receipt by its own rule. Nothing is written of a refusal.
+// incoming file alone, and as the two files carry it (receiptAsWritten): a write that changes the kind or the
+// reason is refused unless the token's account is the stored task's addressee, as ReceiptTask judges it; a write
+// that leaves both as they stand passes, so another writer edits the body of a task that carries a receipt. A
+// task addressed to nobody takes none. A new task is judged by the addressee its own file names — the only one
+// there is. ownsFields is the write of a task tool that owns the fields: not asked, since an assign clears a
+// receipt by its own rule. Nothing is written of a refusal.
 func mayWriteReceipt(tok *store.Token, stored *store.Concept, c *okf.Concept, ownsFields bool) error {
 	if ownsFields || c.Type != okf.TaskType && (stored == nil || stored.Type != okf.TaskType) {
 		return nil
 	}
-	kind, reason := c.TaskReceipt()
-	knownKind, knownReason, addressee := "", "", ""
+	kind, reason := receiptAsWritten(c.Frontmatter)
+	var knownKind, knownReason any
+	addressee := ""
 	if stored == nil {
 		addressee = c.TaskAssign()
 	} else if before, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content)); err == nil {
-		knownKind, knownReason = before.TaskReceipt()
+		knownKind, knownReason = receiptAsWritten(before.Frontmatter)
 		addressee = before.TaskAssign()
 	}
-	if kind == knownKind && reason == knownReason {
+	if equalValues(kind, knownKind) && equalValues(reason, knownReason) {
 		return nil
 	}
 	if addressee == "" {
@@ -97,6 +99,14 @@ func mayWriteReceipt(tok *store.Token, stored *store.Concept, c *okf.Concept, ow
 		return &policyError{reason: "the receipt is the addressee's alone", cause: ErrForbidden}
 	}
 	return nil
+}
+
+// receiptAsWritten returns the two keys of a receipt as the file carries them: the kind's value and the reason's,
+// whatever the kind says — a reason beside a seen receipt, or beside none, is a value the guard sees, so no write
+// puts one past the readers (TaskReceipt, receiptOf: the reason shows with a decline alone). Either is nil where
+// the file has no such line or leaves it empty: both read as no value.
+func receiptAsWritten(fm map[string]any) (kind, reason any) {
+	return fm[okf.ReceiptKey], fm[okf.ReceiptReasonKey]
 }
 
 // taskReceiptDetail is what the audit row of a receipt carries: the kind — an identifier — and never the reason.

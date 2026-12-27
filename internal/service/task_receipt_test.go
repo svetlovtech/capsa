@@ -214,6 +214,90 @@ func TestTaskReceiptOnTheWholeDocumentWrite(t *testing.T) {
 	assert.Contains(t, kept.Content, okf.AssignKey+": bob\n", "the addressee is written by no line edit")
 }
 
+// The guard compares the two keys as the files carry them, not as the views read them: a reason beside a seen
+// receipt, or beside none, is a value it sees. Another account's token — and the installation's — adds the line
+// to a seen task or to one with no receipt, or changes a reason that stands there: refused with ErrForbidden, the
+// file, its version and the audit log as they were; the addressee's same write lands; another writer's edit of the
+// body that leaves both as they stand still lands. The views keep their rule: the reason shows with a decline
+// alone.
+func TestTaskReceiptGuardSeesTheReasonAsTheFileCarriesIt(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, login := range []string{"bob", "ada"} {
+		_, err := svc.console.AddUser(t.Context(), "cli:user", login, testPassword)
+		require.NoError(t, err)
+	}
+	bobs := token(t, svc, store.ScopeWrite)
+	bobs.UserLogin = "bob" // the token was made for the addressee's account
+	adas := token(t, svc, store.ScopeWrite)
+	adas.UserLogin = "ada"
+	const line = okf.ReceiptReasonKey + ": later\n"
+	withLine := func(content string) string { return strings.Replace(content, "\n---\n", "\n"+line+"---\n", 1) }
+	asStored := func(t *testing.T, path string) *store.Concept {
+		t.Helper()
+		c, err := f.repo.GetConceptOf(t.Context(), f.base(t), path)
+		require.NoError(t, err)
+		return c
+	}
+
+	for _, tc := range []struct {
+		title, name string
+		seen        bool
+	}{
+		{"a seen task", "for bob, seen", true},
+		{"a task with no receipt", "for bob, unseen", false},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			task, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: tc.name, Assign: "bob"})
+			require.NoError(t, err)
+			want := ""
+			if tc.seen {
+				_, err = svc.ReceiptTask(t.Context(), bobs, "kb", task.Path, okf.ReceiptSeen, "")
+				require.NoError(t, err)
+				want = okf.ReceiptSeen
+			}
+			file, err := svc.GetConcept(t.Context(), writer, "kb", task.Path)
+			require.NoError(t, err)
+			adding := withLine(file.Content)
+			require.NotEqual(t, file.Content, adding, "the file names the frontmatter's end")
+
+			// Another account's token, and the installation's: the line added — refused, nothing written.
+			before := asStored(t, task.Path)
+			rows := len(auditEntries(t, f.repo))
+			for whose, tok := range map[string]*store.Token{"another account's": adas, "the installation's": writer} {
+				_, _, err := svc.PutConcept(t.Context(), tok, "kb", task.Path, adding)
+				require.ErrorIs(t, err, ErrForbidden, whose)
+			}
+			after := asStored(t, task.Path)
+			assert.Equal(t, before.Content, after.Content, "the file as it was")
+			assert.Equal(t, before.Version, after.Version, "its version too")
+			assert.Len(t, auditEntries(t, f.repo), rows, "and no row")
+
+			// The addressee's same write lands; the views read the reason with a decline alone.
+			v, _, err := svc.PutConcept(t.Context(), bobs, "kb", task.Path, adding)
+			require.NoError(t, err)
+			assert.Equal(t, want, v.Receipt)
+			assert.Empty(t, v.ReceiptReason, "the views keep their rule")
+
+			// A reason stands beside the kind now, or beside no kind: another account changes it — refused.
+			before = asStored(t, task.Path)
+			rows = len(auditEntries(t, f.repo))
+			_, _, err = svc.PutConcept(t.Context(), adas, "kb", task.Path, strings.Replace(adding, line, okf.ReceiptReasonKey+": never\n", 1))
+			require.ErrorIs(t, err, ErrForbidden)
+			after = asStored(t, task.Path)
+			assert.Equal(t, before.Content, after.Content, "the reason as it stands")
+			assert.Equal(t, before.Version, after.Version)
+			assert.Len(t, auditEntries(t, f.repo), rows)
+
+			// Another writer edits the body, both as they stand: it lands.
+			_, _, err = svc.PutConcept(t.Context(), adas, "kb", task.Path, adding+"A line of the body.\n")
+			require.NoError(t, err)
+			assert.Contains(t, asStored(t, task.Path).Content, line, "the reason stands")
+		})
+	}
+}
+
 // A receipt goes with the addressee it answered: Bob declines, the task is reassigned to Ada — the file carries no
 // receipt and Ada's listing shows no reason; a cleared addressee takes it too; the same addressee written again
 // keeps it.
