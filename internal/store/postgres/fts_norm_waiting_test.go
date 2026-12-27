@@ -133,8 +133,9 @@ func TestAChunkWrittenOffIsNotSeenWhileNoChunkWaits(t *testing.T) {
 // A concept in the trash is not counted among the chunks that wait for their normalised words, and the search keeps
 // the answer that none does. Brought back by a write of what it holds, alone or in a list, its chunks wait again from
 // the next search: the commit expires the answer, and the chunk is found through its text until the pass has made its
-// words. The restore makes their words in its own transaction: the answer expires alike, and the next search asks and
-// reads the column. Here the answer would stand for an hour, as thirty seconds do in a serve.
+// words. The import's write of what it holds brings nothing back — the concept stays in the trash, nothing is written
+// and the answer stands. The restore makes their words in its own transaction: the answer expires alike, and the next
+// search asks and reads the column. Here the answer would stand for an hour, as thirty seconds do in a serve.
 func TestABroughtBackConceptWaitsAgain(t *testing.T) {
 	const (
 		otherCase = "резервной"
@@ -199,15 +200,32 @@ func TestABroughtBackConceptWaitsAgain(t *testing.T) {
 	assert.Len(t, hits(otherCase), 1, "through the column alone: the chunk's words are the store's")
 	assert.False(t, s.normWaiting.Load(), "the search asked, and no chunk waits")
 
+	// The import's write of what the concept holds leaves it in the trash: nothing is written, and the answer that
+	// no chunk waits stands — no commit expires it.
 	c, off := written("off/two", "Резервная ведомость")
 	away(c.Path)
-	res, err := s.UpsertConceptIn(ctx, c, b, "cli", off)
+	left, err := s.UpsertConceptIn(ctx, c, b, "cli", off)
+	require.NoError(t, err)
+	assert.False(t, left.Changed, "an import's write of what the concept holds leaves it in the trash")
+	assert.True(t, left.LeftTrashed)
+	_, err = s.GetConcept(ctx, b.ID, c.Path)
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+	n, err := s.CountChunksWithoutNorm(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n, "the waiting mark is untouched: a concept in the trash waits for nothing")
+	assert.False(t, s.normWaiting.Load())
+	assert.Positive(t, s.normChecked.Load(), "the answer has stood: nothing was written")
+
+	// Every other write of what the concept holds — memory_store's, alone or in a list — brings it back.
+	live := off
+	live.Imported = false
+	res, err := s.UpsertConceptIn(ctx, c, b, "cli", live)
 	require.NoError(t, err)
 	assert.True(t, res.Changed, "a write of what the concept holds brings it back")
 	waits()
 	away(c.Path)
 
-	_, refused, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: c, Options: off}}, b, "cli")
+	_, refused, err := s.UpsertConceptsIn(ctx, []store.ConceptWrite{{Concept: c, Options: live}}, b, "cli")
 	require.NoError(t, err)
 	assert.Equal(t, -1, refused)
 	waits()

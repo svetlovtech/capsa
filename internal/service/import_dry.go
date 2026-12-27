@@ -27,10 +27,12 @@ func capPaths(paths []string) CappedPaths {
 
 // ImportPaths is the plan's lists: the files of the directory by what the import would do with them.
 type ImportPaths struct {
-	Created     CappedPaths `json:"created"`
-	Updated     CappedPaths `json:"updated"`
-	Unchanged   CappedPaths `json:"unchanged"`
-	Kept        CappedPaths `json:"kept"`
+	Created   CappedPaths `json:"created"`
+	Updated   CappedPaths `json:"updated"`
+	Unchanged CappedPaths `json:"unchanged"`
+	Kept      CappedPaths `json:"kept"`
+	// KeptTrashed is what the import leaves in the trash: a concept there whose file says what it stores.
+	KeptTrashed CappedPaths `json:"kept_trashed"`
 	Conflicts   CappedPaths `json:"conflicts"`
 	ClaimedLeft CappedPaths `json:"claimed_left"`
 	// Pruned is what --prune would take. Refused is what it would take and the tenth keeps from it without Yes.
@@ -89,6 +91,7 @@ func (s *Service) PlanImport(ctx context.Context, dir, slug string, opts ImportO
 	}
 	s.logger.Info("capsa: import planned; nothing written", "bundle", slug, "concepts", plan.Concepts, "created", plan.Created,
 		"updated", plan.Updated, "unchanged", plan.Unchanged, "removed", plan.Removed, "claimed_left", plan.ClaimedLeft,
+		"kept_trashed", plan.KeptTrashed,
 		"excluded", plan.Excluded, "record", plan.Record)
 	return plan, nil
 }
@@ -115,15 +118,13 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 		return nil, err
 	}
 	plan := &ImportPlan{ImportStats: *r.st, DryRun: true, Record: r.record}
-	var created, updated, unchanged, kept, conflicts, left []string
+	var created, updated, unchanged, kept, keptTrashed, conflicts, left []string
 	for i, row := range rows {
-		// A file that says what its concept stores is sent and changes nothing: no lease refuses it. A concept
-		// in the trash is the exception: the same file makes it live again, an update.
-		if s, ok := stored[row.Path]; ok && !s.Trashed && !fileDiffers(s, row) {
-			unchanged = append(unchanged, row.Path)
-			continue
-		}
 		switch ways[i] {
+		case leaveTrashed:
+			// The concept is in the trash and its file says what it stores: the delete stands and nothing is sent.
+			keptTrashed = append(keptTrashed, row.Path)
+			continue
 		case keep:
 			kept = append(kept, row.Path)
 			continue
@@ -134,6 +135,11 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 			}
 		case takeNoBase:
 		case take:
+		}
+		// A file that says what its concept stores is sent and changes nothing: no lease refuses it.
+		if s, ok := stored[row.Path]; ok && !fileDiffers(s, row) {
+			unchanged = append(unchanged, row.Path)
+			continue
 		}
 		if live[row.Path] {
 			left = append(left, row.Path)
@@ -149,12 +155,15 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 			plan.TakenConflicts++
 		case takeNoBase:
 			plan.TakenUnknownBase++
-		case keep:
+		case leaveTrashed, keep:
 		case take:
 		}
 	}
 	plan.Created, plan.Updated, plan.Unchanged = len(created), len(updated), len(unchanged)
-	plan.Kept, plan.Conflicts = len(kept), len(conflicts)
+	plan.Kept, plan.Conflicts, plan.KeptTrashed = len(kept), len(conflicts), len(keptTrashed)
+	if len(keptTrashed) > 0 {
+		plan.KeptTrashedPaths = capPaths(keptTrashed) // the plan's document says what the import's answer says
+	}
 	pruned, refused := r.planPruned(opts, live, &left)
 	plan.Removed, plan.ClaimedLeft = len(pruned), len(left)
 	if plan.Prune != nil {
@@ -169,7 +178,8 @@ func (r *importRun) dryRun(ctx context.Context, concepts []*okf.Concept, sourceH
 	}
 	plan.Paths = ImportPaths{
 		Created: capPaths(created), Updated: capPaths(updated), Unchanged: capPaths(unchanged), Kept: capPaths(kept),
-		Conflicts: capPaths(conflicts), ClaimedLeft: capPaths(left), Pruned: capPaths(pruned), Refused: capPaths(refused),
+		KeptTrashed: capPaths(keptTrashed),
+		Conflicts:   capPaths(conflicts), ClaimedLeft: capPaths(left), Pruned: capPaths(pruned), Refused: capPaths(refused),
 	}
 	if r.plan != nil {
 		plan.Paths.KeptNative = capPaths(r.plan.native)

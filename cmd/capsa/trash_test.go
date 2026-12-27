@@ -126,13 +126,27 @@ func TestTheExportCarriesNoConceptOfTheTrash(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, cleanBefore, export(tc.pruned), "the file is back as it was")
 
-			// A file whose concept is in the trash is written as any file: the concept is live again.
+			// A file whose concept is in the trash is put there again by the prune; the same file, back in the
+			// directory, leaves it there — a delete is not undone in silence.
 			_, err = cliRun(t, "import", flagDir, fewer, flagSlug, tc.pruned, "--prune", "--yes")
 			require.NoError(t, err)
 			assert.NotContains(t, export(tc.pruned), gone+".md", "in the trash again")
 			_, err = cliRun(t, "import", flagDir, smoke, flagSlug, tc.pruned)
 			require.NoError(t, err)
-			assert.Equal(t, cleanBefore, export(tc.pruned), "and the import makes the path live")
+			assert.NotContains(t, export(tc.pruned), gone+".md", "an unchanged file leaves the trash alone")
+
+			// A file that changed brings the concept back: live, and the base exports it with the others.
+			changed := copyBundle(t, smoke)
+			file := filepath.Join(changed, gone+".md")
+			body, err := os.ReadFile(file)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(file, append(body, "\nA line changed on purpose.\n"...), 0o600))
+			_, err = cliRun(t, "import", flagDir, changed, flagSlug, tc.pruned)
+			require.NoError(t, err)
+			back := export(tc.pruned)
+			assert.Contains(t, back, gone+".md", "a changed file makes the path live")
+			assert.Equal(t, string(body)+"\nA line changed on purpose.\n", back[gone+".md"])
+			assert.Contains(t, back["index.md"], gone+".md", "and the manifest lists it again")
 		})
 	}
 }
