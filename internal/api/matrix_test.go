@@ -143,6 +143,7 @@ var matrixOf = map[string]string{
 	"POST /bundles/{slug}/tasks/renew":           aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/complete":        aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/fail":            aBaseAtWrite,
+	"POST /bundles/{slug}/tasks/receipt":         aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/release":         aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/cancel":          aBaseAtWrite,
 	"POST /bundles/{slug}/tasks/reopen":          aBaseAtWrite,
