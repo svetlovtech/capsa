@@ -119,6 +119,11 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 			}
 			return nil, nil, res, err
 		}
+		// Beside the lease's rule, before the store is asked: the receipt is the addressee's alone, and a refusal
+		// here writes no row.
+		if err := mayWriteReceipt(tok, stored, next, o.taskFields); err != nil {
+			return nil, nil, res, err
+		}
 		res, err = repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, &o, next, stored, bundleManifest(b)))
 		if errors.Is(err, store.ErrMoved) && !moved {
 			// The base was moved while the write waited at its row: nothing landed here, and the registry

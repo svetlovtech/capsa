@@ -584,13 +584,24 @@ type taskListView struct {
 }
 
 // taskTransitionView is the answer of a transition: what changed, and the addressee the task stands with
-// after it — absent when the task is addressed to nobody.
+// after it — absent when the task is addressed to nobody — and the addressee's receipt as the task stands with
+// it: seen or declined, and why it was declined, with a decline alone; absent without one.
 type taskTransitionView struct {
-	Bundle  string `json:"bundle"`
+	Bundle        string `json:"bundle"`
+	Path          string `json:"path"`
+	Status        string `json:"status"`
+	Version       int    `json:"version"`
+	Assign        string `json:"assign,omitempty"`
+	Receipt       string `json:"receipt,omitempty"`
+	ReceiptReason string `json:"receipt_reason,omitempty"`
+}
+
+// taskReceiptBody is the body of a receipt: the task, the receipt — seen, or declined with its reason, one to
+// 2000 characters after trimming. The receipt is the addressee's alone; another caller is refused with 403.
+type taskReceiptBody struct {
 	Path    string `json:"path"`
-	Status  string `json:"status"`
-	Version int    `json:"version"`
-	Assign  string `json:"assign,omitempty"`
+	Receipt string `json:"receipt"`
+	Reason  string `json:"reason"`
 }
 
 // taskReleaseView is the answer of a release: what changed — the four
@@ -639,5 +650,6 @@ type (
 	TaskCreateBody     = taskCreateBody
 	ClaimNextBody      = claimNextBody
 	TaskRef            = taskRef
+	TaskReceiptBody    = taskReceiptBody
 	TaskReleaseBody    = taskReleaseBody
 )
