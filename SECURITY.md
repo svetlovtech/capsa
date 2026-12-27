@@ -403,7 +403,9 @@ the name. Every sentence of this section is held by a test, in
   and every other type as an attachment named by its hash: an HTML, an SVG,
   any type whose subtype ends in `+xml`, which a browser reads as XML, and a
   picture of a type the list does not name. `X-Content-Type-Options: nosniff`
-  stands on the answer.
+  stands on the answer. The door of a source answers under
+  `Content-Security-Policy: sandbox; default-src 'none'` as well, so a stored
+  source executes nothing in the origin of the console.
 - **Revocation.** A logout deletes the session, with its audit row, and clears
   the cookie; `capsa user disable` deletes every session of the user in the same
   call; a session that ran out, or one of a disabled user, is refused at the

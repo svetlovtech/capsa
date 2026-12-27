@@ -37,7 +37,9 @@ const fileAnswerDoc = "The stored file's bytes as they were written, under the t
 	"a WebP and a plain text, the console's own list of the types a browser may be handed to show; attachment, named by " +
 	"the sha256, for every other type — an HTML, an SVG, any type whose subtype ends in +xml, and a picture of a type " +
 	"the list does not name, a BMP, an AVIF or a TIFF — so a browser navigated to such a source saves it and runs none " +
-	"of it under capsa's origin. The body and the type are as they were."
+	"of it under capsa's origin. Content-Security-Policy: sandbox; default-src 'none' stands on the answer too: a stored " +
+	"page executes nothing in the origin of the console, whatever its type or its disposition. " +
+	"The body and the type are as they were."
 
 // putFile stores the file in the body as written and its text as a Document. The bundle is asked before a
 // byte is read — the token's restriction as on every write into a bundle —, then the shape: multipart is
@@ -71,7 +73,8 @@ func (h *Handler) putFile(w http.ResponseWriter, r *http.Request) {
 // every read of the bundle. The answer carries nosniff, and its Content-Disposition is inline by an
 // allow-list alone — the console's own: a PDF, a PNG, a JPEG, a GIF, a WebP, a plain text; every other type
 // is an attachment named by the hash, so a browser navigated to the source saves it and runs none of it
-// under capsa's origin. An error before the first byte is answered in its status; one after it ends the
+// under capsa's origin — and under the answer's sandbox (fileHeaders) a browser executes nothing of a
+// source it is shown. An error before the first byte is answered in its status; one after it ends the
 // answer — a file cut short must not read as a whole one.
 func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 	slug, sum := r.PathValue("slug"), r.PathValue("sha256")
@@ -83,13 +86,24 @@ func (h *Handler) getFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rc.Close()
-	w.Header().Set("Content-Type", meta.MediaType)
+	fileHeaders(w.Header(), meta.MediaType, sum, "sandbox; default-src 'none'")
 	w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", fileDisposition(meta.MediaType, sum))
 	if _, err := io.Copy(w, rc); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// fileHeaders sets the four headers of an answer that serves a stored file's bytes, and the two doors that
+// serve bytes answer through it alone — so none of the four stands on one answer and is missing from the
+// other: the type as it was stored, nosniff, the disposition of fileDisposition, and the policy the door
+// names. The door of a source passes a sandbox: a source is anybody's bytes, and under it a browser
+// executes nothing of the page in the origin of the console, whatever the type or the disposition. The
+// door of the assets passes the console's own policy.
+func fileHeaders(h http.Header, mediaType, sum, policy string) {
+	h.Set("Content-Type", mediaType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Disposition", fileDisposition(mediaType, sum))
+	h.Set("Content-Security-Policy", policy)
 }
 
 // fileDisposition is the Content-Disposition of a stored source's answer. Inline is an allow-list's alone:

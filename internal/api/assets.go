@@ -104,9 +104,10 @@ const assetBytesDoc = "With content=1 the asset's bytes as the file store holds 
 // getAsset is the read of an asset by its concept's path: the row of the assets, or — with ?content=1 —
 // its bytes, streamed from the file store under the row's hash: nothing of the request reaches a path. The
 // bundle is asked first, the token's restriction as on every read: a foreign bundle is as unknown. The
-// disposition is a Document's own (fileDisposition): a type a browser may be shown is inline, every other
-// an attachment — HTML and SVG always. An error before the first byte is answered in its status; one
-// after it ends the answer.
+// four headers are the door of a source's own (fileHeaders), the console's Content-Security-Policy among
+// them, and the disposition is a Document's own (fileDisposition): a type a browser may be shown is inline,
+// every other an attachment — HTML and SVG always. An error before the first byte is answered in its
+// status; one after it ends the answer.
 func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request) {
 	slug, path := r.PathValue("slug"), strings.TrimPrefix(r.PathValue("path"), "/")
 	if err := h.existingBundle(r, slug); err != nil {
@@ -124,10 +125,7 @@ func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer rc.Close()
-		w.Header().Set("Content-Type", a.MediaType)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", adminui.CSP)
-		w.Header().Set("Content-Disposition", fileDisposition(a.MediaType, a.SHA256))
+		fileHeaders(w.Header(), a.MediaType, a.SHA256, adminui.CSP)
 		if _, err := io.Copy(w, rc); err != nil {
 			panic(http.ErrAbortHandler)
 		}
