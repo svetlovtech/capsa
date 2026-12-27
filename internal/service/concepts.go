@@ -311,9 +311,23 @@ func validKey(p string) error {
 }
 
 // ErrMalformedFrontmatter marks frontmatter that does not parse as YAML.
-// The parser's own message may quote the file, so it is never part of the
-// error: the error names the path, nothing more.
+// The error names the path and, through okf.YAMLReason alone, the parser's problem: a line number and a
+// problem, never a value — the parser's own message may quote the file, and is read nowhere else.
 var ErrMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
+
+// yamlColonSpaceAdvice follows the scanner's problem of a plain value holding a colon-space unquoted —
+// the rule the row of OKF-E001 in docs/lint.md writes once.
+const yamlColonSpaceAdvice = " - quote a value holding a colon-space or a hash"
+
+// yamlReason is the parser's problem as the error carries it: the problem, the advice after the one
+// of a colon-space, and nothing when the parser's words quote a value or are not its own.
+func yamlReason(err error) string {
+	reason := okf.YAMLReason(err)
+	if reason == okf.YAMLProblemMappingValues {
+		reason += yamlColonSpaceAdvice
+	}
+	return reason
+}
 
 // parse reads a concept file; a file without a type is ErrInvalidConcept.
 func parse(p, content string) (*okf.Concept, error) {
@@ -322,6 +336,9 @@ func parse(p, content string) (*okf.Concept, error) {
 		return nil, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
 	}
 	if err != nil {
+		if reason := yamlReason(err); reason != "" {
+			return nil, fmt.Errorf("%w: %s: %s", ErrMalformedFrontmatter, p, reason)
+		}
 		return nil, fmt.Errorf("%w: %s", ErrMalformedFrontmatter, p)
 	}
 	return c, nil

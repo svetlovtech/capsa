@@ -27,7 +27,7 @@ func TestACheckFollowsNoRedirect(t *testing.T) {
 
 	for name, c := range map[string]*Checker{
 		"the client capsa builds": New("1.0.0", true, At(redirect.URL)),
-		"an injected client":      New("1.0.0", true, At(redirect.URL), WithClient(&http.Client{})),
+		"an injected client":      New("1.0.0", true, At(redirect.URL), withClient(&http.Client{})),
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, c.Check(t.Context()))

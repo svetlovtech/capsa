@@ -19,25 +19,20 @@ import (
 // from the console's own origin over loopback. /mcp keeps Wrap and never reads a cookie.
 const SessionCookie = "capsa_session"
 
-// WrapAdmin is the gate of the admin API alone. A bearer goes through Wrap exactly as on /mcp, exempt from the
-// origin check. A session cookie is admitted through the sessions given as a token with the admin scope when it comes
-// from the console's own origin (SameOrigin; else 403, the session untouched) and from loopback (Loopback): a session
-// that ran out or belongs to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request
-// with neither is Wrap's own 401.
+// WrapAdminAs is the gate of the admin API alone: a bearer's scope and a session's own. A bearer goes through Wrap
+// exactly as on /mcp, held to scope as on every route of the admin API — a token's routes do not change — and exempt
+// from the origin check. A session cookie is admitted through the sessions given when it comes from the console's own
+// origin (SameOrigin; else 403, the session untouched) and from loopback (Loopback): a session that ran out or belongs
+// to a disabled user is 401 with the cookie cleared, and a store that fails is 503. A request with neither is Wrap's
+// own 401. A session's cookie is held to sessionScope — the least a token needs for that route today, and none at
+// all for the console's own routes — except that a session of an admin answers the admin scope, as it always did:
+// nothing changes for it. The refusals are the ones above.
 //
 // The session's token is the request's: it is built with the route's base in view. A route naming a base
 // (`{slug}` in its path) gets the member's level on it — no grant: 404, as an unknown base, the session
 // standing; a level below the route's scope: 403 naming the scope, as a token's. A route naming none gets the
 // union of the member's grants. An admin's session answers the admin scope on every route. The session is read
 // at every request, so a level changed is seen at the next one.
-func WrapAdmin(tokens authenticator, console sessions, scope string, next http.Handler) http.Handler {
-	return WrapAdminAs(tokens, console, scope, scope, next)
-}
-
-// WrapAdminAs is WrapAdmin with a scope of the session's own. A bearer is held to scope, as on every route of the
-// admin API: a token's routes do not change. A session's cookie is held to sessionScope — the least a token needs
-// for that route today, and none at all for the console's own routes — except that a session of an admin answers the
-// admin scope, as it always did: nothing changes for it. The refusals are WrapAdmin's.
 func WrapAdminAs(tokens authenticator, console sessions, scope, sessionScope string, next http.Handler) http.Handler {
 	return sessionGate(console, sessionScope, Wrap(tokens, scope, next), next)
 }
@@ -45,7 +40,7 @@ func WrapAdminAs(tokens authenticator, console sessions, scope, sessionScope str
 // WrapAdminEither is WrapAdminAs for a line of the console alone, which names a scope of its own — read or
 // write. A bearer is held to own or to the admin scope, as on every route of the admin API: a token of that
 // scope reaches the line, and an administrator's token keeps it. A bearer with neither is refused naming own.
-// A session's cookie is held to sessionScope, as there. The refusals are WrapAdmin's.
+// A session's cookie is held to sessionScope, as there. The refusals are WrapAdminAs's.
 func WrapAdminEither(tokens authenticator, console sessions, own, sessionScope string, next http.Handler) http.Handler {
 	asBearer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok, ok := authenticate(tokens, w, r)
@@ -171,16 +166,12 @@ func Peer(r *http.Request) string {
 	return host
 }
 
-// LoopbackOnly answers 404 to a peer that is not loopback and to a loopback peer that names another host, before
-// next runs: the console, its files and the routes of the login are nobody's from outside, nor under another site's
-// name. The answer is the mux's own not-found, so a peer from outside cannot tell a hidden route from one that is not
-// there. The route is mounted with MountLoopbackOnly, whose twin puts the other methods behind this gate too;
-// LoopbackOnly itself tells nobody of a refusal.
-func LoopbackOnly(next http.Handler) http.Handler {
-	return refusedOutside(nil, "", next)
-}
-
-// refusedOutside is the gate of every loopback-only route: the peer, then the host the request names.
+// refusedOutside is the gate of every loopback-only route: the peer, then the host the request names. It answers
+// 404 to a peer that is not loopback and to a loopback peer that names another host, before next runs: the console,
+// its files and the routes of the login are nobody's from outside, nor under another site's name. The answer is the
+// mux's own not-found, so a peer from outside cannot tell a hidden route from one that is not there. MountLoopbackOnly
+// mounts a route behind it, its twin putting the other methods behind the gate too; the gate itself tells nobody of a
+// refusal — the observer does.
 func refusedOutside(onRefusal Observer, route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if Loopback(r) && LoopbackHost(r) {

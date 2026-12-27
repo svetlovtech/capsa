@@ -1,6 +1,8 @@
 package okf
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 )
 
 const sample = `---
@@ -463,6 +466,46 @@ func TestFirstProseLine(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			assert.Equal(t, c.want, FirstProseLine(c.text))
+		})
+	}
+}
+
+// A frontmatter written by hand fails mostly on a value holding a colon-space unquoted; the parser's
+// problem for it is the scanner's, and the file's text is in no answer.
+func TestYAMLReason(t *testing.T) {
+	_, err := ParseConcept("notes/one", "notes", []byte("---\ntype: Note\ntitle: one: two\n---\n\nBody.\n"))
+	require.Error(t, err)
+	plain := err
+	_, typeErr := ParseConcept("notes/two", "notes", []byte("---\ntype: Note\n[a, b]: 1\n---\n\nBody.\n"))
+	require.Error(t, typeErr)
+	var te *yaml.TypeError
+	require.ErrorAs(t, typeErr, &te, "a key that is a list fails the decode into a map of any")
+	_, anchorErr := ParseConcept("notes/three", "notes", []byte("---\ntype: Note\ntags: *v4lue-th4t-must-n0t-sh0w\n---\n\nBody.\n"))
+	require.Error(t, anchorErr)
+	require.Contains(t, anchorErr.Error(), "v4lue-th4t-must-n0t-sh0w", "the parser's own message quotes the anchor")
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{"a parser's problem under a wrap, the prefix cut", plain, YAMLProblemMappingValues},
+		{"a TypeError", typeErr, ""},
+		{"a TypeError under a wrap", fmt.Errorf("okf: x: frontmatter: %w", te), ""},
+		{"a parser's message built with a value of the file", anchorErr, ""},
+		{"a parser's problem of the parser, a line named", errors.New("yaml: line 3: did not find expected key"), "did not find expected key"},
+		{"a parser's message with no line", errors.New("yaml: could not find expected ':'"), "could not find expected ':'"},
+		{"the depth the scanner refused", errors.New("yaml: line 12: exceeded max depth of 10000"), "exceeded max depth of 10000"},
+		{"the parser's words on an anchor's name", errors.New("yaml: unknown anchor 'v4lue-th4t-must-n0t-sh0w' referenced"), ""},
+		{"the parser's words on a map key", errors.New("yaml: line 3: invalid map key: []interface {}{\"v4lue-th4t-must-n0t-sh0w\"}"), ""},
+		{"the parser's word on a value that ends as a problem", errors.New("okf: notes/one: yaml: line 3: did not find expected key "), ""},
+		{"not the parser's", errors.New("capsa: frontmatter does not parse: notes/one"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := YAMLReason(tc.err)
+			assert.Equal(t, tc.want, got)
+			assert.NotContains(t, got, "v4lue-th4t-must-n0t-sh0w", "a value of the file never enters the answer")
 		})
 	}
 }

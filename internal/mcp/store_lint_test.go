@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // memory_store refuses, before anything is written, a content the linter answers with an error: the
@@ -133,4 +135,29 @@ func TestStoreLintRefusalFitsTheByteBudget(t *testing.T) {
 	assert.Lessf(t, strings.Count(cut, "OKF-E002"), 8, "the first findings alone: %s", cut)
 	assert.Regexp(t, ` \(and [1-7] more\)$`, cut)
 	assert.LessOrEqual(t, jsonBytes(invalid("memory_store", "%s", cut)), budget, "the answer is within the budget")
+}
+
+// A frontmatter that does not parse says why at the door of a store: the linter's refusal carries the
+// parser's problem beside the file's line — the service's own error, with the advice after the one of a
+// colon-space, is read where a write skips that check. No answer carries a value of the file: the
+// parser's message that quotes an anchor is read by okf.YAMLReason alone.
+func TestStoreSaysWhyAFrontmatterDoesNotParse(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	seedGood(e)
+
+	colon := "---\ntype: Note\ntitle: one: two\n---\n\nBody.\n"
+	text := e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/colon","content":`+js(colon)+`}`)
+	assert.Equal(t, "Error: memory_store: notes/colon: 1 error of the linter, nothing stored: "+
+		"OKF-E001 line 3: the frontmatter does not parse as YAML (§4): "+okf.YAMLProblemMappingValues, text)
+
+	list := "---\ntype: Note\n[a, b]: 1\n---\n\nBody.\n"
+	text = e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/list","content":`+js(list)+`}`)
+	assert.Equal(t, "Error: memory_store: notes/list: 1 error of the linter, nothing stored: "+
+		"OKF-E001 line 3: the frontmatter does not parse as YAML (§4): a key of the block is a list or a block, not the one line a key is written as", text)
+
+	anchor := "---\ntype: Note\ntags: *v4lue-th4t-must-n0t-sh0w\n---\n\nBody.\n"
+	text = e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/anchor","content":`+js(anchor)+`}`)
+	assert.Equal(t, "Error: memory_store: notes/anchor: 1 error of the linter, nothing stored: "+
+		"OKF-E001 line 1: the frontmatter does not parse as YAML (§4)", text)
 }
