@@ -114,8 +114,7 @@ func TestCuratorVerifyRefused(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, call(t, h, methodPOST, path, plain, "{}").status, scopes)
 	}
 	assert.Equal(t, http.StatusUnauthorized, call(t, h, methodPOST, path, "", "{}").status)
-	_, err := svc.Console().AddUserAs(t.Context(), "cli", "bob", alicePassword, service.RoleUser, []string{slugOps})
-	require.NoError(t, err)
+	addAs(t, svc, "bob", []string{slugOps})
 	rec := write(h, from(t, http.MethodPost, "/api/admin/login", `{"login":"bob","password":"a password long enough"}`))
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	r := get(t, h, carrying(from(t, http.MethodPost, path, "{}"), sessionCookie(t, rec).Value))
