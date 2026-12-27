@@ -31,7 +31,9 @@ x-capsa-write), is kept in the bundle's settings: the last import's file says wh
 A file is not stored over a change made in capsa since the last import: the import counts it kept when
 the file did not change, a conflict when it did. --yes takes the files of a conflict. A concept in the
 trash stays there while its file says what the concept stores (kept_trashed, and kept_trashed_paths names
-the files): a delete is not undone in silence, and a file that differs from it brings the concept back. The
+the files) or what the last import wrote (kept): a delete is not undone in silence. A file that differs from
+both is a conflict, and --yes brings the concept back; one that differs from what it stores while the concept
+is as the last import wrote it is stored, and brings it back. The
 counts and the paths are as the import read the directory: a restore or a delete that lands after a file's
 way was decided is answered by the write's own rule.
 

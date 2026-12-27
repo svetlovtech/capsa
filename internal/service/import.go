@@ -36,7 +36,8 @@ type ImportStats struct {
 	// did not, so what capsa holds stands.
 	Kept int `json:"kept,omitempty"`
 	// KeptTrashed is how many files were not stored: their concepts are in the trash and the files say what
-	// the concepts store, so the delete stands. A file that changed brings its concept back, and counts as an update.
+	// the concepts store, so the delete stands. A file that differs is decided as any differing file is, by the
+	// base's rule: a kept or a conflicting one writes nothing, and a stored one brings its concept back, an update.
 	KeptTrashed int `json:"kept_trashed,omitempty"`
 	// KeptTrashedPaths names the files counted KeptTrashed, the first twenty in path order and how many more there
 	// are: a client that sends a folder again asks nothing of the concept's door for them — their being in the
@@ -488,8 +489,8 @@ const (
 	// conflict stores nothing without Yes: the concept and the file both changed, or no import wrote it.
 	conflict
 	// leaveTrashed stores nothing: the concept is in the trash and its file says what it stores. A delete in
-	// capsa is a decision an import does not undo in silence; a file that changed is taken and makes the
-	// concept live again, as any write does.
+	// capsa is a decision an import does not undo in silence; a file that differs is decided by the base's
+	// rule, as any differing file is, and the write that stores it makes the concept live again.
 	leaveTrashed
 )
 

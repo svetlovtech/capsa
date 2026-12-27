@@ -870,7 +870,9 @@ files/<sha256> the folder holds, as an export writes one, is the source itself: 
 it. A concept deleted in the store keeps its file, and with --prune takes it to
 .trash/ — made when absent, never erased; its source stays, it is your file. A delete is not undone in
 silence: a file that says what the concept stores leaves it in the trash, and the door counts it
-kept_trashed and names it; a file you change brings the concept back. With no state file the first
+kept_trashed and names it; so does a file that says what the last import wrote (kept); a file that differs
+from both brings the concept back only as --yes writes a conflict; a file that differs from what the concept
+stores while it is as the last import wrote it is written, and brings it back. With no state file the first
 pass is a whole export, compared file by file, and brings every Document as its text beside its source —
 and so is a pass after the base moved into a database of its own: the export's
 door refuses every cursor below the move, and the watch asks the export whole.
