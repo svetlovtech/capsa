@@ -17,10 +17,6 @@ import (
 )
 
 const (
-	// passwordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 —
-	// what the OWASP Password Storage Cheat Sheet recommends (read 2026-12-05).
-	passwordIterations = 600_000
-
 	// passwordScheme names the format in the stored string: the scheme's name, not a credential.
 	passwordScheme   = "pbkdf2-sha256" //nolint:gosec // a format's name
 	saltBytes        = 16
@@ -32,6 +28,13 @@ const (
 var (
 	// ErrBadPassword marks a password outside the bounds.
 	ErrBadPassword = errors.New("capsa: a password is 8 to 1024 bytes")
+
+	// passwordIterations is PBKDF2's count: 600,000 for PBKDF2-HMAC-SHA256 — what the OWASP Password
+	// Storage Cheat Sheet recommends (read 2026-12-05). A variable for the tests' sake alone: they hash
+	// and verify by the hundred, so the TestMain lowers it through a setter that stands in a test file
+	// (password_pin_test.go), and one test pins this value. No product file writes it, and no setting,
+	// environment variable or flag reaches it.
+	passwordIterations = 600_000
 )
 
 // hashPassword makes what the store holds for a password:

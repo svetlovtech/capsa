@@ -47,7 +47,9 @@ func newFileFix(t *testing.T, cfg *service.Config) fileFix {
 	if cfg.FileMaxBytes == 0 {
 		cfg.FileMaxBytes = fileBound
 	}
-	svc := service.New(teststore.Store(t), nil, slog.New(slog.DiscardHandler), *cfg)
+	st := teststore.Store(t)
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), *cfg)
+	storesOf[svc] = st
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -230,8 +232,7 @@ func TestPutFileStores(t *testing.T) {
 func TestTheDoorOfAFileAnswersASession(t *testing.T) {
 	f := newFileFix(t, &service.Config{})
 	require.Equal(t, http.StatusCreated, call(t, f.h, http.MethodPost, "/api/admin/bundles", f.admin, `{"slug":"beta","title":"beta"}`).status)
-	_, err := f.svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
-	require.NoError(t, err)
+	addAs(t, f.svc, "worker", []string{"ops"})
 	cookie := signIn(t, f.h, "worker", "127.0.0.2:4000")
 	as := func(method, path string, body io.Reader, declared int64) (int, http.Header, string) {
 		r := fileRequest(method, path, "", body, declared, "text/plain")
@@ -292,8 +293,7 @@ func attach(sum string) string {
 // header. Both doors, the console's session among them.
 func TestGetFileDisposition(t *testing.T) {
 	f := newFileFix(t, &service.Config{})
-	_, err := f.svc.Console().AddUserAs(t.Context(), "cli", "worker", alicePassword, service.RoleUser, []string{"ops"})
-	require.NoError(t, err)
+	addAs(t, f.svc, "worker", []string{"ops"})
 	cookie := signIn(t, f.h, "worker", "127.0.0.2:4000")
 	asSession := func(r *http.Request) *http.Request {
 		r.RemoteAddr, r.Host = "127.0.0.1:4000", "127.0.0.1:8116"
