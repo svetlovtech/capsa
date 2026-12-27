@@ -117,7 +117,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 	}
 	spend := func(th *loginThrottle, keys ...string) {
 		for range LoginFailures {
-			require.False(t, th.refused(keys...))
+			require.False(t, spentKeys(th, keys...))
 			th.fail(keys...)
 		}
 	}
@@ -125,32 +125,32 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 	t.Run("the fifth inside the window is refused for the rest of it", func(t *testing.T) {
 		th, clock := newTh()
 		spend(th, "login:alice")
-		require.True(t, th.refused("login:alice"))
+		require.True(t, spentKeys(th, "login:alice"))
 		clock.at = clock.at.Add(loginWindow - time.Second)
-		require.True(t, th.refused("login:alice"), "trying does not extend the minute: a refusal counts nothing")
+		require.True(t, spentKeys(th, "login:alice"), "trying does not extend the minute: a refusal counts nothing")
 		clock.at = clock.at.Add(time.Second)
-		require.False(t, th.refused("login:alice"), "the window ended")
+		require.False(t, spentKeys(th, "login:alice"), "the window ended")
 	})
 	t.Run("a login and a peer count apart", func(t *testing.T) {
 		th, _ := newTh()
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
 		require.Equal(t, 2, th.size())
-		require.True(t, th.refused(loginKeys(fixtureAlice, "10.0.0.2")...), "per login, from another peer")
-		require.True(t, th.refused(loginKeys("bob", "10.0.0.1")...), "per peer, another login")
-		require.False(t, th.refused(loginKeys("bob", "10.0.0.2")...), "another login from another peer is not refused")
+		require.True(t, spentKeys(th, loginKeys(fixtureAlice, "10.0.0.2")...), "per login, from another peer")
+		require.True(t, spentKeys(th, loginKeys("bob", "10.0.0.1")...), "per peer, another login")
+		require.False(t, spentKeys(th, loginKeys("bob", "10.0.0.2")...), "another login from another peer is not refused")
 	})
 	t.Run("a login without a peer counts its login alone", func(t *testing.T) {
 		th, _ := newTh()
 		spend(th, loginKeys(fixtureAlice, "")...)
 		require.Equal(t, 1, th.size(), "an empty peer is no key")
-		require.True(t, th.refused(loginKeys(fixtureAlice, "10.0.0.9")...))
+		require.True(t, spentKeys(th, loginKeys(fixtureAlice, "10.0.0.9")...))
 	})
 	t.Run("a success forgets the count of its keys", func(t *testing.T) {
 		th, _ := newTh()
 		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
 		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
-		require.False(t, th.refused("login:alice"))
-		require.False(t, th.refused("peer:10.0.0.1"))
+		require.False(t, spentKeys(th, "login:alice"))
+		require.False(t, spentKeys(th, "peer:10.0.0.1"))
 	})
 	t.Run("the sweep drops the windows that ended and keeps the live ones", func(t *testing.T) {
 		th, clock := newTh()
@@ -164,15 +164,15 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		// — made at the clock's minute — stays, and the new key goes in.
 		th.fail("login:new")
 		require.Equal(t, throttleSweep, th.size())
-		require.False(t, th.refused("login:old"), "the window that ended was swept")
+		require.False(t, spentKeys(th, "login:old"), "the window that ended was swept")
 	})
 	t.Run("a login outside the grammar is one key", func(t *testing.T) {
 		th, _ := newTh()
 		require.Equal(t, []string{"login:", "peer:10.0.0.1"}, loginKeys("not a login!", "10.0.0.1"))
 		spend(th, loginKeys("not a login!", "10.0.0.1")...)
 		require.Equal(t, 2, th.size())
-		require.True(t, th.refused(loginKeys("also;invalid", "10.0.0.1")...), "every name that cannot sign in shares the count")
-		require.False(t, th.refused(loginKey(fixtureAlice)), "a name that could sign in is a key of its own")
+		require.True(t, spentKeys(th, loginKeys("also;invalid", "10.0.0.1")...), "every name that cannot sign in shares the count")
+		require.False(t, spentKeys(th, loginKey(fixtureAlice)), "a name that could sign in is a key of its own")
 	})
 	t.Run("at the cap no new key enters, the keys there still count", func(t *testing.T) {
 		th, clock := newTh()
@@ -183,17 +183,122 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		require.Equal(t, throttleCap, th.size())
 		th.fail("login:beyond")
 		require.Equal(t, throttleCap, th.size(), "the map stops at its cap")
-		require.False(t, th.refused("login:beyond"), "a key that could not enter counts nothing")
+		require.False(t, spentKeys(th, "login:beyond"), "a key that could not enter counts nothing")
 		for range LoginFailures - 1 {
 			th.fail(in)
 		}
-		require.True(t, th.refused(in), "a key that is in still counts")
+		require.True(t, spentKeys(th, in), "a key that is in still counts")
 		clock.at = clock.at.Add(loginWindow)
 		th.fail("login:after")
 		require.Equal(t, 1, th.size(), "the windows that ended were swept, and the key went in")
 	})
 }
 
+// spentKeys asks the throttle whether the keys are refused: the first answer alone, for the tests that
+// count.
+func spentKeys(th *loginThrottle, keys ...string) bool {
+	spent, _ := th.refused(keys...)
+	return spent
+}
+
+// The first refusal of a window: the login writes its audit row of the reason throttled on it alone.
+func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	newTh := func() (*loginThrottle, *fakeClock) {
+		th := newLoginThrottle()
+		clock := &fakeClock{at: start}
+		th.now = clock.now
+		return th, clock
+	}
+	spend := func(th *loginThrottle, keys ...string) {
+		for range LoginFailures {
+			spent, first := th.refused(keys...)
+			require.False(t, spent)
+			require.False(t, first, "a key that is not spent refuses nobody: no window's first refusal")
+			th.fail(keys...)
+		}
+	}
+	t.Run("the first refusal of a window is answered once, until a new window begins", func(t *testing.T) {
+		th, clock := newTh()
+		spend(th, "login:alice")
+		spent, first := th.refused("login:alice")
+		require.True(t, spent)
+		require.True(t, first, "the key has just spent its failures: the window's first refusal")
+		for range 5 {
+			spent, first = th.refused("login:alice")
+			require.True(t, spent)
+			require.False(t, first, "a refusal after the first writes no row")
+		}
+		clock.at = clock.at.Add(loginWindow - time.Second)
+		spent, first = th.refused("login:alice")
+		require.True(t, spent)
+		require.False(t, first, "trying does not extend the minute, and writes nothing more")
+		clock.at = clock.at.Add(time.Second)
+		spent, _ = th.refused("login:alice")
+		require.False(t, spent, "the window ended")
+		spend(th, "login:alice")
+		spent, first = th.refused("login:alice")
+		require.True(t, spent)
+		require.True(t, first, "a new window begins: its first refusal is answered again")
+	})
+	t.Run("a login and a peer are first apart", func(t *testing.T) {
+		th, _ := newTh()
+		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
+		spent, first := th.refused(loginKeys(fixtureAlice, "10.0.0.2")...)
+		require.True(t, spent)
+		require.True(t, first, "the login's key: its first refusal")
+		spent, first = th.refused(loginKeys("bob", "10.0.0.1")...)
+		require.True(t, spent)
+		require.True(t, first, "the peer's key: its first refusal, apart from the login's")
+		spent, first = th.refused(loginKeys(fixtureAlice, "10.0.0.2")...)
+		require.True(t, spent)
+		require.False(t, first, "the login's key was refused in its window already")
+	})
+	t.Run("where the login and the peer are both spent, the call is first once", func(t *testing.T) {
+		th, _ := newTh()
+		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
+		spent, first := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
+		require.True(t, spent)
+		require.True(t, first)
+		for range 3 {
+			spent, first = th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
+			require.True(t, spent)
+			require.False(t, first, "both keys were refused in that call: the row is written once")
+		}
+		// The peer's key alone, through another login, had its refusal in that call too.
+		spent, first = th.refused(loginKeys("bob", "10.0.0.1")...)
+		require.True(t, spent)
+		require.False(t, first)
+		spent, first = th.refused(loginKeys(fixtureAlice, "10.0.0.2")...)
+		require.True(t, spent)
+		require.False(t, first)
+	})
+	t.Run("a success forgets the refusal with the count", func(t *testing.T) {
+		th, _ := newTh()
+		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
+		_, first := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
+		require.True(t, first)
+		th.forget(loginKeys(fixtureAlice, "10.0.0.1")...)
+		spent, _ := th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
+		require.False(t, spent)
+		spend(th, loginKeys(fixtureAlice, "10.0.0.1")...)
+		_, first = th.refused(loginKeys(fixtureAlice, "10.0.0.1")...)
+		require.True(t, first, "the count began again, and so did the window")
+	})
+	t.Run("the sweep takes a window that ended, its refusal with it", func(t *testing.T) {
+		th, clock := newTh()
+		spend(th, "login:old")
+		_, first := th.refused("login:old")
+		require.True(t, first)
+		clock.at = clock.at.Add(10 * time.Minute)
+		require.Equal(t, 1, th.size())
+		spent, _ := th.refused("login:old")
+		require.False(t, spent)
+		spend(th, "login:old")
+		_, first = th.refused("login:old")
+		require.True(t, first, "the window that began after the sweep is a new one")
+	})
+}
 func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	svc, _ := newService(t, nil)
 	addUser(t, svc, fixtureAlice)
@@ -220,11 +325,69 @@ func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	aliceToken, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
 	require.NoError(t, err)
 	tokens = append(tokens, aliceToken, "never-issued")
-	// A refusal leaves no session behind, and counts a row with its reason.
+	// A refusal leaves no session behind, and counts a row with its reason — the throttle's once a
+	// window: the peer's key was refused in the call that refused the login's.
 	rows := recentRows(t, svc.repo, 20)
-	// Newest first: two logins, two refusals, four failures.
-	require.Equal(t, []string{"", "", "throttled", "throttled", fixturePassword, fixturePassword, fixturePassword, fixturePassword}, reasonsOf(t, rows)[:8])
+	// Newest first: two logins, one refusal by the throttle, four failures.
+	require.Equal(t, []string{"", "", "throttled", fixturePassword, fixturePassword, fixturePassword, fixturePassword}, reasonsOf(t, rows)[:7])
 	assertNoPassword(t, rows, append(tokens, testPassword, "wrong password")...)
+}
+
+// A login refused by the throttle writes one audit row a window: the first refusal of a key's window,
+// and none of the refusals after it — until the window ends and a new one spends its failures. A peer
+// spends its failures apart, and its first refusal is a row of its own.
+func TestAThrottledLoginWritesOneAuditRowAWindow(t *testing.T) {
+	svc, _ := newService(t, nil)
+	addUser(t, svc, fixtureAlice)
+	addUser(t, svc, "bob")
+	clock := throttled(t, svc)
+	ctx := context.Background()
+	throttledPeers := func() (peers []string) {
+		t.Helper()
+		for _, row := range recentRows(t, svc.repo, 50) {
+			var d struct {
+				Reason string `json:"reason"`
+				Peer   string `json:"peer"`
+			}
+			require.NoError(t, json.Unmarshal(row.Detail, &d))
+			if d.Reason == "throttled" {
+				peers = append(peers, d.Peer)
+			}
+		}
+		return peers // newest first
+	}
+	wrong := func(login, peer string) {
+		_, _, err := svc.console.Login(ctx, login, "wrong password", peer)
+		require.ErrorIs(t, err, ErrBadLogin)
+	}
+	refused := func(login, peer string) {
+		_, _, err := svc.console.Login(ctx, login, testPassword, peer)
+		require.ErrorIs(t, err, ErrLoginThrottled)
+	}
+	for range LoginFailures {
+		wrong(fixtureAlice, "10.0.0.1")
+	}
+	for range 5 {
+		refused(fixtureAlice, "10.0.0.1")
+	}
+	require.Equal(t, []string{"10.0.0.1"}, throttledPeers(), "five refusals inside the minute: one row")
+	// Another peer, spent by failures of its own: its first refusal is its own row.
+	for range LoginFailures {
+		wrong("bob", "10.0.0.2")
+	}
+	refused("bob", "10.0.0.2")
+	require.Equal(t, []string{"10.0.0.2", "10.0.0.1"}, throttledPeers())
+	refused(fixtureAlice, "10.0.0.2")
+	refused("bob", "10.0.0.1")
+	require.Len(t, throttledPeers(), 2, "a refusal by keys refused in their windows already writes none")
+	// The windows end: a key that spends its failures again is refused in a new window, and its first
+	// refusal is a row again.
+	clock.at = clock.at.Add(loginWindow)
+	for range LoginFailures {
+		wrong(fixtureAlice, "10.0.0.1")
+	}
+	refused(fixtureAlice, "10.0.0.1")
+	require.Equal(t, []string{"10.0.0.1", "10.0.0.2", "10.0.0.1"}, throttledPeers(), "the first refusal of a new window writes again")
 }
 
 func TestLoginSessionAndLogout(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -17,7 +18,9 @@ import (
 
 // Audit records who did what to which concept, as a transaction of its own: the row alone, never inside another
 // write's. tokenID and bundleID may be empty; detail may be nil (an empty object then). A bundle that is gone
-// keeps its id on the row, its slug taken from the detail's `slug` when the row carries one.
+// keeps its id on the row, its slug taken from the detail's `slug` when the row carries one. The feed's readers
+// are woken for a row the change feed shows alone — an action of store.ChangeKinds: the row of another action,
+// a login's among them, is the audit log's own, and a reader woken for it would find no row of the feed.
 func (s *Store) Audit(ctx context.Context, tokenID, actor, action, bundleID, path string, detail json.RawMessage) error {
 	if len(detail) == 0 {
 		detail = json.RawMessage(`{}`)
@@ -51,7 +54,9 @@ func (s *Store) Audit(ctx context.Context, tokenID, actor, action, bundleID, pat
 	if err != nil {
 		return err
 	}
-	s.wakeFeed()
+	if slices.Contains(store.ChangeKinds(), action) {
+		s.wakeFeed()
+	}
 	return nil
 }
 

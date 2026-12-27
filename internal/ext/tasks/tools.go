@@ -56,8 +56,9 @@ var (
 	}
 	taskNoteTool = &gomcp.Tool{
 		Name: "task_note",
-		Description: "As you work, under your claim, leave a note on a task — where you stopped; task_claim's answer carries the newest notes. " +
-			"Refused while another token holds the task. Changes no status, writes no version; under your live lease it renews the lease.",
+		Description: "As you work, under your claim, leave a note — where you stopped; task_claim's answer carries the newest notes. " +
+			"Refused under another token's claim. Writes no status, no version; under your live lease it renews the lease. " +
+			"A note is 2000 characters at most; longer work is memory_store's.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskNoteSchema),
 	}
