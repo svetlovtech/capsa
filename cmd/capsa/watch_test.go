@@ -70,6 +70,11 @@ type watchDoor struct {
 	// base holds a file for the concept, as the door's text became it — and has a row in the feed.
 	files      []doorFile
 	fileRefuse map[string]int
+	// trash is the base's trash, the newest deletion first, as a test fills it: the listing answers it, a
+	// page of trashPage paths when one is set, else of the limit asked; trashAsks is what it was asked.
+	trash     []string
+	trashPage int
+	trashAsks []string
 }
 
 // doorFile is one request of the file's door as the stand read it.
@@ -233,6 +238,34 @@ func (d *watchDoor) hold(t *testing.T, files map[string]string, removed []string
 // after the cursor of the bundle named, and an archive of the base since the cursor. own, when set, is
 // the status both answer.
 func (d *watchDoor) storeSide(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/trash") {
+		// The listing of the trash, as the route answers it: a page of paths and the cursor of the page after
+		// it — here the index of the first row that page would hold.
+		d.mu.Lock()
+		trash, page := slices.Clone(d.trash), d.trashPage
+		d.trashAsks = append(d.trashAsks, r.URL.Query().Encode())
+		d.mu.Unlock()
+		if page <= 0 {
+			if page, _ = strconv.Atoi(r.URL.Query().Get("limit")); page <= 0 {
+				page = 100 // the route's own page when none is named
+			}
+		}
+		after, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+		if after < 0 || after > len(trash) {
+			after = len(trash)
+		}
+		end, next := min(after+page, len(trash)), ""
+		if end < len(trash) {
+			next = strconv.Itoa(end)
+		}
+		rows := make([]map[string]string, 0, end-after)
+		for _, p := range trash[after:end] {
+			rows = append(rows, map[string]string{"path": p})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"concepts": rows, "next_cursor": next})
+		return
+	}
 	if name, ok := strings.CutPrefix(r.URL.Path, "/api/v1/bundles/kb/concepts/"); ok {
 		d.mu.Lock()
 		data, version, there := "", 0, false
@@ -918,6 +951,75 @@ func TestWatchCarriesAPastATrashedFile(t *testing.T) {
 	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
 	st.close()
 	assert.Len(t, st.door.putsOf(), 1, "and nothing more through the concept's door")
+}
+
+// The door's answer names its first twenty kept-trashed paths and says how many more there are. The one it
+// leaves unnamed is met by the concept's door's 404 before a kept file that sorts after it: it is looked for
+// in the listing of the trash, page by page, and left there as a named one is — the kept file gets its
+// recovery, the pass saves its state, and the pass after is quiet. Without the lookup the unnamed file's
+// 404 ended the pass, at every pass again.
+func TestWatchCarriesAPastTwentyTrashedFiles(t *testing.T) {
+	st := syncSetup(t)
+	// Twenty-one files in the trash — a.md and b01.md … b20.md, so the unnamed one, the last in path order,
+	// is met before notes/b.md — beside notes/b.md, kept: the state lacks them all, as after a loss of the
+	// watch's state, and the listing of the trash answers ten paths at a time.
+	files := map[string]string{}
+	for i := range 20 {
+		files[fmt.Sprintf("b%02d.md", i+1)] = fmt.Sprintf("---\ntype: Document\n---\n# B%02d\n\nThe note %d.\n", i+1, i+1)
+	}
+	st.put(t, files)
+	trashed := make([]string, 1, len(files)+1)
+	trashed[0] = "a"
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		trashed = append(trashed, strings.TrimSuffix(name, ".md"))
+	}
+	data, err := os.ReadFile(st.statePath())
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc))
+	delete(doc["files"].(map[string]any), "notes/b.md")
+	for _, p := range trashed {
+		delete(doc["files"].(map[string]any), p+".md")
+	}
+	data, err = json.Marshal(doc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(st.statePath(), data, 0o600))
+	st.door.mu.Lock()
+	st.door.store["notes/b.md"] = byAgent
+	st.door.vers["notes/b.md"] = 1
+	for _, p := range trashed {
+		delete(st.door.store, p+".md")
+	}
+	st.door.trash, st.door.trashPage = trashed, 10
+	st.door.mu.Unlock()
+	named, err := json.Marshal(trashed[:20])
+	require.NoError(t, err)
+	st.door.document(func(int) string {
+		return fmt.Sprintf(`{"concepts":22,"created":0,"kept":1,"kept_trashed":21,"complete":true,"kept_trashed_paths":{"paths":%s,"more":1}}`, named)
+	})
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "1 kept (changed in capsa since the last import), 0 in conflict, 0 held by a live lease; "+
+		"21 left in the trash (deleted in capsa, and its file says what the concept stores)")
+	assert.Contains(t, out.stderr, "from the store 0 written, 1 conflicts, 0 left", "the kept file got its recovery")
+	assert.NotContains(t, out.stderr, "no longer holds", "the unnamed trashed file's 404 is no failure")
+	puts := st.door.putsOf()
+	require.Len(t, puts, 1, "the kept file alone goes through the concept's door")
+	assert.Equal(t, "notes/b.md", puts[0].name)
+	state, ok := stateOf(t, st.statePath())
+	require.True(t, ok, "the pass saved its state")
+	assert.Equal(t, append([]string{"a.md"}, append(slices.Sorted(maps.Keys(files)), "notes/b.md")...), watchKeys(state.Files),
+		"every file's place is written")
+
+	// The pass after: every file is known to the store as it stands, nothing is sent, and the trash is not
+	// listed again.
+	st.door.document(nil)
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 22 unchanged, 0 failed, ")
+	st.close()
+	assert.Len(t, st.door.putsOf(), 1, "and nothing more through the concept's door")
+	assert.Equal(t, []string{"", "cursor=10", "cursor=20"}, st.door.trashAsks, "the listing was walked once, to its end")
 }
 
 // watchOf is a watch of the stand's folder against its door, run by a test a pass at a time.
