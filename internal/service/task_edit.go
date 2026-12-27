@@ -13,7 +13,7 @@ import (
 // The editor of a task: the form as it opens and the save that writes it back. The save is a
 // write like every concept's, and a claimed task is its holder's alone to write.
 // TaskForm is the card's editor as it opens: the task's fields and the version they were read at — the save sends that version back.
-type taskForm struct {
+type TaskForm struct {
 	Path        string   `json:"path"`
 	Title       string   `json:"title"`
 	Description string   `json:"description"`
@@ -27,7 +27,7 @@ type taskForm struct {
 
 // TaskForm answers what the editor of a card shows: one read of the task
 // and one of its dependencies. The body is content: the route is the admin API's.
-func (s *Service) TaskForm(ctx context.Context, tok *store.Token, slug, conceptPath string) (*taskForm, error) {
+func (s *Service) TaskForm(ctx context.Context, tok *store.Token, slug, conceptPath string) (*TaskForm, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func (s *Service) TaskForm(ctx context.Context, tok *store.Token, slug, conceptP
 	if err != nil {
 		return nil, wrap("list dependencies", err)
 	}
-	f := &taskForm{Path: c.Path, Title: c.Title, Description: c.Description, Body: strings.TrimSpace(c.Body), Status: okf.TaskStatusOf(c.Status), Version: c.Version, DependsOn: []string{}}
+	f := &TaskForm{Path: c.Path, Title: c.Title, Description: c.Description, Body: strings.TrimSpace(c.Body), Status: okf.TaskStatusOf(c.Status), Version: c.Version, DependsOn: []string{}}
 	for _, d := range deps {
 		if d.SrcPath == c.Path {
 			f.DependsOn = append(f.DependsOn, d.DstPath)

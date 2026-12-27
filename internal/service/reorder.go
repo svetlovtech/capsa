@@ -21,7 +21,7 @@ type ReorderInput struct {
 }
 
 // ReorderResult is a reorder's answer: the rank the task has now, and how many tasks of its column were renumbered to make room.
-type reorderResult struct {
+type ReorderResult struct {
 	Rank       int64 `json:"rank"`
 	Renumbered int   `json:"renumbered"`
 }
@@ -38,12 +38,12 @@ const rankStep = 10_000
 // row of the feed for a renumbered task, and the reorder's own row carries
 // the count. The reorder is one guarded set of the property under the lease
 // rule: another token's lease refuses it with ErrLeaseHeld. No version, no content.
-func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*reorderResult, error) {
+func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	run := func(ctx context.Context, b *store.Bundle, repo store.Store) (*reorderResult, error) {
+	run := func(ctx context.Context, b *store.Bundle, repo store.Store) (*ReorderResult, error) {
 		c, err := s.task(ctx, repo, b, conceptPath)
 		if err != nil {
 			return nil, err
@@ -68,7 +68,7 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 		if err := s.setTaskRank(ctx, repo, tok, b, c, target, extra); err != nil {
 			return nil, err
 		}
-		return &reorderResult{Rank: target, Renumbered: renumbered}, nil
+		return &ReorderResult{Rank: target, Renumbered: renumbered}, nil
 	}
 	// A reorder that waited for a move of the base is made again in the base's database.
 	out, err := run(ctx, b, repo)

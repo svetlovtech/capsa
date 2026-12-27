@@ -38,7 +38,7 @@ type actorCount struct {
 }
 
 // ChangeDays is the change feed counted by day: what the console draws as a row a kind with time across.
-type changeDays struct {
+type ChangeDays struct {
 	From   string       `json:"from"`
 	Days   []changeDay  `json:"days"`
 	Kinds  []string     `json:"kinds"`
@@ -104,7 +104,7 @@ type tokenCount struct {
 // oldest first, the empty days among them. Bundles and Tokens are the busiest first, the named rows at most
 // PulseBundles and pulseActors, and one last row summing the rest when more stand. A row that searched every
 // bundle is in the count of an unrestricted token alone.
-type queryHours struct {
+type QueryHours struct {
 	From    string        `json:"from"`
 	Cells   []hourCell    `json:"cells"`
 	Hours   []hourLine    `json:"hours"`
@@ -151,7 +151,7 @@ func pulseWindow(tok *store.Token, days int, now time.Time) (bundleIDs []string,
 // ChangesByDay counts the change feed by day and by kind from the window's first day to today, in
 // the token's bundles; the window is taken against now, the caller's clock. Days is oldest first, the
 // empty days among them. When the window holds more rows than the walk reads, Cut is true and the rows are the newest.
-func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, now time.Time) (*changeDays, error) {
+func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, now time.Time) (*ChangeDays, error) {
 	bundleIDs, since, n, err := pulseWindow(tok, days, now)
 	if err != nil {
 		return nil, err
@@ -246,11 +246,11 @@ func newestFirst(a, b store.ChangeTick) int { return b.At.Compare(a.At) }
 // countChanges is the feed's ticks counted: the days of the window laid out first, oldest first,
 // the empty days among them; a day by its kinds, in the feed's order; who wrote, the busiest first,
 // PulseActors at most. A tick of a day the window does not hold is not drawn, and is counted all the same.
-func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *changeDays {
+func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *ChangeDays {
 	// The clamp is read here and again in the window. Here it is the allocation's own: the slices are sized by
 	// n, whatever a caller passes.
 	n = clampDays(n)
-	out := &changeDays{
+	out := &ChangeDays{
 		From:  since.Format(pulseDay),
 		Days:  make([]changeDay, n),
 		Kinds: []string{},
@@ -304,7 +304,7 @@ func busiestActors(actors map[string]int) []actorCount {
 // of the day, and the latency of the window whole, as the three lists of the window's searches — a day, a
 // bundle, a token — all from the one walk. Cells is 7 × 24, the weekday first; Hours is the 24 lines under the
 // heat map. Cut and Oldest are as in ChangesByDay, and say of the three lists what they say of the heat map.
-func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int, now time.Time) (*queryHours, error) {
+func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int, now time.Time) (*QueryHours, error) {
 	bundleIDs, since, n, err := pulseWindow(tok, days, now)
 	if err != nil {
 		return nil, err
@@ -333,11 +333,11 @@ func oneMore(c nameCount, empty bool) nameCount {
 // make the window's three lists, in the one walk: the searches a day — the nearest rank over a day's latencies
 // alone — and, by bundle and by token, the busiest first. A tick of a day the window does not hold is in no
 // day's row, and is in the heat map and the two lists all the same.
-func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *queryHours {
+func countQueries(ticks []store.QueryTick, since time.Time, n int, cut bool) *QueryHours {
 	// The clamp is read here and again in the window. Here it is the allocation's own: the slices are sized by
 	// n, whatever a caller passes.
 	n = clampDays(n)
-	out := &queryHours{
+	out := &QueryHours{
 		From:    since.Format(pulseDay),
 		Cells:   make([]hourCell, 7*24),
 		Days:    make([]queryDay, n),

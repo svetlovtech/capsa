@@ -94,7 +94,7 @@ func TestReorderTask(t *testing.T) {
 	for i, r := range []int64{100, 200, 300} {
 		res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[i], ReorderInput{Rank: new(r)})
 		require.NoError(t, err)
-		assert.Equal(t, reorderResult{Rank: r}, *res, "a rank given is taken as it is")
+		assert.Equal(t, ReorderResult{Rank: r}, *res, "a rank given is taken as it is")
 	}
 	before := version(p[2])
 	_, err := f.svc.ReorderTask(ctx, writer, f.slug, p[2], ReorderInput{Rank: new(int64(50))})

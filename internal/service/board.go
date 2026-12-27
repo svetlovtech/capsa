@@ -59,7 +59,7 @@ func leaseRunningOut(length time.Duration) time.Duration {
 }
 
 // TaskBoard is every lane of a bundle's board in one answer.
-type taskBoard struct {
+type TaskBoard struct {
 	Bundle string      `json:"bundle"`
 	Lanes  []boardLane `json:"lanes"`
 	// Total is every task of the bundle.
@@ -126,7 +126,7 @@ type boardDep struct {
 // cards (0: the default page) in the board's order. A lane's count is had by counting its tasks: a
 // counter is a conflict under parallel writers. A bundle the token may not read answers
 // ErrNoBundle, like an unknown one.
-func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, limit int) (*taskBoard, error) {
+func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, limit int) (*TaskBoard, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ type boardTask struct {
 // boardOf is the board of a bundle's tasks from its listing. The reads are the bundle's leases,
 // the dependencies of the open and the in-progress tasks (whose lane depends on them) and the
 // journals of the cards shown.
-func (s *Service) boardOf(ctx context.Context, repo store.Store, b *store.Bundle, rows []store.TypedConcept, limit int) (*taskBoard, error) {
+func (s *Service) boardOf(ctx context.Context, repo store.Store, b *store.Bundle, rows []store.TypedConcept, limit int) (*TaskBoard, error) {
 	leases, err := repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
 		return nil, wrap("list task leases", err)
@@ -180,7 +180,7 @@ func (s *Service) boardOf(ctx context.Context, repo store.Store, b *store.Bundle
 	}
 	now := time.Now()
 	groups := laneTasks(rows, deps, leases, now)
-	board := &taskBoard{Bundle: b.Slug, Total: len(rows), Lanes: make([]boardLane, len(boardLanes))}
+	board := &TaskBoard{Bundle: b.Slug, Total: len(rows), Lanes: make([]boardLane, len(boardLanes))}
 	var shown []boardTask
 	for i := range boardLanes {
 		group := groups[i][:min(len(groups[i]), limit)]
@@ -369,7 +369,7 @@ func attentionCount(group []boardTask) *AttentionCount {
 }
 
 // boardCards fills the lanes' pages from the cards shown, in the lanes' order.
-func boardCards(board *taskBoard, titles map[string]string, shown []boardTask, counts map[int64]int, last map[int64]store.TaskNote) {
+func boardCards(board *TaskBoard, titles map[string]string, shown []boardTask, counts map[int64]int, last map[int64]store.TaskNote) {
 	for i := range shown {
 		t := shown[i]
 		card := boardCard{TaskView: t.view, Lane: t.lane, Reason: t.reason, Health: t.health, WaitsFor: []boardDep{}}

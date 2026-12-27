@@ -174,7 +174,7 @@ to the database) → PostgreSQL.
 
 ## 2. Commands
 
-Run from the repo root. Tests come in three kinds (§5, rule 8). A skip is not a
+Run from the repo root. Tests come in four kinds (§5, rule 8). A skip is not a
 pass: a list run without a server skips the tests that need one.
 
 ```bash
@@ -470,14 +470,22 @@ agent's run has ended — a clean tree proves nothing about a running one.
      database; never `t.Parallel()`; the package carries
      `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. Without a server
      (§2) it skips, and a skip is not a pass.
+   - Live — the end-to-end test over a server the run starts and stops:
+     `make smoke` (the `smoke` job of `ci.yml`: doctor, serve, tokens, import,
+     an MCP search, export, revoke). A script, not a Go test; its first
+     failure ends the run.
    - Over private material — skips without it, on purpose (`X1_KEPT_DIR`,
      `X1_QUESTIONS`): such a test never runs on a runner and never carries the
      material.
 
-   In every kind: `-race`, testify, table-driven; no network beyond the loopback
-   a test's own server listens on; no timing a slow machine can break (a test
-   that measures an interval runs on a server of its own and says so in a
-   comment); no randomness; a flaky test is rewritten or removed, never skipped.
+   In every kind of Go test: `-race`, testify, table-driven; no network beyond
+   the loopback a test's own server listens on; no timing a slow machine can
+   break (a test that measures an interval runs on a server of its own and says
+   so in a comment); no randomness; a flaky test is rewritten or removed, never
+   skipped. The one exception is CI's own: the three platform legs
+   (`cli-platforms` in `ci.yml`) test without `-race`, built as the release
+   builds them — `CGO_ENABLED=0`, and the race detector needs cgo; Linux under
+   `-race` is the Test job.
    A new test is a unit test unless it checks the server's answer, and the kinds
    are never mixed in one test.
 9. **Keep the docs in step** with every flag, variable, tool or route: README,

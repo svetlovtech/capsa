@@ -157,7 +157,7 @@ func TestPulseWindowLatencyIsTheNearestRankOverEverySearch(t *testing.T) {
 	assert.Equal(t, hourLine{Hour: 0}, hours.Hours[0], "an hour nothing fell in is zero")
 
 	none := countQueries(nil, since, 3, false)
-	assert.Equal(t, &queryHours{From: since.Format(pulseDay), Cells: none.Cells, Hours: none.Hours, Days: none.Days,
+	assert.Equal(t, &QueryHours{From: since.Format(pulseDay), Cells: none.Cells, Hours: none.Hours, Days: none.Days,
 		Bundles: []bundleCount{}, Tokens: []tokenCount{}}, none, "no search: everything at zero, and the count says why")
 	assert.Equal(t, []queryDay{{Day: "2026-11-01"}, {Day: "2026-11-02"}, {Day: "2026-11-03"}}, none.Days)
 }
@@ -208,7 +208,7 @@ func TestPulseDaysAndNamesAreCountedAlone(t *testing.T) {
 }
 
 // sumDays adds one figure of the window's days up.
-func sumDays(hours *queryHours, f func(queryDay) int) int {
+func sumDays(hours *QueryHours, f func(queryDay) int) int {
 	sum := 0
 	for _, d := range hours.Days {
 		sum += f(d)
@@ -396,7 +396,7 @@ func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
 }
 
 // sumHours adds one figure of the 24 lines up.
-func sumHours(hours *queryHours, f func(hourLine) int) int {
+func sumHours(hours *QueryHours, f func(hourLine) int) int {
 	sum := 0
 	for _, l := range hours.Hours {
 		sum += f(l)

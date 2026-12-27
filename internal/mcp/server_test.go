@@ -1501,7 +1501,7 @@ func TestTaskTools(t *testing.T) {
 	done := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`)
 	assert.Equal(t, "done", done[keyStatus])
 	assert.EqualValues(t, 3, done[keyVersion])
-	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`), "not claimed by this token")
+	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`), "has no claim of this token")
 	// The dependency done, the second task is ready; claimed and failed.
 	list = e.must(toolTaskList, `{"bundle":"ops","status":"open"}`)
 	assert.Equal(t, true, list[keyTasks].([]any)[0].(map[string]any)["ready"])

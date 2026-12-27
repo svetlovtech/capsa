@@ -255,7 +255,7 @@ func TestTaskBoardNamesTheLaneOfEveryCard(t *testing.T) {
 	assert.Equal(t, []bool{true, false, false, true, true}, moreOf(board))
 }
 
-func laneNames(board *taskBoard) []string {
+func laneNames(board *TaskBoard) []string {
 	out := make([]string, 0, len(board.Lanes))
 	for _, l := range board.Lanes {
 		out = append(out, l.Lane)
@@ -263,7 +263,7 @@ func laneNames(board *taskBoard) []string {
 	return out
 }
 
-func moreOf(board *taskBoard) []bool {
+func moreOf(board *TaskBoard) []bool {
 	out := make([]bool, 0, len(board.Lanes))
 	for _, l := range board.Lanes {
 		out = append(out, l.More)

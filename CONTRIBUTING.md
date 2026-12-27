@@ -45,7 +45,7 @@ go vet ./...
 
 ## Tests
 
-The kinds — unit, with the test server, over private material — each
+The kinds — unit, with the test server, live, over private material — each
 said by what it calls: [AGENTS.md](AGENTS.md) §5, rule 8.
 
 ```bash
@@ -147,10 +147,12 @@ closes on merge.
      amd64 and arm64: build again with that `GOOS` and `GOARCH`.
    - `cli-platforms` — the packages that need no server, tested on Windows,
      macOS and Linux as the release builds them, under the same
-     `-timeout 15m` (what needs a server, or what cannot stand on that
-     system's filesystem, skips there and is counted, never passed): the
-     runner names the test — make it skip by what it calls, or move it to a
-     package that needs a server.
+     `-timeout 15m` and without `-race` (`CGO_ENABLED=0`, and the race
+     detector needs cgo; Linux under `-race` is the `test` job — the one
+     exception AGENTS.md's rule 8 names; what needs a server, or what cannot
+     stand on that system's filesystem, skips there and is counted, never
+     passed): the runner names the test — make it skip by what it calls, or
+     move it to a package that needs a server.
    - `smoke` — the binary built and run end to end against a throwaway
      container (`scripts/smoke.sh`): run `make smoke`.
    - `scripts` — shellcheck over `scripts/*.sh` at every severity: fix the
