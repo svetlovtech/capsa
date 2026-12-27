@@ -325,6 +325,9 @@ concept, the bundle's own record, a link that became an edge; a run that
 changed nothing writes no row and ends with the relink's last request awaited.
 A concept's unchanged put is the other way: it writes its row, whose detail
 says nothing changed, and the feed hides it (`audit_write.go`: `detailChanged`).
+An unchanged put of a connection asset whose asset state and listing mark are
+unchanged writes no row at all: the unchanged lane skips the row there
+(`concepts_write.go`, `renewAsset`).
 A writer with no token of its own (the CLI's `systemToken`, an
 import) holds no lease, so any live lease refuses its write (`writeConcept` sets
 that rule; an import counts what it leaves as `claimed_left` and exits 0); a
@@ -369,8 +372,10 @@ in `docs/roles.md`: `TestTheMatrixOfRights` refuses a route without one. A plugi
 applied by the ledger at a start. A file that is applied is never edited: the
 ledger refuses a changed one. An index that exists with another definition is
 refused, never dropped: that is a person's decision, and `capsa doctor` names
-it. The one exception is the vector index: it is dropped and built again at
-every start, at the provider's width (`internal/store/postgres/search_vector.go`).
+it. The one exception is the vector index: when the database has none at the
+provider's width it is dropped and built again at that width, and a start that
+finds it there changes nothing — with no width configured, nothing is built
+(`ensureVectorIndex`, `internal/store/postgres/search_vector.go`).
 
 **Add a property that holds content.** Only `internal/store/postgres` reads or
 writes it: the column, plaintext, in the one place the row is written and in the
@@ -531,7 +536,7 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   database whose storage has fsync off, the console's rows of the plugins that
   could not be read (the defaults named). A server that does not answer, and an
   index that exists with another definition — the vector index excepted: it is
-  built again at every start, at the provider's width —, are failures: `ready: false`.
+  built again when none of the provider's width stands —, are failures: `ready: false`.
 - With `CAPSA_FTS_NORM=0` a word is matched whole: no prefix, no stemming
   (`backend` finds `backend_runet_ip`). Under the default a Russian word or an
   English word is
