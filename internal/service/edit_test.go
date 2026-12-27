@@ -767,6 +767,11 @@ func TestEditConceptOperations(t *testing.T) {
 	// Nothing can be replaced in a body without headings, and the error says so.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: "Anything", Content: "x"})
 	require.EqualError(t, err, `capsa: section not found: "Anything"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`)
+	// An edit that names no section names its forms, whatever it carried: a replace's text, an append, a delete or a rename.
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Content: "x"})
+	require.EqualError(t, err, "capsa: invalid section: section names the heading to edit — a replace carries its new text in content, a new section is append: true with its heading and text, a delete is delete: true and a rename is rename: the new heading, neither taking content")
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Delete: true})
+	require.EqualError(t, err, "capsa: invalid section: section names the heading to edit — a replace carries its new text in content, a new section is append: true with its heading and text, a delete is delete: true and a rename is rename: the new heading, neither taking content")
 	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: fixtureNotes, Content: "Appended.", Append: true})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: Note\n---\nJust a paragraph.\n\n# Notes\n\nAppended.\n", v.Content)

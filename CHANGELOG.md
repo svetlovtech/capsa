@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Changed
+
+- **internal** — the exported names that only their own package reads are unexported: 396 names in 31 packages under `internal/` and the root — 39 functions, 20 methods, 124 types, 143 constants and 71 variables (`internal/service` 153, `internal/eval` 103, `internal/store/postgres` 27, the rest from one to twelve) — the leading capital to the small letter and nothing else moved. A name another package reads or is embedded by a type it reads, a test of another package uses, a standard library's type implements through a package's own interface, a field of its receiver is spelled as, the plugin contract's page names as a plugin's own, or a linter asks a parameter of once the function is the package's alone stays exported.
+
+
+## [0.11.0] - 2026-12-27
+
+A minor release on 0.10.0: a task's addressee answers with a receipt — seen, or declined with a reason (`x-capsa-receipt`, and the linter's `CAPSA-W014` on one written wrong) —, `task_list` names the tasks of no addressee, a note by the holder renews the lease, and a reason of a review carries the rule's name beside its id; a missing target names where its links stand and a frontmatter that does not parse says why; Graph and Replay share a sky derived from the base name; the OpenAPI document describes the admin door; the `console` job runs the console's own tests and the suite's timeout is chosen. The fixes: an import leaves in the trash a concept a delete put there, `memory_edit`'s append takes its own heading line and its retry is the no-op it is, `task_claim` takes its two forms as a client sends them, a throttled login writes one audit row a window, and a concept restored from the trash gets the store's words before it is searched.
+
 ### Added
 
 - **api** — the OpenAPI document (`docs/api/openapi.yaml`) describes the admin door too: a line of the table of routes that carries a document is an operation under `/api/admin` beside its twin under `/api/v1`, with `x-scope` (the scope a bearer is held to), `x-session-scope` (the scope the cookie of the console's login is held to) and `x-owner` on a line of an owner of a base; the operations of the admin door take `bearerAuth` or `sessionCookie` and their ids begin with `admin-`. `TestOpenAPIDocumentNamesEveryRouteOfTheAdminDoor` holds the document to both doors and names the lines without a document, each with its reason — a body declared inside the handler, a map made on the spot, a plugin's console row — which `docs/api.md` lists by resource with the scope each stands behind.
@@ -14,7 +23,6 @@
 
 ### Changed
 
-- **internal** — the exported names that only their own package reads are unexported: 396 names in 31 packages under `internal/` and the root — 39 functions, 20 methods, 124 types, 143 constants and 71 variables (`internal/service` 153, `internal/eval` 103, `internal/store/postgres` 27, the rest from one to twelve) — the leading capital to the small letter and nothing else moved. A name another package reads or is embedded by a type it reads, a test of another package uses, a standard library's type implements through a package's own interface, a field of its receiver is spelled as, the plugin contract's page names as a plugin's own, or a linter asks a parameter of once the function is the package's alone stays exported.
 - **tree** — six helpers only the tests of their own package called are the tests' now: `WrapAdmin` and `LoopbackOnly` of `internal/bearer`, `SearchAnswer` of `internal/mcp`, `ReviewPlaceOf` of `internal/service`, `WithClient` of `internal/updatecheck` and `ByName` of `internal/mcp/hub` move into a `_test.go` of their package, unexported, their callers with them. Eight that the tests of other packages call stay exported, their godoc saying the tests are their door: `SetHomeLookup` and `LoadConfig`, `NewPass`, `Backup`, `WithClock`, and the registry's `Register`, `Unregister` and `Extension`. No behaviour changes.
 - **fetch** — the list of trusted proxies and its parser (`TrustedProxies`, `ParseTrustedProxies`) stand in `internal/httpx`, a leaf: the login's throttle (`CAPSA_TRUSTED_PROXIES`) and the fetch's allow-list (`CAPSA_FETCH_ALLOW`) read them from there, and `internal/fetch` imports the gate of the doors (`internal/bearer`) no more. No behaviour changes: the list's grammar, its errors and its answers are as they were.
 - **service** — PBKDF2's count is a variable: the tests of `internal/service` lower it in their `TestMain` (to 1,000) and one test pins at 600,000 with the format of a hash made under it; the tests of `internal/api` make their users' stored hashes name 1,000, the count the service reads from the string, so a sign-in costs milliseconds. No product file writes the count, and no setting, environment variable or flag reaches it. The documents keep 600,000. No behaviour changes.
@@ -42,6 +50,7 @@
 - **lint** — a URL the linter asks (`CAPSA-W010`, `--check-urls`) is asked under the caller's context: `okf.LintBundleWithContext` ends every ask in flight when the context ends, asks none after it and reports nothing of the rule — a lint, an import or a command that is interrupted no longer leaves its probes waiting for their own ten seconds; `okf.LintBundle` is the lint under no caller's context, as it was. The findings of the whole tree the gate's `new-from-rev` hid are cleared in the packages the run names: two stale `nolint` directives, `(route).of`'s one value, the gosec findings and the Google Drive source's grant error, each by a directive with its reason.
 - **docs** — `docs/plugins-contract.md` names every seam by its file and its function, never by a line number of an older tree: the §0 passage's numbers, the tables' ranges and §5's are gone, the two clauses of «What does not» whose seams have since landed leave the paragraph, the tasks' routes' cell counts the thirteen `OnBoth` the file has, and the fragments `documents_seams_test.go` reads carry the functions' names in place of the numbers.
 - **tasks** — a refusal of `task_update` names the claim's state and the next step: a task no lease of this token holds answers `<bundle>/<path> has no claim of this token (never claimed, released, or run out); task_claim <bundle>/<path>, then repeat the call with the same token`, and a task another token's lease holds names the holder's way after its sentence — `its holder renews or releases it; task_claim takes the task once the lease runs out`. The server's instructions say in the task's rule that a claim is the token's that made it and runs out at `lease_expires_at`: `task_note` and `task_update` under the same token, `task_claim` again before it runs out. No behaviour changes: the transitions, the leases and the service's own errors are as they were.
+- **mcp** — a refused edit names its form with its keys: the two refusals of `memory_edit` (a delete or a rename that carries content, a replace without text) say what to send instead — a delete is section + delete: true, a rename is section + rename: the new heading; a replace is section (the heading as memory_get's outline shows it) + content (the section's whole new text); a new section is append: true, its heading in section, its text in content — and the service's refusal of an edit that names no section, the one the HTTP door answers as the service wrote it, names the section first and every form: a replace, a new section, a delete, a rename. No behaviour changes: the five forms and the schema stand.
 
 ## [0.10.0] - 2026-12-26
 
@@ -874,7 +883,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/svetlovtech/capsa/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/svetlovtech/capsa/compare/v0.8.0...v0.10.0
 [0.8.0]: https://github.com/svetlovtech/capsa/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/svetlovtech/capsa/compare/v0.7.0...v0.7.1
