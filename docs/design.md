@@ -489,10 +489,13 @@ route has two meanings: with `superseded_by` it deprecates, as `memory_deprecate
 does — the document stays, readable, and a value left empty means no
 replacement; without the parameter it puts the document in the trash and
 answers 204. Before, the route deprecated with no replacement; the documents
-deleted that way are gone for good — nothing was kept to bring back. An import writes the
-file of a document in the trash as any file — the same content as a changed
-one — and the document is live again; the export of a base carries none of
-them, so a base with nothing in its trash exports as it did. `POST
+deleted that way are gone for good — nothing was kept to bring back. An
+import of a file that changed writes it as any file, and the document is
+live again; a file unchanged since its import leaves the document in the
+trash — a delete in capsa is a decision a directory synced from files does
+not take away in silence, and the import counts it `kept_trashed`. The
+export of a base carries none of them, so a base with nothing in its trash
+exports as it did. `POST
 /bundles/{slug}/restore/{path}` brings one back on both HTTP doors. Nothing
 purges the trash yet.
 

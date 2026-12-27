@@ -512,13 +512,24 @@ func answered(slug string, err error) error {
 }
 
 // doorNote is the door's account, by counts, of the files it did not store as the folder has them. The
-// route's document carries counts and never a path, so a count is all a client can name.
+// route's document carries counts and never a path, so a count is all a client can name. A file left in
+// the trash is apart: the store holds it as the folder has it, and the delete in capsa stands.
 func doorNote(st *service.ImportStats) string {
-	if st.Kept+st.Conflicts+st.ClaimedLeft == 0 {
+	if st.Kept+st.Conflicts+st.ClaimedLeft+st.KeptTrashed == 0 {
 		return ""
 	}
-	return fmt.Sprintf("the store did not take them as the folder has them: %d kept (changed in capsa since the last import), "+
-		"%d in conflict, %d held by a live lease", st.Kept, st.Conflicts, st.ClaimedLeft)
+	note := ""
+	if st.Kept+st.Conflicts+st.ClaimedLeft > 0 {
+		note = fmt.Sprintf("the store did not take them as the folder has them: %d kept (changed in capsa since the last import), "+
+			"%d in conflict, %d held by a live lease", st.Kept, st.Conflicts, st.ClaimedLeft)
+	}
+	if st.KeptTrashed > 0 {
+		if note != "" {
+			note += "; "
+		}
+		note += fmt.Sprintf("%d left in the trash (deleted in capsa, and its file unchanged since the import)", st.KeptTrashed)
+	}
+	return note
 }
 
 // save writes the state after a pass that succeeded; a state not written is a pass that did not.
@@ -857,7 +868,9 @@ X.<ext>, the extension by the bytes. A file of yours under that name is never wr
 left, counted, and goes to the store by the file's door — and a source you let go is not brought back. A
 files/<sha256> the folder holds, as an export writes one, is the source itself: nothing is written beside
 it. A concept deleted in the store keeps its file, and with --prune takes it to
-.trash/ — made when absent, never erased; its source stays, it is your file. With no state file the first
+.trash/ — made when absent, never erased; its source stays, it is your file. A delete is not undone in
+silence: a file unchanged since its import leaves the concept in the trash, and the door counts it
+kept_trashed; a file you change brings the concept back. With no state file the first
 pass is a whole export, compared file by file, and brings every Document as its text beside its source —
 and so is a pass after the base moved into a database of its own: the export's
 door refuses every cursor below the move, and the watch asks the export whole.

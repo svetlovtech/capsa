@@ -32,7 +32,7 @@ type ImportBase struct {
 type StoredConcept struct {
 	ID   int64
 	Hash string
-	// Trashed says the concept stands in the trash: a file of its path is
-	// written, whatever it says, and the concept is live again.
+	// Trashed says the concept stands in the trash: a write of what it holds makes it live again, and the
+	// import sends a file of its path only when the file changed.
 	Trashed bool
 }

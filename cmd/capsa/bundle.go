@@ -29,7 +29,9 @@ The manifest of the bundle, capsa's keys in the frontmatter of its root index.md
 x-capsa-write), is kept in the bundle's settings: the last import's file says what it is.
 
 A file is not stored over a change made in capsa since the last import: the import counts it kept when
-the file did not change, a conflict when it did. --yes takes the files of a conflict.
+the file did not change, a conflict when it did. --yes takes the files of a conflict. A concept in the
+trash stays there while its file is unchanged since its import (kept_trashed): a delete is not undone in
+silence, and a file that changed brings the concept back.
 
 With a server named the import goes to that server (/api/v1): the same flags, the same document.
 The door is read as capsa mcp reads it: the process's environment first, else an env file, and the

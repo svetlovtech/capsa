@@ -847,6 +847,30 @@ func TestWatchSaysWhatTheDoorLeft(t *testing.T) {
 	assert.Equal(t, []string{"a.md"}, watchKeys(state.Files))
 }
 
+// A concept the store holds in the trash is not brought back by a pass: its file, unchanged since the
+// import, is left there by the import's door — the pass counts it kept_trashed, is no failure, and says so;
+// the state holds the file as the store stands it, so the pass after sends nothing. Only a changed file
+// goes again, and brings the concept back.
+func TestWatchLeavesADeletedConceptInTheTrash(t *testing.T) {
+	st := watchSetup(t)
+	st.door.document(func(int) string {
+		return `{"concepts":2,"created":0,"unchanged":1,"kept_trashed":1,"complete":true}`
+	})
+	code, out := runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 1 left in the trash (deleted in capsa, and its file unchanged since the import)\n")
+	assert.Contains(t, out.stderr, "watch kb: 2 sent, 0 unchanged, 0 failed, ", "a file left in the trash is no failed one")
+
+	// The pass after: the file is known to the store as it stands, and nothing is sent.
+	code, out = runArgs(t, "watch", "--dir", st.dir, "--slug", "kb", "--once")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Contains(t, out.stderr, "watch kb: 0 sent, 2 unchanged, 0 failed, ")
+	assert.NotContains(t, out.stderr, "trash", "the door was not asked, and says nothing")
+	st.close()
+	hits, _, _ := st.door.kept()
+	assert.Equal(t, 1, hits, "one archive: the pass after sends nothing")
+}
+
 // watchOf is a watch of the stand's folder against its door, run by a test a pass at a time.
 func (st *watchStand) watchOf(t *testing.T, prune bool, from string) *watch {
 	t.Helper()

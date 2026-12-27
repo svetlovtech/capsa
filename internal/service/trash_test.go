@@ -13,8 +13,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// A file whose concept the prune put in the trash is written by the next import, the same file as a changed
-// one: the concept is live again, at a new version. The plan of that import counts it an update, never unchanged.
+// A concept the prune put in the trash stays there while its file says what it stores: a delete in capsa is a
+// decision an import does not undo in silence. The plan counts the file kept_trashed and the import the same,
+// and the import writes nothing — no version, no row. A file that changed brings the concept back: an update.
 func TestImportBringsAFileOfTheTrashBack(t *testing.T) {
 	f := newServiceFixture(t)
 	reader := token(t, f.svc, store.ScopeRead)
@@ -30,20 +31,44 @@ func TestImportBringsAFileOfTheTrashBack(t *testing.T) {
 	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
 	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash")
 
-	// The file comes back as it was: the plan says updated, the import writes it, and the concept is live.
+	// The file comes back as it was: the delete stands. The plan and the import count it the same way, and
+	// the import writes nothing — no version, no row.
 	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(noteAt(1)), 0o600))
-	plan, err := f.svc.PlanImport(t.Context(), root, "kb", ImportOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, []string{notePath(1)}, plan.Paths.Updated.Paths, "a file of the trash is an update, whatever it says")
+	rows := len(auditEntries(t, f.repo))
+	plan := planned(t, f, root, ImportOptions{})
+	assert.Equal(t, []string{notePath(1)}, plan.Paths.KeptTrashed.Paths, "an unchanged file leaves the trash alone")
+	assert.Equal(t, 1, plan.KeptTrashed)
+	assert.Equal(t, []string{}, plan.Paths.Updated.Paths, "nothing is an update")
 	assert.Equal(t, []string{notePath(0)}, plan.Paths.Unchanged.Paths, "the other file says what its concept stores")
-	assert.Equal(t, 1, plan.Updated)
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "still in the trash")
+	page, err := f.svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Concepts, 1)
+	assert.Equal(t, 1, page.Concepts[0].Version, "no version is added")
+	assert.Len(t, auditEntries(t, f.repo), rows, "no row: the import changed nothing")
+
+	// A file absent from the directory leaves the trash alone too: the prune is the person's, by its flag.
+	require.NoError(t, os.Remove(filepath.Join(root, notePath(1)+".md")))
 	st, err := f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, st.Updated)
+	assert.Zero(t, st.KeptTrashed, "the file is not there to be left")
+	_, err = f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
+	assert.ErrorIs(t, err, store.ErrNotFound, "in the trash, with its file gone")
+
+	// The file changed: the person's change brings the concept back — an update, its row written.
+	changed := noteAt(1) + "Changed on purpose.\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, notePath(1)+".md"), []byte(changed), 0o600))
+	rows = len(auditEntries(t, f.repo))
+	plan = planned(t, f, root, ImportOptions{})
+	assert.Equal(t, []string{notePath(1)}, plan.Paths.Updated.Paths, "a changed file brings a concept out of the trash")
+	assert.Equal(t, []string{}, plan.Paths.KeptTrashed.Paths)
+	assert.Equal(t, 1, plan.Updated)
 	v, err := f.svc.GetConcept(t.Context(), reader, "kb", notePath(1))
 	require.NoError(t, err, "live again")
 	assert.Equal(t, 2, v.Version)
-	assert.Contains(t, v.Content, "Text 001.")
+	assert.Contains(t, v.Content, "Changed on purpose.")
+	assert.Len(t, auditEntries(t, f.repo), rows+1, "the import's row: the run changed something")
 	// A prune with the file back among the directory's takes nothing.
 	_, err = f.svc.ImportBundleWith(t.Context(), "import", root, "kb", ImportOptions{Prune: true})
 	require.NoError(t, err)

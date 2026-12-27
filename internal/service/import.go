@@ -35,6 +35,9 @@ type ImportStats struct {
 	// Kept is how many files were not stored: the stored concept changed since the last import and the file
 	// did not, so what capsa holds stands.
 	Kept int `json:"kept,omitempty"`
+	// KeptTrashed is how many files were not stored: their concepts are in the trash and the files say what
+	// they store, so the delete stands. A file that changed brings its concept back, and counts as an update.
+	KeptTrashed int `json:"kept_trashed,omitempty"`
 	// Conflicts is how many files were not stored: the stored concept changed since the last import by
 	// another way and the file did too, or no import wrote it. Yes takes them (TakenConflicts).
 	Conflicts int `json:"conflicts,omitempty"`
@@ -476,6 +479,10 @@ const (
 	keep
 	// conflict stores nothing without Yes: the concept and the file both changed, or no import wrote it.
 	conflict
+	// leaveTrashed stores nothing: the concept is in the trash and its file says what it stores. A delete in
+	// capsa is a decision an import does not undo in silence; a file that changed is taken and makes the
+	// concept live again, as any write does.
+	leaveTrashed
 )
 
 // wayOf decides by the base, the content of the concept's newest version an import wrote. An import
@@ -519,12 +526,18 @@ func (r *importRun) decideWays(ctx context.Context, rows []*store.Concept) ([]im
 // the import's write would change.
 func fileDiffers(s store.StoredConcept, row *store.Concept) bool { return s.Hash != row.ContentHash }
 
-// waysUnder is ways over the bundle's stored concepts as StoredHashes answers them.
+// waysUnder is ways over the bundle's stored concepts as StoredHashes answers them. A concept in the trash
+// whose file says what it stores is left there: the one decision the import's write and its plan read.
 func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store.StoredConcept, rows []*store.Concept) ([]importWay, error) {
 	ways := make([]importWay, len(rows))
 	changed := make([]changedFile, 0, len(rows))
 	for i, row := range rows {
-		if s, ok := stored[row.Path]; ok && fileDiffers(s, row) {
+		s, ok := stored[row.Path]
+		switch {
+		case !ok:
+		case s.Trashed && !fileDiffers(s, row):
+			ways[i] = leaveTrashed
+		case fileDiffers(s, row):
 			changed = append(changed, changedFile{row: i, id: s.ID, fileHash: row.ContentHash, storedHash: s.Hash})
 		}
 	}
@@ -546,7 +559,7 @@ func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store
 // durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
 // write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
-// A file whose way is keep or conflict is not sent; yes takes a conflict.
+// A file whose way is keep, leaveTrashed or conflict is not sent; yes takes a conflict.
 func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string, yes bool) (paths, left []string, err error) {
 	rows := r.s.importRows(r.bundle.ID, concepts, sourceHashes)
 	paths = make([]string, 0, len(concepts))
@@ -564,6 +577,9 @@ func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, 
 		switch ways[i] {
 		case keep:
 			r.st.Kept++
+			continue
+		case leaveTrashed:
+			r.st.KeptTrashed++
 			continue
 		case takeNoBase:
 			noBase = true
@@ -727,6 +743,9 @@ func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	}
 	if r.st.Prune != nil && r.st.Prune.KeptNative > 0 {
 		args = append(args, "kept_native", r.st.Prune.KeptNative)
+	}
+	if r.st.KeptTrashed > 0 {
+		args = append(args, "kept_trashed", r.st.KeptTrashed)
 	}
 	if n := r.st.SourcesStored + r.st.SourcesMissing; n > 0 {
 		args = append(args, "sources_stored", r.st.SourcesStored, "sources_missing", r.st.SourcesMissing)
