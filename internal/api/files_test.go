@@ -371,3 +371,46 @@ func TestGetFileDisposition(t *testing.T) {
 		})
 	}
 }
+
+// TestGetFileAnswersTheFourHeaders: a stored source's answer carries the four headers the two doors that
+// serve bytes set through one function — its type as it came, nosniff, the disposition by the type, and the
+// door of a source's policy, `sandbox; default-src 'none'`: a stored page executes nothing in the origin
+// of the console. The policy is the door's, not the type's: it stands on a PDF shown inline as on an HTML
+// saved. Both doors, a bearer on each.
+func TestGetFileAnswersTheFourHeaders(t *testing.T) {
+	f := newFileFix(t, &service.Config{})
+	for _, tc := range []struct {
+		name, path, contentType string
+		body                    []byte
+		disposition             func(sum string) string
+	}{
+		{name: "a stored page, saved", path: "page.html", contentType: "text/html",
+			body: []byte("<!doctype html><html><body><script>document.title='x'</script></body></html>"), disposition: attach},
+		{name: "a pdf, shown inline", path: "spec.pdf", contentType: "application/pdf", body: pdfBytes,
+			disposition: func(string) string { return "inline" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, _, raw := serve(f.h, fileRequest(http.MethodPut, V1Prefix+"/bundles/ops/files/"+tc.path, f.write,
+				bytes.NewReader(tc.body), int64(len(tc.body)), tc.contentType))
+			require.Equal(t, http.StatusCreated, status, raw)
+			sum := objOf(t, raw)["sha256"].(string)
+			for _, door := range []struct {
+				name, prefix, token string
+			}{
+				{name: "v1", prefix: V1Prefix, token: f.write},
+				{name: "admin", prefix: "/api/admin", token: f.admin},
+			} {
+				t.Run(door.name, func(t *testing.T) {
+					got, head, body := serve(f.h, fileRequest(http.MethodGet, door.prefix+"/bundles/ops/files/"+sum, door.token, nil, -1, ""))
+					require.Equal(t, http.StatusOK, got, body)
+					assert.Equal(t, string(tc.body), body, "the bytes as they were written, whole")
+					assert.Equal(t, tc.contentType, head.Get("Content-Type"), "the type as it came")
+					assert.Equal(t, "nosniff", head.Get("X-Content-Type-Options"))
+					assert.Equal(t, tc.disposition(sum), head.Get("Content-Disposition"))
+					assert.Equal(t, "sandbox; default-src 'none'", head.Get("Content-Security-Policy"),
+						"a stored page executes nothing in the origin of the console")
+				})
+			}
+		})
+	}
+}
