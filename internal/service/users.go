@@ -213,7 +213,10 @@ func refusedMine(login string) error {
 
 // Login checks a login and makes its session. It answers the token the cookie carries — raw, once: the
 // store holds its hash alone — and the session. A refusal is one read and one audit row of its own, with
-// its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none).
+// its reason: `password`, `disabled` or `throttled`; peer is the caller's address ("" for none). The
+// reason `throttled` is written once a window for a key refused in it — the first refusal of the window
+// — and the refusals after it, inside the window, write none: a caller that keeps trying behind a proxy
+// grows the log by no row of them.
 //
 // The refusal does not say which was wrong (ErrBadLogin). A row that cannot be written does not turn
 // a refusal into a login.
@@ -225,8 +228,10 @@ func (c *console) Login(ctx context.Context, login, password, peer string) (stri
 		c.auditRefused(ctx, actor, reason, peer)
 		return ErrBadLogin
 	}
-	if c.throttle.refused(keys...) {
-		c.auditRefused(ctx, "", "throttled", peer)
+	if spent, first := c.throttle.refused(keys...); spent {
+		if first {
+			c.auditRefused(ctx, "", "throttled", peer)
+		}
 		return "", nil, ErrLoginThrottled
 	}
 	login = normalizeLogin(login)

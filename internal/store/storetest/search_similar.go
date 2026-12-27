@@ -78,4 +78,30 @@ func Similar(t *testing.T, newStore Factory) {
 		require.NoError(t, err)
 		assert.Empty(t, hits, "a tag no concept carries answers nothing")
 	})
+
+	// A chunk that waits for its normalised words is never a candidate: written with the setting off, its column
+	// stands empty, and the fallback answers nothing to a word one letter off its own until the pass has made its
+	// words — then the chunk, as a chunk of the store's rule.
+	t.Run("a chunk that waits is never a candidate", func(t *testing.T) {
+		r := newStore(t)
+		ctx := t.Context()
+		kb := seedBundle(t, r, "kb")
+		r.SetNormalisedWords(false)
+		seedConcept(t, r, kb, &concept{path: "backup/nightly", chunks: []store.ChunkInput{{Text: "nightly backup"}}})
+		r.SetNormalisedWords(true)
+		in := &store.Filter{BundleID: kb.ID}
+
+		const off = "backp"
+		hits, err := r.SearchSimilar(ctx, off, in)
+		require.NoError(t, err)
+		assert.Empty(t, hits, "the chunk waits for its words: nothing is answered")
+
+		made, _, more, err := r.FillTextNorm(ctx, "", 100)
+		require.NoError(t, err)
+		assert.Equal(t, 1, made)
+		assert.False(t, more)
+		hits, err = r.SearchSimilar(ctx, off, in)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"backup/nightly"}, hitPaths(hits), "its words made, the chunk is a candidate")
+	})
 }
