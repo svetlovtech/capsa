@@ -1101,6 +1101,7 @@ func TestEditConceptFrontmatter(t *testing.T) {
 		{"x-capsa-rank", "x-capsa-rank is a task's field: the task tools write a task's fields"},
 		{"x-capsa-receipt", "x-capsa-receipt is a task's field: the task tools write a task's fields"},
 		{"x-capsa-receipt-reason", "x-capsa-receipt-reason is a task's field: the task tools write a task's fields"},
+		{"x-capsa-assign", "x-capsa-assign is a task's field: the task tools write a task's fields"},
 		{"lease_token", "lease_token is a task's lease: the task tools write a task's fields"},
 		{"lease_holder", "lease_holder is a task's lease: the task tools write a task's fields"},
 		{"lease_claimed_at", "lease_claimed_at is a task's lease: the task tools write a task's fields"},

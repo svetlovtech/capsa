@@ -534,6 +534,49 @@ func (t *tools) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in taskN
 	return nil, out, nil
 }
 
+// fitReason fits the reason of a decline to the byte budget, as the budget fits a page: the envelope is the answer
+// as it is encoded with the reason in its place, and the reason is the longest prefix of itself — never through a
+// character — that stands with the marker saying how many bytes were left out. The stored reason is whole: the cut
+// is the answer's alone, after the write has landed.
+func (t *tools) fitReason(out *taskUpdateOutput) {
+	reason, budget := out.ReceiptReason, t.door.MaxResultBytes()
+	if reason == "" {
+		return
+	}
+	with := func(s string) taskUpdateOutput {
+		c := *out
+		c.ReceiptReason = s
+		return c
+	}
+	if sdk.FitsBudget(with(reason), budget) {
+		return
+	}
+	// The answer only grows with the prefix — a byte of it adds at least one encoded byte, and the marker loses a
+	// digit far more rarely —, so the longest one that fits is found by halves.
+	lo, hi := 0, len(reason)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if sdk.FitsBudget(with(reason[:mid]+mcp.CutMarker(len(reason)-mid)), budget) {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	// The prefix ends at a character's start; one that lost a digit's room steps back by a character.
+	for lo > 0 && !utf8.RuneStart(reason[lo]) {
+		lo--
+	}
+	for lo > 0 && !sdk.FitsBudget(with(reason[:lo]+mcp.CutMarker(len(reason)-lo)), budget) {
+		_, w := utf8.DecodeLastRuneInString(reason[:lo])
+		lo -= w
+	}
+	if lo == 0 && !sdk.FitsBudget(with(mcp.CutMarker(len(reason))), budget) {
+		out.ReceiptReason = ""
+		return
+	}
+	out.ReceiptReason = reason[:lo] + mcp.CutMarker(len(reason)-lo)
+}
+
 func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
 	var out taskUpdateOutput
 	if in == nil { // a call with no arguments gives a pointer input as nil: it reads as the zero value
@@ -556,6 +599,7 @@ func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *ta
 	}
 	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version, Note: note, Assign: v.Assignee,
 		Receipt: v.Receipt, ReceiptReason: v.ReceiptReason}
+	t.fitReason(&out)
 	return nil, out, nil
 }
 

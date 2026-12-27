@@ -400,7 +400,7 @@ func refuseModelKey(key string) error {
 		why = "trust_tier is the model's: memory_store writes a concept's trust tier"
 	case "superseded_by":
 		why = "superseded_by is the model's: memory_deprecate retires a concept"
-	case okf.DependsOnKey, okf.RankKey, okf.ReceiptKey, okf.ReceiptReasonKey:
+	case okf.DependsOnKey, okf.RankKey, okf.ReceiptKey, okf.ReceiptReasonKey, okf.AssignKey:
 		why = key + " is a task's field: the task tools write a task's fields"
 	default:
 		if slices.Contains(leaseKeys, key) {

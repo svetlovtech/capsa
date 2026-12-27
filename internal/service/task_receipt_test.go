@@ -43,6 +43,8 @@ func TestTaskReceiptIsTheAddresseesAnswer(t *testing.T) {
 		"a decline past the bound":   {bobs, toBob.Path, okf.ReceiptDeclined, strings.Repeat("r", taskReasonMax+1), ErrInvalidTask},
 		"a seen with a reason":       {bobs, toBob.Path, okf.ReceiptSeen, reason, ErrInvalidTask},
 		"a kind that is not one":     {bobs, toBob.Path, "accepted", "", ErrInvalidTask},
+		"a reason of two lines":      {bobs, toBob.Path, okf.ReceiptDeclined, "one\ntwo", ErrInvalidTask},
+		"a reason with a return":     {bobs, toBob.Path, okf.ReceiptDeclined, "one\rtwo", ErrInvalidTask},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.ReceiptTask(t.Context(), tc.tok, "kb", tc.path, tc.kind, tc.why)
@@ -140,4 +142,125 @@ func TestTaskReceiptUnderTheLease(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, okf.ReceiptDeclined, v.Receipt)
 	assert.Equal(t, okf.TaskInProgress, v.Status, "the status in progress survives the receipt")
+}
+
+// The whole-document write of a Task is asked the addressee's rule the line edit meets by refusing the keys: the
+// receipt is compared with the STORED task's. Another account's token — and the installation's — changes it and is
+// refused, the file unchanged and no row written; the same token leaves both as they stand and its write of the
+// body lands; the addressee's token changes it and it lands; a task addressed to nobody takes none; a line edit
+// writes no addressee.
+func TestTaskReceiptOnTheWholeDocumentWrite(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, login := range []string{"bob", "ada"} {
+		_, err := svc.console.AddUser(t.Context(), "cli:user", login, testPassword)
+		require.NoError(t, err)
+	}
+	toBob, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for bob", Assign: "bob"})
+	require.NoError(t, err)
+	bobs := token(t, svc, store.ScopeWrite)
+	bobs.UserLogin = "bob" // the token was made for the addressee's account
+	adas := token(t, svc, store.ScopeWrite)
+	adas.UserLogin = "ada"
+
+	stored, err := f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	const lines = okf.ReceiptKey + ": " + okf.ReceiptDeclined + "\n" + okf.ReceiptReasonKey + ": no time\n"
+	withReceipt := strings.Replace(stored.Content, okf.AssignKey+": bob\n", okf.AssignKey+": bob\n"+lines, 1)
+	require.NotEqual(t, stored.Content, withReceipt, "the file names the addressee's line")
+	rows := len(auditEntries(t, f.repo))
+
+	// Another account's token, and the installation's: refused, the file unchanged, no row.
+	for name, tok := range map[string]*store.Token{"another account's": adas, "the installation's": writer} {
+		_, _, err := svc.PutConcept(t.Context(), tok, "kb", toBob.Path, withReceipt)
+		require.ErrorIs(t, err, ErrForbidden, name)
+	}
+	after, err := f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	assert.Equal(t, stored.Content, after.Content, "nothing is written")
+	assert.Len(t, auditEntries(t, f.repo), rows, "and no row")
+
+	// A task addressed to nobody takes no receipt by this door either.
+	anyone, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for anyone"})
+	require.NoError(t, err)
+	file, err := svc.GetConcept(t.Context(), writer, "kb", anyone.Path)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), bobs, "kb", anyone.Path, strings.Replace(file.Content, "\n---\n", "\n"+lines+"---\n", 1))
+	require.ErrorIs(t, err, ErrInvalidTask)
+
+	// The addressee's token: it lands.
+	v, _, err := svc.PutConcept(t.Context(), bobs, "kb", toBob.Path, withReceipt)
+	require.NoError(t, err)
+	assert.Equal(t, okf.ReceiptDeclined, v.Receipt)
+	assert.Equal(t, "no time", v.ReceiptReason)
+
+	// Another writer edits the body, the receipt as it stands: the write lands. The reason changed: refused.
+	changed := strings.Replace(withReceipt, okf.ReceiptReasonKey+": no time", okf.ReceiptReasonKey+": never", 1)
+	_, _, err = svc.PutConcept(t.Context(), adas, "kb", toBob.Path, changed)
+	require.ErrorIs(t, err, ErrForbidden)
+	v, _, err = svc.PutConcept(t.Context(), adas, "kb", toBob.Path, withReceipt+"A line of the body.\n")
+	require.NoError(t, err)
+	assert.Equal(t, "no time", v.ReceiptReason, "the receipt stands as it was")
+
+	// A line edit writes no addressee: on a Task every line edit is refused whole before a key is judged — the
+	// body's rule — and the key stands beside the receipt's among the model's (refuseModelKey).
+	v, _, err = svc.PutConcept(t.Context(), bobs, "kb", toBob.Path, withReceipt+"A line of the body.\n")
+	require.NoError(t, err)
+	_, _, err = svc.EditConcept(t.Context(), bobs, "kb", toBob.Path, &Edit{Set: map[string]string{okf.AssignKey: "ada"}}, ExpectVersion(v.Version))
+	require.ErrorIs(t, err, ErrTaskBody)
+	kept, err := f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	assert.Contains(t, kept.Content, okf.AssignKey+": bob\n", "the addressee is written by no line edit")
+}
+
+// A receipt goes with the addressee it answered: Bob declines, the task is reassigned to Ada — the file carries no
+// receipt and Ada's listing shows no reason; a cleared addressee takes it too; the same addressee written again
+// keeps it.
+func TestAssignTakesTheReceiptWithTheAddressee(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, login := range []string{"bob", "ada"} {
+		_, err := svc.console.AddUser(t.Context(), "cli:user", login, testPassword)
+		require.NoError(t, err)
+	}
+	toBob, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "for bob", Assign: "bob"})
+	require.NoError(t, err)
+	bobs := token(t, svc, store.ScopeWrite)
+	bobs.UserLogin = "bob"
+	_, err = svc.ReceiptTask(t.Context(), bobs, "kb", toBob.Path, okf.ReceiptDeclined, "no time")
+	require.NoError(t, err)
+
+	// The same addressee again: the receipt stands.
+	v, err := svc.AssignTask(t.Context(), writer, "kb", toBob.Path, "bob")
+	require.NoError(t, err)
+	assert.Equal(t, okf.ReceiptDeclined, v.Receipt)
+	assert.Equal(t, "no time", v.ReceiptReason)
+
+	// Reassigned to Ada: a new ask — the file carries no receipt, and her listing shows no reason.
+	v, err = svc.AssignTask(t.Context(), writer, "kb", toBob.Path, "ada")
+	require.NoError(t, err)
+	assert.Empty(t, v.Receipt)
+	assert.Empty(t, v.ReceiptReason)
+	stored, err := f.repo.GetConceptOf(t.Context(), f.base(t), toBob.Path)
+	require.NoError(t, err)
+	assert.NotContains(t, stored.Content, okf.ReceiptKey, "no line of the receipt")
+	assert.NotContains(t, stored.Content, "no time", "and no reason")
+	rows, _, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{Status: "all", Assignee: "ada"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Empty(t, rows[0].Receipt, "Ada has not answered")
+
+	// The former addressee's answer is not his to give now; Ada's is. A cleared addressee takes hers too.
+	_, err = svc.ReceiptTask(t.Context(), bobs, "kb", toBob.Path, okf.ReceiptSeen, "")
+	require.ErrorIs(t, err, ErrForbidden)
+	adas := token(t, svc, store.ScopeWrite)
+	adas.UserLogin = "ada"
+	_, err = svc.ReceiptTask(t.Context(), adas, "kb", toBob.Path, okf.ReceiptDeclined, "later")
+	require.NoError(t, err)
+	v, err = svc.AssignTask(t.Context(), writer, "kb", toBob.Path, "")
+	require.NoError(t, err)
+	assert.Empty(t, v.Receipt)
+	assert.Empty(t, v.ReceiptReason)
 }

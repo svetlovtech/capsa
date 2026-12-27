@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -18,8 +19,9 @@ const taskReasonMax = 2000
 // ReceiptTask is the addressee's answer to an assign: okf.ReceiptSeen, or okf.ReceiptDeclined with its reason. The
 // addressee alone answers — the account of the token equals the task's x-capsa-assign; another account's token and
 // a token of the installation are refused with ErrForbidden, a task addressed to nobody with ErrInvalidTask, and
-// nothing is written. A decline needs its reason (one to taskReasonMax characters after trimming); a seen carries
-// none. The receipt is two lines of the file's frontmatter, written as a new version through PutConcept under the
+// nothing is written. A decline needs its reason (one to taskReasonMax characters after trimming, and one line — a
+// line break in it is ErrInvalidTask, so no block value is ever written for a reason); a seen carries none. The
+// receipt is two lines of the file's frontmatter, written as a new version through PutConcept under the
 // lease's rule as every write of a Task is; the lifecycle status is not the receipt's to move. The audit row carries
 // identifiers alone — the kind, never the reason.
 func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conceptPath, kind, reason string) (*ConceptView, error) {
@@ -31,6 +33,8 @@ func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, fmt.Errorf("%w: the receipt is seen or declined", ErrInvalidTask)
 	case kind == okf.ReceiptSeen && reason != "":
 		return nil, fmt.Errorf("%w: a seen receipt carries no reason", ErrInvalidTask)
+	case strings.ContainsAny(reason, lineBreaks):
+		return nil, fmt.Errorf("%w: the reason of a receipt is one line, as the file keeps it", ErrInvalidTask)
 	}
 	b, repo, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
@@ -62,6 +66,37 @@ func (s *Service) ReceiptTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, s.leaseTaken(ctx, repo, c, tok)
 	}
 	return v, err
+}
+
+// mayWriteReceipt applies the addressee's rule to the receipt of a whole-document write — the path the line edit
+// refuses the receipt's keys on (refuseModelKey). The receipt is compared with the STORED task's, never with the
+// incoming file alone: a write that changes the kind or the reason is refused unless the token's account is the
+// stored task's addressee, as ReceiptTask judges it; a write that leaves both as they stand passes, so another
+// writer edits the body of a task that carries a receipt. A task addressed to nobody takes none. A new task is
+// judged by the addressee its own file names — the only one there is. ownsFields is the write of a task tool that
+// owns the fields: not asked, since an assign clears a receipt by its own rule. Nothing is written of a refusal.
+func mayWriteReceipt(tok *store.Token, stored *store.Concept, c *okf.Concept, ownsFields bool) error {
+	if ownsFields || c.Type != okf.TaskType && (stored == nil || stored.Type != okf.TaskType) {
+		return nil
+	}
+	kind, reason := c.TaskReceipt()
+	knownKind, knownReason, addressee := "", "", ""
+	if stored == nil {
+		addressee = c.TaskAssign()
+	} else if before, err := okf.ParseConcept(stored.Path, path.Dir(stored.Path), []byte(stored.Content)); err == nil {
+		knownKind, knownReason = before.TaskReceipt()
+		addressee = before.TaskAssign()
+	}
+	if kind == knownKind && reason == knownReason {
+		return nil
+	}
+	if addressee == "" {
+		return fmt.Errorf("%w: the task is addressed to nobody", ErrInvalidTask)
+	}
+	if tok.UserLogin == "" || tok.UserLogin != addressee {
+		return &policyError{reason: "the receipt is the addressee's alone", cause: ErrForbidden}
+	}
+	return nil
 }
 
 // taskReceiptDetail is what the audit row of a receipt carries: the kind — an identifier — and never the reason.
