@@ -876,13 +876,13 @@ it. A concept deleted in the store keeps its file, and with --prune takes it to
 .trash/ — made when absent, never erased; its source stays, it is your file. A delete is not undone in
 silence: a file that says what the concept stores leaves it in the trash, and the door counts it
 kept_trashed and names it — the first twenty paths. A file whose concept the door answers 404 for — one the
-answer leaves unnamed, or one it counted kept — is looked for in the listing of the trash and left there too;
-a file that differs
-from both — and the two differ from each other — brings the concept back only as --yes writes a conflict; a file that differs from what the concept
-stores while it is as the last import wrote it is written, and brings it back. With no state file the first
-pass is a whole export, compared file by file, and brings every Document as its text beside its source —
-and so is a pass after the base moved into a database of its own: the export's
-door refuses every cursor below the move, and the watch asks the export whole.
+answer leaves unnamed, or one it counted kept — is looked for in the listing of the trash and left there too.
+A file that differs from what the concept stores and from what the last import wrote — the file, the stored
+content and the last import all differ — brings the concept back only as --yes writes a conflict; a file that
+differs from what the concept stores while it is as the last import wrote it is written, and brings it back.
+With no state file the first pass is a whole export, compared file by file, and brings every Document as its
+text beside its source — and so is a pass after the base moved into a database of its own: the export's door
+refuses every cursor below the move, and the watch asks the export whole.
 
 A conflict is a file changed on both sides — in the folder since the last pass, and in the store since
 the cursor. The store's version is written to name.conflict.md beside, its first line saying whose
