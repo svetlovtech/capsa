@@ -257,14 +257,23 @@ func TestReviewHygieneRefusesAnUnknownReview(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnknownReview)
 }
 
+// reviewPlaceOf is a reason's rule's place in the order of a page of the review: the six by ReviewPlace, the
+// seventh after them; -1 for a rule that is none. The tests are its door: no page of production asks it.
+func reviewPlaceOf(rule string) int {
+	if rule == string(ReviewSourceChanged) {
+		return sourceChangedPlace
+	}
+	return ReviewPlace(rule)
+}
+
 // The seventh reason is no finding of the linter: the six keep their order, the tool's review names the six or
 // all and is refused it as to-day, and a page of the review places it after them. A candidate of the six
 // marshals as before: no figure of the seventh stands on it.
 func TestReviewSourceChangedStandsOutsideTheSix(t *testing.T) {
 	assert.False(t, KnownReview(string(ReviewSourceChanged)), "memory_health's review names the six or all")
 	assert.Equal(t, -1, ReviewPlace(string(ReviewSourceChanged)), "no page of memory_health places it")
-	assert.Equal(t, len(reviewReasons), ReviewPlaceOf(string(ReviewSourceChanged)), "a page of the review places it after the six")
-	assert.Equal(t, ReviewPlace("OKF-I005"), ReviewPlaceOf("OKF-I005"))
+	assert.Equal(t, len(reviewReasons), reviewPlaceOf(string(ReviewSourceChanged)), "a page of the review places it after the six")
+	assert.Equal(t, ReviewPlace("OKF-I005"), reviewPlaceOf("OKF-I005"))
 	svc := &Service{}
 	_, _, err := svc.ReviewHygiene(t.Context(), &store.Token{Name: "cli"}, "kb", string(ReviewSourceChanged))
 	require.ErrorIs(t, err, ErrUnknownReview, "the tool's review is refused a reason it does not answer")

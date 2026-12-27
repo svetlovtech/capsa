@@ -10,6 +10,7 @@
 
 ### Changed
 
+- **tree** — six helpers only the tests of their own package called are the tests' now: `WrapAdmin` and `LoopbackOnly` of `internal/bearer`, `SearchAnswer` of `internal/mcp`, `ReviewPlaceOf` of `internal/service`, `WithClient` of `internal/updatecheck` and `ByName` of `internal/mcp/hub` move into a `_test.go` of their package, unexported, their callers with them. Eight that the tests of other packages call stay exported, their godoc saying the tests are their door: `SetHomeLookup` and `LoadConfig`, `NewPass`, `Backup`, `WithClock`, and the registry's `Register`, `Unregister` and `Extension`. No behaviour changes.
 - **fetch** — the list of trusted proxies and its parser (`TrustedProxies`, `ParseTrustedProxies`) stand in `internal/httpx`, a leaf: the login's throttle (`CAPSA_TRUSTED_PROXIES`) and the fetch's allow-list (`CAPSA_FETCH_ALLOW`) read them from there, and `internal/fetch` imports the gate of the doors (`internal/bearer`) no more. No behaviour changes: the list's grammar, its errors and its answers are as they were.
 
 ### Fixed
@@ -26,6 +27,7 @@
 - **mcp** — `memory_get`'s `bundle` carries its description — «Required: one bundle's slug, as a search's hit or memory_whoami names it» — and `task_note`'s description says where a long text goes — «A note is 2000 characters at most; longer work is memory_store's.» —: two calls an agent's validator refused for an omitted bundle and a note over the bound, which capsa never saw. The kept catalog, the ceilings and the rows of docs/mcp.md move with the bytes.
 - **api** — the door of a source answers `Content-Security-Policy: sandbox; default-src 'none'` beside its nosniff and its disposition: the two doors that serve bytes set their four headers through one function, and the door of the assets keeps the console's own policy — a stored page executes nothing in the origin of the console.
 - **postgres** — a concept restored from the trash gets the store's normalised words in the restore's own transaction. A restore brought the concept back with the words it was deleted under — the rule before an upgrade's, or none — and the pass never reads a concept in the trash: from the commit a chunk of it waited, the word search of the whole database read a chunk's text and the nearest words did not score it, until the pass reached the concept. Now each chunk that waits is made by the store's rule before the commit — a chunk of a newer rule's too — and no chunk of a restored concept waits. With the normalisation off nothing is written, as by no write.
+- **okf** — a frontmatter that does not parse says why: `okf.YAMLReason` reads the parser's problem alone — a line number and a problem, never a value of the file — and the three answers carry it: the error of a concept names it beside the path, with «quote a value holding a colon-space or a hash» after the scanner's «mapping values are not allowed in this context»; OKF-E001's finding carries the cause, and its sentence of its own for a TypeError (a key that is a list or a block). `memory_store`'s `content` teaches the rule: «YAML: a value with a colon-space or a space-hash is quoted».
 
 ## [0.10.0] - 2026-12-26
 

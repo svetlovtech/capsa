@@ -378,7 +378,8 @@ var userHome = os.UserHomeDir
 
 // SetHomeLookup names how the default home is found and answers the lookup it replaces. A test binary
 // puts an empty directory of its own there, so none of its tests reads the host's home; a test of the
-// order puts os.UserHomeDir back and sets HOME and USERPROFILE itself.
+// order puts os.UserHomeDir back and sets HOME and USERPROFILE itself. The tests are its door — this
+// package's and cmd/capsa's, which no test file of this package reaches; production never calls it.
 func SetHomeLookup(lookup func() (string, error)) (previous func() (string, error)) {
 	userHome, previous = lookup, userHome
 	return previous
@@ -451,14 +452,17 @@ func readEnvFile(named string) (EnvFile, error) {
 	return f, nil
 }
 
-// LoadConfig reads the settings from the environment and from an env file: the file ENV_FILE names, else
-// .env of the working directory, else the default home's (readEnvFile).
+// LoadConfig is LoadConfigFrom without the env file it names: the settings from the environment and from
+// an env file — the file ENV_FILE names, else .env of the working directory, else the default home's
+// (readEnvFile). The tests are its door — this package's and cmd/capsa's; production goes by LoadConfigFrom.
 func LoadConfig(envFile string) (Config, error) {
 	cfg, _, err := LoadConfigFrom(envFile)
 	return cfg, err
 }
 
-// LoadConfigFrom is LoadConfig, and names the env file that was read and the rule that chose it.
+// LoadConfigFrom reads the settings from the environment and from an env file — the file ENV_FILE names, else
+// .env of the working directory, else the default home's (readEnvFile) — and names the env file that was read
+// and the rule that chose it.
 func LoadConfigFrom(envFile string) (Config, EnvFile, error) {
 	file, err := readEnvFile(envFile)
 	if err != nil {

@@ -112,7 +112,7 @@ func TestATrustedProxyOnLoopbackIsStillLoopback(t *testing.T) {
 	assert.True(t, LoopbackHost(req))
 
 	reached := 0
-	h := LoopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
+	h := loopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached++ }))
 	for _, path := range pathsOf(RouteConsoleTree) {
 		req := forwarded(proxy, "203.0.113.5")
 		req.Host = hostLoopback

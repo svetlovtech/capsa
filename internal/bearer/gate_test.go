@@ -107,7 +107,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 	svc := newService(t)
 	token := openSession(t, svc, "alice")
 	var got *store.Token
-	h := WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		got = From(r.Context())
 	}))
 
@@ -221,7 +221,7 @@ func TestWrapAdminRefusesForeignOrigins(t *testing.T) {
 	svc := newService(t)
 	token := openSession(t, svc, "alice")
 	var reached bool
-	h := WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 
 	tests := []struct {
 		name    string
@@ -257,7 +257,7 @@ func TestWrapAdminRefusesAPeerThatIsNotLoopback(t *testing.T) {
 	svc := newService(t)
 	token := openSession(t, svc, "alice")
 	var reached bool
-	h := WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	for _, peer := range []string{"192.0.2.1:1234", "[2001:db8::1]:443", "::ffff:192.0.2.1:1", "", "@", "/run/capsa.sock"} {
 		rec := send(t, h, hostConsole, peer, theCookie(token))
 		assert.False(t, reached, peer)
@@ -281,7 +281,7 @@ func TestWrapAdminEndsADeadSession(t *testing.T) {
 	require.NoError(t, err)
 
 	var reached bool
-	h := WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		reached = true
 	}))
 
@@ -327,7 +327,7 @@ func TestWrapAdminKeepsTheBearer(t *testing.T) {
 	admin := mint(t, svc, "admin", store.ScopeAdmin)
 	token := openSession(t, svc, "alice")
 	var reached bool
-	h := WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	h := wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		reached = true
 		assert.Equal(t, admin.token.ID, From(r.Context()).ID, "the bearer, never the cookie beside it")
 	}))
@@ -345,7 +345,7 @@ func TestWrapAdminKeepsTheBearer(t *testing.T) {
 	rec := send(t, h, hostConsole, peerBrowser, map[string]string{"Authorization": "Bearer " + token, sameSite: sameSiteOrigin})
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusForbidden, detailInvalidToken)
-	cookie := WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	cookie := wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	assert.Equal(t, http.StatusOK, send(t, cookie, hostConsole, peerBrowser, theCookie(token)).Code)
 	assert.True(t, reached, "the session lives on")
 }
@@ -356,7 +356,7 @@ func TestWrapAdminStoreUnavailable(t *testing.T) {
 	st, db, _ := teststore.StoreOnDB(t)
 	require.NoError(t, db.Close())
 	dead := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
-	h := WrapAdmin(dead.Tokens(), dead.Console(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := wrapAdmin(dead.Tokens(), dead.Console(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("an unavailable store admits nothing")
 	}))
 	rec := send(t, h, hostConsole, peerBrowser, theCookie(token))
@@ -375,14 +375,14 @@ func TestWrapNeverReadsACookie(t *testing.T) {
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusUnauthorized, detailMissingAuth)
 
-	h = WrapAdmin(svc.Tokens(), svc.Console(), store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h = wrapAdmin(svc.Tokens(), svc.Console(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	assert.Equal(t, http.StatusOK, send(t, h, hostConsole, peerBrowser, theCookie(token)).Code)
 	assert.True(t, reached)
 }
 
 func TestLoopbackOnly(t *testing.T) {
 	var reached bool
-	h := LoopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := loopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	for _, peer := range []string{peerBrowser, "127.9.9.9:1", "[::1]:1", "[::ffff:127.0.0.1]:1"} {
 		reached = false
 		assert.Equal(t, http.StatusOK, send(t, h, hostConsole, peer, nil).Code, peer)

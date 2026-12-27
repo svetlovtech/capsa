@@ -60,7 +60,9 @@ func (p Pass) Due(now time.Time) bool {
 }
 
 // NewPass is a row after the core's: the name it says in the log, its stamp (nil: a pass of every tick), its
-// bound and its run.
+// bound and its run. The tests are its door: the root's seam tests build a plugin's rows with it. No plugin of
+// the tree does — the Tasks plugin's two rows are a janitor's and the start's — so it stands here for those tests
+// of another package, which no test file of this package reaches.
 func NewPass(name string, stamp *time.Time, bound time.Duration, run func(ctx context.Context) error) Pass {
 	return Pass{Name: name, Stamp: stamp, Bound: bound, Run: run}
 }

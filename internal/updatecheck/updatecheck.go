@@ -182,12 +182,8 @@ func At(address string) Option {
 	return func(c *Checker) { c.address = address }
 }
 
-// WithClient is the client a check is made with.
-func WithClient(client *http.Client) Option {
-	return func(c *Checker) { c.client = client }
-}
-
-// WithClock is the clock a check is stamped with and the throttle counts by.
+// WithClock is the clock a check is stamped with and the throttle counts by. The tests are its door: a test of
+// another package sets it through New's options, and production keeps the checker's own.
 func WithClock(clock func() time.Time) Option {
 	return func(c *Checker) { c.clock = clock }
 }
