@@ -102,8 +102,9 @@ The schema — every table, column and index — is the migrations under
     person's decision, and `capsa doctor` names it. The one exception is the
     vector index: when the database has none at the provider's width it is
     dropped and built again at that width, and a start that finds it there
-    changes nothing — with no width configured, nothing is built
-    (`ensureVectorIndex`, `internal/store/postgres/search_vector.go`).
+    changes nothing — the check is of the width, not of the whole definition —
+    and with no width configured, nothing is built (`ensureVectorIndex`,
+    `internal/store/postgres/search_vector.go`).
 
 A bundle is one OKF bundle, named by its `slug`. A concept is one Markdown file
     with YAML frontmatter, stored verbatim and parsed. A chunk is a piece of the
@@ -332,7 +333,7 @@ A day is given where the decision has one. The tables behind the comparisons are
 | — | A page is one indexed query with a keyset cursor | One query, the cursor opaque, the walk along the index from the cursor ([postgresql.md](postgresql.md)) | An offset page |
 | — | A bundle's vectors are written beside its files, not into them | The files stay byte for byte what an export wrote. The sidecar names the identity of its vectors (the model, the recipe, the width) and carries the hash of the text each was made from. An import takes it under the same identity, and a vector only where the hashes equal | Vectors written into the files; an import that embeds the bundle again |
 | 2026-12-04 | Word search is BM25 on the store's own index, the tokeniser `simple` | The ranking lives in the store, and its statistics are the installation's. Through the product on PostgreSQL it finds 60.0 % R@5 and MRR@10 0.427 under the default since 2026-12-12 — the normalised words, an English word reduced to its stem — 58.6 % and 0.410 under an earlier rule, an identifier whole, and 52.9 % and 0.375 with `CAPSA_FTS_NORM=0` (2026-12-11; [the benchmark](benchmark.md)) | A term-statistics table and a re-ranking pass |
-| — | The vector index is pgvector's HNSW, built at every start at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
+| — | The vector index is pgvector's HNSW, built when the database has none at the provider's width; an index of another width is replaced | No threshold, no knob; the service sets the order among equal distances | A vector index of capsa's own |
 | — | A vector with no recorded model keeps being ranked, and is pending | Refusing it would turn search by meaning off for a whole bundle; a vector of another known model is never ranked | Refusing every vector without a model |
 | — | A retried write is a no-op success | The version is compared after the content hash: a client re-issues a request whose answer was lost | A conflict on any mismatch |
 | — | A whole-file put stamps the generation when its text changes | A `verified` badge does not survive a changed text (OKF §5.3) | A badge that outlives its text |
