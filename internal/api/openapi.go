@@ -13,14 +13,20 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/svetlovtech/capsa/internal/bearer"
 )
 
-// The document of /api/v1: docs/api/openapi.yaml, an OpenAPI document built
+// The document of the two doors: docs/api/openapi.yaml, an OpenAPI document built
 // from the table of routes and from the handlers' own types — the body and
 // the answer of each operation are the Go types the handler decodes and
-// writes, so the schema cannot drift from the code. TestOpenAPIDocument
-// builds it again and fails on a difference; `go test ./internal/api/
-// -run TestOpenAPIDocument -update-openapi` rewrites the file.
+// writes, so the schema cannot drift from the code. A line of the table that
+// carries an opDoc stands in the document under every door that mounts it:
+// /api/v1 and /api/admin. A line of the admin API alone without one is not in
+// the document — the test names each (undocumentedLines, openapi_test.go) and
+// the page says so (docs/api.md). TestOpenAPIDocument builds it again and
+// fails on a difference; `go test ./internal/api/ -run TestOpenAPIDocument
+// -update-openapi` rewrites the file.
 
 // openAPIRevision is the document's revision. Looked up at
 // https://spec.openapis.org/ on 2026-12-07: 3.1.0 is listed there among the
@@ -75,6 +81,9 @@ type opDoc struct {
 	// media is the media type of the bytes a line answers when it is not application/octet-stream: a provider's
 	// verification echoes its challenge as text/plain. Empty is the default.
 	media string
+	// empty says the operation answers 200 with the body null — respond(w, nil, nil), a write whose answer
+	// is its status alone; the document says so, and takes no answer type.
+	empty bool
 	// noContent says the operation answers 204 with no body beside its answer: a line whose answer depends on a
 	// parameter and carries nothing when the parameter is absent.
 	noContent bool
@@ -91,39 +100,63 @@ type headerDoc struct {
 	name, description string
 }
 
-// openAPIDocument builds the document of /api/v1: every line of the table
-// that v1 mounts or plans, under its public path.
+// openAPIDocument builds the document of the two doors: every line of the table that carries an opDoc, once
+// under /api/v1 where the line is mounted there and once under /api/admin where it is mounted there. A line
+// without one stands in no door's document.
 func openAPIDocument(routes []route) (*yaml.Node, error) {
 	paths := ymap()
 	kinds := yseq()
 	seen := map[string]bool{}
-	for _, rt := range routes {
-		if !rt.v1 && !rt.planned {
+	for i := range routes {
+		rt := &routes[i]
+		if rt.doc == nil {
 			continue
 		}
 		if !seen[rt.doc.kind] {
 			seen[rt.doc.kind] = true
 			kinds.Content = append(kinds.Content, ymap(nodePair{keyName, ystr(rt.doc.kind)}))
 		}
-		op, err := operation(&rt)
-		if err != nil {
-			return nil, fmt.Errorf("%s %s: %w", rt.method, rt.pattern, err)
+		for _, door := range doorsOf(rt) {
+			op, err := operation(rt, door)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s%s: %w", rt.method, door, rt.pattern, err)
+			}
+			put(pathItem(paths, doorPath(door, rt.pattern)), strings.ToLower(rt.method), op)
 		}
-		put(pathItem(paths, publicPath(rt.pattern)), strings.ToLower(rt.method), op)
 	}
 	return ymap(
 		nodePair{"openapi", ystr(openAPIRevision)},
 		nodePair{"info", ymap(
-			nodePair{keyTitle, ystr("capsa — the HTTP API for automations")},
+			nodePair{keyTitle, ystr("capsa — the HTTP API: /api/v1 for automations, /api/admin for the administrator")},
 			nodePair{keyVersion, ystr(APIVersion)},
 			nodePair{keyDescription, ystr(documentIntro)},
 		)},
 		nodePair{"security", yseq(ymap(nodePair{securityScheme, yseq()}))},
 		nodePair{"tags", kinds},
 		nodePair{"paths", paths},
-		nodePair{"components", ymap(nodePair{"securitySchemes", ymap(nodePair{securityScheme,
-			ymap(nodePair{keyType, ystr("http")}, nodePair{"scheme", ystr("bearer")})})})},
+		nodePair{"components", ymap(nodePair{"securitySchemes", ymap(
+			nodePair{securityScheme, ymap(nodePair{keyType, ystr("http")}, nodePair{"scheme", ystr("bearer")})},
+			nodePair{sessionScheme, ymap(nodePair{keyType, ystr("apiKey")}, nodePair{"in", ystr("cookie")}, nodePair{keyName, ystr(bearer.SessionCookie)})},
+		)})},
 	), nil
+}
+
+// doorsOf names the doors a documented line is mounted on, in the document's order: /api/v1, then /api/admin.
+func doorsOf(rt *route) []string {
+	var doors []string
+	if rt.v1 {
+		doors = append(doors, V1Prefix)
+	}
+	if rt.admin {
+		doors = append(doors, Prefix)
+	}
+	return doors
+}
+
+// doorPath is a route's pattern as a client writes it under a door: the door's prefix, a wildcard shown as
+// one name.
+func doorPath(door, pattern string) string {
+	return door + strings.ReplaceAll(pattern, "{path...}", "{path}")
 }
 
 // documentIntro says what the API is, and what it has not.
@@ -132,26 +165,34 @@ const documentIntro = "The routes of /api/v1, each behind the least scope that f
 	"like an unknown one. GET /api/v1 answers the routes the calling token may call. An error is {\"detail\": …}. " +
 	"A provider's webhook is the exception: it carries no token — its credential is the signature under a connection's secret. " +
 	"Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, a token's webhook (the admin " +
-	"API's alone), and the console's session cookie. A route marked planned is in this document and on no server yet."
+	"API's alone), and the console's session cookie. A route marked planned is in this document and on no server yet. " +
+	"The routes of /api/admin are here too, under that prefix, where their line carries a document: the administrator's door, " +
+	"reached by a bearer token or by the cookie of the console's login. x-scope is the scope a bearer token is held to there — " +
+	"admin on the installation's routes, the line's own read or write on the console's — and x-session-scope the scope a " +
+	"session's cookie is held to: any where a session of every active account reaches the line and the handler asks the service " +
+	"who may do what. A line of an owner of the base names it by x-owner: an owner or an administrator passes, a member below " +
+	"owner is 403. The routes of the console and of the login that answer a loopback peer alone are in no client's document."
 
-// operation is one operation of the document, from its line of the table:
+// operation is one operation of the document, from its line of the table and the door it stands under:
 // its id, summary, tag and security; the parameters of its pattern and of
 // its query; then — a planned line has no more — its body and its answers.
-func operation(rt *route) (*yaml.Node, error) {
+func operation(rt *route, door string) (*yaml.Node, error) {
 	op := ymap(
-		nodePair{"operationId", ystr(operationID(rt))},
+		nodePair{"operationId", ystr(operationID(rt, door))},
 		nodePair{"summary", ystr(rt.doc.summary)},
 		nodePair{"tags", yseq(ystr(rt.doc.kind))},
 	)
-	if rt.open {
-		// A line a provider calls carries no token: the root's bearerAuth does not apply to it — said by an empty
-		// list, the document's way out of a root security.
-		put(op, "security", yseq())
+	put(op, "security", securityOf(rt, door))
+	if door == V1Prefix {
+		if rt.scope != "" {
+			put(op, "x-scope", ystr(rt.scope))
+		}
 	} else {
-		put(op, "security", yseq(ymap(nodePair{securityScheme, yseq()})))
-	}
-	if rt.scope != "" {
-		put(op, "x-scope", ystr(rt.scope))
+		put(op, "x-scope", ystr(rt.bearerScope()))
+		put(op, "x-session-scope", ystr(sessionScopeDoc(rt)))
+		if rt.owners {
+			put(op, "x-owner", ybool(true))
+		}
 	}
 	if rt.planned {
 		put(op, "x-planned", ystr("not on a server yet"))
@@ -169,12 +210,38 @@ func operation(rt *route) (*yaml.Node, error) {
 	if body != nil {
 		put(op, "requestBody", body)
 	}
-	responses, err := operationResponses(rt)
+	responses, err := operationResponses(rt, door)
 	if err != nil {
 		return nil, err
 	}
 	put(op, "responses", responses)
 	return op, nil
+}
+
+// sessionScheme is the document's security scheme of the console's login: the cookie its session is carried in,
+// admitted on the admin API alone.
+const sessionScheme = "sessionCookie"
+
+// securityOf is the operation's security under a door: a line a provider calls carries no token — the root's
+// bearerAuth does not apply to it, said by an empty list, the document's way out of a root security; a line
+// of /api/v1 takes a bearer alone; a line of /api/admin takes a bearer token or the cookie of a session.
+func securityOf(rt *route, door string) *yaml.Node {
+	switch {
+	case rt.open:
+		return yseq()
+	case door == V1Prefix:
+		return yseq(ymap(nodePair{securityScheme, yseq()}))
+	}
+	return yseq(ymap(nodePair{securityScheme, yseq()}), ymap(nodePair{sessionScheme, yseq()}))
+}
+
+// sessionScopeDoc is what the document says of the scope a session's cookie is held to on a line of /api/admin:
+// the scope's name, or `any` where a session of every active account reaches the line (route.sessionScope).
+func sessionScopeDoc(rt *route) string {
+	if scope := rt.sessionScope(); scope != "" {
+		return scope
+	}
+	return "any"
 }
 
 // pathDoc is what the document says of a path parameter: a file's line says of its name and of its hash
@@ -254,6 +321,9 @@ func operationBody(rt *route) (*yaml.Node, error) {
 	), nil
 }
 
+// emptyAnswerDoc ends the description of an answer whose body is null (opDoc.empty).
+const emptyAnswerDoc = " — the body is null"
+
 // noContentDoc is the description of an answer with no body (opDoc.noContent).
 const noContentDoc = "No content: the operation answered and carries no body"
 
@@ -261,23 +331,33 @@ const noContentDoc = "No content: the operation answered and carries no body"
 // when it names none) with the answer's type as a JSON Schema, a 204 with no
 // body when the line declares one (opDoc.noContent), and the default — the
 // body of every error. An export alone answers the archive.
-func operationResponses(rt *route) (*yaml.Node, error) {
+func operationResponses(rt *route, door string) (*yaml.Node, error) {
 	if rt.doc.archive && rt.method == http.MethodGet {
-		return binaryAnswer(rt), nil
+		return binaryAnswer(rt, door), nil
 	}
 	if rt.doc.bytesDoc != "" && rt.method == http.MethodGet && rt.doc.answer == nil {
 		media := rt.doc.media
 		if media == "" {
 			media = mimeOctetStream
 		}
-		return bytesAnswer(rt.doc.summary, media, rt.doc.bytesDoc, errorDescription(rt)), nil
+		return bytesAnswer(rt.doc.summary, media, rt.doc.bytesDoc, errorDescription(rt, door)), nil
 	}
-	if rt.doc.answer == nil {
+	if rt.doc.answer == nil && !rt.doc.empty {
 		return nil, errors.New("the document needs the answer's type")
 	}
-	schema, err := schemaOf(rt.doc.answer)
-	if err != nil {
-		return nil, err
+	schema := (*yaml.Node)(nil)
+	var err error
+	if !rt.doc.empty {
+		schema, err = schemaOf(rt.doc.answer)
+		if err != nil {
+			return nil, err
+		}
+	}
+	summary := rt.doc.summary
+	if rt.doc.empty {
+		// The body of a write whose answer is its status alone: null, as respond writes a nil value.
+		schema = ymap(nodePair{keyType, ystr("null")})
+		summary += emptyAnswerDoc
 	}
 	status := rt.doc.status
 	if status == 0 {
@@ -289,7 +369,7 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 		content.Content = append(content.Content, ystr(mimeOctetStream), ymap(nodePair{keySchema, binarySchema(rt.doc.bytesDoc)}))
 	}
 	answers := []nodePair{{strconv.Itoa(status), ymap(
-		nodePair{keyDescription, ystr(rt.doc.summary)},
+		nodePair{keyDescription, ystr(summary)},
 		nodePair{keyContent, content},
 	)}}
 	if rt.doc.noContent {
@@ -297,7 +377,7 @@ func operationResponses(rt *route) (*yaml.Node, error) {
 	}
 	responses := ymap(answers...)
 	put(responses, "default", ymap(
-		nodePair{keyDescription, ystr(errorDescription(rt))},
+		nodePair{keyDescription, ystr(errorDescription(rt, door))},
 		nodePair{keyContent, ymap(nodePair{mimeJSON, ymap(nodePair{keySchema, errorSchema()})})},
 	))
 	return responses, nil
@@ -312,8 +392,8 @@ func requiredBinary(media, doc string) *yaml.Node {
 
 // binaryAnswer is the answer of an export: the archive under application/gzip, and the default — the body
 // of every error.
-func binaryAnswer(rt *route) *yaml.Node {
-	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt))
+func binaryAnswer(rt *route, door string) *yaml.Node {
+	return bytesAnswer(rt.doc.summary, mimeGzip, exportBodyDoc, errorDescription(rt, door))
 }
 
 // bytesAnswer is an answer of bytes under a media type, with what the operation says of them, and the default
@@ -339,9 +419,17 @@ func binarySchema(doc string) *yaml.Node {
 
 // errorDescription is the document's line for an operation's errors: its own 400s stand among the common causes —
 // and a line a provider calls has no token, no scope and no bundle: its refusals are the signature's and the body's.
-func errorDescription(rt *route) string {
+// On /api/admin the credential is a session's cookie too, and an owner's line names the level it asks for.
+func errorDescription(rt *route, door string) string {
 	if rt.open {
 		return "An error with {\"detail\": …}" + extra400(rt.doc) + "."
+	}
+	if door == Prefix {
+		owner := ""
+		if rt.owners {
+			owner = ", or a member below owner on a line of an owner of the base"
+		}
+		return "An error with {\"detail\": …}: 400 an invalid argument or body" + extra400(rt.doc) + ", 401 no credential, a token or a session that is inactive, ran out or stands outside the console's own origin, 403 a scope the caller lacks" + owner + ", a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this caller, outside a restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one."
 	}
 	return "An error with {\"detail\": …}: 400 an invalid argument or body" + extra400(rt.doc) + ", 401 no token or an inactive one, 403 a scope the token lacks, a bundle its manifest makes read-only or a task another token's lease holds, 404 a bundle or a concept not there for this token, outside its restriction alike, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one."
 }
@@ -354,11 +442,16 @@ func extra400(doc *opDoc) string {
 	return ", " + doc.refuses
 }
 
-// operationID is the operation's id in the document: the method and the pattern, a path's wildcards
-// dropped — post-bundles-slug-tasks-claim-next. Unique among the lines of /api/v1: the document takes
-// one line a method and a pattern, and a second line of the same two belongs to the admin API alone.
-func operationID(rt *route) string {
-	return strings.ToLower(rt.method) + "-" + idChars.Replace(strings.TrimPrefix(rt.pattern, "/"))
+// operationID is the operation's id in the document under a door: the method and the pattern, a path's
+// wildcards dropped — post-bundles-slug-tasks-claim-next. Unique in the document, as the document takes one
+// line a method and a pattern under a door: a line of /api/admin carries the door's name before the rest —
+// admin-get-stats —, so a line both doors mount has two ids, and /search, a line of each, never meets itself.
+func operationID(rt *route, door string) string {
+	id := strings.ToLower(rt.method) + "-" + idChars.Replace(strings.TrimPrefix(rt.pattern, "/"))
+	if door == Prefix {
+		return "admin-" + id
+	}
+	return id
 }
 
 // idChars drops from a pattern what an id cannot hold.

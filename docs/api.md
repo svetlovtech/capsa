@@ -232,6 +232,54 @@ an HTML and an SVG always. A path that is no asset — not there, in the trash, 
 An agent fetches the bytes by the `url` that `memory_file` answers, with its own token. The route stands
 under `/api/admin` too.
 
+## The admin door: `/api/admin`
+
+The document describes this door too. A route of the table whose line carries a document is an operation
+under `/api/admin` beside its twin under `/api/v1`; its body and its answer are the same, and three keys say
+who reaches it there:
+
+- `x-scope` — the scope a **bearer token** is held to: `admin` on the installation's routes, the line's own
+  `read` or `write` on the console's, where a token of that scope goes and a token of `admin` alone does not.
+- `x-session-scope` — the scope **the cookie of the console's login** is held to: a scope's name, or `any`
+  where a session of every active account reaches the line and the handler asks the service who may do what.
+  An administrator's session answers `admin` on every route.
+- `x-owner: true` — a line of an owner of the base it names: an owner or an administrator passes, a member
+  below owner is 403 naming the level.
+
+The operations of this door take `bearerAuth` or `sessionCookie`: the cookie is admitted from the console's
+own origin and from loopback alone, and never on `/api/v1`. Their ids begin with `admin-`, so a line both
+doors mount has two ids and never meets itself.
+
+**In no document, and named here.** Seventeen lines stay out, each for a reason the test names beside it
+(`undocumentedLines`, `internal/api/openapi_test.go`): eleven take a body declared inside their handler or answer
+a map made on the spot — a document typed by hand would drift from the code, and naming the type is a handler's
+change; five are the tasks plugin's rows of the console, whose seam takes no document yet. The test fails on a
+route of `/api/admin` that stands in neither the document nor the tables below, and on a reason the tree no
+longer holds. A client of the admin API reads them here, by resource, with the scope each stands behind:
+`admin` — a bearer of the admin scope or an administrator's session; `read`/`write` — a member's session
+given the base at that level, and a bearer of the same scope; `any` — the session of every active account, and
+a bearer of the admin scope.
+
+| Resource | Routes of the installation — `admin` |
+|---|---|
+| Bases | `POST /api/admin/bundles` — a body `{slug, title, description}`; 201 with the record |
+| Users | `POST /api/admin/users` — 201 with the account; `PUT /api/admin/users/{login}/password`, `PUT /api/admin/users/{login}/role`, `PUT /api/admin/users/{login}/bundles`, `PUT /api/admin/users/{login}/disabled` |
+| Tokens | `PUT /api/admin/tokens/{id}/webhook` — a body `{url}`, absent or empty clears the webhook; the secret is shown once |
+| Connections | `DELETE /api/admin/bundles/{slug}/connections/{id}` — answers `{deleted: id}` |
+
+| Resource | Routes of every account's token — `any` |
+|---|---|
+| Tokens | `GET /api/admin/tokens`, `POST /api/admin/tokens`, `DELETE /api/admin/tokens/{id}` |
+
+| Resource | Routes of the console — `read`, and `write` on a write |
+|---|---|
+| The pulse | `GET /api/admin/pulse` |
+| Tasks | `GET /api/admin/bundles/{slug}/tasks/board`, `POST /api/admin/bundles/{slug}/tasks/move`, `GET /api/admin/bundles/{slug}/tasks/edit`, `POST /api/admin/bundles/{slug}/tasks/edit`, `POST /api/admin/bundles/{slug}/tasks/reorder` |
+
+**Answering a loopback peer alone, in no client's document:** the login's `POST /api/admin/login`,
+`POST /api/admin/logout` and `GET /api/admin/me`, the console at `/admin/`, the root's redirect and
+`GET /metrics`. They are not lines of the table; the document is a client's, and a client never reaches them.
+
 ## Not in v1
 
 - **CORS** — a bearer token has no place in a browser; the door sends no `Access-Control-*`
