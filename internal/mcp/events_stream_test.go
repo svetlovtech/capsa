@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -512,6 +513,28 @@ func servedCounting(t *testing.T, srv *Server) (url string, taken *atomic.Int32)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server.URL + "/mcp", taken
+}
+
+// A body that ends by an error is kept as how the stream ended — the reader of its end fails on it — and a
+// body the server closes ends without one.
+func TestAStreamReaderKeepsHowTheBodyEnded(t *testing.T) {
+	cut := errors.New("the bound cut the body")
+	c := &streamClient{}
+	c.read(io.MultiReader(strings.NewReader("data: {\"method\":\"a\"}\n\n"), iotest.ErrReader(cut)), nil)
+	frame, ok := <-c.frames
+	require.True(t, ok, "the frame before the cut")
+	assert.Equal(t, " {\"method\":\"a\"}", frame, "the data after data:, as written")
+	_, ok = <-c.frames
+	assert.False(t, ok, "the frames ended with the body")
+	assert.Same(t, cut, c.err, "by the error the body ended with")
+
+	c = &streamClient{}
+	c.read(strings.NewReader("data: {\"method\":\"a\"}\n\n"), nil)
+	_, ok = <-c.frames
+	require.True(t, ok, "the frame")
+	_, ok = <-c.frames
+	assert.False(t, ok, "the frames ended with the body")
+	assert.NoError(t, c.err, "a body the server closes ends without an error")
 }
 
 // A connection that carried a stream serves what is asked of it after: the last frame's write deadline does not
