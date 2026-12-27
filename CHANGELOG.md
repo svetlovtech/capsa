@@ -18,6 +18,7 @@
 - **search** — `stale: only` and `stale: exclude` use the same bounded candidate pool for small pages as for the largest page. A run of filtered chunks can no longer hide matches that were visible only at a larger limit in the same pool.
 - **postgres** — search results carry the matching chunk and its concept header. The database omits the complete source and body that used to travel with every chunk.
 - **postgres** — the nearest words are asked of the chunks of the store's rule alone. The fallback scored a chunk whose normalised words another rule made — the rows of the rule before an upgrade, or of the rule after a rollback — while a pass ran, against the rule that a chunk waiting for its words is never a candidate; its statement binds the rule beside the similarity's operator.
+- **postgres** — a concept restored from the trash gets the store's normalised words in the restore's own transaction. A restore brought the concept back with the words it was deleted under — the rule before an upgrade's, or none — and the pass never reads a concept in the trash: from the commit a chunk of it waited, the word search of the whole database read a chunk's text and the nearest words did not score it, until the pass reached the concept. Now each chunk that waits is made by the store's rule before the commit — a chunk of a newer rule's too — and no chunk of a restored concept waits. With the normalisation off nothing is written, as by no write.
 
 ## [0.10.0] - 2026-12-26
 

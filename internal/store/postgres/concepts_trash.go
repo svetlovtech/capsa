@@ -11,8 +11,9 @@ import (
 )
 
 // The trash's two ways back. A write of a path in the trash makes the concept live again as it writes (the upsert's
-// lanes read the stored row in the trash or live); the restore is the request that brings one back and writes
-// nothing else: the column is cleared and the version grows by one, in one statement — liveAgain.
+// lanes read the stored row in the trash or live); the restore is the request that brings one back and writes nothing
+// of its content: the column is cleared and the version grows by one, in one statement — liveAgain —, and the
+// concept's chunks take the store's normalised words (wordsAgain), in the same transaction.
 
 // opRestore is the operation every error of the restore carries.
 const opRestore = "restore concept"
@@ -76,8 +77,67 @@ func liveAgain(ctx context.Context, tx *sql.Tx, stored *store.Concept, o store.W
 	return nil
 }
 
+// waitingWordsSQL reads what wordsAgain makes: the chunks of a concept that wait for their normalised words — none, or
+// another rule's than the store's, as aChunkWaits counts them — with the words they are made of, as the pass reads
+// them (chunksWithoutNormSQL): the concept's title, the heading and the text.
+const waitingWordsSQL = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(c.data->>'title', '')
+	FROM chunks k JOIN concepts c ON c.id = k.concept_id
+	WHERE k.concept_id = $1 AND (k.text_norm IS NULL OR k.norm_rule <> $2)
+	ORDER BY k.ord`
+
+// setWordsSQL is one statement of a restore, of the shape of the pass's (setTextNormSQL): each chunk named takes the
+// normalised words sent beside it and the rule they were made by.
+const setWordsSQL = `UPDATE chunks k SET text_norm = v.norm, norm_rule = $3
+	FROM unnest($2::int[], $4::text[]) AS v(ord, norm)
+	WHERE k.concept_id = $1 AND k.ord = v.ord`
+
+// wordsAgain makes the normalised words of a concept brought back from the trash the store's, in the transaction that
+// brings it back. Its chunks carry the words of whatever rule stood when they were written — the pass never reads a
+// concept in the trash — and left as they were, a chunk of another rule's words, or without any, would wait from the
+// commit: the word search of the whole database would read a chunk's text until the pass reached the concept, and the
+// nearest words would not score it. Each chunk that waits takes the words of its concept's title, its heading and its
+// text, made by the rule a write of this store makes them by (normChunkText, the pass's normaliser) — a chunk of a
+// newer rule's too: a concept brought back never carries the words of another rule, and no chunk of it waits after.
+// Under the normalisation off — the zero rule — nothing is written, as no write does. The concept's row is the
+// restore's from liveAgain's statement to the commit, and every write of its chunks takes that row first (the pass
+// holds it FOR SHARE): the heading and the text read are the statement's own, and no guard stands on it. Nothing is
+// counted and no row is written: the restore's audit row carries identifiers alone.
+func wordsAgain(ctx context.Context, tx *sql.Tx, conceptID int64, rule NormRule) error {
+	if rule == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, waitingWordsSQL, conceptID, int16(rule))
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var page []normChunk
+	for rows.Next() {
+		var c normChunk
+		if err := rows.Scan(&c.ord, &c.heading, &c.text, &c.title); err != nil {
+			return mapErr(err)
+		}
+		page = append(page, c)
+	}
+	if err := rows.Err(); err != nil {
+		return mapErr(err)
+	}
+	if len(page) == 0 {
+		return nil
+	}
+	ords, norms := make([]int, len(page)), make([]string, len(page))
+	for i, c := range page {
+		ords[i], norms[i] = c.ord, normChunkText(c.title, c.heading, c.text, c.ord, rule)
+	}
+	if _, err := tx.ExecContext(ctx, setWordsSQL, conceptID, ords, int16(rule), norms); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
 // RestoreConcept brings a concept back from the trash in one request: the column is cleared, the version grows by
-// one, and the audit row stands last in the same transaction — a refused row takes the restore back with it. The
+// one, the concept's chunks take the store's normalised words (wordsAgain), and the audit row stands last in the same
+// transaction — a refused row takes the restore back with it. The
 // row's detail carries identifiers and flags alone. A path that is not in the trash answers ErrNotFound, as an
 // unknown one; a path that is live again — a write took it after the delete — answers the write's conflict, with
 // the version it stands at. A live lease on it refuses, whoever holds it. The concept is answered as it stands, read
@@ -112,6 +172,11 @@ func (s *Store) RestoreConcept(ctx context.Context, bundleID, path string, audit
 			}
 			version := stored.Version + 1
 			if err := liveAgain(ctx, tx, stored, o); err != nil {
+				return fmt.Errorf("%s: %w", opRestore, err)
+			}
+			// Before the version's row, under the row liveAgain holds: the chunks' words are the store's from the commit,
+			// and no search reads a text for the concept's sake.
+			if err := wordsAgain(ctx, tx, stored.ID, s.writeRule()); err != nil {
 				return fmt.Errorf("%s: %w", opRestore, err)
 			}
 			// The version the concept is brought back to has its row, as a changed write's does: the content as it
