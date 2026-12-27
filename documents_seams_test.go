@@ -89,11 +89,13 @@ func tasksRoutes(t *testing.T) (both, console int) {
 	return both, console
 }
 
-// serviceTaskFiles are the stems of the service's task family — `task_*.go`,
-// its tests aside — in name order.
-func serviceTaskFiles(t *testing.T) []string {
+// serviceTaskStemsUnder are the stems of the task family's files a directory
+// holds — `task_*.go`, its tests aside — in name order. The tests read the
+// tree by this glob: a new file of the family is found by it, entered
+// nowhere.
+func serviceTaskStemsUnder(t *testing.T, dir string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(serviceDir + "/task_*.go")
+	matches, err := filepath.Glob(filepath.Join(dir, "task_*.go"))
 	require.NoError(t, err)
 	files := make([]string, 0, len(matches))
 	for _, m := range matches {
@@ -103,6 +105,60 @@ func serviceTaskFiles(t *testing.T) []string {
 	}
 	sort.Strings(files)
 	return files
+}
+
+// serviceTaskFiles are the stems of the service's task family — `task_*.go`,
+// its tests aside — in name order.
+func serviceTaskFiles(t *testing.T) []string {
+	t.Helper()
+	return serviceTaskStemsUnder(t, serviceDir)
+}
+
+// varStrings reads a package-level `var <name> = []string{...}` a Go file of
+// the tree holds: the one place a list is entered, read by every test that
+// counts it.
+func varStrings(t *testing.T, file, name string) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	require.NoError(t, err)
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || value.Values == nil {
+				continue
+			}
+			for _, id := range value.Names {
+				if id.Name != name {
+					continue
+				}
+				composite, ok := value.Values[0].(*ast.CompositeLit)
+				require.True(t, ok, "%s: %s holds a list of strings", file, name)
+				items := make([]string, 0, len(composite.Elts))
+				for _, elt := range composite.Elts {
+					lit, ok := elt.(*ast.BasicLit)
+					require.True(t, ok, "%s: %s holds a list of strings", file, name)
+					items = append(items, strings.Trim(lit.Value, `"`))
+				}
+				require.NotEmpty(t, items, "%s: %s holds no item", file, name)
+				return items
+			}
+		}
+	}
+	require.FailNow(t, "%s holds no var %s", file, name)
+	return nil
+}
+
+// storeReadFiles are the store's read files whose statements take the two
+// lists of the types' rules — the list
+// internal/store/postgres/type_rules_sql_unit_test.go holds, read from the
+// tree so that test and this one count the same files, entered once.
+func storeReadFiles(t *testing.T) []string {
+	t.Helper()
+	return varStrings(t, filepath.Join("internal", "store", "postgres", "type_rules_sql_unit_test.go"), "readsFiles")
 }
 
 // consoleDataModules counts the console's `*-data.js` modules under its sources.
@@ -160,7 +216,11 @@ func TestPagesCountWhatTheTreeHolds(t *testing.T) {
 		{"AGENTS.md", "`OnBoth`, ", " `OnConsole`", console},
 		{"docs/plugins-contract.md", "`internal/service`: ", " `task_*.go` (`", len(taskFiles)},
 		{"docs/plugins-contract.md", "beside `tasks.go` — ", " files (`git ls-tree`)", len(taskFiles) + 1},
-		{"docs/plugins-contract.md", "holds the ", " files to it", len(taskFiles) + 1},
+		// §1.4's count is the store's: the files the store's read test names
+		// (type_rules_sql_unit_test.go) — the statements that take the two
+		// lists of the types' rules — read from that test's own list, not
+		// the service's task files plus one, which only stood equal to it.
+		{"docs/plugins-contract.md", "holds the ", " files to it", len(storeReadFiles(t))},
 		{"docs/plugins-contract.md", "module (", " to-day)", consoleDataModules(t)},
 		{"AGENTS.md", "`Host` (the ", " offers — ", len(hostOffers())},
 		{"AGENTS.md", "`LoopbackRoutes` (the ", " loopback-only routes", len(bearer.LoopbackRoutes())},
@@ -196,6 +256,26 @@ func TestPagesNameTheServicesTaskFiles(t *testing.T) {
 	listed, _, found = strings.Cut(listed, "`) beside `tasks.go`")
 	require.True(t, found, "docs/plugins-contract.md: the end of the task files' list")
 	require.Equal(t, serviceTaskFiles(t), strings.Split(listed, "`, `"), "docs/plugins-contract.md: the task files")
+}
+
+// TestTheTaskGlobFindsANewFile holds the glob itself over a directory of its
+// own: a new task file of the family is found by it, its test and a stranger
+// are not.
+func TestTheTaskGlobFindsANewFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"task_new.go", "task_new_test.go", "other.go", "task.txt"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("package x\n"), 0o600))
+	}
+	require.Equal(t, []string{"task_new"}, serviceTaskStemsUnder(t, dir))
+}
+
+// TestVarStringsReadsTheList holds the var reader to a file of its own: the
+// list a package-level var holds is read whole, and a file without it is
+// refused.
+func TestVarStringsReadsTheList(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "list_test.go")
+	require.NoError(t, os.WriteFile(file, []byte("package x\n\nvar names = []string{\"a.go\", \"b.go\"}\n"), 0o600))
+	require.Equal(t, []string{"a.go", "b.go"}, varStrings(t, file, "names"))
 }
 
 // seamNamed is an identifier the contract's page names in the file that
