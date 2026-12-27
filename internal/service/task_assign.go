@@ -24,7 +24,8 @@ const LoginUnassigned = "unassigned"
 // is judged as a new task's is — an account the installation has, and one that holds a grant on the bundle —,
 // or ErrInvalidTask naming it; nothing is written. The write is the one every concept takes (PutConcept), under
 // the lease's rule as every write of a Task is: an open task is assigned by any token with write on the bundle, a
-// claimed one by its holder alone.
+// claimed one by its holder alone. A receipt goes with the addressee it answered: a changed or cleared addressee
+// clears the receipt and its reason, the same addressee written again keeps them.
 func (s *Service) AssignTask(ctx context.Context, tok *store.Token, slug, conceptPath, assign string) (*ConceptView, error) {
 	assign, account, err := s.taskAssignee(ctx, assign)
 	if err != nil {
@@ -43,17 +44,23 @@ func (s *Service) AssignTask(ctx context.Context, tok *store.Token, slug, concep
 		return nil, err
 	}
 	// The key is edited line by line, never re-marshalled, as the editor does: the status and the rank of a
-	// task in progress survive an assign. An empty value removes the line.
+	// task in progress survive an assign. An empty value removes the line. A reassign is a new ask: the former
+	// addressee's answer never stands beside the new name, so the receipt goes with the addressee it answered;
+	// the same addressee written again keeps it.
 	line := ""
 	if assign != "" {
 		line = yamlValue(assign)
 	}
-	content, err := setFrontmatterKeys(c.Content, map[string]string{okf.AssignKey: line})
+	kv := map[string]string{okf.AssignKey: line}
+	if assign != c.Assignee {
+		kv[okf.ReceiptKey], kv[okf.ReceiptReasonKey] = "", ""
+	}
+	content, err := setFrontmatterKeys(c.Content, kv)
 	if err != nil {
 		return nil, err
 	}
 	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content,
-		append(orExpected(nil, c.Version), auditAs(store.ActionTaskAssign, taskAssignDetail(assign)), inBundle(b), justRead(c))...)
+		append(orExpected(nil, c.Version), owningTaskFields(), auditAs(store.ActionTaskAssign, taskAssignDetail(assign)), inBundle(b), justRead(c))...)
 	if errors.Is(err, store.ErrLeaseHeld) {
 		return nil, s.leaseTaken(ctx, repo, c, tok)
 	}

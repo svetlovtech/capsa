@@ -162,6 +162,9 @@ func (s *Service) decideList(ctx context.Context, tok *store.Token, repo store.S
 		if err != nil {
 			return nil, items, &ItemError{Index: i, Path: it.p, Err: err}
 		}
+		if err := mayWriteReceipt(tok, stored, next, it.o.taskFields); err != nil {
+			return nil, items, &ItemError{Index: i, Path: it.p, Err: err}
+		}
 		it.c, it.row, it.stored = next, row, stored
 		ws[i] = store.ConceptWrite{Concept: row, Options: storeWrite(tok, &it.o, next, stored, bundleManifest(b))}
 	}

@@ -1186,3 +1186,21 @@ func TestAPutReplacesItsOwnLinks(t *testing.T) {
 	require.Len(t, a.Neighbors, 1)
 	assert.Equal(t, "notes/c", a.Neighbors[0].Path)
 }
+
+// What stands under a key's line goes with it: the indented lines of a block value and the items of an
+// indentless sequence are removed or replaced with the header, never left to read as the key above's value.
+func TestSetFrontmatterKeysTakesWhatStandsUnderTheKey(t *testing.T) {
+	const block = "---\ntype: Task\nstatus: open\nx-capsa-receipt: declined\nx-capsa-receipt-reason: |-\n  one\n  two\nx-capsa-assign: bob\n---\nbody\n"
+	got, err := setFrontmatterKeys(block, map[string]string{okf.ReceiptReasonKey: "one line"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\nstatus: open\nx-capsa-receipt: declined\nx-capsa-receipt-reason: one line\nx-capsa-assign: bob\n---\nbody\n", got,
+		"a block value replaced: its continuation lines go with its header")
+	got, err = setFrontmatterKeys(block, map[string]string{okf.ReceiptReasonKey: ""})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\nstatus: open\nx-capsa-receipt: declined\nx-capsa-assign: bob\n---\nbody\n", got,
+		"a block value removed: the same")
+	const list = "---\ntype: Task\nstatus: open\nx-capsa-depends-on:\n- a.md\n- b.md\nx-capsa-assign: bob\n---\nbody\n"
+	got, err = setFrontmatterKeys(list, map[string]string{okf.DependsOnKey: ""})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Task\nstatus: open\nx-capsa-assign: bob\n---\nbody\n", got, "an indentless sequence goes with its key")
+}

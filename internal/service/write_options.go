@@ -35,6 +35,9 @@ type writeOptions struct {
 	keepGeneration bool
 	// noIndex is a write that indexes nothing itself: its pending chunks stay for the worker (leavingChunks).
 	noIndex bool
+	// taskFields is the write of a task tool that owns a task's fields (owningTaskFields): the addressee's rule on
+	// the receipt is not asked of it.
+	taskFields bool
 }
 
 // resolved is a write's knowledge from its caller (inBundle, justRead): the write does not look up again what its caller just did.
@@ -85,6 +88,13 @@ func WithHandoff(text string) WriteOption {
 // asJanitor is the janitor's write: refused while any lease sits on the task.
 func asJanitor() WriteOption {
 	return func(o *writeOptions) { o.anyLeaseRefuses = true }
+}
+
+// owningTaskFields is the write of a task tool through the whole file, which owns the task's fields: the
+// addressee's rule on the receipt (mayWriteReceipt) is not asked of it — an assign clears a receipt by its own
+// rule. The lease's rule stands as for every write.
+func owningTaskFields() WriteOption {
+	return func(o *writeOptions) { o.taskFields = true }
 }
 
 // inBundle is a write whose bundle the caller resolved and checked the token against: the write goes

@@ -24,6 +24,8 @@ const (
 	ActionTaskCancel   = "task.cancel"
 	ActionTaskReopen   = "task.reopen"
 	ActionTaskAssign   = "task.assign"
+	// ActionTaskReceipt is the addressee's answer to an assign — seen, or declined with a reason the file keeps.
+	ActionTaskReceipt = "task.receipt"
 	// ActionTaskLeaseSoon is the janitor's announcement that a live lease has a third of its length or less left,
 	// once a lease. It stands in the feed — a webhook's pass posts it as any change — and is no write of the Task.
 	ActionTaskLeaseSoon = "task.lease_soon"
@@ -138,7 +140,7 @@ var changeActions = []string{
 	ActionConceptMove, ActionConceptMerge, ActionConceptVerify, ActionFilePut, ActionAssetUpsert,
 	ActionFileFetch, ActionConnectionCreate, ActionConnectionUpdate, ActionConnectionDelete, ActionConnectionSync,
 	ActionTaskCreate, ActionTaskClaim, ActionTaskComplete, ActionTaskFail, ActionTaskRelease,
-	ActionTaskCancel, ActionTaskReopen, ActionTaskAssign, ActionTaskReorder, ActionTaskLeaseSoon,
+	ActionTaskCancel, ActionTaskReopen, ActionTaskAssign, ActionTaskReceipt, ActionTaskReorder, ActionTaskLeaseSoon,
 	ActionSkillPut, ActionSkillReplaceFiles,
 	ActionBundleImport, ActionBundleImportSkills, ActionBundleDelete, ActionBundleMigrate,
 	ActionPluginEnable, ActionPluginDisable,
