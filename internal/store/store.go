@@ -25,10 +25,10 @@ type Store interface {
 	Near
 	Pulse
 	QueryLog
-	Statistics
+	statistics
 	Journal
 	Versions
-	Life
+	life
 	Tasks
 	Files
 	Connections
@@ -297,8 +297,8 @@ type QueryLog interface {
 	PruneQueryLog(ctx context.Context, before time.Time, limit int) (int, error)
 }
 
-// Statistics is the counts of the days the console reads: the recent documents, the trends, the freshness. Its types: recent.go, trends.go, freshness.go.
-type Statistics interface {
+// statistics is the counts of the days the console reads: the recent documents, the trends, the freshness. Its types: recent.go, trends.go, freshness.go.
+type statistics interface {
 	// RecentConcepts is the documents first written since the time, over the live concepts of the given bundles —
 	// none given, every bundle: the count by bundle, and the newest limit of them, the newest first. A Task is
 	// not a document, and a concept in the trash is not counted.
@@ -342,8 +342,8 @@ type Versions interface {
 	GetVersion(ctx context.Context, conceptID int64, n int) (*Version, error)
 }
 
-// Life is the store's life in a process: the wake it answers a write with, its connections closed, its database asked, the sends it kept. Its types: send.go (ResendStats).
-type Life interface {
+// life is the store's life in a process: the wake it answers a write with, its connections closed, its database asked, the sends it kept. Its types: send.go (ResendStats).
+type life interface {
 	SetWake(s *feedsignal.Signal)
 	// Close releases the store's connections to the database: a process's end.
 	Close() error
