@@ -125,8 +125,9 @@ closes on merge.
    one is red, this is what it ran and what to do:
 
    - `lint` — `go mod tidy` leaves no diff, `go vet`, `gofmt` and `goimports`
-     through `golangci-lint fmt`, then the linter: run `make lint` and fix what
-     it names.
+     through `golangci-lint fmt`, then the linter, then a cross-compile
+     `GOOS=freebsd go vet ./cmd/capsa/` (the file for other unix systems
+     compiled once by CI): run `make lint` and fix what it names.
    - `test` — the whole suite with `-race -shuffle=on -timeout 15m` against
      the database image built from the tree, whose layer cache is read from
      and written to the workflow's own cache (a miss builds as before):

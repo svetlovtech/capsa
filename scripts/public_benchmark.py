@@ -36,8 +36,11 @@ DESCRIPTION_CHARS = 200
 
 
 # A download whose failure one more attempt can change — the archive server answers slowly now and
-# then and cuts a read. The cut reaches the caller as a transport error or as the HTTP layer's own
-# HTTPException (IncompleteRead above all), which derives from Exception and not from OSError.
+# then and cuts a read. The cut reaches the caller three ways: a transport error; the HTTP layer's
+# own HTTPException (IncompleteRead above all), which derives from Exception and not from OSError;
+# and the silent one — a body cut under its Content-Length ends the copy without an error (the
+# bounded read answers a short read and then an empty one), so the copy is measured against the
+# length the response declared, and a shortfall raises HTTPException with the two counts.
 # RETRY_DELAYS are the seconds waited before the second and the third attempt.
 RETRY_DELAYS = (2, 4)
 
@@ -59,7 +62,16 @@ def archive_for(name, cache):
                         urlopen(f"{BASE}/{name}.zip", timeout=120) as response,
                         source.open("wb") as dest,
                     ):
+                        # The declared length read before any read: length is the header's value and
+                        # the copy's reads spend it, so the remainder after the copy is not what the
+                        # server declared.
+                        declared = response.length
                         shutil.copyfileobj(response, dest)
+                        if declared is not None and dest.tell() < declared:
+                            # A body cut under its Content-Length ends the copy silently: the attempt
+                            # fails here, as a transport error does, and the next attempt writes a
+                            # fresh file. No Content-Length declared — nothing is measured.
+                            raise HTTPException(f"{dest.tell()} of {declared} bytes: the body is short of its Content-Length")
                     break
                 except HTTPError as err:
                     if err.code < 500:

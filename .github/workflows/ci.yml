@@ -74,6 +74,14 @@ jobs:
       - name: golangci-lint
         run: golangci-lint run --timeout 10m ./...
 
+      # The file under a tag no target compiles (unix, not linux, not darwin) is
+      # vetted once here — freebsd, the first of the other unix systems in Go's own list.
+      - name: go vet of the file for other unix systems
+        timeout-minutes: 5
+        env:
+          CGO_ENABLED: "0"
+        run: GOOS=freebsd go vet ./cmd/capsa/
+
   # -------------------------------------------------------------------------
   # Test: the suite against a real PostgreSQL server (a container of the
   # database image, built here from the tree), with -race, shuffled, and a
