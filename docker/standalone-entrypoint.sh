@@ -10,6 +10,10 @@
 # cluster on a first start (POSTGRES_PASSWORD, POSTGRES_USER, POSTGRES_DB) and
 # finds it on the next; pg_textsearch must be preloaded before it can be
 # created, so it is on the server's command line. The cluster is $PGDATA.
+# The entrypoint starts as root and each of the two runs as its own user:
+# PostgreSQL as postgres, by its image's entrypoint; the server as the
+# image's capsa user, through gosu — or as the container's user, where the
+# container was not started as root.
 set -euo pipefail
 
 readonly CAPSA=/capsa
@@ -21,6 +25,14 @@ readonly STOP_BOUND=30
 readonly SERVER_BOUND=15
 # Seconds at most between two tests of a stop while the two live.
 readonly WAIT_TICK=1
+
+# The user the server runs as when the entrypoint runs as root, its home —
+# the server keeps its data under .config/capsa there — and gosu, the base
+# image's: it execs a program as a user with the environment as it stands.
+# The image makes the two (docker/standalone/Dockerfile).
+readonly CAPSA_USER=capsa
+readonly CAPSA_USER_HOME=/home/capsa
+readonly GOSU=/usr/local/bin/gosu
 
 # The two processes: the postmaster and the server, as the entrypoint started them.
 pg_pid=''
@@ -134,10 +146,35 @@ on_signal() {
 	return 0
 }
 
+# Whether the entrypoint runs as root: only then is it the entrypoint's to
+# choose the user the server runs as. Otherwise the server is the container's
+# user's, as a run with a user option or an orchestrator's security context
+# made it.
+is_root() { [ "$(id -u)" = 0 ]; }
+
+# The home is made the user's where it is root's — a directory mounted from
+# the host brings root's ownership — the directory and what stands under it.
+# A home of another owner's is left as it is and named: the server reads
+# there as that owner allows.
+own_home() {
+	local owner
+	owner="$(stat -c %U "$CAPSA_USER_HOME" 2> /dev/null || printf '?')"
+	if [ "$owner" != root ] && [ "$owner" != "$CAPSA_USER" ]; then
+		say "the home $CAPSA_USER_HOME is owned by $owner: left as it is"
+	fi
+	find "$CAPSA_USER_HOME" -user 0 -exec chown "$CAPSA_USER:$CAPSA_USER" {} + \
+		|| say "what is root's under $CAPSA_USER_HOME could not all be made $CAPSA_USER's"
+}
+
 main() {
 	if [ -z "${POSTGRES_PASSWORD:-}" ]; then
 		say "POSTGRES_PASSWORD is required: the database's superuser has no password without it"
 		return 1
+	fi
+	if is_root; then
+		say "the server runs as $CAPSA_USER"
+	else
+		say "the server runs as the container's user"
 	fi
 	: "${POSTGRES_USER:=postgres}"
 	: "${POSTGRES_DB:=capsa}"
@@ -193,7 +230,16 @@ main() {
 		say "stopped before the server ran"
 		return 0
 	fi
-	"$CAPSA" serve &
+	# As root: the home is made the user's, and the server is started as that
+	# user through gosu, which execs — the pid is the server's, the exported
+	# settings stand as they are, and HOME is the user's. Otherwise the server
+	# starts as the container's user, as it stands.
+	if is_root; then
+		own_home
+		"$GOSU" "$CAPSA_USER" "$CAPSA" serve &
+	else
+		"$CAPSA" serve &
+	fi
 	cap_pid=$!
 
 	# The loop ends when one of the two is gone. A stop asked: the server is

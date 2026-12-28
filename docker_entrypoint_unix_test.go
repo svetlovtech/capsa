@@ -330,6 +330,62 @@ func TestStandaloneEntrypointProbeHost(t *testing.T) {
 	}
 }
 
+// The user the server runs as. The entrypoint's check of root is the copy's
+// seam: the test's user is not root, and a root that runs the test changes
+// nothing — the stand's variable says which way the copy answers. As root:
+// the first line of the log names the user; what is root's under the home is
+// made the user's before the launch (in the copy what is the test user's,
+// and `chown` is a stand-in that records); and the server is started through
+// gosu as the user — a stand-in that records and execs, as the base's does,
+// so the pid is the server's and a stop is answered as in every case. Not
+// root: the first line says the container's user, nothing is made the
+// user's, gosu is not asked, and the server starts as the tree's line does.
+func TestStandaloneEntrypointServerUser(t *testing.T) {
+	bash := bash4(t)
+
+	t.Run("root, through gosu as the image's user", func(t *testing.T) {
+		s := newEntrypointStand(t, bash, treeBound)
+		s.userSeams(t, true)
+		s.touch("serve-traps-term")
+		s.start(t)
+		s.waitLine(t, "\nserve")
+		s.stop(t)
+
+		require.Equal(t, 0, s.wait(t), "a stop is 0; stderr:\n%s", s.stderr())
+		require.True(t, strings.HasPrefix(s.stderr(), "capsa-standalone: the server runs as capsa\n"),
+			"the first line names the user; stderr:\n%s", s.stderr())
+		home := filepath.Join(filepath.Dir(s.bin), "home")
+		lines := s.lines()
+		made := strings.Index(lines, "chown capsa:capsa "+home+" ")
+		via := strings.Index(lines, "gosu capsa "+filepath.Join(s.bin, "capsa")+" serve\n")
+		up := strings.Index(lines, "\nserve\n")
+		require.GreaterOrEqual(t, made, 0, "what is root's under the home is made the user's:\n%s", lines)
+		require.GreaterOrEqual(t, via, 0, "the server is started through gosu as the user:\n%s", lines)
+		require.Greater(t, via, made, "the home is the user's before the server is started:\n%s", lines)
+		require.Greater(t, up, via, "the server the pid is taken for is the one gosu started:\n%s", lines)
+		require.GreaterOrEqual(t, strings.Count(lines, "serve term\n"), 1, "the server is asked at least once")
+		require.Contains(t, lines, "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+	})
+
+	t.Run("not root, the container's user", func(t *testing.T) {
+		s := newEntrypointStand(t, bash, treeBound)
+		s.userSeams(t, false)
+		s.touch("serve-traps-term")
+		s.start(t)
+		s.waitLine(t, "\nserve")
+		s.stop(t)
+
+		require.Equal(t, 0, s.wait(t), "a stop is 0; stderr:\n%s", s.stderr())
+		require.True(t, strings.HasPrefix(s.stderr(), "capsa-standalone: the server runs as the container's user\n"),
+			"the first line says the container's user; stderr:\n%s", s.stderr())
+		require.NotContains(t, s.lines(), "gosu", "gosu is asked only as root")
+		require.NotContains(t, s.lines(), "chown", "nothing is made the user's: the server is the container's user's")
+		require.NotContains(t, s.stderr(), "left as it is", "the home is looked at only as root")
+		require.Contains(t, s.lines(), "serve term", "the server is asked at least once")
+		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
+	})
+}
+
 // entrypointStand is the entrypoint's copy and its stand-ins: the server
 // (`capsa`), the PostgreSQL image's entrypoint, `pg_isready` and `psql` under
 // bin, a file of events beside them, and the entrypoint started as `docker
@@ -339,6 +395,8 @@ type entrypointStand struct {
 	copy   string
 	bin    string
 	events string
+	// env is what a case adds to the copy's environment.
+	env    []string
 	cmd    *exec.Cmd
 	done   chan struct{}
 	waitEr error
@@ -410,6 +468,40 @@ func replaced(t *testing.T, script *string, old, instead string) {
 	*script = strings.Replace(*script, old, instead, 1)
 }
 
+// userSeams is the copy's way of answering who runs it: the entrypoint's
+// check of root reads the stand's variable — set for root, absent otherwise
+// — so the case decides, whatever user runs the test. The home and gosu are
+// the stand's; and as root the copy takes root's way through the home: its
+// owner reads as root's, and what it makes the user's is what is the test
+// user's, since nothing of the stand is root's — `chown` is a stand-in that
+// records. The copy is rewritten whole, so the seams are made after every
+// other.
+func (s *entrypointStand) userSeams(t *testing.T, root bool) {
+	t.Helper()
+	raw, err := os.ReadFile(s.copy)
+	require.NoError(t, err)
+	script := string(raw)
+	home := filepath.Join(filepath.Dir(s.bin), "home")
+	replaced(t, &script, `[ "$(id -u)" = 0 ]`, `[ "${ENTRYPOINT_STAND_ROOT:-}" = 1 ]`)
+	replaced(t, &script, `readonly CAPSA_USER_HOME=/home/capsa`, `readonly CAPSA_USER_HOME=`+home)
+	replaced(t, &script, `readonly GOSU=/usr/local/bin/gosu`, `readonly GOSU=`+filepath.Join(s.bin, "gosu"))
+	if root {
+		replaced(t, &script, `owner="$(stat -c %U "$CAPSA_USER_HOME" 2> /dev/null || printf '?')"`, `owner=root`)
+		replaced(t, &script, `-user 0 -exec chown`, `-user "$(id -u)" -exec chown`)
+		s.env = append(s.env, "ENTRYPOINT_STAND_ROOT=1")
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "capsa"), 0o700))
+	files := map[string]string{
+		s.copy:                        script,
+		filepath.Join(s.bin, "gosu"):  standInGosu,
+		filepath.Join(s.bin, "chown"): standInChown,
+		filepath.Join(home, ".config", "capsa", ".env"): "# the server's env file, as an operator mounts one\n",
+	}
+	for path, text := range files {
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o755))
+	}
+}
+
 // A hold a case asks for by name: the line of the tree's script it is put
 // at, after the line unless `before` is set. `until` is what else the hold
 // waits for, besides its knob: the seam is released only once that holds.
@@ -419,10 +511,10 @@ func replaced(t *testing.T, script *string, old, instead string) {
 //
 // `defaults` is the top of the function; `encode` the top of the encoding of
 // one piece of the address, which runs in a command substitution; `launch`
-// stands between the line that starts the server and the line that takes its
-// pid; `wait` is the loop's wait itself, and its hold is released only once
-// a stop is recorded and the sleeper made for that wait is gone — the wait
-// began without it; `ticks` the wait as well, at its 300th pass.
+// stands before the line that takes the server's pid, after the line that
+// starts it; `wait` is the loop's wait itself, and its hold is released only
+// once a stop is recorded and the sleeper made for that wait is gone — the
+// wait began without it; `ticks` the wait as well, at its 300th pass.
 type holdSeam struct {
 	at     string
 	before bool
@@ -434,7 +526,7 @@ type holdSeam struct {
 var holdSeams = map[string]holdSeam{
 	"defaults": {at: "defaults() {\n"},
 	"encode":   {at: "urlencode() {\n"},
-	"launch":   {at: "\t\"$CAPSA\" serve &\n"},
+	"launch":   {at: "\tcap_pid=$!\n", before: true},
 	"wait": {at: "\t\t{ wait -n; } 2> /dev/null || :\n", before: true,
 		until: `[ "$stopping" = 1 ] && ! alive "$sleeper"`},
 	"ticks": {at: "\t\t{ wait -n; } 2> /dev/null || :\n", from: 300, tick: "0.01"},
@@ -510,7 +602,7 @@ func (s *entrypointStand) write(name, text string) {
 func (s *entrypointStand) start(t *testing.T) {
 	t.Helper()
 	s.cmd = exec.Command(s.bash, s.copy)
-	s.cmd.Env = []string{"PATH=" + s.bin + string(os.PathListSeparator) + os.Getenv("PATH"), "POSTGRES_PASSWORD=stand-in"}
+	s.cmd.Env = append([]string{"PATH=" + s.bin + string(os.PathListSeparator) + os.Getenv("PATH"), "POSTGRES_PASSWORD=stand-in"}, s.env...)
 	s.cmd.Stdout, s.cmd.Stderr = &s.out, &s.errOut
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	require.NoError(t, s.cmd.Start())
@@ -650,6 +742,22 @@ if knob hold-psql; then
 	echo "psql done" >> "$here/events.log"
 fi
 exit 0
+`
+
+// gosu stands for the base image's: it records the user and the command it
+// was asked for, and execs the command as the user that runs it — the
+// stand's, not root — as gosu execs, so the pid the entrypoint took is the
+// server's.
+const standInGosu = standInHead + `
+echo "gosu $*" >> "$here/events.log"
+shift
+exec "$@"
+`
+
+// chown records what it was asked to make the user's: nothing of the stand
+// can be chowned, as nothing of it is root's.
+const standInChown = standInHead + `
+echo "chown $*" >> "$here/events.log"
 `
 
 const standInHead = `#!/usr/bin/env bash
