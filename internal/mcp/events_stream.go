@@ -36,6 +36,12 @@ const (
 	// stream that cannot take it is closed, and the client returns with its
 	// cursor.
 	defaultFrameDeadline = 10 * time.Second
+	// streamBuffer is how many frames a stream's buffer holds: a page of the
+	// feed. The reader hands a frame to the buffer and never to the
+	// connection — a stream that cannot take its frames is paid by its own
+	// goroutine alone — and a buffer found full is a consumer slower than its
+	// feed: the stream is closed, as one that cannot take a frame.
+	streamBuffer = service.MaxChangesLimit
 	// codeInternal is the code of notifications/events/error: the feed could
 	// not be read, and the stream stays.
 	codeInternal = -32603
@@ -109,9 +115,11 @@ type finalMessage struct {
 }
 
 // stream is one open events/stream: what its handler and the reader share.
-// Every frame is written under writes — the handler's opening first, the
-// reader's after — so that none interleave, and a stream is never written to
-// once its handler has returned.
+// The stream's lock, writes, is held for its bookkeeping alone — the
+// position, the heartbeat's clock and the close — and never across a write
+// to the connection: a frame is handed to the buffer under it, and the
+// stream's own goroutine writes the frames to the connection in the order
+// they were handed. A slow consumer blocks its own goroutine only.
 type stream struct {
 	id   json.RawMessage
 	meta subscriptionMeta
@@ -125,14 +133,19 @@ type stream struct {
 	deadline time.Duration
 	rc       *http.ResponseController
 	w        http.ResponseWriter
-	// done is closed when the stream ends from the server's side.
-	done chan struct{}
+	// frames is the buffer the handler and the reader hand to; its goroutine drains it.
+	frames chan any
+	// done is closed when the stream ends from the server's side, and writer
+	// when its goroutine has: the handler returns after it, so that no frame
+	// is written once the handler has returned.
+	done   chan struct{}
+	writer chan struct{}
 
 	writes sync.Mutex
 	closed bool
 	// pos is where the stream stands in the feed: read under writes.
 	pos feedPos
-	// last is when the stream was last sent a message.
+	// last is when the stream was last handed a message.
 	last time.Time
 }
 
@@ -200,6 +213,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 		id: req.ID, meta: subscriptionMeta{ID: req.ID},
 		secret: bearerSecret(r), heartbeat: s.grantedHeartbeat(req.Params.HeartbeatMs),
 		deadline: s.frameDeadline, rc: http.NewResponseController(w), w: w, done: make(chan struct{}),
+		frames: make(chan any, streamBuffer), writer: make(chan struct{}),
 	}
 	if req.Params.Arguments != nil {
 		st.bundle = req.Params.Arguments.Bundle
@@ -220,17 +234,19 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 		shown = cursor
 	}
 	st.pos, st.last = start, time.Now()
-	st.writes.Lock()
-	s.reader.add(st) //nolint:contextcheck // the reader's context is its own: it outlives every request
+	// The headers go before the first frame is written, and the opening goes
+	// to the buffer under the lock, before the reader's frames.
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	if st.write(notification{JSONRPC: rpcVersion, Method: notifyActive, Params: activeParams{
+	st.writes.Lock()
+	s.reader.add(st) //nolint:contextcheck // the reader's context is its own: it outlives every request
+	if st.enqueue(notification{JSONRPC: rpcVersion, Method: notifyActive, Params: activeParams{
 		Cursor: shown, Truncated: truncated, HeartbeatMs: int(st.heartbeat / time.Millisecond), Meta: st.meta,
 	}}) {
 		for i := range backlog {
 			o := &backlog[i]
-			if !st.write(notification{JSONRPC: rpcVersion, Method: notifyEvent, Params: eventParams{
+			if !st.enqueue(notification{JSONRPC: rpcVersion, Method: notifyEvent, Params: eventParams{
 				EventID: o.EventID, Name: o.Name, Timestamp: o.Timestamp, Data: o.Data, Cursor: o.Cursor, Meta: st.meta,
 			}}) {
 				break
@@ -238,14 +254,20 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, body []byte
 		}
 	}
 	st.writes.Unlock()
+	go st.drain(r.Context().Done())
 	select {
 	case <-st.done:
 	case <-r.Context().Done():
 	}
-	// The stream is over: no frame reaches it after this, and the connection's
-	// write deadline — the last frame's — must not outlive it.
+	// The stream is over: nothing is handed to it after this, and its
+	// goroutine writes what it was handed before — then the handler returns,
+	// and the connection's write deadline — the last frame's — must not
+	// outlive it.
 	st.writes.Lock()
 	st.shut()
+	st.writes.Unlock()
+	<-st.writer
+	st.writes.Lock()
 	_ = st.rc.SetWriteDeadline(time.Time{})
 	st.writes.Unlock()
 	s.reader.remove(st)
@@ -413,13 +435,66 @@ func refuseStream(w http.ResponseWriter, id json.RawMessage, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": rpcVersion, "id": id, "error": rpc}) //nolint:errchkjson // the types are the wire's own
 }
 
-// write sends one message and flushes it, under the frame's deadline. ok is
-// false when the stream is closed: it was, or this message could not be
-// written and closed it. writes must be held.
-func (st *stream) write(v any) bool {
+// enqueue hands a message to the stream's goroutine, which writes it in its
+// turn; last moves with it, as the clock of the heartbeat. writes must be
+// held, and is held for this bookkeeping alone: the goroutine's write to the
+// connection is its own. ok is false when the stream is closed — it was, or
+// the buffer is full: a consumer slower than its feed is closed as one that
+// cannot take a frame, and the frames it was handed are written still.
+func (st *stream) enqueue(v any) bool {
 	if st.closed {
+		return false // nothing lands behind the final drain: a closed stream takes no frame
+	}
+	select {
+	case st.frames <- v:
+		st.last = time.Now()
+		return true
+	case <-st.done:
+		return false
+	default:
+		st.shut()
 		return false
 	}
+}
+
+// drain is the stream's goroutine: it writes what it is handed to the
+// connection, in the order it was handed — a send on a channel happens before
+// the receive that takes it — and ends on the stream's close or the request's
+// end. What was handed before the close is written still: the final message
+// is the last of it.
+func (st *stream) drain(requestDone <-chan struct{}) {
+	defer close(st.writer)
+	for {
+		select {
+		case v := <-st.frames:
+			if !st.write(v) {
+				return
+			}
+		case <-st.done:
+			for {
+				select {
+				case v := <-st.frames:
+					if !st.write(v) {
+						return
+					}
+				default:
+					return
+				}
+			}
+		case <-requestDone:
+			return
+		}
+	}
+}
+
+// write sends one message and flushes it, under the frame's deadline. ok is
+// false when this message could not be written and closed the stream. It is
+// the stream's goroutine's alone — or a test's, on a stream of its own — and
+// never runs under writes: the lock is taken for the close alone, and held
+// across no write to the connection. A closed stream is closed to handing
+// alone: its goroutine writes what it was handed before the close — the final
+// message is the last of it.
+func (st *stream) write(v any) bool {
 	_ = st.rc.SetWriteDeadline(time.Now().Add(st.deadline))
 	frame, err := json.Marshal(v)
 	if err == nil {
@@ -429,15 +504,17 @@ func (st *stream) write(v any) bool {
 		}
 	}
 	if err != nil {
+		st.writes.Lock()
 		st.shut()
+		st.writes.Unlock()
 		return false
 	}
-	st.last = time.Now()
 	return true
 }
 
-// shut ends the stream from the server's side: its handler returns. writes
-// must be held.
+// shut ends the stream from the server's side: nothing more is handed to it,
+// its goroutine writes what it was handed still, then its handler returns.
+// writes must be held.
 func (st *stream) shut() {
 	if !st.closed {
 		st.closed = true
