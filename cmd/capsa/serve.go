@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -54,6 +55,20 @@ func newServeCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
+// newHTTPServer builds the http.Server the command serves. The server's own
+// errors — a panic in a handler among them, which net/http recovers per
+// connection — go through the command's slog logger at the error level, not
+// to the standard logger on stderr; no other field of the server moves.
+func newHTTPServer(c *cli, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              c.cfg.HTTPAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		ErrorLog:          slog.NewLogLogger(c.logger.Handler(), slog.LevelError),
+	}
+}
+
 func serve(parent context.Context, c *cli) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -77,12 +92,7 @@ func serve(parent context.Context, c *cli) error {
 		defer close(workerDone)
 		_ = srv.RunWorker(ctx)
 	}()
-	httpSrv := &http.Server{
-		Addr:              c.cfg.HTTPAddr,
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: readHeaderTimeout,
-		IdleTimeout:       idleTimeout,
-	}
+	httpSrv := newHTTPServer(c, srv.Handler())
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
