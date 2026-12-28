@@ -153,8 +153,7 @@ func namesDatabase(pair string) bool {
 	return err == nil && databaseQueries[name]
 }
 
-// Close releases the store's connections to the database: a process's end. The statements sent unawaited are not
-// waited for.
+// Close releases the store's connections to the database: a process's end.
 func (s *Store) Close() error {
 	return s.db.Close() //nolint:wrapcheck // the driver's own error; no content and no address is in it
 }
