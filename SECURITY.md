@@ -345,6 +345,17 @@ the name. Every sentence of this section is held by a test, in
 `internal/api/login_test.go`, `internal/bearer/gate_test.go`,
 `internal/bearer/loopback_test.go` and `server_test.go`.
 
+Two probes stand outside the rule above: `GET /healthz` answers the status of
+the process and names the service and the version that runs, and `GET
+/readyz` asks the database through the store's probe and says whether it is
+answering. Neither takes a credential, and neither is loopback-only: a
+deployment's probe — a compose file's, an orchestrator's, a proxy's — reaches
+the server from outside the host, so closing the two to loopback would break
+every deployment. This is the stated exception to the loopback-only routes;
+the two reveal the version that runs and the database's answer, and nothing
+of the content ([docs/hardening.md](docs/hardening.md), What is protected as
+it comes).
+
 - **The password is stored as PBKDF2-HMAC-SHA-256 at 600,000 iterations** —
   OWASP's work factor for that algorithm (its Password Storage Cheat Sheet, read
   2026-12-06) — with a salt of 16 random bytes and a key of 32:

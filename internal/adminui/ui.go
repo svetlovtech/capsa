@@ -17,8 +17,10 @@ import (
 var content embed.FS
 
 // CSP is the Content-Security-Policy of every response: same-origin scripts, styles and requests only, so the
-// page carries no inline script and no inline style (React's styles go through the CSSOM).
-const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"
+// page carries no inline script and no inline style (React's styles go through the CSSOM); the two directives
+// of depth: a form posts to the page's own origin alone — form-action has no fallback to default-src — and no
+// plugin runs.
+const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 
 // assets is static/ as a file system; fs.Sub on a directory embedded at build time cannot fail.
 var assets = sub(content, "static")

@@ -42,10 +42,10 @@ jobs:
 
       # The tool's repository publishes no floating tag (v1.7.12, v1.7.11, …)
       # and is not an action: the image is pinned by its version tag on Docker
-      # Hub, looked up on 2026-12-05 (1.7.12; digest sha256:b1934ee5f1c5). A
+      # Hub beside the digest of its manifest list, looked up on 2026-12-28. A
       # green run prints nothing and exits 0; a finding is a file:line with the
       # expression and what is wrong in it.
-      - uses: docker://rhysd/actionlint:1.7.12
+      - uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
   zizmor:
     name: zizmor
