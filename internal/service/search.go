@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -280,6 +281,9 @@ type search struct {
 	counted   searchCounter
 	// breakers is the provider's breaker: the failures that time can change, and the pause they open.
 	breakers *breaker
+	// rerankBreaker is the reranker's own — the same states, pauses and probe over its one call: a dead reranker is
+	// not a dead embeddings provider, and one does not open the other.
+	rerankBreaker *breaker
 	// thresholds are the bases' lines for a word answer, by the id of the base ("" the searches of every base),
 	// read from the query log at thresholdsAt and standing wordThresholdSpan: a search inside the span reads the
 	// memory alone. thresholdsMu keeps the two. now is the clock they are read by.
@@ -310,7 +314,8 @@ func newSearch(repo store.Store, logger *slog.Logger, maxLimit, defaultLimit, re
 		rerankCandidates: rerankCandidates, rerankMinScore: rerankMinScore, rerankWords: rerankWords,
 		rerankVector: rerankVector, reranker: reranker, perBase: perBase, providers: providers, bundles: bundles,
 		bases: bases, batches: batches, stores: stores, identity: identity, shown: shown, counted: counted,
-		breakers: newBreaker(), now: time.Now}
+		breakers: newBreaker("embedding provider", "provider", embed.IsDown), now: time.Now,
+		rerankBreaker: newBreaker("reranker", "reranker", rerank.IsDown)}
 }
 
 // Search is the search's method, reached through the service: it ranks the chunks of the allowed bundles against
