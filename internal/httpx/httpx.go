@@ -43,7 +43,7 @@ func WriteError(w http.ResponseWriter, status int, detail string) {
 	WriteJSON(w, status, map[string]string{"detail": detail})
 }
 
-// NoStore is the JSON doors' middleware: an answer of the API is never kept by a browser, and a token's one-time plaintext rides one.
+// NoStore is the JSON doors' middleware: an answer of the API is never kept by a browser, and a token's value shown once rides one.
 // It sets X-Content-Type-Options: nosniff and Cache-Control: no-store before the next handler writes; the next's own Cache-Control, if any, stands.
 func NoStore(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

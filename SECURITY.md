@@ -324,7 +324,7 @@ and no answer, and a user is never answered with a hash. Every answer of the
 JSON doors — `/mcp`, `/api/admin` and `/api/v1` — carries
 `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`, a gate's
 refusal included, as the console's files and the hooks' challenge already do:
-a browser keeps no answer of the API, and a token's one-time plaintext rides one.
+a browser keeps no answer of the API, and a token's value shown once rides one.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
 the console from loopback) answer a peer that is not loopback, and a loopback
