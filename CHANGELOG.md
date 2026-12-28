@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- **filetext** — the PDF reader of a stored file's text inherits the least environment: the command is started with an allow-list of six names — `PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE` and `TMPDIR`, each only where set — instead of the server's whole environment, so no database address, no provider's key and no administrator's password reaches the reader (`CAPSA_TEXT_PDF_COMMAND`, or `pdftotext` on the path), a third party to the server's secrets (2026-12-28).
 - **standalone image** — the CLI of `docker exec` and the healthcheck runs as the capsa user where the container's entrypoint runs as root: the entrypoint's CLI path says the user, makes the home the user's and execs through gosu, as the server does, so the CLI's home and files are the server's; where the entrypoint does not run as root the CLI runs as the container's user, as it stands (2026-12-28).
 
 ## [0.12.0] - 2026-12-28
