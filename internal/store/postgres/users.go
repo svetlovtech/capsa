@@ -357,7 +357,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]store.User, error) {
 	for rows.Next() {
 		u, err := scanUser(rows.Scan)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		users = append(users, *u)
 	}
@@ -538,7 +538,7 @@ func (s *Store) GetSession(ctx context.Context, hash string) (*store.Session, er
 		return nil, store.ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
+		return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 	}
 	if disabled.Valid || (sess.Role == store.RoleUser && len(sess.Grants) == 0) {
 		return nil, store.ErrUserDisabled

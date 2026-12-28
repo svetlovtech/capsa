@@ -43,6 +43,16 @@ func WriteError(w http.ResponseWriter, status int, detail string) {
 	WriteJSON(w, status, map[string]string{"detail": detail})
 }
 
+// NoStore is the JSON doors' middleware: an answer of the API is never kept by a browser, and a token's value shown once rides one.
+// It sets X-Content-Type-Options: nosniff and Cache-Control: no-store before the next handler writes; the next's own Cache-Control, if any, stands.
+func NoStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ReadJSON decodes a JSON request body into dst. An empty or malformed body is a 422 StatusError, an oversized one a 413.
 func ReadJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4<<20))
