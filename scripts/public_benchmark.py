@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import time
 import unicodedata
-from http.client import HTTPException, IncompleteRead
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
@@ -40,7 +40,7 @@ DESCRIPTION_CHARS = 200
 # own HTTPException (IncompleteRead above all), which derives from Exception and not from OSError;
 # and the silent one — a body cut under its Content-Length ends the copy without an error (the
 # bounded read answers a short read and then an empty one), so the copy is measured against the
-# length the response declared.
+# length the response declared, and a shortfall raises HTTPException with the two counts.
 # RETRY_DELAYS are the seconds waited before the second and the third attempt.
 RETRY_DELAYS = (2, 4)
 
@@ -71,7 +71,7 @@ def archive_for(name, cache):
                             # A body cut under its Content-Length ends the copy silently: the attempt
                             # fails here, as a transport error does, and the next attempt writes a
                             # fresh file. No Content-Length declared — nothing is measured.
-                            raise IncompleteRead(dest.tell(), declared)
+                            raise HTTPException(f"{dest.tell()} of {declared} bytes: the body is short of its Content-Length")
                     break
                 except HTTPError as err:
                     if err.code < 500:

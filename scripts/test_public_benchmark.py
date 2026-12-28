@@ -5,6 +5,7 @@ import hashlib
 import http.server
 import tempfile
 import threading
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
 from unittest import TestCase, main
@@ -278,6 +279,18 @@ class DownloadRetryTest(TestCase):
             with self.assertRaises(ValueError):
                 bench.archive_for("retryset", Path(cache))
         self.assertEqual(self.server.requests, ["/retryset.zip"])
+
+    def test_three_short_bodies_exhaust_the_attempts_and_the_error_names_the_two_counts(self):
+        # Three cut-length answers in a row: every attempt is measured short of the declared
+        # length and asked again, and at exhaustion the last error surfaces — its text carries
+        # the two counts, the numbers the server's step declares, and no bytes of the archive.
+        self.server.script = [("cut-length", self.ARCHIVE)] * 3
+        with tempfile.TemporaryDirectory() as cache:
+            with self.assertRaises(HTTPException) as raised:
+                bench.archive_for("retryset", Path(cache))
+        half = len(self.ARCHIVE) // 2
+        self.assertIn(f"{half} of {len(self.ARCHIVE)} bytes", str(raised.exception))
+        self.assertEqual(self.server.requests, ["/retryset.zip"] * 3)
 
     def test_a_4xx_answers_at_once(self):
         self.server.script = [(404, b"no such set")]
