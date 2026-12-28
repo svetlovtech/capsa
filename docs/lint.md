@@ -357,12 +357,13 @@ scan.
 directory from `OKF_EVAL_CORPUS` and skips without it. CI checks the corpus
 out at a pinned commit — the `test` job of `.github/workflows/ci.yml`, the
 comment beside the commit carrying the day it was looked up — and names the
-variable for the test's step alone; a skip there is red. By hand:
+variable for the test's step alone; a skip there is red. By hand the corpus
+clones outside the checkout — the root's tests walk the tree they run in and
+would read the corpus's text — into a temporary directory of its own:
 
 ```bash
-git clone https://github.com/svetlovtech/capsa-eval.git
-git -C capsa-eval checkout <the commit ci.yml pins>
-OKF_EVAL_CORPUS="$PWD/capsa-eval/scifact/corpus" go test -count=1 -timeout 5m -run '^TestLintPublicCorpusConformant$' ./okf/
+corpus="$(mktemp -d)/capsa-eval"; git clone https://github.com/svetlovtech/capsa-eval.git "$corpus"; git -C "$corpus" checkout <the commit ci.yml pins>
+OKF_EVAL_CORPUS="$corpus/scifact/corpus" go test -count=1 -timeout 5m -run '^TestLintPublicCorpusConformant$' ./okf/
 ```
 
 A finding of the linter's own on the corpus — a rule a conformant bundle trips,
