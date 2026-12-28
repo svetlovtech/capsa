@@ -271,10 +271,10 @@ func (s *server) routes() {
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 	})))
-	mux.Handle("/mcp", measured(mcp.New(s.svc, &mcp.Options{
+	mux.Handle("/mcp", measured(httpx.NoStore(mcp.New(s.svc, &mcp.Options{
 		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 		Wake: s.feed, FetchAllow: s.cfg.FetchAllow, FileRoots: s.cfg.FileRoots,
-	}).Handler()))
+	}).Handler())))
 	// The console answers a loopback peer under a loopback name in Host alone: 404 from any other, as the three
 	// routes of its login; access from outside is the operator's tunnel or proxy, which sends a loopback Host.
 	// The page is open; the data behind it is not: every /api/admin call carries
