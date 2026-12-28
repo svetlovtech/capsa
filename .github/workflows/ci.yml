@@ -107,6 +107,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # The gha cache backend needs the runner's cache credentials, which a
+      # run step's environment does not carry; the helper exposes them (2026-12-28).
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+
       # The database image (Dockerfile.db) takes one file from the tree, its
       # NOTICE, and two packages of PostgreSQL's own repository.
       # The build reads its layer cache from and writes it to the workflow's
