@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -235,7 +236,10 @@ func (s *server) failure(ctx context.Context, warn string, err error) {
 // provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
 // how many are kept — the trash's purge when CAPSA_TRASH_DAYS names its days, and the record of the
 // weeks when a week has closed. The first pass runs at start, so a restart releases what ran out
-// while the server was down. The
+// while the server was down. A pass that panics ends its tick alone: tick recovers it, names it once
+// and the loop goes on to the next. A tick that panicked did not complete, and the loop advances the
+// start only after a completed tick — the start's rows run again at the next tick, as a restart would.
+// The
 // release check runs beside it on a schedule of its own — a minute after the
 // start, then once a day — in a goroutine that ends with the same ctx.
 func (s *server) RunWorker(ctx context.Context) error {
@@ -247,8 +251,10 @@ func (s *server) RunWorker(ctx context.Context) error {
 		defer ticker.Stop()
 		ticks = ticker.C
 	}
-	for first := true; ; first = false {
-		s.tick(ctx, first)
+	for first := true; ; {
+		if s.tick(ctx, first) {
+			first = false
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -258,11 +264,29 @@ func (s *server) RunWorker(ctx context.Context) error {
 }
 
 // tick is one pass of the worker: the list of the tick built — the registry asked there, once — and walked in
-// its order. A pass that runs out holds itself alone: the next one runs, and the janitor at the next tick.
-func (s *server) tick(ctx context.Context, first bool) {
+// its order. A pass that runs out holds itself alone: the next one runs, and the janitor at the next tick. A panic
+// is caught here, at the tick's boundary: the tick ends where it stood — the rows after the one that panicked
+// wait for the next tick, as after a pass — one record names it, and the loop goes on to its wait. The tick
+// answers whether it completed: a tick that panicked answers no, so the start's rows — the first tick's alone —
+// run again at the next tick, as a restart would run them (the list's own words: a later start tries again what
+// a failure leaves). The record
+// carries the type of the value and the stack's frames, never the value's text: a panic value can carry a
+// literal of the store or of a request. The janitors are rows of the list, so the recover is theirs too; the
+// release check runs on a goroutine of its own and keeps its own path.
+func (s *server) tick(ctx context.Context, first bool) (done bool) {
+	at := "the list" // where the tick stands: its list's build, then the pass the walk is on
+	defer func() {
+		if v := recover(); v != nil {
+			s.logger.Error("capsa: a pass of the worker panicked; the tick ended there and the loop goes on",
+				"first", first, "pass", at, "type", fmt.Sprintf("%T", v), "stack", string(debug.Stack()))
+			return // done stays false: the tick did not complete
+		}
+	}()
 	for _, p := range s.workerPasses(first) {
+		at = p.Name
 		s.runPass(ctx, p)
 	}
+	return true
 }
 
 // runPass runs one pass of the list when its cadence says so, under a context that ends at its bound. A pass
