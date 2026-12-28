@@ -112,7 +112,7 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 		texts[i] = s.chunkInput(&pending[i])
 	}
 	// The breaker is asked once there is something to embed: a probe let through is always followed by its record.
-	ctx, skip := s.breakers().ask(ctx)
+	ctx, skip, _ := s.breakers().ask(ctx)
 	if skip != nil {
 		return fmt.Errorf("index concept: %w", skip)
 	}
@@ -341,10 +341,13 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	}
 	// The provider's breaker, as a search's query and a write's embedding ask it: refused, the batch stays pending
 	// and the pass ends here — it goes on from this batch once the breaker closes.
-	ctx, skip := s.breakers().ask(ctx)
+	ctx, skip, probe := s.breakers().ask(ctx)
 	if skip != nil {
 		return step, skip
 	}
+	// The ask says whether it was the probe — the one request a half-open breaker lets through after its pause:
+	// the decision is the ask's own, won by its compare-and-swap, and nothing records a probe but the path that
+	// won it.
 	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
@@ -354,6 +357,35 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 		n, again, err := s.storeVectors(ctx, repo, pending, vecs)
 		step.result.Embedded, step.result.AnotherWidth = n, again
 		return step, err
+	}
+	if probe {
+		// The caller's cut is the batch's error carrying the caller's own end — a cancel, or the context's
+		// deadline once it has run out — and never a refusal the provider answered before the cut landed: that
+		// refusal was the provider's, its class stands as the first refusal, and the breaker counts it by its
+		// classifier's verdict. The provider's own timeout comes back as a deadline of the exchange's, under a
+		// context the caller has not ended: no cut, and its class stands as the one-by-one's did.
+		cancelled := (ctx.Err() != nil && errors.Is(batchErr, ctx.Err())) || errors.Is(batchErr, context.Canceled)
+		// The probe asks the batch once, as it stands: refused, the step ends here with the batch's error, and
+		// the breaker hears it at once. No one by one behind it — a dead provider would be asked indexProbe
+		// times more, each up to the timeout, for a verdict the batch already gave. The chunks stay pending, none
+		// counted refused: the provider was asked for the batch, not for a chunk of it.
+		if cancelled || embed.IsDown(batchErr) {
+			// The provider is down, or the caller cut the pass: the failure is recorded — a down one opens the
+			// breaker again for a longer pause, a cut leaves the state as it stands — and the probe ends.
+			s.breakers().record(batchErr)
+		} else {
+			// A refusal that is not the provider's down — a 4xx, a chunk the model would not take — is the
+			// provider answering: the outage is over, and the breaker stands closed, so the next pass asks the
+			// batch on the closed path, where the one-by-one counts the refused chunk and the rest goes on.
+			s.breakers().record(nil)
+		}
+		// The error stands as the first refusal, so the status keeps the class of the pass's end as the
+		// one-by-one's first refusal did — the caller's cut short excepted: a pass it ended is not finished,
+		// and First says nothing of it.
+		if !cancelled {
+			step.result.First = batchErr
+		}
+		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
 	err = s.embedAlone(ctx, repo, pending, texts, batchErr, &step)
 	// The breaker hears the provider's verdict alone, once the batch's outcome is known: a batch of which anything

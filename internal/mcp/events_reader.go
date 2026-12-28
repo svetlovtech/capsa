@@ -262,7 +262,7 @@ func (r *feedReader) readAll(ctx context.Context, f feedFilter, from service.Fee
 func (st *stream) terminate() {
 	st.writes.Lock()
 	defer st.writes.Unlock()
-	st.write(notification{JSONRPC: rpcVersion, Method: notifyTerminated, Params: errorParams{
+	st.enqueue(notification{JSONRPC: rpcVersion, Method: notifyTerminated, Params: errorParams{
 		Error: errorDetail{Code: codeForbidden, Message: codeName(codeForbidden), Data: map[string]string{"reason": reasonRevoked}}, Meta: st.meta,
 	}})
 	st.finish()
@@ -273,21 +273,23 @@ func (st *stream) terminate() {
 func (st *stream) readFailed() {
 	st.writes.Lock()
 	defer st.writes.Unlock()
-	st.write(notification{JSONRPC: rpcVersion, Method: notifyError, Params: errorParams{
+	st.enqueue(notification{JSONRPC: rpcVersion, Method: notifyError, Params: errorParams{
 		Error: errorDetail{Code: codeInternal, Message: "InternalError"}, Meta: st.meta,
 	}})
 }
 
-// finish sends the final message and ends the stream. writes must be held.
+// finish hands the stream the final message and ends it. writes must be held;
+// the goroutine writes the final message with what it was handed before.
 func (st *stream) finish() {
 	final := finalMessage{JSONRPC: rpcVersion, ID: st.id}
 	final.Result.ResultType, final.Result.Meta = resultComplete, st.meta
-	st.write(final)
+	st.enqueue(final)
 	st.shut()
 }
 
 // deliver hands a stream the rows past its own entry in their logs, one frame
-// each and in order, and takes its position to where the read ended.
+// each and in order — to its buffer, never to the connection — and takes its
+// position to where the read ended.
 func (st *stream) deliver(rows []service.Change, log string, end feedPos, overLogs bool) {
 	st.writes.Lock()
 	defer st.writes.Unlock()
@@ -295,7 +297,7 @@ func (st *stream) deliver(rows []service.Change, log string, end feedPos, overLo
 		if !st.pos.past(&rows[i], log) {
 			continue
 		}
-		if !st.write(st.event(&rows[i], log, overLogs)) {
+		if !st.enqueue(st.event(&rows[i], log, overLogs)) {
 			return
 		}
 		if !st.pos.byNumber {
@@ -323,5 +325,5 @@ func (st *stream) beat(now time.Time) {
 	if st.closed || now.Sub(st.last) < st.heartbeat {
 		return
 	}
-	st.write(notification{JSONRPC: rpcVersion, Method: notifyHeartbeat, Params: heartbeatParams{Cursor: st.pos.text, Meta: st.meta}})
+	st.enqueue(notification{JSONRPC: rpcVersion, Method: notifyHeartbeat, Params: heartbeatParams{Cursor: st.pos.text, Meta: st.meta}})
 }
