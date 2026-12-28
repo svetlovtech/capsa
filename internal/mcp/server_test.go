@@ -1004,8 +1004,8 @@ func TestLintTool(t *testing.T) {
 	assert.Contains(t, reader.fails(toolOKFLint, `{"bundle":"ops","fix":"apply"}`), `no "write" scope`)
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","path":"howto/clean","fix":"apply"}`), "fix works on a whole bundle")
 	assert.Contains(t, e.fails(toolOKFLint, `{"content":"---\ntype: x\n---\n","path":"a","fix":"dry_run"}`), "a draft cannot be fixed")
-	assert.Contains(t, e.fails(toolOKFLint, `{"content":"---\ntype: x\n---\n"}`), "a draft needs path")
-	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","content":"---\ntype: x\n---\n"}`), "not both")
+	assert.Equal(t, "Error: okf_lint: a draft needs path beside content: the concept id memory_store would store it under", e.fails(toolOKFLint, `{"content":"---\ntype: x\n---\n"}`))
+	assert.Equal(t, "Error: okf_lint: give content (a draft) or bundle (a stored bundle), not both — a draft is content + path alone", e.fails(toolOKFLint, `{"bundle":"ops","content":"---\ntype: x\n---\n"}`))
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","path":"ghost"}`), "not found")
 	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ghost"}`), "bundle not found")
 }

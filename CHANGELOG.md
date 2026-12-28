@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **mcp** — the two refusals of `okf_lint`'s draft form name the keys (content and path): a draft sent beside a bundle is refused with «not both — a draft is content + path alone», and a draft without a path with «a draft needs path beside content», so an agent that sent the wrong shape reads which keys to send.
+
 ### Changed
 
 - **internal** — the exported names that only their own package reads are unexported: 396 names in 31 packages under `internal/` and the root — 39 functions, 20 methods, 124 types, 143 constants and 71 variables (`internal/service` 153, `internal/eval` 103, `internal/store/postgres` 27, the rest from one to twelve) — the leading capital to the small letter and nothing else moved. A name another package reads or is embedded by a type it reads, a test of another package uses, a standard library's type implements through a package's own interface, a field of its receiver is spelled as, the plugin contract's page names as a plugin's own, or a linter asks a parameter of once the function is the package's alone stays exported.
