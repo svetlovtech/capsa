@@ -107,8 +107,8 @@ type Source struct {
 	URL string
 }
 
-// LedgerRow is one row of the ledger, schema_migrations, as a backup read it.
-type LedgerRow struct {
+// ledgerRow is one row of the ledger, schema_migrations, as a backup read it.
+type ledgerRow struct {
 	Version  int    `json:"version"`
 	Name     string `json:"name"`
 	Checksum string `json:"checksum"`
@@ -132,7 +132,7 @@ type databaseBackup struct {
 	PostgreSQL string            `json:"postgresql"`
 	Extensions map[string]string `json:"extensions"`
 	// Ledger is the ledger as it stood: what made the schema, and what a restore makes it from.
-	Ledger []LedgerRow `json:"ledger"`
+	Ledger []ledgerRow `json:"ledger"`
 	// Tables are in name order, with their rows; Sequences are their names, in name order.
 	Tables    []tableCount `json:"tables"`
 	Sequences []string     `json:"sequences,omitempty"`
@@ -546,7 +546,7 @@ func (s *snapshot) readCatalog(ctx context.Context) error {
 		return err
 	}
 	for _, row := range applied {
-		s.info.Ledger = append(s.info.Ledger, LedgerRow{Version: row.version, Name: row.name, Checksum: row.checksum})
+		s.info.Ledger = append(s.info.Ledger, ledgerRow{Version: row.version, Name: row.name, Checksum: row.checksum})
 	}
 	schema, err := schemaOf(ctx, s.tx)
 	if err != nil {
@@ -642,13 +642,13 @@ func (s *snapshot) bases(ctx context.Context) ([]baseRow, error) {
 
 // hasBaseColumn says whether a ledger holds the migration that gave the registry its column naming a base's
 // database: a home whose ledger stops before it has no base outside it.
-func hasBaseColumn(ledger []LedgerRow) bool {
+func hasBaseColumn(ledger []ledgerRow) bool {
 	return hasMigration(ledger, baseDatabaseVersion)
 }
 
 // hasMigration says whether a ledger holds a migration by its number.
-func hasMigration(ledger []LedgerRow, version int) bool {
-	return slices.ContainsFunc(ledger, func(r LedgerRow) bool { return r.Version == version })
+func hasMigration(ledger []ledgerRow, version int) bool {
+	return slices.ContainsFunc(ledger, func(r ledgerRow) bool { return r.Version == version })
 }
 
 // readSequences reads the state of every sequence of the schema: the identity columns' counters, which a copy of a

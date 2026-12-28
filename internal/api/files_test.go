@@ -355,7 +355,7 @@ func TestGetFileDisposition(t *testing.T) {
 			}
 		})
 	}
-	// A refusal is answered before a header is set: neither stands on it.
+	// A refusal carries the door's two headers as an answer does: nosniff stands on it; a refused source names no file.
 	for _, tc := range []struct {
 		name, hash string
 		want       int
@@ -367,7 +367,7 @@ func TestGetFileDisposition(t *testing.T) {
 			status, head, raw := serve(f.h, fileRequest(http.MethodGet, v1Prefix+"/bundles/ops/files/"+tc.hash, f.write, nil, -1, ""))
 			assert.Equal(t, tc.want, status, raw)
 			assert.Empty(t, head.Get("Content-Disposition"))
-			assert.Empty(t, head.Get("X-Content-Type-Options"))
+			assert.Equal(t, "nosniff", head.Get("X-Content-Type-Options"))
 		})
 	}
 }

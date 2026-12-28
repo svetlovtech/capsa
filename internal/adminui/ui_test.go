@@ -48,6 +48,11 @@ func assertSecure(t *testing.T, rec *httptest.ResponseRecorder) {
 	for name, value := range securityHeaders {
 		assert.Equal(t, value, rec.Header().Get(name), name)
 	}
+	// The two directives of depth stand beside the rest: a form posts to the
+	// page's own origin alone, and no plugin runs.
+	csp := rec.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "form-action 'self'", "Content-Security-Policy")
+	assert.Contains(t, csp, "object-src 'none'", "Content-Security-Policy")
 }
 
 // assetName is the one file under static/assets/ with the extension. Of the
