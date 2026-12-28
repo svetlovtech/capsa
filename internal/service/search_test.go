@@ -612,10 +612,11 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 	assert.Equal(t, 1, n)
 
 	// The next pass tries it again — the steady state: the chunk is the whole batch, tried
-	// once and refused once, and the pass gives up on the provider, counting it beside the error.
+	// once and refused once, and the pass goes on: one chunk the provider will not take ends
+	// no pass, and the counters name it.
 	picky.calls = nil
 	pass, err = svc.IndexPass(t.Context(), 3)
-	require.ErrorIs(t, err, errRefused)
+	require.NoError(t, err, "a chunk refused alone is no failure of the pass")
 	assert.Equal(t, IndexResult{Sent: 1, Failed: 1, First: errRefused, FailedPaths: []string{"b"}}, pass)
 	assert.Equal(t, []int{1}, picky.calls, "once: the batch is that one chunk, not tried alone a second time")
 
@@ -664,11 +665,14 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	assert.Equal(t, []int{2, 1, 1}, picky.calls, "the batch, then each of its two chunks alone")
 	assert.Equal(t, IndexResult{Sent: 2, Failed: 2, First: down, FailedPaths: []string{"a"}}, pass)
 
-	// A batch of one is that one text, tried alone already: once.
+	// A batch of one is that one text, tried alone already: once each. The pass goes on through the
+	// fourteen — a chunk refused alone ends no step — and counts every one; a provider the breaker reads
+	// as down is ended by it at the next ask, never by that branch (breaker_test.go).
 	picky.calls = nil
-	_, err = svc.IndexPass(t.Context(), 1)
-	require.Error(t, err)
-	assert.Equal(t, []int{1}, picky.calls)
+	pass, err = svc.IndexPass(t.Context(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, slices.Repeat([]int{1}, 14), picky.calls, "each chunk its own batch, asked once")
+	assert.Equal(t, IndexResult{Sent: 14, Failed: 14, First: down, FailedPaths: []string{"a", "b"}}, pass)
 }
 
 // The caller's own time ends the pass at once: with the batch, or with a

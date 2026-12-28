@@ -40,7 +40,9 @@ func imageUnembeddedReason(err error) (string, bool) {
 // the reason no_capability in one statement, which changes nothing on the ticks that follow. The provider's breaker
 // is asked as a text's batch asks it — once a database, and once a page has listed a picture to send: a database
 // with none asks nothing and records nothing, and the breaker is left to the search's probe; a probe let through is
-// always followed by its record, once, at the step's end — nil when it ended well, its error otherwise. A picture
+// always followed by its record, once, at the step's end — the provider's verdict alone (picturesVerdict): a success
+// when the step ended well or the provider answered, the provider's failure when the provider ended it, and the
+// step's error when the provider was not asked. A picture
 // the model or the store refuses by name stands at embedded with its reason, for the model that judged it, and no
 // vector — and is not listed again for that model, so its bytes go to the provider once; a failure that names none
 // ends the step there and the pictures wait for the next pass, as a step the breaker refused leaves them. What it
@@ -67,15 +69,42 @@ func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, 
 	}
 	// The breaker is asked once there is a picture to send — the two lines a write's embedding gained: refused, the
 	// pictures stay pending and the step ends here, nothing read and nothing sent; a probe let through is always
-	// followed by its record, once, at the step's end.
+	// followed by its record, once, at the step's end — the provider's verdict alone.
 	ctx, skip := s.breakers().ask(ctx)
 	if skip != nil {
 		return fmt.Errorf("index images: %w", skip)
 	}
+	asked := total.Sent
 	err = s.indexImagePages(ctx, repo, ie, page, batch, total)
-	s.breakers().record(err)
+	s.breakers().record(picturesVerdict(ctx, err, total.Sent > asked))
 	return err
 }
+
+// picturesVerdict is what the breaker records of the pictures' step: the provider's verdict alone. A step that
+// ended well, or failed after the provider answered — a write of the store's, a picture that could not be read —,
+// is a success: the provider is not judged by another's failure. A step the provider ended (picturesError)
+// carries its failure. A step that ended before the provider was asked, or by the caller's time, is recorded as
+// its own error, as it was.
+func picturesVerdict(ctx context.Context, err error, asked bool) error {
+	switch {
+	case err == nil:
+		return nil
+	case !asked, errors.Is(err, ctx.Err()):
+		return err
+	}
+	if _, failed := errors.AsType[*picturesError](err); failed {
+		return err
+	}
+	return nil
+}
+
+// picturesError is the pictures' step ended by the provider's own failure — the batch and the pictures alone
+// refused, nothing stored. It stands in the step's error under its wraps, and the breaker records the step's error
+// for its sake alone; a failure of the store's after the provider answered is never wrapped in it.
+type picturesError struct{ err error }
+
+func (e *picturesError) Error() string { return "embed pictures: " + e.err.Error() }
+func (e *picturesError) Unwrap() error { return e.err }
 
 // indexImagePages embeds the pages of pictures from the first one listed to the end of them: a page stops at
 // imagePageEnd before a byte is read, and the rest is listed again from the last picture taken.
@@ -127,8 +156,9 @@ func imagePageEnd(page []store.PendingImage) int {
 // at embedded with its reason and is not sent. The rest go as a batch; a batch the provider refused is asked for one
 // picture at a time — at most indexProbe with nothing stored before the provider is taken for down —, and one
 // refused alone stands with its reason, or stays pending when the failure names none. As a text's: nothing stored
-// one by one and a failure that named no reason ends the step with it — the pictures wait. A page where every
-// failure named its reason is a page of judgements, done.
+// one by one and a failure that named no reason ends the step with it, a picturesError — the provider's own,
+// which the breaker hears alone — and the pictures wait. A page where every failure named its reason is a page of
+// judgements, done.
 func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed.ImageEmbedder, page []store.PendingImage, total *IndexResult) error {
 	var kept []store.PendingChunk
 	var images []embed.Image
@@ -182,7 +212,7 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 			total.refuse(&kept[i], err)
 			unnamed = err
 			if i+1 >= indexProbe && stored == 0 {
-				return fmt.Errorf("embed pictures: %w", err)
+				return &picturesError{err}
 			}
 			continue
 		}
@@ -194,7 +224,7 @@ func (s *Service) indexImagePage(ctx context.Context, repo store.Store, ie embed
 		stored += n
 	}
 	if stored == 0 && unnamed != nil {
-		return fmt.Errorf("embed pictures: %w", unnamed)
+		return &picturesError{unnamed}
 	}
 	return nil
 }
