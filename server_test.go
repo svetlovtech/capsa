@@ -490,8 +490,12 @@ func TestIndexOnce(t *testing.T) {
 	srv.indexOnce(t.Context())
 	assert.Empty(t, logs.String(), "nothing pending: nothing said")
 
+	// Two chunks: the batch refused whole and one by one, nothing stored — the batch's error ends the pass. A
+	// single chunk refused alone would be counted, and the pass would go on (the picky provider, below).
 	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta gamma\n"), 0o644))
+	for _, name := range []string{"a", "c"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name+".md"), []byte("---\ntype: x\n---\nalpha beta gamma\n"), 0o644))
+	}
 	fake.Err = errors.New("provider down")
 	_, err := srv.svc.ImportBundle(t.Context(), "test", root, "kb", false, false)
 	require.NoError(t, err)
@@ -500,6 +504,7 @@ func TestIndexOnce(t *testing.T) {
 	srv.indexOnce(t.Context())
 	assert.Contains(t, logs.String(), "capsa: indexing pending chunks")
 	assert.Contains(t, logs.String(), "provider down")
+	assert.Contains(t, logs.String(), "failed=2")
 	assert.Positive(t, pending(), "nothing was embedded")
 
 	logs.Reset()
@@ -511,7 +516,7 @@ func TestIndexOnce(t *testing.T) {
 	fake.Err = nil
 	srv.indexOnce(t.Context())
 	assert.Zero(t, pending())
-	assert.Contains(t, logs.String(), "capsa: embedded pending chunks", "count=1")
+	assert.Contains(t, logs.String(), "capsa: embedded pending chunks", "count=2")
 
 	// A chunk the provider cannot take does not hold the others back: it stays pending, and is named.
 	logs.Reset()
@@ -531,14 +536,16 @@ func TestIndexOnce(t *testing.T) {
 	assert.Contains(t, logs.String(), "paths=[b]")
 	assert.NotContains(t, logs.String(), pickyChunk, "not a byte of the chunk in the log")
 
-	// The steady state: tried once and refused once, the pass gives up on the provider, and still names the chunk.
+	// The steady state: tried alone once and refused once more, the chunk is counted and stays pending — a
+	// chunk refused alone ends no pass — and the pass names it, with no error of its own.
 	logs.Reset()
 	srv.indexOnce(t.Context())
 	assert.Equal(t, 1, pending())
-	assert.Contains(t, logs.String(), "capsa: indexing pending chunks")
+	assert.Contains(t, logs.String(), "capsa: chunks the provider did not embed stay pending")
 	assert.Contains(t, logs.String(), "failed=1")
 	assert.Contains(t, logs.String(), "paths=[b]")
 	assert.Contains(t, logs.String(), "provider refused the text")
+	assert.NotContains(t, logs.String(), "capsa: indexing pending chunks", "a chunk refused alone is no error of the pass")
 	assert.NotContains(t, logs.String(), pickyChunk)
 }
 
