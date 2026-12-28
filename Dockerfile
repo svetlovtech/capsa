@@ -18,9 +18,10 @@ ARG GO_VERSION=1.27
 # ---------------------------------------------------------------------------
 # Builder. --platform=$BUILDPLATFORM: the build runs natively and cross-
 # compiles with GOOS/GOARCH (buildx sets TARGETOS/TARGETARCH) instead of
-# emulating the target under QEMU.
+# emulating the target under QEMU. The digest is the manifest list's (the
+# index over the platforms), looked up on 2026-12-28 from the registry.
 # ---------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -39,13 +40,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # ---------------------------------------------------------------------------
 # Runtime: distroless static (ca-certificates included), nonroot user
-# (65532), no shell, no package manager.
+# (65532), no shell, no package manager. The digest is the manifest list's
+# (the index over the platforms), looked up on 2026-12-28 from the registry.
 #
 # The OCI labels describe the image. release.yml computes the same labels
 # with docker/metadata-action and passes them to the build, which wins over
 # the defaults here; a plain `docker build` (README, `make image`) gets these.
 # ---------------------------------------------------------------------------
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="capsa" \
       org.opencontainers.image.description="A memory and knowledge base for AI agents: OKF markdown in PostgreSQL (pgvector, pg_textsearch), searched by meaning and by words, served over MCP." \
