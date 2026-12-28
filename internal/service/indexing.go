@@ -345,6 +345,9 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	if skip != nil {
 		return step, skip
 	}
+	// The ask says whether it was the probe — the one request a half-open breaker lets through after its pause:
+	// the flag stands from the ask to the record, and nothing records a probe but the path that won it.
+	probe := s.breakers().probing.Load()
 	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
@@ -354,6 +357,16 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 		n, again, err := s.storeVectors(ctx, repo, pending, vecs)
 		step.result.Embedded, step.result.AnotherWidth = n, again
 		return step, err
+	}
+	if probe {
+		// The probe asks the batch once, as it stands: refused, the step ends here with the batch's error, and
+		// the breaker hears it at once. No one by one behind it — a dead provider would be asked indexProbe
+		// times more, each up to the timeout, for a verdict the batch already gave. The chunks stay pending, none
+		// counted refused: the provider was asked for the batch, not for a chunk of it. The error stands as the
+		// first refusal, so the status keeps the class of the pass's end as the one-by-one's first refusal did.
+		s.breakers().record(batchErr)
+		step.result.First = batchErr
+		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
 	err = s.embedAlone(ctx, repo, pending, texts, batchErr, &step)
 	// The breaker hears the provider's verdict alone, once the batch's outcome is known: a batch of which anything

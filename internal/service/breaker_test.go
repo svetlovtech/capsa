@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -671,4 +672,91 @@ func TestABatchWithOneChunkThatTimesOutOpensNoBreaker(t *testing.T) {
 	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, svc.Embeddings())
 	_, skip := svc.breakers().ask(t.Context())
 	assert.Nil(t, skip, "a following ask is not refused")
+}
+
+// A probe of the breaker asks the batch once. The breaker opened by three failures in a row and its pause over
+// by the clock, the pass is the probe: one call for the batch as it stands, and a provider that fails every
+// request ends the step at once — the breaker hears the batch's error, the chunks stay pending, and none is asked
+// for alone. The client's split stands inside that one call (a request that ran out of time has its batch halved,
+// the one-attempt mark notwithstanding): a timeout costs the leftmost path's requests, seven for sixty-four,
+// where the closed breaker's batch costs fifteen — seven and eight alone, as to-day; a status that can change
+// costs one request, where the closed batch costs nine.
+func TestAProbeOfTheBreakerAsksTheBatchOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		hung   bool
+		status int
+		// closed and probe are the requests a closed breaker's failing batch of sixty-four asks, and the probe's.
+		closed, probe int64
+	}{
+		{name: "timeout", hung: true, closed: 15, probe: 7},
+		{name: "status", status: http.StatusServiceUnavailable, closed: 9, probe: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBreakerFixture(t, 50*time.Millisecond)
+			failing := func(on bool) {
+				f.hung.Store(on && tc.hung)
+				if on && !tc.hung {
+					f.status.Store(int64(tc.status))
+				} else {
+					f.status.Store(0)
+				}
+			}
+			// Sixty-four chunks waiting for the pass, one concept's: written as without a provider.
+			provider := f.svc.embed
+			f.svc.embed = nil
+			var body strings.Builder
+			body.WriteString("---\ntype: Note\ntitle: Wide\n---\n")
+			for range 64 {
+				body.WriteString(paragraph(t, "") + "\n")
+			}
+			_, _, err := f.svc.PutConcept(t.Context(), f.writer, "kb", "wide", body.String())
+			require.NoError(t, err)
+			f.svc.embed = provider
+			pending, err := f.svc.PendingChunks(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 64, pending)
+
+			// Three failures in a row, each after the pause before it: the breaker is open, its pause fifteen minutes.
+			failing(true)
+			for n := int64(1); n <= 3; n++ {
+				_, _ = f.search(t)
+				st := f.svc.Embeddings()
+				assert.Equal(t, breakerOpen, st.Breaker)
+				assert.Equal(t, n, st.Failures)
+				f.clock.Add(pauseFor(n).Nanoseconds())
+			}
+
+			// The pause is over: the pass is the probe. The batch is asked once, the step ends with its error, and
+			// the breaker hears it — nothing is asked alone, nothing stored, nothing counted refused.
+			before := f.calls.Load()
+			pass, err := f.svc.IndexPass(t.Context(), 64)
+			require.Error(t, err, "a refused batch ends the probe's step")
+			assert.Equal(t, tc.probe, f.calls.Load()-before, "the probe's requests")
+			assert.Equal(t, 64, pass.Sent)
+			assert.Zero(t, pass.Embedded+pass.Failed, "nothing stored, nothing asked alone")
+			assert.NotEmpty(t, f.svc.ProviderFailure(), "the status keeps the class of the pass's end")
+			st := f.svc.Embeddings()
+			assert.Equal(t, breakerOpen, st.Breaker, "the batch's error opens the breaker again")
+			assert.EqualValues(t, 4, st.Failures)
+			pending, err = f.svc.PendingChunks(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, 64, pending, "the batch stays pending")
+			t.Logf("the probe under a provider that fails by %s: %d requests, the step's error", tc.name, f.calls.Load()-before)
+
+			// The provider answers and a search closes the breaker; failing again, the closed breaker's batch
+			// splits and asks alone as to-day.
+			failing(false)
+			f.clock.Add(pauseFor(4).Nanoseconds())
+			_, _ = f.search(t)
+			require.Equal(t, breakerClosed, f.svc.Embeddings().Breaker)
+			failing(true)
+			before = f.calls.Load()
+			_, err = f.svc.IndexPass(t.Context(), 64)
+			require.Error(t, err)
+			assert.Equal(t, tc.closed, f.calls.Load()-before, "the closed breaker's batch: the split and the alone path")
+			assert.Equal(t, breakerOpen, f.svc.Embeddings().Breaker)
+			t.Logf("the closed breaker's batch under a provider that fails by %s: %d requests", tc.name, f.calls.Load()-before)
+		})
+	}
 }
