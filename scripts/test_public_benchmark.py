@@ -155,8 +155,10 @@ class IndexTest(TestCase):
 class _ScriptedArchiveServer:
     """One HTTP server on a free loopback port whose answers the test writes as a script: every request
     pops the next step — the string "cut" closes the connection without an answer, a pair of a status
-    code and a body is that answer, and the pair "cut-body" and a body writes half of that body under
-    chunked framing and closes the connection — a cut read the client's HTTP layer answers itself.
+    code and a body is that answer, the pair "cut-body" and a body writes half of that body under
+    chunked framing and closes the connection — a cut read the client's HTTP layer answers itself —
+    and the pair "cut-length" and a body names the whole body's length in its Content-Length, writes
+    half of it and closes the connection — a cut the bounded read swallows without an error.
     The paths it was asked for stay in `requests`."""
 
     def __init__(self):
@@ -181,7 +183,18 @@ class _ScriptedArchiveServer:
                     self.send_header("Content-Type", "application/zip")
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
-                    self.wfile.write(f"{len(half):x}\r\n".encode("ascii") + half + b"\r\n")
+                    self.wfile.write(
+                        f"{len(half):x}\r\n".encode("ascii") + half + b"\r\n"
+                    )
+                    self.close_connection = True
+                    return
+                if isinstance(step, tuple) and step[0] == "cut-length":
+                    half = step[1][: len(step[1]) // 2]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(len(step[1])))
+                    self.end_headers()
+                    self.wfile.write(half)
                     self.close_connection = True
                     return
                 if step is None:
@@ -213,9 +226,10 @@ class _ScriptedArchiveServer:
 
 class DownloadRetryTest(TestCase):
     """The download of `archive_for` asks again on what a bad minute of the archive server answers: a
-    connection cut without an answer, a 5xx and a body cut before its end take another attempt from a
-    fresh partial file — the waits patched to nothing here, the real ones the RETRY_DELAYS of the
-    script; a 4xx and an archive off the pinned SHA-256 answer at once, one request seen."""
+    connection cut without an answer, a 5xx, a body cut before its end and a body short of its declared
+    Content-Length take another attempt from a fresh partial file — the waits patched to nothing here,
+    the real ones the RETRY_DELAYS of the script; a 4xx, an archive off the pinned SHA-256 and a body
+    that fills its declared length answer at once, one request seen."""
 
     ARCHIVE = b"capsa public benchmark: a tiny archive made for the retry test\n"
 
@@ -245,6 +259,29 @@ class DownloadRetryTest(TestCase):
             made = bench.archive_for("retryset", Path(cache))
             self.assertEqual(made.read_bytes(), self.ARCHIVE)
         self.assertEqual(self.server.requests, ["/retryset.zip"] * 2)
+
+    def test_a_body_short_of_its_declared_length_takes_another_attempt(self):
+        # The Content-Length names the whole archive, half of it is written and the connection
+        # closes: the copy ends without an error (the bounded read answers a short read and then
+        # an empty one), so the copy is measured against the declared length and the attempt fails
+        # as a transport one does — the next attempt reads the whole archive.
+        self.server.script = [("cut-length", self.ARCHIVE), (200, self.ARCHIVE)]
+        with tempfile.TemporaryDirectory() as cache:
+            made = bench.archive_for("retryset", Path(cache))
+            self.assertEqual(made.read_bytes(), self.ARCHIVE)
+        self.assertEqual(self.server.requests, ["/retryset.zip"] * 2)
+
+    def test_a_body_that_fills_its_declared_length_but_differs_from_the_pin_is_not_retried(
+        self,
+    ):
+        # The bytes equal the declared length: the length check passes them, the break stands and
+        # the digest's ValueError answers after one request — the pin is never retried.
+        self.server.script = [(200, self.ARCHIVE)]
+        bench.DATASETS = {"retryset": ("0" * 64, 1, 1)}
+        with tempfile.TemporaryDirectory() as cache:
+            with self.assertRaises(ValueError):
+                bench.archive_for("retryset", Path(cache))
+        self.assertEqual(self.server.requests, ["/retryset.zip"])
 
     def test_a_4xx_answers_at_once(self):
         self.server.script = [(404, b"no such set")]
