@@ -183,9 +183,7 @@ class _ScriptedArchiveServer:
                     self.send_header("Content-Type", "application/zip")
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
-                    self.wfile.write(
-                        f"{len(half):x}\r\n".encode("ascii") + half + b"\r\n"
-                    )
+                    self.wfile.write(f"{len(half):x}\r\n".encode("ascii") + half + b"\r\n")
                     self.close_connection = True
                     return
                 if isinstance(step, tuple) and step[0] == "cut-length":
@@ -271,9 +269,7 @@ class DownloadRetryTest(TestCase):
             self.assertEqual(made.read_bytes(), self.ARCHIVE)
         self.assertEqual(self.server.requests, ["/retryset.zip"] * 2)
 
-    def test_a_body_that_fills_its_declared_length_but_differs_from_the_pin_is_not_retried(
-        self,
-    ):
+    def test_a_body_that_fills_its_declared_length_but_differs_from_the_pin_is_not_retried(self):
         # The bytes equal the declared length: the length check passes them, the break stands and
         # the digest's ValueError answers after one request — the pin is never retried.
         self.server.script = [(200, self.ARCHIVE)]

@@ -23,16 +23,8 @@ from zipfile import ZipFile
 # These releases have no version tags. Pin the downloaded bytes by SHA-256.
 BASE = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets"
 DATASETS = {
-    "nfcorpus": (
-        "efe5be03f8c5b86a5870102d0599d227c8c6e2484328e68c6522560385671b0b",
-        3633,
-        323,
-    ),
-    "scifact": (
-        "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165",
-        5183,
-        300,
-    ),
+    "nfcorpus": ("efe5be03f8c5b86a5870102d0599d227c8c6e2484328e68c6522560385671b0b", 3633, 323),
+    "scifact": ("536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165", 5183, 300),
 }
 # A prepared bundle is OKF v0.3: its root index.md declares the version, and a document is one concept of
 # this type, its text under its title's heading. The name of a set is its bundle's title. A description is
@@ -85,13 +77,7 @@ def archive_for(name, cache):
                     if err.code < 500:
                         raise  # The server's answer for this address: another attempt reads the same.
                     last = err
-                except (
-                    TimeoutError,
-                    ConnectionError,
-                    URLError,
-                    HTTPException,
-                    OSError,
-                ) as err:
+                except (TimeoutError, ConnectionError, URLError, HTTPException, OSError) as err:
                     if isinstance(err, URLError) and not isinstance(
                         getattr(err, "reason", None), (OSError, TimeoutError)
                     ):
@@ -164,20 +150,9 @@ def index(name, concepts):
     entry a concept with its description (§8), in the order of the files. A bracket in an entry's text would
     end its link or start another, so it reads as a parenthesis there."""
     title = SET_NAMES[name]
-    lines = [
-        "---",
-        f'okf_version: "{OKF_VERSION}"',
-        f"title: {scalar(title)}",
-        "description: "
-        + scalar(
-            f"BEIR's test split of {title}: every document one OKF concept, "
-            "its text under its title."
-        ),
-        "---",
-        "",
-        f"# {title}",
-        "",
-    ]
+    lines = ["---", f'okf_version: "{OKF_VERSION}"', f"title: {scalar(title)}",
+             "description: " + scalar(f"BEIR's test split of {title}: every document one OKF concept, "
+                                      "its text under its title."), "---", "", f"# {title}", ""]
     for path, concept_title, description in sorted(concepts):
         text = (concept_title or path).replace("[", "(").replace("]", ")")
         entry = f"- [{text}]({path}.md)"
@@ -192,10 +167,7 @@ def prepare(name, cache, output, *, announce=True):
     target = output / name
     if target.exists():
         raise ValueError(f"{target} already exists. Choose a fresh output directory.")
-    with (
-        ZipFile(archive_for(name, cache)) as archive,
-        tempfile.TemporaryDirectory(dir=output) as tmp,
-    ):
+    with ZipFile(archive_for(name, cache)) as archive, tempfile.TemporaryDirectory(dir=output) as tmp:
         dataset = Path(tmp) / name
         corpus = dataset / "corpus"
         corpus.mkdir(parents=True)
@@ -209,16 +181,12 @@ def prepare(name, cache, output, *, announce=True):
             with (corpus / f"{path}.md").open("xb") as md:
                 md.write(concept(row))
             paths[doc_id] = path
-            concepts.append(
-                (path, row["title"].strip(), prose_line(row["text"].strip()))
-            )
+            concepts.append((path, row["title"].strip(), prose_line(row["text"].strip())))
         (corpus / "index.md").write_bytes(index(name, concepts))
 
         judgments = {}
         with archive.open(f"{name}/qrels/test.tsv") as stream:
-            for row in csv.DictReader(
-                io.TextIOWrapper(stream, encoding="utf-8"), delimiter="\t"
-            ):
+            for row in csv.DictReader(io.TextIOWrapper(stream, encoding="utf-8"), delimiter="\t"):
                 doc = paths[row["corpus-id"]]
                 by_doc = judgments.setdefault(row["query-id"], {})
                 if doc in by_doc:
@@ -228,25 +196,14 @@ def prepare(name, cache, output, *, announce=True):
         for q in records(archive, f"{name}/queries.jsonl"):
             qid = q["_id"]
             if qid in judgments:
-                gold = sorted(
-                    f"{name}/{doc}.md"
-                    for doc, grade in judgments[qid].items()
-                    if grade > 0
-                )
-                questions.append(
-                    dict(id=qid, question=q["text"], category="beir", gold=gold)
-                )
+                gold = sorted(f"{name}/{doc}.md" for doc, grade in judgments[qid].items() if grade > 0)
+                questions.append(dict(id=qid, question=q["text"], category="beir", gold=gold))
         _, docs, queries = DATASETS[name]
-        if (len(paths), len(questions)) != (docs, queries) or {
-            q["id"] for q in questions
-        } != judgments.keys():
+        if (len(paths), len(questions)) != (docs, queries) or {q["id"] for q in questions} != judgments.keys():
             raise ValueError(f"{name}: unexpected corpus size or test query IDs")
         for file, data in [("questions.json", questions), ("qrels.json", judgments)]:
-            (dataset / file).write_text(
-                json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-                newline="\n",
-            )
+            (dataset / file).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                        encoding="utf-8", newline="\n")
         dataset.rename(target)
         if announce:
             print(f"{name}: {docs} documents, {queries} test queries")
@@ -254,9 +211,7 @@ def prepare(name, cache, output, *, announce=True):
 
 def dcg(grades):
     # trec_eval ndcg_cut uses the relevance grade itself as the gain.
-    return sum(
-        grade / math.log2(rank + 1) for rank, grade in enumerate(grades[:10], start=1)
-    )
+    return sum(grade / math.log2(rank + 1) for rank, grade in enumerate(grades[:10], start=1))
 
 
 def score(dataset, raw_path, mode):
@@ -268,42 +223,27 @@ def score(dataset, raw_path, mode):
     for qid, by_doc in judgments.items():
         answer = raw[qid]
         if answer.get("mode") != mode:
-            raise ValueError(
-                f"{qid}: expected a {mode} answer, got {answer.get('mode')}"
-            )
+            raise ValueError(f"{qid}: expected a {mode} answer, got {answer.get('mode')}")
         paths = list(dict.fromkeys(answer.get("paths") or []))
         ideal = dcg(sorted(by_doc.values(), reverse=True))
-        values.append(
-            dcg([by_doc.get(doc, 0) for doc in paths[:10]]) / ideal if ideal else 0.0
-        )
-    return {
-        "queries": len(raw),
-        "mode": mode,
-        "nDCG@10": round(sum(values) / len(values), 5),
-    }
+        values.append(dcg([by_doc.get(doc, 0) for doc in paths[:10]]) / ideal if ideal else 0.0)
+    return {"queries": len(raw), "mode": mode, "nDCG@10": round(sum(values) / len(values), 5)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    build = commands.add_parser(
-        "prepare",
-        help="write one OKF concept a document, the bundle's index and the test question sets",
-    )
+    build = commands.add_parser("prepare", help="write one OKF concept a document, the bundle's index and the test question sets")
     build.add_argument("--out", type=Path, required=True)
-    build.add_argument(
-        "--cache", type=Path, help="reuse verified archives; default: OUT/archives"
-    )
+    build.add_argument("--cache", type=Path, help="reuse verified archives; default: OUT/archives")
     build.add_argument("--dataset", choices=DATASETS, help="default: both datasets")
-    calc = commands.add_parser(
-        "score", help="compute graded nDCG@10 over capsa eval run --raw output"
-    )
+    calc = commands.add_parser("score", help="compute graded nDCG@10 over capsa eval run --raw output")
     calc.add_argument("--dataset-dir", type=Path, required=True)
     calc.add_argument("--raw", type=Path, required=True)
     calc.add_argument("--mode", choices=("fts", "vector"), required=True)
     args = parser.parse_args()
     if args.command == "prepare":
-        for name in [args.dataset] if args.dataset else DATASETS:
+        for name in ([args.dataset] if args.dataset else DATASETS):
             prepare(name, args.cache or args.out / "archives", args.out)
     else:
         print(json.dumps(score(args.dataset_dir, args.raw, args.mode)))
