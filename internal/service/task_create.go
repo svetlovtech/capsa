@@ -147,13 +147,14 @@ func (s *Service) bundleForNewTask(ctx context.Context, tok *store.Token, slug s
 	return b, bundlePolicy(tok, b)
 }
 
-// pathIsFree refuses the path of a concept that exists already (ErrExists);
-// any other failure of the read is the read's.
+// pathIsFree refuses the path of a concept that exists already (ErrExists) and names
+// the two ways past it: the task there is task_update's to take and change, a new
+// path the other way. Any other failure of the read is the read's.
 func (s *Service) pathIsFree(ctx context.Context, repo store.Concepts, b *store.Bundle, p string) error {
 	_, err := repo.GetConceptOf(ctx, b, p)
 	switch {
 	case err == nil:
-		return fmt.Errorf("%w: path %s", ErrExists, p)
+		return fmt.Errorf("%w: path %s — task_update it after task_claim, or another path", ErrExists, p)
 	case !errors.Is(err, store.ErrNotFound):
 		return wrap("create task", err)
 	}
