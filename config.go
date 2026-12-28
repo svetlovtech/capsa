@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -410,19 +411,28 @@ func defaultEnvFile() (string, error) {
 // EnvFileOf is the order of the env files, and names the one a load reads without reading it: the file
 // ENV_FILE names when it stands, else .env of the working directory, else the default home's, else none.
 // The first two win over the environment, for a person named the one or stands in the other; the home's
-// yields to it.
+// yields to it. The working directory's file is in the order only where the running user owns it and
+// nobody else may write it (ownedByUser): one that stands and is not, stands as if it did not.
 func EnvFileOf(named string) EnvFile {
-	first := EnvFile{envFileName, EnvHere}
+	f, _ := chooseEnvFile(named)
+	return f
+}
+
+// chooseEnvFile is EnvFileOf, and says whether .env of the working directory stands and was left unread.
+func chooseEnvFile(named string) (f EnvFile, hereLeft bool) {
 	if named != "" {
-		first = EnvFile{named, EnvNamed}
-	}
-	if stands(first.Path) {
-		return first
+		if stands(named) {
+			return EnvFile{named, EnvNamed}, false
+		}
+	} else if ownedByUser(envFileName) {
+		return EnvFile{envFileName, EnvHere}, false
+	} else if stands(envFileName) {
+		hereLeft = true
 	}
 	if home, err := defaultEnvFile(); err == nil && stands(home) {
-		return EnvFile{home, EnvHome}
+		return EnvFile{home, EnvHome}, hereLeft
 	}
-	return EnvFile{Rule: EnvNone}
+	return EnvFile{Rule: EnvNone}, hereLeft
 }
 
 // stands says whether a file is there to be read.
@@ -431,12 +441,39 @@ func stands(path string) bool {
 	return err == nil
 }
 
+// ownedByUser says whether the running user owns the file at path and nobody else may write it.
+func ownedByUser(path string) bool {
+	return ownedBy(path, os.Geteuid())
+}
+
+// ownedBy is ownedByUser asked for the user uid names: true when os.Lstat finds a regular file — a link
+// is a link, never what it points at, and a directory is no file — that is the user's own and whose mode
+// has neither the group's nor the other's write bit (ownedAlone). On any error, false.
+func ownedBy(path string, uid int) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && ownedAlone(info, uid)
+}
+
+// noteUnreadEnv says on stderr that .env of the working directory was left unread: the file's name and
+// why, never what it holds.
+func noteUnreadEnv() {
+	fmt.Fprintln(os.Stderr, "capsa: .env of the working directory is left unread — it is not the running user's own file, "+
+		"or another may write it; the environment and the home's file stand")
+}
+
+// noteEnvUnread is noteUnreadEnv, once a process. The tests put a fresh one there.
+var noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
+
 // readEnvFile reads into the environment the env file the order chooses (EnvFileOf): a variable
 // exported for one command does what it says over the home's file, an empty one too. With no file the
 // environment is read as it stands. A file that stands and cannot be parsed is the error, naming the
-// file, and nothing of it is set.
+// file, and nothing of it is set. The working directory's file, where it stands and is not the running
+// user's own closed file, is passed over, and one line on stderr says so.
 func readEnvFile(named string) (EnvFile, error) {
-	f := EnvFileOf(named)
+	f, hereLeft := chooseEnvFile(named)
+	if hereLeft {
+		noteEnvUnread()
+	}
 	if f.Rule == EnvNone {
 		return f, nil
 	}

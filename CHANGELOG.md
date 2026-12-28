@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- **config** — the env file of the working directory is read only where the running user owns it and nobody else may write it: a `.env` that is another user's, that the group or the other may write, or that is a link is passed over as if it stood not — the environment and the home's file stand — and one line on stderr says so, once a process, naming the file and why and never what it holds. A file `ENV_FILE` names and the home's are read as before. Before, a command run — or a server started — in a directory another user or an agent may write took its settings, and any variable of the system, from a file planted there.
 - **standalone image** — the CLI of `docker exec` and the healthcheck runs as the capsa user where the container's entrypoint runs as root: the entrypoint's CLI path says the user, makes the home the user's and execs through gosu, as the server does, so the CLI's home and files are the server's; where the entrypoint does not run as root the CLI runs as the container's user, as it stands (2026-12-28).
 
 ## [0.12.0] - 2026-12-28
