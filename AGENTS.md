@@ -523,7 +523,8 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
   and the home's file, and one line on stderr says so, once a process. The file is opened once and
   asked what the rule asks of its name, and the same opened file is parsed: what is read is what was
   checked (`loadHere` in `config.go`). Where the working directory is the home's own, its `.env` IS the
-  home's file: read as the home's, whatever its mode, without the notice. The file `ENV_FILE` names and
+  home's file: passing the checks it is read as the working directory's, over the environment; refused
+  by them it is read as the home's, under the environment, without the notice. The file `ENV_FILE` names and
   the home's are asked nothing: a person named the one and made the other. A home made with `--home`
   elsewhere is looked for by no command.
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` unset is what the named model needs

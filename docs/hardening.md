@@ -18,7 +18,8 @@ one that is not — another user's, one another may write, or a link — is left
 home's file stand, and one line on stderr says so. The owner and the write bits are asked on Unix builds; a
 build for another system reads a regular file that is no link without them, and the operator keeps the
 directory to themselves there. Where the working directory is the home's own (`~/.config/capsa`), its `.env`
-is the home's file and is read as the home's, whatever its mode, without the notice.
+is the home's file: one that passes the checks is read as the working directory's, over the environment; one
+the checks refuse is read as the home's, under the environment, without the notice.
 
 | Port on the host | What listens | Who gets in |
 | --- | --- | --- |
