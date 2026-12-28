@@ -128,7 +128,9 @@ closes on merge.
      through `golangci-lint fmt`, then the linter: run `make lint` and fix what
      it names.
    - `test` — the whole suite with `-race -shuffle=on -timeout 15m` against
-     the database image built from the tree: a package may run fifteen minutes
+     the database image built from the tree, whose layer cache is read from
+     and written to the workflow's own cache (a miss builds as before):
+     a package may run fifteen minutes
      before `go test` gives up, prints every goroutine's stack and names the
      test that ran, and the job itself is bounded at thirty minutes
      (`timeout-minutes: 30`); no test of the stores skipped, and the coverage

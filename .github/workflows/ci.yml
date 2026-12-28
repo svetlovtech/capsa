@@ -109,8 +109,14 @@ jobs:
 
       # The database image (Dockerfile.db) takes one file from the tree, its
       # NOTICE, and two packages of PostgreSQL's own repository.
+      # The build reads its layer cache from and writes it to the workflow's
+      # own cache (type=gha, scope db-image; a miss builds as before), looked up 2026-12-28.
       - name: Build the database image
-        run: docker build -f Dockerfile.db -t "$PG_IMAGE" .
+        run: >
+          docker build -f Dockerfile.db -t "$PG_IMAGE"
+          --cache-from type=gha,scope=db-image
+          --cache-to type=gha,scope=db-image,mode=max,ignore-error=true
+          .
 
       # A skip is not a pass: without a server the database tests would skip
       # and the job would go green on nothing.
