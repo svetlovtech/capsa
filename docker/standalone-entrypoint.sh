@@ -13,7 +13,9 @@
 # The entrypoint starts as root and each of the two runs as its own user:
 # PostgreSQL as postgres, by its image's entrypoint; the server as the
 # image's capsa user, through gosu — or as the container's user, where the
-# container was not started as root.
+# container was not started as root. The CLI of `docker exec` and of the
+# healthcheck runs as the server runs: through gosu as the capsa user where
+# the entrypoint is root, as the container's user where it is not.
 set -euo pipefail
 
 readonly CAPSA=/capsa
@@ -276,11 +278,27 @@ main() {
 }
 
 # The CLI, with the server's defaults: `docker exec` and the healthcheck.
+# Where the entrypoint runs as root the CLI runs as the image's capsa user —
+# the server's way: the home is made the user's and the exec goes through
+# gosu, so the CLI's home and files are the server's. Where the entrypoint
+# does not run as root, the CLI runs as the container's user, as it stands.
+# The defaults are made before either exec: the exported settings stand as
+# they are when gosu execs.
 if [ "$#" -gt 0 ]; then
+	if is_root; then
+		say "the CLI runs as $CAPSA_USER"
+		own_home
+	else
+		say "the CLI runs as the container's user"
+	fi
 	: "${POSTGRES_USER:=postgres}"
 	: "${POSTGRES_DB:=capsa}"
 	defaults
-	exec "$CAPSA" "$@"
+	if is_root; then
+		exec "$GOSU" "$CAPSA_USER" "$CAPSA" "$@"
+	else
+		exec "$CAPSA" "$@"
+	fi
 fi
 
 # Whatever way the entrypoint ends, PostgreSQL is stopped cleanly if it lives.

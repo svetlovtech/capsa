@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **standalone image** — the CLI of `docker exec` and the healthcheck runs as the capsa user where the container's entrypoint runs as root: the entrypoint's CLI path says the user, makes the home the user's and execs through gosu, as the server does, so the CLI's home and files are the server's; where the entrypoint does not run as root the CLI runs as the container's user, as it stands (2026-12-28).
+
 ## [0.12.0] - 2026-12-28
 
 A minor release on 0.11.0: the breaker guards more of the search — its pause grows after failures in a row, the one request after the pause is a single attempt, a write's embedding and the pictures' step of the indexing pass ask the same breaker, a call the caller cancelled does not open it and a chunk the provider refuses alone no longer ends an indexing pass — and the public corpus's conformance test runs on CI; 396 exported names that only their own package reads are unexported, gocritic, sloglint and revive are cleared on the whole tree, and the document tests read the files git knows. The fixes: a refused `task_create` on an existing path and `okf_lint`'s draft-form refusals name the way past them, the JSON doors send `nosniff` and `no-store` on every answer, the console's Content-Security-Policy names `form-action 'self'` and `object-src 'none'`, the server runs as an unprivileged user in the all-in-one image and its error log goes through the command's logger, and the load of the plugins and the five uncancelled contexts are bounded in time.

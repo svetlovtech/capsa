@@ -151,8 +151,11 @@ docker run -d --name capsa -p 127.0.0.1:8116:8116 \
 - The CLI is the entrypoint's, under the server's defaults:
   `docker exec capsa /usr/local/bin/standalone-entrypoint.sh token create …`.
   `docker exec … /capsa` alone has no database address — the entrypoint builds
-  it, and the password is on no command line. The healthcheck is the same
-  entrypoint's `ready`.
+  it, and the password is on no command line. Where the container's entrypoint
+  runs as root, the CLI — and the healthcheck with it — runs as the capsa user
+  through gosu, as the server does, so its home and files are the server's;
+  where the entrypoint does not run as root, the CLI runs as the container's
+  user. The healthcheck is the same entrypoint's `ready`.
 - The console answers a loopback peer alone, and this image changes nothing of
   that: through a published port the peer is the container network's gateway,
   and `/admin/` is 404. `--network host` with `-e CAPSA_HTTP_ADDR=127.0.0.1:8116`
