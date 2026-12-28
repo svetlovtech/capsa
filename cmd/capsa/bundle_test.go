@@ -580,11 +580,14 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	assert.Contains(t, out.stderr, "1 chunk(s) the provider refused, each tried alone, stay pending, in b")
 	assert.NotContains(t, out.stdout, marker, "not a byte of the chunk in the document")
 
-	// `capsa index` finds that one chunk pending, alone: tried once, refused once, nothing stored.
+	// `capsa index` finds that one chunk pending, alone: tried once, refused once, nothing stored — counted
+	// refused, it ends no pass: the command exits 1 on the count, names the concept, and counts it in the
+	// document. The provider's status is no longer on stderr: no error of the pass carries it.
 	code, out = runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code, "asked to embed every pending chunk, and one could not be")
-	assert.Contains(t, out.stderr, "status 400")
-	assert.Contains(t, out.stderr, "in b", "the concept is named")
+	assert.Contains(t, out.stderr, "1 chunk(s) the provider refused, each tried alone, stay pending, in b")
+	assert.Contains(t, out.stderr, "error: 1 chunk(s) stay pending", "the error is the count")
+	assert.NotContains(t, out.stderr, "embed pending chunks", "a chunk refused alone is no error of the pass")
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 0, got["embedded"])
 	assert.EqualValues(t, 1, got["failed"])
