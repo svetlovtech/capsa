@@ -197,6 +197,8 @@ func TestTaskCreateAndList(t *testing.T) {
 	// The same path twice, a self-dependency, a dependency that is not a task.
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "work/b.md", Title: "again"})
 	require.ErrorIs(t, err, ErrExists)
+	assert.EqualError(t, err, "capsa: already exists: path work/b — task_update it after task_claim, or another path",
+		"the refusal names the two ways past an existing path")
 	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "tasks/notes", "---\ntype: Note\n---\n")
 	require.NoError(t, err)
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "self", DependsOn: []string{"tasks/self"}})

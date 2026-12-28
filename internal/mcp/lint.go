@@ -95,13 +95,13 @@ func (s *Server) lintDraft(in lintInput) (*gomcp.CallToolResult, lintOutput, err
 	var out lintOutput
 	fixing := in.Fix == fixDryRun || in.Fix == fixApply
 	if in.Bundle != "" {
-		return invalid("okf_lint", "give content (a draft) or bundle (a stored bundle), not both"), out, nil
+		return invalid("okf_lint", "give content (a draft) or bundle (a stored bundle), not both — a draft is content + path alone"), out, nil
 	}
 	if fixing {
 		return invalid("okf_lint", "a draft cannot be fixed here: fix works on a stored bundle (write the fixed text with memory_store)"), out, nil
 	}
 	if in.Path == "" {
-		return invalid("okf_lint", "a draft needs path: the concept id memory_store would store it under"), out, nil
+		return invalid("okf_lint", "a draft needs path beside content: the concept id memory_store would store it under"), out, nil
 	}
 	findings := s.svc.LintContent(in.Path, in.Content, okf.LintOptions{})
 	if findings == nil {
