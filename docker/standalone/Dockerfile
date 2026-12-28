@@ -12,11 +12,12 @@
 # scripts/smoke.sh pin (PostgreSQL 17 with pgvector and pg_textsearch); the
 # three lines move together. The server's binary is built as Dockerfile builds
 # it — the same stage and the same pin — and nothing else is added: no
-# supervisor, no shell but the base's own, and the root certificates, the one
-# addition: every HTTPS call the server makes verifies against them, and the
-# build refuses an image without them. The entrypoint starts the two
-# (docker/standalone-entrypoint.sh). The image holds no key and mounts no
-# volume of its own: the cluster is the base's $PGDATA.
+# supervisor, no shell but the base's own, and the root certificates and the
+# user the server runs as, the two additions: every HTTPS call the server
+# makes verifies against them, and the build refuses an image without them.
+# The entrypoint starts the two (docker/standalone-entrypoint.sh) — PostgreSQL
+# as postgres, the server as its own user. The image holds no key and mounts
+# no volume of its own: the cluster is the base's $PGDATA.
 
 ARG GO_VERSION=1.27
 
@@ -60,6 +61,20 @@ LABEL org.opencontainers.image.title="capsa-standalone" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.base.digest="${CAPSA_PG_DIGEST}" \
       org.opencontainers.image.base.name="ghcr.io/svetlovtech/capsa-pg"
+
+# The user the server runs as. The entrypoint starts as root — it launches
+# PostgreSQL through the base's own entrypoint, which drops to postgres for
+# that process alone — and, the database up, the server as this user through
+# gosu, the base's. No USER instruction: a container that runs as another
+# user finds the cluster where its image left it. The user is above the
+# system range, has no password and no login shell; its home is the server's
+# — the server keeps its data under .config/capsa there — made here and
+# owned by it. The entrypoint makes the home the user's again where a mount
+# brought root's ownership.
+RUN groupadd --gid 10001 capsa \
+    && useradd --uid 10001 --gid capsa --home-dir /home/capsa --no-create-home \
+        --shell /usr/sbin/nologin capsa \
+    && install -d -o capsa -g capsa -m 0700 /home/capsa /home/capsa/.config /home/capsa/.config/capsa
 
 # The root certificates. The base image holds the snakeoil pair alone in
 # /etc/ssl/certs and no public root, so no HTTPS call verified: the embeddings

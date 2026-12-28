@@ -79,7 +79,10 @@ func (s *Store) EvalCase(ctx context.Context, bundleIDs []string, id int64) (*st
 	ofBundles, args := evalCaseOfBundles(bundleIDs, 1)
 	c, err := scanEvalCase(s.db.QueryRowContext(ctx, `SELECT `+evalCaseColumns+` FROM eval_cases WHERE id = $1`+ofBundles, append([]any{id}, args...)...).Scan)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", opEvalCases, err)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%s: %w", opEvalCases, err) // a case outside the bundles: the sentinel as it is
+		}
+		return nil, fmt.Errorf("%s: %w", opEvalCases, mapErr(err))
 	}
 	return &c, nil
 }

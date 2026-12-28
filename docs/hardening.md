@@ -9,6 +9,10 @@ protect, and what to add.
 
 [docker-compose.yml](../docker-compose.yml) publishes every port on `127.0.0.1` alone.
 
+The server's image runs it as distroless `nonroot`. The all-in-one image (`ghcr.io/svetlovtech/capsa-standalone`)
+runs the server as an unprivileged user of the image's own — no password, no login shell — and PostgreSQL as
+`postgres`, by its image's own entrypoint; the entrypoint alone runs as root, to start the two.
+
 | Port on the host | What listens | Who gets in |
 | --- | --- | --- |
 | `8116` (`CAPSA_HTTP_PORT`) | capsa: MCP, the two APIs, the console, the two probes | By route, the table below |

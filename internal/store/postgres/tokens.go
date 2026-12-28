@@ -241,7 +241,7 @@ func (s *Store) CreateTokenFor(ctx context.Context, userID, name, hash, prefix s
 			a := *audit
 			a.TokenID = tok.ID
 			if err := auditRow(ctx, tx, a, nil, tok.Name, a.Extra); err != nil {
-				return fmt.Errorf("create token: %w", err)
+				return fmt.Errorf("create token: %w", mapErr(err))
 			}
 		}
 		made = tok
@@ -338,7 +338,7 @@ func (s *Store) ListTokens(ctx context.Context) ([]store.Token, error) {
 		var login sql.NullString
 		tok, err := scanToken(rows.Scan, &login)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		tok.UserLogin = login.String
 		list = append(list, *tok)
@@ -357,7 +357,7 @@ func (s *Store) ListTokens(ctx context.Context) ([]store.Token, error) {
 	}
 	for i := range list {
 		if err := s.webhookPending(ctx, &list[i]); err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 	}
 	return list, nil
@@ -415,7 +415,7 @@ func freeTokenName(ctx context.Context, tx *sql.Tx, statement, id, name string) 
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("a token's name: %w", err)
+		return false, fmt.Errorf("a token's name: %w", mapErr(err))
 	}
 	return n == 1, nil
 }
