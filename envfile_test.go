@@ -236,7 +236,8 @@ func TestEnvFileTheWorkingDirectoryTheHomeOwn(t *testing.T) {
 	homeDir := filepath.Join(home, homeDirName)
 	homeFile := filepath.Join(homeDir, envFileName)
 	require.NoError(t, os.MkdirAll(homeDir, 0o700))
-	require.NoError(t, os.WriteFile(homeFile, []byte("CAPSA_DATABASE_URL="+hereURL+"\n"), 0o660)) // the group may write it
+	require.NoError(t, os.WriteFile(homeFile, []byte("CAPSA_DATABASE_URL="+hereURL+"\n"), 0o600))
+	require.NoError(t, os.Chmod(homeFile, 0o660)) // not the umask's: the group may write it on every system
 	t.Chdir(homeDir)
 	t.Setenv(envLogLevel, "debug")
 	prevNote := noteEnvUnread
