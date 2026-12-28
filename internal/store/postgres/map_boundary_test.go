@@ -5,6 +5,7 @@ package postgres
 // literal of the statement. This test needs no server and reads no file outside the package's directory.
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -14,6 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // statementNames are the method names by which this package reaches the database: a call of one of them in
@@ -279,4 +284,30 @@ func TestStatementsWrapThroughMapErr(t *testing.T) {
 			t.Errorf("%s", bad)
 		}
 	}
+}
+
+// mapErr answers an error the package made already as it is: a statement's error may pass the boundary twice —
+// a scan helper maps it inside, and the caller wraps what the helper answered — and a second pass must not lower
+// the state the first pass found to unknown. A driver's error built by hand, mapped twice, keeps its SQLState and
+// its constraint; a unique violation keeps its type and its index.
+func TestMapErrAnswersOwnErrorAsItIs(t *testing.T) {
+	first := mapErr(&pgconn.PgError{Code: "42704"})
+	fe, ok := errors.AsType[*Error](first)
+	require.True(t, ok)
+	require.Equal(t, "42704", fe.SQLState)
+
+	second := mapErr(first)
+	se, ok := errors.AsType[*Error](second)
+	require.True(t, ok)
+	require.Equal(t, fe.SQLState, se.SQLState)
+	require.Equal(t, fe.Constraint, se.Constraint)
+
+	violation := mapErr(&pgconn.PgError{Code: uniqueViolation, ConstraintName: "concepts_path_key"})
+	_, ok = errors.AsType[*store.UniqueViolationError](violation)
+	require.True(t, ok)
+
+	again := mapErr(violation)
+	kept, ok := errors.AsType[*store.UniqueViolationError](again)
+	require.True(t, ok)
+	require.Equal(t, "concepts_path_key", kept.Index)
 }
