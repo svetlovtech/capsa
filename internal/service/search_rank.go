@@ -32,7 +32,7 @@ func (s *search) rerankStage(ctx context.Context, text string, st *searchState, 
 	}
 	// The reranker's breaker stands over its call as the embeddings' over the provider's: open, the reranker is not
 	// asked, the leg's order answers at once and the reason is the pause's.
-	ctx, skip := s.rerankBreaker.ask(ctx)
+	ctx, skip, _ := s.rerankBreaker.ask(ctx)
 	if skip != nil {
 		st.fallback, st.fallbackClass = skip.Error(), fallbackRerankerSkipped
 		return

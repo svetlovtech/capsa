@@ -165,7 +165,7 @@ func TestARefusedRerankerRequestLeavesTheBreakerClosed(t *testing.T) {
 	}
 	assert.EqualValues(t, 3, calls.Load(), "every search asked the reranker")
 	assert.Zero(t, f.failures(), "the breaker never opened")
-	_, skip := f.svc.search.rerankBreaker.ask(t.Context())
+	_, skip, _ := f.svc.search.rerankBreaker.ask(t.Context())
 	assert.Nil(t, skip, "closed: the next ask goes to the reranker")
 }
 
