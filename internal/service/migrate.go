@@ -303,9 +303,11 @@ func (s *Service) askMoved(ctx context.Context, b *store.Bundle, moved bool) (*s
 // ErrMoved — the base was moved after the caller read the task, or while a write of its status waited — and the
 // lease stands there. The base is the one the caller read, and its row is read again as for a write sent again
 // (movedTo): the same base by its id, never another under the slug. Without the caller's cancellation, as the
-// release's.
+// release's, and bounded as it is (leaseReleaseTimeout): a statement that waits holds a fourth of a database's
+// pool, and a context that runs out is the error answered.
 func (s *Service) releaseMoved(ctx context.Context, b *store.Bundle, conceptID int64, tok *store.Token) (bool, error) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseReleaseTimeout)
+	defer cancel()
 	_, repo, err := s.movedTo(ctx, b)
 	if err != nil {
 		return false, err
