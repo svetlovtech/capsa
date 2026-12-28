@@ -17,7 +17,8 @@ A `.env` in the working directory is read only where the running user owns it an
 one that is not — another user's, one another may write, or a link — is left unread, the environment and the
 home's file stand, and one line on stderr says so. The owner and the write bits are asked on Unix builds; a
 build for another system reads a regular file that is no link without them, and the operator keeps the
-directory to themselves there.
+directory to themselves there. Where the working directory is the home's own (`~/.config/capsa`), its `.env`
+is the home's file and is read as the home's, whatever its mode, without the notice.
 
 | Port on the host | What listens | Who gets in |
 | --- | --- | --- |
