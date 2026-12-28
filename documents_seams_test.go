@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -164,15 +163,11 @@ func storeReadFiles(t *testing.T) []string {
 // consoleDataModules counts the console's `*-data.js` modules under its sources.
 func consoleDataModules(t *testing.T) (n int) {
 	t.Helper()
-	require.NoError(t, filepath.WalkDir(consoleSrcDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.HasSuffix(path, "-data.js") {
+	for _, path := range treeFiles(t) {
+		if strings.HasPrefix(path, consoleSrcDir+"/") && strings.HasSuffix(path, "-data.js") {
 			n++
 		}
-		return nil
-	}))
+	}
 	return n
 }
 

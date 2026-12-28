@@ -2,7 +2,6 @@ package capsa
 
 import (
 	"encoding/json"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -611,31 +610,25 @@ func TestImageContextCarriesTheEmbeddedComposeFiles(t *testing.T) {
 // A package of the module in a directory of its own at the root is built from the context too: the allowlist
 // names the directory by itself and by what it holds, and one it does not name fails the image's build at the
 // import — the four image legs of #1096 were red on sdk/ (2026-12-20), and nothing on a developer's machine
-// showed it. Both images that build the binary are read.
+// showed it. Both images that build the binary are read. The files are the tree's own as git knows them: a file
+// added and not yet staged counts, an ignored build's does not.
 func TestImageContextCarriesEveryPackageDirectory(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err)
 	var packages []string
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+	for _, path := range treeFiles(t) {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		err := filepath.WalkDir(e.Name(), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")) {
-				return filepath.SkipDir
-			}
-			if !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
-				packages = append(packages, filepath.ToSlash(e.Name())+"/")
-				return filepath.SkipAll
-			}
-			return nil
-		})
-		require.NoError(t, err)
+		top, _, ok := strings.Cut(path, "/")
+		if !ok || strings.HasPrefix(top, ".") {
+			continue // a file of the root package itself, or a dotted directory, is no package of the module
+		}
+		top += "/"
+		if !slices.Contains(packages, top) {
+			packages = append(packages, top)
+		}
 	}
-	require.NotEmpty(t, packages, "no directory of the module holds a Go file: the walk is wrong")
+	slices.Sort(packages)
+	require.NotEmpty(t, packages, "no directory of the module holds a Go file: the tree's list is wrong")
 	for _, ignore := range []string{".dockerignore", "docker/standalone/Dockerfile.dockerignore"} {
 		raw, err := os.ReadFile(ignore)
 		require.NoError(t, err)
