@@ -7,7 +7,7 @@
 ### Fixed
 
 - **tasks** — the refusal of `task_create` on an existing path names the two ways past it — `task_update` it after `task_claim`, or another path — where it named the path alone and left the agent to guess. The wrapping of `ErrExists` stands, so the admin door's answer stays 409 and every door's wording moves with the service's.
-
+- **mcp** — the two refusals of `okf_lint`'s draft form name the keys (content and path): a draft sent beside a bundle is refused with «not both — a draft is content + path alone», and a draft without a path with «a draft needs path beside content», so an agent that sent the wrong shape reads which keys to send.
 
 ## [0.11.0] - 2026-12-27
 
