@@ -312,6 +312,11 @@ func TestStandaloneEntrypointStopInAWord(t *testing.T) {
 func TestStandaloneEntrypointProbeHost(t *testing.T) {
 	bash := bash4(t)
 	s := newEntrypointStand(t, bash, treeBound)
+	// The stand answers the root question from its own variable: the case
+	// walks the same branch on a root host, where the tree's copy would
+	// reach the image's absolute gosu and end 127 — and look at the host's
+	// /home/capsa — without it.
+	s.userSeams(t, false)
 
 	for _, tt := range []struct{ name, addr, want string }{
 		{"unset, the server's default", "", "http://127.0.0.1:8116/readyz"},
