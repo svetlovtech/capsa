@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -270,24 +269,14 @@ func treeHas(t *testing.T, name string, bases map[string]bool) bool {
 	return bases[name]
 }
 
-// treeFileBases are the base names of the tree's files — `.git` and the
-// console's installed modules aside.
+// treeFileBases are the base names of the tree's files — the files git knows:
+// a tracked one and a new one not yet added, an ignored one left out.
 func treeFileBases(t *testing.T) map[string]bool {
 	t.Helper()
 	bases := map[string]bool{}
-	require.NoError(t, filepath.WalkDir(".", func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "node_modules" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		bases[d.Name()] = true
-		return nil
-	}))
+	for _, path := range treeFiles(t) {
+		bases[filepath.Base(path)] = true
+	}
 	return bases
 }
 
