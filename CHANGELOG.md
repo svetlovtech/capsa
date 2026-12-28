@@ -1,13 +1,16 @@
 ## [Unreleased]
 
-### Added
+## [0.12.0] - 2026-12-28
 
+A minor release on 0.11.0: the breaker guards more of the search — its pause grows after failures in a row, the one request after the pause is a single attempt, a write's embedding and the pictures' step of the indexing pass ask the same breaker, a call the caller cancelled does not open it and a chunk the provider refuses alone no longer ends an indexing pass — and the public corpus's conformance test runs on CI; 396 exported names that only their own package reads are unexported, gocritic, sloglint and revive are cleared on the whole tree, and the document tests read the files git knows. The fixes: a refused `task_create` on an existing path and `okf_lint`'s draft-form refusals name the way past them, the JSON doors send `nosniff` and `no-store` on every answer, the console's Content-Security-Policy names `form-action 'self'` and `object-src 'none'`, the server runs as an unprivileged user in the all-in-one image and its error log goes through the command's logger, and the load of the plugins and the five uncancelled contexts are bounded in time.
+
+
+### Added
 - **search** — the breaker's pause grows, a probe is one attempt, and a write's embedding asks the breaker: after a failure that time can change the embeddings provider is not asked for sixty seconds, five minutes after a second failure in a row and fifteen minutes from the third on; the one request after the pause asks it once — an attempt that fails is not tried again — and `fallback_reason` says when the provider is asked again, `embedding provider not asked: it failed <N> s ago (<the class>); asked again in <M> s`, or that the one request is with the provider now. A write's own embedding and the worker's pass ask the same breaker as a search's query: refused, the concept is stored and its chunks stay pending for the worker, and a failure on a write opens the breaker for the search beside it. `memory_health`'s `embeddings` keeps its shape.
 - **ci** — the public corpus's conformance test runs on CI: the `test` job checks `svetlovtech/capsa-eval` out at a pinned commit and names `OKF_EVAL_CORPUS` for the test's step, so `TestLintPublicCorpusConformant` runs on every push and its name leaves the allowed skips ([docs/lint.md](docs/lint.md)).
 - **search** — the pictures' step of the indexing pass asks the breaker too: as a text's batch, once a database and once a page has listed a picture to send — refused inside the pause, the image provider is asked nothing, the pictures stay pending for the next pass and the pass ends with the breaker's reason; under the probe every image request is one attempt; the step's end is the breaker's record, a good end closing it and a failure that time can change opening it. A database with no picture to send asks nothing and records nothing, and the breaker is left to the search's probe.
 
 ### Changed
-
 - **internal** — the exported names that only their own package reads are unexported: 396 names in 31 packages under `internal/` and the root — 39 functions, 20 methods, 124 types, 143 constants and 71 variables (`internal/service` 153, `internal/eval` 103, `internal/store/postgres` 27, the rest from one to twelve) — the leading capital to the small letter and nothing else moved. A name another package reads or is embedded by a type it reads, a test of another package uses, a standard library's type implements through a package's own interface, a field of its receiver is spelled as, the plugin contract's page names as a plugin's own, or a linter asks a parameter of once the function is the package's alone stays exported.
 - **ci** — CodeRabbit's release notes move from a pull request's body to its walkthrough: `reviews.high_level_summary_in_walkthrough` is on, so the summary the bot appended to the body of every pull request it reviewed stands in its walkthrough comment, where the review is read; a pull request's body stays its author's one line.
 - **ci** — the CLI platforms legs set up Go without the build cache: the cache restore hung the macOS leg twice in one night (2026-12-28) — a forty-four-minute step, then a five-minute timeout on the restore itself — where the leg's tests take under two minutes warm; the legs build cold on each run instead, far under the job's forty minutes. Every other job keeps its cache.
@@ -21,7 +24,6 @@
 - **store** — the four comments on unawaited writes say what the store does on PostgreSQL: the claim's lease, the import's two and `Close` no longer promise a write-ahead-log flush — on PostgreSQL every statement commits as its call answers, and the import's row is the sequence's record in the change feed, not what makes its writes durable; no line of code changes.
 
 ### Fixed
-
 - **tasks** — the refusal of `task_create` on an existing path names the two ways past it — `task_update` it after `task_claim`, or another path — where it named the path alone and left the agent to guess. The wrapping of `ErrExists` stands, so the admin door's answer stays 409 and every door's wording moves with the service's.
 - **mcp** — the two refusals of `okf_lint`'s draft form name the keys (content and path): a draft sent beside a bundle is refused with «not both — a draft is content + path alone», and a draft without a path with «a draft needs path beside content», so an agent that sent the wrong shape reads which keys to send.
 - **search** — a call the caller cancelled does not open the breaker: an exchange the caller cancelled mid-way came back as a transport error, which the breaker counted through `IsDown`, so a cancelled search — and, on the probe or a single-attempt endpoint, a cancelled write — opened the pause and grew it, while the reason of record already said a caller's cancellation is not the provider's failure. `IsDown` answers false for an error that carries `context.Canceled`, measured before the kind of the error; a timeout, a dropped connection and a 5xx stay down.
@@ -916,7 +918,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/svetlovtech/capsa/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/svetlovtech/capsa/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/svetlovtech/capsa/compare/v0.8.0...v0.10.0
 [0.8.0]: https://github.com/svetlovtech/capsa/compare/v0.7.1...v0.8.0
