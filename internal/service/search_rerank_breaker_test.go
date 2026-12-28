@@ -52,12 +52,11 @@ func newRerankBreakerFixture(t *testing.T, rr rerank.Provider) *rerankBreakerFix
 }
 
 // search is one search by the words — the leg the reranker orders by default.
-func (f *rerankBreakerFixture) search(t *testing.T) (*Result, time.Duration) {
+func (f *rerankBreakerFixture) search(t *testing.T) *Result {
 	t.Helper()
-	began := time.Now()
 	res, err := f.svc.Search(t.Context(), f.token, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeWord})
 	require.NoError(t, err)
-	return res, time.Since(began)
+	return res
 }
 
 // failures is the reranker's breaker count of the failures in a row.
@@ -75,7 +74,7 @@ func TestARerankerThatTimesOutIsNotAskedInsideThePause(t *testing.T) {
 	// The leg's order as a server without the reranker answers it: the same hits, in the same order.
 	plain, err := f.svc.Search(t.Context(), f.token, &Query{Text: fixtureAlphaBetaGamma, Bundle: "kb", Limit: 5, Mode: ModeWord, SkipRerank: true})
 	require.NoError(t, err)
-	res, _ := f.search(t)
+	res := f.search(t)
 	assert.Equal(t, modeFTS, res.Mode, "the leg's order stands")
 	assert.Equal(t, "reranker failed: rerank fake-reranker: context deadline exceeded", res.Fallback)
 	assert.Equal(t, "", res.Reranker)
@@ -84,7 +83,7 @@ func TestARerankerThatTimesOutIsNotAskedInsideThePause(t *testing.T) {
 
 	// Inside the first pause: at once, the breaker's reason, and the reranker is asked nothing.
 	f.clock.Add(5 * time.Second.Nanoseconds())
-	res, _ = f.search(t)
+	res = f.search(t)
 	assert.Equal(t, modeFTS, res.Mode, "the mode stays the leg's")
 	assert.Equal(t, "reranker not asked: it failed 5 s ago "+failure+"; asked again in 55 s", res.Fallback)
 	assert.Equal(t, "", res.Reranker)
@@ -97,21 +96,21 @@ func TestARerankerThatTimesOutIsNotAskedInsideThePause(t *testing.T) {
 
 	// The pause is over: the one probe asks, fails, and the second failure's pause is five minutes.
 	f.clock.Store(f.began.Add(providerPause).UnixNano())
-	_, _ = f.search(t)
+	f.search(t)
 	assert.Equal(t, 2, rr.calls, "the probe asked once")
 	assert.EqualValues(t, 2, f.failures())
 	f.clock.Add(299 * time.Second.Nanoseconds())
-	res, _ = f.search(t)
+	res = f.search(t)
 	assert.Equal(t, "reranker not asked: it failed 299 s ago "+failure+"; asked again in 1 s", res.Fallback)
 	assert.Equal(t, 2, rr.calls, "inside the five minutes the reranker is asked nothing")
 
 	// The third: the probe asks, fails, and the cap of fifteen minutes stands.
 	f.clock.Add(time.Second.Nanoseconds())
-	_, _ = f.search(t)
+	f.search(t)
 	assert.Equal(t, 3, rr.calls)
 	assert.EqualValues(t, 3, f.failures())
 	f.clock.Add(14 * time.Minute.Nanoseconds())
-	res, _ = f.search(t)
+	res = f.search(t)
 	assert.Equal(t, "reranker not asked: it failed 840 s ago "+failure+"; asked again in 60 s", res.Fallback)
 	assert.Equal(t, 3, rr.calls)
 
@@ -123,13 +122,13 @@ func TestARerankerThatTimesOutIsNotAskedInsideThePause(t *testing.T) {
 func TestTheRerankersBreakerClosesOnAProbeThatAnswers(t *testing.T) {
 	rr := &fakeReranker{err: context.DeadlineExceeded}
 	f := newRerankBreakerFixture(t, rr)
-	_, _ = f.search(t)
+	f.search(t)
 	assert.EqualValues(t, 1, f.failures())
 
 	// The pause is over: the probe asks, the reranker answers, and the breaker is closed.
 	rr.err, rr.order = nil, []int{2, 0, 1}
 	f.clock.Store(f.began.Add(providerPause).UnixNano())
-	res, _ := f.search(t)
+	res := f.search(t)
 	assert.Equal(t, 2, rr.calls, "the probe asked once")
 	assert.Equal(t, modeFTS+rerankSuffix, res.Mode)
 	assert.Equal(t, "fake-reranker", res.Reranker)
@@ -139,7 +138,7 @@ func TestTheRerankersBreakerClosesOnAProbeThatAnswers(t *testing.T) {
 	assert.Equal(t, "c", res.Hits[0].Path, "the reranker's order is the answer's")
 
 	// The breaker closed: the next search asks as the first one did.
-	res, _ = f.search(t)
+	res = f.search(t)
 	assert.Equal(t, modeFTS+rerankSuffix, res.Mode)
 	assert.Equal(t, 3, rr.calls)
 }
@@ -159,7 +158,7 @@ func TestARefusedRerankerRequestLeavesTheBreakerClosed(t *testing.T) {
 
 	for range 3 {
 		f.clock.Add(5 * time.Minute.Nanoseconds())
-		res, _ := f.search(t)
+		res := f.search(t)
 		assert.Equal(t, modeFTS, res.Mode)
 		assert.Equal(t, "reranker failed: rerank rerank:m: rerank: status 400", res.Fallback)
 		assert.Equal(t, "", res.Reranker)
@@ -170,8 +169,9 @@ func TestARefusedRerankerRequestLeavesTheBreakerClosed(t *testing.T) {
 	assert.Nil(t, skip, "closed: the next ask goes to the reranker")
 }
 
-// The measurement: a reranker slower than the bound of a call is paid its timeout by the search that met it — and
-// by that one alone. Inside the pause a search answers at once and the endpoint is asked nothing.
+// The measurement: a reranker slower than the bound of a call opens the breaker for the search that met it — and
+// that one alone. Who was asked is the proof, never a clock (no timing a slow machine can break): the endpoint
+// counts one request, and inside the pause the next search answers the pause's reason and asks nothing.
 func TestARerankerOverItsBoundIsPaidItsTimeoutOnce(t *testing.T) {
 	var calls atomic.Int64
 	// The endpoint holds its answer longer than the bound; the client gives up first (as the bound's test says).
@@ -188,12 +188,10 @@ func TestARerankerOverItsBoundIsPaidItsTimeoutOnce(t *testing.T) {
 	require.NoError(t, err)
 	f := newRerankBreakerFixture(t, bounded)
 
-	_, took := f.search(t)
-	assert.GreaterOrEqual(t, took, 50*time.Millisecond, "the search waited for the reranker")
+	f.search(t)
 	assert.EqualValues(t, 1, f.failures())
 	f.clock.Add(time.Second.Nanoseconds())
-	res, took := f.search(t)
-	assert.Less(t, took, 50*time.Millisecond, "no wait: the reranker is not asked")
+	res := f.search(t)
 	assert.Equal(t, "reranker not asked: it failed 1 s ago (rerank "+bounded.Name()+": rerank: timeout); asked again in 59 s", res.Fallback)
 	assert.Equal(t, modeFTS, res.Mode)
 	assert.EqualValues(t, 1, calls.Load(), "the endpoint was asked once")

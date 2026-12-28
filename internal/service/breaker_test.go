@@ -579,3 +579,32 @@ func TestACallTheCallerCancelledLeavesTheBreakerClosed(t *testing.T) {
 	assert.Nil(t, skip, "the breaker did not open: the next ask goes to the provider")
 	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, b.state())
 }
+
+// A caller that read the state before the pause and won the probe's seat after a failed probe recorded a new
+// failure is a request beside that probe, not it: skip reads the state again once the seat is won and refuses
+// inside the pause that record opened — the seat back, so the next probe is not lost.
+func TestSkipReReadsTheStateOnceTheProbeSeatIsWon(t *testing.T) {
+	b := newBreaker("embedding provider", "provider", embed.IsDown)
+	base := time.Unix(1_800_000_000, 0)
+	after := base.Add(providerPause).Add(time.Second)
+	var reads atomic.Int64
+	// The clock sits between the first read of the state and the seat's CAS: its first answer stands after the
+	// pause, and while it is read the failed probe's record lands — a second failure in the row, the breaker
+	// open again from the hour the clock answers. Every later read stands inside that pause.
+	b.now = func() time.Time {
+		if reads.Add(1) == 1 {
+			b.failures.Store(2)
+			b.last.Store(after.UnixNano())
+		}
+		return after
+	}
+	b.failures.Store(1)
+	b.last.Store(base.UnixNano())
+
+	skip, probe := b.skip()
+	require.NotNil(t, skip, "refused inside the pause the failed probe opened")
+	assert.False(t, probe, "the caller is no probe")
+	assert.False(t, b.probing.Load(), "the seat is given back")
+	assert.EqualValues(t, 2, skip.failures, "the refusal carries the state as it is now, not as it was first read")
+	assert.Equal(t, pauseFor(2), skip.pause)
+}
