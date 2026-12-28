@@ -37,8 +37,8 @@ type trashPage struct {
 }
 
 // ListTrash lists a base's trash — the deleted concepts, the newest deletion first — after the cursor: limit 0
-// is store.TrashPageLimit. The token's bundle restriction holds as on every read: a base it is not given answers
-// as an unknown one. The listing reads and writes nothing: no version, no audit row.
+// is store.TrashPageLimit, and a larger one is cut to it. The token's bundle restriction holds as on every read:
+// a base it is not given answers as an unknown one. The listing reads and writes nothing: no version, no audit row.
 func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, after store.TrashCursor, limit int) (*trashPage, error) {
 	// A listing creates no bundle: an unknown slug stays unknown.
 	b, err := s.bundle(ctx, slug)
@@ -52,7 +52,7 @@ func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, 
 	if err != nil {
 		return nil, err
 	}
-	page, err := repo.ListTrash(ctx, b.ID, after, limit)
+	page, err := repo.ListTrash(ctx, b.ID, after, trashLimit(limit))
 	if err != nil {
 		return nil, wrap("list the trash", err)
 	}
@@ -70,6 +70,16 @@ func (s *Service) ListTrash(ctx context.Context, tok *store.Token, slug string, 
 		out.Concepts = append(out.Concepts, v)
 	}
 	return out, nil
+}
+
+// trashLimit is how many rows a page of the trash holds: the page's size for 0 or a negative number, and never
+// more than it. The store bounds a page below alone; the bound above stands here, so no door reads a base's
+// whole trash in one page.
+func trashLimit(limit int) int {
+	if limit <= 0 {
+		return store.TrashPageLimit
+	}
+	return min(limit, store.TrashPageLimit)
 }
 
 // daysLeft is how many whole days stand between a delete and the purge: the setting's days less the whole days
