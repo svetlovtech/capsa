@@ -157,14 +157,17 @@ is_root() { [ "$(id -u)" = 0 ]; }
 # The home is made the user's where it is root's — a directory mounted from
 # the host brings root's ownership — the directory and what stands under it.
 # A home of another owner's is left as it is and named: the server reads
-# there as that owner allows.
+# there as that owner allows. A link of root's is changed as a link, never
+# its target: find tests a link as itself, and chown without -h dereferences
+# it. The walk stays on the home's filesystem: a mount under the home is
+# another owner's.
 own_home() {
 	local owner
 	owner="$(stat -c %U "$CAPSA_USER_HOME" 2> /dev/null || printf '?')"
 	if [ "$owner" != root ] && [ "$owner" != "$CAPSA_USER" ]; then
 		say "the home $CAPSA_USER_HOME is owned by $owner: left as it is"
 	fi
-	find "$CAPSA_USER_HOME" -user 0 -exec chown "$CAPSA_USER:$CAPSA_USER" {} + \
+	find "$CAPSA_USER_HOME" -xdev -user 0 -exec chown -h "$CAPSA_USER:$CAPSA_USER" {} + \
 		|| say "what is root's under $CAPSA_USER_HOME could not all be made $CAPSA_USER's"
 }
 

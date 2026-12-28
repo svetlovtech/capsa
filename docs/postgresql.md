@@ -132,7 +132,10 @@ docker run -d --name capsa -p 127.0.0.1:8116:8116 \
   starts PostgreSQL through the image's own, with `pg_textsearch` preloaded
   and listening on the loopback of the container and on its unix socket; waits
   until it answers (thirty seconds); creates `vector` and `pg_textsearch`
-  once a start; and runs `capsa serve` beside it, staying PID 1. PostgreSQL's
+  once a start; makes what is root's under the capsa user's home the user's
+  where it runs as root — a link of root's as a link, never its target, and
+  the walk stays on the home's filesystem; and runs `capsa serve` beside it,
+  staying PID 1. PostgreSQL's
   port is never published.
 - The cluster is in `/var/lib/postgresql/data`: the first start makes it, the
   next finds it, and a volume goes there.
