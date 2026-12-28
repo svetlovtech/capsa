@@ -307,10 +307,16 @@ func TestStandaloneEntrypointStopInAWord(t *testing.T) {
 // The probe of the healthcheck and of `docker exec`: a wildcard bind is probed
 // on the loopback, since `capsa ready` refuses one; any other address as
 // written. The CLI path of the entrypoint is asked for the address it made,
-// through the stand-in of the server.
+// through the stand-in of the server. The CLI path's say line — which user
+// it runs as — stands on stderr; the address is read from stdout alone.
 func TestStandaloneEntrypointProbeHost(t *testing.T) {
 	bash := bash4(t)
 	s := newEntrypointStand(t, bash, treeBound)
+	// The stand answers the root question from its own variable: the case
+	// walks the same branch on a root host, where the tree's copy would
+	// reach the image's absolute gosu and end 127 — and look at the host's
+	// /home/capsa — without it.
+	s.userSeams(t, false)
 
 	for _, tt := range []struct{ name, addr, want string }{
 		{"unset, the server's default", "", "http://127.0.0.1:8116/readyz"},
@@ -321,11 +327,12 @@ func TestStandaloneEntrypointProbeHost(t *testing.T) {
 		{"the loopback, IPv6", "[::1]:8116", "http://[::1]:8116/readyz"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
 			cmd := exec.Command(bash, s.copy, "ready")
 			cmd.Env = []string{"PATH=" + s.bin + string(os.PathListSeparator) + os.Getenv("PATH"), "CAPSA_HTTP_ADDR=" + tt.addr, "POSTGRES_PASSWORD=stand-in"}
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, "stderr:\n%s", out)
-			require.Equal(t, tt.want, strings.TrimSpace(string(out)))
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			require.NoError(t, cmd.Run(), "stderr:\n%s", errOut.String())
+			require.Equal(t, tt.want, strings.TrimSpace(out.String()))
 		})
 	}
 }
@@ -384,6 +391,45 @@ func TestStandaloneEntrypointServerUser(t *testing.T) {
 		require.Contains(t, s.lines(), "serve term", "the server is asked at least once")
 		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 	})
+}
+
+// The user the CLI of `docker exec` and of the healthcheck runs as. The
+// test reads the script's text and holds the CLI block's lines — the block
+// is not run here: the stand-in cases above run the copy's server path, and
+// the image's proof on CI runs the block whole. Where the entrypoint runs
+// as root the block says the user it runs as and makes the home the user's
+// before the defaults, and execs through gosu once the defaults are made —
+// the exported settings stand as they are when gosu execs; where it does
+// not, it says the container's user and execs as it stands.
+func TestStandaloneEntrypointCLIUser(t *testing.T) {
+	raw, err := os.ReadFile(entrypointPath)
+	require.NoError(t, err)
+	script := string(raw)
+
+	const at = "# The CLI, with the server's defaults"
+	require.Equal(t, 1, strings.Count(script, at),
+		"%s no longer carries the comment this test reads the CLI block from (%q)", entrypointPath, at)
+	_, block, found := strings.Cut(script, at)
+	require.True(t, found, "%s no longer carries %q", entrypointPath, at)
+	block, _, found = strings.Cut(block, "\ntrap ")
+	require.True(t, found, "the CLI block ends where the file's tail takes the EXIT trap")
+
+	said := strings.Index(block, `say "the CLI runs as $CAPSA_USER"`)
+	saidPlain := strings.Index(block, `say "the CLI runs as the container's user"`)
+	home := strings.Index(block, "\t\town_home\n")
+	made := strings.Index(block, "\tdefaults\n")
+	via := strings.Index(block, `exec "$GOSU" "$CAPSA_USER" "$CAPSA" "$@"`)
+	stood := strings.Index(block, "\t\texec \"$CAPSA\" \"$@\"\n")
+
+	require.GreaterOrEqual(t, said, 0, "where the entrypoint runs as root the CLI says the user it runs as")
+	require.GreaterOrEqual(t, saidPlain, 0, "where the entrypoint does not run as root the CLI says the container's user")
+	require.GreaterOrEqual(t, home, 0, "the home is made the user's before the CLI runs")
+	require.GreaterOrEqual(t, made, 0, "the defaults are made before the CLI runs")
+	require.GreaterOrEqual(t, via, 0, "the CLI execs through gosu as the capsa user")
+	require.GreaterOrEqual(t, stood, 0, "where the entrypoint does not run as root the exec is as it stands")
+	require.Greater(t, home, said, "the say line stands before the home is made the user's")
+	require.Greater(t, via, home, "the home is the user's before the exec through gosu")
+	require.Greater(t, via, made, "the exec through gosu stands after the defaults: the exported settings stand as they are when gosu execs")
 }
 
 // entrypointStand is the entrypoint's copy and its stand-ins: the server
