@@ -13,6 +13,14 @@ The server's image runs it as distroless `nonroot`. The all-in-one image (`ghcr.
 runs the server as an unprivileged user of the image's own — no password, no login shell — and PostgreSQL as
 `postgres`, by its image's own entrypoint; the entrypoint alone runs as root, to start the two.
 
+A `.env` in the working directory is read only where the running user owns it and nobody else may write it:
+one that is not — another user's, one another may write, or a link — is left unread, the environment and the
+home's file stand, and one line on stderr says so. The owner and the write bits are asked on Unix builds; a
+build for another system reads a regular file that is no link without them, and the operator keeps the
+directory to themselves there. Where the working directory is the home's own (`~/.config/capsa`), its `.env`
+is the home's file: one that passes the checks is read as the working directory's, over the environment; one
+the checks refuse is read as the home's, under the environment, without the notice.
+
 | Port on the host | What listens | Who gets in |
 | --- | --- | --- |
 | `8116` (`CAPSA_HTTP_PORT`) | capsa: MCP, the two APIs, the console, the two probes | By route, the table below |

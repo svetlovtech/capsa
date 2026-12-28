@@ -516,7 +516,17 @@ The installer's messages, each with its cause and its fix: [docs/troubleshooting
 - The order of the env files (`capsa.EnvFileOf`): the file `ENV_FILE` names, else `.env` in the working
   directory — each wins over the environment (`godotenv.Overload`) —, else the default home's
   (`~/.config/capsa/.env`), over which the environment wins (`godotenv.Load`): a `CAPSA_` setting exported
-  for one command does what it says. A home made with `--home` elsewhere is looked for by no command.
+  for one command does what it says. The working directory's `.env` is read only when the running user
+  owns it and neither group nor other may write it — a link never (`ownedByUser` in `config.go`, the
+  owner and the write bits asked on Unix builds; a build for another system reads a regular file that
+  is no link without them); one that is not is left unread, the command goes on with the environment
+  and the home's file, and one line on stderr says so, once a process. The file is opened once and
+  asked what the rule asks of its name, and the same opened file is parsed: what is read is what was
+  checked (`loadHere` in `config.go`). Where the working directory is the home's own, its `.env` IS the
+  home's file: passing the checks it is read as the working directory's, over the environment; refused
+  by them it is read as the home's, under the environment, without the notice. The file `ENV_FILE` names and
+  the home's are asked nothing: a person named the one and made the other. A home made with `--home`
+  elsewhere is looked for by no command.
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` unset is what the named model needs
   (Qwen3-Embedding's instruction, none for any other); explicitly empty stays
   empty; a value is sent as written, its last space included. `.env.example`

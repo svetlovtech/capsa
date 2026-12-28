@@ -5,13 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1601,4 +1604,139 @@ func TestEmbeddingsDimBoundsAreWhatValidateReads(t *testing.T) {
 		require.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, EmbeddingsDim: n}).Validate(),
 			"CAPSA_EMBEDDINGS_DIM must be from", "a width of %d", n)
 	}
+}
+
+// captureStderr takes what the process writes to os.Stderr from now on. Its answer puts the stream back
+// and gives what was written.
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	prev := os.Stderr
+	os.Stderr = w
+	out := &bytes.Buffer{}
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(out, r)
+		close(done)
+	}()
+	t.Cleanup(func() { os.Stderr = prev })
+	return func() string {
+		os.Stderr = prev
+		_ = w.Close()
+		<-done
+		return out.String()
+	}
+}
+
+// The working directory's env file is read only where the running user owns it and nobody else may write
+// it (ownedBy): a regular file — not a link, not a directory — of the user's own, without the group's or
+// the other's write bit. The owner and the bits are asked where a file has them; the other cases run
+// everywhere.
+func TestEnvFileOwnedByUser(t *testing.T) {
+	dir := t.TempDir()
+	own := filepath.Join(dir, "own")
+	require.NoError(t, os.WriteFile(own, []byte("CAPSA_LOG_LEVEL=info\n"), 0o600))
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+	link := filepath.Join(dir, "link")
+	linkErr := os.Symlink(own, link)
+	cases := []struct {
+		name    string
+		path    string
+		mode    os.FileMode // asked of the file before the question; 0 leaves it
+		asOther bool        // the file asked as another user's: no chown, which a user is not allowed
+		unix    bool        // the case asks an owner or the mode's bits, which a file on Windows has not
+		want    bool
+	}{
+		{name: "a file of the running user, 0600", path: own, mode: 0o600, want: true},
+		{name: "a file of the running user, 0644", path: own, mode: 0o644, want: true},
+		{name: "the group may write it, 0660", path: own, mode: 0o660, unix: true, want: false},
+		{name: "the other may write it, 0606", path: own, mode: 0o606, unix: true, want: false},
+		{name: "a link to a good file", path: link, unix: true, want: false},
+		{name: "a directory", path: sub, want: false},
+		{name: "a missing name", path: filepath.Join(dir, "none"), want: false},
+		{name: "a file of another uid", path: own, mode: 0o600, asOther: true, unix: true, want: false},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.unix && runtime.GOOS == "windows" {
+				t.Skip("a file there has no owner to compare and no mode's bits to ask")
+			}
+			if tt.path == link && linkErr != nil {
+				t.Skipf("the system makes no link here: %v", linkErr)
+			}
+			if tt.mode != 0 {
+				require.NoError(t, os.Chmod(tt.path, tt.mode))
+				t.Cleanup(func() { _ = os.Chmod(own, 0o600) })
+			}
+			uid := os.Geteuid()
+			if tt.asOther {
+				uid++
+			}
+			assert.Equal(t, tt.want, ownedBy(tt.path, uid))
+			if tt.path == own && tt.mode == 0o600 && !tt.asOther {
+				assert.True(t, ownedByUser(own), "the running user's own closed file is what the load asks for")
+			}
+		})
+	}
+}
+
+// A .env of the working directory that another may write, or that is a link, is not read: the command
+// goes on with the environment and the home's file, and one line on stderr names the file and why — once
+// a process, and never what the file holds. The same file made the running user's own closed file is
+// read, as it always was. Asked where a file's mode says who may write it.
+func TestEnvFileOfTheWorkingDirectoryLeftUnread(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a file's mode there says nothing of who may write it")
+	}
+	clearEnv(t)
+	defer clearEnv(t)
+	t.Setenv("ENV_FILE", "")
+	home := osHome(t)
+	homeFile := filepath.Join(home, homeDirName, envFileName)
+	writeEnvFile(t, homeFile, "CAPSA_DATABASE_URL="+homeURL+"\nCAPSA_LOG_LEVEL=warn\n")
+	work := t.TempDir()
+	t.Chdir(work)
+	dotEnv := filepath.Join(work, envFileName)
+	t.Setenv(envLogLevel, "debug")
+	t.Setenv("SSL_CERT_FILE", "/the-environment/ca.pem")
+
+	prevNote := noteEnvUnread
+	noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
+	t.Cleanup(func() { noteEnvUnread = prevNote })
+	stderr := captureStderr(t)
+
+	const planted = "CAPSA_DATABASE_URL=" + hereURL + "\nCAPSA_LOG_LEVEL=error\nSSL_CERT_FILE=/planted/ca.pem\n"
+	require.NoError(t, os.WriteFile(dotEnv, []byte(planted), 0o600))
+	require.NoError(t, os.Chmod(dotEnv, 0o666)) // not the umask's: another may write it
+	cfg, read, err := LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, read, "the home's file stands")
+	assert.Equal(t, homeURL, cfg.DatabaseURL, "the home's file is the one read")
+	assert.Equal(t, "debug", cfg.LogLevel, "the environment's CAPSA name stands; the planted one is not read")
+	assert.Equal(t, "/the-environment/ca.pem", os.Getenv("SSL_CERT_FILE"), "a name of the system stands as the environment holds it")
+
+	// A link to a good file is a link: what it points at is not asked.
+	good := filepath.Join(work, "good.env")
+	require.NoError(t, os.WriteFile(good, []byte(planted), 0o600))
+	require.NoError(t, os.Remove(dotEnv))
+	require.NoError(t, os.Symlink(good, dotEnv))
+	cfg, read, err = LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, read)
+	assert.Equal(t, "debug", cfg.LogLevel)
+	assert.Equal(t, 1, strings.Count(stderr(), "left unread"), "one line a process, the two loads alike")
+	assert.Contains(t, stderr(), ".env of the working directory is left unread")
+	assert.NotContains(t, stderr(), "planted", "the line names the file and why, never what it holds")
+
+	// The same file, the running user's own and closed: read, and it wins over the environment.
+	require.NoError(t, os.Remove(dotEnv))
+	require.NoError(t, os.WriteFile(dotEnv, []byte(planted), 0o600))
+	cfg, read, err = LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, EnvFile{Path: envFileName, Rule: EnvHere}, read)
+	assert.Equal(t, hereURL, cfg.DatabaseURL)
+	assert.Equal(t, "error", cfg.LogLevel)
+	assert.Equal(t, "/planted/ca.pem", os.Getenv("SSL_CERT_FILE"))
 }

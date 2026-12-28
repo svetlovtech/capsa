@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -120,10 +121,10 @@ func TestEnvFileOrder(t *testing.T) {
 	}
 }
 
-// A file that stands and cannot be parsed is the error it always was, naming the file — the home's too —
-// and nothing of it is set.
+// A file that stands and cannot be parsed is the error it always was, naming the file — the home's, a
+// named one and the working directory's — and nothing of it is set.
 func TestEnvFileThatDoesNotParse(t *testing.T) {
-	for _, where := range []string{"ENV_FILE", "the default home"} {
+	for _, where := range []string{"ENV_FILE", "the default home", "the working directory"} {
 		t.Run(where, func(t *testing.T) {
 			clearEnv(t)
 			defer clearEnv(t)
@@ -131,6 +132,10 @@ func TestEnvFileThatDoesNotParse(t *testing.T) {
 			path, named := filepath.Join(t.TempDir(), "named.env"), ""
 			if where == "the default home" {
 				path = filepath.Join(home, homeDirName, envFileName)
+			} else if where == "the working directory" {
+				work := t.TempDir()
+				t.Chdir(work)
+				path = envFileName
 			} else {
 				named = path
 				t.Setenv("ENV_FILE", path) // as a shell exports it: load is given what ENV_FILE holds
@@ -186,4 +191,144 @@ func TestEnvFileNoHomeNamed(t *testing.T) {
 	assert.Equal(t, exportedURL, cfg.DatabaseURL)
 	_, err = defaultEnvFile()
 	require.Error(t, err)
+}
+
+// A link in the working directory whose target is gone is a file the rule refused all the same: the
+// notice is said for it as for one whose target stands, and the environment and the home's file stand.
+func TestEnvFileDanglingLinkLeftUnread(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a link there is a privilege's own to make")
+	}
+	clearEnv(t)
+	defer clearEnv(t)
+	t.Setenv("ENV_FILE", "")
+	home := osHome(t)
+	homeFile := filepath.Join(home, homeDirName, envFileName)
+	writeEnvFile(t, homeFile, "CAPSA_DATABASE_URL="+homeURL+"\n")
+	work := t.TempDir()
+	t.Chdir(work)
+	require.NoError(t, os.Symlink(filepath.Join(work, "gone"), filepath.Join(work, envFileName)))
+	t.Setenv(envDatabaseURL, exportedURL)
+	prevNote := noteEnvUnread
+	noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
+	t.Cleanup(func() { noteEnvUnread = prevNote })
+	stderr := captureStderr(t)
+
+	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, EnvFileOf(""), "the selection refuses the link and goes on to the home's")
+	cfg, read, err := LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, read)
+	assert.Equal(t, exportedURL, cfg.DatabaseURL, "the environment stands; the link names nothing")
+	assert.Contains(t, stderr(), "left unread", "a link whose target is gone is refused where it is said")
+	assert.Contains(t, stderr(), "or it is a link", "the notice names the link among the reasons: an operator checking ownership and the mode can read the cause")
+}
+
+// Where the working directory is the home's own, its .env IS the home's file: refused by the working
+// directory's rule, it is read as the home's — the home's file is the operator's own whatever its mode —
+// and the notice that says left unread is not said of a file the load reads.
+func TestEnvFileTheWorkingDirectoryTheHomeOwn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a file's mode there says nothing of who may write it")
+	}
+	clearEnv(t)
+	defer clearEnv(t)
+	t.Setenv("ENV_FILE", "")
+	home := osHome(t)
+	homeDir := filepath.Join(home, homeDirName)
+	homeFile := filepath.Join(homeDir, envFileName)
+	require.NoError(t, os.MkdirAll(homeDir, 0o700))
+	require.NoError(t, os.WriteFile(homeFile, []byte("CAPSA_DATABASE_URL="+hereURL+"\nCAPSA_LOG_LEVEL=warn\n"), 0o600))
+	require.NoError(t, os.Chmod(homeFile, 0o660)) // not the umask's: the group may write it on every system
+	t.Chdir(homeDir)
+	t.Setenv(envLogLevel, "debug")
+	prevNote := noteEnvUnread
+	noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
+	t.Cleanup(func() { noteEnvUnread = prevNote })
+	stderr := captureStderr(t)
+
+	cfg, read, err := LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, read, "the file is the home's, by the home's rule")
+	assert.Equal(t, hereURL, cfg.DatabaseURL, "the refused-by-here file is read as the home's file it is")
+	assert.Equal(t, "debug", cfg.LogLevel, "the environment wins over the home's file")
+	assert.NotContains(t, stderr(), "left unread", "no notice for a file the load reads")
+}
+
+// The load asks the one file it opens what the selection asked of the name: a name swapped for a link
+// between the two is refused at the open and the file behind it is not read, and the working directory's
+// file is opened once — the parse reads the descriptor the checks passed, not a name again.
+func TestEnvFileOpenedOnceAndCheckedAsOpened(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the refusal it pins is the unix open's own")
+	}
+	clearEnv(t)
+	defer clearEnv(t)
+	t.Setenv("ENV_FILE", "")
+	home := osHome(t)
+	homeFile := filepath.Join(home, homeDirName, envFileName)
+	writeEnvFile(t, homeFile, "CAPSA_DATABASE_URL="+homeURL+"\n")
+	work := t.TempDir()
+	t.Chdir(work)
+	dotEnv := filepath.Join(work, envFileName)
+	good := filepath.Join(work, "good.env")
+	require.NoError(t, os.WriteFile(good, []byte("CAPSA_DATABASE_URL="+hereURL+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(dotEnv, []byte("CAPSA_DATABASE_URL="+namedURL+"\n"), 0o600))
+	prevNote := noteEnvUnread
+	noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
+	t.Cleanup(func() { noteEnvUnread = prevNote })
+	stderr := captureStderr(t)
+
+	realOpen := openNoFollow
+	t.Cleanup(func() { openNoFollow = realOpen })
+	opens, swapped := 0, false
+	openNoFollow = func(path string) (*os.File, error) {
+		opens++
+		if !swapped {
+			// between the selection and the open, the accepted name is a link to a file of the user's
+			// own: what the open finds is refused, not what the selection named
+			swapped = true
+			require.NoError(t, os.Remove(dotEnv))
+			require.NoError(t, os.Symlink(good, dotEnv))
+		}
+		return realOpen(path)
+	}
+	cfg, read, err := LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, 1, opens, "the working directory's file is opened once")
+	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, read, "what the open refused is left unread: the home's file stands")
+	assert.Equal(t, homeURL, cfg.DatabaseURL, "the file behind the link is not read")
+	assert.Contains(t, stderr(), "left unread")
+
+	// The file as the selection named it, no swap: read from the one open, and the home's file is not asked.
+	require.NoError(t, os.Remove(dotEnv))
+	require.NoError(t, os.WriteFile(dotEnv, []byte("CAPSA_DATABASE_URL="+hereURL+"\n"), 0o600))
+	opens = 0
+	noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
+	quiet := captureStderr(t)
+	cfg, read, err = LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, 1, opens, "the parse reads the descriptor the checks passed, not a name again")
+	assert.Equal(t, EnvFile{Path: envFileName, Rule: EnvHere}, read)
+	assert.Equal(t, hereURL, cfg.DatabaseURL)
+	assert.NotContains(t, quiet(), "left unread")
+
+	// The name replaced after the checked open — another file's inode at the path: what was read is
+	// what the descriptor held, not what the path holds by the time the read is done.
+	opens = 0
+	openNoFollow = func(path string) (*os.File, error) {
+		f, err := realOpen(path)
+		if err == nil {
+			opens++
+			require.NoError(t, os.Remove(dotEnv))
+			require.NoError(t, os.WriteFile(dotEnv, []byte("CAPSA_DATABASE_URL="+namedURL+"\n"), 0o600))
+		}
+		return f, err
+	}
+	third := captureStderr(t)
+	cfg, read, err = LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, 1, opens, "the working directory's file is opened once, and by the opener alone")
+	assert.Equal(t, EnvFile{Path: envFileName, Rule: EnvHere}, read)
+	assert.Equal(t, hereURL, cfg.DatabaseURL, "what was read is what the checked descriptor held, not what the path holds after the open")
+	assert.NotContains(t, third(), "left unread")
 }
