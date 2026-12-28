@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import time
 import unicodedata
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
@@ -35,7 +36,9 @@ DESCRIPTION_CHARS = 200
 
 
 # A download whose failure one more attempt can change — the archive server answers slowly now and
-# then and cuts a read. RETRY_DELAYS are the seconds waited before the second and the third attempt.
+# then and cuts a read. The cut reaches the caller as a transport error or as the HTTP layer's own
+# HTTPException (IncompleteRead above all), which derives from Exception and not from OSError.
+# RETRY_DELAYS are the seconds waited before the second and the third attempt.
 RETRY_DELAYS = (2, 4)
 
 
@@ -62,7 +65,7 @@ def archive_for(name, cache):
                     if err.code < 500:
                         raise  # The server's answer for this address: another attempt reads the same.
                     last = err
-                except (TimeoutError, ConnectionError, URLError, OSError) as err:
+                except (TimeoutError, ConnectionError, URLError, HTTPException, OSError) as err:
                     if isinstance(err, URLError) and not isinstance(
                         getattr(err, "reason", None), (OSError, TimeoutError)
                     ):
