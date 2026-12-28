@@ -348,3 +348,23 @@ the OKF repository).
 report is ordered by path, line and rule, and equal from one run to the next.
 `ScanBundleWith(root, ScanBundleOptions{Lenient: true})` is the lenient
 scan.
+
+## The public corpus
+
+`TestLintPublicCorpusConformant` (`okf/lint_test.go`) lints a public corpus
+— SciFact as an OKF bundle, [`svetlovtech/capsa-eval`](https://github.com/svetlovtech/capsa-eval)
+— with every rule on and holds it to zero errors. The test reads the bundle's
+directory from `OKF_EVAL_CORPUS` and skips without it. CI checks the corpus
+out at a pinned commit — the `test` job of `.github/workflows/ci.yml`, the
+comment beside the commit carrying the day it was looked up — and names the
+variable for the test's step alone; a skip there is red. By hand:
+
+```bash
+git clone https://github.com/svetlovtech/capsa-eval.git
+git -C capsa-eval checkout <the commit ci.yml pins>
+OKF_EVAL_CORPUS="$PWD/capsa-eval/scifact/corpus" go test -count=1 -timeout 5m -run '^TestLintPublicCorpusConformant$' ./okf/
+```
+
+A finding of the linter's own on the corpus — a rule a conformant bundle trips,
+a bound a percentile moved — is fixed in the linter; a file of the corpus out
+of conformance is the corpus's to fix, never an allow's.
