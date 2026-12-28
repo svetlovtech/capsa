@@ -206,7 +206,7 @@ func TestTheKeyBaseOfAManifestEntry(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, "base_database", known[i].Name)
 	assert.False(t, hasBaseColumn(nil))
-	assert.False(t, hasBaseColumn([]LedgerRow{{Version: baseDatabaseVersion - 1}}))
+	assert.False(t, hasBaseColumn([]ledgerRow{{Version: baseDatabaseVersion - 1}}))
 	assert.True(t, hasBaseColumn(ledgerOf(appliedOf(known, len(known)))))
 }
 
