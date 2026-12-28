@@ -335,7 +335,7 @@ func (s *Store) WebhookDue(ctx context.Context, now time.Time) ([]store.Token, e
 		)
 		tok, err := scanToken(rows.Scan, &login, &role, &disabled, &grants)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		if role.Valid {
 			if err := accountOn(tok, op, login, role, disabled, grants); err != nil {

@@ -217,7 +217,7 @@ func (s *Store) RelinkSources(ctx context.Context, slug, path string) ([]store.R
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		if _, err := take(rows); err != nil {
-			return nil, fmt.Errorf("relink sources: %w", err)
+			return nil, fmt.Errorf("relink sources: %w", mapErr(err))
 		}
 	}
 	if err := rows.Err(); err != nil {
