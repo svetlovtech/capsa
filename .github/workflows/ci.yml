@@ -118,6 +118,23 @@ jobs:
         run: |
           test -n "$PG_IMAGE" || test -n "$PG_BIN" || test -n "$DATABASE_URL"
 
+      # The public corpus for TestLintPublicCorpusConformant (okf/lint_test.go):
+      # SciFact as an OKF bundle, 5,184 Markdown files, linted by the suite with
+      # every rule on (docs/lint.md). It stands outside the workspace: two
+      # tests of the root walk the tree file by file, and actions/checkout
+      # takes no path outside it. An anonymous clone of a public repository:
+      # no token in the job.
+      #
+      # The commit is moved by hand. 348fc4eb… is the tag v0.1.0, the head of
+      # main, looked up 2026-12-28.
+      - name: Check out the public corpus
+        run: |
+          set -euo pipefail
+          corpus="$RUNNER_TEMP/capsa-eval"
+          git clone --quiet --no-checkout https://github.com/svetlovtech/capsa-eval.git "$corpus"
+          git -C "$corpus" checkout --quiet --detach 348fc4eb487426ff59b252bc7e1be9c1f6078e19
+          test "$(git -C "$corpus" rev-parse HEAD)" = 348fc4eb487426ff59b252bc7e1be9c1f6078e19
+
       # One run of the suite, its stream kept. -json writes every event of
       # every package to suite.json, and the step's exit code stays go test's:
       # a red suite is red here. The reader below reads the stream alone:
@@ -132,18 +149,21 @@ jobs:
       # longest package ran 482.6 s of the default's ten (2026-12-26), a fifth
       # from a cliff nobody chose.
       - name: Test
+        env:
+          # The bundle of the corpus checked out above: without it its conformance
+          # test skips, and the reader below is red on a skip.
+          OKF_EVAL_CORPUS: ${{ runner.temp }}/capsa-eval/scifact/corpus
         run: go test -race -shuffle=on -count=1 -timeout 15m -coverpkg=./... -coverprofile=coverage.out -json ./... > suite.json
 
-      # The skips allowed on this runner, one test a name: the private
-      # corpora, whose material is never carried here. Every other skip is
-      # red; a store package is red on one skip, allowed or not — its server
-      # is configured above, so a skip there is a hidden failure.
+      # The skips allowed on this runner, one test a name: the private corpus,
+      # whose material is never carried here. Every other skip is red; a store
+      # package is red on one skip, allowed or not — its server is configured
+      # above, so a skip there is a hidden failure.
       - name: Read the suite's stream
         if: always()
         run: |
           python3 scripts/test-suite.py --self-test
           cat > skips-allowed.txt <<'EOF'
-          TestLintPublicCorpusConformant
           TestX1KeptAnswers
           EOF
           python3 scripts/test-suite.py suite.json --allow skips-allowed.txt --strict ./internal/store ./internal/store/postgres ./internal/store/storetest ./internal/testdb
