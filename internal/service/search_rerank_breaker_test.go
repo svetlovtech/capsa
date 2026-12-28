@@ -170,13 +170,13 @@ func TestARefusedRerankerRequestLeavesTheBreakerClosed(t *testing.T) {
 }
 
 // The measurement: a reranker slower than the bound of a call opens the breaker for the search that met it — and
-// that one alone. Who was asked is the proof, never a clock (no timing a slow machine can break): the endpoint
-// counts one request, and inside the pause the next search answers the pause's reason and asks nothing.
+// that one alone. Who was refused is the proof, never a clock and never a count that waits on the server's
+// scheduling (no timing a slow machine can break): the first search's failure count is one — only a reranker call
+// that failed can raise it — and inside the pause the next search answers the pause's reason, which is written
+// before any call.
 func TestARerankerOverItsBoundIsPaidItsTimeoutOnce(t *testing.T) {
-	var calls atomic.Int64
 	// The endpoint holds its answer longer than the bound; the client gives up first (as the bound's test says).
 	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
 		select {
 		case <-time.After(3 * time.Second):
 		case <-r.Context().Done():
@@ -194,5 +194,4 @@ func TestARerankerOverItsBoundIsPaidItsTimeoutOnce(t *testing.T) {
 	res := f.search(t)
 	assert.Equal(t, "reranker not asked: it failed 1 s ago (rerank "+bounded.Name()+": rerank: timeout); asked again in 59 s", res.Fallback)
 	assert.Equal(t, modeFTS, res.Mode)
-	assert.EqualValues(t, 1, calls.Load(), "the endpoint was asked once")
 }

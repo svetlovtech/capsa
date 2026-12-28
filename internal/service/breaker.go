@@ -95,14 +95,14 @@ func (b *breaker) skip() (skip *breakerError, probe bool) {
 	}
 	// The seat is won, but the state may have moved while this caller waited for it: a probe that ran, failed
 	// and recorded a new last has the breaker open again — this caller is a request beside that probe, not it.
-	// The state is read again; inside the pause, the seat is given back and the request is refused as the ones
-	// beside a probe are.
+	// The state is read again; inside the pause, the seat is given back and the refusal names the pause the
+	// failed probe opened.
 	if again := b.last.Load(); again != 0 {
 		sinceAgain := time.Unix(0, again)
 		failuresAgain := b.failures.Load()
 		if b.now().Sub(sinceAgain) < pauseFor(failuresAgain) {
 			b.probing.Store(false)
-			return b.refusal(sinceAgain, failuresAgain, true), false
+			return b.refusal(sinceAgain, failuresAgain, false), false
 		}
 	}
 	return nil, true

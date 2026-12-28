@@ -626,6 +626,10 @@ func TestSkipReReadsTheStateOnceTheProbeSeatIsWon(t *testing.T) {
 	assert.False(t, b.probing.Load(), "the seat is given back")
 	assert.EqualValues(t, 2, skip.failures, "the refusal carries the state as it is now, not as it was first read")
 	assert.Equal(t, pauseFor(2), skip.pause)
+	// The seat is back, so the refusal names the pause the failed probe opened — the pause's seconds left,
+	// never an active probe.
+	assert.Contains(t, skip.Error(), "asked again in ")
+	assert.NotContains(t, skip.Error(), "one request is with")
 }
 
 // A chunk the provider refuses alone — a 400 to the request that carries it, and it is its batch's one text —
