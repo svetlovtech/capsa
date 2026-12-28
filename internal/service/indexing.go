@@ -255,14 +255,12 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 // rememberPass keeps what a finished pass's first failure was — its class, never its message: the
 // status answers it (ProviderFailure) until a pass embeds everything it tries. A pass the caller cut
 // short is not finished, unless it refused a chunk before the cut; nor is one the breaker refused.
-// The cut is known by the caller's context, whatever error the pass carries: a provider's refusal
-// that landed as the cut did is the breaker's — it heard it — and the class says nothing of it.
 func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) { //nolint:gocritic // hugeParam: an IndexResult travels by value, summed as it is
 	class := pass.class()
 	if _, refused := errors.AsType[*breakerError](err); refused {
 		return
 	}
-	if class == "" && err != nil && ctx.Err() != nil {
+	if class == "" && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return
 	}
 	s.providerFailure.Store(class)
@@ -361,10 +359,12 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 		return step, err
 	}
 	if probe {
-		// The caller's cut is the caller's context done — a deadline of its own or a cancel — or the error the
-		// cancellation carries; the provider's own timeout comes back as a deadline of the exchange's and is no
-		// cut: its class stands as the first refusal, as the one-by-one's did.
-		cancelled := ctx.Err() != nil || errors.Is(batchErr, context.Canceled)
+		// The caller's cut is the batch's error carrying the caller's own end — a cancel, or the context's
+		// deadline once it has run out — and never a refusal the provider answered before the cut landed: that
+		// refusal was the provider's, its class stands as the first refusal, and the breaker counts it by its
+		// classifier's verdict. The provider's own timeout comes back as a deadline of the exchange's, under a
+		// context the caller has not ended: no cut, and its class stands as the one-by-one's did.
+		cancelled := (ctx.Err() != nil && errors.Is(batchErr, ctx.Err())) || errors.Is(batchErr, context.Canceled)
 		// The probe asks the batch once, as it stands: refused, the step ends here with the batch's error, and
 		// the breaker hears it at once. No one by one behind it — a dead provider would be asked indexProbe
 		// times more, each up to the timeout, for a verdict the batch already gave. The chunks stay pending, none

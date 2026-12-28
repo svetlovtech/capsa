@@ -828,12 +828,12 @@ func (c *cutAsItAnswered) Embed(ctx context.Context, texts []string, kind embed.
 	return vecs, err
 }
 
-// A probe the caller cut as the provider's refusal landed: the refusal was the provider's — a 503 is down,
-// and the breaker hears it and opens again — and the pass, cut, is not finished: it ends with the batch's
-// error, its result names no first refusal, and the class kept before it stands — the cut is read off the
-// caller's context, not off the error the pass carries.
-func TestAProbeCutAsTheRefusalLandedKeepsWhatWasKept(t *testing.T) {
-	f := newBreakerFixture(t, 50*time.Millisecond)
+// A probe the caller cuts — the contract of a pass cut short. A cut before any refusal says nothing: the pass
+// names no refusal, the class kept before it stands, and the breaker heard no verdict. A refusal the provider
+// answered before the cut landed — a 503, and the context done as the answer reaches the pass — was the
+// provider's: the pass ends with the batch's error, names its class, and the breaker counts the refusal.
+func TestAProbeTheCallerCutsNamesARefusalBeforeTheCutAlone(t *testing.T) {
+	f := newBreakerFixture(t, 5*time.Second)
 	// Sixty-four chunks waiting for the pass, one concept's: written as without a provider.
 	provider := f.svc.embed
 	f.svc.embed = nil
@@ -857,22 +857,50 @@ func TestAProbeCutAsTheRefusalLandedKeepsWhatWasKept(t *testing.T) {
 	f.clock.Add(providerPause.Nanoseconds())
 	f.svc.providerFailure.Store(embed.ClassTimeout)
 
-	// The pass is the probe, and the caller cuts it as the provider's 503 lands: one request, answered with
-	// the status; the context is done before the answer reaches the pass.
+	// A cut before any refusal: the pass is the probe, the server holds its one request, and the caller gives
+	// up. The pass ends with the cut, names no refusal, what was kept stands, and the breaker's state with it.
+	f.status.Store(0)
+	f.hung.Store(true)
+	before := f.calls.Load()
 	ctx, cancel := context.WithCancel(t.Context())
+	type outcome struct {
+		pass IndexResult
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		pass, err := f.svc.IndexPass(ctx, 64)
+		done <- outcome{pass, err}
+	}()
+	require.Eventually(t, func() bool { return f.calls.Load() > before }, 5*time.Second, time.Millisecond, "the probe's request is with the server")
+	cancel()
+	got := <-done
+	f.hung.Store(false)
+	require.ErrorIs(t, got.err, context.Canceled)
+	assert.NoError(t, got.pass.First, "a cut before any refusal names none")
+	assert.Equal(t, embed.ClassTimeout, f.svc.ProviderFailure(), "a cut before any refusal keeps the class kept")
+	st := f.svc.Embeddings()
+	assert.Equal(t, breakerOpen, st.Breaker)
+	assert.EqualValues(t, 1, st.Failures, "the cut is no verdict")
+
+	// The pause passes again, the server answers 503, and the caller's context is done as the answer reaches the
+	// pass: the refusal was the provider's, before the cut.
+	f.clock.Add(providerPause.Nanoseconds())
+	f.status.Store(int64(http.StatusServiceUnavailable))
+	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
 	f.svc.embed = &cutAsItAnswered{Provider: provider, cancel: cancel}
-	before := f.calls.Load()
+	before = f.calls.Load()
 	pass, err := f.svc.IndexPass(ctx, 64)
 	f.svc.embed = provider
 	require.Error(t, err, "the refused batch ends the probe's step")
 	assert.NotErrorIs(t, err, context.Canceled, "the error is the batch's — the provider's refusal — not the cut's")
 	assert.Equal(t, int64(1), f.calls.Load()-before, "the probe's one request")
 	assert.Equal(t, 64, pass.Sent)
-	assert.NoError(t, pass.First, "the cut pass names no first refusal")
-	assert.Equal(t, embed.ClassTimeout, f.svc.ProviderFailure(), "a pass the caller cut short keeps what was kept")
-	st := f.svc.Embeddings()
-	assert.Equal(t, breakerOpen, st.Breaker, "the 503 was the provider's: the breaker heard it")
+	assert.Error(t, pass.First, "the refusal before the cut is the pass's first refusal")
+	assert.Equal(t, embed.ClassOther, f.svc.ProviderFailure(), "the class of the 503: the provider refused before the cut")
+	st = f.svc.Embeddings()
+	assert.Equal(t, breakerOpen, st.Breaker, "a 503 is down: the breaker hears it")
 	assert.EqualValues(t, 2, st.Failures)
 	pending, err = f.svc.PendingChunks(t.Context())
 	require.NoError(t, err)
