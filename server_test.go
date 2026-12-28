@@ -156,6 +156,34 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Contains(t, err.Error(), "512")
 }
 
+// The JSON doors send nosniff and no-store on every answer, a gate's refusal
+// included: a browser keeps no answer of the API, and a token's one-time
+// plaintext rides one.
+func TestJSONDoorsSendNosniffAndNoStore(t *testing.T) {
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, EmbeddingsModel: providerFake}, embedtest.NewFake(store.VectorDim))
+	require.NoError(t, srv.Start(context.Background(), st, quietLogger()))
+	get := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, http.NoBody)
+		req.RemoteAddr, req.Host = "127.0.0.1:4000", "127.0.0.1:8116"
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	for _, door := range []struct {
+		method, path string
+	}{
+		{http.MethodPost, "/mcp"},
+		{http.MethodGet, "/api/admin/bundles"},
+		{http.MethodGet, "/api/v1/bundles"},
+	} {
+		rec := get(door.method, door.path)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code, door.path)
+		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"), door.path)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"), door.path)
+	}
+}
+
 // From outside, every method on every loopback-only route reads as an unknown
 // path; from loopback a wrong method keeps the mux's 405, the Allow included.
 func TestLoopbackRoutesAnswerAsAnUnknownPathFromOutside(t *testing.T) {

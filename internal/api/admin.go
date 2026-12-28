@@ -91,13 +91,14 @@ func (h *Handler) DatabaseFrom(facts DatabaseFacts, readLedger func(ctx context.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mountTable(mux, h.routes(), h.gates, h.measure)
 	index := journaled(h.svc, "GET "+v1Prefix, false, false, http.HandlerFunc(h.v1Index))
-	mux.Handle("GET "+v1Prefix, h.wrapped(bearer.Wrap(h.svc.Tokens(), "", throughV1(index))))
+	mux.Handle("GET "+v1Prefix, h.wrapped(httpx.NoStore(bearer.Wrap(h.svc.Tokens(), "", throughV1(index)))))
 	h.registerOpenAPI(mux) // the document of /api/v1: a bearer of any token, a session of the console
 	h.registerLogin(mux)   // the login's three routes, outside the bearer
 }
 
 // mountTable mounts every line of the table that is built, through gates: the two handlers a line is mounted as,
-// on the admin API and on /api/v1, nil where it is not, each behind measure when there is one. The matrix test
+// on the admin API and on /api/v1, nil where it is not, each behind measure when there is one. Every answer of
+// the two doors carries the JSON doors' two headers (httpx.NoStore), a gate's refusal included. The matrix test
 // mounts the table again with a stub in place of every handler, so the status it reads is the gate's alone.
 func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin, onAPI http.Handler), measure func(http.Handler) http.Handler) {
 	for i := range routes {
@@ -106,10 +107,10 @@ func mountTable(mux *http.ServeMux, routes []route, gates func(*route) (onAdmin,
 		}
 		onAdmin, onAPI := gates(&routes[i])
 		if onAdmin != nil {
-			mux.Handle(routes[i].method+" "+prefix+routes[i].pattern, wrap(measure, onAdmin))
+			mux.Handle(routes[i].method+" "+prefix+routes[i].pattern, wrap(measure, httpx.NoStore(onAdmin)))
 		}
 		if onAPI != nil {
-			mux.Handle(routes[i].method+" "+v1Prefix+routes[i].pattern, wrap(measure, onAPI))
+			mux.Handle(routes[i].method+" "+v1Prefix+routes[i].pattern, wrap(measure, httpx.NoStore(onAPI)))
 		}
 	}
 }

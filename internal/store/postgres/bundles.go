@@ -220,7 +220,7 @@ func (s *Store) ListBundles(ctx context.Context, model string) ([]store.BundleWi
 			return rows.Scan(append(dest, &concepts, &chunks, &awaiting, &indexed, &links)...)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
+			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		list = append(list, store.BundleWithCount{Bundle: *b, Concepts: concepts, Pending: awaiting, Chunks: chunks, Indexed: indexed, Links: links})
 	}
@@ -251,7 +251,7 @@ func (s *Store) UpdateBundle(ctx context.Context, slug, title, description strin
 		}
 		if audit != nil {
 			if err := auditRow(ctx, tx, *audit, b, slug, audit.Extra); err != nil {
-				return fmt.Errorf("update bundle: %w", err)
+				return fmt.Errorf("update bundle: %w", mapErr(err))
 			}
 		}
 		stored = b
@@ -292,7 +292,7 @@ func (s *Store) BundleDatabases(ctx context.Context, bundleIDs []string, after s
 	for rows.Next() {
 		b, err := scanBundle(rows.Scan)
 		if err != nil {
-			return nil, "", fmt.Errorf("%s: %w", op, err)
+			return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		out = append(out, store.BundleDatabase{Database: b.Database, Bundle: *b})
 	}
@@ -327,7 +327,7 @@ func (s *Store) BundlesAfter(ctx context.Context, after string, limit int) ([]st
 	for rows.Next() {
 		b, err := scanBundle(rows.Scan)
 		if err != nil {
-			return nil, "", fmt.Errorf("%s: %w", op, err)
+			return nil, "", fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		out = append(out, *b)
 	}

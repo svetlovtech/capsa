@@ -565,8 +565,9 @@ func waysUnder(ctx context.Context, repo store.Concepts, stored map[string]store
 	return ways, nil
 }
 
-// storeConcepts is the import's writes, one request a concept, unawaited: the import's row makes them
-// durable. The import holds no lease, and a task a live lease sits on is not its file to change: the
+// storeConcepts is the import's writes, one request a concept, each committed as it answers; the run's
+// row is the sequence's record in the change feed, not what makes the writes durable. The import holds
+// no lease, and a task a live lease sits on is not its file to change: the
 // write's own condition decides (store.WriteOptions.AnyLeaseRefuses), and an unchanged file is never refused.
 // Each version it makes is marked as an import's: the next import decides by the content of the last.
 // A file whose way is keep, leaveTrashed or conflict is not sent; yes takes a conflict.
@@ -740,8 +741,8 @@ func (r *importRun) relink(ctx context.Context) error {
 	return nil
 }
 
-// writeRow is the import's row, the sequence's one awaited write: what the run wrote unawaited is durable
-// with it. It is written when the run changed something, and then only: the change feed is a log of
+// writeRow is the import's row: the sequence's record in the change feed, not what makes the writes
+// durable. It is written when the run changed something, and then only: the change feed is a log of
 // changes. A row the store refuses answers the stats with the error.
 func (r *importRun) writeRow(ctx context.Context) (*ImportStats, error) {
 	if r.isChange() {
