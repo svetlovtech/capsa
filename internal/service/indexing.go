@@ -255,12 +255,14 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 // rememberPass keeps what a finished pass's first failure was — its class, never its message: the
 // status answers it (ProviderFailure) until a pass embeds everything it tries. A pass the caller cut
 // short is not finished, unless it refused a chunk before the cut; nor is one the breaker refused.
+// The cut is known by the caller's context, whatever error the pass carries: a provider's refusal
+// that landed as the cut did is the breaker's — it heard it — and the class says nothing of it.
 func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) { //nolint:gocritic // hugeParam: an IndexResult travels by value, summed as it is
 	class := pass.class()
 	if _, refused := errors.AsType[*breakerError](err); refused {
 		return
 	}
-	if class == "" && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+	if class == "" && err != nil && ctx.Err() != nil {
 		return
 	}
 	s.providerFailure.Store(class)
