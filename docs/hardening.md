@@ -15,7 +15,9 @@ runs the server as an unprivileged user of the image's own — no password, no l
 
 A `.env` in the working directory is read only where the running user owns it and nobody else may write it:
 one that is not — another user's, one another may write, or a link — is left unread, the environment and the
-home's file stand, and one line on stderr says so.
+home's file stand, and one line on stderr says so. The owner and the write bits are asked on Unix builds; a
+build for another system reads a regular file that is no link without them, and the operator keeps the
+directory to themselves there.
 
 | Port on the host | What listens | Who gets in |
 | --- | --- | --- |

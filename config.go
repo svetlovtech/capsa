@@ -412,13 +412,15 @@ func defaultEnvFile() (string, error) {
 // ENV_FILE names when it stands, else .env of the working directory, else the default home's, else none.
 // The first two win over the environment, for a person named the one or stands in the other; the home's
 // yields to it. The working directory's file is in the order only where the running user owns it and
-// nobody else may write it (ownedByUser): one that stands and is not, stands as if it did not.
+// nobody else may write it (ownedByUser): one that stands and is not, stands as if it did not — and the
+// load asks the same of the one file it opens, so what is read is what was checked.
 func EnvFileOf(named string) EnvFile {
 	f, _ := chooseEnvFile(named)
 	return f
 }
 
-// chooseEnvFile is EnvFileOf, and says whether .env of the working directory stands and was left unread.
+// chooseEnvFile is EnvFileOf, and says whether .env of the working directory stands and was left unread:
+// a link that stands, dangling or not, is a file the rule refused, and the refusal is said, never silent.
 func chooseEnvFile(named string) (f EnvFile, hereLeft bool) {
 	if named != "" {
 		if stands(named) {
@@ -426,18 +428,32 @@ func chooseEnvFile(named string) (f EnvFile, hereLeft bool) {
 		}
 	} else if ownedByUser(envFileName) {
 		return EnvFile{envFileName, EnvHere}, false
-	} else if stands(envFileName) {
+	} else if hereStands() {
 		hereLeft = true
 	}
+	return homeFile(), hereLeft
+}
+
+// homeFile is the file the order names once the working directory's is settled: the default home's where
+// it stands, else none.
+func homeFile() EnvFile {
 	if home, err := defaultEnvFile(); err == nil && stands(home) {
-		return EnvFile{home, EnvHome}, hereLeft
+		return EnvFile{home, EnvHome}
 	}
-	return EnvFile{Rule: EnvNone}, hereLeft
+	return EnvFile{Rule: EnvNone}
 }
 
 // stands says whether a file is there to be read.
 func stands(path string) bool {
 	_, err := os.Stat(path)
+	return err == nil
+}
+
+// hereStands says whether .env of the working directory is there under its name: Lstat asks the name
+// itself, so a link whose target is gone stands — the rule refuses the link, and the refusal is the
+// notice's business, not silence's.
+func hereStands() bool {
+	_, err := os.Lstat(envFileName)
 	return err == nil
 }
 
@@ -467,11 +483,25 @@ var noteEnvUnread = sync.OnceFunc(noteUnreadEnv)
 // readEnvFile reads into the environment the env file the order chooses (EnvFileOf): a variable
 // exported for one command does what it says over the home's file, an empty one too. With no file the
 // environment is read as it stands. A file that stands and cannot be parsed is the error, naming the
-// file, and nothing of it is set. The working directory's file, where it stands and is not the running
-// user's own closed file, is passed over, and one line on stderr says so.
+// file, and nothing of it is set. The working directory's file is opened once and asked what the
+// selection asked of its name — the file that is read is the file that was checked; refused, it is
+// passed over and one line on stderr says so. Where the working directory is the home's own, the home's
+// file is the refused one and is read as the home's, without the notice.
 func readEnvFile(named string) (EnvFile, error) {
 	f, hereLeft := chooseEnvFile(named)
-	if hereLeft {
+	if f.Rule == EnvHere {
+		read, err := loadHere(f.Path)
+		if err != nil {
+			return f, fmt.Errorf("env file %s: %w", f.Path, err)
+		}
+		if !read {
+			hereLeft = true
+			f = homeFile()
+		}
+	}
+	// A refusal is said where nothing is read; where the working directory is the home's own, the home's
+	// file IS the file the rule refused and the load reads it — no notice for a file the load reads.
+	if hereLeft && (f.Rule != EnvHome || !sameEnvFile(envFileName, f.Path)) {
 		noteEnvUnread()
 	}
 	if f.Rule == EnvNone {
@@ -487,6 +517,47 @@ func readEnvFile(named string) (EnvFile, error) {
 		return f, fmt.Errorf("env file %s: %w", f.Path, err)
 	}
 	return f, nil
+}
+
+// loadHere reads the working directory's env file from the one descriptor it opens: the file is opened
+// without following a link (openNoFollow), that descriptor is asked what the selection asked of the
+// name — a regular file, the running user's own, nobody else's to write (ownedAlone) — and the bytes of
+// the same descriptor are parsed, every key set as Overload sets one, an empty value too. It says
+// whether the file was read: a link, or a name that is not the user's own closed regular file, is
+// refused and nothing of it is set — the caller goes on down the order — while a file that was opened
+// and cannot be parsed is the error, as any file that stands and cannot be parsed.
+func loadHere(path string) (bool, error) {
+	f, err := openNoFollow(path)
+	if err != nil {
+		return false, nil
+	}
+	defer func() { _ = f.Close() }() // a read-only file: nothing it holds is lost with it
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || !ownedAlone(info, os.Geteuid()) {
+		return false, nil
+	}
+	env, err := godotenv.Parse(f)
+	if err != nil {
+		return false, err //nolint:wrapcheck // the parse's own error; the caller names the file it belongs to
+	}
+	for key, value := range env {
+		_ = os.Setenv(key, value)
+	}
+	return true, nil
+}
+
+// sameEnvFile says whether two names are one file, where either need not stand: os.SameFile where both
+// are statable, else the cleaned absolute paths. It keeps the notice honest where the working directory
+// is the home's own — the home's file is the file the rule refused, and the load reads it.
+func sameEnvFile(a, b string) bool {
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	if aerr == nil && berr == nil {
+		return os.SameFile(ai, bi)
+	}
+	aa, aerr := filepath.Abs(a)
+	bb, berr := filepath.Abs(b)
+	return aerr == nil && berr == nil && aa == bb
 }
 
 // LoadConfig is LoadConfigFrom without the env file it names: the settings from the environment and from

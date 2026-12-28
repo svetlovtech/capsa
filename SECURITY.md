@@ -580,11 +580,17 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
   in `CAPSA_DATABASE_URL` where it must leave the host; its storage on an
   encrypted volume; backups under a key.
   [`docker-compose.yml`](docker-compose.yml) is the smallest example.
-- **The env files.** The file of the working directory is read only where the
-  running user owns it and nobody else may write it: a `.env` that is another
-  user's, that the group or the other may write, or that is a link is passed
-  over as if it stood not — the environment and the home's file stand — and one
-  line on stderr says so, never what the file holds. The file `ENV_FILE` names
+- **The env files.** On Unix builds the file of the working directory is read
+  only where the running user owns it and nobody else may write it: a `.env`
+  that is another user's, that the group or the other may write, or that is a
+  link is passed over as if it stood not — the environment and the home's file
+  stand — and one line on stderr says so, never what the file holds; a build
+  for another system reads a regular file that is no link without those
+  checks, so the operator keeps the directory to themselves there. The file is
+  opened once and asked what the rule asks of it, and the same opened file is
+  parsed: what is read is what was checked. Where the working directory is the
+  home's own (`~/.config/capsa`), its `.env` is the home's file and is read as
+  the home's, whatever its mode, without the notice. The file `ENV_FILE` names
   and the home's (`~/.config/capsa/.env`) are the operator's own, asked nothing:
   run capsa from a directory only you write to, or name `ENV_FILE`.
 - **What `capsa init` changes on an existing instance.** On a server capsa did not
