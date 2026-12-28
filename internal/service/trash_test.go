@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -339,6 +340,45 @@ func trashedPathsOf(rows []TrashedView) []string {
 		out[i] = rows[i].Path
 	}
 	return out
+}
+
+// trashPageStore stands for a database in the test of the page's bounds: its listing answers one row for the
+// limit handed to it, and the test reads the limit back.
+type trashPageStore struct {
+	listingStore
+	handed int
+}
+
+func (s *trashPageStore) GetBundle(context.Context, string) (*store.Bundle, error) {
+	return &store.Bundle{ID: "id-kb", Slug: "kb"}, nil
+}
+
+func (s *trashPageStore) ListTrash(_ context.Context, _ string, _ store.TrashCursor, limit int) (store.TrashPage, error) {
+	s.handed = limit
+	return store.TrashPage{Rows: make([]store.TrashedConcept, limit)}, nil
+}
+
+// The page the trash's listing answers is bounded above as every listing's is: 0 or less asks the page's size,
+// one above it is cut to it, one between stands. The fake answers one row for the limit the service let
+// through, so the page's length is the bound's answer.
+func TestListTrashHonoursThePageAskedFor(t *testing.T) {
+	s := &trashPageStore{}
+	svc := New(s, nil, slog.New(slog.DiscardHandler), Config{})
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	for _, tc := range []struct {
+		limit, want int
+	}{
+		{0, store.TrashPageLimit},
+		{1, 1},
+		{store.TrashPageLimit, store.TrashPageLimit},
+		{store.TrashPageLimit + 1, store.TrashPageLimit},
+		{-3, store.TrashPageLimit},
+	} {
+		page, err := svc.ListTrash(t.Context(), reader, "kb", store.TrashCursor{}, tc.limit)
+		require.NoError(t, err)
+		assert.Len(t, page.Concepts, tc.want, "limit %d", tc.limit)
+		assert.Equal(t, tc.want, s.handed, "the store is asked for the clamped limit, %d asked", tc.limit)
+	}
 }
 
 // The purge through the service: the worker's pass over the home's store takes the concepts older than the
