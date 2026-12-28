@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -408,4 +409,36 @@ func TestEmbeddingsAnswersConfiguredAloneWithoutAProvider(t *testing.T) {
 	assert.Equal(t, EmbeddingsHealth{}, svc.Embeddings())
 	var none *Service
 	assert.Equal(t, EmbeddingsHealth{}, none.Embeddings())
+}
+
+// A call the caller cancelled does not open the breaker: the exchange comes back as a transport error, which
+// record counted through IsDown, while the reason of record says a caller's cancellation is not the provider's
+// failure. The state stands as it was, the next ask is let through, and the provider reads healthy.
+func TestACallTheCallerCancelledLeavesTheBreakerClosed(t *testing.T) {
+	s := newStub(t)
+	s.hung.Store(true)
+	emb, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: s.URL, Model: "m", Dim: store.VectorDim, Timeout: 5 * time.Second, Attempts: 1})
+	require.NoError(t, err)
+	b := newBreaker()
+	ctx, cancel := context.WithCancel(context.Background())
+	_, skip := b.ask(ctx)
+	require.Nil(t, skip, "a closed breaker asks")
+	errc := make(chan error, 1)
+	go func() {
+		_, err := emb.Embed(ctx, []string{"canary"}, embed.Query)
+		errc <- err
+	}()
+	require.Eventually(t, func() bool { return s.calls.Load() == 1 }, time.Second, time.Millisecond, "the exchange is with the server")
+	cancel() // the caller gives up while the server hangs
+	select {
+	case err := <-errc:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+		b.record(err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Embed did not answer the cancellation")
+	}
+	_, skip = b.ask(t.Context())
+	assert.Nil(t, skip, "the breaker did not open: the next ask goes to the provider")
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, b.state())
 }

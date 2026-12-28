@@ -741,6 +741,46 @@ func TestOpenAIFailureShapes(t *testing.T) {
 	assert.NotContains(t, err.Error(), "Bearer", "the key is never in an error")
 }
 
+// A call the caller cancelled is not a failure of the provider: the exchange comes back as a transport error,
+// which IsDown counted and the breaker opened on. IsDown answers false for it and the class stays the caller's
+// (ClassOther); a timeout beside it stays down.
+func TestACallTheCallerCancelledIsNotDown(t *testing.T) {
+	arrived := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		close(arrived)
+		<-t.Context().Done() // hang: no answer while the test stands
+	}))
+	t.Cleanup(srv.Close)
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3, Timeout: 30 * time.Second})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() {
+		_, err := p.Embed(OneAttempt(ctx), []string{"x"}, Query)
+		errc <- err
+	}()
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the exchange never reached the server")
+	}
+	cancel() // the caller gives up while the server hangs
+	select {
+	case err := <-errc:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.False(t, IsDown(err), "a call the caller cancelled does not open the breaker")
+		assert.Equal(t, ClassOther, Classify(err))
+	case <-time.After(10 * time.Second):
+		t.Fatal("Embed did not answer the cancellation")
+	}
+
+	// A deadline beside it: the exchange ran out of its time, and that is down, the class the timeout's.
+	assert.True(t, IsDown(&transportError{err: context.DeadlineExceeded, timeout: true}))
+	assert.Equal(t, ClassTimeout, Classify(&transportError{err: context.DeadlineExceeded, timeout: true}))
+}
+
 // A status that is not 200 names the status alone, whatever message stands beside it: the answer's words are the provider's.
 func TestStatusErrorNamesTheStatusAlone(t *testing.T) {
 	assert.Equal(t, "embeddings API: the answer carries an error", (&statusError{status: http.StatusOK, message: "the answer carries an error"}).Error())
