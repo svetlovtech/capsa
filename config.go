@@ -471,10 +471,11 @@ func ownedBy(path string, uid int) bool {
 }
 
 // noteUnreadEnv says on stderr that .env of the working directory was left unread: the file's name and
-// why, never what it holds.
+// why — not the running user's own regular file, another may write it, or it is a link — never what it
+// holds.
 func noteUnreadEnv() {
-	fmt.Fprintln(os.Stderr, "capsa: .env of the working directory is left unread — it is not the running user's own file, "+
-		"or another may write it; the environment and the home's file stand")
+	fmt.Fprintln(os.Stderr, "capsa: .env of the working directory is left unread — it is not the running user's own regular file, "+
+		"another may write it, or it is a link; the environment and the home's file stand")
 }
 
 // noteEnvUnread is noteUnreadEnv, once a process. The tests put a fresh one there.

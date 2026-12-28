@@ -220,6 +220,7 @@ func TestEnvFileDanglingLinkLeftUnread(t *testing.T) {
 	assert.Equal(t, EnvFile{Path: homeFile, Rule: EnvHome}, read)
 	assert.Equal(t, exportedURL, cfg.DatabaseURL, "the environment stands; the link names nothing")
 	assert.Contains(t, stderr(), "left unread", "a link whose target is gone is refused where it is said")
+	assert.Contains(t, stderr(), "or it is a link", "the notice names the link among the reasons: an operator checking ownership and the mode can read the cause")
 }
 
 // Where the working directory is the home's own, its .env IS the home's file: refused by the working
