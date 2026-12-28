@@ -3,6 +3,8 @@ package rerank
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -327,4 +329,27 @@ func TestRerankFailureShapes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "rerank:tei.internal", p.Name())
 	assert.Empty(t, hostOf("http://[::1"), "a URL that does not parse has no host")
+}
+
+// IsDown names the classes time can change — an exchange that ran out of its time or did not complete, a 5xx — and
+// leaves a 4xx, a caller's cancellation and capsa's verdict on an answer of 200 out: the same refusal comes back as
+// long as the configuration stands. The status is a typed error whose text is the status alone, as it always was.
+func TestIsDownNamesTheClassesTimeCanChange(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		down bool
+	}{
+		{"a timeout", &exchangeError{err: context.DeadlineExceeded, timeout: true}, true},
+		{"a transport error", &exchangeError{err: errors.New("connection refused")}, true},
+		{"a server error", &statusError{status: http.StatusBadGateway}, true},
+		{"a refusal of the request", &statusError{status: http.StatusUnauthorized}, false},
+		{"a caller's cancellation", &exchangeError{err: context.Canceled}, false},
+		{"capsa's verdict on an answer of 200", errors.New("rerank: malformed response"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.down, IsDown(fmt.Errorf("rerank m: %w", tc.err)), "read through the service's wrapping")
+		})
+	}
+	assert.Equal(t, "rerank: status 400", (&statusError{status: http.StatusBadRequest}).Error())
 }

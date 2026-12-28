@@ -524,11 +524,11 @@ func axis(n int) string {
 // The classes of the two falls to the words: the breaker's and the provider's; the store's failure is neither.
 func TestProviderFallNamesItsClass(t *testing.T) {
 	at := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	reason, class, ok := providerFall(&breakerError{since: at, pause: providerPause, short: "embeddings API: timeout", now: func() time.Time { return at.Add(3 * time.Second) }})
+	reason, class, ok := providerFall(&breakerError{who: "embedding provider", with: "provider", since: at, pause: providerPause, short: "embeddings API: timeout", now: func() time.Time { return at.Add(3 * time.Second) }})
 	require.True(t, ok)
 	assert.Equal(t, "embedding provider not asked: it failed 3 s ago (embeddings API: timeout); asked again in 57 s", reason)
 	// The pause over, the one request with the provider: the reason says that, and never a number.
-	reason, _, ok = providerFall(&breakerError{since: at, pause: providerPause, short: "embeddings API: timeout", now: func() time.Time { return at.Add(time.Minute) }, probing: true})
+	reason, _, ok = providerFall(&breakerError{who: "embedding provider", with: "provider", since: at, pause: providerPause, short: "embeddings API: timeout", now: func() time.Time { return at.Add(time.Minute) }, probing: true})
 	require.True(t, ok)
 	assert.Equal(t, "embedding provider not asked: it failed 60 s ago (embeddings API: timeout); one request is with the provider now", reason)
 	assert.Equal(t, fallbackProviderSkipped, class)
@@ -556,7 +556,7 @@ func TestACallTheCallerCancelledLeavesTheBreakerClosed(t *testing.T) {
 	s.hung.Store(true)
 	emb, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: s.URL, Model: "m", Dim: store.VectorDim, Timeout: 5 * time.Second, Attempts: 1})
 	require.NoError(t, err)
-	b := newBreaker()
+	b := newBreaker("embedding provider", "provider", embed.IsDown)
 	ctx, cancel := context.WithCancel(context.Background())
 	_, skip := b.ask(ctx)
 	require.Nil(t, skip, "a closed breaker asks")
