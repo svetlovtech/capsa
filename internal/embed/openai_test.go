@@ -179,6 +179,25 @@ func TestOpenAIRetriesAndFails(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+// A call under OneAttempt asks the provider once: a failure that can change is not tried again, and the error is
+// the attempt's. The same client without the mark keeps its attempts.
+func TestOneAttemptAsksTheProviderOnce(t *testing.T) {
+	p, _, calls := api(t, map[int]int{1: 503, 2: 503, 3: 503, 4: 503})
+	_, err := p.Embed(OneAttempt(context.Background()), []string{"x"}, Query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "status 503")
+	assert.Equal(t, int32(1), calls.Load(), "the marked call asked once")
+	_, err = p.Embed(context.Background(), []string{"x"}, Query)
+	require.Error(t, err)
+	assert.Equal(t, int32(4), calls.Load(), "the client's attempts stand: three more")
+	// The mark is answered by an answer: a 200 under it is returned as any other.
+	p, _, calls = api(t, nil)
+	vecs, err := p.Embed(OneAttempt(context.Background()), []string{"x"}, Query)
+	require.NoError(t, err)
+	require.Len(t, vecs, 1)
+	assert.Equal(t, int32(1), calls.Load())
+}
+
 func TestOpenAIRejectsBadAnswers(t *testing.T) {
 	// Wrong dimension: the model ignored `dimensions`.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

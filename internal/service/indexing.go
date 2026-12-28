@@ -90,8 +90,11 @@ func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, to
 	return rows, indexed, total, nil
 }
 
-// indexConcept embeds the pending chunks of one concept. The vectors are stored under the version the
-// chunks were cut from: a write that moved the concept on while the provider answered makes them a no-op.
+// indexConcept embeds the pending chunks of one concept — a write's own embedding, under the provider's breaker
+// as a search's query is: refused while it stands open, the concept is stored and its chunks stay pending, the
+// state of a write without a provider, and the worker's pass makes them once the breaker closes; the outcome is
+// the breaker's — a failure that can change opens it, a success closes it. The vectors are stored under the version
+// the chunks were cut from: a write that moved the concept on while the provider answered makes them a no-op.
 // It runs on the store the concept was written to (repo): a concept's id is its database's alone.
 func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID int64) error {
 	if s.embed == nil {
@@ -108,7 +111,13 @@ func (s *Service) indexConcept(ctx context.Context, repo store.Store, conceptID 
 	for i := range pending {
 		texts[i] = s.chunkInput(&pending[i])
 	}
+	// The breaker is asked once there is something to embed: a probe let through is always followed by its record.
+	ctx, skip := s.breakers().ask(ctx)
+	if skip != nil {
+		return fmt.Errorf("index concept: %w", skip)
+	}
 	vecs, err := s.embed.Embed(ctx, texts, embed.Document)
+	s.breakers().record(err)
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
@@ -245,9 +254,12 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 
 // rememberPass keeps what a finished pass's first failure was — its class, never its message: the
 // status answers it (ProviderFailure) until a pass embeds everything it tries. A pass the caller cut
-// short is not finished, unless it refused a chunk before the cut.
+// short is not finished, unless it refused a chunk before the cut; nor is one the breaker refused.
 func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) {
 	class := pass.class()
+	if _, refused := errors.AsType[*breakerError](err); refused {
+		return
+	}
 	if class == "" && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return
 	}
@@ -327,8 +339,15 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	for i := range pending {
 		texts[i] = s.chunkInput(&pending[i])
 	}
+	// The provider's breaker, as a search's query and a write's embedding ask it: refused, the batch stays pending
+	// and the pass ends here — it goes on from this batch once the breaker closes.
+	ctx, skip := s.breakers().ask(ctx)
+	if skip != nil {
+		return step, skip
+	}
 	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
+	s.breakers().record(batchErr)
 	if batchErr == nil {
 		n, again, err := s.storeVectors(ctx, repo, pending, vecs)
 		step.result.Embedded, step.result.AnotherWidth = n, again

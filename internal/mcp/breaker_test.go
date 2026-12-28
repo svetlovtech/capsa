@@ -97,6 +97,7 @@ func TestHealthNamesTheBreakerOfTheProvider(t *testing.T) {
 	assert.Less(t, time.Since(began), 100*time.Millisecond, "no wait: the provider is not asked")
 	assert.Equal(t, "fts", res["mode"])
 	assert.Contains(t, res["fallback_reason"], "embedding provider not asked: it failed")
+	assert.Contains(t, res["fallback_reason"], "; asked again in ", "the reason says when the provider is asked again")
 	assert.Equal(t, calls, srv.calls.Load(), "the server is asked nothing")
 	// A write's near takes the same road.
 	block := e.must(toolMemoryStore, `{"bundle":"kb","path":"c","content":"---\ntype: Note\ntitle: canary three\n---\ncanary three\n"}`)
