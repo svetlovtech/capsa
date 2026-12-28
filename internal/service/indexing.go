@@ -347,28 +347,42 @@ func (s *Service) indexBatch(ctx context.Context, repo store.Store, batch int, a
 	}
 	step.result.Sent = len(pending) // the batch's chunks, once: asked for alone below, they are not counted again
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
-	s.breakers().record(batchErr)
 	if batchErr == nil {
+		// The provider answered: its success is the breaker's record, once — a failure of the store after it is no
+		// verdict of the provider's.
+		s.breakers().record(nil)
 		n, again, err := s.storeVectors(ctx, repo, pending, vecs)
 		step.result.Embedded, step.result.AnotherWidth = n, again
 		return step, err
 	}
 	err = s.embedAlone(ctx, repo, pending, texts, batchErr, &step)
+	// The breaker hears the provider's verdict alone, once the batch's outcome is known: a batch of which anything
+	// was stored is a success — the provider answered, and a chunk it would not take is its own case — and a batch
+	// of which nothing was stored carries its error.
+	if step.result.Embedded > 0 {
+		s.breakers().record(nil)
+	} else {
+		s.breakers().record(batchErr)
+	}
 	return step, err
 }
 
 // embedAlone is what a step does with a batch the provider refused: the chunks asked for one at a
 // time, unless the caller's time is over or the batch was one text, tried alone already. A provider
-// that answers stores what it takes, and the rest are refused.
+// that answers stores what it takes, and the rest are refused. One chunk refused alone ends no
+// step: counted, it stays pending for the next pass, and the step answers nil — the breaker ends a
+// provider that is down, at the next ask, by the batch's error the caller records. Nothing stored
+// one by one is the batch's error again.
 func (s *Service) embedAlone(ctx context.Context, repo store.Store, pending []store.PendingChunk, texts []string, batchErr error, step *indexStep) error {
 	if ctx.Err() != nil {
 		// The caller's own time is over: nothing more is tried.
 		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
 	}
 	if len(pending) == 1 {
-		// The batch was that one text, and it failed: tried alone already, once and not twice.
+		// The batch was that one text, and it failed: tried alone already, once and not twice. Counted refused,
+		// and the step goes on.
 		step.result.refuse(&pending[0], batchErr)
-		return fmt.Errorf("embed pending chunks: %w", batchErr)
+		return nil
 	}
 	// The batch failed and the caller has time: one chunk at a time.
 	for i := range pending {

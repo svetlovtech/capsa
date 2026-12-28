@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,12 +22,17 @@ import (
 )
 
 // stub is an embeddings server a test rules: answering a vector along the axis of each text's place, held until
-// the client gives up (hung), or refusing with a status. It counts its requests.
+// the client gives up (hung), or refusing with a status. It counts its requests. A request carrying stopChunk —
+// the text the model cannot take — is refused with marker's status, or held while hungMarker stands.
 type stub struct {
 	*httptest.Server
 	calls  atomic.Int64
 	hung   atomic.Bool
 	status atomic.Int64
+	// marker is the status answered to a request carrying stopChunk while it is not zero.
+	marker atomic.Int64
+	// hungMarker holds a request carrying stopChunk until the client gives up.
+	hungMarker atomic.Bool
 	// release lets the held requests end at the test's end: a client that gave up does not end its server's.
 	release chan struct{}
 }
@@ -40,8 +46,21 @@ func newStub(t *testing.T) *stub {
 			w.WriteHeader(int(st))
 			return
 		}
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(stopChunk)) {
+			if s.hungMarker.Load() {
+				select {
+				case <-r.Context().Done():
+				case <-s.release:
+				}
+				return
+			}
+			if st := s.marker.Load(); st != 0 {
+				w.WriteHeader(int(st))
+				return
+			}
+		}
 		if s.hung.Load() {
-			_, _ = io.Copy(io.Discard, r.Body)
 			select {
 			case <-r.Context().Done():
 			case <-s.release:
@@ -52,7 +71,7 @@ func newStub(t *testing.T) *stub {
 			// A text's request carries strings and a picture's carries objects: the count alone is read.
 			Input []json.RawMessage `json:"input"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.Unmarshal(body, &req)
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range req.Input {
 			v := make([]float32, store.VectorDim)
@@ -578,4 +597,78 @@ func TestACallTheCallerCancelledLeavesTheBreakerClosed(t *testing.T) {
 	_, skip = b.ask(t.Context())
 	assert.Nil(t, skip, "the breaker did not open: the next ask goes to the provider")
 	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, b.state())
+}
+
+// A chunk the provider refuses alone — a 400 to the request that carries it, and it is its batch's one text —
+// ends no pass: counted refused, it stays pending, and the pass goes on to the pictures on its database and to
+// the database after it. The 400 is no failure the breaker reads as down: it stays closed.
+func TestAPassGoesOnPastAChunkRefusedAlone(t *testing.T) {
+	s := newStub(t)
+	s.marker.Store(http.StatusBadRequest)
+	client, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: s.URL, Model: "pplx-embed-v2-context-0.6b", Dim: store.VectorDim, Attempts: 1})
+	require.NoError(t, err)
+	home, db, dsn := teststore.StoreOnDB(t)
+	teststore.StandTemplate(t, db, dsn)
+	svc := New(home, client, slog.New(slog.DiscardHandler),
+		Config{DatabasePerBase: true, OpenDatabase: teststore.BaseOpener(t, dsn)})
+	svc.SetFileDir(t.TempDir())
+	ctx := t.Context()
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	kb, err := svc.CreateBundle(ctx, "agent", "kb", "Knowledge", "")
+	require.NoError(t, err)
+	// One chunk carrying the marker: refused at its write too, it waits alone in its batch, the first of the listing.
+	_, _, err = svc.PutConcept(ctx, writer, "kb", "poison", "---\ntype: Note\ntitle: Poison\n---\n"+paragraph(t, stopChunk)+"\n")
+	require.NoError(t, err)
+	uploadPicture(t, svc)
+	// A base after it in the walk, its database its own, with a chunk waiting for the pass: written as without a
+	// provider.
+	own, err := svc.CreateBundle(ctx, "agent", "own", "Own", "")
+	require.NoError(t, err)
+	for _, b := range []*store.Bundle{kb, own} {
+		t.Cleanup(func() {
+			_, _ = db.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+store.DatabaseName(b.ID, b.Slug)+`" WITH (FORCE)`)
+		})
+	}
+	provider := svc.embed
+	svc.embed = nil
+	_, _, err = svc.PutConcept(ctx, writer, "own", "note", "---\ntype: Note\ntitle: Note\n---\n"+paragraph(t, "")+"\n")
+	require.NoError(t, err)
+	svc.embed = provider
+
+	pass, err := svc.IndexPass(ctx, 8)
+	require.NoError(t, err, "a chunk refused alone ends no pass")
+	assert.Equal(t, 1, pass.Failed, "the refused chunk is counted, once")
+	assert.Equal(t, []string{"poison"}, pass.FailedPaths)
+	assert.Error(t, pass.First)
+	assert.Equal(t, 1, pass.Embedded, "the base's chunk, in the database after the refused one's")
+	assert.Equal(t, 1, pass.Images, "the picture, on the refused chunk's database, after it")
+	assert.Equal(t, 3, pass.Sent, "the refused chunk, the picture and the base's chunk")
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, svc.Embeddings(), "a 400 is not down")
+	pending, err := svc.PendingChunks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, pending, "the refused chunk alone still waits")
+}
+
+// A batch with one chunk that times out and the rest answered opens no breaker: the provider answered the rest,
+// one chunk is its own case, and the breaker hears the provider's verdict once the batch's outcome is known —
+// never the batch's error, which the client's split had narrowed to that chunk. A following ask is not refused.
+func TestABatchWithOneChunkThatTimesOutOpensNoBreaker(t *testing.T) {
+	s := newStub(t)
+	s.hungMarker.Store(true)
+	client, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: s.URL, Model: "m", Dim: store.VectorDim,
+		Timeout: 200 * time.Millisecond, Attempts: 1})
+	require.NoError(t, err)
+	svc, _ := newService(t, client)
+	poisonBundle(t, svc)
+
+	pass, err := svc.IndexPass(t.Context(), 8)
+	require.NoError(t, err)
+	assert.Equal(t, 7, pass.Sent)
+	assert.Equal(t, 6, pass.Embedded, "the rest stored")
+	assert.Equal(t, 1, pass.Failed, "the one that ran out of its time, refused")
+	assert.Equal(t, []string{"b"}, pass.FailedPaths)
+	assert.Equal(t, embed.ClassTimeout, pass.class())
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, svc.Embeddings())
+	_, skip := svc.breakers().ask(t.Context())
+	assert.Nil(t, skip, "a following ask is not refused")
 }

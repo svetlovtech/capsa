@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -495,4 +496,39 @@ func TestAStepCutAtThePictureAloneIsNotARefusal(t *testing.T) {
 	assert.Equal(t, 2, c.calls, "the batch, then the picture alone")
 	assert.Zero(t, pass.Failed, "a caller's cut is not a refusal")
 	assert.Empty(t, svc.ProviderFailure(), "a pass cut short remembers no failure of a provider")
+}
+
+// failingVector is the fixture's store with the one write of a picture's vector that fails.
+type failingVector struct {
+	store.Store
+}
+
+func (f failingVector) SetImageVector(_ context.Context, _ int64, _ int, _ string, _ int, _ []float32) (bool, error) {
+	return false, errors.New("the vector is not written")
+}
+
+// The breaker hears the provider's verdict alone: under the probe the provider answers the pictures' batch and the
+// store's write of its vector fails — the step ends with the store's error, nothing is stored, and the breaker
+// records the provider's success: closed. A store's failure after the provider answered is no verdict of the
+// provider's.
+func TestAStoreThatFailsAfterTheProviderAnsweredOpensNoBreaker(t *testing.T) {
+	f := newPictureBreakerFixture(t, 100*time.Millisecond)
+	f.hung.Store(true)
+	_, _ = f.search(t)
+	before := f.calls.Load()
+
+	// The pause is over: the pictures' step is the probe, and the provider answers.
+	f.hung.Store(false)
+	f.clock.Add(providerPause.Nanoseconds())
+	assert.Equal(t, breakerOpen, f.svc.Embeddings().Breaker)
+
+	var total IndexResult
+	err := f.svc.indexImages(t.Context(), failingVector{f.svc.repo}, 8, &total)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "store embeddings")
+	assert.Equal(t, before+1, f.calls.Load(), "the batch was asked once, and answered")
+	assert.Equal(t, 1, total.Sent)
+	assert.Zero(t, total.Images, "nothing was stored")
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, f.svc.Embeddings(), "the provider's success is the record")
+	assert.Equal(t, store.AssetRead, assetState(t, f.svc, f.picture).State)
 }

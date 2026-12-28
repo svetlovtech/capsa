@@ -39,8 +39,10 @@ release does not move it.
 `.github/workflows/standalone-image.yml` builds
 `ghcr.io/svetlovtech/capsa-standalone` — the database's image by its digest
 and the server's binary in one container ([docs/postgresql.md](postgresql.md)
-§1) — for linux/amd64 and linux/arm64, each on the processor it runs on,
-and proves each leg on its own runner. Its legs are written once, in that
+§1), the server running as an unprivileged user of the image's own and
+PostgreSQL as `postgres` by its image's own entrypoint — for linux/amd64 and
+linux/arm64, each on the processor it runs on, and proves each leg on its own
+runner. Its legs are written once, in that
 file.
 
 - **A release publishes its tags.** A `vX.Y.Z` tag runs this workflow beside
