@@ -494,10 +494,11 @@ func readEnvFile(named string) (EnvFile, error) {
 		if err != nil {
 			return f, fmt.Errorf("env file %s: %w", f.Path, err)
 		}
-		if !read {
-			hereLeft = true
-			f = homeFile()
+		if read {
+			return f, nil
 		}
+		hereLeft = true
+		f = homeFile()
 	}
 	// A refusal is said where nothing is read; where the working directory is the home's own, the home's
 	// file IS the file the rule refused and the load reads it — no notice for a file the load reads.

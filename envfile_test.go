@@ -310,4 +310,24 @@ func TestEnvFileOpenedOnceAndCheckedAsOpened(t *testing.T) {
 	assert.Equal(t, EnvFile{Path: envFileName, Rule: EnvHere}, read)
 	assert.Equal(t, hereURL, cfg.DatabaseURL)
 	assert.NotContains(t, quiet(), "left unread")
+
+	// The name replaced after the checked open — another file's inode at the path: what was read is
+	// what the descriptor held, not what the path holds by the time the read is done.
+	opens = 0
+	openNoFollow = func(path string) (*os.File, error) {
+		f, err := realOpen(path)
+		if err == nil {
+			opens++
+			_ = os.Remove(dotEnv)
+			_ = os.WriteFile(dotEnv, []byte("CAPSA_DATABASE_URL="+namedURL+"\n"), 0o600)
+		}
+		return f, err
+	}
+	third := captureStderr(t)
+	cfg, read, err = LoadConfigFrom("")
+	require.NoError(t, err)
+	assert.Equal(t, 1, opens, "the working directory's file is opened once, and by the opener alone")
+	assert.Equal(t, EnvFile{Path: envFileName, Rule: EnvHere}, read)
+	assert.Equal(t, hereURL, cfg.DatabaseURL, "what was read is what the checked descriptor held, not what the path holds after the open")
+	assert.NotContains(t, third(), "left unread")
 }
