@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -767,4 +768,88 @@ func TestTransferExportFailsWhenTheDirectoryDoesNotClose(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The client of the API follows no redirect: a 307 or a 308 from the server is the error, naming the status
+// and the scheme and host the Location names — its path and query never — and the listener named receives
+// nothing, so the request's body is sent nowhere twice. The bearer reaches no error.
+func TestRemoteFollowsNoRedirect(t *testing.T) {
+	next := newTRServer(t, nil) // the address the Location names: it must receive nothing
+	location := next.URL + "/elsewhere/own/import?prune=true"
+	for _, row := range []struct {
+		name   string
+		status int
+	}{
+		{"an import is redirected with a 307", http.StatusTemporaryRedirect},
+		{"an import is redirected with a 308", http.StatusPermanentRedirect},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			s := newTRServer(t, func(w http.ResponseWriter, _ *trServer) {
+				w.Header().Set("Location", location)
+				w.WriteHeader(row.status)
+			})
+			trClient(t, s)
+			code, out := runArgs(t, "import", "--dir", trDir(t, trFiles), "--slug", "own")
+			assert.Equal(t, exitFail, code)
+			assert.Contains(t, out.stderr, "the server answers "+strconv.Itoa(row.status)+" "+http.StatusText(row.status))
+			assert.Contains(t, out.stderr, "a redirect is not followed")
+			assert.Contains(t, out.stderr, next.URL, "the scheme and host the Location names")
+			assert.NotContains(t, out.stderr, "/elsewhere", "the path and the query are never named")
+			assert.NotContains(t, out.stderr, "prune=true")
+			assert.NotContains(t, out.stderr, trToken)
+			assert.Equal(t, 1, s.seen().requests, "the server answered alone")
+			assert.Equal(t, 0, next.seen().requests, "the listener named receives nothing: the body is sent nowhere twice")
+			assert.Empty(t, out.stdout, "a refusal prints no document")
+		})
+	}
+	t.Run("an export is redirected with a 307", func(t *testing.T) {
+		s := newTRServer(t, func(w http.ResponseWriter, _ *trServer) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		})
+		trClient(t, s)
+		code, out := runArgs(t, "export", "--slug", "own", "--dir", filepath.Join(t.TempDir(), "out"))
+		assert.Equal(t, exitFail, code)
+		assert.Contains(t, out.stderr, "export: the server answers 307 Temporary Redirect and names "+next.URL)
+		assert.Equal(t, 0, next.seen().requests)
+		assert.Empty(t, out.stdout)
+	})
+}
+
+// The wait for the response's headers is the client's own: a server that writes none is left by the wait,
+// and the error names it. This test runs for the client's whole thirty seconds — the bound is the code's
+// own, not a knob — and is idle otherwise; the assert is a lower bound, so a slow machine cannot break it.
+func TestRemoteBoundsTheHeaderWait(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		<-release // the stand-in holds the request, writing no headers, until the test ends: the client leaves at its header wait alone
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	clearSettings(t)
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+	t.Setenv(serverEnv, srv.URL)
+	t.Setenv(tokenEnv, trToken)
+	started := time.Now()
+	code, out := runArgs(t, "import", "--dir", trDir(t, trFiles), "--slug", "own")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "CAPSA_SERVER_URL is not reached")
+	assert.Contains(t, out.stderr, "timeout awaiting response headers")
+	assert.NotContains(t, out.stderr, trToken)
+	assert.Empty(t, out.stdout, "a refusal prints no document")
+	assert.GreaterOrEqual(t, time.Since(started), apiHeaderWait, "the call ended before the header wait")
+}
+
+// A success is the answer it was: the client that refuses a redirect reads the route's documents as before.
+func TestRemoteReadsASuccessAsBefore(t *testing.T) {
+	s := newTRServer(t, nil)
+	s.setExport(t, trExportEntries(t, service.ExportHead{Cursor: 7, Removed: []string{}}, trFiles, "tasks/ship.md")...)
+	trClient(t, s)
+	code, out := runArgs(t, "import", "--dir", trDir(t, trFiles), "--slug", "own")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, len(trFiles), trDoc(t, out.stdout)["created"])
+	dir := filepath.Join(t.TempDir(), "out")
+	code, out = runArgs(t, "export", "--slug", "own", "--dir", dir)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, map[string]string{"tasks/ship.md": trFiles["tasks/ship.md"], "index.md": trFiles["index.md"]}, trRead(t, dir))
+	assert.EqualValues(t, 7, trDoc(t, out.stdout)["cursor"])
 }

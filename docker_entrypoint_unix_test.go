@@ -363,7 +363,7 @@ func TestStandaloneEntrypointServerUser(t *testing.T) {
 			"the first line names the user; stderr:\n%s", s.stderr())
 		home := filepath.Join(filepath.Dir(s.bin), "home")
 		lines := s.lines()
-		made := strings.Index(lines, "chown capsa:capsa "+home+" ")
+		made := strings.Index(lines, "chown -h capsa:capsa "+home+" ")
 		via := strings.Index(lines, "gosu capsa "+filepath.Join(s.bin, "capsa")+" serve\n")
 		up := strings.Index(lines, "\nserve\n")
 		require.GreaterOrEqual(t, made, 0, "what is root's under the home is made the user's:\n%s", lines)
@@ -391,6 +391,42 @@ func TestStandaloneEntrypointServerUser(t *testing.T) {
 		require.Contains(t, s.lines(), "serve term", "the server is asked at least once")
 		require.Contains(t, s.lines(), "pg term", "PostgreSQL is stopped cleanly whatever way the entrypoint ends")
 	})
+}
+
+// own_home's walk, as the script's text carries it — the line is not run
+// here: the stand-in cases above run the copy's server path, and the image's
+// proof is the auditor's probe in a container. The find takes -xdev, so no
+// mount under the home is walked into, and the chown takes -h: without it
+// chown dereferences a link of root's and hands the ownership of its target —
+// the server's binary, gosu, the configuration — to the capsa user.
+func TestStandaloneEntrypointOwnHomeWalk(t *testing.T) {
+	raw, err := os.ReadFile(entrypointPath)
+	require.NoError(t, err)
+	script := string(raw)
+
+	const at = "own_home() {\n"
+	require.Equal(t, 1, strings.Count(script, at),
+		"%s no longer carries the marker this test reads own_home from (%q)", entrypointPath, at)
+	_, body, found := strings.Cut(script, at)
+	require.True(t, found, "%s no longer carries %q", entrypointPath, at)
+	body, _, found = strings.Cut(body, "\n}")
+	require.True(t, found, "own_home ends where its closing brace stands")
+
+	path := strings.Index(body, `find "$CAPSA_USER_HOME"`)
+	xdev := strings.Index(body, `-xdev`)
+	owner := strings.Index(body, `-user 0`)
+	link := strings.Index(body, `-exec chown -h`)
+	made := strings.Index(body, `"$CAPSA_USER:$CAPSA_USER" {} +`)
+
+	require.GreaterOrEqual(t, path, 0, "the walk is a find of the home")
+	require.GreaterOrEqual(t, xdev, 0, "the find carries -xdev: a mount under the home is not walked into")
+	require.GreaterOrEqual(t, owner, 0, "what is root's is found by -user 0")
+	require.GreaterOrEqual(t, link, 0, "the chown carries -h: a link of root's is changed as a link, never its target")
+	require.GreaterOrEqual(t, made, 0, "what is found is made the capsa user's")
+	require.Greater(t, xdev, path, "-xdev stands first in the find's expression, beside the path")
+	require.Greater(t, owner, xdev, "the test of the owner stands after -xdev")
+	require.Greater(t, link, owner, "the chown with -h stands after the test of the owner")
+	require.Greater(t, made, link, "the user and the files stand after the chown")
 }
 
 // The user the CLI of `docker exec` and of the healthcheck runs as. The

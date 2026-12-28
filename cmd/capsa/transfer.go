@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -73,6 +74,30 @@ type remote struct {
 	token string
 }
 
+// apiHeaderWait is how long the client of the API waits for a response's headers: the headers begin or the
+// call fails. The reading of a body is not bounded by it — the import's archive is bounded by the API and an
+// export's size is the bundle's — so a slow body is the server's to close.
+const apiHeaderWait = 30 * time.Second
+
+// apiClient is the shape of the one client the calls of the API go through: the default transport's own
+// clone, waiting apiHeaderWait for the headers, and no redirect followed — a 3xx is the answer it is, for a
+// redirect would carry the bearer and the request's body to the address the Location names, another host or
+// plain http alike. The webhook's client refuses a redirect the same way
+// (internal/service/webhook_pass.go). The clone is the client's: a setting changed on it is not seen by
+// http.DefaultTransport.
+func apiClient() *http.Client {
+	t := &http.Transport{}
+	if d, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = d.Clone()
+	}
+	t.ResponseHeaderTimeout = apiHeaderWait
+	return &http.Client{Transport: t, CheckRedirect: noRedirect}
+}
+
+// apiHTTPClient is that client, built once for the process: `capsa import`, `capsa export` and `capsa
+// watch` ask every request of it through remote.send.
+var apiHTTPClient = apiClient()
+
 // clientOf is the door of the server for a command that walks through it, as `capsa mcp` makes it: the door
 // throughDoor read before any file, OneDoor the last check, and the token that follows the server — the
 // environment's when the environment named it, else the file's.
@@ -89,14 +114,34 @@ func (c *cli) clientOf(plan door) (*remote, error) {
 }
 
 // send makes one request with the bearer. A server not reached is an error naming CAPSA_SERVER_URL and the
-// network's own reason — never the token, which travels in a header.
+// network's own reason — never the token, which travels in a header. A 3xx is refused where it stands: the
+// error names the status and the scheme and host the Location names — its path and query never — and the
+// answer's body is closed unread, so the request's body is sent nowhere twice.
 func (r *remote) send(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+r.token)
-	res, err := http.DefaultClient.Do(req)
+	res, err := apiHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not reached: %w", serverEnv, netReason(err))
 	}
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		_ = res.Body.Close()
+		return nil, redirectRefusal(res)
+	}
 	return res, nil
+}
+
+// redirectRefusal is a 3xx the server answered, as the error the caller reads: the status and the scheme
+// and host of the address the Location names — its path and query never.
+func redirectRefusal(res *http.Response) error {
+	answer := "the server answers " + strconv.Itoa(res.StatusCode) + " " + http.StatusText(res.StatusCode)
+	if u, err := url.Parse(res.Header.Get("Location")); err == nil && u.Host != "" {
+		where := u.Host
+		if u.Scheme != "" {
+			where = u.Scheme + "://" + u.Host
+		}
+		return fmt.Errorf("%s and names %s: a redirect is not followed", answer, where)
+	}
+	return fmt.Errorf("%s: a redirect is not followed", answer)
 }
 
 // netReason is why a request did not arrive: the network's text, without the address the library repeats.
