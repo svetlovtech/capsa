@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -99,13 +98,13 @@ func (m *movingStore) GetConceptOf(ctx context.Context, b *store.Bundle, path st
 func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 	st := teststore.Store(t)
 	moved := &movingStore{Store: st}
-	plain := New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	plain := New(st, nil, slog.New(slog.DiscardHandler), Config{})
 	writer := token(t, plain, store.ScopeWrite)
 	for _, f := range hygieneFiles {
 		_, _, err := plain.PutConcept(t.Context(), writer, "kb", f.path, f.content)
 		require.NoError(t, err, f.path)
 	}
-	svc := New(moved, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(moved, nil, slog.New(slog.DiscardHandler), Config{})
 	reader := token(t, svc, store.ScopeRead)
 	_, fresh, err := svc.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
 	require.NoError(t, err)
@@ -126,7 +125,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 		require.Equal(t, 2, view.Version)
 		moved.candidates = reads
 	}
-	again := New(moved, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	again := New(moved, nil, slog.New(slog.DiscardHandler), Config{})
 	_, rev, err := again.ReviewHygiene(t.Context(), reader, "kb", ReviewAll)
 	require.NoError(t, err)
 	require.Len(t, rev.Candidates, 4)
@@ -153,7 +152,7 @@ func TestReviewLabelsAFindingWithTheVersionThatWasLinted(t *testing.T) {
 func TestAReviewIsReadInTheDatabaseOfItsBase(t *testing.T) {
 	home, db, dsn := teststore.StoreOnDB(t)
 	standTemplate(t, db, dsn)
-	svc := New(home, nil, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(home, nil, slog.New(slog.DiscardHandler),
 		Config{DatabasePerBase: true, OpenDatabase: baseOpener(t, dsn)})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	for slug, files := range map[string][][2]string{
@@ -214,7 +213,7 @@ func (r *replacingStore) Unwrap() store.Store { return r.Store }
 func TestReviewPageIsReadAgainWhenTheSlugIsTaken(t *testing.T) {
 	plain, admin, reader := aReviewBase(t)
 	replaced := &replacingStore{Store: plain.repo}
-	paged := New(replaced, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	paged := New(replaced, nil, slog.New(slog.DiscardHandler), Config{})
 	paged.now = plain.now
 	// Between the reading of the first's number and the listing: the bundle is deleted, and another is made
 	// under its slug — a rule, a note that links to it, and the rule written again after the note.

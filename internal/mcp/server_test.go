@@ -55,7 +55,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	repo := teststore.Store(t)
-	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	f := &fixture{svc: svc, repo: repo, plain: map[string]string{}, wake: feedsignal.New()}
 	repo.SetWake(f.wake)
 	f.srv = New(svc, &Options{Version: testVersion, Wake: f.wake})
