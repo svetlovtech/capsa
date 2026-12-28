@@ -237,7 +237,7 @@ func TestEnvFileTheWorkingDirectoryTheHomeOwn(t *testing.T) {
 	homeDir := filepath.Join(home, homeDirName)
 	homeFile := filepath.Join(homeDir, envFileName)
 	require.NoError(t, os.MkdirAll(homeDir, 0o700))
-	require.NoError(t, os.WriteFile(homeFile, []byte("CAPSA_DATABASE_URL="+hereURL+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(homeFile, []byte("CAPSA_DATABASE_URL="+hereURL+"\nCAPSA_LOG_LEVEL=warn\n"), 0o600))
 	require.NoError(t, os.Chmod(homeFile, 0o660)) // not the umask's: the group may write it on every system
 	t.Chdir(homeDir)
 	t.Setenv(envLogLevel, "debug")
@@ -287,8 +287,8 @@ func TestEnvFileOpenedOnceAndCheckedAsOpened(t *testing.T) {
 			// between the selection and the open, the accepted name is a link to a file of the user's
 			// own: what the open finds is refused, not what the selection named
 			swapped = true
-			_ = os.Remove(dotEnv)
-			_ = os.Symlink(good, dotEnv)
+			require.NoError(t, os.Remove(dotEnv))
+			require.NoError(t, os.Symlink(good, dotEnv))
 		}
 		return realOpen(path)
 	}
@@ -319,8 +319,8 @@ func TestEnvFileOpenedOnceAndCheckedAsOpened(t *testing.T) {
 		f, err := realOpen(path)
 		if err == nil {
 			opens++
-			_ = os.Remove(dotEnv)
-			_ = os.WriteFile(dotEnv, []byte("CAPSA_DATABASE_URL="+namedURL+"\n"), 0o600)
+			require.NoError(t, os.Remove(dotEnv))
+			require.NoError(t, os.WriteFile(dotEnv, []byte("CAPSA_DATABASE_URL="+namedURL+"\n"), 0o600))
 		}
 		return f, err
 	}
