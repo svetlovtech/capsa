@@ -37,11 +37,14 @@ func imageUnembeddedReason(err error) (string, bool) {
 // model without the capability left —, each read from the file store under its hash, within CAPSA_FILE_MAX_MB,
 // and embedded — one request's pictures at a time: a page stops at imagePageEnd, and the rest is listed again from
 // the cursor. A model without the capability embeds nothing: every picture pending for it is put at embedded with
-// the reason no_capability in one statement, which changes nothing on the ticks that follow. A picture the model or
-// the store refuses by name stands at embedded with its reason, for the model that judged it, and no vector — and is
-// not listed again for that model, so its bytes go to the provider once; a failure that names none ends the step
-// there and the pictures wait for the next pass. What it did is summed into total. The bytes never reach a
-// log line, an error or an answer: a path and a reason alone.
+// the reason no_capability in one statement, which changes nothing on the ticks that follow. The provider's breaker
+// is asked as a text's batch asks it — once a database, and once a page has listed a picture to send: a database
+// with none asks nothing and records nothing, and the breaker is left to the search's probe; a probe let through is
+// always followed by its record, once, at the step's end — nil when it ended well, its error otherwise. A picture
+// the model or the store refuses by name stands at embedded with its reason, for the model that judged it, and no
+// vector — and is not listed again for that model, so its bytes go to the provider once; a failure that names none
+// ends the step there and the pictures wait for the next pass, as a step the breaker refused leaves them. What it
+// did is summed into total. The bytes never reach a log line, an error or an answer: a path and a reason alone.
 func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, total *IndexResult) error {
 	if s.embed == nil {
 		return errNoEmbeddings
@@ -55,27 +58,50 @@ func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, 
 		total.ImagesUnembedded += int(n)
 		return nil
 	}
-	after := store.ChunkKey{}
+	page, err := repo.ListPendingImagesAfter(ctx, batch, s.chunkIdentity(), store.ChunkKey{})
+	if err != nil {
+		return fmt.Errorf("index images: %w", err)
+	}
+	if len(page) == 0 {
+		return nil
+	}
+	// The breaker is asked once there is a picture to send — the two lines a write's embedding gained: refused, the
+	// pictures stay pending and the step ends here, nothing read and nothing sent; a probe let through is always
+	// followed by its record, once, at the step's end.
+	ctx, skip := s.breakers().ask(ctx)
+	if skip != nil {
+		return fmt.Errorf("index images: %w", skip)
+	}
+	err = s.indexImagePages(ctx, repo, ie, page, batch, total)
+	s.breakers().record(err)
+	return err
+}
+
+// indexImagePages embeds the pages of pictures from the first one listed to the end of them: a page stops at
+// imagePageEnd before a byte is read, and the rest is listed again from the last picture taken.
+func (s *Service) indexImagePages(ctx context.Context, repo store.Store, ie embed.ImageEmbedder, page []store.PendingImage, batch int, total *IndexResult) error {
 	for {
-		page, err := repo.ListPendingImagesAfter(ctx, batch, s.chunkIdentity(), after)
-		if err != nil {
-			return fmt.Errorf("index images: %w", err)
-		}
 		take := imagePageEnd(page)
 		if take > 0 {
 			if err := s.indexImagePage(ctx, repo, ie, page[:take], total); err != nil {
 				return fmt.Errorf("index images: %w", err)
 			}
 		}
-		if take < len(page) {
+		var after store.ChunkKey
+		switch {
+		case take < len(page):
 			// The page stopped at its bound: the rest is listed again from the last picture taken.
 			after = store.ChunkKey{ConceptID: page[take-1].ConceptID, Ord: page[take-1].Ord}
-			continue
-		}
-		if len(page) < batch {
+		case len(page) < batch:
 			return nil
+		default:
+			after = store.ChunkKey{ConceptID: page[len(page)-1].ConceptID, Ord: page[len(page)-1].Ord}
 		}
-		after = store.ChunkKey{ConceptID: page[len(page)-1].ConceptID, Ord: page[len(page)-1].Ord}
+		next, err := repo.ListPendingImagesAfter(ctx, batch, s.chunkIdentity(), after)
+		if err != nil {
+			return fmt.Errorf("index images: %w", err)
+		}
+		page = next
 	}
 }
 

@@ -1,7 +1,12 @@
-"""The writer of `scripts/public_benchmark.py prepare`, on made-up records: no archive, no network.
-Run python3 scripts/test_public_benchmark.py."""
+"""The writer of `scripts/public_benchmark.py prepare`, on made-up records: no archive, and no network
+but the loopback server of the download-retry tests. Run python3 scripts/test_public_benchmark.py."""
 
+import hashlib
+import http.server
+import tempfile
+import threading
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest import TestCase, main
 
 import public_benchmark as bench
@@ -145,6 +150,99 @@ class IndexTest(TestCase):
         self.assertEqual(
             (SHAPE / "index.md").read_bytes(), bench.index(SET, self.concepts())
         )
+
+
+class _ScriptedArchiveServer:
+    """One HTTP server on a free loopback port whose answers the test writes as a script: every request
+    pops the next step — the string "cut" closes the connection without an answer, a pair of a status
+    code and a body is that answer. The paths it was asked for stay in `requests`."""
+
+    def __init__(self):
+        self.script = []
+        self.requests = []
+        self._httpd = None
+        self._thread = None
+
+    def start(self):
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.requests.append(self.path)
+                step = outer.script.pop(0) if outer.script else None
+                if step == "cut":
+                    self.close_connection = True
+                    return
+                if step is None:
+                    self.send_error(500)
+                    return
+                code, body = step
+                self.send_response(code)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join()
+
+    @property
+    def base(self):
+        return f"http://127.0.0.1:{self._httpd.server_address[1]}"
+
+
+class DownloadRetryTest(TestCase):
+    """The download of `archive_for` asks again on what a bad minute of the archive server answers: a
+    connection cut without an answer and a 5xx take another attempt from a fresh partial file — the
+    waits patched to nothing here, the real ones the RETRY_DELAYS of the script; a 4xx and an archive
+    off the pinned SHA-256 answer at once, one request seen."""
+
+    ARCHIVE = b"capsa public benchmark: a tiny archive made for the retry test\n"
+
+    def setUp(self):
+        server = _ScriptedArchiveServer()
+        server.start()
+        self.addCleanup(server.stop)
+        self.server = server
+        saved = (bench.BASE, bench.DATASETS, bench.RETRY_DELAYS)
+        bench.BASE = server.base
+        bench.DATASETS = {"retryset": (hashlib.sha256(self.ARCHIVE).hexdigest(), 1, 1)}
+        bench.RETRY_DELAYS = (0.0, 0.0)
+        self.addCleanup(setattr, bench, "RETRY_DELAYS", saved[2])
+        self.addCleanup(setattr, bench, "DATASETS", saved[1])
+        self.addCleanup(setattr, bench, "BASE", saved[0])
+
+    def test_a_cut_connection_and_a_5xx_take_another_attempt_and_the_third_lands(self):
+        self.server.script = ["cut", (503, b"slow down"), (200, self.ARCHIVE)]
+        with tempfile.TemporaryDirectory() as cache:
+            made = bench.archive_for("retryset", Path(cache))
+            self.assertEqual(made.read_bytes(), self.ARCHIVE)
+        self.assertEqual(self.server.requests, ["/retryset.zip"] * 3)
+
+    def test_a_4xx_answers_at_once(self):
+        self.server.script = [(404, b"no such set")]
+        with tempfile.TemporaryDirectory() as cache:
+            with self.assertRaises(HTTPError) as raised:
+                bench.archive_for("retryset", Path(cache))
+            self.assertEqual(raised.exception.code, 404)
+        self.assertEqual(self.server.requests, ["/retryset.zip"])
+
+    def test_an_archive_off_the_pin_answers_at_once(self):
+        self.server.script = [(200, self.ARCHIVE)]
+        bench.DATASETS = {"retryset": ("0" * 64, 1, 1)}
+        with tempfile.TemporaryDirectory() as cache:
+            with self.assertRaises(ValueError):
+                bench.archive_for("retryset", Path(cache))
+        self.assertEqual(self.server.requests, ["/retryset.zip"])
 
 
 if __name__ == "__main__":

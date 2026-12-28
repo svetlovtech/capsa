@@ -417,7 +417,10 @@ jobs:
         timeout-minutes: 5
         with:
           go-version-file: go.mod
-          cache: true
+          # No cache here: on 2026-12-28 the cache restore hung the macOS leg
+          # twice in one night (a forty-four-minute step, then a five-minute
+          # timeout); a cold build on each leg stays under the job's bound.
+          cache: false
 
       # -count=1: the tests run on this runner, a cached answer says nothing
       # about it. go test's own status is kept: a run that passed and did not
