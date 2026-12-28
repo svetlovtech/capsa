@@ -57,7 +57,7 @@ func (s *Store) ListConceptChunks(ctx context.Context, p *store.ChunkPage) (out 
 	var row sidecarRow
 	for rows.Next() {
 		if err = scan(&row, rows); err != nil {
-			return nil, "", false, fmt.Errorf("list concept chunks: %w", err)
+			return nil, "", false, fmt.Errorf("list concept chunks: %w", mapErr(err))
 		}
 		c := store.ConceptChunks{ID: row.id, Path: row.path, Version: row.version, Title: row.title, Hash: row.hash}
 		if row.rank.Valid {

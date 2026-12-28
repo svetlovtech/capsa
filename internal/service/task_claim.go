@@ -86,8 +86,8 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 		if err != nil {
 			return nil, err
 		}
-		// The lease is the first request of a sequence whose awaited write is the status in_progress: sent
-		// Unawaited, the claim waits one flush of the write-ahead log where it waited two.
+		// The lease is the first request of a sequence whose next write is the status in_progress, every
+		// request committed as it answers.
 		got, ok, err := repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 		if err != nil {
 			return nil, wrap("claim task", err)
