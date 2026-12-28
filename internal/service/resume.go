@@ -124,7 +124,7 @@ func (s *Service) unansweredOf(ctx context.Context, tok *store.Token) (brief *Un
 // lastChanges is the newest change of each path on the page.
 func lastChanges(changes []store.Change) map[string]time.Time {
 	last := make(map[string]time.Time, len(changes))
-	for _, c := range changes {
+	for _, c := range changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 		if c.Path != "" {
 			if _, seen := last[c.Path]; !seen {
 				last[c.Path] = c.At

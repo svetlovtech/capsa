@@ -224,6 +224,6 @@ func TestCLIWireCarriesTheServiceSettings(t *testing.T) {
 }
 
 // serviceSettings leaves the reranker out: a client is never equal to another client.
-func serviceSettings(c service.Config) string {
+func serviceSettings(c service.Config) string { //nolint:gocritic // hugeParam: a fixture's Config by value: the test's own copy
 	return fmt.Sprintf("limits %d/%d, candidates %d, floor %.4f, lease %s", c.MaxLimit, c.DefaultLimit, c.RerankCandidates, c.RerankMinScore, c.TaskLease)
 }

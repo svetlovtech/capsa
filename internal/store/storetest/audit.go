@@ -116,7 +116,7 @@ func Audit(t *testing.T, newStore factory) {
 		assert.Equal(t, []string{actionConceptPut, "bundle.import", actionConceptPut, actionConceptDelete, actionConceptPut}, kinds(changes))
 
 		by := map[int64]store.Change{}
-		for _, c := range changes {
+		for _, c := range changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 			by[c.Cursor] = c
 		}
 		assert.Equal(t, pathNotesA, by[3].Path)
@@ -181,7 +181,7 @@ func Audit(t *testing.T, newStore factory) {
 // cursors are the pages' numbers of a list of changes, in its order.
 func cursors(changes []store.Change) []int64 {
 	out := make([]int64, len(changes))
-	for i, c := range changes {
+	for i, c := range changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 		out[i] = c.Cursor
 	}
 	return out
@@ -190,7 +190,7 @@ func cursors(changes []store.Change) []int64 {
 // kinds are the actions of a list of changes, in its order.
 func kinds(changes []store.Change) []string {
 	out := make([]string, len(changes))
-	for i, c := range changes {
+	for i, c := range changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 		out[i] = c.Kind
 	}
 	return out

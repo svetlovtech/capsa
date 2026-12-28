@@ -249,7 +249,7 @@ func (s *Store) ListConceptPaths(ctx context.Context, f *store.Filter, limit int
 // not-current concepts are listed here on purpose), after the cursor TypedQuery.After. TypedQuery.Limit caps the
 // page; zero or less is every concept of the type. TypedQuery.Assignee keeps the tasks addressed to one account,
 // and TypedQuery.Unassigned the ones addressed to nobody.
-func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q store.TypedQuery) ([]store.TypedConcept, error) {
+func (s *Store) ListConceptsByType(ctx context.Context, slug, typ string, q store.TypedQuery) ([]store.TypedConcept, error) { //nolint:gocritic // the interface takes a query by value, as the listings take theirs
 	var out []store.TypedConcept
 	err := s.listBundleOf(ctx, slug, q.Prefix, q.After, typ, q.Statuses, q.Assignee, q.Unassigned, nil, q.Limit,
 		// The frontmatter is read as it stands — absent is nil, an empty one is empty bytes — never filled in.

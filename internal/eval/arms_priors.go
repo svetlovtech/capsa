@@ -182,7 +182,7 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 // same search — unnamed, the ask would follow the product's default, and the
 // arm's meaning would move when the default moves. An error names the count
 // of questions fed before it, never a question.
-func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, mode string) error {
+func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, mode string) error { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit, Mode: mode})
 	if err != nil {
 		// A question is private material: an error quoting it is not
@@ -445,7 +445,7 @@ func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *nDCGColumns {
 // gold file among the first ten distinct files of its answer. ok is false
 // when there is no ideal to divide by — no gold file the tool's spelling
 // names — and the question is left out of the samples.
-func ndcgOf(q Question, hits Hits) (x float64, ok bool) {
+func ndcgOf(q Question, hits Hits) (x float64, ok bool) { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	want, err := goldFilesOf(q)
 	if err != nil {
 		return 0, false

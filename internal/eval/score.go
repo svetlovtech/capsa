@@ -264,7 +264,7 @@ type scoredFile struct {
 	path  string
 }
 
-func goldFilesOf(q Question) (map[scoredFile]struct{}, error) {
+func goldFilesOf(q Question) (map[scoredFile]struct{}, error) { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	want := make(map[scoredFile]struct{}, len(q.Gold))
 	for _, g := range q.Gold {
 		_, rest, found := strings.Cut(g, "/")

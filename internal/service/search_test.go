@@ -20,7 +20,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-func quietService(t *testing.T, provider embed.Provider, cfg Config) *Service {
+func quietService(t *testing.T, provider embed.Provider, cfg Config) *Service { //nolint:gocritic // hugeParam: a fixture's Config by value: the test's own copy
 	t.Helper()
 	return New(teststore.Store(t), provider, slog.New(slog.DiscardHandler), cfg)
 }

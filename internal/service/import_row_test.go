@@ -63,7 +63,7 @@ func assertImportRows(t *testing.T, svc *Service, repo store.Store, want int) {
 	page, err := svc.Changes(t.Context(), systemToken("cli:import"), &since, "kb", MaxChangesLimit)
 	require.NoError(t, err)
 	fed := 0
-	for _, c := range page.Changes {
+	for _, c := range page.Changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 		if c.Kind == auditBundleImport {
 			fed++
 		}

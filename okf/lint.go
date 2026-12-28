@@ -371,6 +371,38 @@ func (f *fileLint) whole() {
 	}
 }
 
+// linter is one run: the findings so far and the bundle it lints against.
+type linter struct {
+	now      time.Time
+	version  string
+	findings []Finding
+	linted   int
+	counted  map[string]bool
+	// bom holds the files the scan saw starting with a byte order mark.
+	bom map[string]bool
+	// files holds every file of the bundle; dirs every directory that has a file.
+	files    map[string]bool
+	dirs     map[string]bool
+	concepts map[string]*conceptSummary
+	// versionSeen is set once a root index.md was linted: the version is then the bundle's declared one.
+	versionSeen bool
+	// linked holds, per concept, the concepts its body links and its mapped fields resolve to and those that resolve to it;
+	// missing holds, per target that is not in the bundle, where each link to it stands.
+	linked  map[string]map[string]bool
+	missing map[string][]LinkPlace
+	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
+	mapped map[string]string
+	// required is the manifest's mapping of a type's name to the frontmatter fields its concepts carry; nil lints no
+	// required field — CAPSA-W012 runs by LintBundle alone.
+	required map[string][]string
+	// urlClient is how CAPSA-W010 asks a URL, nil when the rule does not run; urls are the places the concepts carry one.
+	urlClient *http.Client
+	urls      []urlPlace
+	// steps counts the successors the supersession walk follows. A test asserts the count over a bundle that is
+	// walked once through; nothing else reads it.
+	steps int
+}
+
 // datedRecords reports a date of record that is later than now (OKF-W025): the `at` of the `generated` event and of a
 // `verified` event (§5.2), and a source's last_modified (§5.1). stale_after is a bound and not a record: a future one is a
 // fresh concept, and OKF-I005 reads it. A timestamp of another form is OKF-W002's alone. An alias is read as the
@@ -518,38 +550,6 @@ type pendingTarget struct {
 	concept bool
 	// mapped is set for the value of a field the manifest maps.
 	mapped bool
-}
-
-// linter is one run: the findings so far and the bundle it lints against.
-type linter struct {
-	now      time.Time
-	version  string
-	findings []Finding
-	linted   int
-	counted  map[string]bool
-	// bom holds the files the scan saw starting with a byte order mark.
-	bom map[string]bool
-	// files holds every file of the bundle; dirs every directory that has a file.
-	files    map[string]bool
-	dirs     map[string]bool
-	concepts map[string]*conceptSummary
-	// versionSeen is set once a root index.md was linted: the version is then the bundle's declared one.
-	versionSeen bool
-	// linked holds, per concept, the concepts its body links and its mapped fields resolve to and those that resolve to it;
-	// missing holds, per target that is not in the bundle, where each link to it stands.
-	linked  map[string]map[string]bool
-	missing map[string][]LinkPlace
-	// mapped is the manifest's mapping of a frontmatter field to the kind of the edge it makes; nil lints no mapped field.
-	mapped map[string]string
-	// required is the manifest's mapping of a type's name to the frontmatter fields its concepts carry; nil lints no
-	// required field — CAPSA-W012 runs by LintBundle alone.
-	required map[string][]string
-	// urlClient is how CAPSA-W010 asks a URL, nil when the rule does not run; urls are the places the concepts carry one.
-	urlClient *http.Client
-	urls      []urlPlace
-	// steps counts the successors the supersession walk follows. A test asserts the count over a bundle that is
-	// walked once through; nothing else reads it.
-	steps int
 }
 
 func newLinter(opts LintOptions, version string) *linter {

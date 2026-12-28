@@ -258,7 +258,7 @@ func kwMin(answers [][]service.Hit) []service.Hit {
 // name, as a server without a reranker answers it (SkipRerank: the arm is
 // without a model), and a leg that answered as another refuses the arm. sh
 // counts; nil is one of the arm's own, thrown away.
-func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, opts *Options) (*service.Result, error) {
+func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, opts *Options) (*service.Result, error) { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	arm, sh := opts.Arm.Fusion, opts.Shape
 	if sh == nil {
 		sh = NewShape(arm)
@@ -294,7 +294,7 @@ func askLeg(ctx context.Context, svc *service.Service, tok *store.Token, mode, t
 }
 
 // shapeCap is the cap arm's answer: the vector leg's, capped per folder.
-func shapeCap(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) (*service.Result, error) {
+func shapeCap(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) (*service.Result, error) { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	res, err := askLeg(ctx, svc, tok, service.ModeVector, q.Question, limit)
 	if err != nil {
 		return nil, err
@@ -306,7 +306,7 @@ func shapeCap(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 // shapeAll is the all arm's answer: the word leg's, kept where every keyword
 // of the question is met — or the leg's own, the fallback counted — and the
 // question's rare words asked apart.
-func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape, slug string) (*service.Result, error) {
+func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape, slug string) (*service.Result, error) { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	res, err := askLeg(ctx, svc, tok, service.ModeWord, q.Question, limit)
 	if err != nil {
 		return nil, err
@@ -325,7 +325,7 @@ func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 
 // shapeKwMin is the keywords arm's answer: the vector leg asked for each keyword of the question, the
 // minimum over the answers.
-func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape) (*service.Result, error) {
+func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape) (*service.Result, error) { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	var answers [][]service.Hit
 	for kw := range strings.FieldsSeq(q.Question) {
 		res, err := askLeg(ctx, svc, tok, service.ModeVector, kw, limit)
@@ -348,7 +348,7 @@ func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Q
 // and of the all arm, and counts the hits of each answer, the fallbacks and
 // whether the question's own gold is within the first five. A word search
 // is one call, no model; the terms are never written anywhere.
-func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Token, q Question, candidates []service.Hit, limit int, slug string) error {
+func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Token, q Question, candidates []service.Hit, limit int, slug string) error { //nolint:gocritic // hugeParam: a Question by value in every arm, as the set holds it
 	want, err := goldFilesOf(q)
 	if err != nil {
 		return err

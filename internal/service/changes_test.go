@@ -15,7 +15,7 @@ import (
 
 func kinds(page *ChangePage) []string {
 	out := make([]string, len(page.Changes))
-	for i, c := range page.Changes {
+	for i, c := range page.Changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 		out[i] = c.Kind
 	}
 	return out

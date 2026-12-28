@@ -54,7 +54,7 @@ func newV1Fix(t *testing.T) v1Fix {
 }
 
 // v1Body is the body the seeded flow sends a write of /api/v1.
-func v1Body(rt route) string {
+func v1Body(rt route) string { //nolint:gocritic // hugeParam: a route of the table's literal, a value as the table holds it
 	switch rt.pattern + " " + rt.method {
 	case "/bundles/{slug}/concepts/{path...} PUT":
 		return `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один, изменён.\n","expected_version":1}`
@@ -198,7 +198,7 @@ func TestV1Routes(t *testing.T) {
 // archiveCall is the call of a line that carries an archive, for TestV1Routes: an import takes one in
 // its body under application/gzip — the seeded concept's file, stored over itself: nothing changes — and
 // answers its stats, which the walk checks as any JSON; an export answers an archive, read as one.
-func archiveCall(t *testing.T, f *v1Fix, rt route, path string) resp {
+func archiveCall(t *testing.T, f *v1Fix, rt route, path string) resp { //nolint:gocritic // hugeParam: a route of the table's literal, a value as the table holds it
 	t.Helper()
 	if rt.method == http.MethodGet {
 		out := callBytes(t, f.h, rt.method, path, f.full, "", nil)
