@@ -185,3 +185,46 @@ func TestQueryInt(t *testing.T) {
 		})
 	}
 }
+
+func TestNoStore(t *testing.T) {
+	// The middleware is set before the next writes: the two headers ride a 200, a 404 the
+	// next writes itself and an error body, and a next that sets its own Cache-Control
+	// keeps its value — the middleware never overrides what follows it.
+	next := func(status int, ownCache string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if ownCache != "" {
+				w.Header().Set("Cache-Control", ownCache)
+			}
+			switch status {
+			case http.StatusOK:
+				WriteJSON(w, http.StatusOK, map[string]string{"ok": "yes"})
+			case http.StatusNotFound:
+				http.Error(w, "not found", http.StatusNotFound)
+			default:
+				WriteError(w, status, "boom")
+			}
+		})
+	}
+	tests := []struct {
+		name     string
+		status   int
+		ownCache string
+	}{
+		{"200", http.StatusOK, ""},
+		{"404 written by the next", http.StatusNotFound, ""},
+		{"error body", http.StatusInternalServerError, ""},
+		{"the next's own Cache-Control stands", http.StatusOK, "no-cache"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			NoStore(next(tt.status, tt.ownCache)).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+			assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+			want := "no-store"
+			if tt.ownCache != "" {
+				want = tt.ownCache
+			}
+			assert.Equal(t, want, rec.Header().Get("Cache-Control"))
+		})
+	}
+}
