@@ -581,3 +581,218 @@ func (w *stalledWriter) Write([]byte) (int, error) {
 	}
 	return 0, errors.New("the write deadline passed")
 }
+
+// heldWriter is a ResponseWriter that takes no frame until it is released: a
+// slow consumer. A write says it began, waits, then hands the frame on.
+type heldWriter struct {
+	header   http.Header
+	entered  chan struct{}
+	frames   chan string
+	release  chan struct{}
+	deadline time.Time
+}
+
+func newHeldWriter() *heldWriter {
+	return &heldWriter{
+		header: http.Header{}, entered: make(chan struct{}, 2*streamBuffer), frames: make(chan string, 2*streamBuffer),
+		release: make(chan struct{}),
+	}
+}
+
+func (w *heldWriter) Header() http.Header { return w.header }
+func (w *heldWriter) WriteHeader(int)     {}
+func (w *heldWriter) Flush()              {}
+func (w *heldWriter) SetWriteDeadline(at time.Time) error {
+	w.deadline = at
+	return nil
+}
+func (w *heldWriter) Write(b []byte) (int, error) {
+	w.entered <- struct{}{}
+	<-w.release
+	w.frames <- string(b)
+	return len(b), nil
+}
+
+// recordingWriter is a ResponseWriter that takes each frame at once and hands
+// it on: a consumer as fast as its feed.
+type recordingWriter struct {
+	header http.Header
+	frames chan string
+}
+
+func newRecordingWriter() *recordingWriter {
+	return &recordingWriter{header: http.Header{}, frames: make(chan string, 2*streamBuffer)}
+}
+
+func (w *recordingWriter) Header() http.Header              { return w.header }
+func (w *recordingWriter) WriteHeader(int)                  {}
+func (w *recordingWriter) Flush()                           {}
+func (w *recordingWriter) SetWriteDeadline(time.Time) error { return nil }
+func (w *recordingWriter) Write(b []byte) (int, error) {
+	w.frames <- string(b)
+	return len(b), nil
+}
+
+// ownStream is a stream of its own, as the handler makes one — the buffer and
+// the goroutine — over w; its drain ends with the request the test ends. At
+// the test's end the stream is closed as the handler closes it, and its
+// goroutine is waited: the close ends it.
+func ownStream(t *testing.T, w http.ResponseWriter) (st *stream, requestDone chan struct{}) {
+	t.Helper()
+	requestDone = make(chan struct{})
+	st = &stream{
+		meta: subscriptionMeta{ID: json.RawMessage(strconv.Itoa(streamID))}, deadline: testDeadline,
+		rc: http.NewResponseController(w), w: w, done: make(chan struct{}),
+		frames: make(chan any, streamBuffer), writer: make(chan struct{}), pos: feedPos{byNumber: true},
+	}
+	go st.drain(requestDone)
+	t.Cleanup(func() {
+		st.writes.Lock()
+		st.shut()
+		st.writes.Unlock()
+		select {
+		case <-st.writer:
+		case <-time.After(10 * time.Second):
+			t.Error("the stream's goroutine stood after the close")
+		}
+	})
+	return st, requestDone
+}
+
+// closedNow says whether the stream is closed, read under its lock.
+func closedNow(st *stream) bool {
+	st.writes.Lock()
+	defer st.writes.Unlock()
+	return st.closed
+}
+
+// rowsN are n rows of one log, numbered from 1: each is past a stream that stands at 0.
+func rowsN(n int) []service.Change {
+	rows := make([]service.Change, n)
+	for i := range rows {
+		rows[i].Cursor = int64(i + 1)
+	}
+	return rows
+}
+
+// frameOf is the data line of a frame's text, as the body carries it.
+func frameOf(t *testing.T, frame string) string {
+	t.Helper()
+	_, data, ok := strings.Cut(frame, "data: ")
+	require.True(t, ok, "a frame's text", frame)
+	return strings.TrimSuffix(data, "\n\n")
+}
+
+// framesOf takes n frames from a consumer, in the order they came.
+func framesOf(t *testing.T, frames <-chan string, n int) []string {
+	t.Helper()
+	out := make([]string, 0, n)
+	for range n {
+		select {
+		case f := <-frames:
+			out = append(out, frameOf(t, f))
+		case <-time.After(10 * time.Second):
+			t.Fatalf("frame %d of %d never came", len(out)+1, n)
+		}
+	}
+	return out
+}
+
+// cursorsOf are the cursors of event frames, one a frame.
+func cursorsOf(t *testing.T, frames []string) []string {
+	t.Helper()
+	out := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		var n struct {
+			Params struct {
+				Cursor string `json:"cursor"`
+			} `json:"params"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(frame), &n), frame)
+		out = append(out, n.Params.Cursor)
+	}
+	return out
+}
+
+// A slow consumer holds no other: the reader hands it its frames — to its
+// buffer, never waiting for its connection — and goes on to the others, whose
+// frames are written while the slow one still has taken nothing. Handshakes
+// alone: the slow consumer says when its write began, and takes nothing until
+// released.
+func TestASlowStreamHoldsNoOther(t *testing.T) {
+	slowW := newHeldWriter()
+	slow, _ := ownStream(t, slowW)
+	fastW := newRecordingWriter()
+	fast, _ := ownStream(t, fastW)
+	rows := rowsN(3)
+	slow.deliver(rows, "", feedPos{byNumber: true}, false)
+	select {
+	case <-slowW.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the slow consumer's write never began")
+	}
+	fast.deliver(rows, "", feedPos{byNumber: true}, false) // the same pass, the next stream
+	assert.Equal(t, []string{"1", "2", "3"}, cursorsOf(t, framesOf(t, fastW.frames, 3)), "the frames in the feed's order")
+	select {
+	case <-slowW.frames:
+		t.Fatal("the slow consumer's frame was written before it was released")
+	default:
+	}
+	assert.False(t, closedNow(slow), "a slow consumer alone closes nothing")
+
+	close(slowW.release)
+	assert.Equal(t, []string{"1", "2", "3"}, cursorsOf(t, framesOf(t, slowW.frames, 3)), "the frames in the feed's order")
+}
+
+// A consumer slower than its buffer is closed as one that cannot take a frame:
+// the reader hands it a page past what its goroutine took, the next frame finds
+// the buffer full, and the stream is closed — never a blocked reader, never a
+// dropped frame: what was handed is written still, and the others go on.
+func TestAStreamBehindItsBufferIsClosed(t *testing.T) {
+	slowW := newHeldWriter()
+	slow, _ := ownStream(t, slowW)
+	fastW := newRecordingWriter()
+	fast, _ := ownStream(t, fastW)
+	// One frame, taken by the stream's goroutine, whose write waits: the buffer is empty.
+	slow.writes.Lock()
+	require.True(t, slow.enqueue(slow.event(&rowsN(1)[0], "", false)))
+	slow.writes.Unlock()
+	select {
+	case <-slowW.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the slow consumer's write never began")
+	}
+	slow.deliver(rowsN(streamBuffer+1), "", feedPos{byNumber: true}, false) // a page and one frame more
+	require.True(t, closedNow(slow), "a consumer behind its buffer is closed")
+	select {
+	case <-slow.done:
+	default:
+		t.Fatal("the stream's handler was not woken")
+	}
+	slow.writes.Lock()
+	taken := slow.enqueue(slow.event(&rowsN(1)[0], "", false))
+	slow.writes.Unlock()
+	assert.False(t, taken, "a closed stream takes nothing")
+
+	fast.deliver(rowsN(3), "", feedPos{byNumber: true}, false) // the others go on
+	assert.Equal(t, []string{"1", "2", "3"}, cursorsOf(t, framesOf(t, fastW.frames, 3)))
+	assert.False(t, closedNow(fast))
+
+	close(slowW.release)
+	written := framesOf(t, slowW.frames, streamBuffer+1) // the frame taken and the page handed, in order
+	cursors := cursorsOf(t, written)
+	assert.Equal(t, "1", cursors[0])
+	assert.Equal(t, strconv.Itoa(streamBuffer), cursors[len(cursors)-1])
+	assert.Len(t, cursors, streamBuffer+1)
+}
+
+// The stream's goroutine ends with the request: the client's abort, the server's stop.
+func TestAStreamsGoroutineEndsWithTheRequest(t *testing.T) {
+	st, requestDone := ownStream(t, newRecordingWriter())
+	close(requestDone)
+	select {
+	case <-st.writer:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the goroutine stood after the request's end")
+	}
+}
