@@ -27,6 +27,13 @@ var ErrPluginFixed = errors.New("capsa: the plugins are named by CAPSA_PLUGINS; 
 // pluginRetry is how long a failed load stands before the table is asked again.
 const pluginRetry = time.Minute
 
+// pluginLoadTimeout is the span of the load's one read, whatever context the caller brought: a pool holds four
+// connections a database, and a read that hangs instead of failing would hold one of them — and its caller, the
+// API's gates and the hook among them — for good. A read that runs out of the span is a failed read: the defaults
+// answer, one warn line says it and the table is asked again after pluginRetry. A variable for the tests, which
+// shorten it; TestPluginLoadTimeoutIsFiveSeconds holds its value.
+var pluginLoadTimeout = 5 * time.Second
+
 // pluginSet is what is held: the ids that are on, the console's rows as they were read, whether the
 // configuration fixed the answer, when it was loaded, and whether the table was read at all — false is the
 // defaults after a failure.
@@ -83,14 +90,12 @@ func (s *Service) heldPlugins(ctx context.Context) (*pluginSet, error) {
 // default and is said in one line of identifiers.
 func (s *Service) loadPlugins(ctx context.Context) (*pluginSet, error) {
 	held := &pluginSet{on: map[string]bool{}, rows: map[string]store.PluginState{}, fixed: s.cfg.Plugins != nil, loaded: s.now()}
-	rows, err := s.repo.PluginStates(ctx)
+	rows, err := s.readPluginRows(ctx)
 	if err == nil {
 		for _, row := range rows {
 			held.rows[row.ID] = row
 		}
 		held.read = true
-	} else {
-		err = fmt.Errorf("read the plugins' rows: %w", err)
 	}
 	held.on, _ = plugin.Resolve(s.cfg.Plugins, held.enabledOf())
 	s.pluginSet.Store(held)
@@ -99,6 +104,19 @@ func (s *Service) loadPlugins(ctx context.Context) (*pluginSet, error) {
 			"error", err, "retry", pluginRetry.String())
 	}
 	return held, err
+}
+
+// readPluginRows is the one place the store is asked for the plugin rows, under a span of the load's own — never
+// longer than the caller's context, and ended where that one has no end. The read's error is the load's: the
+// store's under the load's one wrap — the context's own when the span ran out, which errors.Is knows there.
+func (s *Service) readPluginRows(ctx context.Context) ([]store.PluginState, error) {
+	ctx, cancel := context.WithTimeout(ctx, pluginLoadTimeout)
+	defer cancel()
+	rows, err := s.repo.PluginStates(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the plugins' rows: %w", err)
+	}
+	return rows, nil
 }
 
 // enabledOf is the console's word as Resolve reads it: a plugin's row by its id.

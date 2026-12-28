@@ -128,10 +128,11 @@ func (s *Service) FilterFor(c sdk.Caller) sdk.Filter { //nolint:gocritic // the 
 // Audit is the one best-effort row (auditNote): identifiers only, the actor the caller's. The row stands in
 // the store of the bundle's own database when the base has one, as the writes of that base do; with no
 // bundle named, in the home's. The destination is read under the context the row is written under — one a
-// request's end does not cancel — and a database that cannot be reached is a row not written: never a row
-// of the home's for a bundle that has a database of its own.
+// request's end does not cancel — and is bounded as the row is (journalWriteTimeout): a database that cannot be
+// reached in time is a row not written: never a row of the home's for a bundle that has a database of its own.
 func (s *Service) Audit(ctx context.Context, c sdk.Caller, action, bundleID, path string, detail sdk.Detail) { //nolint:gocritic // the contract's signature (sdk.Host)
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
+	defer cancel()
 	repo, err := s.auditRepo(ctx, bundleID)
 	if err != nil {
 		// The line names the action, the bundle and the path and no error text: the base's database is

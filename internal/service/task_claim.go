@@ -211,12 +211,21 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, repo store.Stor
 		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil, Notes: got.Notes}, nil
 }
 
+// leaseReleaseTimeout bounds the release of a lease made without the caller's cancellation — the home's
+// (undoClaim, releaseQuietly) and, when the base moved, the lookup and the release in the base's database
+// (releaseMoved) —: a statement that waits holds a fourth of a database's pool, so a release waits this long
+// at most, and a lease that stays is the janitor's. The house's five seconds, as the gauge's and the hook's.
+// A variable, because the tests shorten it.
+var leaseReleaseTimeout = 5 * time.Second
+
 // undoClaim gives a lease back when its claim could not be written, and says so when even that
-// failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation. The
-// base may have moved between the lease's taking and the status write — the task is gone from the home's rows
-// then —: the home's store answers ErrMoved and the lease is released in the base's database.
+// failed: the janitor sweeps the lease once it expires. The release runs without the caller's cancellation
+// and is bounded (leaseReleaseTimeout): a context that runs out is the error the line says. The base may have
+// moved between the lease's taking and the status write — the task is gone from the home's rows then —: the
+// home's store answers ErrMoved and the lease is released in the base's database.
 func (s *Service) undoClaim(ctx context.Context, repo store.Tasks, b *store.Bundle, conceptID int64, conceptPath string, tok *store.Token) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseReleaseTimeout)
+	defer cancel()
 	_, err := repo.ReleaseTaskLease(ctx, b.ID, conceptID, tok.ID)
 	if errors.Is(err, store.ErrMoved) {
 		_, err = s.releaseMoved(ctx, b, conceptID, tok)
@@ -402,9 +411,13 @@ func (s *Service) leaseLost(ctx context.Context, repo store.Tasks, c *store.Conc
 // the janitor sweeps an expired lease whatever the status of its task. A lease it took is counted by
 // the reason that released it. The status may have been written in the base's database — the base was
 // moved after the task was read, or while the write waited — while repo is the home's: the home answers ErrMoved
-// at the registry's row, found by the base's id, and the lease is released there (releaseMoved).
+// at the registry's row, found by the base's id, and the lease is released there (releaseMoved). The release
+// runs without the caller's cancellation and is bounded (leaseReleaseTimeout): a context that runs out is the
+// error the line says.
 func (s *Service) releaseQuietly(ctx context.Context, repo store.Tasks, b *store.Bundle, c *store.Concept, tok *store.Token, reason string) {
-	gone, err := repo.ReleaseTaskLease(context.WithoutCancel(ctx), b.ID, c.ID, tok.ID)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaseReleaseTimeout)
+	defer cancel()
+	gone, err := repo.ReleaseTaskLease(ctx, b.ID, c.ID, tok.ID)
 	if errors.Is(err, store.ErrMoved) {
 		gone, err = s.releaseMoved(ctx, b, c.ID, tok)
 	}
