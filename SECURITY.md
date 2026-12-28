@@ -320,7 +320,11 @@ Users screen or over the admin API: `GET` and `POST /api/admin/users`, and `PUT
 an administrator's session or a bearer of the `admin` scope alone — a session
 of a `user` is 403 from all six. Each is one call of the service: the same
 refusals and the same audit rows by every hand, under the caller's name. A password sent to them reaches no log line, no error
-and no answer, and a user is never answered with a hash.
+and no answer, and a user is never answered with a hash. Every answer of the
+JSON doors — `/mcp`, `/api/admin` and `/api/v1` — carries
+`X-Content-Type-Options: nosniff` and `Cache-Control: no-store`, a gate's
+refusal included, as the console's files and the hooks' challenge already do:
+a browser keeps no answer of the API, and a token's value shown once rides one.
 The three routes of the login (`/api/admin/login`, `/logout`, `/me`), the
 console's two patterns (`/admin`, `/admin/`) and the root (`/`, which leads to
 the console from loopback) answer a peer that is not loopback, and a loopback
@@ -340,6 +344,17 @@ the name. Every sentence of this section is held by a test, in
 `internal/service/users_test.go`,
 `internal/api/login_test.go`, `internal/bearer/gate_test.go`,
 `internal/bearer/loopback_test.go` and `server_test.go`.
+
+Two probes stand outside the rule above: `GET /healthz` answers the status of
+the process and names the service and the version that runs, and `GET
+/readyz` asks the database through the store's probe and says whether it is
+answering. Neither takes a credential, and neither is loopback-only: a
+deployment's probe — a compose file's, an orchestrator's, a proxy's — reaches
+the server from outside the host, so closing the two to loopback would break
+every deployment. This is the stated exception to the loopback-only routes;
+the two reveal the version that runs and the database's answer, and nothing
+of the content ([docs/hardening.md](docs/hardening.md), What is protected as
+it comes).
 
 - **The password is stored as PBKDF2-HMAC-SHA-256 at 600,000 iterations** —
   OWASP's work factor for that algorithm (its Password Storage Cheat Sheet, read
