@@ -287,6 +287,9 @@ func Retryable(err error) bool {
 // not complete — a connection refused or dropped — or a server error, 5xx. A 4xx is not down: the same refusal
 // comes back as long as the configuration stands. A caller's cancellation is neither.
 func IsDown(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
 	if se, ok := errors.AsType[*statusError](err); ok {
 		return se.status >= 500
 	}
