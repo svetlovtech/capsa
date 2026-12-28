@@ -30,6 +30,32 @@ func (u *unreadable) PluginStates(ctx context.Context) ([]store.PluginState, err
 	return u.Store.PluginStates(ctx)
 }
 
+// hanging is a store whose read of the plugins' rows hangs while hang is set: it stands until its context is done
+// and answers that context's error, as the driver does. Everything else is the store it wraps; reads counts the
+// asks.
+type hanging struct {
+	store.Store
+	hang  bool
+	reads int
+}
+
+func (h *hanging) PluginStates(ctx context.Context) ([]store.PluginState, error) {
+	h.reads++
+	if h.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return h.Store.PluginStates(ctx)
+}
+
+// shortenPluginLoad makes the load's span the one given, for the test alone.
+func shortenPluginLoad(t *testing.T, span time.Duration) {
+	t.Helper()
+	kept := pluginLoadTimeout
+	pluginLoadTimeout = span
+	t.Cleanup(func() { pluginLoadTimeout = kept })
+}
+
 func TestPluginsLoadAtTheFirstAsk(t *testing.T) {
 	repo := teststore.Store(t)
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), Config{})
@@ -204,4 +230,52 @@ func TestPluginsAFailedLoadAnswersTheDefaults(t *testing.T) {
 
 	_, err := svc.Plugins(t.Context())
 	assert.NoError(t, err, "the table is read again")
+}
+
+func TestPluginLoadTimeoutIsFiveSeconds(t *testing.T) {
+	assert.Equal(t, 5*time.Second, pluginLoadTimeout, "the house's short bound")
+}
+
+func TestPluginsAHungReadIsBoundedInTime(t *testing.T) {
+	gone := &hanging{Store: teststore.Store(t), hang: true}
+	var log bytes.Buffer
+	svc := New(gone, nil, slog.New(slog.NewTextHandler(&log, nil)), Config{})
+	clock := time.Now()
+	svc.now = func() time.Time { return clock }
+	const span = 20 * time.Millisecond
+	shortenPluginLoad(t, span)
+
+	// The caller's context has no end of its own, as PluginOn's has none: the span is the load's. Without one the
+	// load would never answer, and the test says so instead of standing with it.
+	began := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- svc.ReloadPlugins(context.Background()) }()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(pluginRetry):
+		t.Fatal("the load is held by a read that hangs: it is not bounded")
+	}
+	took := time.Since(began)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the context's error, under the load's wrap")
+	assert.ErrorContains(t, err, "read the plugins' rows: ", "the load's error, wrapped as its errors are")
+	assert.GreaterOrEqual(t, took, span, "the read stood for the span, no less")
+	assert.Equal(t, 1, gone.reads, "the table was asked once")
+	assert.Contains(t, log.String(), "plugins", "said once, in a warn line")
+	assert.NotContains(t, log.String(), "tasks", "no plugin is named: the table was not read")
+	assert.True(t, svc.PluginOn(plugin.Tasks.ID), "a read that ran out is a failed read: the defaults answer")
+	assert.Equal(t, 1, gone.reads, "and are held until the retry")
+
+	// The table answers again: not asked before the minute has passed, asked after it.
+	gone.hang = false
+	require.NoError(t, gone.SetPluginState(t.Context(), store.PluginState{ID: "tasks", Enabled: false, ChangedAt: time.Now(), ChangedBy: "admin:ada"},
+		store.AuditRow{Actor: "admin:ada", Action: store.ActionPluginDisable, Extra: map[string]any{"plugin": "tasks", "enabled": false}}))
+	assert.True(t, svc.PluginOn(plugin.Tasks.ID), "the defaults stand")
+	assert.Equal(t, 1, gone.reads, "not asked again before the minute")
+	clock = clock.Add(pluginRetry + time.Second)
+	assert.False(t, svc.PluginOn(plugin.Tasks.ID), "asked again after a minute")
+	assert.Equal(t, 2, gone.reads)
+	assert.False(t, svc.PluginOn(plugin.Tasks.ID))
+	assert.Equal(t, 2, gone.reads, "a healthy read is held: nothing is asked again until a reload")
 }
