@@ -336,11 +336,11 @@ func TestHeldMigrations(t *testing.T) {
 	known, err := Load(mustSchema(t))
 	require.NoError(t, err)
 	last := known[len(known)-1].Version
-	row := func(i int) LedgerRow {
-		return LedgerRow{Version: known[i].Version, Name: known[i].Name, Checksum: known[i].Checksum}
+	row := func(i int) ledgerRow {
+		return ledgerRow{Version: known[i].Version, Name: known[i].Name, Checksum: known[i].Checksum}
 	}
-	rows := func(n int) []LedgerRow {
-		out := make([]LedgerRow, 0, n)
+	rows := func(n int) []ledgerRow {
+		out := make([]ledgerRow, 0, n)
 		for i := range n {
 			out = append(out, row(i))
 		}
@@ -356,20 +356,20 @@ func TestHeldMigrations(t *testing.T) {
 	assert.Equal(t, known[:len(known)-2], held, "an older ledger: its files alone, and the next start moves it forward")
 
 	ahead := &LedgerAheadError{}
-	_, err = heldMigrations(&databaseBackup{Ledger: append(rows(len(known)), LedgerRow{Version: last + 1, Name: "new", Checksum: "c"})}, known)
+	_, err = heldMigrations(&databaseBackup{Ledger: append(rows(len(known)), ledgerRow{Version: last + 1, Name: "new", Checksum: "c"})}, known)
 	require.ErrorAs(t, err, &ahead)
 	assert.Equal(t, last+1, ahead.Applied)
 	assert.Equal(t, last, ahead.Known)
 
 	changed := &MigrationChangedError{}
-	_, err = heldMigrations(&databaseBackup{Ledger: []LedgerRow{{Version: known[0].Version, Name: known[0].Name, Checksum: "another"}}}, known)
+	_, err = heldMigrations(&databaseBackup{Ledger: []ledgerRow{{Version: known[0].Version, Name: known[0].Name, Checksum: "another"}}}, known)
 	require.ErrorAs(t, err, &changed)
 	assert.Equal(t, known[0].Version, changed.Version)
 
 	// A number this capsa skips: no file of its own, below its last.
 	gap := versionGap(known)
-	foreign := append([]LedgerRow{}, rows(3)...)
-	foreign = append(foreign, LedgerRow{Version: gap, Name: "another_family", Checksum: "c"})
+	foreign := append([]ledgerRow{}, rows(3)...)
+	foreign = append(foreign, ledgerRow{Version: gap, Name: "another_family", Checksum: "c"})
 	_, err = heldMigrations(&databaseBackup{Ledger: foreign}, known)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("version %d (", gap), "named by its version")
@@ -493,10 +493,10 @@ func appliedOf(known []migration, n int) []appliedRow {
 }
 
 // ledgerOf is what a backup writes of a ledger into its manifest.
-func ledgerOf(applied []appliedRow) []LedgerRow {
-	out := make([]LedgerRow, 0, len(applied))
+func ledgerOf(applied []appliedRow) []ledgerRow {
+	out := make([]ledgerRow, 0, len(applied))
 	for _, row := range applied {
-		out = append(out, LedgerRow{Version: row.version, Name: row.name, Checksum: row.checksum})
+		out = append(out, ledgerRow{Version: row.version, Name: row.name, Checksum: row.checksum})
 	}
 	return out
 }

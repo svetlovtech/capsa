@@ -16,8 +16,8 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 
-// ledgerRow is one row of schema_migrations as the tests read it.
-type ledgerRow struct {
+// schemaRow is one row of schema_migrations as the tests read it.
+type schemaRow struct {
 	version  int
 	name     string
 	checksum string
@@ -25,14 +25,14 @@ type ledgerRow struct {
 	applied bool
 }
 
-func ledger(t *testing.T, db *sql.DB) []ledgerRow {
+func ledger(t *testing.T, db *sql.DB) []schemaRow {
 	t.Helper()
 	rows, err := db.QueryContext(t.Context(), `SELECT version, name, checksum, applied_at IS NOT NULL FROM schema_migrations ORDER BY version`)
 	require.NoError(t, err)
 	defer rows.Close()
-	var out []ledgerRow
+	var out []schemaRow
 	for rows.Next() {
-		var r ledgerRow
+		var r schemaRow
 		require.NoError(t, rows.Scan(&r.version, &r.name, &r.checksum, &r.applied))
 		out = append(out, r)
 	}
@@ -70,7 +70,7 @@ func TestApplyBringsAnEmptyDatabaseToTheSchema(t *testing.T) {
 	require.Equal(t, 1, rowsOf(t, db, "two"))
 	ms, err := Load(fsys)
 	require.NoError(t, err)
-	require.Equal(t, []ledgerRow{
+	require.Equal(t, []schemaRow{
 		{version: 1, name: "one", checksum: ms[0].Checksum, applied: true},
 		{version: 2, name: "two", checksum: ms[1].Checksum, applied: true},
 	}, ledger(t, db))
@@ -117,7 +117,7 @@ func TestAMigrationThatFailsLeavesNothingAndStopsTheOnesAfterIt(t *testing.T) {
 	require.False(t, hasTable(t, db, "three"))
 }
 
-func numbersOf(rows []ledgerRow) []int {
+func numbersOf(rows []schemaRow) []int {
 	out := make([]int, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, r.version)
