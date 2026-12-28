@@ -137,7 +137,7 @@ a table is refused with nothing written; so is an archive a byte of which change
 loads as it stands, and the next start brings its schema to today's.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if sha != "" && !digestPattern.MatchString(sha) {
+			if cmd.Flags().Changed("sha256") && !digestPattern.MatchString(sha) {
 				return usagef("--sha256 is the 64 lower-case hex characters backup answered, got %q", sha)
 			}
 			return c.restore(cmd, args[0], sha)
@@ -148,12 +148,17 @@ loads as it stands, and the next start brings its schema to today's.`,
 }
 
 // restore sums the archive's bytes against the digest the operator names, loads the archive and prints its
-// manifest.
+// manifest. The file is opened once: the bytes the digest names are the bytes the restore reads.
 func (c *cli) restore(cmd *cobra.Command, path, want string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
 	if want == "" {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "no digest was given: the archive is taken as it stands")
 	} else {
-		got, err := fileDigest(path)
+		got, err := digestOf(file)
 		if err != nil {
 			return err
 		}
@@ -161,12 +166,10 @@ func (c *cli) restore(cmd *cobra.Command, path, want string) error {
 			return fmt.Errorf("the archive at %s does not match --sha256: the file's digest starts %s, the flag names %s",
 				path, got[:8], want[:8])
 		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	defer func() { _ = file.Close() }()
 	files, err := c.cfg.OpenFileStore()
 	if err != nil {
 		return fmt.Errorf("the file store: %w", err)
@@ -187,9 +190,14 @@ func fileDigest(path string) (string, error) {
 		return "", fmt.Errorf("%s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
+	return digestOf(f)
+}
+
+// digestOf is the SHA-256 of what stands in a reader, from where it stands.
+func digestOf(r io.Reader) (string, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", fmt.Errorf("%s: %w", path, err)
+	if _, err := io.Copy(h, r); err != nil {
+		return "", fmt.Errorf("reading the file: %w", err)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

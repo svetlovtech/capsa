@@ -255,9 +255,12 @@ func TestRestoreTakesTheDigestOfTheArchive(t *testing.T) {
 	assert.NotContains(t, out.stderr, fileDigestOf(t, tampered)[8:])
 	assert.Equal(t, 0, tablesOf(t, to), "nothing is written")
 
-	// A value that is not the pattern: a usage error.
+	// A value that is not the pattern, an empty one supplied as it stands: a usage error.
 	code, out = runArgs(t, "restore", archive, "--sha256", "ABCDEF01")
 	assert.Equal(t, exitUsage, code)
+	assert.Empty(t, out.stdout)
+	code, out = runArgs(t, "restore", archive, "--sha256", "")
+	assert.Equal(t, exitUsage, code, "an empty value given is not the flag omitted")
 	assert.Empty(t, out.stdout)
 
 	// The digest backup answered loads.
