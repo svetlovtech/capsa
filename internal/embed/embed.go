@@ -85,6 +85,24 @@ func ImageEmbedderOf(p Provider) (ImageEmbedder, bool) {
 	return ie, ok && ie.Modalities().has(ModalityImage)
 }
 
+// oneAttemptKey is the mark of a context whose call asks the provider once.
+type oneAttemptKey struct{}
+
+// OneAttempt marks the context of a call whose every request is asked of the provider once: an attempt that fails
+// in a way that can change is not tried again, and the failure is the call's. The client's timeout stands, and
+// with it the split of a batch that ran out of the time. A breaker's probe goes under it — the one request a
+// half-open breaker lets through asks once — and the mark passes through every wrapper, which hands the context on;
+// a provider that does not read it answers as it always did.
+func OneAttempt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oneAttemptKey{}, true)
+}
+
+// asksOnce says whether the context's call asks the provider once.
+func asksOnce(ctx context.Context) bool {
+	once, _ := ctx.Value(oneAttemptKey{}).(bool)
+	return once
+}
+
 // ModalitiesOf is what p declares; a provider outside ImageEmbedder declares text.
 func modalitiesOf(p Provider) Modality {
 	if ie, ok := p.(ImageEmbedder); ok {

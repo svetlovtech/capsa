@@ -1,9 +1,7 @@
 package service
 
-// The breaker of the embeddings provider on the path of a search: a provider that timed out is not asked again
-// for a pause, and the words answer at once.
-
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -11,8 +9,18 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 )
 
-// providerPause is how long the breaker stands open after a failure. A named constant: no setting.
-const providerPause = 60 * time.Second
+// The breaker of the embeddings provider: a provider that timed out is not asked again for a pause, and the words
+// answer at once. One for the provider, whichever path asked — a search's query, a write's embedding or the
+// worker's pass.
+
+// The breaker's pause: providerPause after the first failure in a row, each failure in a row multiplying it by
+// providerPauseGrowth, maxProviderPause capping it — sixty seconds, five minutes, and fifteen minutes from the third
+// on. Named constants: no setting.
+const (
+	providerPause       = 60 * time.Second
+	providerPauseGrowth = 5
+	maxProviderPause    = 15 * time.Minute
+)
 
 // The breaker's two states, as an answer names them.
 const (
@@ -22,10 +30,11 @@ const (
 
 // breaker remembers the failures of the embeddings provider that time can change. Its state is in atomics: the
 // path of a search takes no mutex. It is closed at its start. A failure that can change — an exchange that ran
-// out of its time or did not complete, a server error — opens it for providerPause; a refusal that comes back as
-// long as the configuration stands, a 4xx, leaves it as it was. Open, the provider is not asked and a search
-// answers by the words at once. After the pause one request asks it again: a success closes the breaker and its
-// count is zero, a failure opens it again. Nothing is stored — the breaker is its process's.
+// out of its time or did not complete, a server error — opens it for a pause that grows with the failures in a row
+// (pauseFor); a refusal that comes back as long as the configuration stands, a 4xx, leaves it as it was. Open, the
+// provider is not asked and a search answers by the words at once. After the pause one request asks it again, once:
+// a success closes the breaker and its count is zero, a failure opens it again for a longer pause. Nothing is
+// stored — the breaker is its process's.
 type breaker struct {
 	// failures is the count of the failures in a row, zero while the breaker is closed.
 	failures atomic.Int64
@@ -42,26 +51,50 @@ type breaker struct {
 
 func newBreaker() *breaker { return &breaker{now: time.Now} }
 
-// skip is why the provider is not asked now — nil when it is asked. A closed breaker asks always. An open one
-// asks nothing inside the pause; after the pause one request asks, and the ones beside it are refused until it
-// returns.
-func (b *breaker) skip() *breakerError {
+// pauseFor is how long the breaker stands open after a count of failures in a row: providerPause after one, each
+// one more multiplying it by providerPauseGrowth, and maxProviderPause from the third on. A count under one
+// answers the first pause.
+func pauseFor(failures int64) time.Duration {
+	pause := providerPause
+	for range max(failures-1, 0) {
+		pause *= providerPauseGrowth
+		if pause >= maxProviderPause {
+			return maxProviderPause
+		}
+	}
+	return pause
+}
+
+// skip is why the provider is not asked now — nil when it is. A closed breaker asks always. An open one asks
+// nothing inside its pause; after the pause one request asks — probe says it is that one, and it asks the provider
+// once (embed.OneAttempt) — and the ones beside it are refused until it returns.
+func (b *breaker) skip() (skip *breakerError, probe bool) {
 	if b == nil {
-		return nil
+		return nil, false
 	}
 	last := b.last.Load()
 	if last == 0 {
-		return nil
+		return nil, false
 	}
 	since := time.Unix(0, last)
-	if b.now().Sub(since) < providerPause || !b.probing.CompareAndSwap(false, true) {
-		short := ""
-		if p := b.short.Load(); p != nil {
-			short = *p
-		}
-		return &breakerError{since: since, failures: b.failures.Load(), short: short, now: b.now}
+	failures := b.failures.Load()
+	if b.now().Sub(since) < pauseFor(failures) {
+		return b.refusal(since, failures, false), false
 	}
-	return nil
+	if !b.probing.CompareAndSwap(false, true) {
+		return b.refusal(since, failures, true), false
+	}
+	return nil, true
+}
+
+// refusal is the breaker's answer while it stands open: inside the pause, or after it while the one request is
+// with the provider.
+func (b *breaker) refusal(since time.Time, failures int64, probing bool) *breakerError {
+	short := ""
+	if p := b.short.Load(); p != nil {
+		short = *p
+	}
+	return &breakerError{since: since, failures: failures, pause: pauseFor(failures), short: short, now: b.now, probing: probing}
 }
 
 // record is the outcome of a request the breaker let through: a success closes it, a failure that can change
@@ -99,6 +132,29 @@ func (b *breaker) state() EmbeddingsHealth {
 	return st
 }
 
+// breakers is the embeddings provider's breaker, the one every path that asks the provider goes through. A service
+// built without its search answers nil, which skip and record take for a closed breaker.
+func (s *Service) breakers() *breaker {
+	if s == nil || s.search == nil {
+		return nil
+	}
+	return s.search.breakers
+}
+
+// ask is the breaker's leave before the provider is asked: skip, and under the probe the context that asks the
+// provider once. The three paths that ask it for a text go through it — a search's query, a write's embedding,
+// the worker's batch — and record the outcome once it has returned (record).
+func (b *breaker) ask(ctx context.Context) (context.Context, *breakerError) {
+	skip, probe := b.skip()
+	if skip != nil {
+		return nil, skip
+	}
+	if probe {
+		return embed.OneAttempt(ctx), nil
+	}
+	return ctx, nil
+}
+
 // EmbeddingsHealth is the embeddings provider as memory_health answers it: whether one is configured, and —
 // when one is — the breaker: open or closed, the failures in a row, the time of the last one (RFC 3339, UTC;
 // the pause is counted from it) and its short error, capsa's own class of the failure — never a key, never an
@@ -123,14 +179,25 @@ func (s *Service) Embeddings() EmbeddingsHealth {
 
 // breakerError is the vector leg's failure while the breaker stands open: the provider was not asked. It is not
 // the provider's failure — no providerError — and its text is the answer's reason: how long ago the provider
-// failed and the class of it.
+// failed, the class of it, and when it is asked again — the seconds until the pause ends, or that the one request
+// is with the provider now.
 type breakerError struct {
 	since    time.Time
 	failures int64
 	short    string
 	now      func() time.Time
+	// pause is how long the breaker stood open after its last failure, as the failures in a row count it.
+	pause time.Duration
+	// probing says the pause is over and the one request a half-open breaker lets through is with the provider.
+	probing bool
 }
 
 func (e *breakerError) Error() string {
-	return fmt.Sprintf("embedding provider not asked: it failed %d s ago (%s)", int(e.now().Sub(e.since).Seconds()), e.short)
+	s := fmt.Sprintf("embedding provider not asked: it failed %d s ago (%s)", int(e.now().Sub(e.since).Seconds()), e.short)
+	if e.probing {
+		return s + "; one request is with the provider now"
+	}
+	// Rounded up: a pause with a fraction of a second left is not asked in no time.
+	left := e.pause - e.now().Sub(e.since)
+	return s + fmt.Sprintf("; asked again in %d s", int((left+time.Second-1)/time.Second))
 }

@@ -133,7 +133,7 @@ func TestASearchDoesNotAskAProviderThatTimedOutInsideThePause(t *testing.T) {
 	res, took = f.search(t)
 	assert.Less(t, took, 100*time.Millisecond, "no wait: the provider is not asked")
 	assert.Equal(t, modeFTS, res.Mode)
-	assert.Equal(t, "embedding provider not asked: it failed 5 s ago (embed 0..1 of 1 with m: embeddings API: timeout)", res.Fallback)
+	assert.Equal(t, "embedding provider not asked: it failed 5 s ago (embed 0..1 of 1 with m: embeddings API: timeout); asked again in 55 s", res.Fallback)
 	assert.Equal(t, calls+1, f.calls.Load(), "the server is asked nothing")
 
 	// The vector mode by name and a write's near take the same road.
@@ -145,7 +145,7 @@ func TestASearchDoesNotAskAProviderThatTimedOutInsideThePause(t *testing.T) {
 	near, err := f.svc.NearOf(t.Context(), f.writer, "kb", "a")
 	require.NoError(t, err)
 	assert.Equal(t, modeFTS, near.Mode)
-	assert.Equal(t, "embedding provider not asked: it failed 5 s ago (embed 0..1 of 1 with m: embeddings API: timeout)", near.Fallback)
+	assert.Equal(t, "embedding provider not asked: it failed 5 s ago (embed 0..1 of 1 with m: embeddings API: timeout); asked again in 55 s", near.Fallback)
 	assert.Equal(t, calls+1, f.calls.Load(), "the server is asked nothing")
 
 	// The pause is over and the provider answers: it is asked, and the hybrid answers whole.
@@ -180,8 +180,154 @@ func TestABreakerHalfOpenAsksOnceAndOpensAgainOnAFailure(t *testing.T) {
 
 	// Inside the new pause nothing is asked again.
 	res, _ = f.search(t)
-	assert.Equal(t, "embedding provider not asked: it failed 0 s ago (embed 0..1 of 1 with m: embeddings API: timeout)", res.Fallback)
+	assert.Equal(t, "embedding provider not asked: it failed 0 s ago (embed 0..1 of 1 with m: embeddings API: timeout); asked again in 300 s", res.Fallback)
 	assert.Equal(t, calls+1, f.calls.Load())
+}
+
+// The pause grows with the failures in a row: sixty seconds after the first, five minutes after the second, the cap
+// of fifteen minutes from the third on — and the reason says when the provider is asked again. A success closes
+// the breaker, and the next failure's pause is sixty seconds again.
+func TestTheBreakersPauseGrowsWithTheFailuresInARow(t *testing.T) {
+	f := newBreakerFixture(t, 100*time.Millisecond)
+	f.hung.Store(true)
+	const failure = "(embed 0..1 of 1 with m: embeddings API: timeout)"
+	_, _ = f.search(t)
+	assert.EqualValues(t, 1, f.svc.Embeddings().Failures)
+
+	// The pause of one failure is over: the probe asks, fails, and the second failure's pause is five minutes.
+	f.clock.Store(f.began.Add(providerPause).UnixNano())
+	res, _ := f.search(t)
+	assert.Contains(t, res.Fallback, "embedding provider failed", "the probe asked the provider")
+	assert.EqualValues(t, 2, f.svc.Embeddings().Failures)
+	f.clock.Add(299 * time.Second.Nanoseconds())
+	calls := f.calls.Load()
+	res, _ = f.search(t)
+	assert.Equal(t, "embedding provider not asked: it failed 299 s ago "+failure+"; asked again in 1 s", res.Fallback)
+	assert.Equal(t, calls, f.calls.Load(), "inside the five minutes the server is asked nothing")
+
+	// The third failure: sixty seconds times five twice is more than the cap, and the cap stands.
+	f.clock.Add(time.Second.Nanoseconds())
+	_, _ = f.search(t)
+	assert.EqualValues(t, 3, f.svc.Embeddings().Failures)
+	f.clock.Add((maxProviderPause - time.Second).Nanoseconds())
+	res, _ = f.search(t)
+	assert.Equal(t, "embedding provider not asked: it failed 899 s ago "+failure+"; asked again in 1 s", res.Fallback)
+	f.clock.Add(time.Second.Nanoseconds())
+	_, _ = f.search(t)
+	assert.EqualValues(t, 4, f.svc.Embeddings().Failures, "a fourth failure in a row")
+	f.clock.Add(14 * time.Minute.Nanoseconds())
+	res, _ = f.search(t)
+	assert.Equal(t, "embedding provider not asked: it failed 840 s ago "+failure+"; asked again in 60 s", res.Fallback)
+
+	// The provider answers: the breaker closes, and the pause of the next failure is sixty seconds again.
+	f.hung.Store(false)
+	f.clock.Add(time.Minute.Nanoseconds())
+	res, _ = f.search(t)
+	assert.Equal(t, modeHybrid, res.Mode)
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, f.svc.Embeddings())
+	f.hung.Store(true)
+	_, _ = f.search(t)
+	f.clock.Add(59 * time.Second.Nanoseconds())
+	res, _ = f.search(t)
+	assert.Equal(t, "embedding provider not asked: it failed 59 s ago "+failure+"; asked again in 1 s", res.Fallback)
+}
+
+// While the one request after the pause is with the provider, the ones beside it are refused and their reason says
+// so — never a number.
+func TestWhileTheProbeIsWithTheProviderTheReasonSaysSo(t *testing.T) {
+	f := newBreakerFixture(t, 100*time.Millisecond)
+	f.hung.Store(true)
+	_, _ = f.search(t)
+	f.clock.Add(providerPause.Nanoseconds())
+	b := f.svc.search.breakers
+	_, skip := b.ask(t.Context())
+	require.Nil(t, skip, "the one request after the pause goes through")
+	_, beside := b.ask(t.Context())
+	require.NotNil(t, beside, "the ones beside it are refused until it returns")
+	assert.Contains(t, beside.Error(), "; one request is with the provider now")
+	b.record(nil)
+	_, skip = b.ask(t.Context())
+	assert.Nil(t, skip, "the probe's answer lets the next request through")
+}
+
+// A probe asks the provider once, and a closed breaker's ask keeps the client's attempts: three, as the
+// configuration has them, with the backoff between them.
+func TestAProbeAsksTheProviderOnceAndAClosedBreakersAskKeepsTheAttempts(t *testing.T) {
+	f := newBreakerFixture(t, 50*time.Millisecond)
+	three, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: f.URL, Model: "m", Dim: store.VectorDim, Timeout: 50 * time.Millisecond, Attempts: 3})
+	require.NoError(t, err)
+	f.svc.embed = three
+	f.hung.Store(true)
+
+	// The breaker is closed: the client asks three times.
+	before := f.calls.Load()
+	res, closed := f.search(t)
+	assert.Contains(t, res.Fallback, "embedding provider failed")
+	assert.Equal(t, before+3, f.calls.Load(), "a closed breaker's ask keeps the client's attempts")
+
+	// The pause is over: the probe asks once, and the backoff between attempts is not waited.
+	f.clock.Add(providerPause.Nanoseconds())
+	calls := f.calls.Load()
+	res, probe := f.search(t)
+	assert.Contains(t, res.Fallback, "embedding provider failed", "the probe asked the provider")
+	assert.Equal(t, calls+1, f.calls.Load(), "the probe asked once")
+	assert.EqualValues(t, 2, f.svc.Embeddings().Failures)
+	assert.Less(t, probe, time.Second, "one attempt")
+	t.Logf("a closed breaker's ask with three attempts took %s; the probe's one attempt took %s", closed, probe)
+}
+
+// A write's embedding asks the breaker as a search does: inside the pause the concept is stored, nothing is asked
+// and its chunks stay pending — the state of a write without a provider; the worker's pass asks nothing inside the
+// pause, and after it is the probe: one ask, the chunks stored, the breaker closed. A failure on a write opens the
+// breaker for the search beside it.
+func TestAWriteAsksTheBreakerAndItsChunksWaitForTheWorker(t *testing.T) {
+	f := newBreakerFixture(t, 100*time.Millisecond)
+	pending, err := f.svc.PendingChunks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending, "the fixture's concepts are embedded")
+
+	// The provider fails on a search: the breaker opens.
+	f.hung.Store(true)
+	_, _ = f.search(t)
+	calls := f.calls.Load()
+	f.clock.Add(5 * time.Second.Nanoseconds())
+
+	// Inside the pause: a write is stored and the server is asked nothing; the worker's pass ends at its first batch.
+	_, _, err = f.svc.PutConcept(t.Context(), f.writer, "kb", "c", "---\ntype: Note\n---\ncanary three\n")
+	require.NoError(t, err, "a write is stored whatever the breaker says")
+	assert.Equal(t, calls, f.calls.Load(), "the write asked nothing")
+	pending, err = f.svc.PendingChunks(t.Context())
+	require.NoError(t, err)
+	assert.Positive(t, pending, "the write's chunks wait for their vector")
+	step, err := f.svc.IndexPending(t.Context(), 100)
+	require.Error(t, err, "the pass ends at the batch the breaker refused")
+	assert.Contains(t, err.Error(), "embedding provider not asked: it failed 5 s ago")
+	assert.Zero(t, step.Sent)
+	assert.Equal(t, calls, f.calls.Load(), "the pass asked nothing")
+
+	// The pause is over: the worker's pass is the probe — one ask — and the chunks are stored; the breaker closes.
+	f.hung.Store(false)
+	f.clock.Store(f.began.Add(80 * time.Second).UnixNano())
+	step, err = f.svc.IndexPending(t.Context(), 100)
+	require.NoError(t, err)
+	assert.Equal(t, pending, step.Embedded)
+	assert.Equal(t, calls+1, f.calls.Load(), "the probe asked once")
+	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, f.svc.Embeddings())
+	pending, err = f.svc.PendingChunks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, pending)
+
+	// A failure on a write is the breaker's: the provider is asked by the write, and the search beside it is not.
+	f.hung.Store(true)
+	calls = f.calls.Load()
+	_, _, err = f.svc.PutConcept(t.Context(), f.writer, "kb", "d", "---\ntype: Note\n---\ncanary four\n")
+	require.NoError(t, err)
+	assert.Equal(t, calls+1, f.calls.Load(), "the write asked the provider")
+	assert.Equal(t, breakerOpen, f.svc.Embeddings().Breaker)
+	res, took := f.search(t)
+	assert.Equal(t, modeFTS, res.Mode)
+	assert.Equal(t, calls+1, f.calls.Load(), "the search asked nothing")
+	assert.Less(t, took, 100*time.Millisecond, "no wait: the provider is not asked")
 }
 
 // A refusal that comes back as long as the configuration stands — a 400 — leaves the breaker closed: the
@@ -240,9 +386,13 @@ func axis(n int) string {
 // The classes of the two falls to the words: the breaker's and the provider's; the store's failure is neither.
 func TestProviderFallNamesItsClass(t *testing.T) {
 	at := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	reason, class, ok := providerFall(&breakerError{since: at, short: "embeddings API: timeout", now: func() time.Time { return at.Add(3 * time.Second) }})
+	reason, class, ok := providerFall(&breakerError{since: at, pause: providerPause, short: "embeddings API: timeout", now: func() time.Time { return at.Add(3 * time.Second) }})
 	require.True(t, ok)
-	assert.Equal(t, "embedding provider not asked: it failed 3 s ago (embeddings API: timeout)", reason)
+	assert.Equal(t, "embedding provider not asked: it failed 3 s ago (embeddings API: timeout); asked again in 57 s", reason)
+	// The pause over, the one request with the provider: the reason says that, and never a number.
+	reason, _, ok = providerFall(&breakerError{since: at, pause: providerPause, short: "embeddings API: timeout", now: func() time.Time { return at.Add(time.Minute) }, probing: true})
+	require.True(t, ok)
+	assert.Equal(t, "embedding provider not asked: it failed 60 s ago (embeddings API: timeout); one request is with the provider now", reason)
 	assert.Equal(t, fallbackProviderSkipped, class)
 	reason, class, ok = providerFall(providerError{errors.New("embeddings API: timeout")})
 	require.True(t, ok)
