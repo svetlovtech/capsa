@@ -9,8 +9,10 @@ import math
 import re
 import shutil
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -32,6 +34,11 @@ SET_NAMES = {"nfcorpus": "NFCorpus", "scifact": "SciFact"}
 DESCRIPTION_CHARS = 200
 
 
+# A download whose failure one more attempt can change — the archive server answers slowly now and
+# then and cuts a read. RETRY_DELAYS are the seconds waited before the second and the third attempt.
+RETRY_DELAYS = (2, 4)
+
+
 def archive_for(name, cache):
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / f"{name}.zip"
@@ -40,8 +47,31 @@ def archive_for(name, cache):
         source = target
         if not target.exists():
             source = Path(tmp) / target.name
-            with urlopen(f"{BASE}/{name}.zip", timeout=120) as response, source.open("wb") as dest:
-                shutil.copyfileobj(response, dest)
+            last = None
+            attempts = len(RETRY_DELAYS) + 1
+            for attempt in range(attempts):
+                try:
+                    # The file is opened anew every attempt: a copy cut mid-way never reaches the digest.
+                    with (
+                        urlopen(f"{BASE}/{name}.zip", timeout=120) as response,
+                        source.open("wb") as dest,
+                    ):
+                        shutil.copyfileobj(response, dest)
+                    break
+                except HTTPError as err:
+                    if err.code < 500:
+                        raise  # The server's answer for this address: another attempt reads the same.
+                    last = err
+                except (TimeoutError, ConnectionError, URLError, OSError) as err:
+                    if isinstance(err, URLError) and not isinstance(
+                        getattr(err, "reason", None), (OSError, TimeoutError)
+                    ):
+                        raise  # Not an error of the network: the next attempt raises it the same.
+                    last = err
+                if attempt + 1 < attempts:
+                    time.sleep(RETRY_DELAYS[attempt])
+            else:
+                raise last  # Every attempt failed; the last error is the answer.
         with source.open("rb") as data:
             if hashlib.file_digest(data, "sha256").hexdigest() != expected:
                 raise ValueError(f"{name}: archive differs from the pinned SHA-256")
