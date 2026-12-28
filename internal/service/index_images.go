@@ -70,7 +70,7 @@ func (s *Service) indexImages(ctx context.Context, repo store.Store, batch int, 
 	// The breaker is asked once there is a picture to send — the two lines a write's embedding gained: refused, the
 	// pictures stay pending and the step ends here, nothing read and nothing sent; a probe let through is always
 	// followed by its record, once, at the step's end — the provider's verdict alone.
-	ctx, skip := s.breakers().ask(ctx)
+	ctx, skip, _ := s.breakers().ask(ctx)
 	if skip != nil {
 		return fmt.Errorf("index images: %w", skip)
 	}

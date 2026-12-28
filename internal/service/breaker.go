@@ -142,17 +142,19 @@ func (s *Service) breakers() *breaker {
 }
 
 // ask is the breaker's leave before the provider is asked: skip, and under the probe the context that asks the
-// provider once. The three paths that ask it for a text go through it — a search's query, a write's embedding,
-// the worker's batch — and record the outcome once it has returned (record).
-func (b *breaker) ask(ctx context.Context) (context.Context, *breakerError) {
+// provider once — and whether it was the probe, won by skip's compare-and-swap, so the caller never reads the
+// flag again. A nil breaker answers a closed one. The three paths that ask the provider for a text go through
+// it — a search's query, a write's embedding, the worker's batch — and record the outcome once it has returned
+// (record).
+func (b *breaker) ask(ctx context.Context) (context.Context, *breakerError, bool) {
 	skip, probe := b.skip()
 	if skip != nil {
-		return nil, skip
+		return nil, skip, false
 	}
 	if probe {
-		return embed.OneAttempt(ctx), nil
+		return embed.OneAttempt(ctx), nil, true
 	}
-	return ctx, nil
+	return ctx, nil, false
 }
 
 // EmbeddingsHealth is the embeddings provider as memory_health answers it: whether one is configured, and —

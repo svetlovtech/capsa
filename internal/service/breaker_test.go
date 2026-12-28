@@ -282,13 +282,13 @@ func TestWhileTheProbeIsWithTheProviderTheReasonSaysSo(t *testing.T) {
 	_, _ = f.search(t)
 	f.clock.Add(providerPause.Nanoseconds())
 	b := f.svc.search.breakers
-	_, skip := b.ask(t.Context())
+	_, skip, _ := b.ask(t.Context())
 	require.Nil(t, skip, "the one request after the pause goes through")
-	_, beside := b.ask(t.Context())
+	_, beside, _ := b.ask(t.Context())
 	require.NotNil(t, beside, "the ones beside it are refused until it returns")
 	assert.Contains(t, beside.Error(), "; one request is with the provider now")
 	b.record(nil)
-	_, skip = b.ask(t.Context())
+	_, skip, _ = b.ask(t.Context())
 	assert.Nil(t, skip, "the probe's answer lets the next request through")
 }
 
@@ -578,7 +578,7 @@ func TestACallTheCallerCancelledLeavesTheBreakerClosed(t *testing.T) {
 	require.NoError(t, err)
 	b := newBreaker()
 	ctx, cancel := context.WithCancel(context.Background())
-	_, skip := b.ask(ctx)
+	_, skip, _ := b.ask(ctx)
 	require.Nil(t, skip, "a closed breaker asks")
 	errc := make(chan error, 1)
 	go func() {
@@ -595,7 +595,7 @@ func TestACallTheCallerCancelledLeavesTheBreakerClosed(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Embed did not answer the cancellation")
 	}
-	_, skip = b.ask(t.Context())
+	_, skip, _ = b.ask(t.Context())
 	assert.Nil(t, skip, "the breaker did not open: the next ask goes to the provider")
 	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, b.state())
 }
@@ -670,7 +670,7 @@ func TestABatchWithOneChunkThatTimesOutOpensNoBreaker(t *testing.T) {
 	assert.Equal(t, []string{"b"}, pass.FailedPaths)
 	assert.Equal(t, embed.ClassTimeout, pass.class())
 	assert.Equal(t, EmbeddingsHealth{Configured: true, Breaker: breakerClosed}, svc.Embeddings())
-	_, skip := svc.breakers().ask(t.Context())
+	_, skip, _ := svc.breakers().ask(t.Context())
 	assert.Nil(t, skip, "a following ask is not refused")
 }
 
@@ -688,9 +688,11 @@ func TestAProbeOfTheBreakerAsksTheBatchOnce(t *testing.T) {
 		status int
 		// closed and probe are the requests a closed breaker's failing batch of sixty-four asks, and the probe's.
 		closed, probe int64
+		// class is the class the probe's pass leaves behind: the batch's error, as the status keeps it.
+		class embed.FailureClass
 	}{
-		{name: "timeout", hung: true, closed: 15, probe: 7},
-		{name: "status", status: http.StatusServiceUnavailable, closed: 9, probe: 1},
+		{name: "timeout", hung: true, closed: 15, probe: 7, class: embed.ClassTimeout},
+		{name: "status", status: http.StatusServiceUnavailable, closed: 9, probe: 1, class: embed.ClassOther},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newBreakerFixture(t, 50*time.Millisecond)
@@ -735,7 +737,7 @@ func TestAProbeOfTheBreakerAsksTheBatchOnce(t *testing.T) {
 			assert.Equal(t, tc.probe, f.calls.Load()-before, "the probe's requests")
 			assert.Equal(t, 64, pass.Sent)
 			assert.Zero(t, pass.Embedded+pass.Failed, "nothing stored, nothing asked alone")
-			assert.NotEmpty(t, f.svc.ProviderFailure(), "the status keeps the class of the pass's end")
+			assert.Equal(t, tc.class, f.svc.ProviderFailure(), "the status keeps the class of the pass's end")
 			st := f.svc.Embeddings()
 			assert.Equal(t, breakerOpen, st.Breaker, "the batch's error opens the breaker again")
 			assert.EqualValues(t, 4, st.Failures)
@@ -759,4 +761,56 @@ func TestAProbeOfTheBreakerAsksTheBatchOnce(t *testing.T) {
 			t.Logf("the closed breaker's batch under a provider that fails by %s: %d requests", tc.name, f.calls.Load()-before)
 		})
 	}
+}
+
+// A probe answered with a refusal that is not the provider's down — a 400, a chunk the model would not take — is
+// the provider answering: the outage is over, the breaker stands closed, and the next pass asks the batch on the
+// closed path, where the one-by-one counts the refused chunks while the pass goes on. The refused chunks stay
+// pending, and nothing is blocked behind them.
+func TestAProbeAnsweredWithARefusalReleasesTheBreaker(t *testing.T) {
+	f := newBreakerFixture(t, 50*time.Millisecond)
+	// Sixty-four chunks waiting for the pass, one concept's: written as without a provider.
+	provider := f.svc.embed
+	f.svc.embed = nil
+	var body strings.Builder
+	body.WriteString("---\ntype: Note\ntitle: Wide\n---\n")
+	for range 64 {
+		body.WriteString(paragraph(t, "") + "\n")
+	}
+	_, _, err := f.svc.PutConcept(t.Context(), f.writer, "kb", "wide", body.String())
+	require.NoError(t, err)
+	f.svc.embed = provider
+	pending, err := f.svc.PendingChunks(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 64, pending)
+
+	// One failure of the provider's down opens the breaker, and the pause passes on the clock.
+	f.status.Store(int64(http.StatusServiceUnavailable))
+	_, _ = f.search(t)
+	require.Equal(t, breakerOpen, f.svc.Embeddings().Breaker)
+	f.clock.Add(providerPause.Nanoseconds())
+
+	// The pass is the probe: the batch asked once, refused with a 400 — not down. The pass ends with the
+	// batch's error and the breaker stands closed: the next ask is no probe.
+	f.status.Store(http.StatusBadRequest)
+	before := f.calls.Load()
+	pass, err := f.svc.IndexPass(t.Context(), 64)
+	require.Error(t, err, "the refused batch ends the probe's step")
+	assert.Equal(t, int64(1), f.calls.Load()-before, "the probe's one request")
+	assert.Equal(t, 64, pass.Sent)
+	assert.Equal(t, embed.ClassRefused, f.svc.ProviderFailure(), "the status keeps the class of the pass's end")
+	st := f.svc.Embeddings()
+	assert.Equal(t, breakerClosed, st.Breaker, "a refusal that is not down is the provider answering: the outage is over")
+	assert.Zero(t, st.Failures)
+	pending, err = f.svc.PendingChunks(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 64, pending, "the batch stays pending")
+
+	// The next pass asks on the closed path: the batch, then the chunks one by one, each refused — and
+	// the breaker stays closed, a 400 opening nothing.
+	before = f.calls.Load()
+	_, err = f.svc.IndexPass(t.Context(), 64)
+	require.Error(t, err)
+	assert.Equal(t, int64(1+indexProbe), f.calls.Load()-before, "the closed path: the batch and the one-by-one")
+	assert.Equal(t, breakerClosed, f.svc.Embeddings().Breaker)
 }

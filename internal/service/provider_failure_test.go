@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,6 +105,19 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	assert.Equal(t, 1, cut.Failed, "the chunk refused alone before the cut is counted")
 	assert.Equal(t, embed.ClassUnauthorized, cut.class())
 	assert.Equal(t, embed.ClassUnauthorized, svc.ProviderFailure(), "a refusal the pass made before the cut is kept: the earlier class is not stale")
+
+	// A probe the caller cut short: the breaker open and its pause over, the pass's one batch is the probe —
+	// the cut is no verdict of the provider's, the state stands as it was, and what was kept stays.
+	provider.Class, provider.refusals, provider.cut = "", 0, true
+	b := svc.breakers()
+	b.failures.Store(1)
+	b.last.Store(time.Now().Add(-2 * providerPause).UnixNano())
+	ctx, cancel = context.WithCancel(t.Context())
+	provider.cancel = cancel
+	_, err = svc.IndexPass(ctx, 10)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, embed.ClassUnauthorized, svc.ProviderFailure(), "a probe the caller cut short keeps what was kept")
+	assert.Equal(t, breakerOpen, svc.Embeddings().Breaker, "the cut is no verdict: the breaker stands as it was")
 }
 
 // A pass that stores what it takes and refuses one chunk did not fail — its error is nil — and
