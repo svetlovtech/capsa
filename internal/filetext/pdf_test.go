@@ -95,6 +95,29 @@ func TestAPDFReaderIsBounded(t *testing.T) {
 	assert.NotContains(t, err.Error(), "late")
 }
 
+// The reader inherits the least environment: the six names of readerEnv and
+// none of the server's secrets. The command is a script of the test's own that
+// writes its environment to a file; the text it prints is not read beyond
+// seeing it come.
+func TestThePDFReaderInheritsTheLeastEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "env.txt")
+	script := "#!/bin/sh\nenv > " + seen + "\nprintf 'read'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "reader"), []byte(script), 0o755))
+	t.Setenv("CAPSA_DATABASE_URL", "a-made-up-value-for-the-test")
+	t.Setenv("CAPSA_ADMIN_PASSWORD", "a-made-up-value-for-the-test")
+
+	res, err := readPDFBytes(t, Options{PDFCommand: []string{filepath.Join(dir, "reader")}}, aPDF)
+	require.NoError(t, err)
+	assert.Equal(t, "read", res.Text)
+
+	env, err := os.ReadFile(seen)
+	require.NoError(t, err)
+	assert.NotContains(t, string(env), "CAPSA_DATABASE_URL", "the server's secrets do not reach the reader")
+	assert.NotContains(t, string(env), "CAPSA_ADMIN_PASSWORD")
+	assert.Contains(t, string(env), "PATH=", "the reader keeps the names it needs")
+}
+
 // Without a command a PDF is read by pdftotext when it is on the path, and
 // otherwise said so.
 func TestPDFWithoutACommand(t *testing.T) {
