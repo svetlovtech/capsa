@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store/postgres"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // `capsa backup` and `capsa restore`: the manifest on stdout and nothing of the address in it, the file and its
@@ -35,6 +40,7 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	m := mustJSON(t, out)
 	assert.Equal(t, float64(2), m["format"])
+	assert.Equal(t, fileDigestOf(t, archive), m["sha256"], "the field is the digest of the file as the operator holds it")
 	assert.Regexp(t, `^[0-9a-f]{64}$`, m["sha256"])
 	assert.Greater(t, m["rows"], float64(0))
 	assert.NotEmpty(t, m["capsa"].(map[string]any)["version"], "the capsa that made it")
@@ -86,12 +92,18 @@ func TestBackupAndRestoreCommands(t *testing.T) {
 	assert.NotContains(t, out.stderr, dsnPassword)
 	assert.Equal(t, []string{"capsa.bak"}, entryNames(t, dir))
 
-	// Restore: into an empty database, and the archive's manifest is the answer.
+	// Restore: into an empty database, and the archive's manifest is the answer — with the digest the archive
+	// carries inside, not the file's own that backup answered. No digest was given, and the answer says so once.
 	to := extendedDatabase(t)
 	t.Setenv(envDatabaseURL, to.URL)
 	code, out = runArgs(t, "restore", archive)
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Equal(t, m, mustJSON(t, out))
+	inside := mustJSON(t, out)
+	asCarried := maps.Clone(m)
+	asCarried["sha256"] = inside["sha256"]
+	assert.Equal(t, asCarried, inside)
+	assert.NotEqual(t, m["sha256"], inside["sha256"], "the two digests are different kinds")
+	assert.Equal(t, 1, strings.Count(out.stderr, "no digest"))
 
 	// Again: the database is not empty, and nothing is written.
 	code, out = runArgs(t, "restore", archive)
@@ -180,10 +192,101 @@ func TestBackupAndRestoreCommandsWithABaseInItsOwnDatabase(t *testing.T) {
 	t.Setenv(envDatabaseURL, to.URL)
 	code, out = runArgs(t, "restore", archive)
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Equal(t, m, mustJSON(t, out))
+	inside := mustJSON(t, out)
+	asCarried := maps.Clone(m)
+	asCarried["sha256"] = inside["sha256"]
+	assert.Equal(t, asCarried, inside)
 	code, out = runArgs(t, "export", "--dir", b, "--slug", "smoke")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, treeOf(t, a), treeOf(t, b))
+}
+
+// `capsa restore --sha256` sums the archive's bytes before anything is read: the digest backup answered loads,
+// one that names another archive is refused with nothing written, so is a file a byte of which changed, and a
+// value that is not 64 lower-case hex characters is a usage error. A refused restore writes nothing: the target's
+// tables are counted before and after.
+func TestRestoreTakesTheDigestOfTheArchive(t *testing.T) {
+	clearSettings(t)
+	t.Setenv("CAPSA_DATABASE_PER_BASE", "off")
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	from := extendedDatabase(t)
+	t.Setenv(envDatabaseURL, from.URL)
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "capsa.bak")
+	code, out = runArgs(t, "backup", "--out", archive)
+	require.Equal(t, exitOK, code, out.stderr)
+	given := mustJSON(t, out)["sha256"].(string)
+	assert.Equal(t, fileDigestOf(t, archive), given)
+
+	// Another archive: the store grew, so its digest differs.
+	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke-two")
+	require.Equal(t, exitOK, code, out.stderr)
+	other := filepath.Join(dir, "other.bak")
+	code, out = runArgs(t, "backup", "--out", other)
+	require.Equal(t, exitOK, code, out.stderr)
+	otherDigest := mustJSON(t, out)["sha256"].(string)
+	assert.NotEqual(t, given, otherDigest)
+
+	// The digest of the other archive: refused with one line, nothing read, nothing written.
+	to := extendedDatabase(t)
+	t.Setenv(envDatabaseURL, to.URL)
+	assert.Equal(t, 0, tablesOf(t, to), "the target stands empty")
+	code, out = runArgs(t, "restore", archive, "--sha256", otherDigest)
+	assert.Equal(t, exitFail, code)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "--sha256")
+	assert.Contains(t, out.stderr, otherDigest[:8], "the first eight characters name the digest")
+	assert.NotContains(t, out.stderr, otherDigest[8:], "no digest beyond its first eight characters")
+	assert.NotContains(t, out.stderr, given[8:])
+	assert.Equal(t, 0, tablesOf(t, to), "nothing is written")
+
+	// One byte of the archive changed: refused on the digest that was right.
+	was, err := os.ReadFile(archive)
+	require.NoError(t, err)
+	was[len(was)-1] ^= 0xff
+	tampered := filepath.Join(dir, "tampered.bak")
+	require.NoError(t, os.WriteFile(tampered, was, 0o600))
+	code, out = runArgs(t, "restore", tampered, "--sha256", given)
+	assert.Equal(t, exitFail, code)
+	assert.NotContains(t, out.stderr, fileDigestOf(t, tampered)[8:])
+	assert.Equal(t, 0, tablesOf(t, to), "nothing is written")
+
+	// A value that is not the pattern, an empty one supplied as it stands: a usage error.
+	code, out = runArgs(t, "restore", archive, "--sha256", "ABCDEF01")
+	assert.Equal(t, exitUsage, code)
+	assert.Empty(t, out.stdout)
+	code, out = runArgs(t, "restore", archive, "--sha256", "")
+	assert.Equal(t, exitUsage, code, "an empty value given is not the flag omitted")
+	assert.Empty(t, out.stdout)
+
+	// The digest backup answered loads.
+	code, out = runArgs(t, "restore", archive, "--sha256", given)
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.NotContains(t, out.stderr, "no digest")
+}
+
+// fileDigestOf is the SHA-256 of a file's bytes, as the operator holds the file.
+func fileDigestOf(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// tablesOf is the count of the tables a database of the tests holds: zero is an empty one, and a refused restore
+// leaves it.
+func tablesOf(t *testing.T, pg *testdb.PG) int {
+	t.Helper()
+	var n int
+	require.NoError(t, pg.DB(t).QueryRowContext(t.Context(),
+		`SELECT count(*) FROM information_schema.tables
+		WHERE table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`).Scan(&n))
+	return n
 }
 
 // databaseOf is the address of another database on the server of the address given.

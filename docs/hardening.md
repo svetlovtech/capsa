@@ -312,7 +312,9 @@ capsa does not carry or whose file changed, or a table no migration of the ledge
 command prints the manifest — the capsa that made
 the archive, the count of every table and the digest of the data. Without `--out` the file is
 `capsa-<UTC stamp>.bak` in the working directory; a file that stands is refused unless `--yes`
-replaces it.
+replaces it. The answer's `sha256` field is the digest of the archive file over its bytes as written: take it
+from the machine that made the archive, keep it apart from the file, encrypt the file with the operator's tool,
+and name it at `capsa restore --sha256`, which refuses a file whose bytes differ before anything is read.
 
 To restore, point the configuration at empty databases with the two extensions installed —
 `vector` and `pg_textsearch`, which `capsa doctor` checks — and name the file:
