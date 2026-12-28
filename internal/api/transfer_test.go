@@ -262,7 +262,7 @@ func importRow(t *testing.T, f *v1Fix, slug string) store.Change {
 	for {
 		page, err := f.svc.Changes(t.Context(), tok, &cursor, slug, service.MaxChangesLimit)
 		require.NoError(t, err)
-		for _, ch := range page.Changes {
+		for _, ch := range page.Changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 			if ch.Kind == "bundle.import" {
 				assert.Empty(t, ch.Path, "the row names no path: never the temporary directory")
 				return ch

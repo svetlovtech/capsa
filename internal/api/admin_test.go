@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +37,7 @@ func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 // (search answers through the full-text index), and mints an admin token.
 func adminOver(t *testing.T, st store.Store) (*service.Service, http.Handler, string) {
 	t.Helper()
-	svc := service.New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(st, nil, slog.New(slog.DiscardHandler), service.Config{})
 	storesOf[svc] = st
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
@@ -477,7 +476,7 @@ func TestAdminSearchPlayground(t *testing.T) {
 func TestAdminSearchRerankSwitches(t *testing.T) {
 	st := teststore.Store(t)
 	fake := embedtest.NewFake(store.VectorDim)
-	off := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}})
+	off := service.New(st, fake, slog.New(slog.DiscardHandler), service.Config{Reranker: &stubReranker{}})
 	admin, _, err := off.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	tok, err := off.Tokens().Authenticate(t.Context(), admin)
@@ -487,8 +486,8 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 	// Two concepts, both found: the reranker is asked only when a leg answers more than one hit.
 	_, _, err = off.PutConcept(t.Context(), tok, slugOps, pathRollback, "---\ntype: How-to\n---\nCanary rollback second\n")
 	require.NoError(t, err)
-	words := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankWords: true})
-	plain := service.New(st, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	words := service.New(st, fake, slog.New(slog.DiscardHandler), service.Config{Reranker: &stubReranker{}, RerankWords: true})
+	plain := service.New(st, fake, slog.New(slog.DiscardHandler), service.Config{})
 
 	status := func(svc *service.Service) map[string]any {
 		h := http.NewServeMux()
@@ -523,7 +522,7 @@ func TestAdminSearchRerankSwitches(t *testing.T) {
 // list's own, core alone — in the order the README documents them, which is not the parsed list's.
 func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 	st := teststore.Store(t)
-	plain := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	admin, _, err := plain.Tokens().CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	for _, c := range []struct{ variable, want string }{
@@ -534,7 +533,7 @@ func TestAdminStatusNamesTheToolGroups(t *testing.T) {
 	} {
 		groups, err := plugin.ParseGroups(c.variable)
 		require.NoError(t, err)
-		svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Tools: groups})
+		svc := service.New(st, embedtest.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{Tools: groups})
 		h := http.NewServeMux()
 		NewHandler(svc).Register(h)
 		r := call(t, h, methodGET, "/api/admin/status", admin, "")

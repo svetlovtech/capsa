@@ -78,7 +78,7 @@ const writeAttempts = 4
 // The bundle is a stored one or a draft the request creates: a refused write leaves no empty bundle behind.
 // The store is the base's (storeOf, on the row the write's bundle resolved to): a base in a database of its
 // own is written there, and the registry that names the database stays the home's.
-func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
+func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) { //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 	var res store.UpsertConceptResult
 	b, known, knownNow, err := s.resolveWrite(ctx, tok, slug, o)
 	if err != nil {
@@ -148,7 +148,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 
 // resolveWrite is the bundle a write goes into, and what the caller read of the path: the bundle and
 // the read it hands (o.resolved), else the bundle looked up for a write.
-func (s *Service) resolveWrite(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) {
+func (s *Service) resolveWrite(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) { //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 	if r := o.resolved; r != nil {
 		b, known, knownNow = r.bundle, r.stored, r.read
 	}

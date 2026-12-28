@@ -494,7 +494,7 @@ type catalogKeptFile struct {
 }
 
 // cell is the profile's cell of the file, or nil.
-func (f catalogKeptFile) cell(set, profile string) *catalogCell {
+func (f catalogKeptFile) cell(set, profile string) *catalogCell { //nolint:gocritic // hugeParam: the test's kept file by value: read, never written through
 	for i := range f.Cells {
 		if f.Cells[i].Set == set && f.Cells[i].Profile == profile {
 			return &f.Cells[i]
@@ -516,7 +516,7 @@ type catalogCell struct {
 // encodeKept writes the kept file: a number a line, and a cell's tools_list
 // on a line of its own, compact — a change to the catalog is two lines of a
 // pull request's diff.
-func encodeKept(f catalogKeptFile) ([]byte, error) {
+func encodeKept(f catalogKeptFile) ([]byte, error) { //nolint:gocritic // hugeParam: the test's kept file by value: read, never written through
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "{\n  \"instructions_bytes\": %d,\n  \"instructions\": ", f.InstructionsBytes)
 	instructions, err := json.Marshal(f.Instructions)

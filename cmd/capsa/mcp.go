@@ -90,7 +90,7 @@ func newMCPCmd(c *cli) *cobra.Command {
 		// The door is read as `capsa import` and `capsa export` read it (throughDoor): the environment
 		// before any file. With no server named anywhere the answer is the bridge's own — nothing named
 		// at all and a database named alike — before stdin is read.
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			var err error
 			plan, err = c.throughDoor(func() error { return c.load() })
 			if !plan.environment && c.cfg.ServerURL == "" {

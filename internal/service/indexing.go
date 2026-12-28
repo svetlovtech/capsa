@@ -177,7 +177,7 @@ func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 }
 
 // add sums another step's outcome into r.
-func (r *IndexResult) add(o IndexResult) {
+func (r *IndexResult) add(o IndexResult) { //nolint:gocritic // hugeParam: an IndexResult travels by value, summed as it is
 	r.Sent += o.Sent
 	r.Embedded += o.Embedded
 	r.AnotherWidth += o.AnotherWidth
@@ -255,7 +255,7 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 // rememberPass keeps what a finished pass's first failure was — its class, never its message: the
 // status answers it (ProviderFailure) until a pass embeds everything it tries. A pass the caller cut
 // short is not finished, unless it refused a chunk before the cut; nor is one the breaker refused.
-func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) {
+func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) { //nolint:gocritic // hugeParam: an IndexResult travels by value, summed as it is
 	class := pass.class()
 	if _, refused := errors.AsType[*breakerError](err); refused {
 		return

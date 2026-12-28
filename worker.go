@@ -190,8 +190,9 @@ func (s *server) allPasses(first bool) []workerPass {
 		list = append(list, start...)
 		list = append(list, workerPass{Name: "note-no-user", Bound: passBound, Run: s.noteNoUser})
 	}
-	list = append(list, workerPass{Name: "make-normalised-words", Bound: passBound, Run: s.normOnce})
-	list = append(list, workerPass{Name: "move-blobs", Bound: passBound, Run: s.blobsOnce})
+	list = append(list,
+		workerPass{Name: "make-normalised-words", Bound: passBound, Run: s.normOnce},
+		workerPass{Name: "move-blobs", Bound: passBound, Run: s.blobsOnce})
 	if s.embed != nil {
 		list = append(list, workerPass{Name: "index", Bound: indexBound, Run: s.indexOnce})
 	}

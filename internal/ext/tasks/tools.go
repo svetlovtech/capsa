@@ -303,7 +303,7 @@ func (t *tools) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in tas
 	return nil, out, nil
 }
 
-func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskListInput) (*gomcp.CallToolResult, taskListOutput, error) {
+func (t *tools) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskListInput) (*gomcp.CallToolResult, taskListOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out taskListOutput
 	tok, res := t.door.RequireScope(ctx, mcp.ScopeRead)
 	if res != nil {

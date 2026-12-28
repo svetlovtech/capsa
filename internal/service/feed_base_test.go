@@ -48,7 +48,7 @@ func ownBase(t *testing.T, slug string) (svc *Service, home store.Store, dsn str
 // ownPaths are the paths of a page's rows, in the page's order.
 func ownPaths(page *ChangePage) []string {
 	out := make([]string, 0, len(page.Changes))
-	for _, c := range page.Changes {
+	for _, c := range page.Changes { //nolint:gocritic // rangeValCopy: a page's rows read by value, 136 bytes a row; the loop writes through none
 		out = append(out, c.Path)
 	}
 	return out

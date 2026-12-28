@@ -82,7 +82,7 @@ func (s *attachSource) close() { _ = s.body.Close() }
 // a Document is made — service.PutFile, the door's — or the one way an asset is, service.PutAsset. The
 // rights are asked before a path is resolved or an address is connected to; a refusal carries what to do
 // next.
-func (s *Server) attach(ctx context.Context, _ *gomcp.CallToolRequest, in attachInput) (*gomcp.CallToolResult, attachOutput, error) {
+func (s *Server) attach(ctx context.Context, _ *gomcp.CallToolRequest, in attachInput) (*gomcp.CallToolResult, attachOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out attachOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {

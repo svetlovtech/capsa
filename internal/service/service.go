@@ -125,7 +125,7 @@ const (
 const defaultRerankCandidates = 20
 
 // RerankerName is the reranker's name for the answer, "" when there is none.
-func (c Config) RerankerName() string {
+func (c Config) RerankerName() string { //nolint:gocritic // a value receiver: the Config is read, and 272 bytes are no pointer to keep
 	if c.Reranker == nil {
 		return ""
 	}

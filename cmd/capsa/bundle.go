@@ -311,7 +311,7 @@ func embedAfterImport(cmd *cobra.Command, svc *service.Service, slug string) (se
 }
 
 // noteRefused names the chunks the provider refused on stderr — identifiers, never a text.
-func noteRefused(w io.Writer, r service.IndexResult) {
+func noteRefused(w io.Writer, r service.IndexResult) { //nolint:gocritic // hugeParam: an IndexResult read once as it is printed; a pointer would add a nil to a count
 	if r.Failed > 0 {
 		_, _ = fmt.Fprintf(w, "%d chunk(s) the provider refused, each tried alone, stay pending, in %s\n", r.Failed, strings.Join(r.FailedPaths, ", "))
 	}

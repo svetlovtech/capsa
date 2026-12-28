@@ -82,6 +82,22 @@ func rangeOf(n, to int) (after, before time.Time) {
 	return datedBase.Add(datedShare(0, n)), datedBase.Add(datedShare(to, n) - time.Millisecond)
 }
 
+// rangeBounds tells the driver whose range it runs.
+type rangeBounds struct {
+	// noun is the range's name in the subtests: "created" or "updated".
+	noun string
+	// sinceLabel is the one-bound case's verb: "written" or "changed".
+	sinceLabel string
+	// set writes the suite's two bounds on a filter.
+	set func(f *store.Filter, after, before time.Time)
+	// get reads the suite's two bounds off a filter.
+	get func(f *store.Filter) (after, before time.Time)
+	// ordered pins, as the created suite does, that both modes rank the litter
+	// in the order of its paths, a path's two bundles the older concept first,
+	// and that a concept on a bound's own instant is kept.
+	ordered bool
+}
+
 // keptBy reports whether the range on f keeps concept i of a litter of n.
 func (b rangeBounds) keptBy(i, n int, f *store.Filter) bool {
 	at := datedAt(i, n)
@@ -113,22 +129,6 @@ func datedModes(t *testing.T, r store.Store) []struct {
 			return r.SearchFTS(t.Context(), "строка номер", f, limit)
 		}},
 	}
-}
-
-// rangeBounds tells the driver whose range it runs.
-type rangeBounds struct {
-	// noun is the range's name in the subtests: "created" or "updated".
-	noun string
-	// sinceLabel is the one-bound case's verb: "written" or "changed".
-	sinceLabel string
-	// set writes the suite's two bounds on a filter.
-	set func(f *store.Filter, after, before time.Time)
-	// get reads the suite's two bounds off a filter.
-	get func(f *store.Filter) (after, before time.Time)
-	// ordered pins, as the created suite does, that both modes rank the litter
-	// in the order of its paths, a path's two bundles the older concept first,
-	// and that a concept on a bound's own instant is kept.
-	ordered bool
 }
 
 // runRangeSuite is the range suite's body, written once.

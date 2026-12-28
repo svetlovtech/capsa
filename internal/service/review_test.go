@@ -3,7 +3,6 @@ package service
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"path"
 	"strings"
@@ -312,7 +311,7 @@ func TestReviewPriorLinkIsTheRevisionOwn(t *testing.T) {
 func aReviewBase(t *testing.T) (svc *Service, admin, reader *store.Token) {
 	t.Helper()
 	st := teststore.Store(t)
-	svc = New(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc = New(st, nil, slog.New(slog.DiscardHandler), Config{})
 	svc.now = func() time.Time { return time.Now().Add(time.Hour) } // an hour ahead of the clock: every age is 0 days
 	admin = token(t, svc, store.ScopeAdmin)
 	reader = token(t, svc, store.ScopeRead)

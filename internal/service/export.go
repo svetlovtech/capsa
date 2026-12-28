@@ -59,7 +59,7 @@ type dirExport struct {
 	root *os.Root
 }
 
-func (d *dirExport) file(c store.ConceptContent) error {
+func (d *dirExport) file(c store.ConceptContent) error { //nolint:gocritic // exportSink's signature: one walk feeds every sink alike
 	_, err := writeConceptFile(d.root, c, false)
 	return err
 }
@@ -88,7 +88,7 @@ func (e *streamExport) source(sum string, meta *store.BlobMeta, r io.Reader) err
 	return nil
 }
 
-func (e *streamExport) file(c store.ConceptContent) error {
+func (e *streamExport) file(c store.ConceptContent) error { //nolint:gocritic // exportSink's signature: one walk feeds every sink alike
 	content, err := contentAsExported(c)
 	if err != nil {
 		return fmt.Errorf("export %s: %w", c.Path, err)
@@ -231,7 +231,7 @@ func (s *Service) exportWholeTo(ctx context.Context, repo store.Store, b *store.
 // contentAsExported is a concept's file as an export writes it: a task carries its rank as
 // x-capsa-rank — on every task, also one whose rank is the default: else a round trip moves it
 // behind its explicitly ranked neighbours.
-func contentAsExported(r store.ConceptContent) (string, error) {
+func contentAsExported(r store.ConceptContent) (string, error) { //nolint:gocritic // hugeParam: a ConceptContent by value, as exportSink takes it
 	if r.Rank == nil {
 		return r.Content, nil
 	}
@@ -241,7 +241,7 @@ func contentAsExported(r store.ConceptContent) (string, error) {
 // writeConceptFile writes a concept's file under root, through the directories its path needs.
 // With changedOnly, a file that is already there with the same bytes is left alone — its time of
 // modification stays, so a folder under git shows no difference. It says whether a file was written.
-func writeConceptFile(root *os.Root, r store.ConceptContent, changedOnly bool) (bool, error) {
+func writeConceptFile(root *os.Root, r store.ConceptContent, changedOnly bool) (bool, error) { //nolint:gocritic // hugeParam: a ConceptContent by value, as exportSink takes it
 	rel := r.Path + ".md"
 	content, err := contentAsExported(r)
 	if err != nil {
@@ -357,7 +357,7 @@ var indexBrackets = strings.NewReplacer("[", `\[`, "]", `\]`, "\r", " ", "\n", "
 
 // indexLinkText is what a concept is called in the generated index.md: its frontmatter `title`, else
 // the last segment of its path — the same title the concept is stored under. A file that does not parse keeps its name.
-func indexLinkText(r store.ConceptContent) string {
+func indexLinkText(r store.ConceptContent) string { //nolint:gocritic // hugeParam: a ConceptContent by value, as exportSink takes it
 	title := ""
 	if c, err := okf.ParseConcept(r.Path, path.Dir(r.Path), []byte(r.Content)); err == nil {
 		title = strings.TrimSpace(c.Title)
@@ -526,7 +526,7 @@ type deltaExport struct {
 
 // file writes a concept's file as it is stored, unless the one there has
 // the same bytes, and counts it among the written.
-func (e *deltaExport) file(c store.ConceptContent) error {
+func (e *deltaExport) file(c store.ConceptContent) error { //nolint:gocritic // exportSink's signature: one walk feeds every sink alike
 	wrote, err := writeConceptFile(e.root, c, true)
 	if err != nil {
 		return fmt.Errorf("export bundle: %w", err)

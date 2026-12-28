@@ -100,7 +100,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 		Use:   "add",
 		Short: "Make a user of the console; the password is asked twice, or read with --password-stdin",
 		Args:  cobra.NoArgs,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// A wrong invocation is answered before any configuration is read.
 			if login == "" {
 				return usagef("user add needs --login")

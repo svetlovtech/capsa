@@ -18,7 +18,7 @@ import (
 // with its dependencies, the ones not done yet, whether it is ready, and the
 // lease when one is live. A task is not current knowledge, so memory_list
 // never shows it; this is its listing.
-func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) ([]TaskView, string, error) {
+func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) ([]TaskView, string, error) { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, "", err
@@ -226,7 +226,7 @@ func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, liv
 }
 
 // validateTaskFilter refuses a status outside the vocabulary and a prefix or cursor that cannot be a path.
-func validateTaskFilter(in TaskFilter) error {
+func validateTaskFilter(in TaskFilter) error { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
 	if in.Status != "" && in.Status != taskFilterAll && !okf.IsTaskStatus(in.Status) {
 		return fmt.Errorf("%w: unknown status %q", ErrInvalidTask, in.Status)
 	}

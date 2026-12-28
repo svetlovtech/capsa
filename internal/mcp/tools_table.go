@@ -44,7 +44,7 @@ type ToolGroup interface{ Tools(door Door) []ToolLine }
 // gated is a tool's row of the table: the table's data and the handler. This is the one place
 // the handler's two type parameters are named — once a tool: addTool takes them, so the row's
 // registration is a closure that keeps them, the tool and the handler, and nothing of its own.
-func gated[In, Out any](row toolLine, h gomcp.ToolHandlerFor[In, Out]) toolLine {
+func gated[In, Out any](row toolLine, h gomcp.ToolHandlerFor[In, Out]) toolLine { //nolint:revive // the core's twin of Gated, the plugin's door: one row made two ways, and a third word would say less
 	row.register = func(order *[]string, bounds argumentBounds, sdk *gomcp.Server) {
 		addTool(order, bounds, sdk, row.tool, h)
 	}

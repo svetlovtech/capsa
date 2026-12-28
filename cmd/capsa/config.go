@@ -380,7 +380,7 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 		Use:   "export",
 		Short: "Write the shared settings as an env file for another machine",
 		Args:  cobra.NoArgs,
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			// A wrong invocation is answered before any configuration is read.
 			if err := exportUsage(format, out, redact, force); err != nil {
 				return err

@@ -34,7 +34,7 @@ func newServiceFixture(t *testing.T) serviceFixture {
 	return newServiceFixtureIn(t, "kb", Config{})
 }
 
-func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
+func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture { //nolint:gocritic // hugeParam: a fixture's Config by value: the test's own copy
 	t.Helper()
 	st, db, _ := teststore.StoreOnDB(t)
 	return serviceFixture{svc: New(st, nil, slog.New(slog.DiscardHandler), cfg), repo: st, db: db, slug: slug}
