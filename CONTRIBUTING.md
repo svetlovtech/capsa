@@ -151,7 +151,9 @@ closes on merge.
      detector needs cgo; Linux under `-race` is the `test` job — the one
      exception AGENTS.md's rule 8 names; what needs a server, or what cannot
      stand on that system's filesystem, skips there and is counted, never
-     passed): the runner names the test — make it skip by what it calls, or
+     passed; Go is set up there without the build cache — a restore hung the
+     macOS leg twice in one night of 2026-12-28, so the legs build cold on
+     each run): the runner names the test — make it skip by what it calls, or
      move it to a package that needs a server.
    - `smoke` — the binary built and run end to end against a throwaway
      container (`scripts/smoke.sh`): run `make smoke`.
