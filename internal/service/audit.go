@@ -18,14 +18,18 @@ import (
 // about a run whose every change already has its own row: the summary of a
 // lint fix (bundle.lint_fix). Such a row is best-effort: the run stands, and
 // a failed row is logged. The row holds identifiers only, and so does the
-// log line. It runs without the caller's cancellation. The store is given: the base's own, when the run's rows
-// stand in the database of the base.
+// log line. It runs without the caller's cancellation and is bounded as the journal's row is
+// (journalWriteTimeout): a statement that waits holds a fourth of a database's pool, and a context that runs
+// out is the error the line says. The store is given: the base's own, when the run's rows stand in the
+// database of the base.
 func (s *Service) auditNote(ctx context.Context, repo store.AuditLog, tokenID, actor, action, bundleID, conceptPath string, detail any) {
 	var raw json.RawMessage
 	if detail != nil {
 		raw, _ = json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
 	}
-	err := repo.Audit(context.WithoutCancel(ctx), tokenID, actor, action, bundleID, conceptPath, raw)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), journalWriteTimeout)
+	defer cancel()
+	err := repo.Audit(ctx, tokenID, actor, action, bundleID, conceptPath, raw)
 	if err != nil {
 		s.logger.Warn("capsa: audit row not written; the write stands", "action", action, "bundle", bundleID,
 			"path", conceptPath, "error", auditFailure(err))

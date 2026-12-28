@@ -16,10 +16,11 @@ import (
 // made after the call's work is done and never fails the call: its wait is bounded, and a row that is not
 // written is counted and said at debug.
 
-// journalWriteTimeout bounds one write the journal makes — a row, and a token's last use. The write stands
-// outside the call's own transaction, on a context the call's end does not cancel, and a store that is slow
-// holds the call this long at most.
-const journalWriteTimeout = 2 * time.Second
+// journalWriteTimeout bounds one write the journal makes — a row, and a token's last use — and the
+// best-effort audit row, the same concern (auditNote, Audit). The write stands outside the call's own
+// transaction, on a context the call's end does not cancel, and a store that is slow holds the call this long
+// at most. A variable, because the tests shorten it.
+var journalWriteTimeout = 2 * time.Second
 
 // tokenUseInterval is how often a token's last use is written: on its first authenticated call, then at most
 // one write a minute for a token, however many calls it makes.
