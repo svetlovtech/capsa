@@ -19,7 +19,8 @@ import (
 // rerankStage lets the reranker order the best candidates before anything is cut to the limit; its
 // scores replace the leg's, which are kept by the chunk they belong to. It runs when the request and
 // the switch of the mode that answered agree it does (rerankWanted). When the reranker fails, the
-// order stands and the answer says so.
+// order stands and the answer says so; while the reranker's breaker stands open it is not asked, and
+// the answer says that instead.
 func (s *search) rerankStage(ctx context.Context, text string, st *searchState, q *Query, limit int) {
 	// The reranker judges the vectors' candidates: an answer of the nearest words is its own order.
 	if st.similar || !s.rerankWanted(st.mode, q) || len(st.hits) <= 1 {
@@ -29,7 +30,15 @@ func (s *search) rerankStage(ctx context.Context, text string, st *searchState, 
 	for i := range st.hits {
 		st.before[keyOf(&st.hits[i])] = st.hits[i].Score
 	}
+	// The reranker's breaker stands over its call as the embeddings' over the provider's: open, the reranker is not
+	// asked, the leg's order answers at once and the reason is the pause's.
+	ctx, skip := s.rerankBreaker.ask(ctx)
+	if skip != nil {
+		st.fallback, st.fallbackClass = skip.Error(), fallbackRerankerSkipped
+		return
+	}
 	reranked, err := s.rerank(ctx, text, st.hits, limit)
+	s.rerankBreaker.record(err)
 	if err != nil {
 		st.fallback, st.fallbackClass = "reranker failed: "+shortErr(err), fallbackRerankerFailed
 		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)

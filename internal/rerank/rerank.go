@@ -229,10 +229,16 @@ func (h *httpProvider) exchange(ctx context.Context, query string, texts []strin
 		return nil, &exchangeError{err: err, timeout: timedOut(err)}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("rerank: status %d", resp.StatusCode)
+		return nil, &statusError{status: resp.StatusCode}
 	}
 	return raw, nil
 }
+
+// statusError is an HTTP failure of the rerank route; its text is the status alone — never a byte of the answer,
+// which may echo the texts or the key it was sent.
+type statusError struct{ status int }
+
+func (e *statusError) Error() string { return fmt.Sprintf("rerank: status %d", e.status) }
 
 // exchangeError is an exchange that did not complete. Its text is a class, since the error it wraps carries the
 // address whole; Unwrap keeps the cause for errors.Is.
@@ -249,6 +255,24 @@ func (e *exchangeError) Error() string {
 }
 
 func (e *exchangeError) Unwrap() error { return e.err }
+
+// IsDown reports whether a reranker's failure is one time can change: an exchange that ran out of its time or did not
+// complete — a connection refused or dropped — or a server error, 5xx. A 4xx is not down: the same refusal comes
+// back as long as the configuration stands. A caller's cancellation is neither, and an answer of 200 capsa cannot
+// use is capsa's verdict, not the endpoint's failure.
+func IsDown(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if se, ok := errors.AsType[*statusError](err); ok {
+		return se.status >= http.StatusInternalServerError
+	}
+	if timedOut(err) {
+		return true
+	}
+	_, cut := errors.AsType[*exchangeError](err)
+	return cut
+}
 
 // timedOut says whether an exchange ran out of its time: the client's own bound or a deadline in the chain.
 func timedOut(err error) bool {
