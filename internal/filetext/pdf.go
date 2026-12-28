@@ -53,6 +53,22 @@ func (r *Reader) pdfCommand() ([]string, error) {
 	return pdftotext, nil
 }
 
+// readerEnv is the environment the PDF reader is started with: six names of
+// the system — PATH, HOME, LANG, LC_ALL, LC_CTYPE and TMPDIR — in that order,
+// each only where the server holds it. A nil Env of os/exec would hand the
+// child the server's whole environment, the database's address and the
+// providers' keys among it; the reader — the operator's program or the
+// package's — is a third party to those.
+func readerEnv() []string {
+	var env []string
+	for _, name := range []string{"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"} {
+		if value := os.Getenv(name); value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	return env
+}
+
 // readPDF reads a PDF by a command: the bytes go to its standard input and its
 // text comes from its standard output, through pipes and never a shell. The
 // command has its time and its size of text. What it writes to its error stream
@@ -73,6 +89,7 @@ func readPDF(ctx context.Context, r *Reader, src *source) (*draft, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- the administrator's command, its words apart; never a shell
+	cmd.Env = readerEnv()                                 // the reader is a third party: the six names above, none of the server's secrets
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("the PDF reader cannot be started: %w", err)
