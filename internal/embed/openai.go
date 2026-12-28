@@ -234,10 +234,14 @@ func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
 }
 
 // withRetries is the attempts of one request of either path: ask is the exchange — the text's or the pictures' —
-// and want how many vectors it asked for.
+// and want how many vectors it asked for. Under OneAttempt the request is asked once, whatever the configuration.
 func (p *OpenAI) withRetries(ctx context.Context, want int, ask func() ([][]float32, error)) ([][]float32, error) {
+	attempts := p.attempts
+	if asksOnce(ctx) {
+		attempts = 1
+	}
 	var lastErr error
-	for attempt := range p.attempts {
+	for attempt := range attempts {
 		if attempt > 0 {
 			wait := retryWait(lastErr, p.backoff, attempt)
 			select {

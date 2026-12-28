@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **search** — the breaker's pause grows, a probe is one attempt, and a write's embedding asks the breaker: after a failure that time can change the embeddings provider is not asked for sixty seconds, five minutes after a second failure in a row and fifteen minutes from the third on; the one request after the pause asks it once — an attempt that fails is not tried again — and `fallback_reason` says when the provider is asked again, `embedding provider not asked: it failed <N> s ago (<the class>); asked again in <M> s`, or that the one request is with the provider now. A write's own embedding and the worker's pass ask the same breaker as a search's query: refused, the concept is stored and its chunks stay pending for the worker, and a failure on a write opens the breaker for the search beside it. `memory_health`'s `embeddings` keeps its shape.
+
 ### Changed
 
 - **internal** — the exported names that only their own package reads are unexported: 396 names in 31 packages under `internal/` and the root — 39 functions, 20 methods, 124 types, 143 constants and 71 variables (`internal/service` 153, `internal/eval` 103, `internal/store/postgres` 27, the rest from one to twelve) — the leading capital to the small letter and nothing else moved. A name another package reads or is embedded by a type it reads, a test of another package uses, a standard library's type implements through a package's own interface, a field of its receiver is spelled as, the plugin contract's page names as a plugin's own, or a linter asks a parameter of once the function is the package's alone stays exported.

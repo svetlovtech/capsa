@@ -225,7 +225,8 @@ func (q *queryVector) of(ctx context.Context, s *search, text string) ([]float32
 		if p == nil {
 			return
 		}
-		if skip := s.breakers.skip(); skip != nil {
+		ctx, skip := s.breakers.ask(ctx)
+		if skip != nil {
 			// The breaker stands open: the provider failed inside the pause, is not asked, and the words answer.
 			q.err = skip
 			return
