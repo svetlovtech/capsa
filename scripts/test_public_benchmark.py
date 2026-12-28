@@ -155,7 +155,9 @@ class IndexTest(TestCase):
 class _ScriptedArchiveServer:
     """One HTTP server on a free loopback port whose answers the test writes as a script: every request
     pops the next step — the string "cut" closes the connection without an answer, a pair of a status
-    code and a body is that answer. The paths it was asked for stay in `requests`."""
+    code and a body is that answer, and the pair "cut-body" and a body writes half of that body under
+    chunked framing and closes the connection — a cut read the client's HTTP layer answers itself.
+    The paths it was asked for stay in `requests`."""
 
     def __init__(self):
         self.script = []
@@ -171,6 +173,15 @@ class _ScriptedArchiveServer:
                 outer.requests.append(self.path)
                 step = outer.script.pop(0) if outer.script else None
                 if step == "cut":
+                    self.close_connection = True
+                    return
+                if isinstance(step, tuple) and step[0] == "cut-body":
+                    half = step[1][: len(step[1]) // 2]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(f"{len(half):x}\r\n".encode("ascii") + half + b"\r\n")
                     self.close_connection = True
                     return
                 if step is None:
@@ -202,9 +213,9 @@ class _ScriptedArchiveServer:
 
 class DownloadRetryTest(TestCase):
     """The download of `archive_for` asks again on what a bad minute of the archive server answers: a
-    connection cut without an answer and a 5xx take another attempt from a fresh partial file — the
-    waits patched to nothing here, the real ones the RETRY_DELAYS of the script; a 4xx and an archive
-    off the pinned SHA-256 answer at once, one request seen."""
+    connection cut without an answer, a 5xx and a body cut before its end take another attempt from a
+    fresh partial file — the waits patched to nothing here, the real ones the RETRY_DELAYS of the
+    script; a 4xx and an archive off the pinned SHA-256 answer at once, one request seen."""
 
     ARCHIVE = b"capsa public benchmark: a tiny archive made for the retry test\n"
 
@@ -227,6 +238,13 @@ class DownloadRetryTest(TestCase):
             made = bench.archive_for("retryset", Path(cache))
             self.assertEqual(made.read_bytes(), self.ARCHIVE)
         self.assertEqual(self.server.requests, ["/retryset.zip"] * 3)
+
+    def test_a_body_cut_before_its_end_takes_another_attempt(self):
+        self.server.script = [("cut-body", self.ARCHIVE), (200, self.ARCHIVE)]
+        with tempfile.TemporaryDirectory() as cache:
+            made = bench.archive_for("retryset", Path(cache))
+            self.assertEqual(made.read_bytes(), self.ARCHIVE)
+        self.assertEqual(self.server.requests, ["/retryset.zip"] * 2)
 
     def test_a_4xx_answers_at_once(self):
         self.server.script = [(404, b"no such set")]
