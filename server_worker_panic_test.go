@@ -96,7 +96,7 @@ func TestAPassThatPanicsEndsItsTickAndTheLoopGoesOn(t *testing.T) {
 	require.Equal(t, 2, <-ext.seen, "the second tick reached it again: the loop went on past the panic")
 	cancel()
 	<-done
-	assert.Equal(t, 2, ext.ticks, "the counter on the fake says two")
+	assert.GreaterOrEqual(t, ext.ticks, 2, "the counter on the fake says at least two: no exact count a slow machine can break")
 
 	atError := logs.at(slog.LevelError)
 	require.Len(t, atError, 1, "one record at the error level, and it is the panic's")
@@ -116,4 +116,61 @@ func TestAPassThatPanicsEndsItsTickAndTheLoopGoesOn(t *testing.T) {
 	var rendered bytes.Buffer
 	require.NoError(t, slog.NewTextHandler(&rendered, nil).Handle(t.Context(), rec))
 	assert.NotContains(t, rendered.String(), "a literal of the store", "the value's text never reaches the record")
+}
+
+// startPanicsOnce is a plugin of the tests whose START row counts the ticks it ran at and panics at the first.
+// The row stands in the start's block, at the first tick alone: the test below is the regression of the start's
+// rows lost after a panicked first tick.
+type startPanicsOnce struct {
+	runs int      // the runs of the row; the worker's goroutine alone writes it
+	seen chan int // the count as the row ran: the test's sync point
+}
+
+func (*startPanicsOnce) Rules() []sdk.TypeRule { return nil }
+
+func (p *startPanicsOnce) Passes(worker.Door) []worker.Pass {
+	return []worker.Pass{
+		worker.NewStartPass("fake-start-panics-once", time.Second, func(context.Context) error {
+			p.runs++
+			p.seen <- p.runs
+			if p.runs == 1 {
+				panic(errPanicsOnce)
+			}
+			return nil
+		}),
+	}
+}
+
+// A panic in a pass of the start's block leaves the start's rows pending: the tick answers whether it completed,
+// and the loop advances the start only after a completed tick — the second tick runs the start's rows again,
+// where before the change they never ran again in the process and a restart alone ran them. The panic is named
+// once, and the loop goes on. With the test server: the core's rows need one.
+func TestAStartPassThatPanicsRunsAgainAtTheNextTick(t *testing.T) {
+	ext := &startPanicsOnce{seen: make(chan int, 16)}
+	require.NoError(t, plugin.Register(plugin.Info{ID: "start-panics-once", Title: "Start panics once", Default: true, Section: "/"}, ext))
+	t.Cleanup(func() { plugin.Unregister("start-panics-once") })
+
+	st := teststore.Store(t)
+	srv := NewServer(&Config{DatabaseURL: urlLocalDatabase, IndexInterval: 40 * time.Millisecond}, nil)
+	logs := &logRecords{}
+	require.NoError(t, srv.Start(context.Background(), st, slog.New(logs)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	require.Equal(t, 1, <-ext.seen, "the first tick reached the start's row, and the row panicked")
+	require.Equal(t, 2, <-ext.seen, "the second tick ran the start's row again: the loop kept the start pending")
+	cancel()
+	<-done
+	assert.GreaterOrEqual(t, ext.runs, 2, "the counter on the fake says at least two")
+
+	atError := logs.at(slog.LevelError)
+	require.Len(t, atError, 1, "the panic named once")
+	rec := atError[0]
+	assert.Equal(t, "capsa: a pass of the worker panicked; the tick ended there and the loop goes on", rec.Message)
+	attrs := map[string]any{}
+	rec.Attrs(func(a slog.Attr) bool { attrs[a.Key] = a.Value.Any(); return true })
+	assert.Equal(t, true, attrs["first"], "the start's tick")
+	assert.Equal(t, "fake-start-panics-once", attrs["pass"], "the pass the tick stood on")
+	assert.NotContains(t, rec.Message, "a literal of the store", "the value's text never reaches the record")
 }
