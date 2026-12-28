@@ -40,7 +40,7 @@ func newServeCmd(c *cli) *cobra.Command {
 		Args:  cobra.NoArgs,
 		// The configuration is read here, not by the root: a server `capsa serve start` started writes to
 		// the home's log, bounded, where one at a terminal writes to the terminal.
-		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 			if err := c.load(); err != nil {
 				return err
 			}

@@ -526,13 +526,13 @@ func watchSetup(t *testing.T) *watchStand {
 func (st *watchStand) put(t *testing.T, files map[string]string) {
 	t.Helper()
 	for name, data := range files {
-		path := filepath.Join(st.dir, filepath.FromSlash(name))
+		file := filepath.Join(st.dir, filepath.FromSlash(name))
 		if data == "" {
-			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.Remove(file))
 			continue
 		}
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
+		require.NoError(t, os.WriteFile(file, []byte(data), 0o600))
 	}
 }
 
@@ -554,9 +554,9 @@ func (st *watchStand) sumOf(t *testing.T, name string) string {
 }
 
 // stateOf is the state file's content, and whether it stands.
-func stateOf(t *testing.T, path string) (watchState, bool) {
+func stateOf(t *testing.T, file string) (watchState, bool) {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
 		return watchState{}, false
 	}
