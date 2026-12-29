@@ -1060,6 +1060,9 @@ func (c *Config) validateDatabases() error {
 		if err := postgres.CheckURL(db.URL); err != nil {
 			return fmt.Errorf("%s: %q %w", envDatabases, db.Name, err)
 		}
+		if err := postgres.CheckTransport(db.URL); err != nil {
+			return fmt.Errorf("%s: %q %w", envDatabases, db.Name, err)
+		}
 	}
 	return nil
 }
@@ -1206,6 +1209,9 @@ func (c *Config) validateDoor() error {
 	}
 	if c.DatabaseURL != "" {
 		if err := postgres.CheckURL(c.DatabaseURL); err != nil {
+			return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
+		}
+		if err := postgres.CheckTransport(c.DatabaseURL); err != nil {
 			return fmt.Errorf("CAPSA_DATABASE_URL %w", err)
 		}
 	}

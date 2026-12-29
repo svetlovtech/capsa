@@ -32,7 +32,7 @@ on loopback only), so the boundary is the network and the connection string:
 
 | Where | How the data is protected |
 |---|---|
-| The database's port | On loopback or on a private network with capsa, never exposed. Where it must leave the host: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. |
+| The database's port | On loopback or on a private network with capsa, never exposed. Where the address names a host that is neither loopback, a private address nor a single-label name, the configuration refuses it without a verified transport: `sslmode=verify-full` in `CAPSA_DATABASE_URL`, or `verify-ca` over a private CA. |
 | The database's storage | The database's own — fsync on, `capsa doctor` warns when it is off — on an encrypted volume, read by the host's own users alone. |
 | Backups | A file by `capsa backup`, or a dump by `pg_dump`: the whole store — the home, the content databases and every base's database the registry names —, as sensitive as the database itself. `capsa backup` writes its file with mode `0600` — on Windows, where a mode is the read-only attribute alone, the folder's access list is its protection; keep it as the database's own disk is kept. |
 | A key that slips into a bundle | A warning: the linter names a line that looks like a secret (`CAPSA-W007`, [docs/lint.md](docs/lint.md)) and `capsa import` refuses the directory before anything is written unless `--allow-secrets` is given. |
@@ -576,8 +576,10 @@ three ways to reach `/mcp` from another machine, and a checklist at the install.
 
 - **Harden the database**: on loopback or a private network, never exposed —
   the compose file publishes its port on loopback alone, and a server of the
-  operator's own asks the role's password through `pg_hba.conf`; `sslmode=verify-full`
-  in `CAPSA_DATABASE_URL` where it must leave the host; its storage on an
+  operator's own asks the role's password through `pg_hba.conf`; the configuration
+  refuses `CAPSA_DATABASE_URL` on a host that is neither loopback, a private
+  address nor a single-label name without a verified transport — `sslmode=verify-full`,
+  or `verify-ca` over a private CA; its storage on an
   encrypted volume; backups under a key.
   [`docker-compose.yml`](docker-compose.yml) is the smallest example.
 - **The env files.** On Unix builds the file of the working directory is read

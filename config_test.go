@@ -28,6 +28,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/plugin"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/store/postgres"
 )
 
 const (
@@ -1500,12 +1501,12 @@ func TestNamedDatabasesLoad(t *testing.T) {
 	assert.Equal(t, long, cfg.Databases[0].Name)
 
 	withDatabase(t)
-	t.Setenv(envDatabases, "work=postgres://10.0.0.2:5432/work, notes-2=postgresql://u:"+dsnPassword+"@notes.internal:5432/notes , plain=postgres://127.0.0.1:5432/")
+	t.Setenv(envDatabases, "work=postgres://10.0.0.2:5432/work, notes-2=postgresql://u:"+dsnPassword+"@notes.internal:5432/notes?sslmode=verify-full , plain=postgres://127.0.0.1:5432/")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, []Database{
 		{Name: "work", URL: "postgres://10.0.0.2:5432/work"},
-		{Name: "notes-2", URL: "postgresql://u:" + dsnPassword + "@notes.internal:5432/notes"},
+		{Name: "notes-2", URL: "postgresql://u:" + dsnPassword + "@notes.internal:5432/notes?sslmode=verify-full"},
 		{Name: "plain", URL: "postgres://127.0.0.1:5432/"},
 	}, cfg.Databases, "in the order named; the spaces around an entry are cut; the address as written")
 }
@@ -1577,6 +1578,22 @@ func TestNamedDatabasesHeldByValidate(t *testing.T) {
 			assert.NotContains(t, err.Error(), "10.0.0.")
 		})
 	}
+}
+
+// The door's address on a host that is neither loopback, private nor a single-label name carries a verified
+// transport: Validate refuses the string before anything is opened, naming the setting and never the address.
+func TestValidateRefusesATransportUnverified(t *testing.T) {
+	public := "postgres://capsa@db.example.com:5432/capsa"
+	err := (&Config{DatabaseURL: public + "?sslmode=require"}).Validate()
+	require.ErrorIs(t, err, postgres.ErrTransportUnverified)
+	assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL")
+	assert.NotContains(t, err.Error(), public, "the address is not echoed: one carries a password")
+	assert.NoError(t, (&Config{DatabaseURL: public + "?sslmode=verify-full"}).Validate())
+	assert.NoError(t, (&Config{DatabaseURL: public + "?sslmode=verify-ca"}).Validate())
+
+	// The suite's own stand, and its stand with the driver's negotiation named, stand as they did.
+	assert.NoError(t, (&Config{DatabaseURL: urlLocalDatabase}).Validate())
+	assert.NoError(t, (&Config{DatabaseURL: urlLocalDatabase + "?sslmode=disable"}).Validate())
 }
 
 // A database prints its name and its address masked under every form: the address carries a password.
