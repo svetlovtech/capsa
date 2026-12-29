@@ -447,15 +447,22 @@ func zScores(hits []service.Hit, scoreOf func(*service.Hit) float64) []float64 {
 		return out
 	}
 	xs := make([]float64, len(hits))
-	sum, squares := 0.0, 0.0
+	sum := 0.0
 	for i := range hits {
 		xs[i] = scoreOf(&hits[i])
 		sum += xs[i]
-		squares += xs[i] * xs[i]
 	}
 	n := float64(len(hits))
 	mean := sum / n
-	variance := squares/n - mean*mean
+	// The variance is summed over the deviations from the mean, apart from it:
+	// the mean of the squares less the square of the mean loses a spread
+	// narrower than the rounding of the square — fifty cosines one float32
+	// step apart read as flat.
+	squares := 0.0
+	for _, x := range xs {
+		squares += (x - mean) * (x - mean)
+	}
+	variance := squares / n
 	if variance <= 0 || math.IsNaN(variance) {
 		return out
 	}

@@ -2,6 +2,7 @@ package eval
 
 import (
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -346,6 +347,41 @@ func TestDBSFNamesTheZScores(t *testing.T) {
 	assert.Empty(t, none)
 	one := zScores([]service.Hit{legHit("a", 1)}, legScore)
 	assert.Zero(t, one[0])
+}
+
+// A spread narrower than the rounding of the mean's square is a spread still:
+// fifty files — a page at the wider limit — whose cosines stand one float32
+// step apart take their z-scores, and dbsf ranks the odd file by them. The
+// squares' mean less the square of the mean reads such a list as flat.
+func TestZScoresKeepASpreadNarrowerThanTheMeansRounding(t *testing.T) {
+	const n = 50
+	vector := make([]service.Hit, n)
+	for i := range vector {
+		vector[i] = legHit("f"+strconv.Itoa(i), .8)
+		c := float32(.8)
+		vector[i].Cosine = &c
+	}
+	odd := math.Nextafter32(.8, 1)
+	vector[0].Cosine = &odd
+	z := zScores(vector, vectorScore)
+	// The odd one stands the root of n − 1 above the mean and each other one the reciprocal of that below it;
+	// the mean is rounded to the float64 step, which is a larger share of the small deviations.
+	assert.InDelta(t, math.Sqrt(n-1), z[0], 1e-6)
+	for i := 1; i < n; i++ {
+		assert.InDelta(t, -1/math.Sqrt(n-1), z[i], 1e-8, "file %d", i)
+	}
+	// dbsf reads them: the words put the odd file last, and a half of seven over a half of minus one ranks it first.
+	word := []service.Hit{legHit("top", 30), legHit("f0", 1)}
+	out, err := fuse(Fusion{Fusion: armDBSF05}, vector, word, 0)
+	require.NoError(t, err)
+	require.Len(t, out, n+1)
+	assert.Equal(t, "f0", out[0].Path)
+	assert.InDelta(t, .5*(math.Sqrt(n-1)-1), out[0].Score, 1e-5)
+	assert.Equal(t, "top", out[1].Path)
+	// The same fifty at one cosine are flat: every z zero, the ties' order.
+	c := float32(.8)
+	vector[0].Cosine = &c
+	assert.Zero(t, zScores(vector, vectorScore)[0])
 }
 
 // A name that is no file arm ranks nothing: the control and its parameters
