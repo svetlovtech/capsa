@@ -416,6 +416,29 @@ func TestFuseFilesRefusesWhatIsNoFileArm(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A file arm's answer is the union of the two legs' files, none cut away: two
+// legs of eight disjoint files fuse into sixteen — the page `--limit 8` asks
+// each leg for is not the answer's cap, where the product's hybrid answers
+// eight chunks at that limit.
+func TestAFileArmAnswersTheUnionOfTheLegsUncut(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	vector, word := make([]service.Hit, 0, len(names)), make([]service.Hit, 0, len(names))
+	for i, p := range names {
+		vector = append(vector, legHit(p, .9-float32(i)/10))
+		word = append(word, legHit("w-"+p, float32(9-i)))
+	}
+	for _, arm := range append([]string{armRRFDoc}, ParamArms...) {
+		files, err := fuse(Fusion{Fusion: arm}, vector, word, 0)
+		require.NoError(t, err, arm)
+		seen := make(map[string]struct{}, len(files))
+		for i := range files {
+			seen[files[i].Path] = struct{}{}
+		}
+		require.Len(t, files, 2*len(names), arm)
+		require.Len(t, seen, 2*len(names), arm)
+	}
+}
+
 // A cosine is read in [0, 1] — the key-term boost can carry the best past
 // one — and a score that is no number is none.
 func TestFuseReadsACosineInUnit(t *testing.T) {
