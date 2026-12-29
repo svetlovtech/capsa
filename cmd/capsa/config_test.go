@@ -889,7 +889,7 @@ func readyDatabase(t *testing.T) string {
 // table as a shared setting — its passwords as placeholders under --redact — and loads back to the same
 // configuration. A database has no key of its own: its address carries its credentials.
 func TestConfigShowAndExportNamedDatabases(t *testing.T) {
-	table := "work=postgres://10.0.0.2:5432/work,notes=postgresql://u:" + dsnPassword + "@notes.internal:5432/notes"
+	table := "work=postgres://10.0.0.2:5432/work,notes=postgresql://u:" + dsnPassword + "@notes.internal:5432/notes?sslmode=verify-full"
 	// named sets the table beside the settings `configured` sets, and names the secret of the environment.
 	named := func() []string {
 		clearSettings(t)
@@ -903,7 +903,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 
 	code, out := runArgs(t, cmdConfig, "show")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Regexp(t, `(?m)^CAPSA_DATABASES\s+work=postgres://10\.0\.0\.2:5432/work,notes=postgresql://u:\*\*\*@notes\.internal:5432/notes$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_DATABASES\s+work=postgres://10\.0\.0\.2:5432/work,notes=postgresql://u:\*\*\*@notes\.internal:5432/notes\?sslmode=verify-full$`, out.stdout)
 	assert.NotContains(t, out.stdout, "CAPSA_HE"+"LIX_API_KEY_", "a database's key is no setting")
 	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings)+1, "one line per setting, and the env file that was read")
 	for _, secret := range secrets {
@@ -944,7 +944,7 @@ func TestConfigShowAndExportNamedDatabases(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err = os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), envDatabases+"=\"work=postgres://10.0.0.2:5432/work,notes=postgresql://u:<password>@notes.internal:5432/notes\"")
+	assert.Contains(t, string(raw), envDatabases+"=\"work=postgres://10.0.0.2:5432/work,notes=postgresql://u:<password>@notes.internal:5432/notes?sslmode=verify-full\"")
 	got = mustJSON(t, out)
 	assert.Contains(t, namesOf(t, got["redacted_keys"]), envDatabases)
 	for _, secret := range secrets {
