@@ -535,8 +535,8 @@ func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 	if len(fused) == 0 {
 		return nil
 	}
-	if in.mode != eval.ModeVector && !wordsOnlyArms(fused) && !eval.PageArmsRideTheMode(fused) {
-		return usagef("--arm asks the vectors and the words: it goes with --mode %s (or --mode %s for %s and %s alone)", eval.ModeVector, eval.ModeFTS, strings.Join(eval.PPRArms[1:], "|"), eval.ArmAll)
+	if in.mode != eval.ModeVector && !wordsOnlyArms(fused) {
+		return usagef("--arm asks the vectors and the words: it goes with --mode %s (or --mode %s for an arm over the words alone: %s, %s, the substring arms and the page's but %s)", eval.ModeVector, eval.ModeFTS, strings.Join(eval.PPRArms[1:], "|"), eval.ArmAll, eval.ArmBigram025)
 	}
 	if in.rerank != "" && in.rerank != noRerank {
 		return usagef("--arm fuses the two legs as the search ranked them: it takes no --rerank model")
@@ -544,8 +544,14 @@ func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 	return nil
 }
 
+// wordsOnlyArms says whether every arm of a list asks the words alone — the search as the run's mode
+// names it, no embeddings endpoint — each arm asked apart: an arm of a word family stands beside
+// another's and beside a page arm that rides the mode. The bigram and a fusion ask the two legs.
 func wordsOnlyArms(fused []eval.Fusion) bool {
-	return eval.PPRWordsOnly(fused) || eval.SubstringWordsOnly(fused) || eval.ShapeWordsOnly(fused)
+	return len(fused) > 0 && !slices.ContainsFunc(fused, func(a eval.Fusion) bool {
+		one := []eval.Fusion{a}
+		return !eval.PPRWordsOnly(one) && !eval.SubstringWordsOnly(one) && !eval.ShapeWordsOnly(one) && !eval.PageArmsRideTheMode(one)
+	})
 }
 
 func (c *cli) checkRerankEndpoint(in *evalRunFlags) error {

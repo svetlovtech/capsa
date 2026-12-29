@@ -66,6 +66,9 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "rrf-60+cut-05+cut-05"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, priorRRF60},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, "cap-2"},
+		// The bigram asks the two legs, alone or beside a page arm that rides the words.
+		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, "bigram-025"},
+		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, "title-top,bigram-025"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "kw-min+cut-05"},
 		{cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagArm, "w-06", "--rerank", "a-model"},
 		// A list of arms takes as many gate files as arms, apart by commas.
@@ -106,6 +109,49 @@ func TestEvalRunUsageErrors(t *testing.T) {
 	assert.Equal(t, 1, code, "%s", out.stderr)
 	assert.NotContains(t, out.stderr, flagArm)
 	assert.NotContains(t, out.stderr, "--gate")
+	// A word arm beside a page arm passes by the words: it fails on what is named, not on the flag.
+	code, out = runArgs(t, cmdEval, cmdEvalRun, flagCorpus, "x", flagQuestions, fileQuestions, flagMode, modeFTS, flagArm, "all,title-top")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, flagArm)
+}
+
+// By the words every arm of a list is asked apart: an arm over the words stands beside a page arm that
+// rides the mode, and the bigram and a fusion — the two legs — refuse the list they are in. By the
+// vectors every list stands.
+func TestEvalRunArmsByTheWordsAreAskedApart(t *testing.T) {
+	for _, tc := range []struct {
+		arms  string
+		byFTS bool
+	}{
+		{"all", true},
+		{"title-top", true},
+		{"all,title-top", true},
+		{"ppr-term,substr,title-top", true},
+		{"elbow-10,fold-lex-05,demote-lex-05,title-top", true},
+		{"bigram-025", false},
+		{"all,bigram-025", false},
+		{"title-top,rrf-60", false},
+		{"all,cap-2", false},
+	} {
+		fused, err := parseArms(tc.arms)
+		require.NoError(t, err, tc.arms)
+		err = (&evalRunFlags{mode: modeFTS}).checkArms(fused)
+		if tc.byFTS {
+			assert.NoError(t, err, "%s by the words", tc.arms)
+			continue
+		}
+		require.Error(t, err, "%s asks the vectors", tc.arms)
+		assert.Contains(t, err.Error(), "--mode "+modeFTS, "%s: the message names what goes by the words", tc.arms)
+	}
+	for _, arms := range []string{"bigram-025", "rrf-60", "all,title-top"} {
+		fused, err := parseArms(arms)
+		require.NoError(t, err, arms)
+		assert.NoError(t, (&evalRunFlags{mode: "vector"}).checkArms(fused), "%s by the vectors", arms)
+	}
+	// A reranker is refused beside any arm, the words' too.
+	fused, err := parseArms("all,title-top")
+	require.NoError(t, err)
+	assert.Error(t, (&evalRunFlags{mode: modeFTS, rerank: "a-model"}).checkArms(fused))
 }
 
 // No memory is the baseline that needs nothing, the question set alone, and
