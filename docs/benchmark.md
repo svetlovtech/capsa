@@ -183,6 +183,19 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **The times, once, and as no promise.** They are not compared and they are no figure of the product. The two legs alone were asked on a quiet host at 05:03–05:06 UTC of the same day: the words p50 53 ms, p95 68 ms; the vectors p50 418 ms, p95 1,521 ms — the query's embedding through an Ollama on two CPUs. The arms and the product's hybrid were asked while the host carried another measurement's stand, in one process: the first arm makes a question's vector and the second takes it from the cache. The part's 1,754 chunks took 8,661 s to embed on this stand.
 
+## The arm `rrf-60+dedupe` on the same part (2026-12-29, another stand)
+
+**The conditions.** The same part of SciFact — the one `subset()` of [scripts/eval_ci.py](../scripts/eval_ci.py) makes: 1,200 documents, 1,754 chunks, 300 answerable questions; the same split ([eval/splits/scifact.json](../eval/splits/scifact.json), seed 42): dev 60, holdout 240. The day 2026-12-29; PostgreSQL 17 with pgvector and pg_textsearch, the tests' image; the embeddings `perplexity/pplx-embed-v2-context-0.6b` through OpenRouter, 1,024 wide, no query instruction; `capsa eval run --mode vector --arm rrf-60,rrf-60+dedupe,rrf-doc --limit 50 --rerank none`, and the product's hybrid beside, `--mode hybrid` with no arm. This is not the stand of the table above — its embeddings were an Ollama at 768 wide — and the two stands' figures are never set against each other in one comparison.
+
+| What was asked | R@1 | R@3 | R@5 | R@10 | MRR@10 | nDCG@10 | R@5, dev | R@5, holdout |
+|---|---|---|---|---|---|---|---|---|
+| The arm `rrf-60` — OpenRouter, 1,024 wide | 73.0 % | 82.3 % | 85.0 % | 88.3 % | 0.783 | 79.7 % | 85.0 % | 85.0 % |
+| The arm `rrf-60+dedupe` — OpenRouter, 1,024 wide | 73.0 % | 82.3 % | 85.0 % | 88.3 % | 0.783 | 79.7 % | 85.0 % | 85.0 % |
+| The arm `rrf-doc` — OpenRouter, 1,024 wide | 78.3 % | 87.0 % | 90.0 % | 92.7 % | 0.833 | 84.8 % | 90.0 % | 90.0 % |
+| The product's hybrid — OpenRouter, 1,024 wide | 78.7 % | 87.3 % | 92.0 % | 93.0 % | 0.838 | 85.6 % | 91.7 % | 92.1 % |
+
+**What it says.** `rrf-60+dedupe` removes a file's later duplicates from the answer — 81.8 to 69.9 hits and 94.5k to 83.2k bytes a question — and moves no retrieval figure: its recall, its MRR, its nDCG and its found sets are `rrf-60`'s own, question for question. The chunk key's split does not explain the two rows' difference in the 2026-12-17 table: a dedupe after the fusion recovers none of the fourteen questions of this stand where `rrf-doc` reaches R@10 and `rrf-60` does not, and loses none of the ones both find; the file key inside the fusion does — it is `rrf-doc`'s, 90.0 against 85.0 % at R@5 on this stand. The arm exists for the answer's shape alone.
+
 ## The method
 
 **Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.
