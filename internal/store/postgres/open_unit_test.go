@@ -83,13 +83,17 @@ func TestQuoteDatabase(t *testing.T) {
 // address and on a single-label name the driver's own negotiation stands, on every other host the string
 // carries sslmode=verify-full or verify-ca. A string CheckURL refuses is not the check's business.
 func TestCheckTransport(t *testing.T) {
-	// The driver reads the settings the process's PG* variables stand under the string's: the table's
-	// verdicts are the string's alone.
+	// The driver reads the settings the process's PG* variables stand under the string's, and takes a passfile
+	// and TLS material from the home — a root certificate there turns require into verification: the table's
+	// verdicts are the string's alone, in a home of no files.
 	for _, name := range []string{
 		"PGHOST", "PGPORT", "PGDATABASE", "PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY",
 		"PGSSLNEGOTIATION", "PGSSLSNI", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE",
 	} {
 		t.Setenv(name, "")
+	}
+	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA"} {
+		t.Setenv(name, t.TempDir())
 	}
 	tests := []struct {
 		name string
@@ -112,7 +116,7 @@ func TestCheckTransport(t *testing.T) {
 		{"the service's name", "postgres://capsa@postgres:5432/capsa?sslmode=disable", nil},
 		{"a socket authority", "postgres:///capsa?sslmode=disable", nil},
 		{"a string that is not a URL", "capsa:5432/capsa", nil},
-		{"a string the driver itself refuses", "postgres://capsa@db.example.com:70000/capsa?sslmode=require", nil},
+		{"a string the driver itself refuses", "postgres://capsa@db.example.com:70000/capsa?sslmode=require", ErrNotURL},
 		// The driver's reading of the query stands over Go url's: the last sslmode of the query is the one
 		// it dials, ssl=true is its URI alias for require, and the query's host names the host it dials
 		// over the authority's.
@@ -135,7 +139,9 @@ func TestCheckTransport(t *testing.T) {
 				assert.NoError(t, err)
 			} else {
 				assert.ErrorIs(t, err, tt.want)
-				assert.NotContains(t, err.Error(), tt.dsn, "the address is never echoed: one carries a password")
+				if err != nil {
+					assert.NotContains(t, err.Error(), tt.dsn, "the address is never echoed: one carries a password")
+				}
 			}
 		})
 	}

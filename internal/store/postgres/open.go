@@ -21,7 +21,9 @@ import (
 const driver = "pgx"
 
 // ErrNotURL: the connection string is not in the URL form (postgres://user:password@host:port/database). The
-// keyword form is not read: one form is one thing to check.
+// keyword form is not read: one form is one thing to check. It is also the door's word for a string the
+// driver itself cannot read — the opens answer it at their parse, the transport check at its own — never the
+// driver's error, which quotes the string.
 var ErrNotURL = errors.New("is not a connection string in the URL form (postgres://user:password@host:port/database)")
 
 // ErrPasswordInQuery: the connection string carries a password in its query. capsa hides the password of a
@@ -59,8 +61,8 @@ var ErrTransportUnverified = errors.New("names a host that is neither a loopback
 // read the way the driver reads it, by its own parser and not by Go url's: the query's last sslmode stands
 // and ssl=true is its alias for require, the query's host stands over the authority's, and a comma-separated
 // authority is a list of hosts, each judged alone. A string CheckURL refuses is not its business: it answers
-// nil for a host it cannot read, and the door's validator reports the string. Nothing is echoed: one carries
-// a password.
+// nil for a host it cannot read. A string the driver cannot read is refused with ErrNotURL, the door's word
+// for it at both opens, before anything dials. Nothing is echoed: one carries a password.
 func CheckTransport(dsn string) error {
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
@@ -68,7 +70,7 @@ func CheckTransport(dsn string) error {
 	}
 	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
-		return nil //nolint:nilerr // the driver refuses the string itself at its open: nothing dials, and the driver's error is the report
+		return ErrNotURL // the driver's own error quotes the string, and one carries a password
 	}
 	destinations := append([]*pgconn.FallbackConfig{{
 		Host:      cfg.Host,
