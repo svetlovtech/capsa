@@ -474,7 +474,9 @@ func zScores(hits []service.Hit, scoreOf func(*service.Hit) float64) []float64 {
 }
 
 // vectorScore is the vector leg's score of a hit: its cosine where it carries
-// one, else its score — never a NaN or an infinity.
+// one, else its score — never a NaN or an infinity. The cosine is the one the
+// leg measured: the service keeps it in Hit.Cosine apart from the score the
+// key-term boost raised, so dbsf weighs no boost.
 func vectorScore(h *service.Hit) float64 {
 	if h.Cosine == nil {
 		return legScore(h)
