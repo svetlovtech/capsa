@@ -83,6 +83,14 @@ func TestQuoteDatabase(t *testing.T) {
 // address and on a single-label name the driver's own negotiation stands, on every other host the string
 // carries sslmode=verify-full or verify-ca. A string CheckURL refuses is not the check's business.
 func TestCheckTransport(t *testing.T) {
+	// The driver reads the settings the process's PG* variables stand under the string's: the table's
+	// verdicts are the string's alone.
+	for _, name := range []string{
+		"PGHOST", "PGPORT", "PGDATABASE", "PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY",
+		"PGSSLNEGOTIATION", "PGSSLSNI", "PGPASSFILE", "PGSERVICE", "PGSERVICEFILE",
+	} {
+		t.Setenv(name, "")
+	}
 	tests := []struct {
 		name string
 		dsn  string
@@ -102,7 +110,23 @@ func TestCheckTransport(t *testing.T) {
 		{"a private address of the other family", "postgres://capsa@[fd00::1]:5432/capsa?sslmode=disable", nil},
 		{"a single-label name", "postgres://capsa@db:5432/capsa?sslmode=disable", nil},
 		{"the service's name", "postgres://capsa@postgres:5432/capsa?sslmode=disable", nil},
+		{"a socket authority", "postgres:///capsa?sslmode=disable", nil},
 		{"a string that is not a URL", "capsa:5432/capsa", nil},
+		{"a string the driver itself refuses", "postgres://capsa@db.example.com:70000/capsa?sslmode=require", nil},
+		// The driver's reading of the query stands over Go url's: the last sslmode of the query is the one
+		// it dials, ssl=true is its URI alias for require, and the query's host names the host it dials
+		// over the authority's.
+		{"the last sslmode of the query stands", "postgres://capsa@db.example.com:5432/capsa?sslmode=verify-full&sslmode=disable", ErrTransportUnverified},
+		{"ssl=true after sslmode is the alias of require", "postgres://capsa@db.example.com:5432/capsa?sslmode=verify-full&ssl=true", ErrTransportUnverified},
+		{"ssl=true alone is the alias of require", "postgres://capsa@db.example.com:5432/capsa?ssl=true", ErrTransportUnverified},
+		{"ssl=true before sslmode is no alias", "postgres://capsa@db.example.com:5432/capsa?ssl=true&sslmode=verify-full", nil},
+		{"the query's host stands over a loopback authority", "postgres://capsa@127.0.0.1:5432/capsa?host=db.example.com&sslmode=disable", ErrTransportUnverified},
+		{"the query's host stands over an empty authority", "postgres://capsa@/capsa?host=db.example.com&sslmode=disable", ErrTransportUnverified},
+		// A comma-separated authority is a list of hosts, each judged alone: a list of exempt hosts needs no
+		// verified transport, one public host in it does.
+		{"a list of loopback hosts", "postgres://capsa@127.0.0.1,127.0.0.2/capsa?sslmode=disable", nil},
+		{"a public host in the list", "postgres://capsa@127.0.0.1,db.example.com/capsa?sslmode=disable", ErrTransportUnverified},
+		{"a public host in the list, verified", "postgres://capsa@127.0.0.1,db.example.com/capsa?sslmode=verify-ca", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	// The driver of every statement: pgx under database/sql, as the tests' server opens a database.
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -50,35 +53,69 @@ func CheckURL(dsn string) error {
 // verifies no one.
 var ErrTransportUnverified = errors.New("names a host that is neither a loopback address, a private address nor a single-label name: on such a host the transport must be verified — sslmode=verify-full or verify-ca, with sslrootcert naming the certificate of the root that signed the server's certificate")
 
-// CheckTransport says whether a connection string's transport is verified where the host needs it: sslmode
-// verify-full or verify-ca answers nil, and so does a host that needs none — a loopback or a private address,
-// or a single-label name, which never leaves the host or the site. A string CheckURL refuses is not its
-// business: it answers nil for a host it cannot read, and the door's validator reports the string. Nothing is
-// echoed: one carries a password.
+// CheckTransport says whether every host the driver would dial for a connection string is reached with a
+// transport verified as a public host needs: verify-full or verify-ca answers nil, and so does a host that
+// needs none — a loopback or a private address, a single-label name, a socket on this machine. The string is
+// read the way the driver reads it, by its own parser and not by Go url's: the query's last sslmode stands
+// and ssl=true is its alias for require, the query's host stands over the authority's, and a comma-separated
+// authority is a list of hosts, each judged alone. A string CheckURL refuses is not its business: it answers
+// nil for a host it cannot read, and the door's validator reports the string. Nothing is echoed: one carries
+// a password.
 func CheckTransport(dsn string) error {
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return nil //nolint:nilerr // a string CheckURL refuses is not this check's business: it answers nil for a host it cannot read
 	}
-	switch u.Query().Get("sslmode") {
-	case "verify-full", "verify-ca":
-		return nil
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return nil //nolint:nilerr // the driver refuses the string itself at its open: nothing dials, and the driver's error is the report
 	}
-	host := strings.TrimSuffix(u.Hostname(), ".")
+	destinations := append([]*pgconn.FallbackConfig{{
+		Host:      cfg.Host,
+		Port:      cfg.Port,
+		TLSConfig: cfg.TLSConfig,
+	}}, cfg.Fallbacks...)
+	for _, d := range destinations {
+		if network, _ := pgconn.NetworkAddress(d.Host, d.Port); network == "unix" {
+			continue
+		}
+		if transportExempt(d.Host) {
+			continue
+		}
+		if !transportVerified(d.TLSConfig) {
+			return ErrTransportUnverified
+		}
+	}
+	return nil
+}
+
+// transportExempt says whether a host needs no verified transport: a loopback or a private address, or a
+// single-label name, which never leaves the host or the site. The brackets of an IPv6 literal the query's
+// host may carry, and the final dot of a root name, are cut before the address is read.
+func transportExempt(host string) bool {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	host = strings.TrimSuffix(host, ".")
 	if host == "" {
-		return nil
+		return true
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
-		if addr.IsLoopback() || addr.IsPrivate() {
-			return nil
-		}
-		return ErrTransportUnverified
+		return addr.IsLoopback() || addr.IsPrivate()
 	}
-	if strings.Contains(host, ".") {
-		return ErrTransportUnverified
+	return !strings.Contains(host, ".")
+}
+
+// transportVerified says whether a TLS configuration the driver built checks the server's certificate: nil
+// is no TLS at all; the skip with no callback of its own is require, allow or prefer — encryption without a
+// verdict. verify-ca keeps the skip and verifies the chain in VerifyPeerCertificate, verify-full leaves the
+// skip off (pgconn v5.13.0, configTLS, read 2026-12-29).
+func transportVerified(tc *tls.Config) bool {
+	if tc == nil {
+		return false
 	}
-	return nil
+	return !tc.InsecureSkipVerify || tc.VerifyPeerCertificate != nil
 }
 
 // maxOpenConns is how many connections a store's pool opens at once: set where the pool is opened, never in a query.
