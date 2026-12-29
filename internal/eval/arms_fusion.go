@@ -21,7 +21,11 @@ import (
 // none of the other's. The vector leg's score is the service's — the cosine with its key-term boost on
 // top — which is the vector arm every published number was measured on.
 //
-// rrf-doc tests agreement across sections of a file. The other arms follow
+// rrf-doc tests agreement across sections of a file. rrf-60+dedupe is the
+// chunk fusion with the file key applied after it: of the fused order, the
+// first chunk of a file alone stays — a file whose best chunk differs between
+// the legs holds one place instead of two single-list ones, each at most one
+// sixty-first. The other arms follow
 // competitors' forms: fusion-abs is MilaMem's `(1−w)·BM25_norm + w·cosine` at w = 0,5,
 // rrf-60 the RRF of k = 60 that xerj measured, w-06 the 0,6 / 0,4 weighting of MemPalace and maxmin-03
 // Basic Memory's `max(v,f) + 0,3·min(v,f)`. The ideas, never a line.
@@ -35,6 +39,9 @@ const (
 	// ArmRRF60 is the reciprocal rank fusion at k = 60: a chunk's ranks in
 	// the two legs, each as 1 / (60 + rank), summed.
 	armRRF60 = "rrf-60"
+	// ArmRRF60Dedupe is ArmRRF60 with the file key applied after the fusion:
+	// of the fused order, the first chunk of a file alone stays.
+	armRRF60Dedupe = "rrf-60+dedupe"
 	// ArmRRFDoc gives each distinct file one rank per leg, even when the legs matched different chunks.
 	armRRFDoc = "rrf-doc"
 	// ArmW06 is 0,6 of the vectors and 0,4 of the words, each divided by
@@ -61,9 +68,9 @@ const (
 )
 
 // Arms is every fusion `--arm` takes, in the order the document's tables
-// carry them: the five of the first table, then the fusion's parameters over
-// the file key (ParamArms).
-var Arms = slices.Concat([]string{armFusionAbs, armRRF60, armRRFDoc, armW06, armMaxMin03}, ParamArms)
+// carry them: the six fusion arms, then the fusion's parameters over the
+// file key (ParamArms).
+var Arms = slices.Concat([]string{armFusionAbs, armRRF60, armRRF60Dedupe, armRRFDoc, armW06, armMaxMin03}, ParamArms)
 
 // The fusion's parameters as arms, every one over the file key as `rrf-doc`
 // ranks it — the first chunk of a file in a leg is the file's — so the key is
@@ -124,7 +131,12 @@ func (a Fusion) String() string {
 
 // ParseArm reads what `--arm` takes: one of Arms, then `+cut-05` at most once.
 func ParseArm(s string) (Fusion, error) {
-	name, cut, found := strings.Cut(s, "+")
+	// Only +cut-05 ends an arm's name: a name may carry a plus of its own.
+	name, cut := s, ""
+	found := strings.HasSuffix(s, "+"+Cut05)
+	if found {
+		name, cut = strings.TrimSuffix(s, "+"+Cut05), Cut05
+	}
 	// The PPR arms (arms_ppr.go), the substring arms (arms_substr.go) and the
 	// shape arms (arms_shape.go) ride the same flag, without the cut.
 	if !slices.Contains(Arms, name) && !isPPR(name) && !IsSubstring(name) && !IsShape(name) {
@@ -147,16 +159,23 @@ func fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 	if a.Fusion == armFusionAbs && !boundOK(bm25max) {
 		return nil, errNoBM25Max
 	}
-	if a.Fusion == armRRF60 || isFileArm(a.Fusion) {
+	if a.Fusion == armRRF60 || a.Fusion == armRRF60Dedupe || isFileArm(a.Fusion) {
 		var fused []service.Hit
 		var scores []float64
-		if a.Fusion == armRRF60 {
+		if a.Fusion == armRRF60 || a.Fusion == armRRF60Dedupe {
+			// The chunk fusion by the service's own; rrf-60+dedupe applies
+			// the file key after it, below.
 			fused, scores = service.FuseRRF(vector, word, chunkKey)
 		} else {
 			fused, scores = fuseFiles(a.Fusion, firstPerFile(vector), firstPerFile(word))
 		}
 		for i := range fused {
 			fused[i].Score, fused[i].Source = float32(scores[i]), fusionMode
+		}
+		if a.Fusion == armRRF60Dedupe {
+			// The file key after the fusion: one place a file, the file's
+			// first place — the fused order keeps its score's order.
+			fused = firstPerFile(fused)
 		}
 		if a.Cut {
 			fused = Cut(fused, cutTop, cutShare)

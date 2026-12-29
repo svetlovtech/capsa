@@ -34,6 +34,9 @@ func TestParseArm(t *testing.T) {
 		err   error
 	}{
 		{given: "rrf-60", want: Fusion{Fusion: armRRF60}},
+		{given: "rrf-60+dedupe", want: Fusion{Fusion: armRRF60Dedupe}},
+		{given: "rrf-60+dedupe+cut-05", want: Fusion{Fusion: armRRF60Dedupe, Cut: true}},
+		{given: "rrf-60+dedupe+cut-06", err: errUnknownArm},
 		{given: "rrf-doc", want: Fusion{Fusion: armRRFDoc}},
 		{given: "rrf-doc+cut-05", want: Fusion{Fusion: armRRFDoc, Cut: true}},
 		{given: "w-06+cut-05", want: Fusion{Fusion: armW06, Cut: true}},
@@ -65,8 +68,8 @@ func TestParseArm(t *testing.T) {
 		assert.Equal(t, tc.want, got, tc.given)
 		assert.Equal(t, tc.given, got.String(), "an arm names itself as it was given")
 	}
-	// Every name `--arm` takes is taken, and the parameters' arms stand after the five.
-	assert.Equal(t, []string{"fusion-abs", "rrf-60", "rrf-doc", "w-06", "maxmin-03", "rrf-doc-k00", "rrf-doc-k10", "rrf-doc-k20",
+	// Every name `--arm` takes is taken, and the parameters' arms stand after the six.
+	assert.Equal(t, []string{"fusion-abs", "rrf-60", "rrf-60+dedupe", "rrf-doc", "w-06", "maxmin-03", "rrf-doc-k00", "rrf-doc-k10", "rrf-doc-k20",
 		"rrf-doc-w03", "rrf-doc-w05", "rrf-doc-w07", "dbsf-03", "dbsf-05", "dbsf-07"}, Arms, "the document's order")
 	for _, arm := range Arms {
 		got, err := ParseArm(arm)
@@ -80,6 +83,7 @@ func TestParseArm(t *testing.T) {
 	}
 	assert.True(t, isFileArm(armRRFDoc), "the control ranks files")
 	assert.False(t, isFileArm(armRRF60))
+	assert.False(t, isFileArm(armRRF60Dedupe), "the dedupe is a chunk fusion, keyed after it")
 }
 
 // Two matches in different sections count together only in the file experiment.
@@ -121,6 +125,47 @@ func TestRRFDocRanksEachFileOncePerLeg(t *testing.T) {
 	assert.InDelta(t, .9, vector[0].Score, 1e-6)
 }
 
+// chunkHit is a leg's hit at a chunk of the file its path names: Ord places it.
+func chunkHit(path string, ord int, score float32) service.Hit {
+	h := legHit(path, score)
+	h.Ord = ord
+	return h
+}
+
+// A file whose best chunk differs between the legs is two single-list places
+// under rrf-60 — each at most one sixty-first, outvoted by every same-chunk
+// agreement — and the gold file can be held out of the top ten by the other
+// files' worse halves. The deduped arm keeps one place a file, the file's
+// best: the gold file is back in the top ten.
+func TestRRF60DedupeKeepsOnePlaceAFile(t *testing.T) {
+	vector := []service.Hit{
+		chunkHit("x1", 1, .95), chunkHit("x2", 1, .94), chunkHit("x3", 1, .93),
+		chunkHit("x4", 1, .92), chunkHit("x5", 1, .91), chunkHit("a", 1, .90),
+		chunkHit("x6", 1, .89), chunkHit("x7", 1, .88), chunkHit("x8", 1, .87),
+		chunkHit("x9", 1, .86), chunkHit("x10", 1, .85),
+	}
+	word := []service.Hit{
+		chunkHit("x1", 2, .95), chunkHit("x2", 2, .94), chunkHit("x3", 2, .93),
+		chunkHit("x4", 2, .92), chunkHit("x5", 2, .91), chunkHit("y", 1, .90),
+	}
+	chunks, err := fuse(Fusion{Fusion: armRRF60}, vector, word, 0)
+	require.NoError(t, err)
+	require.Len(t, chunks, 17)
+	assert.Equal(t, []string{
+		"x1", "x1", "x2", "x2", "x3", "x3", "x4", "x4", "x5", "x5",
+		"a", "y", "x6", "x7", "x8", "x9", "x10",
+	}, paths(chunks), "the split files hold two places, the gold one out of the top ten")
+
+	byFile, err := fuse(Fusion{Fusion: armRRF60Dedupe}, vector, word, 0)
+	require.NoError(t, err)
+	require.Len(t, byFile, 12)
+	assert.Equal(t, []string{
+		"x1", "x2", "x3", "x4", "x5", "a", "y", "x6", "x7", "x8", "x9", "x10",
+	}, paths(byFile), "one place a file, the gold in the top ten")
+	assert.Equal(t, 1, byFile[0].Ord, "the kept chunk is the file's best place")
+	assert.Equal(t, chunks[0].Score, byFile[0].Score, "a kept place keeps its fused score")
+}
+
 // With a single chunk per file both RRF arms agree.
 func TestFuseRanksTheTwoLegs(t *testing.T) {
 	for _, tc := range []struct {
@@ -136,11 +181,12 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 			word:   []service.Hit{legHit("c", 40), legHit("d", 10), legHit("b", 3)},
 			bound:  50,
 			want: map[string][]string{
-				armFusionAbs: {"c", "a", "b", "d"},
-				armRRF60:     {"c", "b", "a", "d"},
-				armRRFDoc:    {"c", "b", "a", "d"},
-				armW06:       {"c", "a", "b", "d"},
-				armMaxMin03:  {"c", "a", "b", "d"},
+				armFusionAbs:   {"c", "a", "b", "d"},
+				armRRF60:       {"c", "b", "a", "d"},
+				armRRF60Dedupe: {"c", "b", "a", "d"},
+				armRRFDoc:      {"c", "b", "a", "d"},
+				armW06:         {"c", "a", "b", "d"},
+				armMaxMin03:    {"c", "a", "b", "d"},
 				// k of zero weighs the tops of the legs against the agreement; the weights and alpha
 				// are read off the legs' own scores.
 				armRRFDocK00: {"c", "a", "b", "d"},
@@ -160,20 +206,21 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 			word:   []service.Hit{legHit("c", 30), legHit("b", 28)},
 			bound:  40,
 			want: map[string][]string{
-				armFusionAbs: {"b", "a", "c"},
-				armRRF60:     {"b", "a", "c"},
-				armRRFDoc:    {"b", "a", "c"},
-				armW06:       {"a", "b", "c"},
-				armMaxMin03:  {"b", "c", "a"},
-				armRRFDocK00: {"a", "b", "c"},
-				armRRFDocK10: {"b", "a", "c"},
-				armRRFDocK20: {"b", "a", "c"},
-				armRRFDocW03: {"b", "c", "a"},
-				armRRFDocW05: {"b", "a", "c"},
-				armRRFDocW07: {"b", "a", "c"},
-				armDBSF03:    {"c", "a", "b"},
-				armDBSF05:    {"a", "c", "b"},
-				armDBSF07:    {"a", "c", "b"},
+				armFusionAbs:   {"b", "a", "c"},
+				armRRF60:       {"b", "a", "c"},
+				armRRF60Dedupe: {"b", "a", "c"},
+				armRRFDoc:      {"b", "a", "c"},
+				armW06:         {"a", "b", "c"},
+				armMaxMin03:    {"b", "c", "a"},
+				armRRFDocK00:   {"a", "b", "c"},
+				armRRFDocK10:   {"b", "a", "c"},
+				armRRFDocK20:   {"b", "a", "c"},
+				armRRFDocW03:   {"b", "c", "a"},
+				armRRFDocW05:   {"b", "a", "c"},
+				armRRFDocW07:   {"b", "a", "c"},
+				armDBSF03:      {"c", "a", "b"},
+				armDBSF05:      {"a", "c", "b"},
+				armDBSF07:      {"a", "c", "b"},
 			},
 		},
 	} {
