@@ -183,6 +183,51 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **The times, once, and as no promise.** They are not compared and they are no figure of the product. The two legs alone were asked on a quiet host at 05:03–05:06 UTC of the same day: the words p50 53 ms, p95 68 ms; the vectors p50 418 ms, p95 1,521 ms — the query's embedding through an Ollama on two CPUs. The arms and the product's hybrid were asked while the host carried another measurement's stand, in one process: the first arm makes a question's vector and the second takes it from the cache. The part's 1,754 chunks took 8,661 s to embed on this stand.
 
+## The fusion's parameters on the same part (2026-12-29)
+
+**Measured through the product, and nothing moved.** The fusion's three parameters were asked as arms on the part of SciFact that the CI gate asks, every one over the file key — the ranking of the arm `rrf-doc` — so the key is not confounded with the parameter: `k` of the reciprocal rank fusion (`rrf-doc-k00`, `-k10`, `-k20`; sixty is the control's, zero bounds the curve), the weights of the two legs (`rrf-doc-w03`, `-w05`, `-w07`: w over sixty plus the vector rank plus one minus w over sixty plus the word rank) and the distribution-based score fusion (`dbsf-03`, `-05`, `-07`: each leg's scores as z-scores over its own list, alpha times the vector's plus one minus alpha times the word's — the vector's read from `Hit.Cosine`, the key-term boost included). `rrf-doc` is the control. Each run was `capsa eval run --mode vector --arm <the ten arms> --rerank none` under the split, at `--limit 8` — the page `memory_search` answers by default — and at `--limit 50`; the product's hybrid (`--mode hybrid`, no arm) was asked beside at eight.
+
+**The conditions.** The day 2026-12-29; the host of the section above (4 × Intel Core Haswell, Linux 6.14); PostgreSQL 17 with pgvector and pg_textsearch — the image `ghcr.io/svetlovtech/capsa-pg:17`, in a container; the embeddings by OpenRouter — `perplexity/pplx-embed-v2-context-0.6b`, 1,024 wide, `input_type` on — asked once for the part's 1,754 chunks, none failed; the binary built from `main` at `17743598` with the arms of this change. The part and the split are the section above's: 1,200 documents, 1,754 chunks, 300 answerable questions; dev 60, holdout 240. The model is not that section's, and its figures are read apart from them: the control answers 92.1 % at R@5 on the holdout at eight here and 90.0 % at fifty.
+
+**The rule, written before the run.** Each family's parameter is chosen on the dev half — the better R@5, MRR@10 beside — and read on the holdout by `capsa eval compare` against `rrf-doc`: a family is carried to a setting only if its chosen parameter wins a paired W − L the sign test reaches — p under 0.05 and the difference not under the MDE — with no loss on the dev.
+
+**The figures at `--limit 8`** — R@5 in percent, MRR@10 as a fraction; W · L the paired wins and losses at R@5 on the holdout against the control, p the sign test's and the MDE in questions, as `capsa eval compare` prints them:
+
+| The arm | R@5, dev | MRR@10, dev | R@5, holdout | MRR@10, holdout | W · L | p | MDE |
+|---|---|---|---|---|---|---|---|
+| `rrf-doc`, the control | 90.0 % | 0.864 | 92.1 % | 0.832 | — | — | — |
+| `rrf-doc-k00` | 91.7 % | 0.873 | 92.9 % | 0.827 | 2 · 0 | 0.5000 | 4.0 |
+| `rrf-doc-k10` | 90.0 % | 0.864 | 92.1 % | 0.832 | 0 · 0 | 1.0000 | 0.0 |
+| `rrf-doc-k20` | 90.0 % | 0.864 | 92.1 % | 0.832 | 0 · 0 | 1.0000 | 0.0 |
+| `rrf-doc-w03` | 86.7 % | 0.817 | 87.9 % | 0.819 | 1 · 11 | 0.0063 | 9.7 |
+| `rrf-doc-w05` | 90.0 % | 0.864 | 92.1 % | 0.832 | 0 · 0 | 1.0000 | 0.0 |
+| `rrf-doc-w07` | 93.3 % | 0.873 | 91.2 % | 0.831 | 2 · 4 | 0.6875 | 6.9 |
+| `dbsf-03` | 90.0 % | 0.837 | 91.2 % | 0.816 | 3 · 5 | 0.7266 | 7.9 |
+| `dbsf-05` | 93.3 % | 0.872 | 92.1 % | 0.839 | 3 · 3 | 1.0000 | 6.9 |
+| `dbsf-07` | 93.3 % | 0.895 | 92.9 % | 0.850 | 3 · 1 | 0.6250 | 5.6 |
+| The product's hybrid | 91.7 % | 0.863 | 92.1 % | 0.835 | 4 · 4 | 1.0000 | 7.9 |
+
+**The figures at `--limit 50`** — the same columns, without the hybrid:
+
+| The arm | R@5, dev | MRR@10, dev | R@5, holdout | MRR@10, holdout | W · L | p | MDE |
+|---|---|---|---|---|---|---|---|
+| `rrf-doc`, the control | 90.0 % | 0.862 | 90.0 % | 0.825 | — | — | — |
+| `rrf-doc-k00` | 91.7 % | 0.874 | 92.9 % | 0.829 | 8 · 1 | 0.0391 | 8.4 |
+| `rrf-doc-k10` | 90.0 % | 0.867 | 90.4 % | 0.828 | 2 · 1 | 1.0000 | 4.9 |
+| `rrf-doc-k20` | 90.0 % | 0.864 | 90.8 % | 0.826 | 2 · 0 | 0.5000 | 4.0 |
+| `rrf-doc-w03` | 86.7 % | 0.817 | 88.8 % | 0.814 | 0 · 3 | 0.2500 | 4.9 |
+| `rrf-doc-w05` | 90.0 % | 0.862 | 90.0 % | 0.825 | 0 · 0 | 1.0000 | 0.0 |
+| `rrf-doc-w07` | 91.7 % | 0.875 | 90.4 % | 0.826 | 1 · 0 | 1.0000 | 2.8 |
+| `dbsf-03` | 88.3 % | 0.838 | 92.1 % | 0.826 | 7 · 2 | 0.1797 | 8.4 |
+| `dbsf-05` | 90.0 % | 0.856 | 93.3 % | 0.840 | 9 · 1 | 0.0215 | 8.9 |
+| `dbsf-07` | 95.0 % | 0.886 | 92.1 % | 0.850 | 8 · 3 | 0.2266 | 9.3 |
+
+**What they say: a null on every family.** The dev half chose `k` 0 at both limits (91.7 % on the dev at eight and at fifty), `w` 0.7 (93.3 % and 91.7 %) and alpha 0.7 (93.3 % and 95.0 %); on the holdout none of the three wins a cell the sign test reaches, and the compare's words are *not distinguishable on this stand* for every row of the two tables but one. `rrf-doc-k00` at fifty comes nearest — 8 · 1, p = 0.0391 — and its 7 questions net are under the MDE of 8.4; at eight it is 2 · 0. `rrf-doc-w07` loses 0.9 points on the holdout at eight (2 · 4) and moves one question at fifty. `dbsf-07` is 3 · 1 (p = 0.6250) at eight and 8 · 3 (p = 0.2266) at fifty, with the highest MRR@10 of the holdout at both limits — 0.850 against the control's 0.832 and 0.825 — a figure the rule does not read. `dbsf-05` at fifty is 9 · 1, p = 0.0215, 8 questions net under an MDE of 8.9, and is not its family's choice: its MRR@10 on the dev is 0.856 against the control's 0.862. The one other row is a regression the sign test reaches: `rrf-doc-w03` at eight, 1 · 11, p = 0.0063, 10 questions net lost against an MDE of 9.7 — the word leg weighted above the vector one loses on this part. **RRF at sixty with equal weights stands.** `rrf-doc-w05` is the control by construction, and at eight `rrf-doc-k10` and `rrf-doc-k20` answer as it does on all 300 questions; at fifty they move 27 and 17 first ranks for +0.4 and +0.8 points on the holdout.
+
+**One part of one public corpus, under one model.** Another corpus or another model may answer otherwise — a corpus decides — and no default is moved by these figures: a setting is a later row on these figures or on another stand's.
+
+**The cost.** The key's balance at OpenRouter's credits endpoint, read before and after the runs: 9.125412561 credits used of 10 before, 9.136378181 after.
+
 ## The method
 
 **Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.

@@ -38,6 +38,18 @@ func TestParseArm(t *testing.T) {
 		{given: "w-06+cut-05", want: Fusion{Fusion: armW06, Cut: true}},
 		{given: "fusion-abs+cut-05", want: Fusion{Fusion: armFusionAbs, Cut: true}},
 		{given: "maxmin-03", want: Fusion{Fusion: armMaxMin03}},
+		{given: "rrf-doc-k00", want: Fusion{Fusion: armRRFDocK00}},
+		{given: "rrf-doc-k20+cut-05", want: Fusion{Fusion: armRRFDocK20, Cut: true}},
+		{given: "rrf-doc-w03", want: Fusion{Fusion: armRRFDocW03}},
+		{given: "rrf-doc-w07", want: Fusion{Fusion: armRRFDocW07}},
+		{given: "dbsf-03+cut-05", want: Fusion{Fusion: armDBSF03, Cut: true}},
+		{given: "dbsf-07", want: Fusion{Fusion: armDBSF07}},
+		{given: "rrf-doc-k60", err: errUnknownArm},
+		{given: "rrf-doc-k30", err: errUnknownArm},
+		{given: "rrf-doc-w09", err: errUnknownArm},
+		{given: "rrf-doc-w", err: errUnknownArm},
+		{given: "dbsf", err: errUnknownArm},
+		{given: "dbsf-09", err: errUnknownArm},
 		{given: "rrf-60+cut-06", err: errUnknownArm},
 		{given: "rrf-60+cut-05+cut-05", err: errUnknownArm},
 		{given: ModeVector, err: errUnknownArm},
@@ -52,7 +64,21 @@ func TestParseArm(t *testing.T) {
 		assert.Equal(t, tc.want, got, tc.given)
 		assert.Equal(t, tc.given, got.String(), "an arm names itself as it was given")
 	}
-	assert.Equal(t, []string{"fusion-abs", "rrf-60", "rrf-doc", "w-06", "maxmin-03"}, Arms, "the document's order")
+	// Every name `--arm` takes is taken, and the parameters' arms stand after the five.
+	assert.Equal(t, []string{"fusion-abs", "rrf-60", "rrf-doc", "w-06", "maxmin-03", "rrf-doc-k00", "rrf-doc-k10", "rrf-doc-k20",
+		"rrf-doc-w03", "rrf-doc-w05", "rrf-doc-w07", "dbsf-03", "dbsf-05", "dbsf-07"}, Arms, "the document's order")
+	for _, arm := range Arms {
+		got, err := ParseArm(arm)
+		require.NoError(t, err, arm)
+		assert.Equal(t, Fusion{Fusion: arm}, got, arm)
+		_, err = ParseArm(arm + "+" + Cut05)
+		require.NoError(t, err, "the cut is a switch on every fusion: %s", arm)
+	}
+	for _, arm := range ParamArms {
+		assert.True(t, isFileArm(arm), arm)
+	}
+	assert.True(t, isFileArm(armRRFDoc), "the control ranks files")
+	assert.False(t, isFileArm(armRRF60))
 }
 
 // Two matches in different sections count together only in the file experiment.
@@ -114,6 +140,17 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 				armRRFDoc:    {"c", "b", "a", "d"},
 				armW06:       {"c", "a", "b", "d"},
 				armMaxMin03:  {"c", "a", "b", "d"},
+				// k of zero weighs the tops of the legs against the agreement; the weights and alpha
+				// are read off the legs' own scores.
+				armRRFDocK00: {"c", "a", "b", "d"},
+				armRRFDocK10: {"c", "b", "a", "d"},
+				armRRFDocK20: {"c", "b", "a", "d"},
+				armRRFDocW03: {"c", "b", "d", "a"},
+				armRRFDocW05: {"c", "b", "a", "d"},
+				armRRFDocW07: {"b", "c", "a", "d"},
+				armDBSF03:    {"c", "a", "d", "b"},
+				armDBSF05:    {"a", "c", "d", "b"},
+				armDBSF07:    {"a", "b", "d", "c"},
 			},
 		},
 		{
@@ -127,6 +164,15 @@ func TestFuseRanksTheTwoLegs(t *testing.T) {
 				armRRFDoc:    {"b", "a", "c"},
 				armW06:       {"a", "b", "c"},
 				armMaxMin03:  {"b", "c", "a"},
+				armRRFDocK00: {"a", "b", "c"},
+				armRRFDocK10: {"b", "a", "c"},
+				armRRFDocK20: {"b", "a", "c"},
+				armRRFDocW03: {"b", "c", "a"},
+				armRRFDocW05: {"b", "a", "c"},
+				armRRFDocW07: {"b", "a", "c"},
+				armDBSF03:    {"c", "a", "b"},
+				armDBSF05:    {"a", "c", "b"},
+				armDBSF07:    {"a", "c", "b"},
 			},
 		},
 	} {
@@ -158,6 +204,8 @@ func TestFuseScoresByTheFormula(t *testing.T) {
 		{arm: armRRF60, want: map[string]float64{"c": 1./63 + 1./61, "b": 1./62 + 1./63, "a": 1. / 61, "d": 1. / 62}},
 		{arm: armW06, want: map[string]float64{"c": .6*(.5/.9) + .4, "a": .6, "b": .6*(.8/.9) + .4*.075, "d": .1}},
 		{arm: armMaxMin03, want: map[string]float64{"c": 1 + .3*.5, "a": .9, "b": .8 + .3*.075, "d": .25}},
+		{arm: armRRFDocK10, want: map[string]float64{"a": 1. / 11, "b": 1./12 + 1./13, "c": 1./13 + 1./11, "d": 1. / 12}},
+		{arm: armRRFDocW03, want: map[string]float64{"a": .3 / 61, "b": .3/62 + .7/63, "c": .3/63 + .7/61, "d": .7 / 62}},
 	} {
 		out, err := fuse(Fusion{Fusion: tc.arm}, vector, word, tc.bound)
 		require.NoError(t, err, tc.arm)
@@ -169,6 +217,146 @@ func TestFuseScoresByTheFormula(t *testing.T) {
 			assert.Equal(t, fusionMode, h.Source)
 		}
 	}
+}
+
+// FuseRRFK at sixty is the service's FuseRRF — the order, the scores and the
+// ties — on the fixtures of the two RRF arms; the control `rrf-doc` keeps
+// calling the service's.
+func TestFuseRRFKAtSixtyIsTheServices(t *testing.T) {
+	vector := []service.Hit{legHit("a", .9), legHit("b", .8), legHit("c", .5), legHit("d", .4)}
+	word := []service.Hit{legHit("c", 40), legHit("d", 10), legHit("b", 3), legHit("e", 1), legHit("f", 1)}
+	vector[1].Ord++ // a second chunk of the same file: the file key keeps the first alone
+	for _, key := range []func(*service.Hit) string{chunkKey, priorKey} {
+		want, wantScores := service.FuseRRF(vector, word, key)
+		got, scores := FuseRRFK(vector, word, key, 60)
+		assert.Equal(t, paths(want), paths(got))
+		assert.InDeltaSlice(t, wantScores, scores, 1e-12)
+	}
+	control, err := fuse(Fusion{Fusion: armRRFDoc}, vector, word, 0)
+	require.NoError(t, err)
+	sixty, err := fuse(Fusion{Fusion: armRRFDocW05}, vector, word, 0)
+	require.NoError(t, err)
+	assert.Equal(t, paths(control), paths(sixty), "a half is the control's order")
+	for i := range control {
+		assert.InDelta(t, float64(control[i].Score)/2, sixty[i].Score, 1e-6)
+	}
+}
+
+// The k arms on legs whose tops disagree: at k of zero the legs' own tops
+// stand first — a rank is worth its whole reciprocal — and from ten the file
+// both legs put third stands first. A smaller k favours the tops of the legs
+// over the agreement in the middle; sixty the agreement most.
+func TestTheKArmsWeighTheTopsAgainstTheAgreement(t *testing.T) {
+	vector := []service.Hit{legHit("a", .9), legHit("b", .8), legHit("m", .7), legHit("d", .6), legHit("e", .5), legHit("f", .4), legHit("g", .3), legHit("z", .2)}
+	word := []service.Hit{legHit("z", 80), legHit("y", 70), legHit("m", 60), legHit("x", 50), legHit("w", 40), legHit("v", 30), legHit("u", 20), legHit("a", 10)}
+	for _, tc := range []struct {
+		arm  string
+		want []string
+	}{
+		{arm: armRRFDocK00, want: []string{"a", "z", "m", "b", "y", "d", "x", "e", "w", "f", "v", "g", "u"}},
+		{arm: armRRFDocK10, want: []string{"m", "a", "z", "b", "y", "d", "x", "e", "w", "f", "v", "g", "u"}},
+		{arm: armRRFDocK20, want: []string{"m", "a", "z", "b", "y", "d", "x", "e", "w", "f", "v", "g", "u"}},
+		{arm: armRRFDoc, want: []string{"m", "a", "z", "b", "y", "d", "x", "e", "w", "f", "v", "g", "u"}},
+	} {
+		out, err := fuse(Fusion{Fusion: tc.arm}, vector, word, 0)
+		require.NoError(t, err, tc.arm)
+		assert.Equal(t, tc.want, paths(out), tc.arm)
+	}
+	// The score of a leg's own top against the agreed file's, by k: at zero the top's is the larger.
+	for _, tc := range []struct {
+		k        float64
+		topFirst bool
+	}{{0, true}, {10, false}, {20, false}, {60, false}} {
+		fused, s := FuseRRFK(vector, word, priorKey, tc.k)
+		var top, agreed float64
+		for i := range fused {
+			switch fused[i].Path {
+			case "a":
+				top = s[i]
+			case "m":
+				agreed = s[i]
+			}
+		}
+		if tc.topFirst {
+			assert.Greater(t, top, agreed, "k %v", tc.k)
+		} else {
+			assert.Less(t, top, agreed, "k %v", tc.k)
+		}
+	}
+}
+
+// The weighted ranks at w of one are the vector leg's order and the word
+// leg's items after them at no score; at zero the word leg's order, the
+// vector leg's alone after. The arms are the three between.
+func TestTheWeightArmsAreTheLegsAtOneAndZero(t *testing.T) {
+	vector := []service.Hit{legHit("a", .9), legHit("b", .8), legHit("c", .5)}
+	word := []service.Hit{legHit("c", 40), legHit("d", 10), legHit("b", 3)}
+	one, scores := fuseRanks(vector, word, priorKey, rrfK, 1, 0)
+	assert.Equal(t, []string{"a", "b", "c", "d"}, paths(one))
+	assert.InDeltaSlice(t, []float64{1. / 61, 1. / 62, 1. / 63, 0}, scores, 1e-12)
+	zero, scores := fuseRanks(vector, word, priorKey, rrfK, 0, 1)
+	assert.Equal(t, []string{"c", "d", "b", "a"}, paths(zero))
+	assert.InDeltaSlice(t, []float64{1. / 61, 1. / 62, 1. / 63, 0}, scores, 1e-12)
+	for _, arm := range []string{armRRFDocW03, armRRFDocW05, armRRFDocW07} {
+		out, err := fuse(Fusion{Fusion: arm}, vector, word, 0)
+		require.NoError(t, err, arm)
+		require.Len(t, out, 4)
+	}
+}
+
+// dbsf on legs whose scores are of different spread — the vectors' a
+// half apart, the words' two over thirty: the z-scores are named (the best
+// and the worst of each list one and minus one), a leg's term is zero where
+// the leg did not return the file, and alpha's arms part: a small alpha
+// follows the words, a large one the vectors. The vector's score is
+// Hit.Cosine where the hit carries one, its Score where it does not.
+func TestDBSFNamesTheZScores(t *testing.T) {
+	vector := []service.Hit{legHit("a", .95), legHit("b", .3)}
+	word := []service.Hit{legHit("c", 30), legHit("b", 28)}
+	for _, tc := range []struct {
+		arm    string
+		want   []string
+		scores map[string]float64
+	}{
+		{arm: armDBSF03, want: []string{"c", "a", "b"}, scores: map[string]float64{"a": .3, "b": -1, "c": .7}},
+		{arm: armDBSF05, want: []string{"a", "c", "b"}, scores: map[string]float64{"a": .5, "b": -1, "c": .5}},
+		{arm: armDBSF07, want: []string{"a", "c", "b"}, scores: map[string]float64{"a": .7, "b": -1, "c": .3}},
+	} {
+		out, err := fuse(Fusion{Fusion: tc.arm}, vector, word, 0)
+		require.NoError(t, err, tc.arm)
+		assert.Equal(t, tc.want, paths(out), tc.arm)
+		for _, h := range out {
+			assert.InDelta(t, tc.scores[h.Path], h.Score, 1e-6, "%s %s", tc.arm, h.Path)
+		}
+	}
+	// The cosine is read, not the score: the same list with a cosine of its own z-scores by it.
+	withCosine := []service.Hit{legHit("a", .95), legHit("b", .3)}
+	c := float32(.5)
+	withCosine[0].Cosine = &c
+	out, err := fuse(Fusion{Fusion: armDBSF05}, withCosine, []service.Hit{legHit("c", 30), legHit("b", 28)}, 0)
+	require.NoError(t, err)
+	// The vectors' list is [.5, .3]: z of a is 1 and of b minus one, as the order says.
+	assert.Equal(t, []string{"a", "c", "b"}, paths(out))
+	// A list of one, or of no spread, gives every z zero: the order is the ties'.
+	flat, err := fuse(Fusion{Fusion: armDBSF05}, []service.Hit{legHit("a", .5), legHit("b", .5)}, []service.Hit{legHit("c", 1)}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b", "c"}, paths(flat))
+	assert.Zero(t, flat[0].Score)
+	none := zScores(nil, legScore)
+	assert.Empty(t, none)
+	one := zScores([]service.Hit{legHit("a", 1)}, legScore)
+	assert.Zero(t, one[0])
+}
+
+// A name that is no file arm ranks nothing: the control and its parameters
+// alone go to the file key.
+func TestFuseFilesRefusesWhatIsNoFileArm(t *testing.T) {
+	legs := []service.Hit{legHit("a", .9)}
+	fused, scores := fuseFiles(armRRF60, legs, legs)
+	assert.Nil(t, fused)
+	assert.Nil(t, scores)
+	_, err := fuse(Fusion{Fusion: armRRFDocK00}, nil, nil, 0)
+	require.NoError(t, err)
 }
 
 // A cosine is read in [0, 1] — the key-term boost can carry the best past

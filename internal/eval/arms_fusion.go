@@ -61,8 +61,40 @@ const (
 )
 
 // Arms is every fusion `--arm` takes, in the order the document's tables
-// carry them.
-var Arms = []string{armFusionAbs, armRRF60, armRRFDoc, armW06, armMaxMin03}
+// carry them: the five of the first table, then the fusion's parameters over
+// the file key (ParamArms).
+var Arms = slices.Concat([]string{armFusionAbs, armRRF60, armRRFDoc, armW06, armMaxMin03}, ParamArms)
+
+// The fusion's parameters as arms, every one over the file key as `rrf-doc`
+// ranks it — the first chunk of a file in a leg is the file's — so the key is
+// not confounded with the parameter; `rrf-doc` is their control.
+const (
+	// ArmRRFDocK00 to ArmRRFDocK20 are the reciprocal rank fusion at k = 0,
+	// 10 and 20: sixty was fixed on thirty lists (Bruch), and zero bounds the curve.
+	armRRFDocK00 = "rrf-doc-k00"
+	armRRFDocK10 = "rrf-doc-k10"
+	armRRFDocK20 = "rrf-doc-k20"
+	// ArmRRFDocW03 to ArmRRFDocW07 are the weighted ranks at sixty: w over
+	// (sixty + the vector rank) plus one minus w over (sixty + the word
+	// rank), w the vector leg's share — 0,3, 0,5 and 0,7; at a half it is
+	// `rrf-doc`'s order.
+	armRRFDocW03 = "rrf-doc-w03"
+	armRRFDocW05 = "rrf-doc-w05"
+	armRRFDocW07 = "rrf-doc-w07"
+	// ArmDBSF03 to ArmDBSF07 are the distribution-based score fusion: each
+	// leg's scores as z-scores over its own list, the fused score alpha times
+	// the vector's plus one minus alpha times the word's, alpha 0,3, 0,5 and
+	// 0,7.
+	armDBSF03 = "dbsf-03"
+	armDBSF05 = "dbsf-05"
+	armDBSF07 = "dbsf-07"
+)
+
+// ParamArms is the parameters' arms in the document's order.
+var ParamArms = []string{armRRFDocK00, armRRFDocK10, armRRFDocK20, armRRFDocW03, armRRFDocW05, armRRFDocW07, armDBSF03, armDBSF05, armDBSF07}
+
+// rrfK is the sixty the weights are read at, as the service's fusion reads it.
+const rrfK = 60
 
 // Errors of the arms.
 var (
@@ -115,13 +147,14 @@ func fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 	if a.Fusion == armFusionAbs && !boundOK(bm25max) {
 		return nil, errNoBM25Max
 	}
-	if a.Fusion == armRRF60 || a.Fusion == armRRFDoc {
-		key := chunkKey
-		if a.Fusion == armRRFDoc {
-			vector, word = firstPerFile(vector), firstPerFile(word)
-			key = priorKey
+	if a.Fusion == armRRF60 || isFileArm(a.Fusion) {
+		var fused []service.Hit
+		var scores []float64
+		if a.Fusion == armRRF60 {
+			fused, scores = service.FuseRRF(vector, word, chunkKey)
+		} else {
+			fused, scores = fuseFiles(a.Fusion, firstPerFile(vector), firstPerFile(word))
 		}
-		fused, scores := service.FuseRRF(vector, word, key)
 		for i := range fused {
 			fused[i].Score, fused[i].Source = float32(scores[i]), fusionMode
 		}
@@ -256,6 +289,194 @@ func firstPerFile(hits []service.Hit) []service.Hit {
 // chunkKey names a chunk of a leg's answer.
 func chunkKey(h *service.Hit) string {
 	return priorKey(h) + "\x1f" + strconv.Itoa(h.Ord)
+}
+
+// isFileArm says whether an arm ranks files, the first chunk of a file in a
+// leg standing for it: `rrf-doc` and the parameters' arms.
+func isFileArm(name string) bool {
+	return name == armRRFDoc || slices.Contains(ParamArms, name)
+}
+
+// fuseFiles ranks the files of the two legs — each already one chunk a file —
+// by `rrf-doc` or by one of its parameters' arms. The control is the service's
+// own fusion at its k; a name that is no file arm is errUnknownArm.
+func fuseFiles(name string, vector, word []service.Hit) (fused []service.Hit, scores []float64) {
+	switch name {
+	case armRRFDoc:
+		return service.FuseRRF(vector, word, priorKey)
+	case armRRFDocK00, armRRFDocK10, armRRFDocK20:
+		return FuseRRFK(vector, word, priorKey, kOf[name])
+	case armRRFDocW03, armRRFDocW05, armRRFDocW07:
+		return fuseRanks(vector, word, priorKey, rrfK, wOf[name], 1-wOf[name])
+	case armDBSF03, armDBSF05, armDBSF07:
+		return fuseDBSF(vector, word, wOf[name])
+	}
+	return nil, nil
+}
+
+// The parameters' arms read their parameter here: k for the k arms, w and
+// alpha for the others.
+var (
+	kOf = map[string]float64{armRRFDocK00: 0, armRRFDocK10: 10, armRRFDocK20: 20}
+	wOf = map[string]float64{armRRFDocW03: .3, armRRFDocW05: .5, armRRFDocW07: .7, armDBSF03: .3, armDBSF05: .5, armDBSF07: .7}
+)
+
+// FuseRRFK is the reciprocal rank fusion at k: an item's score is
+// 1 / (k + rank) summed over the legs that returned it, each rank one-based;
+// best first, a tie keeping the vector leg's order, then the word leg's — the
+// service's FuseRRF with its k as a parameter. The service's own k stays the
+// service's: this copy is the eval's, for the arms that move it.
+func FuseRRFK[T any, K comparable](vector, word []T, keyOf func(*T) K, k float64) (fused []T, scores []float64) {
+	return fuseRanks(vector, word, keyOf, k, 1, 1)
+}
+
+// fuseRanks is the reciprocal rank fusion with the legs' terms weighted
+// apart: wv over (k + the vector rank) plus wf over (k + the word rank), a
+// leg that did not return the item adding nothing.
+func fuseRanks[T any, K comparable](vector, word []T, keyOf func(*T) K, k, wv, wf float64) (fused []T, scores []float64) {
+	type entry struct {
+		item   T
+		rv, rf int // the item's rank in the leg, one-based; 0 — the leg did not return it
+	}
+	entries := make([]entry, 0, len(vector)+len(word))
+	at := make(map[K]int, len(vector)+len(word))
+	for i := range vector {
+		k := keyOf(&vector[i])
+		at[k] = len(entries)
+		entries = append(entries, entry{item: vector[i], rv: i + 1})
+	}
+	for i := range word {
+		k := keyOf(&word[i])
+		if p, ok := at[k]; ok {
+			entries[p].rf = i + 1
+			continue
+		}
+		at[k] = len(entries)
+		entries = append(entries, entry{item: word[i], rf: i + 1})
+	}
+	score := func(rv, rf int) float64 {
+		s := 0.0
+		if rv > 0 {
+			s += wv / (k + float64(rv))
+		}
+		if rf > 0 {
+			s += wf / (k + float64(rf))
+		}
+		return s
+	}
+	slices.SortStableFunc(entries, func(a, b entry) int {
+		if c := cmp.Compare(score(a.rv, a.rf), score(b.rv, b.rf)); c != 0 {
+			return -c
+		}
+		if c := cmp.Compare(rankOrLast(a.rv), rankOrLast(b.rv)); c != 0 {
+			return c
+		}
+		return cmp.Compare(rankOrLast(a.rf), rankOrLast(b.rf))
+	})
+	fused = make([]T, len(entries))
+	scores = make([]float64, len(entries))
+	for i := range entries {
+		fused[i] = entries[i].item
+		scores[i] = score(entries[i].rv, entries[i].rf)
+	}
+	return fused, scores
+}
+
+// rankOrLast reads a leg's rank as the fused order compares them: a leg that
+// did not return the item loses to every rank.
+func rankOrLast(rank int) int {
+	if rank == 0 {
+		return math.MaxInt
+	}
+	return rank
+}
+
+// fuseDBSF is the distribution-based score fusion over the files: each leg's
+// scores as z-scores over that leg's own list, and the fused score alpha times
+// the vector's plus one minus alpha times the word's. A file one leg did not
+// return has that leg's term at zero — the mean's. The vector's score is
+// Hit.Cosine, the cosine as the vector leg measured it, and the hit's Score
+// where it carries none; the word's is its Score. The ties keep the vector
+// leg's order, then the word's, as the rank fusions do.
+func fuseDBSF(vector, word []service.Hit, alpha float64) (fused []service.Hit, scores []float64) {
+	type entry struct {
+		hit    service.Hit
+		v, f   float64
+		rv, rf int
+	}
+	zv := zScores(vector, vectorScore)
+	zf := zScores(word, legScore)
+	entries := make([]entry, 0, len(vector)+len(word))
+	at := make(map[string]int, len(vector)+len(word))
+	for i := range vector {
+		at[priorKey(&vector[i])] = len(entries)
+		entries = append(entries, entry{hit: vector[i], v: zv[i], rv: i + 1})
+	}
+	for i := range word {
+		if p, ok := at[priorKey(&word[i])]; ok {
+			entries[p].f, entries[p].rf = zf[i], i+1
+			continue
+		}
+		at[priorKey(&word[i])] = len(entries)
+		entries = append(entries, entry{hit: word[i], f: zf[i], rf: i + 1})
+	}
+	slices.SortStableFunc(entries, func(a, b entry) int {
+		if c := cmp.Compare(alpha*a.v+(1-alpha)*a.f, alpha*b.v+(1-alpha)*b.f); c != 0 {
+			return -c
+		}
+		if c := cmp.Compare(rankOrLast(a.rv), rankOrLast(b.rv)); c != 0 {
+			return c
+		}
+		return cmp.Compare(rankOrLast(a.rf), rankOrLast(b.rf))
+	})
+	fused = make([]service.Hit, len(entries))
+	scores = make([]float64, len(entries))
+	for i := range entries {
+		fused[i] = entries[i].hit
+		scores[i] = alpha*entries[i].v + (1-alpha)*entries[i].f
+	}
+	return fused, scores
+}
+
+// zScores is a leg's scores as z-scores over the leg's own list: the mean
+// taken out, divided by the population's standard deviation. A list of one,
+// or one of no spread, gives every score zero.
+func zScores(hits []service.Hit, scoreOf func(*service.Hit) float64) []float64 {
+	out := make([]float64, len(hits))
+	if len(hits) < 2 {
+		return out
+	}
+	xs := make([]float64, len(hits))
+	sum, squares := 0.0, 0.0
+	for i := range hits {
+		xs[i] = scoreOf(&hits[i])
+		sum += xs[i]
+		squares += xs[i] * xs[i]
+	}
+	n := float64(len(hits))
+	mean := sum / n
+	variance := squares/n - mean*mean
+	if variance <= 0 || math.IsNaN(variance) {
+		return out
+	}
+	sd := math.Sqrt(variance)
+	for i := range hits {
+		out[i] = (xs[i] - mean) / sd
+	}
+	return out
+}
+
+// vectorScore is the vector leg's score of a hit: its cosine where it carries
+// one, else its score — never a NaN or an infinity.
+func vectorScore(h *service.Hit) float64 {
+	if h.Cosine == nil {
+		return legScore(h)
+	}
+	s := float64(*h.Cosine)
+	if math.IsNaN(s) || math.IsInf(s, 0) {
+		return 0
+	}
+	return s
 }
 
 // legScore is a hit's score as its leg scored it; a NaN or an infinity is no
