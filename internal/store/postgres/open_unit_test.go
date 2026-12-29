@@ -131,6 +131,16 @@ func TestCheckTransport(t *testing.T) {
 		{"a list of loopback hosts", "postgres://capsa@127.0.0.1,127.0.0.2/capsa?sslmode=disable", nil},
 		{"a public host in the list", "postgres://capsa@127.0.0.1,db.example.com/capsa?sslmode=disable", ErrTransportUnverified},
 		{"a public host in the list, verified", "postgres://capsa@127.0.0.1,db.example.com/capsa?sslmode=verify-ca", nil},
+		// A string the driver's parser refuses is judged by what its own reading still names: a loopback
+		// address is read out of an authority whatever its port and userinfo stand as, and a host that would
+		// need a verified transport is refused as unreadable — the door's open reports the string at its parse.
+		// The first shape is the one a test stand of a loopback database builds by hand: a port field that is
+		// the address again.
+		{"a loopback address, its port field the address again", "postgres://u:secret@127.0.0.1:127.0.0.1:5432/notes", nil},
+		{"a loopback address with a port out of the range", "postgres://u:secret@127.0.0.1:70000/notes?sslmode=disable", nil},
+		{"a single-label name with a port out of the range", "postgres://capsa@db:70000/capsa?sslmode=disable", nil},
+		{"a public name, its port field the address again", "postgres://capsa@db.example.com:127.0.0.1:5432/capsa?sslmode=require", ErrNotURL},
+		{"the query's host stands in a string the driver refuses", "postgres://capsa@127.0.0.1:127.0.0.1:5432/capsa?host=db.example.com&sslmode=disable", ErrNotURL},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

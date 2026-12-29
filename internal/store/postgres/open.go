@@ -22,8 +22,8 @@ const driver = "pgx"
 
 // ErrNotURL: the connection string is not in the URL form (postgres://user:password@host:port/database). The
 // keyword form is not read: one form is one thing to check. It is also the door's word for a string the
-// driver itself cannot read — the opens answer it at their parse, the transport check at its own — never the
-// driver's error, which quotes the string.
+// driver itself cannot read — the opens answer it at their parse, and the transport check for a string whose
+// hosts would need a verified transport — never the driver's error, which quotes the string.
 var ErrNotURL = errors.New("is not a connection string in the URL form (postgres://user:password@host:port/database)")
 
 // ErrPasswordInQuery: the connection string carries a password in its query. capsa hides the password of a
@@ -61,8 +61,11 @@ var ErrTransportUnverified = errors.New("names a host that is neither a loopback
 // read the way the driver reads it, by its own parser and not by Go url's: the query's last sslmode stands
 // and ssl=true is its alias for require, the query's host stands over the authority's, and a comma-separated
 // authority is a list of hosts, each judged alone. A string CheckURL refuses is not its business: it answers
-// nil for a host it cannot read. A string the driver cannot read is refused with ErrNotURL, the door's word
-// for it at both opens, before anything dials. Nothing is echoed: one carries a password.
+// nil for a host it cannot read. A string the driver's parser refuses is judged by what its own reading still
+// names: hosts that need no verified transport — a loopback address whatever its port and userinfo stand as —
+// answer nil, and the door's open refuses the string at its parse as it does for every one the driver cannot
+// read; hosts that would need a verified transport answer ErrNotURL, the configuration refusing before
+// anything is constructed. Nothing is echoed: one carries a password.
 func CheckTransport(dsn string) error {
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
@@ -70,7 +73,10 @@ func CheckTransport(dsn string) error {
 	}
 	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
-		return ErrNotURL // the driver's own error quotes the string, and one carries a password
+		if !lenientExempt(u) {
+			return ErrNotURL // the driver's own error quotes the string, and one carries a password
+		}
+		return nil // a host the string's own reading needs no verified transport for: the door's open reports the string's fault
 	}
 	destinations := append([]*pgconn.FallbackConfig{{
 		Host:      cfg.Host,
@@ -107,6 +113,38 @@ func transportExempt(host string) bool {
 		return addr.IsLoopback() || addr.IsPrivate()
 	}
 	return !strings.Contains(host, ".")
+}
+
+// lenientExempt says whether every host a string's own reading names needs no verified transport, asked of a
+// string the driver's parser refuses: the query's host stands over the authority's, a comma separates hosts,
+// and the address is read out of a piece wherever its port part stops — a loopback authority is read no
+// matter what its port and userinfo stand as. The door's open refuses a string the driver cannot read, so a
+// host judged here never dials: the answer decides only whether the configuration refuses it first.
+func lenientExempt(u *url.URL) bool {
+	hosts, ok := u.Query()["host"]
+	if !ok {
+		hosts = []string{u.Host}
+	}
+	for _, host := range hosts {
+		for piece := range strings.SplitSeq(host, ",") {
+			if !transportExempt(lenientAddress(piece)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// lenientAddress is the address of an authority piece whose port part a reading stops at no digit: a
+// bracketed literal's address stands between its brackets, one of a bare host before its first colon.
+func lenientAddress(host string) string {
+	if strings.HasPrefix(host, "[") {
+		if end := strings.IndexByte(host, ']'); end >= 0 {
+			return host[1:end]
+		}
+	}
+	address, _, _ := strings.Cut(host, ":")
+	return address
 }
 
 // transportVerified says whether a TLS configuration the driver built checks the server's certificate: nil
