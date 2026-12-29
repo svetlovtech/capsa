@@ -141,6 +141,13 @@ func TestCheckTransport(t *testing.T) {
 		{"a single-label name with a port out of the range", "postgres://capsa@db:70000/capsa?sslmode=disable", nil},
 		{"a public name, its port field the address again", "postgres://capsa@db.example.com:127.0.0.1:5432/capsa?sslmode=require", ErrNotURL},
 		{"the query's host stands in a string the driver refuses", "postgres://capsa@127.0.0.1:127.0.0.1:5432/capsa?host=db.example.com&sslmode=disable", ErrNotURL},
+		// The fallback reads the query's host the way the driver does: its last value alone, each piece whole
+		// — a bare IPv6 literal is the address, no port is read beside it — and a piece naming a socket on
+		// this machine is exempt before any name is read.
+		{"the query's last host stands in a string the driver refuses", "postgres://capsa@db:70000/capsa?host=db.example.com&host=127.0.0.1&sslmode=disable", nil},
+		{"a socket directory as the query's host", "postgres:///capsa?host=/tmp/postgres.sock&port=70000&sslmode=disable", nil},
+		{"a bare IPv6 literal as the query's host", "postgres://capsa@db:70000/capsa?host=2001:4860:4860::8888&sslmode=disable", ErrNotURL},
+		{"a bracketed IPv6 literal as the query's host", "postgres://capsa@db:70000/capsa?host=[2001:4860:4860::8888]&sslmode=disable", ErrNotURL},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

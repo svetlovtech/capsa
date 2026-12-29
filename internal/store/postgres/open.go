@@ -116,28 +116,38 @@ func transportExempt(host string) bool {
 }
 
 // lenientExempt says whether every host a string's own reading names needs no verified transport, asked of a
-// string the driver's parser refuses: the query's host stands over the authority's, a comma separates hosts,
-// and the address is read out of a piece wherever its port part stops — a loopback authority is read no
-// matter what its port and userinfo stand as. The door's open refuses a string the driver cannot read, so a
-// host judged here never dials: the answer decides only whether the configuration refuses it first.
+// string the driver's parser refuses: the query's host stands over the authority's, its last value over the
+// ones before it, and a comma separates hosts. A piece naming a socket on this machine is exempt before any
+// name is read. The door's open refuses a string the driver cannot read, so a host judged here never dials:
+// the answer decides only whether the configuration refuses it first.
 func lenientExempt(u *url.URL) bool {
-	hosts, ok := u.Query()["host"]
-	if !ok {
-		hosts = []string{u.Host}
-	}
-	for _, host := range hosts {
-		for piece := range strings.SplitSeq(host, ",") {
-			if !transportExempt(lenientAddress(piece)) {
+	if query, ok := u.Query()["host"]; ok {
+		// A piece of the query's host is the address whole: the driver reads no port beside it, so a bare
+		// IPv6 literal stands as it is written.
+		for piece := range strings.SplitSeq(query[len(query)-1], ",") {
+			if strings.HasPrefix(piece, "/") { // a socket directory: a connection that never leaves the machine
+				continue
+			}
+			if !transportExempt(piece) {
 				return false
 			}
+		}
+		return true
+	}
+	// The authority: a comma separates hosts, and a piece's address is read wherever the lenient reading's
+	// port part stops — a loopback authority no matter what its port and userinfo stand as.
+	for piece := range strings.SplitSeq(u.Host, ",") {
+		if !transportExempt(authorityAddress(piece)) {
+			return false
 		}
 	}
 	return true
 }
 
-// lenientAddress is the address of an authority piece whose port part a reading stops at no digit: a
-// bracketed literal's address stands between its brackets, one of a bare host before its first colon.
-func lenientAddress(host string) string {
+// authorityAddress is the address of a piece of the authority, whose port part a lenient reading stops at
+// no digit: a bracketed literal's address stands between its brackets, one of a bare host before its first
+// colon.
+func authorityAddress(host string) string {
 	if strings.HasPrefix(host, "[") {
 		if end := strings.IndexByte(host, ']'); end >= 0 {
 			return host[1:end]
