@@ -73,7 +73,8 @@ type Page struct {
 	answers int
 	// knee is the elbow's answers cut at a drop, files the files their pages hold.
 	knee, files int
-	// folded and demoted are the answers in which a concept was folded or demoted.
+	// folded is the answers in which a concept was folded; demoted the answers in which one moved below
+	// the kept eight — a near-duplicate already there is no demotion.
 	folded, demoted int
 	// lifted is the hits of the word leg the bigram raised.
 	lifted int
@@ -110,11 +111,13 @@ func (p *Page) figures() *PageFigures {
 type concepts struct {
 	keys []string
 	hits [][]int
+	// of is each hit's concept, by its place: a hit's is found without the key being made again.
+	of []int
 }
 
 // byConcept is the answer's concepts, a concept's first hit the first of its places.
 func byConcept(hits []service.Hit) concepts {
-	g := concepts{keys: []string{}, hits: [][]int{}}
+	g := concepts{keys: []string{}, hits: [][]int{}, of: make([]int, len(hits))}
 	at := map[string]int{}
 	for i := range hits {
 		k := priorKey(&hits[i])
@@ -125,15 +128,34 @@ func byConcept(hits []service.Hit) concepts {
 			g.keys, g.hits = append(g.keys, k), append(g.hits, nil)
 		}
 		g.hits[j] = append(g.hits[j], i)
+		g.of[i] = j
 	}
 	return g
 }
 
-// inOrder is the hits of the concepts in the order of their places, each concept's in its own order.
+// inOrder is the hits of the concepts in the order of their places, each concept's in its own order —
+// the arms that move a concept, so its chunks travel with it.
 func inOrder(hits []service.Hit, g concepts, order []int) []service.Hit {
 	out := make([]service.Hit, 0, len(hits))
 	for _, j := range order {
 		for _, i := range g.hits[j] {
+			out = append(out, hits[i])
+		}
+	}
+	return out
+}
+
+// inTheirOrder is the answer's own hits, in their order, whose concept is among the places — the arms
+// that take concepts out and move none: a file kept stays where the search put each of its chunks, a
+// later one after the files that follow it.
+func inTheirOrder(hits []service.Hit, g concepts, kept []int) []service.Hit {
+	stay := make([]bool, len(g.keys))
+	for _, j := range kept {
+		stay[j] = true
+	}
+	out := make([]service.Hit, 0, len(hits))
+	for i := range hits {
+		if stay[g.of[i]] {
 			out = append(out, hits[i])
 		}
 	}
@@ -147,7 +169,7 @@ func inOrder(hits []service.Hit, g concepts, order []int) []service.Hit {
 func Elbow(hits []service.Hit, theta float64) []service.Hit {
 	g := byConcept(hits)
 	place, _ := elbowPlace(hits, g, theta)
-	return inOrder(hits, g, placesUpTo(len(g.keys), place))
+	return inTheirOrder(hits, g, placesUpTo(len(g.keys), place))
 }
 
 // elbowPlace is where the page is cut — the files it keeps — and whether a drop was found there.
@@ -180,7 +202,7 @@ func placesUpTo(concepts, n int) []int {
 // before it. The hits left are the answer's own, in their order.
 func FoldLex(hits []service.Hit, share float64) []service.Hit {
 	g, kept, _ := keptAndMoved(hits, share)
-	return inOrder(hits, g, kept)
+	return inTheirOrder(hits, g, kept)
 }
 
 // DemoteLex moves a near-duplicate below the kept eight instead of dropping it: the first pageKept kept
@@ -355,32 +377,45 @@ func askPage(ctx context.Context, svc *service.Service, tok *store.Token, q Ques
 		// The reason names no query: the service's errors name none either.
 		return nil, fmt.Errorf("the search: %w", err)
 	}
-	g := byConcept(res.Hits)
-	switch name {
-	case ArmElbow10, ArmElbow15, ArmElbow20:
-		place, knee := elbowPlace(res.Hits, g, elbowTheta[name])
-		res.Hits = inOrder(res.Hits, g, placesUpTo(len(g.keys), place))
-		pg.files += min(len(g.keys), place)
-		if knee {
-			pg.knee++
-		}
-	case ArmFoldLex05:
-		res.Hits = FoldLex(res.Hits, lexShare)
-		if len(byConcept(res.Hits).keys) < len(g.keys) {
-			pg.folded++
-		}
-	case ArmDemoteLex05:
-		_, _, moved := keptAndMoved(res.Hits, lexShare)
-		res.Hits = DemoteLex(res.Hits, lexShare)
-		if len(moved) > 0 {
-			pg.demoted++
-		}
-	case ArmTitleTop:
-		res.Hits = TitleTop(res.Hits, q.Question)
-	default:
-		return nil, fmt.Errorf("%w: %q — %s", errUnknownArm, name, strings.Join(PageArms, ", "))
+	res.Hits, err = pg.apply(name, res.Hits, q.Question)
+	if err != nil {
+		return nil, err
 	}
 	pg.answers++
 	opts.Page = pg
 	return res, nil
+}
+
+// apply is one answer's page under the arm named: the hits after the arm, read off the search's own
+// answer, and what the arm did counted. The bigram asks its answer apart, in askPage; an arm of
+// another family is errUnknownArm.
+func (p *Page) apply(name string, hits []service.Hit, query string) ([]service.Hit, error) {
+	g := byConcept(hits)
+	switch name {
+	case ArmElbow10, ArmElbow15, ArmElbow20:
+		place, knee := elbowPlace(hits, g, elbowTheta[name])
+		p.files += min(len(g.keys), place)
+		if knee {
+			p.knee++
+		}
+		return inTheirOrder(hits, g, placesUpTo(len(g.keys), place)), nil
+	case ArmFoldLex05:
+		out := FoldLex(hits, lexShare)
+		if len(byConcept(out).keys) < len(g.keys) {
+			p.folded++
+		}
+		return out, nil
+	case ArmDemoteLex05:
+		out := DemoteLex(hits, lexShare)
+		// A demotion is counted when the order of the concepts moved: a near-duplicate already below
+		// the kept eight stands where it is.
+		if !slices.Equal(g.keys, byConcept(out).keys) {
+			p.demoted++
+		}
+		return out, nil
+	case ArmTitleTop:
+		return TitleTop(hits, query), nil
+	default:
+		return nil, fmt.Errorf("%w: %q — %s", errUnknownArm, name, strings.Join(PageArms, ", "))
+	}
 }

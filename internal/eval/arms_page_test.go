@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,7 +41,7 @@ func pagePaths(hits []service.Hit) []string {
 
 // The elbow cuts the page above the largest drop beyond theta, the drop from the file at a place four to
 // twelve to the next one; a drop before four or after twelve is no knee; no drop beyond theta keeps the
-// fixed eight files; a file's chunks all stay with it.
+// fixed eight files; a file's chunks all stay in the page, each where the answer put it.
 func TestElbowCutsAtTheKnee(t *testing.T) {
 	hits := kneeHits()
 	for _, tc := range []struct {
@@ -50,7 +51,8 @@ func TestElbowCutsAtTheKnee(t *testing.T) {
 		{0.10, []string{file(0), file(1), file(2), file(3), file(4), file(4)}},
 		{0.15, []string{file(0), file(1), file(2), file(3), file(4), file(4)}},
 		{0.20, []string{file(0), file(1), file(2), file(3), file(4), file(4)}},
-		{0.50, []string{file(0), file(1), file(2), file(3), file(4), file(4), file(5), file(6), file(7)}},
+		// No knee: eight files kept, the fifth's second chunk last, as the answer gave it.
+		{0.50, []string{file(0), file(1), file(2), file(3), file(4), file(5), file(6), file(7), file(4)}},
 	} {
 		got := Elbow(hits, tc.theta)
 		assert.Equal(t, tc.want, pagePaths(got), "theta %v", tc.theta)
@@ -97,6 +99,70 @@ func TestFoldAndDemoteTheNearDuplicates(t *testing.T) {
 	assert.Equal(t, file(7), demoted[9])
 	assert.Equal(t, pagePaths(nine), pagePaths(DemoteLex(append(nine[:9], pageHit(file(8), "t", "nothing alike here", 1)), lexShare)), "no near-duplicate: the order stands")
 	assert.Empty(t, FoldLex(nil, lexShare))
+}
+
+// A cut and a fold move no hit: a file's later chunk — the search gives one after its first eight files
+// (at most one chunk of a concept among the first eight) — stays after them, not beside its first.
+func TestCutAndFoldKeepTheAnswersOrder(t *testing.T) {
+	answer := make([]service.Hit, 0, 9)
+	for i := range 8 {
+		answer = append(answer, pageHit(file(i), "t", text("w", i), float32(10-0.2*float64(i))))
+	}
+	answer = append(answer, service.Hit{Bundle: slugEvaltest, Path: file(0), Title: "t", Text: "w0 again", Score: 1, Ord: 1})
+	// No knee among the drops, and nothing folded: the answer comes back as it went.
+	assert.Equal(t, answer, Elbow(answer, 0.10))
+	assert.Equal(t, answer, FoldLex(answer, lexShare))
+	// A fold takes the near-duplicate out and moves no other hit.
+	assert.Equal(t, answer, FoldLex(append(slices.Clone(answer), pageHit("alike.md", "t", text("w", 0), .5)), lexShare))
+	// A knee: the files above it, each chunk where the answer put it.
+	assert.Equal(t, append(slices.Clone(answer[:4]), answer[8]), Elbow(slices.Concat(answer[:4], []service.Hit{pageHit(file(4), "t", text("w", 4), 1)}, answer[5:]), 0.10))
+}
+
+// The demote arm counts an answer when a concept moved below the kept eight, and only then: a
+// near-duplicate of eight files that already stood after them demotes nothing.
+func TestDemoteCountsOnlyWhatMoved(t *testing.T) {
+	alike := pageHit("alike.md", "t", text("w", 0), 5)
+	// pages is eight files and the near-duplicate of the first at the place given; -1 is without it.
+	pages := func(at int) []service.Hit {
+		out := []service.Hit{}
+		for i := range 8 {
+			if i == at {
+				out = append(out, alike)
+			}
+			out = append(out, pageHit(file(i), "t", text("w", i), float32(10-i)))
+		}
+		if at == 8 {
+			out = append(out, alike)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		where string
+		at    int
+		want  int
+	}{
+		{"a near-duplicate among the kept", 3, 1},
+		{"a near-duplicate after the kept eight", 8, 0},
+		{"no near-duplicate", -1, 0},
+	} {
+		pg := NewPage(ArmDemoteLex05)
+		hits := pages(tc.at)
+		out, err := pg.apply(ArmDemoteLex05, hits, "")
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, pg.demoted, tc.where)
+		if tc.want == 0 {
+			assert.Equal(t, hits, out, "%s: the answer as it went", tc.where)
+		} else {
+			assert.Equal(t, "alike.md", pagePaths(out)[8], "it moves below the kept eight")
+		}
+	}
+	// A fold counts the concepts it took out.
+	pg := NewPage(ArmFoldLex05)
+	_, err := pg.apply(ArmFoldLex05, pages(3), "")
+	require.NoError(t, err)
+	assert.Equal(t, 1, pg.folded)
+	_, err = pg.apply("rrf-60", pages(3), "")
+	require.ErrorIs(t, err, errUnknownArm, "an arm of another family")
 }
 
 // A chunk holding two query terms adjacent gets a quarter of a term's contribution; one holding them
