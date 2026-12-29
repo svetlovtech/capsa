@@ -226,12 +226,21 @@ func TestFuseScoresByTheFormula(t *testing.T) {
 func TestFuseRRFKAtSixtyIsTheServices(t *testing.T) {
 	vector := []service.Hit{legHit("a", .9), legHit("b", .8), legHit("c", .5), legHit("d", .4)}
 	word := []service.Hit{legHit("c", 40), legHit("d", 10), legHit("b", 3), legHit("e", 1), legHit("f", 1)}
-	vector[1].Ord++ // a second chunk of the same file: the file key keeps the first alone
+	// A second chunk of the same file in the vector leg — the file key keeps
+	// the first alone — and the word leg's chunk of that file, told apart by
+	// its heading.
+	vector[1].Ord++
+	word[2].Heading = "w " + word[2].Path
 	for _, key := range []func(*service.Hit) string{chunkKey, priorKey} {
 		want, wantScores := service.FuseRRF(vector, word, key)
 		got, scores := FuseRRFK(vector, word, key, 60)
 		assert.Equal(t, paths(want), paths(got))
 		assert.InDeltaSlice(t, wantScores, scores, 1e-12)
+		// The same chunk stands for a file — the vector leg's — by its place and its heading.
+		for i := range want {
+			assert.Equal(t, want[i].Ord, got[i].Ord, "%s", want[i].Path)
+			assert.Equal(t, want[i].Heading, got[i].Heading, "%s", want[i].Path)
+		}
 	}
 	control, err := fuse(Fusion{Fusion: armRRFDoc}, vector, word, 0)
 	require.NoError(t, err)
@@ -330,14 +339,26 @@ func TestDBSFNamesTheZScores(t *testing.T) {
 			assert.InDelta(t, tc.scores[h.Path], h.Score, 1e-6, "%s %s", tc.arm, h.Path)
 		}
 	}
-	// The cosine is read, not the score: the same list with a cosine of its own z-scores by it.
-	withCosine := []service.Hit{legHit("a", .95), legHit("b", .3)}
-	c := float32(.5)
-	withCosine[0].Cosine = &c
-	out, err := fuse(Fusion{Fusion: armDBSF05}, withCosine, []service.Hit{legHit("c", 30), legHit("b", 28)}, 0)
+	// The cosine is read, not the score. Two values give z of one and minus one
+	// however far apart they are, so only the order of the two sources tells
+	// them apart: the table's legs again, the vectors' cosines in the other
+	// order than their scores, and the ranking turns with them — the higher
+	// cosine is b's, and b stands before a.
+	reversed := []service.Hit{legHit("a", .95), legHit("b", .3)}
+	low, high := float32(.3), float32(.95)
+	reversed[0].Cosine, reversed[1].Cosine = &low, &high
+	out, err := fuse(Fusion{Fusion: armDBSF05}, reversed, word, 0)
 	require.NoError(t, err)
-	// The vectors' list is [.5, .3]: z of a is 1 and of b minus one, as the order says.
-	assert.Equal(t, []string{"a", "c", "b"}, paths(out))
+	// a scores a half of minus one, b a half of one and of minus one, c a half of one.
+	assert.Equal(t, []string{"c", "b", "a"}, paths(out))
+	for _, h := range out {
+		assert.InDelta(t, map[string]float64{"c": .5, "b": 0, "a": -.5}[h.Path], h.Score, 1e-6, h.Path)
+	}
+	// A hit with no cosine reads its score: the same two answer as the table does.
+	reversed[0].Cosine, reversed[1].Cosine = nil, nil
+	plain, err := fuse(Fusion{Fusion: armDBSF05}, reversed, word, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "c", "b"}, paths(plain))
 	// A list of one, or of no spread, gives every z zero: the order is the ties'.
 	flat, err := fuse(Fusion{Fusion: armDBSF05}, []service.Hit{legHit("a", .5), legHit("b", .5)}, []service.Hit{legHit("c", 1)}, 0)
 	require.NoError(t, err)
