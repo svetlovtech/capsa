@@ -183,6 +183,19 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **The times, once, and as no promise.** They are not compared and they are no figure of the product. The two legs alone were asked on a quiet host at 05:03–05:06 UTC of the same day: the words p50 53 ms, p95 68 ms; the vectors p50 418 ms, p95 1,521 ms — the query's embedding through an Ollama on two CPUs. The arms and the product's hybrid were asked while the host carried another measurement's stand, in one process: the first arm makes a question's vector and the second takes it from the cache. The part's 1,754 chunks took 8,661 s to embed on this stand.
 
+## The arm `rrf-60+dedupe` on the same part (2026-12-29, another stand)
+
+**The conditions.** The same part of SciFact — the one `subset()` of [scripts/eval_ci.py](../scripts/eval_ci.py) makes: 1,200 documents, 1,754 chunks, 300 answerable questions; the same split ([eval/splits/scifact.json](../eval/splits/scifact.json), seed 42): dev 60, holdout 240. The day 2026-12-29; PostgreSQL 17 with pgvector and pg_textsearch, the tests' image; the embeddings `perplexity/pplx-embed-v2-context-0.6b` through OpenRouter, 1,024 wide, no query instruction; `capsa eval run --mode vector --arm rrf-60,rrf-60+dedupe,rrf-doc --limit 50 --rerank none`, and the product's hybrid beside, `--mode hybrid` with no arm. This is not the stand of the table above — its embeddings were an Ollama at 768 wide — and the two stands' figures are never set against each other in one comparison.
+
+| What was asked | R@1 | R@3 | R@5 | R@10 | MRR@10 | nDCG@10 | R@5, dev | R@5, holdout |
+|---|---|---|---|---|---|---|---|---|
+| The arm `rrf-60` — OpenRouter, 1,024 wide | 73.0 % | 82.3 % | 85.0 % | 88.3 % | 0.783 | 79.7 % | 85.0 % | 85.0 % |
+| The arm `rrf-60+dedupe` — OpenRouter, 1,024 wide | 73.0 % | 82.3 % | 85.0 % | 88.3 % | 0.783 | 79.7 % | 85.0 % | 85.0 % |
+| The arm `rrf-doc` — OpenRouter, 1,024 wide | 78.3 % | 87.0 % | 90.0 % | 92.7 % | 0.833 | 84.8 % | 90.0 % | 90.0 % |
+| The product's hybrid — OpenRouter, 1,024 wide | 78.7 % | 87.3 % | 92.0 % | 93.0 % | 0.838 | 85.6 % | 91.7 % | 92.1 % |
+
+**What it says.** `rrf-60+dedupe` removes a file's later duplicates from the answer — 81.8 to 69.9 hits and 94.5k to 83.2k bytes a question — and moves no retrieval figure: its recall, its MRR, its nDCG and its found sets are `rrf-60`'s own, question for question. The chunk key's split does not explain the two rows' difference in the 2026-12-17 table: a dedupe after the fusion recovers none of the fourteen questions of this stand where `rrf-doc` reaches R@10 and `rrf-60` does not, and loses none of the ones both find; the file key inside the fusion does — it is `rrf-doc`'s, 90.0 against 85.0 % at R@5 on this stand. The arm exists for the answer's shape alone.
+
 ## The page's arms on SciFact's part (2026-12-29)
 
 **Measured through the product, over one answer.** The page's arms are `--arm`s that ride the search's own answer in process and reorder or cut what came back: no model is asked, and nothing of the service changes. Seven. `elbow-10`, `elbow-15` and `elbow-20` cut the page where the answer's ordered scores fall most from one file to the next beyond theta — 0.10, 0.15 and 0.20 — within the places four to twelve, and keep the fixed eight files where no drop is found. `fold-lex-05` drops, and `demote-lex-05` moves below the kept eight, a concept whose chunk's words overlap a kept concept's by more than half — the Jaccard of the two sets, the words lower case and unstemmed. `bigram-025` adds a quarter of a term's contribution to a chunk of the word leg holding two query terms adjacent, orders the leg again and fuses it with the vectors as `rrf-60` does. `title-top` lifts to the top of the answer the concepts whose title holds a query term. The control is the product's order.
