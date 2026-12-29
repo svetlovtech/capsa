@@ -26,6 +26,7 @@ const (
 	flagQuestions       = "--questions"
 	cmdEval             = "eval"
 	cmdEvalCompare      = "compare"
+	cmdEvalReplay       = "replay"
 	cmdEvalRun          = "run"
 	cmdEvalScore        = "score"
 	flagCorpus          = "--corpus"
@@ -390,19 +391,73 @@ func TestEvalScoreAndCompare(t *testing.T) {
 	assert.NotContains(t, out.stderr, "LIGHTHOUSE", "a private file is not quoted")
 }
 
-// The help of `capsa eval` and of its three commands is each under 60 lines, and the four
-// together under 62: a flag costs a line — `--restrict` took the one that was left, and `--cases`
-// took one more.
+// The help of `capsa eval` and of its four commands is each under 60 lines, and the five
+// together under 72: a flag costs a line — `--restrict` took the one that was left, `--cases`
+// took one more, and `replay` its command's own lines and one in `eval`'s list.
 func TestEvalHelpIsShort(t *testing.T) {
 	total := 0
-	for _, args := range [][]string{{cmdEval}, {cmdEval, cmdEvalRun}, {cmdEval, cmdEvalScore}, {cmdEval, cmdEvalCompare}} {
+	for _, args := range [][]string{{cmdEval}, {cmdEval, cmdEvalRun}, {cmdEval, cmdEvalScore}, {cmdEval, cmdEvalCompare}, {cmdEval, cmdEvalReplay}} {
 		code, out := runArgs(t, append(slices.Clone(args), "--help")...)
 		require.Equal(t, 0, code, out.stderr)
 		n := len(strings.Split(strings.TrimRight(out.stdout, "\n"), "\n"))
 		assert.Less(t, n, 60, "eval %s:\n%s", strings.Join(args, " "), out.stdout)
 		total += n
 	}
-	assert.Less(t, total, 62, "the four helps together")
+	assert.Less(t, total, 72, "the five helps together")
+}
+
+// `capsa eval replay` reads the last.json documents under a directory and its immediate
+// subdirectories and sets two by two the ones that scored the same questions: one row a pair,
+// before and after in name order, with the four figures and the days. A third document over
+// other questions makes no row. Files alone.
+func TestEvalReplay(t *testing.T) {
+	clearSettings(t)
+	set, before, after := evalKept(t)
+	out := filepath.Join(t.TempDir(), "out")
+	for name, hits := range map[string]string{"a": before, "b": after} {
+		code, o := runArgs(t, cmdEval, cmdEvalScore, flagQuestions, set, hits, "--out", filepath.Join(out, name, "last.json"))
+		require.Equal(t, 0, code, o.stderr)
+	}
+	// A document over other questions: no pair with the two.
+	other := filepath.Join(t.TempDir(), "other.json")
+	require.NoError(t, os.WriteFile(other, []byte(`[{"id":"q1","question":"WHERE DOES THE LIGHTHOUSE KEEP ITS OARS","category":"exact","gold":["made/a.md"]}]`), 0o600))
+	code, o := runArgs(t, cmdEval, cmdEvalScore, flagQuestions, other, before, "--out", filepath.Join(out, "c", "last.json"))
+	require.Equal(t, 0, code, o.stderr)
+
+	code, o = runArgs(t, cmdEval, cmdEvalReplay, out, "--json")
+	require.Equal(t, 0, code, o.stderr)
+	rows := mustJSONArray(t, o)
+	require.Len(t, rows, 1, o.stdout)
+	row := rows[0]
+	assert.Equal(t, filepath.ToSlash(filepath.Join(out, "a", "last.json")), row["before"])
+	assert.Equal(t, filepath.ToSlash(filepath.Join(out, "b", "last.json")), row["after"])
+	assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, row["before_day"], "the day the document was written")
+	assert.Equal(t, row["before_day"], row["after_day"])
+	assert.EqualValues(t, 5, row["answerable"])
+	assert.Equal(t, map[string]any{"won": float64(0), "lost": float64(1), "p": float64(1)}, row["sign"])
+	assert.EqualValues(t, 100.0, row["before_r5"])
+	assert.EqualValues(t, 80.0, row["after_r5"])
+	assert.Contains(t, row["paired_verdict"], "not distinguishable on this stand")
+	assert.NotContains(t, o.stdout, "LIGHTHOUSE", "no question in the document")
+
+	code, o = runArgs(t, cmdEval, cmdEvalReplay, out, filepath.Join(out, "c", "last.json"))
+	require.Equal(t, 0, code, o.stderr)
+	assert.Contains(t, o.stdout, filepath.ToSlash(filepath.Join(out, "a", "last.json"))+"  ")
+	assert.Contains(t, o.stdout, "paired verdict")
+	assert.NotContains(t, o.stdout, filepath.ToSlash(filepath.Join(out, "c", "last.json")), "a document over other questions makes no row")
+
+	// A file as it is; a document that is not one, and a missing path, are refused.
+	code, o = runArgs(t, cmdEval, cmdEvalReplay, filepath.Join(out, "a", "last.json"), "--json")
+	require.Equal(t, 0, code, o.stderr)
+	assert.Len(t, mustJSONArray(t, o), 0, "one document: no pair")
+	code, o = runArgs(t, cmdEval, cmdEvalReplay, set)
+	assert.Equal(t, 1, code, o.stdout)
+	assert.Contains(t, o.stderr, "not a document of capsa eval")
+	assert.NotContains(t, o.stderr, "LIGHTHOUSE")
+	code, _ = runArgs(t, cmdEval, cmdEvalReplay, filepath.Join(out, "nope"))
+	assert.Equal(t, 1, code)
+	code, _ = runArgs(t, cmdEval, cmdEvalReplay)
+	assert.Equal(t, 2, code)
 }
 
 // With --split a document carries three columns, and the gate of a comparison

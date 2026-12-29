@@ -158,6 +158,9 @@ type Report struct {
 	// Cases is the run over the reviewed set (Options.Cases): the counts and the ids of the cases
 	// that regressed — nil for a run over a question file.
 	Cases *casesFigures `json:"cases,omitempty"`
+	// Categories is the category of every answerable question by id: what a comparison's paired counts
+	// by category are read from. A name, never a question.
+	Categories map[string]string `json:"categories,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -475,6 +478,7 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	if err != nil {
 		return nil, err
 	}
+	rep.Categories = categoriesOf(opts.Questions)
 	rep.record(s, a.arm, a.walls)
 	rep.Answer = answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
 	rep.Shape = shapeFigures(a.arm, opts.Shape)
@@ -765,6 +769,7 @@ func runBaseline(ctx context.Context, svc *service.Service, opts *Options, rep *
 	if err != nil {
 		return nil, err
 	}
+	rep.Categories = categoriesOf(opts.Questions)
 	rep.record(s, arm, nil)
 	rep.Baseline = baselineFigures(opts.Baseline, opts.Questions, window, paths)
 	if opts.Split != nil {

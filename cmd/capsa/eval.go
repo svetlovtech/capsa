@@ -27,7 +27,7 @@ func newEvalCmd(c *cli) *cobra.Command {
 		Short: "Measure retrieval through the product",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(newEvalRunCmd(c), newEvalScoreCmd(c), newEvalCompareCmd(c))
+	cmd.AddCommand(newEvalRunCmd(c), newEvalScoreCmd(c), newEvalCompareCmd(c), newEvalReplayCmd())
 	return cmd
 }
 
@@ -220,6 +220,106 @@ func printCompare(asJSON bool, cmp *eval.Comparison) error {
 // regressed is the exit code: on the holdout when there is one, else the whole set.
 func regressed(cmp *eval.Comparison) bool {
 	return cmp.Holdout != nil && cmp.Holdout.Regression || cmp.Holdout == nil && cmp.Regression
+}
+
+// newEvalReplayCmd is `capsa eval replay`: the documents kept under directories, compared two by
+// two where they scored the same questions, with the four figures beside the paired counts. Files
+// alone, as compare: no configuration is read and no search is asked.
+func newEvalReplayCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "replay DIR|FILE...",
+		Short: "Every pair of kept documents over the same questions, with the four figures",
+		// Not MinimumNArgs: its error is not known as a usage error by main.
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return usagef("eval replay needs a directory or a file")
+			}
+			return nil
+		},
+		// Files alone: no configuration is read.
+		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		RunE: func(cmd *cobra.Command, args []string) error {
+			docs, err := replayDocuments(args)
+			if err != nil {
+				return fmt.Errorf("eval replay: %w", err)
+			}
+			rows, err := eval.Replay(docs)
+			if err != nil {
+				return fmt.Errorf("eval replay: %w", err)
+			}
+			if asJSON {
+				printJSON(rows)
+				return nil
+			}
+			if _, err := fmt.Fprint(cmd.OutOrStdout(), eval.ReplayText(rows)); err != nil {
+				return fmt.Errorf("eval replay: write the rows: %w", err)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "the rows as one JSON document")
+	return cmd
+}
+
+// replayDocuments is every document the arguments name: a file as it is; under a directory, its
+// last.json and those of its immediate subdirectories, the directory's own first. A directory
+// without one is passed over, and a file named twice is read once.
+func replayDocuments(args []string) ([]eval.ReplayDocument, error) {
+	var out []eval.ReplayDocument
+	seen := make(map[string]bool)
+	add := func(path string) error {
+		path = filepath.Clean(path)
+		if seen[path] {
+			return nil
+		}
+		doc, err := eval.LoadScored(path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", filepath.ToSlash(path), err)
+		}
+		seen[path] = true
+		out = append(out, eval.ReplayDocument{Name: filepath.ToSlash(path), Doc: doc})
+		return nil
+	}
+	for _, arg := range args {
+		info, err := os.Stat(arg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.ToSlash(arg), err)
+		}
+		if !info.IsDir() {
+			if err := add(arg); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		var paths []string
+		if _, err := os.Stat(filepath.Join(arg, eval.LastFile)); err == nil {
+			paths = append(paths, filepath.Join(arg, eval.LastFile))
+		}
+		entries, err := os.ReadDir(arg)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.ToSlash(arg), err)
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				if p := filepath.Join(arg, e.Name(), eval.LastFile); fileExists(p) {
+					paths = append(paths, p)
+				}
+			}
+		}
+		for _, p := range paths {
+			if err := add(p); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return out, nil
+}
+
+// fileExists says whether path is a file (not a directory).
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 // newEvalRunCmd is `capsa eval run`: the questions are asked of the service's

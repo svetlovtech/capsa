@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 )
 
@@ -40,6 +43,9 @@ type Scored struct {
 	// Passage is the figures by passage — nil for a document that judged none, and then a comparison
 	// reads no passage of it.
 	Passage *PassageFigures `json:"passage,omitempty"`
+	// Categories is the category of every answerable question, by id — a name, never a question: what
+	// the paired counts by category are read from. nil for a document written before it was kept.
+	Categories map[string]string `json:"categories,omitempty"`
 
 	// column says the document is one column of a split (onHoldout): no negative is counted in it.
 	column bool
@@ -68,6 +74,7 @@ func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) 
 		Answerable: s.Answerable, Negative: s.Negative,
 		Metrics:    figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned},
 		ByCategory: s.ByCategory, Rank: s.Ranks, Passage: s.Passage, Modes: map[string]int{},
+		Categories: categoriesOf(qs),
 	}
 	for _, h := range arm {
 		if h.Mode != "" {
@@ -75,6 +82,18 @@ func ScoreKept(qs []Question, arm map[string]Hits, source string, at time.Time) 
 		}
 	}
 	return doc, nil
+}
+
+// categoriesOf is the category of every answerable question by id: a question whose category is empty
+// is in no group, as in R@5 by category.
+func categoriesOf(qs []Question) map[string]string {
+	out := make(map[string]string, len(qs))
+	for _, q := range qs {
+		if len(q.Gold) > 0 && q.Category != "" {
+			out[q.ID] = q.Category
+		}
+	}
+	return out
 }
 
 // LoadScored reads a run's JSON or a scored hit list. Unknown fields are left alone: a run's document
@@ -124,6 +143,16 @@ type Comparison struct {
 	ByCategory []categoryDiff `json:"by_category"`
 	// Paired is, at each cut, how many questions are within it in both documents, in the before one alone and in the after one alone.
 	Paired []paired `json:"paired"`
+	// Sign is the exact two-sided sign test on the wins and the losses of the cut of five — the
+	// questions one document found within five and the other did not.
+	Sign sign `json:"sign"`
+	// Interval is the ninety-five percent interval of the paired difference of proportions at the cut
+	// of five, after less before, in points.
+	Interval interval `json:"interval"`
+	// MDE is the minimum detectable effect at the cut of five: the smallest difference, in points and in
+	// questions, this stand could tell from none at eighty questions in a hundred — Underpowered when
+	// the difference observed is under it.
+	MDE mde `json:"mde"`
 	// RankChanged is how many questions have another rank.
 	RankChanged int  `json:"rank_changed"`
 	Drop        drop `json:"drop"`
@@ -164,13 +193,17 @@ type MetricDiff struct {
 	Diff   float64 `json:"diff"`
 }
 
-// CategoryDiff is R@5 of one category in the two documents.
+// CategoryDiff is R@5 of one category in the two documents, with its paired counts at the cut of
+// five — won: found by the after document alone; lost: by the before one alone. Nil when a document
+// carries no category an id: one written before they were kept.
 type categoryDiff struct {
 	Category string  `json:"category"`
 	Before   float64 `json:"before"`
 	After    float64 `json:"after"`
 	Diff     float64 `json:"diff"`
 	N        int     `json:"n"`
+	Won      *int    `json:"won,omitempty"`
+	Lost     *int    `json:"lost,omitempty"`
 }
 
 // Paired is one cut's counts: both · only the before · only the after.
@@ -179,6 +212,31 @@ type paired struct {
 	Both       int `json:"both"`
 	OnlyBefore int `json:"only_before"`
 	OnlyAfter  int `json:"only_after"`
+}
+
+// sign is the exact two-sided sign test on the discordant pairs of a cut: the after document's wins
+// (OnlyAfter), the before one's (OnlyBefore) and the two-sided p — two times the sum of the binomial
+// terms up to the lesser of the two over two to their sum, capped at one.
+type sign struct {
+	Won  int     `json:"won"`
+	Lost int     `json:"lost"`
+	P    float64 `json:"p"`
+}
+
+// interval is the ninety-five percent interval of the paired difference of proportions, after less
+// before, in points.
+type interval struct {
+	Low  float64 `json:"low"`
+	High float64 `json:"high"`
+}
+
+// mde is the minimum detectable effect of a comparison: the smallest difference the stand could tell
+// from none, at the cut of five — (z of 0.975 + z of 0.8) times the square root of the discordance
+// over n, the discordance being (won + lost) over n.
+type mde struct {
+	Points       float64 `json:"points"`
+	Questions    float64 `json:"questions"`
+	Underpowered bool    `json:"underpowered"`
 }
 
 // Drop is what the after-document lost, in questions: R@5 by the questions
@@ -251,7 +309,8 @@ func metricDiffs(before, after *Scored) []MetricDiff {
 	return out
 }
 
-// categoryDiffs is R@5 by category for the categories both documents have, in before's order.
+// categoryDiffs is R@5 by category for the categories both documents have, in before's order; the
+// paired counts of the cut of five are added by pair.
 func categoryDiffs(before, after *Scored) []categoryDiff {
 	afterBy := make(map[string]categoryScore, len(after.ByCategory))
 	for _, cat := range after.ByCategory {
@@ -266,12 +325,18 @@ func categoryDiffs(before, after *Scored) []categoryDiff {
 	return out
 }
 
-// pair fills the ranks changed, the paired counts of each cut and the drop
-// from one walk of the ids, in their order: a sum of reciprocals depends on
-// it at the last digit.
+// pair fills the ranks changed, the paired counts of each cut, the drop, the sign test, the interval
+// and the minimum detectable effect from one walk of the ids, in their order: a sum of reciprocals
+// depends on it at the last digit. The paired counts by category are the same walk's, when both
+// documents carry the category of every id.
 func (c *Comparison) pair(before, after *Scored) {
 	var withinBefore, withinAfter, both [len(cuts)]int
 	var reciprocal [2]float64
+	byCategory := before.Categories != nil && after.Categories != nil
+	var won, lost map[string]int
+	if byCategory {
+		won, lost = make(map[string]int), make(map[string]int)
+	}
 	for _, id := range slices.Sorted(maps.Keys(before.Rank)) {
 		b, a := before.Rank[id], after.Rank[id]
 		if a != b {
@@ -285,11 +350,109 @@ func (c *Comparison) pair(before, after *Scored) {
 			withinAfter[i] += wa
 			both[i] += wb & wa
 		}
+		if byCategory && within(b, pairedCut) != within(a, pairedCut) {
+			if cat := before.Categories[id]; cat != "" {
+				if within(a, pairedCut) == 1 {
+					won[cat]++
+				} else {
+					lost[cat]++
+				}
+			}
+		}
 	}
 	for i, k := range cuts {
 		c.Paired = append(c.Paired, paired{Cut: k, Both: both[i], OnlyBefore: withinBefore[i] - both[i], OnlyAfter: withinAfter[i] - both[i]})
 	}
 	c.Drop = drop{R5: withinBefore[1] - withinAfter[1], MRR10: rounded(reciprocal[0]-reciprocal[1], 3)}
+	c.Sign, c.Interval, c.MDE = pairedFigures(both[1], c.Paired[1].OnlyBefore, c.Paired[1].OnlyAfter, len(before.Rank))
+	for i := range c.ByCategory {
+		if byCategory {
+			w, l := won[c.ByCategory[i].Category], lost[c.ByCategory[i].Category]
+			c.ByCategory[i].Won, c.ByCategory[i].Lost = &w, &l
+		}
+	}
+}
+
+// pairedCut is the cut the sign test, the interval, the minimum detectable effect and the counts by
+// category are read at: five, the figure the gate judges.
+const pairedCut = 5
+
+// pairedFigures are the sign test, the interval and the minimum detectable effect of the counts at
+// the cut of five, over n questions.
+func pairedFigures(both, onlyBefore, onlyAfter, n int) (sign, interval, mde) {
+	w, l := onlyAfter, onlyBefore
+	pi := 0.0
+	if n > 0 {
+		pi = float64(w+l) / float64(n)
+	}
+	questions := mdeOf(pi, n) * float64(n)
+	m := mde{Points: rounded(100*mdeOf(pi, n), 1), Questions: rounded(questions, 1), Underpowered: math.Abs(float64(w-l)) < questions}
+	iv := newcombe(both, l, w, n)
+	iv.Low, iv.High = rounded(iv.Low, 1), rounded(iv.High, 1)
+	return sign{Won: w, Lost: l, P: signTest(w, l)}, iv, m
+}
+
+// signTest is the exact two-sided sign test on w wins and l losses: two times the sum of the binomial
+// terms up to the lesser of the two over two to their sum, capped at one. The sum is made in whole
+// numbers, so a p is the fraction it is — 2 over 64 is printed 0.0312, not 0.0313 — on any stand.
+func signTest(w, l int) float64 {
+	n, k := w+l, min(w, l)
+	sum, term := big.NewInt(1), big.NewInt(1)
+	for i := 1; i <= k; i++ {
+		// n over i from n over i − 1: times n − i + 1, over i.
+		term.Mul(term, big.NewInt(int64(n-i+1)))
+		term.Div(term, big.NewInt(int64(i)))
+		sum.Add(sum, term)
+	}
+	twoToN := new(big.Int).Lsh(big.NewInt(1), uint(n))
+	share, _ := new(big.Float).Quo(new(big.Float).SetInt(sum), new(big.Float).SetInt(twoToN)).Float64()
+	return min(1, 2*share)
+}
+
+// mdeOf is the minimum detectable effect as a difference of proportions, at a discordance pi over n:
+// (z of 0.975 + z of 0.8) — a test at five in a hundred, two-sided, and eighty questions in a hundred
+// of power — times the square root of pi over n.
+func mdeOf(pi float64, n int) float64 {
+	if n == 0 {
+		return 0
+	}
+	return (quantile(0.975) + quantile(0.8)) * math.Sqrt(pi/float64(n))
+}
+
+// quantile is the standard normal's: the z of a probability.
+func quantile(p float64) float64 { return -math.Sqrt2 * math.Erfcinv(2*p) }
+
+// newcombe is the ninety-five percent interval of the paired difference of proportions at a cut, after
+// less before, in points: both, the before document alone (lost) and the after document alone (won),
+// over n — Newcombe's method 10 (1998): a Wilson score interval for each margin, joined by the phi
+// coefficient of the table with its continuity correction. A closed form: no resampling and no seed.
+// The paper's is before less after, so its ends are negated and swapped.
+func newcombe(both, lost, won, n int) interval {
+	N := float64(n)
+	e, f, g, h := float64(both), float64(lost), float64(won), float64(n-both-lost-won)
+	z := quantile(0.975)
+	l2, u2 := wilson(e+f, N, z)
+	l3, u3 := wilson(e+g, N, z)
+	phi := 0.0
+	if den := math.Sqrt((e + f) * (g + h) * (e + g) * (f + h)); den > 0 {
+		num := e*h - f*g
+		if e*h >= f*g {
+			num = max(num-N/2, 0)
+		}
+		phi = num / den
+	}
+	dl2, du2, dl3, du3 := (e+f)/N-l2, u2-(e+f)/N, (e+g)/N-l3, u3-(e+g)/N
+	low := math.Sqrt(max(0, dl2*dl2-2*phi*dl2*du3+du3*du3))
+	high := math.Sqrt(max(0, du2*du2-2*phi*du2*dl3+dl3*dl3))
+	delta := (f - g) / N
+	return interval{Low: -100 * (delta + high), High: -100 * (delta - low)}
+}
+
+// wilson is the Wilson score interval of k in n at z.
+func wilson(k, n, z float64) (low, high float64) {
+	p := k / n
+	a := z * math.Sqrt(z*z+4*n*p*(1-p))
+	return (2*n*p + z*z - a) / (2 * (n + z*z)), (2*n*p + z*z + a) / (2 * (n + z*z))
 }
 
 // OnHoldout sets the same comparison over the holdout's questions alone, by a split: the paired
@@ -374,9 +537,21 @@ func (c *Comparison) Text() string {
 		fmt.Fprintf(&b, "%-18s %11s %11s %11s\n", m.Metric, figure(m.Before, decimalsOf(m.Metric)), figure(m.After, decimalsOf(m.Metric)), figure(m.Diff, decimalsOf(m.Metric)))
 	}
 	if len(c.ByCategory) > 0 {
-		b.WriteString("R@5 by category       before      after       diff      n\n")
+		byCategory := c.ByCategory[0].Won != nil
+		if byCategory {
+			b.WriteString("R@5 by category       before      after       diff      n    won     lost\n")
+		} else {
+			b.WriteString("R@5 by category       before      after       diff      n\n")
+		}
 		for _, cat := range c.ByCategory {
-			fmt.Fprintf(&b, "%-18s %11s %11s %11s %6d\n", cat.Category, figure(cat.Before, 1), figure(cat.After, 1), figure(cat.Diff, 1), cat.N)
+			fmt.Fprintf(&b, "%-18s %11s %11s %11s %6d", cat.Category, figure(cat.Before, 1), figure(cat.After, 1), figure(cat.Diff, 1), cat.N)
+			if cat.Won != nil {
+				fmt.Fprintf(&b, " %6d %6d", *cat.Won, *cat.Lost)
+			}
+			b.WriteString("\n")
+		}
+		if !byCategory {
+			b.WriteString("  paired counts by category: a document carries no category an id\n")
 		}
 	}
 	if len(c.Passage) > 0 {
@@ -390,6 +565,8 @@ func (c *Comparison) Text() string {
 		fmt.Fprintf(&b, "R@%-2d %16d · %11d · %11d\n", p.Cut, p.Both, p.OnlyBefore, p.OnlyAfter)
 	}
 	fmt.Fprintf(&b, "ranks changed: %d of %d\n", c.RankChanged, c.Answerable)
+	fmt.Fprintf(&b, "at R@5: %d won · %d lost — sign test p = %s; 95%% interval of the difference %s to %s points; minimum detectable effect %s points, %s questions\n",
+		c.Sign.Won, c.Sign.Lost, figure(c.Sign.P, 4), signed(c.Interval.Low), signed(c.Interval.High), figure(c.MDE.Points, 1), figure(c.MDE.Questions, 1))
 	if c.WrongExcerptBefore != nil {
 		fmt.Fprintf(&b, "right file, a wrong excerpt among the first five — before %d: %s\n", len(c.WrongExcerptBefore), idsOrNone(c.WrongExcerptBefore))
 	}
@@ -398,12 +575,117 @@ func (c *Comparison) Text() string {
 	}
 	fmt.Fprintf(&b, "drop: R@5 %d questions, MRR@10 %s (a question at rank 1 is 1); at most %s allowed\n", c.Drop.R5, figure(c.Drop.MRR10, 3), strconv.FormatFloat(c.MaxDrop, 'f', -1, 64))
 	if c.Holdout == nil {
+		b.WriteString(c.PairedVerdict())
 		b.WriteString(c.Verdict())
 		return b.String()
 	}
 	// The whole set's block stands without a verdict: the gate is on the holdout.
 	fmt.Fprintf(&b, "the gate is on the holdout — split %s\n", c.Holdout.Split)
 	return b.String() + c.Holdout.Text()
+}
+
+// PairedVerdict is the words of the paired counts at the cut of five: a gain or a regression only where
+// the sign test is under 0.05 and the difference observed is not under the minimum detectable effect;
+// everything between is not distinguishable on this stand, whatever the count. The gate's verdict —
+// the exit code — is Verdict's, beside it: a drop beyond the most allowed is a drop whatever this says.
+func (c *Comparison) PairedVerdict() string {
+	net := c.Sign.Won - c.Sign.Lost
+	p := "p = " + figure(c.Sign.P, 4) + ", the minimum detectable effect " + figure(c.MDE.Questions, 1) + " questions"
+	switch {
+	case c.Sign.P < 0.05 && !c.MDE.Underpowered && net > 0:
+		return fmt.Sprintf("paired at R@5: a gain — %d questions net, %s\n", net, p)
+	case c.Sign.P < 0.05 && !c.MDE.Underpowered && net < 0:
+		return fmt.Sprintf("paired at R@5: a regression — %d questions net lost, %s\n", -net, p)
+	}
+	return fmt.Sprintf("paired at R@5: not distinguishable on this stand — %d questions net, %s\n", net, p)
+}
+
+// ReplayDocument is a document a replay reads, under the name it is printed by: its path.
+type ReplayDocument struct {
+	Name string
+	Doc  *Scored
+}
+
+// ReplayRow is one pair of a replay: two documents over the same questions, before and after in
+// name order, with the days they were written and the comparison's figures at the cut of five.
+type ReplayRow struct {
+	Before      string   `json:"before"`
+	After       string   `json:"after"`
+	BeforeDay   string   `json:"before_day"`
+	AfterDay    string   `json:"after_day"`
+	Answerable  int      `json:"answerable"`
+	BeforeR5    float64  `json:"before_r5"`
+	AfterR5     float64  `json:"after_r5"`
+	Sign        sign     `json:"sign"`
+	Interval    interval `json:"interval"`
+	MDE         mde      `json:"mde"`
+	PairedWords string   `json:"paired_verdict"`
+}
+
+// Replay compares the documents two by two, grouped by the set of questions they scored: each
+// unordered pair of a group is a row, before and after in name order, and a document whose
+// questions no other shares makes none. A comparison is read by its four figures at the cut of
+// five and the words beside the gate; no gate is judged here.
+func Replay(docs []ReplayDocument) ([]ReplayRow, error) {
+	ordered := slices.SortedStableFunc(slices.Values(docs), func(a, b ReplayDocument) int { return strings.Compare(a.Name, b.Name) })
+	out := make([]ReplayRow, 0, len(ordered)*(len(ordered)-1)/2)
+	for i := range ordered {
+		for j := i + 1; j < len(ordered); j++ {
+			b, a := ordered[i], ordered[j]
+			cmp, err := Compare(b.Doc, a.Doc, b.Name, a.Name)
+			if errors.Is(err, errDifferentQuestions) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			r5 := cmp.Metrics[slices.IndexFunc(cmp.Metrics, func(m MetricDiff) bool { return m.Metric == "R@5" })]
+			out = append(out, ReplayRow{
+				Before: b.Name, After: a.Name, BeforeDay: dayOf(b.Doc), AfterDay: dayOf(a.Doc), Answerable: cmp.Answerable,
+				BeforeR5: r5.Before, AfterR5: r5.After,
+				Sign: cmp.Sign, Interval: cmp.Interval, MDE: cmp.MDE, PairedWords: strings.TrimSuffix(cmp.PairedVerdict(), "\n"),
+			})
+		}
+	}
+	return out, nil
+}
+
+// dayOf is the day a document was written, in UTC; "" when it carries no time.
+func dayOf(doc *Scored) string {
+	if doc.At.IsZero() {
+		return ""
+	}
+	return doc.At.UTC().Format(time.DateOnly)
+}
+
+// ReplayText is the rows as a person reads them: one line a pair, its columns aligned.
+func ReplayText(rows []ReplayRow) string {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	// The writes go to a Builder: none fails, and the Flush's error is its own.
+	_, _ = fmt.Fprintln(w, "before\tday\tafter\tday\tn\tR@5 before\tR@5 after\twon\tlost\tp\t95% low\t95% high\tMDE points\tMDE questions\tunderpowered\tpaired verdict")
+	for i := range rows {
+		r := &rows[i]
+		under := "no"
+		if r.MDE.Underpowered {
+			under = "yes"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.Before, r.BeforeDay, r.After, r.AfterDay, r.Answerable, figure(r.BeforeR5, 1), figure(r.AfterR5, 1),
+			r.Sign.Won, r.Sign.Lost, figure(r.Sign.P, 4), signed(r.Interval.Low), signed(r.Interval.High),
+			figure(r.MDE.Points, 1), figure(r.MDE.Questions, 1), under, r.PairedWords)
+	}
+	_ = w.Flush()
+	return b.String()
+}
+
+// signed is a value to one decimal with its sign: an interval's end.
+func signed(v float64) string {
+	s := strconv.FormatFloat(v, 'f', 1, 64)
+	if !strings.HasPrefix(s, "-") {
+		return "+" + s
+	}
+	return s
 }
 
 // Verdict is the gate's last line: the holdout's when the comparison has one.
