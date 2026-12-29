@@ -78,3 +78,41 @@ func TestQuoteDatabase(t *testing.T) {
 	_, err = quoteDatabase(`b_x"; DROP DATABASE capsa; --`)
 	assert.ErrorIs(t, err, errDatabaseName)
 }
+
+// The transport a connection string asks is verified where the host needs it: on a loopback or a private
+// address and on a single-label name the driver's own negotiation stands, on every other host the string
+// carries sslmode=verify-full or verify-ca. A string CheckURL refuses is not the check's business.
+func TestCheckTransport(t *testing.T) {
+	tests := []struct {
+		name string
+		dsn  string
+		want error
+	}{
+		{"verify-full on a public name", "postgres://capsa@db.example.com:5432/capsa?sslmode=verify-full", nil},
+		{"verify-ca on a public name", "postgres://capsa@db.example.com:5432/capsa?sslmode=verify-ca", nil},
+		{"disable on a public name", "postgres://capsa@db.example.com:5432/capsa?sslmode=disable", ErrTransportUnverified},
+		{"require on a public name", "postgres://capsa@db.example.com:5432/capsa?sslmode=require", ErrTransportUnverified},
+		{"no sslmode on a public name", "postgres://capsa@db.example.com:5432/capsa", ErrTransportUnverified},
+		{"a public name with a final dot", "postgres://capsa@db.example.com.:5432/capsa?sslmode=disable", ErrTransportUnverified},
+		{"loopback", "postgres://capsa@127.0.0.1:5432/capsa?sslmode=disable", nil},
+		{"loopback of the other family", "postgres://capsa@[::1]:5432/capsa?sslmode=disable", nil},
+		{"a loopback read through its mapped form", "postgres://capsa@[::ffff:127.0.0.1]:5432/capsa?sslmode=disable", nil},
+		{"a private address", "postgres://capsa@10.0.0.5:5432/capsa?sslmode=disable", nil},
+		{"a private address of the site", "postgres://capsa@192.168.1.2:5432/capsa?sslmode=disable", nil},
+		{"a private address of the other family", "postgres://capsa@[fd00::1]:5432/capsa?sslmode=disable", nil},
+		{"a single-label name", "postgres://capsa@db:5432/capsa?sslmode=disable", nil},
+		{"the service's name", "postgres://capsa@postgres:5432/capsa?sslmode=disable", nil},
+		{"a string that is not a URL", "capsa:5432/capsa", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckTransport(tt.dsn)
+			if tt.want == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, tt.want)
+				assert.NotContains(t, err.Error(), tt.dsn, "the address is never echoed: one carries a password")
+			}
+		})
+	}
+}

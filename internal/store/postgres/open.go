@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -40,6 +41,42 @@ func CheckURL(dsn string) error {
 		if _, inQuery := query[key]; inQuery {
 			return ErrPasswordInQuery
 		}
+	}
+	return nil
+}
+
+// ErrTransportUnverified: the connection string names a host that needs a verified transport and asks for none.
+// A peer that strips the TLS offer reads the role's password and the knowledge in the clear, and sslmode=require
+// verifies no one.
+var ErrTransportUnverified = errors.New("names a host that is neither a loopback address, a private address nor a single-label name: on such a host the transport must be verified — sslmode=verify-full or verify-ca, with sslrootcert naming the certificate of the root that signed the server's certificate")
+
+// CheckTransport says whether a connection string's transport is verified where the host needs it: sslmode
+// verify-full or verify-ca answers nil, and so does a host that needs none — a loopback or a private address,
+// or a single-label name, which never leaves the host or the site. A string CheckURL refuses is not its
+// business: it answers nil for a host it cannot read, and the door's validator reports the string. Nothing is
+// echoed: one carries a password.
+func CheckTransport(dsn string) error {
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return nil //nolint:nilerr // a string CheckURL refuses is not this check's business: it answers nil for a host it cannot read
+	}
+	switch u.Query().Get("sslmode") {
+	case "verify-full", "verify-ca":
+		return nil
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "" {
+		return nil
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() || addr.IsPrivate() {
+			return nil
+		}
+		return ErrTransportUnverified
+	}
+	if strings.Contains(host, ".") {
+		return ErrTransportUnverified
 	}
 	return nil
 }
