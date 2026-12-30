@@ -116,9 +116,11 @@ func searchQuery(tool string, in *searchInput, limit int) (*service.Query, *gomc
 }
 
 // searchDefaultLimit is how many hits memory_search answers with no limit: the tool's own default. A
-// search answers a listing, so twenty cost what eight passages did; the service's default is the HTTP
-// doors' and capsa eval names its own, and neither moves with this.
-const searchDefaultLimit = 20
+// search answers a listing, so the page is cut where nothing under it is lost: the page cut at its
+// elbow moved no question at R@1 or at R@5 on the stand, and ten listing hits weigh half of twenty's
+// live (docs/mcp.md §4); nothing under ten is measured. The service's default is the HTTP doors' and
+// capsa eval names its own, and neither moves with this.
+const searchDefaultLimit = 10
 
 // searchLimit is the limit the service is asked with: the one given, or the tool's default when none is.
 func searchLimit(given int) int {

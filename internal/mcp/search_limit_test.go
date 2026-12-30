@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -16,10 +17,12 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// With no limit memory_search answers twenty hits — the tool's own default — and a limit given is
-// honoured to the schema's fifty. More concepts than either are stored, one chunk each, every one
+// With no limit memory_search answers ten hits — the tool's own default, and not twenty or five: the
+// page cut at its elbow moved no question at R@1 or at R@5 on the stand (2026-12-30), ten listing hits
+// weigh half of twenty's live, and nothing under ten is measured (docs/mcp.md §4) — and a limit given
+// is honoured to the schema's fifty. More concepts than either are stored, one chunk each, every one
 // matching the query's words; the figures of the default answer are logged on every run.
-func TestSearchDefaultLimitIsTwenty(t *testing.T) {
+func TestSearchDefaultLimitIsTen(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain[tokenReader])
 	const seeded = 55
@@ -41,7 +44,8 @@ func TestSearchDefaultLimitIsTwenty(t *testing.T) {
 		}
 		return paths
 	}
-	for limit, want := range map[string]int{"": searchDefaultLimit, "1": 1, "20": 20, "50": 50} {
+	// Twenty and fifty are still honoured: the default moved, the bound did not.
+	for limit, want := range map[string]int{"": searchDefaultLimit, "1": 1, "10": 10, "20": 20, "50": 50} {
 		answer := e.must(toolMemorySearch, args(limit))
 		got := paths(answer)
 		assert.Len(t, got, want, "limit %q: the hits answered", limit)
@@ -49,7 +53,7 @@ func TestSearchDefaultLimitIsTwenty(t *testing.T) {
 		assert.NotContains(t, answer, "truncated", "limit %q: nothing is cut", limit)
 		assert.NotContains(t, answer, "hits_dropped", "limit %q: nothing is cut", limit)
 	}
-	// What the default answer costs: twenty listing hits, the text an agent's client hands the model,
+	// What the default answer costs: ten listing hits, the text an agent's client hands the model,
 	// the structured form and the whole body.
 	status, body := e.request("tools/call", `{"name":"`+toolMemorySearch+`","arguments":`+args("")+`}`)
 	require.Equal(t, http.StatusOK, status)
@@ -65,17 +69,18 @@ func TestSearchDefaultLimitIsTwenty(t *testing.T) {
 	_, listed := e.rpc("tools/list", "")
 	for _, tool := range listed.Result.Tools {
 		if tool.Name == toolMemorySearch {
-			assert.Contains(t, tool.InputSchema["properties"].(map[string]any)[keyLimit].(map[string]any)["description"], "default 20",
-				"the schema names the tool's default")
+			assert.Equal(t, "Chunks, 1 to 50; default "+strconv.Itoa(searchDefaultLimit),
+				tool.InputSchema["properties"].(map[string]any)[keyLimit].(map[string]any)["description"],
+				"the schema names the tool's default beside its bound")
 		}
 	}
 }
 
-// Twenty hits are the default answer, and a listing of twenty stays whole under the byte budget
-// where the same hits with the passage are cut. The rule is as it was: a listing is shortened
-// never and cut only when the listing alone is over the budget — from its end, counted in
-// hits_dropped. Where that begins is measured too: at a hit's listing near the budget's twentieth.
-func TestTwentyHitsWithinTheBudget(t *testing.T) {
+// Ten hits are the default answer, and a listing of ten stays whole under the byte budget where the
+// same hits with the passage are cut. The rule is as it was at twenty: a listing is shortened never
+// and cut only when the listing alone is over the budget — from its end, counted in hits_dropped.
+// Where that begins is measured too: at a hit's listing near the budget's tenth.
+func TestTenHitsWithinTheBudget(t *testing.T) {
 	answer := func(fields []string, description, text string) *searchOutput {
 		out := &searchOutput{}
 		for i := range searchDefaultLimit {
@@ -91,11 +96,11 @@ func TestTwentyHitsWithinTheBudget(t *testing.T) {
 
 	listing := answer(listingKeys, "Its description", long)
 	s.fitSearch(listing)
-	assert.False(t, listing.Truncated, "a listing of twenty is within the budget")
+	assert.False(t, listing.Truncated, "a listing of ten is within the budget")
 	assert.Zero(t, listing.HitsDropped)
 	assert.Len(t, listing.Hits, searchDefaultLimit)
 	assert.Equal(t, long, listing.Hits[0].Text, "nothing of it is shortened")
-	t.Logf("a listing of twenty hits under the default budget: %d B of %d B", jsonBytes(listing), s.opts.MaxResultBytes)
+	t.Logf("a listing of ten hits under the default budget: %d B of %d B", jsonBytes(listing), s.opts.MaxResultBytes)
 
 	// The same hits with the passage — the keys an agent names to read it — are cut.
 	passages := answer([]string{fieldPath, fieldText}, "Its description", long)
@@ -108,31 +113,31 @@ func TestTwentyHitsWithinTheBudget(t *testing.T) {
 	// And the hit whole, every key named: shortened first, as before.
 	whole := answer(nil, "Its description", long)
 	s.fitSearch(whole)
-	assert.True(t, whole.Truncated, "every key of twenty hits is over the budget")
+	assert.True(t, whole.Truncated, "every key of ten hits is over the budget")
 	assert.LessOrEqual(t, jsonBytes(whole), s.opts.MaxResultBytes)
 
-	// Where the cut of a listing of twenty begins: a hit's listing at the budget's twentieth. Under
-	// it the twenty stay; over it the last go.
+	// Where the cut of a listing of ten begins: a hit's listing at the budget's tenth. Under it the
+	// ten stay; over it the last go.
 	room := s.opts.MaxResultBytes / searchDefaultLimit
 	fits := answer(listingKeys, strings.Repeat("d", room-400), long)
 	s.fitSearch(fits)
-	assert.False(t, fits.Truncated, "a listing of twenty under the budget: %d B", jsonBytes(fits))
+	assert.False(t, fits.Truncated, "a listing of ten under the budget: %d B", jsonBytes(fits))
 	assert.Len(t, fits.Hits, searchDefaultLimit)
 	over := answer(listingKeys, strings.Repeat("d", room+400), long)
 	overBytes := jsonBytes(over) / searchDefaultLimit
 	s.fitSearch(over)
-	assert.True(t, over.Truncated, "a listing of twenty over the budget is cut from the end")
+	assert.True(t, over.Truncated, "a listing of ten over the budget is cut from the end")
 	assert.Positive(t, over.HitsDropped)
 	assert.Equal(t, searchDefaultLimit, len(over.Hits)+over.HitsDropped, "the count says how many went")
 	assert.Equal(t, "notes/"+pad(0), over.Hits[0].Path, "the best hits stay")
 	assert.LessOrEqual(t, jsonBytes(over), s.opts.MaxResultBytes)
-	t.Logf("a hit's listing of %d B: the twenty stay whole (%d B); of %d B: %d of the twenty are dropped",
+	t.Logf("a hit's listing of %d B: the ten stay whole (%d B); of %d B: %d of the ten are dropped",
 		jsonBytes(fits)/searchDefaultLimit, jsonBytes(fits), overBytes, over.HitsDropped)
 }
 
-// The same twenty with the four keys of a real shape — a snippet at its cap of characters, three tags, a
+// The same ten with the four keys of a real shape — a snippet at its cap of characters, three tags, a
 // stamp — stay whole under the default budget. Over it, a listing loses its snippets' length before its
-// hits: every snippet is clipped to one cap, the longest that fits, and the twenty stay; and the cap is
+// hits: every snippet is clipped to one cap, the longest that fits, and the ten stay; and the cap is
 // never under one character — a hit keeps its key — before the hits go.
 func TestListingWithSnippetsFitsTheBudget(t *testing.T) {
 	snippet := service.ClipSnippet(strings.Repeat("слово ", 60), service.SnippetMaxRunes)
@@ -151,9 +156,9 @@ func TestListingWithSnippetsFitsTheBudget(t *testing.T) {
 
 	plain := answer("Its description")
 	s.fitSearch(plain)
-	require.False(t, plain.Truncated, "twenty hits with their four keys are within the budget")
+	require.False(t, plain.Truncated, "ten hits with their four keys are within the budget")
 	require.Len(t, plain.Hits, searchDefaultLimit)
-	t.Logf("a listing of twenty hits with a snippet of %d characters, three tags and a stamp: %d B of %d B",
+	t.Logf("a listing of ten hits with a snippet of %d characters, three tags and a stamp: %d B of %d B",
 		utf8.RuneCountInString(snippet), jsonBytes(plain), s.opts.MaxResultBytes)
 
 	// Over the budget by the description alone: the snippets are clipped to one cap, the longest that
@@ -200,7 +205,7 @@ func TestListingWithSnippetsFitsTheBudget(t *testing.T) {
 	for i, h := range huge.Hits {
 		assert.Equal(t, "…", h.Snippet, "hit %d: the cap is never under one character", i)
 	}
-	t.Logf("a listing of twenty at %d B a hit: the snippets are clipped to %d characters and the twenty stay (%d B); at %d B a hit: to one character, and %d of the twenty are dropped",
+	t.Logf("a listing of ten at %d B a hit: the snippets are clipped to %d characters and the ten stay (%d B); at %d B a hit: to one character, and %d of the ten are dropped",
 		jsonBytes(over)/searchDefaultLimit, capOf, jsonBytes(over), room, huge.HitsDropped)
 }
 

@@ -47,7 +47,7 @@ const searchSchema = `{
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "tags_match": {"type": "string", "enum": ["any", "all"], "description": "all: a concept carries every tag; any, the default: one is enough"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 20"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 10"},
     "mode": {"type": "string", "enum": ["hybrid", "vector", "word"], "description": "hybrid, the default: both legs fused; vector: meaning only, needs the embeddings model; word: BM25, no model"},
     "include_deprecated": {"type": "boolean"},
     "path_prefix": {"type": "string", "minLength": 1, "description": "Only paths starting with it, e.g. facts/"},
