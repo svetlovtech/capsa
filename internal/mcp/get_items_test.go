@@ -261,7 +261,7 @@ func TestMemoryGetItemsAnswerAnItemThatFitsNowhere(t *testing.T) {
 	f.put(t, opsBundle, "notes/huge", text)
 	e := f.endpoint(t, f.plain[tokenReader])
 	items := `{"path":"notes/huge"},{"path":"notes/a","limit":20}`
-	read := ""
+	var pages []string
 	for page := 0; ; page++ {
 		require.Less(t, page, 4, "twice the budget is three pages at the most")
 		got := e.must(toolMemoryGet, `{"bundle":"ops","items":[`+items+`],"inspect":true}`)
@@ -270,7 +270,7 @@ func TestMemoryGetItemsAnswerAnItemThatFitsNowhere(t *testing.T) {
 		require.NotEmpty(t, rows, "a page stands")
 		row := rows[0]
 		assert.Equal(t, "notes/huge", row["path"], "the item is answered in its place, cut")
-		read += row["content"].(string)
+		pages = append(pages, row["content"].(string))
 		if row["truncated"] == false {
 			assert.NotContains(t, got, "next_items", "the rest of the batch is answered behind it")
 			break
@@ -279,7 +279,7 @@ func TestMemoryGetItemsAnswerAnItemThatFitsNowhere(t *testing.T) {
 		assert.Equal(t, []any{map[string]any{"path": "notes/a", "limit": float64(20)}}, got["next_items"], "the item after it is under next_items, as it was asked")
 		items = fmt.Sprintf(`{"path":"notes/huge","offset":%d},{"path":"notes/a","limit":20}`, int(row["next_offset"].(float64)))
 	}
-	assert.Equal(t, text, read, "the pages joined are the document")
+	assert.Equal(t, text, strings.Join(pages, ""), "the pages joined are the document")
 }
 
 // A list that cannot be answered while every item is named is refused, and nothing of it is lost:
@@ -289,9 +289,9 @@ func TestMemoryGetItemsAnswerAnItemThatFitsNowhere(t *testing.T) {
 func TestMemoryGetItemsRefuseAListThatFitsNowhere(t *testing.T) {
 	f, e := threeNotes(t)
 	long := "notes/" + strings.Repeat("long/", 90) + "x" // a path of some 450 bytes
-	var all []string
-	for i := range 20 {
-		all = append(all, fmt.Sprintf(`{"path":"%s%d","section":"%s"}`, long, i, strings.Repeat("h", 1500)))
+	all := make([]string, 0, maxGetItems)
+	for i := range maxGetItems {
+		all = append(all, fmt.Sprintf(`{"path":%q,"section":%q}`, fmt.Sprintf("%s%d", long, i), strings.Repeat("h", 1500)))
 	}
 	refusal := "the first item's answer and the 19 items after it do not fit one answer of 32768 bytes: ask fewer items in one call"
 	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","items":[`+strings.Join(all, ",")+`],"inspect":true}`), refusal)
@@ -311,9 +311,9 @@ func TestMemoryGetItemsRefuseAListThatFitsNowhere(t *testing.T) {
 	// A budget of the least a configuration permits holds the twenty names and no entry beside them.
 	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1024})
 	narrow := f.endpoint(t, f.plain[tokenReader])
-	var names []string
-	for i := range 20 {
-		names = append(names, fmt.Sprintf(`{"path":"notes/%s%d"}`, strings.Repeat("n", 40), i))
+	names := make([]string, 0, maxGetItems)
+	for i := range maxGetItems {
+		names = append(names, fmt.Sprintf(`{"path":%q}`, fmt.Sprintf("notes/%s%d", strings.Repeat("n", 40), i)))
 	}
 	assert.Contains(t, narrow.fails(toolMemoryGet, `{"bundle":"ops","items":[`+strings.Join(names, ",")+`],"inspect":true}`),
 		"the first item's answer and the 19 items after it do not fit one answer of 1024 bytes: ask fewer items in one call")
