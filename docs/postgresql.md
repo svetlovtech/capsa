@@ -804,7 +804,7 @@ Each is one statement, and no model is in the path of either search.
 | Index | Over | Built |
 | --- | --- | --- |
 | `chunks_by_words` | `chunks.text`, BM25 under `text_config = 'simple'` | By the migration `0002`, with the schema. |
-| `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW), where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
+| `chunks_by_vector` | `embedding::vector(n)` by cosine distance (HNSW) to 2,000 dimensions, `embedding::halfvec(n)` above, where a vector stands and is `n` wide | When a store opens, at the width of the model in use. A second start changes nothing; a start at another width replaces it; a store with no width builds none. |
 | `chunks_by_norm_words` | `chunks.text_norm`, BM25 under `simple` | When the word search's normalisation is turned on for a store, and by nothing else. |
 | `chunks_by_trgm` | `chunks.text_norm`, trigrams under `gin_trgm_ops` (pg_trgm) | By the migration `0017`, at the upgrade; read by the nearest words' answer alone. |
 
@@ -812,9 +812,15 @@ The vector column has no width, so its index is over the expression that casts
 to the provider's width, under a predicate that keeps out every vector of
 another width. The search names the same expression and the same predicate, as
 pgvector's README asks. A vector of another width is never ranked: it stays
-pending until it is made again. The width `n` is at most 2,000 — pgvector's
-index over `vector` takes no more; wider is not built (its README at v0.8.7,
-read 2026-12-11), and the configuration refuses it.
+pending until it is made again. To 2,000 dimensions the expression casts to
+`vector(n)`; above, to `halfvec(n)` — pgvector's index takes up to 2,000 over
+`vector` and up to 4,000 over `halfvec` (its README at v0.8.7, read
+2026-12-30), the query is cast to the same type in the order, and the
+configuration refuses a wider width. The catalogue prints the cast with the
+column in brackets — `((embedding)::halfvec(2048)) halfvec_cosine_ops` — and a
+store opening reads the definition for the cast's type and width and the
+operator class: an index of another form is built again, as one of another
+width is.
 
 pg_textsearch is the administrator's or the image's (§1). A database without
 it is brought no further than the tables, and the start answers `the

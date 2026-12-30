@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **store** — `CAPSA_EMBEDDINGS_DIM` takes widths to 4,000: pgvector's index takes up to 2,000 dimensions over `vector` and up to 4,000 over `halfvec` (its README at v0.8.7, read 2026-12-30), so above 2,000 the store builds the vector index over `embedding::halfvec(n)` and the vector search and the near pass order by that expression with the query cast to the same type, and the index serves the order; to 2,000 nothing changes. The refusal of a wider width names the two bounds. nemotron-3.5-embed-1b at its native 2048, refused before, is taken.
+
 ## [0.13.0] - 2026-12-30
 
 A minor release on 0.12.0: the measurements carry their verdict — `capsa eval compare` answers beside the paired counts with the sign test, the interval of the paired difference and the minimum detectable effect — and the fusion is measured by its parameters, `capsa eval run --arm` taking the fusion's nine arms over the file key, `rrf-60+dedupe` and seven shapes of the page; the configuration guards what it reads (a database address whose host — as its string names it — is neither a loopback address, a private address nor a single-label name is refused without a verified transport, and on a Unix build an env file of the working directory is read only where the running user owns it and nobody else may write it — where the working directory is the home's own, one that rule refuses is read as the home's, under the environment), a client follows nothing and passes little on, the standalone image runs as the capsa user, and a page is bounded and an archive is verified.

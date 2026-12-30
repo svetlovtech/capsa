@@ -211,10 +211,15 @@ func (s *Store) nearStatement(c nearWaiting, model string, key sql.Null[string],
 	current, neverCurrent := s.currentLists()
 	q := &stmt{args: []any{c.id, c.version, model, current, neverCurrent}}
 	k := q.param(keyOrNull(key))
-	// dist is taken from the unit key of the CTE `unit` — m.key — never from the key as it was read.
+	// dist is taken from the unit key of the CTE `unit` — m.key — never from the key as it was read. Above 2,000
+	// dimensions the key is cast to the index's type and width with the column: the halfvec operator is defined
+	// on two halfvec alone.
 	dist, wide, keyed, vector := `k.embedding <=> m.key`, ``, ``, k+`::vector`
 	if s.dim > 0 {
-		dist = fmt.Sprintf(`k.embedding::vector(%d) <=> m.key`, s.dim)
+		dist = fmt.Sprintf(`k.embedding::%s(%d) <=> m.key`, vectorIndexType(s.dim), s.dim)
+		if vectorIndexType(s.dim) == "halfvec" {
+			dist = fmt.Sprintf(`k.embedding::halfvec(%d) <=> m.key::halfvec(%d)`, s.dim, s.dim)
+		}
 		wide = fmt.Sprintf(` AND vector_dims(k.embedding) = %d`, s.dim)
 		keyed = fmt.Sprintf(` AND vector_dims(%s::vector) = %d`, k, s.dim)
 	}

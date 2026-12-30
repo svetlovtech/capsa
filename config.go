@@ -53,16 +53,17 @@ const (
 	// maxTimeoutSeconds: past it the seconds wrap around, into a negative time the provider reads as the default.
 	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
 	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors, which the
-	// vector index is built at too — and pgvector's index over `vector` takes up to
-	// 2,000 dimensions (its README at v0.8.7, read 2026-12-11), so a wider width
-	// would leave the store unable to open the index.
+	// vector index is built at too. pgvector's index takes up to 2,000 dimensions
+	// over `vector` and up to 4,000 over `halfvec` (its README at v0.8.7, read
+	// 2026-12-30): above 2,000 the store builds the index over `halfvec`, so a
+	// width past 4,000 would leave the store unable to open the index.
 	minEmbeddingsDim = 64
-	maxEmbeddingsDim = 2000
+	maxEmbeddingsDim = 4000
 )
 
 // EmbeddingsDimBounds answers the least and the greatest width
 // CAPSA_EMBEDDINGS_DIM takes: a provider's range and the vector index's
-// 2,000. Validate refuses a width outside them, and `capsa init` saves none
+// 4,000. Validate refuses a width outside them, and `capsa init` saves none
 // other: the two read this pair alone.
 func EmbeddingsDimBounds() (least, most int) {
 	return minEmbeddingsDim, maxEmbeddingsDim
@@ -194,7 +195,7 @@ type Config struct {
 	EmbeddingsAPIKey  string
 	EmbeddingsModel   string
 	// EmbeddingsDim is the width of the model's vectors (CAPSA_EMBEDDINGS_DIM): the
-	// width the provider is asked for and the indexes are built at. Zero, or unset: the shipped VectorDim. From 64 to 2000 —
+	// width the provider is asked for and the indexes are built at. Zero, or unset: the shipped VectorDim. From 64 to 4000 —
 	// pgvector's index over `vector` takes no more, so a wider width is refused at the configuration.
 	EmbeddingsDim              int
 	EmbeddingsQueryInstruction string
@@ -1266,7 +1267,7 @@ func removedSettings() []string {
 // vector index can be built at; the memory of its build is a size.
 func (c *Config) validateDatabase() error {
 	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
-		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d: the vector index takes up to 2,000 dimensions — ask the model for fewer",
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d: the vector index takes up to 2,000 dimensions over vector and 4,000 over halfvec — ask the model for fewer",
 			minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
 	if _, ok := indexBuildMem(c.IndexBuildMem); !ok {
