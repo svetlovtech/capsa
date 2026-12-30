@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **mcp** — `memory_get` takes `items`: a mixed batch of up to twenty `{path, section?, offset?, limit?}` in one call, each answered under `documents` as one call with its path, section and limit answers it, one `error` per item that cannot be read. The byte budget keeps the longest prefix of whole items and the answer carries the rest under `next_items`, as they were asked and in their order, beside `dropped`: the call that goes on takes that list as it stands. `paths` and `sections` keep their cut and `dropped_paths` through the same reader. The batch form `paths` was used in 3 of 392 reads over seventeen days — it took neither sections nor limits, and a cut batch had no way on.
+
 ## [0.13.0] - 2026-12-30
 
 A minor release on 0.12.0: the measurements carry their verdict — `capsa eval compare` answers beside the paired counts with the sign test, the interval of the paired difference and the minimum detectable effect — and the fusion is measured by its parameters, `capsa eval run --arm` taking the fusion's nine arms over the file key, `rrf-60+dedupe` and seven shapes of the page; the configuration guards what it reads (a database address whose host — as its string names it — is neither a loopback address, a private address nor a single-label name is refused without a verified transport, and on a Unix build an env file of the working directory is read only where the running user owns it and nobody else may write it — where the working directory is the home's own, one that rule refuses is read as the home's, under the environment), a client follows nothing and passes little on, the standalone image runs as the capsa user, and a page is bounded and an archive is verified.
