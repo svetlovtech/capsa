@@ -64,10 +64,17 @@ type rowView struct {
 type rowBody struct {
 	store.ConceptSummary
 	Reads *service.Reads `json:"reads,omitempty"`
+	// Bytes is the content's size (ConceptSummary.Bytes), written when fields names it alone — never by a
+	// default page, whole or slim.
+	Bytes int `json:"bytes,omitempty"`
 }
 
-// MarshalJSON is the whole row, or only the keys `fields` named.
+// MarshalJSON is the whole row, or only the keys `fields` named. The size is written when the projection
+// names it alone.
 func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
+	if !named(r.keep, fieldBytes) {
+		r.Bytes = 0
+	}
 	return project(r.rowBody, rowKeys, r.keep)
 }
 
@@ -75,7 +82,7 @@ func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 const fieldReads = "reads"
 
 // rowKeys are a listing row's keys.
-var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at", fieldReads}
+var rowKeys = []string{"bundle_id", fieldPath, fieldType, fieldTitle, "description", fieldStatus, fieldVersion, "updated_at", fieldReads, fieldBytes}
 
 func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInput) (*gomcp.CallToolResult, listOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out listOutput
@@ -173,6 +180,7 @@ func listPage(s *Server, in *listInput, page *service.ReadPage) *listOutput {
 	for i := range page.Concepts {
 		body := rowBody{ConceptSummary: page.Concepts[i].ConceptSummary}
 		body.Title = titleOf(body.Title, body.Path)
+		body.Bytes = page.Concepts[i].Bytes
 		r := rowView{rowBody: body, keep: keep, next: page.Concepts[i].Cursor(q.Sort)}
 		if reads {
 			shown := page.Concepts[i].Reads

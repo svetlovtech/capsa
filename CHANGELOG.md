@@ -7,6 +7,7 @@
 
 ### Added
 
+- **mcp** — `bytes`, the content's size — the file's, as `memory_get` answers it as `content_bytes` — on every hit of `memory_search` and every row of `memory_list` when `fields` names it, and on no default answer: an agent asks for the size before a read, to choose its window or pass over a file. The store reads it with the row, of the stored text, under no column and no migration (2026-12-30).
 - **mcp** — `memory_get` takes `frontmatter: false` and `keys`: the body alone under a thin envelope — `path`, `title`, `status` and `version` beside the content — or the keys that stay, with `path`, `status` and `version` always; of one document and of every entry of `paths` and `sections`. A file read whole is 24.9 per cent frontmatter and the JSON of its answer 1.437 times the content (2026-12-30); the default answers every key, as before.
 
 ## [0.13.0] - 2026-12-30

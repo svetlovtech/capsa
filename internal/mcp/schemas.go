@@ -61,7 +61,7 @@ const searchSchema = `{
     "generated_after": {"type": "string", "description": "Frontmatter generated.at at or after: the document's own date, not the store's; the shapes of created_after. No stamp: left out"},
     "generated_before": {"type": "string", "description": "generated.at at or before; the same two shapes"},
     "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with this scalar value, e.g. {\"status\": \"active\"}; a non-scalar value never matches"},
-    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: path, title, heading, score, snippet, and bundle when none is given. text: the passage; path and score: the search-then-get pattern"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated", "bytes"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: path, title, heading, score, snippet, and bundle when none is given. text: the passage; path and score: the search-then-get pattern; bytes: the content's size, as memory_get's content_bytes"}
   },
   "required": ["query"],
   "additionalProperties": false
@@ -167,7 +167,7 @@ const listSchema = `{
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows, 1 to 500; default 100"},
     "cursor": {"type": "string", "description": "` + descCursor + `"},
     "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "` + asSearchDesc + `"},
-    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at", "reads"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each row (reads: counts of use, zeros when never read); absent: every key, or the slim five on a default page of over 50 rows"},
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at", "reads", "bytes"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each row (reads: counts of use, zeros when never read; bytes: the content's size, as memory_get's content_bytes); absent: every key, or the slim five on a default page of over 50 rows"},
     "sort": {"type": "string", "enum": ["path", "use", "opened", "shown", "last_read"], "description": "path, the default; use: reads plus shows weighed by place; opened: direct reads; shown: both legs; last_read: the later stamp, never read the oldest. A figure answers each row's reads"},
     "order": {"type": "string", "enum": ["asc", "desc"], "description": "asc for path and last_read, desc for the others, by default"},
     "unopened": {"type": "boolean", "description": "Only the concepts never read directly (memory_get)"},

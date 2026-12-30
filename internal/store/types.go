@@ -368,6 +368,9 @@ type Hit struct {
 	Heading        string
 	Text           string
 	Version        int
+	// Bytes is the content's size in bytes — the file's, as memory_get answers it as content_bytes. The searches
+	// and the listings read it with the row; a door writes it only when asked for by name.
+	Bytes int
 	// Score is the cosine similarity for a vector search and the BM25 score
 	// for a word search (SearchFTS); the two are not comparable.
 	Score float32

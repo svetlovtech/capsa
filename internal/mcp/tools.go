@@ -31,6 +31,8 @@ const (
 
 	fieldText = searchshape.FieldText // a hit's passage: the chunk the search matched
 
+	fieldBytes = searchshape.FieldBytes // the content's size: asked for alone, never in a default answer
+
 	fieldSnippet = searchshape.FieldSnippet
 	fieldLinks   = searchshape.FieldLinks
 	fieldTags    = searchshape.FieldTags
@@ -43,6 +45,7 @@ var (
 	defaultKeys = searchshape.DefaultKeys
 	projection  = searchshape.Projection
 	project     = searchshape.Project
+	named       = searchshape.Named
 	titleOf     = searchshape.TitleOf
 	hitViews    = searchshape.Hits
 	newHitView  = searchshape.NewHit

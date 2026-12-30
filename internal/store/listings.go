@@ -22,4 +22,7 @@ type ConceptSummary struct {
 	// description the frontmatter has none of. It is content — never answered, never written, never a line of a
 	// log — and the service clears it before the row leaves.
 	BodyHead string `json:"-"`
+	// Bytes is the content's size in bytes, as a hit carries it (Hit.Bytes): read with the row, written by no
+	// door of the store — a listing that answers it names the key.
+	Bytes int `json:"-"`
 }

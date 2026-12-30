@@ -160,6 +160,10 @@ func (s *Store) listBundleOf(ctx context.Context, slug, prefix, after, typ strin
 // content: it goes as far as the service, which clears it before the row leaves.
 const bodyHead = `COALESCE(left(c.data->>'body', 1024), '')`
 
+// contentBytes is the content's size in bytes — the file as memory_get answers it whole: store.Hit.Bytes and
+// ConceptSummary.Bytes. Computed of the stored text, under no column and no migration.
+const contentBytes = `COALESCE(octet_length(c.data->>'content'), 0)`
+
 // ListConcepts lists every concept of the bundle under a path prefix, in path order. Not-current concepts
 // (deprecated, of an unknown status) are listed only on request.
 func (s *Store) ListConcepts(ctx context.Context, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
@@ -177,11 +181,11 @@ func (s *Store) ListConceptsPage(ctx context.Context, slug, prefix, after string
 	}
 	var out []store.ConceptSummary
 	err := s.listBundle(ctx, slug, prefix, after, "", statuses, "", where, limit,
-		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, `+bodyHead,
+		`c.bundle_id, c.path, c.type, COALESCE(c.data->>'title', ''), COALESCE(c.data->>'description', ''), c.status, c.version, c.updated_at, `+bodyHead+`, `+contentBytes,
 		func(rows *sql.Rows) (string, error) {
 			var v store.ConceptSummary
 			var key string
-			if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.BodyHead, &key); err != nil {
+			if err := rows.Scan(&v.BundleID, &v.Path, &v.Type, &v.Title, &v.Description, &v.Status, &v.Version, &v.UpdatedAt, &v.BodyHead, &v.Bytes, &key); err != nil {
 				return "", mapErr(err)
 			}
 			if strings.HasPrefix(v.Path, prefix) {

@@ -28,6 +28,10 @@ const (
 // FieldText is a hit's passage: the chunk the search matched.
 const FieldText = "text"
 
+// FieldBytes is the size of a concept's content in bytes — the file's, as memory_get answers it as content_bytes.
+// A key that is asked for alone: no default answer carries it, a projection names it.
+const FieldBytes = "bytes"
+
 // FieldBundle is a hit's base: the bundle the concept is in.
 const fieldBundle = "bundle"
 
@@ -68,20 +72,28 @@ func (h Hit) Keeps(key string) bool { //nolint:gocritic // a value receiver, as 
 	return h.keep == nil || h.keep[key]
 }
 
-// MarshalJSON is the whole hit, or only the keys `fields` named.
+// MarshalJSON is the whole hit, or only the keys `fields` named. The size is written when the projection
+// names it alone — never by a default answer, whole or listing.
 func (h Hit) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value, as the answer holds them
+	if !Named(h.keep, FieldBytes) {
+		h.Bytes = 0
+	}
 	return Project(h.Hit, HitKeys, h.keep)
 }
 
+// Named says whether a projection names a key: nil names nothing of the keys that are asked for alone.
+func Named(keep map[string]bool, key string) bool { return keep != nil && keep[key] }
+
 // HitKeys are a hit's keys: the schema's enum and what a projection may name.
 var HitKeys = []string{"bundle", FieldPath, FieldType, FieldTitle, "description", FieldStatus, "trust_tier", "stale", "heading", FieldText, "score", FieldVersion,
-	FieldSnippet, FieldLinks, FieldTags, FieldUpdated}
+	FieldSnippet, FieldLinks, FieldTags, FieldUpdated, FieldBytes}
 
-// ListingKeys are a hit's keys but the passage: what `fields` names to have of
+// ListingKeys are a hit's keys but the passage and the size: what `fields` names to have of
 // a hit all that is not the chunk's text. The default answer carries fewer
 // (DefaultKeys): fifteen keys at twenty hits weighed what the passage they
-// left out did.
-var ListingKeys = slices.DeleteFunc(slices.Clone(HitKeys), func(key string) bool { return key == FieldText })
+// left out did. The size stays out: it is asked for by name (Named), and a set that keeps every
+// key would carry it.
+var ListingKeys = slices.DeleteFunc(slices.Clone(HitKeys), func(key string) bool { return key == FieldText || key == FieldBytes })
 
 // DefaultKeys are what a search asked for no `fields` answers of a hit —
 // what an agent chooses by: where the concept is (path), what it is (title),

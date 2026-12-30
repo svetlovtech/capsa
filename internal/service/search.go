@@ -134,6 +134,9 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
+	// Bytes is the content's size — the file's, as memory_get answers it as content_bytes. A search's answer
+	// carries it when `fields` names `bytes`, and never by default.
+	Bytes int `json:"bytes,omitempty"`
 	// Snippet is one or two lines of the chunk about the match, made of the chunk's text by no model
 	// (snippet); empty when the chunk is. The key is always in a hit, as links, tags and updated are.
 	Snippet string `json:"snippet"`
