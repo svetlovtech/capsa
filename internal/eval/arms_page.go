@@ -325,8 +325,9 @@ func Bigram(word []service.Hit, query string) (leg []service.Hit, raised int) {
 }
 
 // TitleTop lifts to the top of the answer the concepts whose title, normalised, holds a query term —
-// each concept's hits in their order, the lifted ones in theirs — and the rest follow in theirs. A
-// query of no term orders nothing.
+// each concept's hits in their order, the lifted ones in theirs — and the rest follow in theirs. No
+// concept lifted — a query of no term, or one no title holds — and the answer stands as it came: a
+// file's later chunk stays after the files that follow it.
 func TitleTop(hits []service.Hit, query string) []service.Hit {
 	g := byConcept(hits)
 	terms := map[string]struct{}{}
@@ -344,6 +345,9 @@ func TitleTop(hits []service.Hit, query string) []service.Hit {
 			continue
 		}
 		rest = append(rest, j)
+	}
+	if len(lifted) == 0 {
+		return hits
 	}
 	return inOrder(hits, g, slices.Concat(lifted, rest))
 }

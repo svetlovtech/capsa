@@ -196,6 +196,12 @@ func TestTitleTopLiftsTheMatchingConcept(t *testing.T) {
 	assert.Equal(t, "a text", got[0].Text, "a concept's chunks keep their order")
 	assert.Equal(t, []string{"plain.md", "matching.md", "matching.md"}, pagePaths(TitleTop([]service.Hit{plain, matching, matching2}, "in text")), "the body is not read: no title holds the term")
 	assert.Equal(t, []string{"plain.md"}, pagePaths(TitleTop([]service.Hit{plain}, "")), "a query of no term orders nothing")
+	// Nothing lifted — a query of no term, punctuation alone, or a term no title holds — and the answer
+	// comes back as it went: a file's later chunk, after the files that follow it, is not brought beside
+	// its first.
+	answer := kneeHits()
+	assert.Equal(t, answer, TitleTop(answer, "!!!"), "a query of no term moves no hit")
+	assert.Equal(t, answer, TitleTop(answer, "unheld"), "a term no title holds moves no hit")
 }
 
 // Every page arm is a name of --arm, without the cut; a name near one is refused as unknown.
