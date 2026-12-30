@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
+A minor release on 0.12.0: the measurements carry their verdict — `capsa eval compare` answers beside the paired counts with the sign test, the interval of the paired difference and the minimum detectable effect — and the fusion is measured by its parameters, `capsa eval run --arm` taking the fusion's nine arms over the file key, `rrf-60+dedupe` and seven shapes of the page; the configuration guards what it reads (a database address on a public host without a verified transport is refused, and an env file of the working directory is read only where the running user owns it), a client follows nothing and passes little on, the standalone image runs as the capsa user, and a page is bounded and an archive is verified.
+
 ### Added
 
 - **eval** — the fusion's parameters as arms: `capsa eval run --arm` takes nine more beside the fusion arms, every one over the file key as `rrf-doc` ranks it, so the key is not confounded with the parameter — `rrf-doc-k00`, `rrf-doc-k10`, `rrf-doc-k20` (the reciprocal rank fusion at k; sixty is the control's, zero bounds the curve), `rrf-doc-w03`, `rrf-doc-w05`, `rrf-doc-w07` (w over sixty plus the vector rank plus one minus w over sixty plus the word rank) and `dbsf-03`, `dbsf-05`, `dbsf-07` (each leg's scores as z-scores over its own list, alpha times the vector's plus one minus alpha times the word's); `FuseRRFK` stands in `internal/eval`, and the service's `FuseRRF` and its k are untouched. On the CI gate's part of SciFact (1,200 documents, 300 questions; the embeddings by `perplexity/pplx-embed-v2-context-0.6b` through OpenRouter; dev 60, holdout 240) no family's dev-chosen parameter wins a paired cell the sign test reaches on the holdout, at `--limit 8` or at `50`: a null on every family, and RRF at sixty with equal weights stands; the arm weighted toward the words, `rrf-doc-w03`, is a regression at eight — p = 0.0063 (2026-12-29). [docs/benchmark.md](docs/benchmark.md#the-fusions-parameters-on-the-same-part-2026-12-29).
@@ -943,7 +947,8 @@ First public preview.
   `memory_remember`, `memory_put`, `memory_deprecate`, `memory_whoami`. Every answer is JSON text.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/svetlovtech/capsa/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/svetlovtech/capsa/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/svetlovtech/capsa/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/svetlovtech/capsa/compare/v0.8.0...v0.10.0
