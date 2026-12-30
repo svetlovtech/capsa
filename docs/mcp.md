@@ -99,22 +99,22 @@ the seven and six rule listings carry no task rule and stand:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 28 901 | 28 901 |
-| `all` | `write` | 22 | 51 243 | 51 243 |
-| `all` | `all` | 22 | 51 243 | 51 243 |
-| `memory` | `read` | 8 | 20 615 | 20 615 |
-| `memory` | `write` | 15 | 35 804 | 35 804 |
-| `memory` | `all` | 15 | 35 804 | 35 804 |
-| `memory+lint` | `read` | 10 | 26 731 | 26 731 |
-| `memory+lint` | `write` | 17 | 41 920 | 41 920 |
-| `memory+lint` | `all` | 17 | 41 920 | 41 920 |
-| `memory+tasks` | `read` | 9 | 22 785 | 22 785 |
-| `memory+tasks` | `write` | 20 | 45 127 | 45 127 |
-| `memory+tasks` | `all` | 20 | 45 127 | 45 127 |
-| `core` | `read` | 4 | 10 795 | 10 795 |
-| `core` | `write` | 6 | 17 655 | 17 655 |
-| `core` | `all` | 6 | 17 655 | 17 655 |
-| — | `instructions` | — | 2 282 |
+| `all` | `read` | 11 | 29 978 | 29 978 |
+| `all` | `write` | 22 | 52 320 | 52 320 |
+| `all` | `all` | 22 | 52 320 | 52 320 |
+| `memory` | `read` | 8 | 21 692 | 21 692 |
+| `memory` | `write` | 15 | 36 881 | 36 881 |
+| `memory` | `all` | 15 | 36 881 | 36 881 |
+| `memory+lint` | `read` | 10 | 27 808 | 27 808 |
+| `memory+lint` | `write` | 17 | 42 997 | 42 997 |
+| `memory+lint` | `all` | 17 | 42 997 | 42 997 |
+| `memory+tasks` | `read` | 9 | 23 862 | 23 862 |
+| `memory+tasks` | `write` | 20 | 46 204 | 46 204 |
+| `memory+tasks` | `all` | 20 | 46 204 | 46 204 |
+| `core` | `read` | 4 | 11 872 | 11 872 |
+| `core` | `write` | 6 | 18 732 | 18 732 |
+| `core` | `all` | 6 | 18 732 | 18 732 |
+| — | `instructions` | — | 2 282 |
 | — | `instructions, seven rules` | — | 1 769 |
 | — | `instructions, six rules` | — | 1 276 | 
 

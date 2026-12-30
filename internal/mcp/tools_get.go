@@ -37,12 +37,27 @@ type getInput struct {
 	// Sections is several headings of the one Path in one call, standing for Section: the same list,
 	// one entry per heading, each what one call with Path and Section answers.
 	Sections []string `json:"sections"`
+	// Items is a mixed batch in one call: up to maxGetItems of a path with the window one call asks of it
+	// — a heading, and offset and limit within the file or the heading — standing for Path. The same
+	// list, each entry what one call with that path, section, offset and limit answers.
+	Items []getItem `json:"items"`
 }
 
-// maxGetPaths and maxGetSections bound the lists memory_get takes in one call: a longer one is refused.
+// getItem is one entry of items: a path, the heading of a section of it, and the window of its content.
+// It is spelled in an answer too, under next_items: the items a call goes on with, as they were asked.
+type getItem struct {
+	Path    string `json:"path"`
+	Section string `json:"section,omitzero"`
+	Offset  int    `json:"offset,omitzero"`
+	Limit   int    `json:"limit,omitzero"`
+}
+
+// maxGetPaths, maxGetSections and maxGetItems bound the lists memory_get takes in one call: a longer
+// one is refused.
 const (
 	maxGetPaths    = 20
 	maxGetSections = 20
+	maxGetItems    = 20
 )
 
 // conceptOutput is a concept as the service returns it, with the content window of the byte budget.
@@ -115,6 +130,9 @@ type getOutput struct {
 	// when every entry stands.
 	Dropped      int      `json:"dropped,omitzero"`
 	DroppedPaths []string `json:"dropped_paths,omitzero"`
+	// NextItems stands beside Dropped for items alone: the entries the byte budget left out, as they
+	// were asked, in their order — the items of the call that goes on. Absent when every entry stands.
+	NextItems []getItem `json:"next_items,omitzero"`
 }
 
 // documentOutput is one entry of the list. A document stands as one call with path answers it — every
@@ -192,7 +210,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	if in.Outline && (in.Offset > 0 || in.Limit > 0) {
 		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section"), out, nil
 	}
-	if len(in.Paths) > 0 || len(in.Sections) > 0 {
+	if len(in.Paths) > 0 || len(in.Sections) > 0 || len(in.Items) > 0 {
 		list, res := s.getMany(ctx, tok, &in)
 		return res, list, nil
 	}
@@ -210,7 +228,8 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 
 // listRefused is the answer to the arguments of a list the schema could not refuse: paths with path,
 // paths with section, sections with section, the two lists together, offset or limit with either, sections
-// without a path,
+// without a path, items with any of the other ways of naming a document, an item's window asked of an
+// outline,
 // a call that names no document — neither path nor paths, an empty path among them, refused before
 // any read —, a list over its bound, an empty list and an empty or blank name in one. Nil when the
 // arguments stand.
@@ -224,16 +243,26 @@ func (in *getInput) listRefused() *gomcp.CallToolResult {
 		return invalid("memory_get", "sections stands for section: ask the one or the other")
 	case len(in.Paths) > 0 && len(in.Sections) > 0:
 		return invalid("memory_get", "paths and sections are asked one at a time")
+	case len(in.Items) > 0 && (in.Path != "" || len(in.Paths) > 0 || len(in.Sections) > 0):
+		return invalid("memory_get", "items stands for path and paths: ask the one or the other")
+	case len(in.Items) > 0 && in.Section != "":
+		return invalid("memory_get", "section is asked inside an item: name the item's path and section together")
 	case len(in.Paths) > maxGetPaths:
 		return invalid("memory_get", "at most %d paths in one call; ask the rest in another", maxGetPaths)
 	case len(in.Sections) > maxGetSections:
 		return invalid("memory_get", "at most %d sections in one call; ask the rest in another", maxGetSections)
+	case len(in.Items) > maxGetItems:
+		return invalid("memory_get", "at most %d items in one call; ask the rest in another", maxGetItems)
 	case (in.Offset > 0 || in.Limit > 0) && (len(in.Paths) > 0 || len(in.Sections) > 0):
 		return invalid("memory_get", "offset and limit are the window of one document: ask it with path alone")
+	case (in.Offset > 0 || in.Limit > 0) && len(in.Items) > 0:
+		return invalid("memory_get", "offset and limit are the window of one item: ask them inside the item")
 	case len(in.Sections) > 0 && in.Path == "":
 		return invalid("memory_get", "sections are headings of one document: name it in path")
-	case in.Path == "" && len(in.Paths) == 0:
-		return invalid("memory_get", "path or paths names the document: ask one of them")
+	case in.Path == "" && len(in.Paths) == 0 && len(in.Items) == 0:
+		return invalid("memory_get", "path, paths or items names the document: ask one of them")
+	case in.Outline && in.itemWindow():
+		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section")
 	}
 	for _, list := range []struct {
 		names []string
@@ -248,11 +277,33 @@ func (in *getInput) listRefused() *gomcp.CallToolResult {
 			}
 		}
 	}
+	if in.Items != nil && len(in.Items) == 0 {
+		return invalid("memory_get", "an empty items names nothing")
+	}
+	for _, it := range in.Items {
+		if !notBlank(it.Path) || (it.Section != "" && !notBlank(it.Section)) {
+			return invalid("memory_get", "an item names a path, and a section that is not blank")
+		}
+	}
 	return nil
 }
 
-// getAsk is one entry a list asks for: a path, and a heading of the one path when sections are asked.
-type getAsk struct{ path, section string }
+// itemWindow says whether an item asks a window of its content: an offset or a limit.
+func (in *getInput) itemWindow() bool {
+	for _, it := range in.Items {
+		if it.Offset > 0 || it.Limit > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// getAsk is one entry a list asks for: a path, a heading of the one path when sections are asked, and
+// the window of its content when an item names one.
+type getAsk struct {
+	path, section string
+	offset, limit int
+}
 
 // name is the entry's name in dropped_paths: its path, or path#heading for a section.
 func (a getAsk) name() string {
@@ -262,17 +313,21 @@ func (a getAsk) name() string {
 	return service.NormalizePath(a.path) + "#" + a.section
 }
 
+// item is the entry as items spell it: what next_items answers, the call that goes on asking it as it
+// was asked.
+func (a getAsk) item() getItem {
+	return getItem{Path: service.NormalizePath(a.path), Section: a.section, Offset: a.offset, Limit: a.limit}
+}
+
 // listAsks is the entries a call asks for, in the order asked, each once at its first place: a path named
-// twice is read once — under either of its spellings, `notes/a` and `notes/a.md` are one document — and a
-// heading twice.
+// twice is read once — under either of its spellings, `notes/a` and `notes/a.md` are one document — a
+// heading twice, and an item twice; two items of one path are two when their windows differ.
 func (in *getInput) listAsks() []getAsk {
-	seen := make(map[getAsk]bool, len(in.Paths)+len(in.Sections))
-	asks := make([]getAsk, 0, len(in.Paths)+len(in.Sections))
+	seen := make(map[getAsk]bool, len(in.Paths)+len(in.Sections)+len(in.Items))
+	asks := make([]getAsk, 0, len(in.Paths)+len(in.Sections)+len(in.Items))
 	add := func(a getAsk) {
 		key := a
-		if a.section == "" {
-			key.path = service.NormalizePath(a.path)
-		}
+		key.path = service.NormalizePath(a.path)
 		if a.path != "" && !seen[key] {
 			seen[key] = true
 			asks = append(asks, a)
@@ -283,6 +338,9 @@ func (in *getInput) listAsks() []getAsk {
 	}
 	for _, h := range in.Sections {
 		add(getAsk{path: in.Path, section: h})
+	}
+	for _, it := range in.Items {
+		add(getAsk{path: it.Path, section: it.Section, offset: it.Offset, limit: it.Limit})
 	}
 	return asks
 }
@@ -423,11 +481,14 @@ func refusedRead(err error) bool {
 	return errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrInvalidSection)
 }
 
-// getMany is the answer to paths or sections: one entry per path or heading, in the order asked, each
-// what one call answers. The byte budget holds the list in that order: an entry that fits whole stands
-// whole, the first that does not is cut as a single call cuts it — under the budget less what the rest
-// of the answer takes — and cut to nowhere it is dropped with every entry after it, counted under
-// dropped and named under dropped_paths. Each entry is measured with the names of the entries after it
+// getMany is the answer to paths, sections or items: one entry per path, heading or item, in the order
+// asked, each what one call answers. The byte budget holds the list in that order: an entry that fits
+// whole stands whole, and the first that does not — under paths and sections — is cut as a single call
+// cuts it, under the budget less what the rest of the answer takes, and cut to nowhere it is dropped
+// with every entry after it, counted under dropped and named under dropped_paths. Under items no entry
+// is cut: the first that does not fit whole stands under next_items with every entry after it, as they
+// were asked, and dropped counts them — the call that goes on takes that list as it stands. Each entry
+// is measured with the names of the entries after it
 // reserved, as the answer names them when they are dropped: the answer that stands is never larger than
 // the one measured. An entry that cannot be read stands in its place with error, and counts no opening
 // — nor does one the budget drops: the openings are counted when the list is final, for the entries
@@ -439,9 +500,9 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 	kept := make([]documentOutput, 0, len(asks))
 	standing := make([]standingRead, 0, len(asks))
 	for i, ask := range asks {
-		rest, dropped := asks[i+1:], namesOf(asks[i+1:])
+		rest := asks[i+1:]
 		one := *in
-		one.Path, one.Section, one.Paths, one.Sections = ask.path, ask.section, nil, nil
+		one.Path, one.Section, one.Offset, one.Limit, one.Paths, one.Sections, one.Items = ask.path, ask.section, ask.offset, ask.limit, nil, nil, nil
 		mark := readMark(ctx) // what this read adds to the row's keys is kept for a document the answer holds alone
 		d, res, err := s.readDocument(ctx, tok, &one)
 		if err != nil && !refusedRead(err) {
@@ -450,12 +511,13 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		if res != nil {
 			readSince(ctx, mark) // an entry with an error and no document
 			entry := documentOutput{Bundle: in.Bundle, Path: service.NormalizePath(ask.path), Section: ask.section, Error: resText(res)}
-			if s.fits(s.listAnswer(in, kept, entry, dropped)) {
+			if s.fits(s.listAnswer(in, kept, entry, rest)) {
 				kept = append(kept, entry)
 				continue
 			}
 			readSince(ctx, mark)
-			out.Dropped, out.DroppedPaths, out.Truncated = len(asks)-i, namesOf(asks[i:]), true
+			out.Dropped, out.Truncated = len(asks)-i, true
+			restKeys(&out, in, asks[i:])
 			break
 		}
 		s.measureRead(ctx, in, d)
@@ -463,25 +525,33 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		// An outline the byte budget cut does not fit whole, though a single call's cut leaves room the
 		// list's keys take: it is cut again below, and the entries after it are dropped. A cut by the
 		// count of headings alone stands as it is — a single call answers it so.
-		if entry := newDocument(&whole); !outlineCutByBytes(d, &whole) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
+		if entry := newDocument(&whole); !outlineCutByBytes(d, &whole) && s.fits(s.listAnswer(in, kept, entry, rest)) {
 			kept = append(kept, entry)
 			if !in.Inspect {
 				standing = append(standing, standingRead{len(kept) - 1, d})
 			}
 			continue
 		}
+		// Items are cut by whole entries alone: the first that does not fit whole is not cut — it stands
+		// under next_items with every entry after it, as they were asked, and the call that goes on
+		// asks for that list.
+		if len(in.Items) > 0 {
+			readSince(ctx, mark)
+			out.Dropped, out.Truncated = len(asks)-i, true
+			restKeys(&out, in, asks[i:])
+			break
+		}
 		// Nothing whole fits: what is left of the budget, once the entries kept and the dropped keys are
 		// counted, is this entry's own budget — the same cut a single call makes under a smaller one.
 		if room := s.opts.MaxResultBytes - s.listRest(in, kept, rest); room > 0 {
 			cut := answer(s, room, d)
 			entry := newDocument(&cut)
-			if !emptied(entry.conceptOutput) && s.fits(s.listAnswer(in, kept, entry, dropped)) {
+			if !emptied(entry.conceptOutput) && s.fits(s.listAnswer(in, kept, entry, rest)) {
 				kept = append(kept, entry)
 				if !in.Inspect {
 					standing = append(standing, standingRead{len(kept) - 1, d})
 				}
-				out.Truncated = true
-				out.Dropped, out.DroppedPaths = len(rest), dropped
+				out.Dropped, out.DroppedPaths, out.Truncated = len(rest), namesOf(rest), true
 				break
 			}
 		}
@@ -490,8 +560,9 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		break
 	}
 	out.Documents = kept
-	// A name longer than the room left is left out of dropped_paths: dropped keeps the count. The
-	// answer is fitted as it will be sent — the list's key among its bytes, empty as it stands.
+	// A name longer than the room left is left out of dropped_paths, an item out of next_items: dropped
+	// keeps the count. The answer is fitted as it will be sent — the list's key among its bytes, empty
+	// as it stands.
 	if len(out.DroppedPaths) > 0 && !s.fits(out) {
 		out.DroppedPaths = fitRows(s, out.DroppedPaths, func(rows []string) any {
 			c := out
@@ -499,8 +570,38 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 			return &c
 		})
 	}
+	if len(out.NextItems) > 0 && !s.fits(out) {
+		out.NextItems = fitRows(s, out.NextItems, func(rows []getItem) any {
+			c := out
+			c.NextItems = rows
+			return &c
+		})
+	}
 	s.countKept(ctx, &out, standing)
 	return out, nil
+}
+
+// restKeys names in out the entries after the one measured, in their order: dropped_paths by name
+// when paths or sections are asked, next_items as they were asked when items are — the list the call
+// that goes on takes as it stands.
+func restKeys(out *getOutput, in *getInput, rest []getAsk) {
+	if len(in.Items) > 0 {
+		out.NextItems = itemsOf(rest)
+		return
+	}
+	out.DroppedPaths = namesOf(rest)
+}
+
+// itemsOf is the entries as items spell them, in their order.
+func itemsOf(asks []getAsk) []getItem {
+	if len(asks) == 0 {
+		return nil
+	}
+	items := make([]getItem, 0, len(asks))
+	for _, a := range asks {
+		items = append(items, a.item())
+	}
+	return items
 }
 
 // outlineCutByBytes says whether an outline answer holds fewer headings than a single call answers whole
@@ -510,12 +611,14 @@ func outlineCutByBytes(d *readDoc, whole *conceptOutput) bool {
 	return d.outline && whole.Outline != nil && len(whole.Outline) < min(len(d.headings), maxOutlineHeadings)
 }
 
-// listAnswer is the list as it would stand: the entries kept, entry at their end, and the dropped keys.
-func (s *Server) listAnswer(in *getInput, kept []documentOutput, entry documentOutput, dropped []string) getOutput {
-	out := getOutput{Bundle: in.Bundle, Truncated: len(dropped) > 0, Documents: make([]documentOutput, 0, len(kept)+1)}
+// listAnswer is the list as it would stand: the entries kept, entry at their end, and the keys naming
+// the entries after it.
+func (s *Server) listAnswer(in *getInput, kept []documentOutput, entry documentOutput, rest []getAsk) getOutput {
+	out := getOutput{Bundle: in.Bundle, Truncated: len(rest) > 0, Documents: make([]documentOutput, 0, len(kept)+1)}
 	out.Documents = append(out.Documents, kept...)
 	out.Documents = append(out.Documents, entry)
-	out.Dropped, out.DroppedPaths = len(dropped), dropped
+	out.Dropped = len(rest)
+	restKeys(&out, in, rest)
 	return out
 }
 
