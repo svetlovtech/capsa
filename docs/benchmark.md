@@ -241,6 +241,39 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **The cost.** The key's balance at OpenRouter's credits endpoint, read before and after the runs: 9.125412561 credits used of 10 before, 9.136378181 after.
 
+## The page's arms on SciFact's part (2026-12-29)
+
+**Measured through the product, over one answer.** The page's arms are `--arm`s that ride the search's own answer in process and reorder or cut what came back: no model is asked, and nothing of the service changes. Seven. `elbow-10`, `elbow-15` and `elbow-20` cut the page where the answer's ordered scores fall most from one file to the next beyond theta — 0.10, 0.15 and 0.20 — within the places four to twelve, and keep the fixed eight files where no drop is found. `fold-lex-05` drops, and `demote-lex-05` moves below the kept eight, a concept whose chunk's words overlap a kept concept's by more than half — the Jaccard of the two sets, the words lower case and unstemmed. `bigram-025` adds a quarter of a term's contribution to a chunk of the word leg holding two query terms adjacent, orders the leg again and fuses it with the vectors as `rrf-60` does. `title-top` lifts to the top of the answer the concepts whose title holds a query term. The control is the product's order.
+
+**The conditions.** The day 2026-12-29; the store by the image `capsa-pg:17` (PostgreSQL 17 with pgvector and pg_textsearch) in a container of its own; the embeddings by `perplexity/pplx-embed-v2-context-0.6b` through OpenRouter, 1,024 wide, no query instruction; the binary built from the branch that carries the arms. The part, the split, `--rerank none` and `limit` 50 as [above](#the-hybrids-arms-on-a-public-sets-part-2026-12-17): 1,200 documents, 1,754 chunks, 300 answerable questions; dev 60, holdout 240. Two runs gave the controls — `--mode hybrid --raw` and `--mode vector` (the cosines in process) — and every arm was asked in its mode's own process over the same answers, with `--split eval/splits/scifact.json`.
+
+**The rules, written before the run.** The elbow: a claim of non-inferiority — the one-sided bound on the loss of R@5 no more than two points, at the mean rows under 6.4; theta calibrated on the dev half alone. The fold: a paired W − L at R@5 in a cell the sign test reaches, or the count of folded pages as the figure. `bigram-025` and `title-top`: the paired W and L on the holdout, the passage judgment flat or better. A null on an arm is a result and is written.
+
+**The figures** — in percent, MRR@10 as a fraction; the whole part's 300 questions, then R@5 over dev and over holdout; the rows are the mean hits a question, from the 50 the search returns:
+
+| Over the hybrid's answer | R@1 | R@5 | R@10 | MRR@10 | R@5, dev | R@5, holdout | rows | What the arm did |
+|---|---|---|---|---|---|---|---|---|
+| The product's hybrid, the control | 78.7 % | 91.7 % | 93.0 % | 0.838 | 91.7 % | 91.7 % | 50.0 | — |
+| `elbow-10` | 78.7 % | 91.3 % | 92.3 % | 0.837 | 91.7 % | 91.2 % | 9.6 | a knee in 79 answers, 7.7 files a page |
+| `elbow-15` | 78.7 % | 91.3 % | 92.3 % | 0.837 | 91.7 % | 91.2 % | 9.9 | a knee in 14, 7.9 files |
+| `elbow-20` | 78.7 % | 91.7 % | 92.7 % | 0.838 | 91.7 % | 91.7 % | 9.9 | a knee in 5, 8.0 files |
+| `fold-lex-05`, `demote-lex-05` | 78.7 % | 91.7 % | 93.0 % | 0.838 | 91.7 % | 91.7 % | 50.0 | no page folded, none demoted |
+| `title-top` | 73.7 % | 85.0 % | 88.0 % | 0.785 | 91.7 % | 83.3 % | 50.0 | — |
+
+| Over the vector search's answer | R@1 | R@5 | R@10 | MRR@10 | R@5, dev | R@5, holdout | rows | What the arm did |
+|---|---|---|---|---|---|---|---|---|
+| The vector search, the control | 78.7 % | 92.0 % | 94.3 % | 0.845 | 93.3 % | 91.7 % | 50.0 | — |
+| `elbow-10` | 78.7 % | 92.0 % | 93.3 % | 0.844 | 93.3 % | 91.7 % | 9.7 | a knee in 30 answers, 7.8 files a page |
+| `elbow-15` | 78.7 % | 92.0 % | 93.3 % | 0.844 | 93.3 % | 91.7 % | 9.9 | a knee in 8, 7.9 files |
+| `elbow-20` | 78.7 % | 92.0 % | 93.3 % | 0.844 | 93.3 % | 91.7 % | 10.0 | a knee in 2, 8.0 files |
+| `fold-lex-05`, `demote-lex-05` | 78.7 % | 92.0 % | 94.3 % | 0.845 | 93.3 % | 91.7 % | 50.0 | no page folded, none demoted |
+| `title-top` | 75.0 % | 85.3 % | 89.3 % | 0.799 | 91.7 % | 83.8 % | 50.0 | — |
+| `bigram-025`, its control the product's hybrid | 73.0 % | 85.0 % | 88.3 % | 0.782 | 85.0 % | 85.0 % | 81.8 | 27.5 of the word leg's hits raised a question |
+
+**What they say.** Paired on the holdout with `capsa eval compare`. **The elbow is a null.** On the dev half the three thetas stand where the control does — 91.7 % over the hybrid, 93.3 % over the vectors — so nothing separates them there; the fewest rows at that parity is `elbow-10`, 9.6 rows against the fixed eight files (7.7 files a page): a knee is found in 79 answers of 300. On the holdout it loses one question of 240 at R@5, 0.5 points, inside the two the rule allows — but at 9.6 rows, not under 6.4, so the claim is not met as written; `elbow-20` cuts in five answers and moves nothing. **The fold is a null by its count:** no two concepts of an answer overlap by more than half on this part — 0 pages folded, 0 demoted — the figure the rule names. **`title-top` is a regression:** 3 won and 23 lost at R@5 on the hybrid's answer, p = 0.0001, the interval of the difference −12.8 to −4.3 points; over the vectors 85.3 % against 92.0 %. **`bigram-025` is a regression against the product's hybrid:** 1 won and 17 lost at R@5, p = 0.0001, the interval −10.5 to −3.3 points — the bonus reaches 27.5 of the word leg's 50 hits a question, and the fusion it feeds is `rrf-60`'s. The passage judgment is not asked: this part names no passage.
+
+**One part of one public corpus, a lexical one.** A corpus decides; a corpus of longer documents, where one answer holds a concept twice, is where the fold has a page to fold. **No default is moved by these figures**: the product's order stays the answer, and the page's arms stay `--arm`s to ask of another corpus.
+
 ## The method
 
 **Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.

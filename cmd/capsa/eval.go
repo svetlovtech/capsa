@@ -353,7 +353,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.BoolVar(&in.restrict, "restrict", false, "ask every search as a token restricted to the bundle --slug names is asked over /mcp: what that bundle's agent sees while other bundles are stored beside it")
 	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
-	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words")
+	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms, eval.PageArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words, the page's arms ride the mode's own answer")
 	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
 	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas; use and age are fed by the dev half of the questions")
 	f.BoolVarP(&in.wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
@@ -536,7 +536,7 @@ func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 		return nil
 	}
 	if in.mode != eval.ModeVector && !wordsOnlyArms(fused) {
-		return usagef("--arm asks the vectors and the words: it goes with --mode %s (or --mode %s for %s and %s alone)", eval.ModeVector, eval.ModeFTS, strings.Join(eval.PPRArms[1:], "|"), eval.ArmAll)
+		return usagef("--arm asks the vectors and the words: it goes with --mode %s (or --mode %s for an arm over the words alone: %s, %s, the substring arms and the page's but %s)", eval.ModeVector, eval.ModeFTS, strings.Join(eval.PPRArms[1:], "|"), eval.ArmAll, eval.ArmBigram025)
 	}
 	if in.rerank != "" && in.rerank != noRerank {
 		return usagef("--arm fuses the two legs as the search ranked them: it takes no --rerank model")
@@ -544,8 +544,14 @@ func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 	return nil
 }
 
+// wordsOnlyArms says whether every arm of a list asks the words alone — the search as the run's mode
+// names it, no embeddings endpoint — each arm asked apart: an arm of a word family stands beside
+// another's and beside a page arm that rides the mode. The bigram and a fusion ask the two legs.
 func wordsOnlyArms(fused []eval.Fusion) bool {
-	return eval.PPRWordsOnly(fused) || eval.SubstringWordsOnly(fused) || eval.ShapeWordsOnly(fused)
+	return len(fused) > 0 && !slices.ContainsFunc(fused, func(a eval.Fusion) bool {
+		one := []eval.Fusion{a}
+		return !eval.PPRWordsOnly(one) && !eval.SubstringWordsOnly(one) && !eval.ShapeWordsOnly(one) && !eval.PageArmsRideTheMode(one)
+	})
 }
 
 func (c *cli) checkRerankEndpoint(in *evalRunFlags) error {

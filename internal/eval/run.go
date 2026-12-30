@@ -152,6 +152,8 @@ type Report struct {
 	// Shape is what an answer holds by folder — the share whose first five
 	// hold two or more — and, under a shape arm, its counts (arms_shape.go).
 	Shape *ShapeFigures `json:"shape,omitempty"`
+	// Page is what the page arm did — the cuts, the folds, the lifts (arms_page.go): nil without one.
+	Page *PageFigures `json:"page,omitempty"`
 	// Passage is the figures by passage — the excerpt judged at run time — over the examples that
 	// name one: nil when none does.
 	Passage *PassageFigures `json:"passage,omitempty"`
@@ -243,6 +245,9 @@ type Options struct {
 	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
 	// folder share is read for every arm with it or without. nil: none.
 	Shape *Shape
+	// Page, with a page arm (arms_page.go), counts what the arm did — made by the first question
+	// when nil. nil: none.
+	Page *Page
 	// Cases, when set, is the reviewed set of a base, by its slug: the questions are the base's
 	// stored cases, each asked in the mode it was kept in and judged by its target — the file, and
 	// its section when it names one — in place of Questions, and each case's result is written
@@ -482,6 +487,9 @@ func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 	rep.record(s, a.arm, a.walls)
 	rep.Answer = answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
 	rep.Shape = shapeFigures(a.arm, opts.Shape)
+	if opts.Page != nil {
+		rep.Page = opts.Page.figures()
+	}
 	rep.NDCG10 = ndcg10(opts.Questions, a.arm, opts.Split)
 	if opts.Prior != nil {
 		rep.Prior = opts.Prior.figures()
@@ -561,6 +569,8 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q *Ques
 		return askSubstring(ctx, svc, tok, q.Question, limit, opts.Arm.Fusion, opts.Literal)
 	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
 		return askShape(ctx, svc, tok, *q, limit, opts)
+	case opts.Arm != nil && IsPage(opts.Arm.Fusion):
+		return askPage(ctx, svc, tok, *q, limit, opts)
 	default:
 		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", mode)
 	}
