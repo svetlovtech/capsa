@@ -3,6 +3,7 @@
 ### Changed
 
 - **mcp** — every score is written at two decimals: a search's hits in every mode, `memory_get`'s `near` and the near `memory_store` answers. The one default that moves: a hit carried the digits of a float — eighteen for a fused share — and the order is the array's (2026-12-30).
+- **mcp** — the envelope of a batch: an entry of `memory_get`'s `documents` answers no `type`, `trust_tier`, `tags` or `reads` unless `keys` names them; `path`, `status` and `version` always, and the entry's opening is counted all the same. A batch of five paths weighed 18,365 bytes against 18,197 for five single reads before (2026-12-30). A projected entry of a sections list no longer writes `section` twice.
 
 ### Added
 

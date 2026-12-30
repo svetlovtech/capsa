@@ -92,6 +92,44 @@ func TestMemoryGetAnswersTheBodyUnderAThinEnvelope(t *testing.T) {
 	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","keys":["heading"]}`), "enum")
 }
 
+// The envelope of a batch is thin by default: an entry carries no type, trust_tier, tags or reads — they come
+// when keys names them — and path, status and version stay always; the single call's default is as it was. An
+// entry that answers no reads counts its opening all the same. The same of a sections list.
+func TestMemoryGetBatchAnswersAThinEnvelope(t *testing.T) {
+	f, e := threeNotes(t)
+	one := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)
+	thin := []string{"bundle", "content", "description", "path", "stale", "status", "title", "truncated", "version"}
+	for _, key := range batchKeys {
+		if key != "tags" { // the fixture's documents carry none: one call leaves the key out too
+			assert.Contains(t, one, key, "one call's default keeps %s", key)
+		}
+	}
+	rows := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b"],"inspect":true}`))
+	require.Len(t, rows, 2)
+	for i := range rows {
+		assert.Equal(t, thin, keysOf(rows[i]), "the entry %d", i)
+	}
+	// Without keys the reads are not answered, and the opening is counted all the same.
+	before := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)["reads"].(map[string]any)["opened"].(float64)
+	listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b"]}`))
+	after := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","inspect":true}`)["reads"].(map[string]any)["opened"].(float64)
+	assert.Equal(t, before+1, after, "an entry that answers no reads counts its opening once")
+	// keys names them: they come back, beside the content, the read's keys and the three that always stay.
+	named := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","paths":["notes/a"],"keys":["bundle","type","trust_tier","tags","reads"],"inspect":true}`))
+	require.Len(t, named, 1)
+	assert.Equal(t, []string{"bundle", "content", "path", "reads", "status", "truncated", "trust_tier", "type", "version"}, keysOf(named[0]), "no description or stale: keys names what stays")
+	assert.Equal(t, one["type"], named[0]["type"], "the named key is the call's")
+	assert.Equal(t, one["trust_tier"], named[0]["trust_tier"])
+	assert.Contains(t, named[0], "reads")
+	// A sections list answers the same envelope.
+	f.put(t, opsBundle, "notes/runbook", outlined(strings.Repeat("Row. ", 3)))
+	sections := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/runbook","sections":["Start","Deep"],"inspect":true}`))
+	require.Len(t, sections, 2)
+	for i := range sections {
+		assert.Equal(t, []string{"bundle", "content", "description", "next_section", "path", "section", "stale", "status", "title", "truncated", "version"}, keysOf(sections[i]), "the entry %d", i)
+	}
+}
+
 // Every score an answer writes stands at two decimals: a search's hits in every mode, and the near edges
 // memory_get and memory_store answer. The order is the array's; the digits of a float chose nothing.
 func TestScoresAreWrittenAtTwoDecimals(t *testing.T) {

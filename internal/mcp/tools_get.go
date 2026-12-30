@@ -35,7 +35,8 @@ type getInput struct {
 	// named. It takes neither offset nor limit.
 	Outline bool `json:"outline"`
 	// Paths is several documents of the one bundle in one call, standing for Path: the answer is a
-	// list, one entry per path, each what one call with Path answers. It takes neither offset nor
+	// list, one entry per path, each what one call with Path answers — under the batch's envelope when keys
+	// names nothing: no type, trust_tier, tags or reads. It takes neither offset nor
 	// limit, and is not asked with Sections.
 	Paths []string `json:"paths"`
 	// Sections is several headings of the one Path in one call, standing for Section: the same list,
@@ -62,12 +63,25 @@ var readKeys = []string{"content", "truncated", "next_offset", "content_bytes", 
 // lease read them.
 var alwaysKeys = []string{fieldPath, fieldStatus, fieldVersion}
 
+// batchKeys are the keys an entry of a list answers only when keys names them: a batch's envelope is
+// thin by default — the type, the tier and the tags were in the hit that named the path, and the reads
+// are a key to curate by. path, status and version stay always.
+var batchKeys = []string{fieldType, "trust_tier", fieldTags, fieldReads}
+
 // projection is the keys that stay in a document's answer: nil — every key, as the default answers it; else
 // the read's own keys, path, status and version, and those Keys names — with title alone when Frontmatter is
-// false and Keys is empty: the thin form, which thin says — there truncated stands only when it is true.
-func (in *getInput) projection() (keep map[string]bool, thin bool) {
+// false and Keys is empty: the thin form, which thin says — there truncated stands only when it is true. An
+// entry of a list with neither keeps every key but batchKeys.
+func (in *getInput) projection(many bool) (keep map[string]bool, thin bool) {
 	if len(in.Keys) == 0 && !in.bodyOnly() {
-		return nil, false
+		if !many {
+			return nil, false
+		}
+		keep = projection(conceptKeys)
+		for _, key := range batchKeys {
+			delete(keep, key)
+		}
+		return keep, false
 	}
 	keep = projection(slices.Concat(alwaysKeys, readKeys, in.Keys))
 	if thin = in.bodyOnly() && len(in.Keys) == 0; thin {
@@ -246,9 +260,10 @@ type documentBody struct {
 }
 
 // documentKeys are an entry's keys as a projection writes them: the concept's under its name and path, then
-// the list's own. Unprojected, an entry is written as its type declares it.
+// the list's own — error alone, section being a key of the concept. Unprojected, an entry is written as its
+// type declares it.
 var documentKeys = slices.Concat([]string{"bundle", fieldPath}, slices.DeleteFunc(slices.Clone(conceptKeys),
-	func(key string) bool { return key == "bundle" || key == fieldPath }), []string{"section", "error"})
+	func(key string) bool { return key == "bundle" || key == fieldPath }), []string{"error"})
 
 // MarshalJSON is the whole entry, or only the keys that stay — the concept's under its name and path.
 func (d documentOutput) MarshalJSON() ([]byte, error) {
@@ -329,7 +344,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		list, res := s.getMany(ctx, tok, &in)
 		return res, list, nil
 	}
-	d, res, _ := s.readDocument(ctx, tok, &in)
+	d, res, _ := s.readDocument(ctx, tok, &in, false)
 	if res != nil {
 		return res, out, nil
 	}
@@ -435,8 +450,9 @@ type readDoc struct {
 // readDocument is the one reader of a document: the checks of to-day's call, the read, the version's
 // fields and the near edges — everything of an entry but its window, its outline and its count. res is
 // the answer when the read gives no document; err is the read's error, for a list to tell a document's
-// refusal (an entry) from the bundle's and the server's (the call's).
-func (s *Server) readDocument(ctx context.Context, tok *store.Token, in *getInput) (*readDoc, *gomcp.CallToolResult, error) {
+// refusal (an entry) from the bundle's and the server's (the call's). An entry of a list — many — answers
+// the batch's envelope.
+func (s *Server) readDocument(ctx context.Context, tok *store.Token, in *getInput, many bool) (*readDoc, *gomcp.CallToolResult, error) {
 	v, sec, outline, res, err := s.readFile(ctx, tok, in)
 	if res != nil {
 		return nil, res, err
@@ -456,7 +472,7 @@ func (s *Server) readDocument(ctx context.Context, tok *store.Token, in *getInpu
 	}
 	base := newView(v)
 	base.Content = text
-	base.keep, base.thin = in.projection()
+	base.keep, base.thin = in.projection(many)
 	if sec != nil {
 		base.Section, base.NextSection = sec.Heading, sec.Next
 	}
@@ -501,12 +517,19 @@ func answer(s *Server, budget int, d *readDoc) conceptOutput {
 	return s.concept(&d.base, d.text, d.offset, d.limit)
 }
 
+// keepsReads says whether the answer carries the concept's reads: an unprojected one, or one whose keys
+// name them. An entry measured without them asks no read of the counts — its opening is counted all the same.
+func (d *readDoc) keepsReads() bool { return d.base.keep == nil || d.base.keep[fieldReads] }
+
 // measureRead sets the reads an entry of a list is measured with. An inspected call answers them as they
 // stand and counts none. Otherwise the counts are read as they stand and the opening is added by hand —
 // the numbers the count will write — so the entry is measured at the size it will be answered: countKept
 // counts the opening once the list is final, and the entry's reads are the view's after it. A view whose
 // counts could not be read answers none, as the count would.
 func (s *Server) measureRead(ctx context.Context, in *getInput, d *readDoc) {
+	if !d.keepsReads() {
+		return
+	}
 	s.svc.Inspected(ctx, d.view)
 	d.base.Reads = d.view.Reads
 	if !in.Inspect {
@@ -583,7 +606,7 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		one := *in
 		one.Path, one.Section, one.Paths, one.Sections = ask.path, ask.section, nil, nil
 		mark := readMark(ctx) // what this read adds to the row's keys is kept for a document the answer holds alone
-		d, res, err := s.readDocument(ctx, tok, &one)
+		d, res, err := s.readDocument(ctx, tok, &one, true)
 		if err != nil && !refusedRead(err) {
 			return out, fail("memory_get", err)
 		}
