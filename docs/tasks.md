@@ -63,6 +63,7 @@ beside the task's row, never a part of the body.
 | The order | The note's own id, newest last. No counter and no version; the time is the server's. |
 | The lease | The holder notes freely; a lease of another token refuses the note; a task with no lease takes a note from any token. A note writes no version. The holder's note renews a live lease, to the setting's length from the server's clock, as a renewal does — a worker that notes is alive; a lease that ran out is not renewed, and the note lands still. |
 | A handoff | A note that a release writes: `handoff` on `task_update` with `action: release`, or on the route `tasks/release`. It is written in the same request as the release's version, so a refused release leaves no version, no note and no row. |
+| A closing note | The last note of a complete or a fail: `note` on `task_update` with `action: complete` or `fail`. The lease's rule is asked first, then the note is written as `task_note` writes it — the journal, a row of its own — and then the transition: two rows, the note's before the transition's. One call where `task_note` and `task_update` were two; with another action the note is invalid. |
 
 ## 2. The scopes rule
 
@@ -81,6 +82,9 @@ each path: a foreign bundle answers `ErrNoBundle`, a read and a write alike.
   word search answers.
 - A handoff on a release is 1 to 2 000 characters after trimming; a blank or
   a longer one is `ErrInvalidTask`.
+- A closing note on a complete or a fail is 1 to 2 000 characters after
+  trimming; a blank or a longer one is `ErrInvalidTask`, before anything is
+  read.
 - The holder of a lease is the token's name unless the caller passes one (an
   identifier of at most 100 characters).
 

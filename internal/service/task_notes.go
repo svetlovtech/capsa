@@ -46,13 +46,9 @@ func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptP
 	if err != nil {
 		return Noted{}, err
 	}
-	note, lease, renewed, err := repo.AddTaskNote(ctx, c.ID, tok.ID, text, s.lease(), store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
+	note, lease, renewed, err := s.addTaskNote(ctx, tok, repo, b, c, text)
 	if err != nil {
-		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
-			return Noted{}, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
-				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
-		}
-		return Noted{}, wrap("add task note", err)
+		return Noted{}, err
 	}
 	out := Noted{TaskNote: note, Renewed: renewed}
 	if renewed {
@@ -60,6 +56,21 @@ func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptP
 		out.LeaseUntil = &until
 	}
 	return out, nil
+}
+
+// addTaskNote writes one note to the journal of the task c, as every note is written: in the note's own
+// request and transaction, under the lease rule of a put, with its row — and the lease of the holder of a live
+// one renewed. It is the one step task_note and a transition's closing note share.
+func (s *Service) addTaskNote(ctx context.Context, tok *store.Token, repo store.Store, b *store.Bundle, c *store.Concept, text string) (store.TaskNote, store.TaskLease, bool, error) {
+	note, lease, renewed, err := repo.AddTaskNote(ctx, c.ID, tok.ID, text, s.lease(), store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
+	if err != nil {
+		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
+			return note, lease, false, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
+				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+		}
+		return note, lease, false, wrap("add task note", err)
+	}
+	return note, lease, renewed, nil
 }
 
 // TaskNotesInput asks for a page of a task's journal.

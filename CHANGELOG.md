@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **mcp** — `task_update` closes a task with its last note in one call: `note` with `action: complete` or `fail` is written as `task_note` writes it — under the claim, a row of its own — and the transition follows, its own row; the answer carries `note.id` and the status. With another action the note is invalid. The measure it stands on (2026-12-30, 237 sessions over seventeen days): the tasks' bookkeeping is 30 per cent of the calls of capsa — claim 305, note 172, update 164, list 71 — and note and update were two calls where 59 turns already joined them in one.
+
 ## [0.13.0] - 2026-12-30
 
 A minor release on 0.12.0: the measurements carry their verdict — `capsa eval compare` answers beside the paired counts with the sign test, the interval of the paired difference and the minimum detectable effect — and the fusion is measured by its parameters, `capsa eval run --arm` taking the fusion's nine arms over the file key, `rrf-60+dedupe` and seven shapes of the page; the configuration guards what it reads (a database address whose host — as its string names it — is neither a loopback address, a private address nor a single-label name is refused without a verified transport, and on a Unix build an env file of the working directory is read only where the running user owns it and nobody else may write it — where the working directory is the home's own, one that rule refuses is read as the home's, under the environment), a client follows nothing and passes little on, the standalone image runs as the capsa user, and a page is bounded and an archive is verified.

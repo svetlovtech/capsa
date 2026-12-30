@@ -50,8 +50,8 @@ var (
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "When the work is done, fails or changes hands, close, address or answer the task: complete, fail, cancel, " +
-			"assign, seen or declined (the addressee's receipt, with a reason), release with a handoff; reopen a closed one. " +
+		Description: "When the work is done, fails or changes hands, close, address or answer the task: complete or fail with its last note, " +
+			"cancel, assign, seen or declined (the addressee's receipt), release with a handoff; reopen. " +
 			"A claimed task is its holder's alone; an open one is any writer's.",
 		Annotations: &mcp.Additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
@@ -266,6 +266,9 @@ type taskUpdateInput struct {
 	// Handoff goes with action release alone: where the holder stopped, a
 	// note of the task's journal written with the release, in one request.
 	Handoff string `json:"handoff"`
+	// Note goes with action complete or fail alone: the task's last note, written under the
+	// claim before the transition.
+	Note string `json:"note"`
 	// Assign goes with action assign alone: the addressee's login, or an empty
 	// string that clears it.
 	Assign *string `json:"assign"`
@@ -276,7 +279,7 @@ type taskUpdateOutput struct {
 	Path    string `json:"path"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
-	// Note is the handoff the release wrote; absent without one.
+	// Note is the note the action wrote — a release's handoff, or the last note of a complete or a fail; absent without one.
 	Note *noteRef `json:"note,omitempty"`
 	// Assign is the addressee the task stands with after the action — the one an assign stored, or the one every
 	// other action leaves as it was; absent when the task is addressed to nobody.
@@ -593,6 +596,10 @@ func (t *tools) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in *ta
 	if in.Reason != "" && in.Action != "fail" && in.Action != "declined" {
 		return t.door.Invalid("task_update", "reason goes with action fail or declined alone: a %s writes no reason", in.Action), out, nil
 	}
+	if in.Note != "" && in.Action != "complete" && in.Action != "fail" {
+		// The schema cannot refuse the mix of two optional properties.
+		return t.door.Invalid("task_update", "note goes with action complete or fail alone: a %s writes no note", in.Action), out, nil
+	}
 	v, note, res := t.taskTransition(ctx, tok, in)
 	if res != nil {
 		return res, out, nil
@@ -613,10 +620,15 @@ func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUp
 		err  error
 	)
 	switch in.Action {
-	case "complete":
-		v, err = t.door.Service().CompleteTask(ctx, tok, in.Bundle, in.Path)
-	case "fail":
-		v, err = t.door.Service().FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
+	case "complete", "fail":
+		if in.Note != "" {
+			return t.closedWithNote(ctx, tok, in)
+		}
+		if in.Action == "complete" {
+			v, err = t.door.Service().CompleteTask(ctx, tok, in.Bundle, in.Path)
+		} else {
+			v, err = t.door.Service().FailTask(ctx, tok, in.Bundle, in.Path, in.Reason)
+		}
 	case "cancel":
 		v, err = t.door.Service().CancelTask(ctx, tok, in.Bundle, in.Path)
 	case "release":
@@ -644,6 +656,24 @@ func (t *tools) taskTransition(ctx context.Context, tok *store.Token, in *taskUp
 		return nil, nil, t.taskUpdateFailure(ctx, in, err)
 	}
 	return v, note, nil
+}
+
+// closedWithNote is a complete or a fail carrying the task's last note: the note is written under the claim
+// first, then the transition — and the note is for the answer. A refusal or a failure is the answer.
+func (t *tools) closedWithNote(ctx context.Context, tok *store.Token, in *taskUpdateInput) (*service.ConceptView, *noteRef, *gomcp.CallToolResult) {
+	var (
+		out *service.ClosedTask
+		err error
+	)
+	if in.Action == "fail" {
+		out, err = t.door.Service().FailTaskWithNote(ctx, tok, in.Bundle, in.Path, in.Reason, in.Note)
+	} else {
+		out, err = t.door.Service().CompleteTaskWithNote(ctx, tok, in.Bundle, in.Path, in.Note)
+	}
+	if err != nil {
+		return nil, nil, t.taskUpdateFailure(ctx, in, err)
+	}
+	return out.ConceptView, &noteRef{ID: out.Note.ID, At: out.Note.At}, nil
 }
 
 // released is a release: with a handoff, through the release that writes the note with its version —

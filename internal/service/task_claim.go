@@ -305,12 +305,18 @@ func (s *Service) ReleaseTaskWithHandoff(ctx context.Context, tok *store.Token, 
 // handoffText is a release's handoff as it is stored: trimmed, "" when the
 // caller gave none. A blank text or one longer than a note's bound is ErrInvalidTask.
 func handoffText(handoff string) (string, error) {
-	if handoff == "" {
+	return noteTextOf(handoff, "a handoff")
+}
+
+// noteTextOf is a note a transition carries as it is stored: trimmed, "" when the caller gave none. A blank text or
+// one longer than a note's bound is ErrInvalidTask, naming what the caller called it.
+func noteTextOf(given, what string) (string, error) {
+	if given == "" {
 		return "", nil
 	}
-	text := strings.TrimSpace(handoff)
+	text := strings.TrimSpace(given)
 	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
-		return "", fmt.Errorf("%w: a handoff is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
+		return "", fmt.Errorf("%w: %s is 1 to %d characters, after trimming", ErrInvalidTask, what, store.MaxTaskNoteText)
 	}
 	return text, nil
 }
