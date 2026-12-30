@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- **mcp** — `memory_get` takes `frontmatter: false` and `keys`: the body alone under a thin envelope — `path`, `title`, `status` and `version` beside the content — or the keys that stay, with `path`, `status` and `version` always; of one document and of every entry of `paths` and `sections`. A file read whole is 24.9 per cent frontmatter and the JSON of its answer 1.437 times the content (2026-12-30); the default answers every key, as before.
+
 ## [0.13.0] - 2026-12-30
 
 A minor release on 0.12.0: the measurements carry their verdict — `capsa eval compare` answers beside the paired counts with the sign test, the interval of the paired difference and the minimum detectable effect — and the fusion is measured by its parameters, `capsa eval run --arm` taking the fusion's nine arms over the file key, `rrf-60+dedupe` and seven shapes of the page; the configuration guards what it reads (a database address whose host — as its string names it — is neither a loopback address, a private address nor a single-label name is refused without a verified transport, and on a Unix build an env file of the working directory is read only where the running user owns it and nobody else may write it — where the working directory is the home's own, one that rule refuses is read as the home's, under the environment), a client follows nothing and passes little on, the standalone image runs as the capsa user, and a page is bounded and an archive is verified.
