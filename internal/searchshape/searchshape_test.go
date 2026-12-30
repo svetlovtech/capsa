@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -127,4 +128,15 @@ func TestAnswerOfTheNearestWordsIsShort(t *testing.T) {
 		assert.Contains(t, searchshape.HitKeys, key, "a key of the nearest words is one a hit has")
 	}
 	assert.NotContains(t, searchshape.SimilarKeys, searchshape.FieldText)
+}
+
+// A hit's score is written at two decimals, whatever the leg measured: a listing's digits were a float's.
+func TestAScoreIsWrittenAtTwoDecimals(t *testing.T) {
+	for in, want := range map[float32]string{27.011: `27.01`, 0.8234: `0.82`, 0.032786885: `0.03`, 0.0049: `0`, 1: `1`, 12.3456: `12.35`} {
+		h := searchshape.NewHit(&service.Hit{Path: "notes/a", Score: in}, nil)
+		raw, err := json.Marshal(h)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"score":`+want, "the score %v", in)
+		assert.Equal(t, want, strconv.FormatFloat(float64(h.Score), 'f', -1, 32))
+	}
 }

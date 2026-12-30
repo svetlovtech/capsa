@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,4 +90,38 @@ func TestMemoryGetAnswersTheBodyUnderAThinEnvelope(t *testing.T) {
 	// What the schema could not: an empty keys. A name that is no key of a read's answer the schema refuses.
 	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","keys":[]}`), "minItems")
 	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/a","keys":["heading"]}`), "enum")
+}
+
+// Every score an answer writes stands at two decimals: a search's hits in every mode, and the near edges
+// memory_get and memory_store answer. The order is the array's; the digits of a float chose nothing.
+func TestScoresAreWrittenAtTwoDecimals(t *testing.T) {
+	_, e := threeNotes(t)
+	twoDecimals := func(t *testing.T, score any) {
+		t.Helper()
+		n, ok := score.(float64)
+		require.True(t, ok, "a score is a number: %v", score)
+		assert.Equal(t, 0.0, n*100-math.Trunc(n*100), "two decimals: %v", score)
+	}
+	for _, mode := range []string{"word", "vector", "hybrid"} {
+		got := e.must(toolMemorySearch, `{"query":"alpha","bundle":"ops","mode":"`+mode+`"}`)
+		hits, ok := got["hits"].([]any)
+		require.True(t, ok, "%s: %v", mode, got["hits"])
+		require.NotEmpty(t, hits, "%s answers", mode)
+		for _, hit := range hits {
+			twoDecimals(t, hit.(map[string]any)["score"])
+		}
+	}
+	// The near edges: the fake's vectors of the words, the pass made.
+	f, e := threeNotes(t)
+	_, err := f.svc.IndexPass(t.Context(), 256)
+	require.NoError(t, err)
+	_, err = f.svc.NearPassAll(t.Context(), 256)
+	require.NoError(t, err)
+	got := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/a","near":true}`)
+	edges, ok := got["near"].([]any)
+	require.True(t, ok, "the edges are made: %v", got)
+	require.NotEmpty(t, edges)
+	for _, edge := range edges {
+		twoDecimals(t, edge.(map[string]any)["score"])
+	}
 }

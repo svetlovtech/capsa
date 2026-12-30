@@ -11,6 +11,7 @@ import (
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/svetlovtech/capsa/internal/searchshape"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/okf"
@@ -821,7 +822,7 @@ func nearViews(edges []store.NearEdge) []nearEdgeView {
 	}
 	near := make([]nearEdgeView, 0, len(edges))
 	for _, e := range edges {
-		near = append(near, nearEdgeView{Path: e.Path, Title: e.Title, Score: e.Score})
+		near = append(near, nearEdgeView{Path: e.Path, Title: e.Title, Score: searchshape.TwoDecimals(e.Score)})
 	}
 	return near
 }

@@ -8,6 +8,7 @@ package searchshape
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,9 +49,18 @@ type Hit struct {
 	keep map[string]bool
 }
 
-// NewHit is the service's hit as the answer carries it — a copy —, projected
-// to the keys keep names; nil is the whole hit.
-func NewHit(h *service.Hit, keep map[string]bool) Hit { return Hit{Hit: *h, keep: keep} }
+// NewHit is the service's hit as the answer carries it — a copy, its score at two decimals —,
+// projected to the keys keep names; nil is the whole hit.
+func NewHit(h *service.Hit, keep map[string]bool) Hit {
+	c := *h
+	c.Score = TwoDecimals(c.Score)
+	return Hit{Hit: c, keep: keep}
+}
+
+// TwoDecimals is a score as every answer writes it: rounded to two decimals — 0.82, 27.01 — a
+// digit or two an agent reads and no more. The order of a listing is the array's, and a score's
+// third decimal chose nothing: a listing's hits all carried the digits of a float (2026-12-30).
+func TwoDecimals(score float32) float32 { return float32(math.Round(float64(score)*100) / 100) }
 
 // Keeps says whether the hit's projection keeps a key: named by it, and kept
 // when there is no projection at all.

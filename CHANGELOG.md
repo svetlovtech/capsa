@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **mcp** — every score is written at two decimals: a search's hits in every mode, `memory_get`'s `near` and the near `memory_store` answers. The one default that moves: a hit carried the digits of a float — eighteen for a fused share — and the order is the array's (2026-12-30).
+
 ### Added
 
 - **mcp** — `memory_get` takes `frontmatter: false` and `keys`: the body alone under a thin envelope — `path`, `title`, `status` and `version` beside the content — or the keys that stay, with `path`, `status` and `version` always; of one document and of every entry of `paths` and `sections`. A file read whole is 24.9 per cent frontmatter and the JSON of its answer 1.437 times the content (2026-12-30); the default answers every key, as before.
