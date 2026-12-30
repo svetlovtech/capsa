@@ -135,7 +135,9 @@ const getSchema = `{
     "inspect": {"type": "boolean", "description": "` + descInspect + `"},
     "outline": {"type": "boolean", "description": "The headings in their order and no content; with section, those under it alone. Takes neither offset nor limit"},
     "paths": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Paths in place of path: under documents, one entry per path as path alone answers, one that cannot be read with error. Takes neither offset nor limit, nor sections"},
-    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"}
+    "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"},
+    "frontmatter": {"type": "boolean", "description": "false: the body alone, the frontmatter block left out, under path, title, status and version"},
+    "keys": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "stale_after", "superseded_by", "version", "tags", "neighbors", "reads", "near"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of the answer that stay, as fields names a search hit's; path, status and version always stay"}
   },
   "required": ["bundle"],
   "additionalProperties": false

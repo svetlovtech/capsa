@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 type getInput struct {
@@ -37,7 +40,60 @@ type getInput struct {
 	// Sections is several headings of the one Path in one call, standing for Section: the same list,
 	// one entry per heading, each what one call with Path and Section answers.
 	Sections []string `json:"sections"`
+	// Frontmatter says whether the content carries the file's frontmatter block: absent or true — the file as
+	// it stands; false — the body alone. A section's text and an outline have none: the flag changes nothing there.
+	Frontmatter *bool `json:"frontmatter"`
+	// Keys names the keys of the answer that stay, as the search's fields name a hit's; path, status and
+	// version always stay, and the content with them. Empty: every key — or, with Frontmatter false, the thin
+	// form: those three and title.
+	Keys []string `json:"keys"`
 }
+
+// bodyOnly says whether the call asks for the body alone: frontmatter false.
+func (in *getInput) bodyOnly() bool { return in.Frontmatter != nil && !*in.Frontmatter }
+
+// readKeys are the keys a read adds to a concept whatever keys names: the content, and those that say what
+// the read did — a window, a version, an outline, a cut.
+var readKeys = []string{"content", "truncated", "next_offset", "content_bytes", "section", "next_section", "latest_version", "current",
+	"near_pending", "neighbors_total", "outline", "outline_total"}
+
+// alwaysKeys are the keys a projected answer keeps whatever keys names: the rules of the version and of a
+// lease read them.
+var alwaysKeys = []string{fieldPath, fieldStatus, fieldVersion}
+
+// projection is the keys that stay in a document's answer: nil — every key, as the default answers it; else
+// the read's own keys, path, status and version, and those Keys names — with title alone when Frontmatter is
+// false and Keys is empty: the thin form, which thin says — there truncated stands only when it is true.
+func (in *getInput) projection() (keep map[string]bool, thin bool) {
+	if len(in.Keys) == 0 && !in.bodyOnly() {
+		return nil, false
+	}
+	keep = projection(slices.Concat(alwaysKeys, readKeys, in.Keys))
+	if thin = in.bodyOnly() && len(in.Keys) == 0; thin {
+		keep[fieldTitle] = true
+	}
+	return keep, thin
+}
+
+// keysRefused is the answer to keys the schema could not refuse: an empty list, or a name that is no key of a
+// read's answer.
+func (in *getInput) keysRefused() *gomcp.CallToolResult {
+	if in.Keys != nil && len(in.Keys) == 0 {
+		return invalid("memory_get", "an empty keys keeps nothing: name at least one key")
+	}
+	for _, key := range in.Keys {
+		if !slices.Contains(namedKeys, key) {
+			return invalid("memory_get", "keys: %q is no key of a read's answer", key)
+		}
+	}
+	return nil
+}
+
+// namedKeys are what the argument keys may name: a read's answer's keys that stand for the concept — the
+// search's fields spell the shared ones the same — the schema's enum and what a projection may keep beyond the
+// read's own.
+var namedKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldStatus, "trust_tier", "stale", "stale_after",
+	"superseded_by", fieldVersion, fieldTags, "neighbors", fieldReads, "near"}
 
 // maxGetPaths and maxGetSections bound the lists memory_get takes in one call: a longer one is refused.
 const (
@@ -99,6 +155,37 @@ type conceptOutput struct {
 	// OutlineTotal is how many headings the outline has, when it was cut — at maxOutlineHeadings, or
 	// by the byte budget.
 	OutlineTotal int `json:"outline_total,omitempty"`
+	// keep names the keys that stay when keys projects the answer, nil for every key; thin says the thin form
+	// of frontmatter false, where truncated stands only when it is true. Neither is a key.
+	keep map[string]bool
+	thin bool
+}
+
+// conceptBody is conceptOutput as its type declares it, without the projection: what a concept is marshaled
+// as before any key is chosen.
+type conceptBody conceptOutput
+
+// conceptKeys are a concept's keys as the type declares them, in its order: what a projection may keep and
+// the order it writes them in.
+var conceptKeys = []string{"bundle", fieldPath, fieldType, fieldTitle, "description", fieldTags, fieldStatus, "trust_tier", "stale",
+	"stale_after", "superseded_by", fieldVersion, "content", "neighbors", fieldReads, "near", "near_pending", "truncated",
+	"next_offset", "content_bytes", "section", "next_section", "latest_version", "current", "neighbors_total", "outline", "outline_total"}
+
+// kept is the keys the concept is written with: every one when nothing projects it; else those keep names — and
+// in the thin form truncated only when it is true, as next_offset and content_bytes stand only when they say
+// something.
+func (c *conceptOutput) kept() map[string]bool {
+	if c.keep == nil || !c.thin || c.Truncated {
+		return c.keep
+	}
+	keep := maps.Clone(c.keep)
+	delete(keep, "truncated")
+	return keep
+}
+
+// MarshalJSON is the whole concept, or only the keys that stay.
+func (c conceptOutput) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value
+	return project(conceptBody(c), conceptKeys, c.kept())
 }
 
 // getOutput is memory_get's answer, in its two shapes: one document — the keys of conceptOutput, each as
@@ -117,6 +204,25 @@ type getOutput struct {
 	DroppedPaths []string `json:"dropped_paths,omitzero"`
 }
 
+// getBody is getOutput without the projection, as its type declares it.
+type getBody struct {
+	conceptBody
+	Documents    []documentOutput `json:"documents,omitzero"`
+	Dropped      int              `json:"dropped,omitzero"`
+	DroppedPaths []string         `json:"dropped_paths,omitzero"`
+}
+
+// getKeys are the answer's keys: the concept's, then the list's own.
+var getKeys = slices.Concat(conceptKeys, []string{"documents", "dropped", "dropped_paths"})
+
+// MarshalJSON is the whole answer, or — for one document under keys — only the keys that stay. The method is
+// the type's own, not the embedded concept's: a list answers its documents and its dropped keys whatever a
+// document keeps.
+func (o getOutput) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value
+	return project(getBody{conceptBody: conceptBody(o.conceptOutput), Documents: o.Documents, Dropped: o.Dropped, DroppedPaths: o.DroppedPaths},
+		getKeys, o.kept())
+}
+
 // documentOutput is one entry of the list. A document stands as one call with path answers it — every
 // key of conceptOutput, bundle and path first. One that could not be read stands with its bundle, its
 // path, its section when one was asked and error, the refusal's text, and no document under it: the
@@ -127,6 +233,29 @@ type documentOutput struct {
 	Path    string `json:"path"`
 	Section string `json:"section,omitzero"`
 	Error   string `json:"error,omitzero"`
+}
+
+// documentBody is documentOutput without the projection, as its type declares it.
+type documentBody struct {
+	*conceptBody
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Section string `json:"section,omitzero"`
+	Error   string `json:"error,omitzero"`
+}
+
+// documentKeys are an entry's keys as a projection writes them: the concept's under its name and path, then
+// the list's own. Unprojected, an entry is written as its type declares it.
+var documentKeys = slices.Concat([]string{"bundle", fieldPath}, slices.DeleteFunc(slices.Clone(conceptKeys),
+	func(key string) bool { return key == "bundle" || key == fieldPath }), []string{"section", "error"})
+
+// MarshalJSON is the whole entry, or only the keys that stay — the concept's under its name and path.
+func (d documentOutput) MarshalJSON() ([]byte, error) {
+	body, keep := documentBody{Bundle: d.Bundle, Path: d.Path, Section: d.Section, Error: d.Error}, map[string]bool(nil)
+	if d.conceptOutput != nil {
+		body.conceptBody, keep = (*conceptBody)(d.conceptOutput), d.kept()
+	}
+	return project(body, documentKeys, keep)
 }
 
 // newDocument is a document's answer as an entry of the list.
@@ -184,6 +313,9 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		markUnjournaled(ctx) // after the scope's gate: its refusal is a row, an inspected call leaves none
 	}
 	if res := in.listRefused(); res != nil {
+		return res, out, nil
+	}
+	if res := in.keysRefused(); res != nil {
 		return res, out, nil
 	}
 	if in.Section != "" && !notBlank(in.Section) {
@@ -311,12 +443,19 @@ func (s *Server) readDocument(ctx context.Context, tok *store.Token, in *getInpu
 	text, part := v.Content, "file"
 	if sec != nil {
 		text, part = sec.Content, "section"
+	} else if in.bodyOnly() && !in.Outline {
+		// The body alone: the block is left out where the file declares it ends. A file whose block does not
+		// close is answered as it stands — the outline's content_bytes stays the file's.
+		if _, body, ok := okf.SplitFrontmatter(v.Content); ok {
+			text = body
+		}
 	}
 	if in.Offset > len(text) {
 		return nil, invalid("memory_get", "offset %d is past the end of the %s (%d bytes)", in.Offset, part, len(text)), nil
 	}
 	base := newView(v)
 	base.Content = text
+	base.keep, base.thin = in.projection()
 	if sec != nil {
 		base.Section, base.NextSection = sec.Heading, sec.Next
 	}
