@@ -820,7 +820,9 @@ configuration refuses a wider width. The catalogue prints the cast with the
 column in brackets — `((embedding)::halfvec(2048)) halfvec_cosine_ops` — and a
 store opening reads the definition for the cast's type and width and the
 operator class: an index of another form is built again, as one of another
-width is.
+width is. Above 2,000 the candidates come in half precision's order; what that
+costs is measured on random vectors alone, and the figure is
+[the benchmark](benchmark.md#the-vector-index-over-halfvec-at-2048-dimensions-2026-12-30)'s.
 
 pg_textsearch is the administrator's or the image's (§1). A database without
 it is brought no further than the tables, and the start answers `the

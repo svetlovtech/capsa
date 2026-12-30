@@ -274,6 +274,24 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 
 **One part of one public corpus, a lexical one.** A corpus decides; a corpus of longer documents, where one answer holds a concept twice, is where the fold has a page to fold. **No default is moved by these figures**: the product's order stays the answer, and the page's arms stay `--arm`s to ask of another corpus.
 
+## The vector index over halfvec at 2,048 dimensions (2026-12-30)
+
+**The engine's figure, not the product's.** Above 2,000 dimensions the store builds the vector index over `embedding::halfvec(n)` — pgvector's index takes up to 2,000 dimensions over `vector` and 4,000 over `halfvec` — so the candidates come in half precision's order and the page is the index's ([postgresql.md](postgresql.md), the row of `chunks_by_vector`). What that costs in recall was asked of the engine alone, on a throwaway server: no bundle, no chunk and no model — one table of one vector column, and the store's statement in its form: the order's expression, the three settings of the search's transaction, the page of ten. It is not a figure of the product on a corpus, and it is not set against the SciFact rows above.
+
+**The conditions.** The day 2026-12-30; the extensions the database image pins ([Dockerfile.db](../Dockerfile.db): PostgreSQL 17, pgvector 0.8.7) in a container of its own; one table of **50,000 random vectors of 2,048** — each coordinate uniform from −1 to 1 — and **100 random queries** of the same make; the HNSW index over `(embedding::halfvec(2048)) halfvec_cosine_ops`, built in 55 s, 386 MB — the full vectors stay in the table, out of the index; in the transaction `hnsw.ef_search` 100, `hnsw.iterative_scan` `strict_order` and `hnsw.max_scan_tuples` 20000, the product's three; the page of ten. The truth of a query is the exact scan over the full vectors (`<=>` on `vector`, no index): its first ten by distance, then by id.
+
+**The figures** — recall at 10, the share of the truth's ten that a statement's first ten hold; the mean over the 100 queries:
+
+| The statement | Recall@10 |
+|---|---|
+| The page by the index, at half precision — the product's statement above 2,000 | 1.0000 |
+| The same page re-ranked by the full vectors over the index's first hundred | 1.0000 |
+| The exact scan at half precision, no index | 1.0000 |
+
+The page holds the truth's ten on every query: 1.0000 at the least and at the most. Both of the index's statements ran as the index's own — `Index Scan`, ordered by `embedding::halfvec(2048) <=> …` — so the graph gave the order. The hundred queries, four statements each, took 3 min 18 s, the two exact scans over the full vectors most of it: written once, and no figure of the product.
+
+**What they say, and what the set cannot say.** On this set half precision's order loses nothing: a coordinate rounded to half precision moved no vector across a query's cut, in the exact scan and in the index's. **The set cannot show a loss.** Random vectors have no neighbourhoods — none is a near-duplicate of another — so a small error in a distance moves none across the cut; a model's vectors stand otherwise, where chunks of one text lie close together and a small error can move one across another. The figure is the ceiling, not a figure of a model's vectors through the product; none of those is measured. **No default is moved by it, and nothing is built on it.** A re-rank of the page by the full vectors — the index's first hundred, ordered again in full precision — buys nothing here, 1.0000 against 1.0000, so it is not built on this figure; it is built when a model's vectors, measured through the product, show a loss it buys back.
+
 ## The method
 
 **Measured through the product.** A figure is the answer of the search an agent gets — the call `memory_search` makes, in process (`capsa eval run`) or over `/mcp` — never a spike's own loader. The import is the product's, the chunker is the OKF one, and the scorer is `internal/eval`, the definitions of `scripts/recompute_agentops.py`. An arm that names a reranker (`--rerank MODEL`) asks for it on every question, whatever the switch of the mode says; its JSON names the model only when an answer came in its order, and a run where none did exits 1.

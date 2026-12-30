@@ -2,7 +2,7 @@
 
 ### Changed
 
-- **store** — `CAPSA_EMBEDDINGS_DIM` takes widths to 4,000: pgvector's index takes up to 2,000 dimensions over `vector` and up to 4,000 over `halfvec` (its README at v0.8.7, read 2026-12-30), so above 2,000 the store builds the vector index over `embedding::halfvec(n)` and the vector search and the near pass order by that expression with the query cast to the same type, and the index serves the order; to 2,000 nothing changes. The refusal of a wider width names the two bounds. nemotron-3.5-embed-1b at its native 2048, refused before, is taken.
+- **store** — `CAPSA_EMBEDDINGS_DIM` takes widths to 4,000: pgvector's index takes up to 2,000 dimensions over `vector` and up to 4,000 over `halfvec` (its README at v0.8.7, read 2026-12-30), so above 2,000 the store builds the vector index over `embedding::halfvec(n)` and the vector search and the near pass order by that expression with the query cast to the same type, and the index serves the order; to 2,000 nothing changes. The refusal of a wider width names the two bounds. nemotron-3.5-embed-1b at its native 2048, refused before, is taken. Above 2,000 the candidates come in half precision's order: on 50,000 random vectors of 2,048 its recall at 10 against the exact scan over the full vectors is 1.0000 (2026-12-30) — a set that cannot show a loss, and no figure of a model's own vectors; the page is not re-ranked by the full vectors on it ([docs/benchmark.md](docs/benchmark.md#the-vector-index-over-halfvec-at-2048-dimensions-2026-12-30)).
 
 ## [0.13.0] - 2026-12-30
 
