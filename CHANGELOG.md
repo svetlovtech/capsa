@@ -2,7 +2,7 @@
 
 ### Added
 
-- **mcp** — `memory_get` takes `items`: a mixed batch of up to twenty `{path, section?, offset?, limit?}` in one call, each answered under `documents` as one call with its path, section and limit answers it, one `error` per item that cannot be read. The byte budget keeps the longest prefix of whole items and the answer carries the rest under `next_items`, as they were asked and in their order, beside `dropped`: the call that goes on takes that list as it stands. `paths` and `sections` keep their cut and `dropped_paths` through the same reader. The batch form `paths` was used in 3 of 392 reads over seventeen days — it took neither sections nor limits, and a cut batch had no way on.
+- **mcp** — `memory_get` takes `items`: a mixed batch of up to twenty `{path, section?, offset?, limit?}` in one call, each answered under `documents` as one call with its path, section and limit answers it, one `error` per item that cannot be read. The byte budget keeps the longest prefix of whole items and the answer carries the rest under `next_items`, as they were asked and in their order, beside `dropped`: the call that goes on takes that list as it stands. An item that fits whole nowhere is cut as one call cuts it, `next_items` is never cut, and a list that cannot be answered while every item is named is refused — the way on always ends. `paths` and `sections` keep their cut and `dropped_paths` through the same reader. The batch form `paths` was used in 3 of 392 reads over seventeen days — it took neither sections nor limits, and a cut batch had no way on.
 
 ## [0.13.0] - 2026-12-30
 

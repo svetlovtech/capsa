@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -187,9 +189,18 @@ func TestMemoryGetItemsCutByWholeItems(t *testing.T) {
 	var found map[string]any
 	for budget := len(compact(t, twoRows[0])); budget < jsonBytes(two); budget += 16 {
 		f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: budget})
-		got = f.endpoint(t, f.plain[tokenReader]).must(toolMemoryGet, big)
+		e := f.endpoint(t, f.plain[tokenReader])
+		env, text := e.call(toolMemoryGet, big)
+		if env.Result.IsError {
+			// The first stands alone but not beside the second: the page answers nothing, and is refused.
+			assert.Contains(t, text, "ask fewer items in one call", text)
+			continue
+		}
+		got = mustJSON(t, text)
 		assert.LessOrEqual(t, jsonBytes(got), budget, "the answer is within the budget")
-		if dropped, _ := got["dropped"].(float64); dropped == 1 && len(listed(t, got)) == 1 {
+		// Below, the first stands cut — one call cuts it too — or with error: one call answers it whole,
+		// and no entry of the list does. The budget looked for is the first that holds it whole.
+		if kept := listed(t, got); len(kept) == 1 && got["dropped"] == float64(1) && kept[0]["error"] == nil && kept[0]["truncated"] == false {
 			found = got
 			break
 		}
@@ -199,18 +210,129 @@ func TestMemoryGetItemsCutByWholeItems(t *testing.T) {
 	assert.Equal(t, twoRows[0], kept[0], "the first stands whole, as one call answers it")
 	assert.Equal(t, []any{map[string]any{"path": "notes/c"}}, found["next_items"], "and the second is left out, as it was asked")
 
-	// Nothing fits: the first item stands under next_items with every item after it, and dropped counts
-	// them all; a list of items longer than the room is fitted from its end, the count staying.
+	// A budget that holds no item whole: the first fits whole nowhere on the page, and is not deferred
+	// for good — it stands cut as one call cuts it, a window with next_offset — and every item after it
+	// is under next_items as it was asked, in its order, dropped their count. The calls that go on
+	// take that list at the same budget, and each answers at least one item: the way on ends.
 	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1600})
 	e = f.endpoint(t, f.plain[tokenReader])
 	got = e.must(toolMemoryGet, args)
 	assert.LessOrEqual(t, jsonBytes(got), 1600, "the answer is within the budget")
-	assert.Empty(t, listed(t, got), "no entry stands")
-	assert.Equal(t, float64(4), got["dropped"])
-	assert.Equal(t, true, got["truncated"])
-	rest = nextItems(t, got)
-	assert.NotEmpty(t, rest)
-	assert.Equal(t, "notes/a", rest[0]["path"], "in their order, from the first")
-	assert.LessOrEqual(t, len(rest), 4)
+	first := listed(t, got)
+	require.NotEmpty(t, first, "the first item stands, cut")
+	assert.Equal(t, "notes/a", first[0]["path"], "in its place, from the first")
+	assert.Equal(t, true, first[0]["truncated"], "cut as one call cuts it")
+	next, _ := first[0]["next_offset"].(float64)
+	assert.Greater(t, next, float64(0), "with the way on")
+	assert.True(t, strings.HasPrefix(rows[0]["content"].(string), first[0]["content"].(string)), "a prefix of the whole document")
+	assert.Equal(t, float64(3), got["dropped"])
+	items := nextItems(t, got)
+	require.Len(t, items, 3, "next_items names every item not answered")
+	for page := 0; len(items) > 0; page++ {
+		require.Less(t, page, 3, "each call answers at least one item: the way on ends")
+		assert.Equal(t, true, got["truncated"])
+		batch, err := json.Marshal(map[string]any{"bundle": "ops", "items": items, "inspect": true})
+		require.NoError(t, err)
+		got = e.must(toolMemoryGet, string(batch))
+		assert.LessOrEqual(t, jsonBytes(got), 1600, "the answer is within the budget")
+		kept := listed(t, got)
+		require.NotEmpty(t, kept, "the call answers at least one item")
+		for i, row := range kept {
+			assert.Equal(t, items[i]["path"], row["path"], "the entries are the list's prefix, in its order")
+		}
+		if len(kept) == len(items) {
+			assert.NotContains(t, got, "next_items", "the last item is answered")
+			break
+		}
+		assert.Equal(t, float64(len(items)-len(kept)), got["dropped"], "dropped counts the items not answered")
+		assert.Equal(t, items[len(kept):], nextItems(t, got), "next_items is the tail of the list asked, as it stands")
+		items = items[len(kept):]
+	}
 	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: jsonBytes(whole) + 1})
+}
+
+// An item that fits whole nowhere is answered, never deferred for good: the first of a page that holds
+// nothing else is cut as one call cuts it — a window with next_offset — and the call that goes on
+// continues it with that offset. A document of twice the budget is read to its end through items.
+func TestMemoryGetItemsAnswerAnItemThatFitsNowhere(t *testing.T) {
+	f, _ := threeNotes(t)
+	body := strings.Repeat("0123456789abcdef", 2*DefaultMaxResultBytes/16)
+	text := "---\ntype: Note\ntitle: Huge\n---\n# Huge\n\n" + body
+	f.put(t, opsBundle, "notes/huge", text)
+	e := f.endpoint(t, f.plain[tokenReader])
+	items := `{"path":"notes/huge"},{"path":"notes/a","limit":20}`
+	read := ""
+	for page := 0; ; page++ {
+		require.Less(t, page, 4, "twice the budget is three pages at the most")
+		got := e.must(toolMemoryGet, `{"bundle":"ops","items":[`+items+`],"inspect":true}`)
+		assert.LessOrEqual(t, jsonBytes(got), int(DefaultMaxResultBytes), "the answer is within the budget")
+		rows := listed(t, got)
+		require.NotEmpty(t, rows, "a page stands")
+		row := rows[0]
+		assert.Equal(t, "notes/huge", row["path"], "the item is answered in its place, cut")
+		read += row["content"].(string)
+		if row["truncated"] == false {
+			assert.NotContains(t, got, "next_items", "the rest of the batch is answered behind it")
+			break
+		}
+		assert.Equal(t, float64(len(text)), row["content_bytes"], "with the size of the whole")
+		assert.Equal(t, []any{map[string]any{"path": "notes/a", "limit": float64(20)}}, got["next_items"], "the item after it is under next_items, as it was asked")
+		items = fmt.Sprintf(`{"path":"notes/huge","offset":%d},{"path":"notes/a","limit":20}`, int(row["next_offset"].(float64)))
+	}
+	assert.Equal(t, text, read, "the pages joined are the document")
+}
+
+// A list that cannot be answered while every item is named is refused, and nothing of it is lost:
+// next_items is never cut from its end — the call that goes on would skip the items after the cut.
+// The items name more bytes than one answer holds, or the first entry fits nowhere beside the items
+// after it; fewer items fit one answer.
+func TestMemoryGetItemsRefuseAListThatFitsNowhere(t *testing.T) {
+	f, e := threeNotes(t)
+	long := "notes/" + strings.Repeat("long/", 90) + "x" // a path of some 450 bytes
+	var all []string
+	for i := range 20 {
+		all = append(all, fmt.Sprintf(`{"path":"%s%d","section":"%s"}`, long, i, strings.Repeat("h", 1500)))
+	}
+	refusal := "the first item's answer and the 19 items after it do not fit one answer of 32768 bytes: ask fewer items in one call"
+	assert.Contains(t, e.fails(toolMemoryGet, `{"bundle":"ops","items":[`+strings.Join(all, ",")+`],"inspect":true}`), refusal)
+
+	// The same items under a budget that holds them: every entry stands, none is deferred.
+	got := e.must(toolMemoryGet, `{"bundle":"ops","items":[`+strings.Join(all[:5], ",")+`],"inspect":true}`)
+	rows := listed(t, got)
+	require.NotEmpty(t, rows)
+	if len(rows) < 5 {
+		assert.Equal(t, float64(5-len(rows)), got["dropped"])
+		require.Len(t, nextItems(t, got), 5-len(rows), "every item not answered is named")
+	} else {
+		assert.NotContains(t, got, "next_items")
+	}
+	assert.Contains(t, rows[0]["error"], "not found: ops/"+long+"0")
+
+	// A budget of the least a configuration permits holds the twenty names and no entry beside them.
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1024})
+	narrow := f.endpoint(t, f.plain[tokenReader])
+	var names []string
+	for i := range 20 {
+		names = append(names, fmt.Sprintf(`{"path":"notes/%s%d"}`, strings.Repeat("n", 40), i))
+	}
+	assert.Contains(t, narrow.fails(toolMemoryGet, `{"bundle":"ops","items":[`+strings.Join(names, ",")+`],"inspect":true}`),
+		"the first item's answer and the 19 items after it do not fit one answer of 1024 bytes: ask fewer items in one call")
+}
+
+// next_items carries the path as it was asked: a path is normalized once, by the read, and the entry
+// of the call that goes on is never a normalized one normalized again.
+func TestMemoryGetItemsNextItemsCarryThePathAsAsked(t *testing.T) {
+	assert.Equal(t, getItem{Path: "notes/a.md.md", Offset: 3}, getAsk{path: "notes/a.md.md", offset: 3}.item())
+
+	f, _ := threeNotes(t)
+	f.srv = New(f.svc, &Options{Version: testVersion, MaxResultBytes: 1500})
+	// The first item fills the page; the second fits nowhere beside it.
+	e := f.endpoint(t, f.plain[tokenReader])
+	got := e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"notes/a","limit":400},{"path":"/notes/b.md"}],"inspect":true}`)
+	assert.Equal(t, []any{map[string]any{"path": "/notes/b.md"}}, got["next_items"], "the path as it was asked")
+	// The call that goes on takes that list as it stands, and reads the document that was asked.
+	again := listed(t, e.must(toolMemoryGet, `{"bundle":"ops","items":[{"path":"/notes/b.md"}],"inspect":true}`))
+	require.Len(t, again, 1)
+	assert.Equal(t, "notes/b", again[0]["path"], "normalized once, by the read")
+	assert.NotContains(t, again[0], "error")
 }

@@ -314,9 +314,11 @@ func (a getAsk) name() string {
 }
 
 // item is the entry as items spell it: what next_items answers, the call that goes on asking it as it
-// was asked.
+// was asked. The path is the caller's own, never normalized: a normalized once is not normalized again
+// — `notes/a.md.md` would come back as another document — and the read of the call that goes on
+// normalizes it as this one did.
 func (a getAsk) item() getItem {
-	return getItem{Path: service.NormalizePath(a.path), Section: a.section, Offset: a.offset, Limit: a.limit}
+	return getItem{Path: a.path, Section: a.section, Offset: a.offset, Limit: a.limit}
 }
 
 // listAsks is the entries a call asks for, in the order asked, each once at its first place: a path named
@@ -487,7 +489,13 @@ func refusedRead(err error) bool {
 // cuts it, under the budget less what the rest of the answer takes, and cut to nowhere it is dropped
 // with every entry after it, counted under dropped and named under dropped_paths. Under items no entry
 // is cut: the first that does not fit whole stands under next_items with every entry after it, as they
-// were asked, and dropped counts them — the call that goes on takes that list as it stands. Each entry
+// were asked, and dropped counts them — the call that goes on takes that list as it stands. Two rules
+// keep that way on an end. The first entry of a page that holds nothing else, when even alone it does
+// not stand, is answered as one call answers it when one call cuts it — cut, under the room beside
+// next_items — and with error when one call answers it whole: deferred, it would come back under
+// next_items from every call that goes on. And a page that answers no entry while items remain is
+// refused — the first fits nowhere beside the items after it, or the items name more bytes than one
+// answer holds: nothing of a list is ever lost, and the caller asks fewer items. Each entry
 // is measured with the names of the entries after it
 // reserved, as the answer names them when they are dropped: the answer that stands is never larger than
 // the one measured. An entry that cannot be read stands in its place with error, and counts no opening
@@ -522,10 +530,12 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		}
 		s.measureRead(ctx, in, d)
 		whole := answer(s, s.opts.MaxResultBytes, d)
+		entry := newDocument(&whole)
 		// An outline the byte budget cut does not fit whole, though a single call's cut leaves room the
 		// list's keys take: it is cut again below, and the entries after it are dropped. A cut by the
 		// count of headings alone stands as it is — a single call answers it so.
-		if entry := newDocument(&whole); !outlineCutByBytes(d, &whole) && s.fits(s.listAnswer(in, kept, entry, rest)) {
+		byteCut := outlineCutByBytes(d, &whole)
+		if !byteCut && s.fits(s.listAnswer(in, kept, entry, rest)) {
 			kept = append(kept, entry)
 			if !in.Inspect {
 				standing = append(standing, standingRead{len(kept) - 1, d})
@@ -534,8 +544,37 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		}
 		// Items are cut by whole entries alone: the first that does not fit whole is not cut — it stands
 		// under next_items with every entry after it, as they were asked, and the call that goes on
-		// asks for that list.
+		// asks for that list. The first of a page that holds nothing else is the one exception, below.
 		if len(in.Items) > 0 {
+			// The first of a page that holds nothing else fits whole nowhere when even alone it does not
+			// stand. One call cuts it too — a window, an outline, by bytes — and it stands cut as one
+			// call cuts it, under the room beside next_items. One call answers it whole, and it stands
+			// with error, naming the way to read it: the answer holds no document of it. Alone it
+			// stands, and the items after it are what it does not fit beside: it is deferred, and the
+			// page answers nothing — refused below.
+			if len(kept) == 0 && !s.fits(s.listAnswer(in, nil, entry, nil)) {
+				if outlineCutByBytes(d, &whole) || windowCutByBytes(d, &whole) {
+					if room := s.opts.MaxResultBytes - s.listRest(in, nil, rest); room > 0 {
+						if cut, stands := s.firstCut(in, rest, room, d); stands {
+							kept = append(kept, cut)
+							if !in.Inspect {
+								standing = append(standing, standingRead{len(kept) - 1, d})
+							}
+							out.Dropped, out.Truncated = len(rest), true
+							restKeys(&out, in, rest)
+							break
+						}
+					}
+				}
+				tooLarge := documentOutput{Bundle: in.Bundle, Path: service.NormalizePath(ask.path), Section: ask.section,
+					Error: resText(invalid("memory_get", "%s/%s does not fit one entry of %d bytes: ask less of it — a limit, an offset or a section — or read it with path alone",
+						in.Bundle, service.NormalizePath(ask.path), s.opts.MaxResultBytes))}
+				if s.fits(s.listAnswer(in, kept, tooLarge, rest)) {
+					readSince(ctx, mark) // an entry with an error and no document
+					kept = append(kept, tooLarge)
+					continue
+				}
+			}
 			readSince(ctx, mark)
 			out.Dropped, out.Truncated = len(asks)-i, true
 			restKeys(&out, in, asks[i:])
@@ -560,9 +599,9 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 		break
 	}
 	out.Documents = kept
-	// A name longer than the room left is left out of dropped_paths, an item out of next_items: dropped
-	// keeps the count. The answer is fitted as it will be sent — the list's key among its bytes, empty
-	// as it stands.
+	// A name longer than the room left is left out of dropped_paths: dropped keeps the count, and the
+	// caller knows the names it asked. The answer is fitted as it will be sent — the list's key among
+	// its bytes, empty as it stands.
 	if len(out.DroppedPaths) > 0 && !s.fits(out) {
 		out.DroppedPaths = fitRows(s, out.DroppedPaths, func(rows []string) any {
 			c := out
@@ -570,15 +609,29 @@ func (s *Server) getMany(ctx context.Context, tok *store.Token, in *getInput) (g
 			return &c
 		})
 	}
-	if len(out.NextItems) > 0 && !s.fits(out) {
-		out.NextItems = fitRows(s, out.NextItems, func(rows []getItem) any {
-			c := out
-			c.NextItems = rows
-			return &c
-		})
+	// next_items is never fitted: a list cut from its end would lose the items after the cut, and the
+	// call that goes on would skip them. A page that names items and answers no entry — the first fits
+	// nowhere beside the items after it, or the items name more bytes than one answer holds — is
+	// refused, and the caller asks fewer of them.
+	if len(out.NextItems) > 0 && (len(kept) == 0 || !s.fits(out)) {
+		return out, invalid("memory_get", "the first item's answer and the %d items after it do not fit one answer of %d bytes: ask fewer items in one call",
+			len(out.NextItems)-1, s.opts.MaxResultBytes)
 	}
 	s.countKept(ctx, &out, standing)
 	return out, nil
+}
+
+// firstCut is the first entry of all under items, cut as one call cuts it to the room the page leaves
+// beside the items after it: a window of the content — truncated, with next_offset — or an outline cut
+// again by bytes. False when the cut holds nothing of what was asked, or still does not stand beside
+// the items after it: the item is answered with error, or the call is refused.
+func (s *Server) firstCut(in *getInput, rest []getAsk, room int, d *readDoc) (documentOutput, bool) {
+	cut := answer(s, room, d)
+	entry := newDocument(&cut)
+	if emptied(entry.conceptOutput) || !s.fits(s.listAnswer(in, nil, entry, rest)) {
+		return documentOutput{}, false
+	}
+	return entry, true
 }
 
 // restKeys names in out the entries after the one measured, in their order: dropped_paths by name
@@ -604,6 +657,16 @@ func itemsOf(asks []getAsk) []getItem {
 	return items
 }
 
+// windowCutByBytes says whether the byte budget cut the window one call answers: the content shown is
+// shorter than the limit asked and than the rest of the text.
+func windowCutByBytes(d *readDoc, whole *conceptOutput) bool {
+	want := len(d.text) - d.offset
+	if d.limit > 0 && d.limit < want {
+		want = d.limit
+	}
+	return max(want, 0) > len(whole.Content)
+}
+
 // outlineCutByBytes says whether an outline answer holds fewer headings than a single call answers whole
 // of the document: the byte budget cut it. A document with more headings than maxOutlineHeadings keeps
 // that many and is cut by the count alone — not by bytes.
@@ -623,9 +686,14 @@ func (s *Server) listAnswer(in *getInput, kept []documentOutput, entry documentO
 }
 
 // listRest is what the answer takes without the entry being measured: its keys, the entries kept and
-// the dropped keys naming the entries after it — and the byte of the comma the entry will need.
+// the keys naming the entries after it — dropped_paths, or next_items under items — and the byte of the
+// comma the entry will need.
 func (s *Server) listRest(in *getInput, kept []documentOutput, rest []getAsk) int {
-	out := getOutput{Bundle: in.Bundle, Truncated: true, Documents: kept, Dropped: len(rest), DroppedPaths: namesOf(rest)}
+	if kept == nil {
+		kept = []documentOutput{} // the list's key stands, empty as it will with the entry measured
+	}
+	out := getOutput{Bundle: in.Bundle, Truncated: true, Documents: kept, Dropped: len(rest)}
+	restKeys(&out, in, rest)
 	return jsonBytes(out) + min(1, len(kept))
 }
 
