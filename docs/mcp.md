@@ -145,24 +145,6 @@ Then, over that tree, `feat(mcp): memory_read answers the passage of each named 
 | — | `instructions` | — | 2 391 |
 | — | `instructions, eight rules` | — | 1 879 |
 | — | `instructions, seven rules` | — | 1 388 |
-| `all` | `read` | 14 | 43 151 | 43 151 |
-| `all` | `write` | 25 | 66 069 | 66 069 |
-| `all` | `all` | 25 | 66 069 | 66 069 |
-| `memory` | `read` | 11 | 33 580 | 33 580 |
-| `memory` | `write` | 18 | 48 956 | 48 956 |
-| `memory` | `all` | 18 | 48 956 | 48 956 |
-| `memory+lint` | `read` | 13 | 40 227 | 40 227 |
-| `memory+lint` | `write` | 20 | 55 603 | 55 603 |
-| `memory+lint` | `all` | 20 | 55 603 | 55 603 |
-| `memory+tasks` | `read` | 12 | 36 504 | 36 504 |
-| `memory+tasks` | `write` | 23 | 59 422 | 59 422 |
-| `memory+tasks` | `all` | 23 | 59 422 | 59 422 |
-| `core` | `read` | 4 | 16 954 | 16 954 |
-| `core` | `write` | 6 | 23 864 | 23 864 |
-| `core` | `all` | 6 | 23 864 | 23 864 |
-| — | `instructions` | — | 2 391 |
-| — | `instructions, eight rules` | — | 1 879 |
-| — | `instructions, seven rules` | — | 1 388 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `+` adds a
 group); a scope profile is `read`, `write` (read and write) or `all`. The last

@@ -182,10 +182,10 @@ func TestMemoryEditItemsTakeTheSingleFormsProperties(t *testing.T) {
 		} `json:"items"`
 	}
 	require.NoError(t, json.Unmarshal(raw["items"], &items))
-	items.Properties = items.Items.Properties
-	require.NotEmpty(t, items.Properties, "the item has its properties")
-	require.Len(t, items.Properties, len(top)-2, "the item carries every argument of the single form but bundle and items")
-	for name, def := range items.Properties {
+	props := items.Items.Properties
+	require.NotEmpty(t, props, "the item has its properties")
+	require.Len(t, props, len(top)-2, "the item carries every argument of the single form but bundle and items")
+	for name, def := range props {
 		if name != "path" {
 			assert.Equal(t, `"As the single form takes it"`, string(def["description"]), name)
 		}

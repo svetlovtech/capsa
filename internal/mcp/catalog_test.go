@@ -430,7 +430,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolMemoryMap:       {keyBundle, keyBundle}, // the layout of one bundle, two levels down: the depth is the tool's own
 		toolMemoryChanges:   {"", ""},
 		toolMemoryWhoami:    {"", ""},
-		toolMemoryEdit:      {hintBundlePath, hintBundlePath}, // a section's operation or a frontmatter key's: section is the handler's to require when the call names no operation
+		toolMemoryEdit:      {hintBundlePath, keyBundle},      // a section's operation or a frontmatter key's: section is the handler's to require when the call names no operation; a path is the single form's alone — an item of items carries its own
 		toolMemoryStore:     {"bundle items path", keyBundle}, // a concept, or a list of them: one shape or the other
 		toolAttach:          {keyBundle, keyBundle},           // a URL or a path, each described; the two together is the handler's refusal
 		toolMemoryDeprecate: {hintBundlePath, keyBundle},      // one concept — path — or a filter: the two forms are the handler's to tell apart, so the schema requires the bundle alone
