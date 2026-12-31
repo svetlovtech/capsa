@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -10,9 +11,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// openedFixture seeds as many concepts in ops, each matching the word beacon, its body body bytes long,
+// openedFixture seeds as many concepts in ops, each matching the word beacon, with body bytes of text,
 // and answers the endpoint of a server whose byte budget is budget (0: the default).
-func openedFixture(t *testing.T, concepts, body, budget int) (*fixture, *endpoint) {
+func openedFixture(t *testing.T, concepts, body, budget int) *endpoint {
 	t.Helper()
 	f := newFixture(t)
 	for i := range concepts {
@@ -20,10 +21,10 @@ func openedFixture(t *testing.T, concepts, body, budget int) (*fixture, *endpoin
 			pad(i)+": "+strings.Repeat("the lighthouse keeps its light. ", max(1, body/36))+"\n")
 	}
 	if budget == 0 {
-		return f, f.endpoint(t, f.plain[tokenReader])
+		return f.endpoint(t, f.plain[tokenReader])
 	}
 	srv := New(f.svc, &Options{Version: testVersion, Wake: f.wake, MaxResultBytes: budget})
-	return f, &endpoint{t: t, url: served(t, srv), token: f.plain[tokenReader]}
+	return &endpoint{t: t, url: served(t, srv), token: f.plain[tokenReader]}
 }
 
 // withoutReads is a document without its counts of use: a search's opening and memory_get's own read
@@ -31,9 +32,7 @@ func openedFixture(t *testing.T, concepts, body, budget int) (*fixture, *endpoin
 func withoutReads(t *testing.T, doc map[string]any) map[string]any {
 	t.Helper()
 	c := map[string]any{}
-	for k, v := range doc {
-		c[k] = v
-	}
+	maps.Copy(c, doc)
 	delete(c, "reads")
 	return c
 }
@@ -58,7 +57,7 @@ func openedPaths(answer map[string]any) (documents, opened []string) {
 // same limit — bytes for bytes but the counts of use, which the opening grows — and each such hit
 // carries opened. The default open_bytes is 4,000: a longer body is a window, truncated with its way on.
 func TestSearchOpenedDocumentsAreMemoryGets(t *testing.T) {
-	_, e := openedFixture(t, 4, 3000, 0)
+	e := openedFixture(t, 4, 3000, 0)
 	for _, tc := range []struct{ name, open, getLimit string }{
 		{"whole", `"open":2`, ``},
 		{"cut to 600", `"open":3,"open_bytes":600`, `,"limit":600`},
@@ -97,7 +96,7 @@ func TestSearchOpenedDocumentsAreMemoryGets(t *testing.T) {
 // open above its bound and open_bytes outside theirs are refused by the schema, and a token without the
 // read scope is refused with the scope it needs.
 func TestSearchOpenIsBoundedAndNeedsRead(t *testing.T) {
-	_, e := openedFixture(t, 1, 300, 0)
+	e := openedFixture(t, 1, 300, 0)
 	for args, want := range map[string]string{
 		`{"query":"beacon","bundle":"ops","open":6}`:                    "open",
 		`{"query":"beacon","bundle":"ops","open":-1}`:                   "open",
@@ -110,7 +109,7 @@ func TestSearchOpenIsBoundedAndNeedsRead(t *testing.T) {
 
 // open 0 is the default: the answer is the search's own, key for key, as a call that does not name open.
 func TestSearchOpenZeroIsTodaysAnswer(t *testing.T) {
-	_, e := openedFixture(t, 3, 500, 0)
+	e := openedFixture(t, 3, 500, 0)
 	plain := e.must(toolMemorySearch, `{"query":"beacon","bundle":"ops"}`)
 	for _, args := range []string{`{"query":"beacon","bundle":"ops","open":0}`, `{"query":"beacon","bundle":"ops","open_bytes":9000}`} {
 		assert.Equal(t, plain, e.must(toolMemorySearch, args), args)
@@ -144,7 +143,7 @@ func TestSearchOpenHoldsTheBundleRestriction(t *testing.T) {
 	}
 	every := f.endpoint(t, f.plain[tokenReader])
 	answer := every.must(toolMemorySearch, `{"query":"beacon","open":5,"mode":"word"}`)
-	var bundles []string
+	bundles := make([]string, 0, 2)
 	for _, doc := range packObjects(t, answer, "documents") {
 		bundles = append(bundles, doc[keyBundle].(string))
 	}
@@ -182,9 +181,9 @@ func TestSearchOpenUnderTheByteBudget(t *testing.T) {
 		}
 	}
 	for _, fields := range []string{``, `,"fields":["path","score","text"]`} {
-		_, e := openedFixture(t, 4, 3000, 5000)
+		e := openedFixture(t, 4, 3000, 5000)
 		check(t, e.must(toolMemorySearch, `{"query":"beacon","bundle":"ops","open":4`+fields+`}`), 4)
-		_, tiny := openedFixture(t, 4, 3000, 1400)
+		tiny := openedFixture(t, 4, 3000, 1400)
 		answer := tiny.must(toolMemorySearch, `{"query":"beacon","bundle":"ops","open":4`+fields+`}`)
 		check(t, answer, 4)
 		documents, _ := openedPaths(answer)
