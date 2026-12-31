@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -100,15 +101,15 @@ func (s *Store) BundleTree(ctx context.Context, slug string, q store.TreeQuery) 
 
 // mapSQL is the one statement of a bundle's map, the tree's inner selects over the bundle's root alone: a
 // document one row for the root (0) and each folder it stands under down to the depth asked, counted by
-// folder with its type beside it — the types met, each once and in byte order, as one text — and the day of
-// the newest write among them, in UTC. The rows come by depth, then in path order under the "C" collation,
-// cut by the limit. The parameters, in order: the statuses, the two ends of the key range, the length of the
+// folder with its type beside it — the types met, each once and in byte order, as a JSON array, the one
+// writing a name keeps whole whatever it carries, a comma among them — and the day of the newest write
+// among them, in UTC. The rows come by depth, then in path order under the "C" collation, cut by the limit. The parameters, in order: the statuses, the two ends of the key range, the length of the
 // lower end in the key (the slug and its slash included), the types whose concepts are never current
 // knowledge — the store's list, a parameter — the depth and the limit.
 const mapSQL = `SELECT t.prefix, t.depth, t.concepts, t.types, t.last_write FROM (
 	SELECT CASE WHEN g.k = 0 THEN '/' ELSE array_to_string(d.parts[1:g.k], '/') || '/' END AS prefix, g.k AS depth,
 		COUNT(*)::bigint AS concepts,
-		array_to_string(array_agg(DISTINCT d.typ ORDER BY d.typ), ',') AS types,
+		array_to_json(array_agg(DISTINCT d.typ ORDER BY d.typ))::text AS types,
 		to_char(max(d.updated) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS last_write
 	FROM (
 		SELECT string_to_array(substr(c.key, $3 + 1), '/') AS parts, c.type AS typ, c.updated_at AS updated
@@ -144,7 +145,10 @@ func (s *Store) BundleMap(ctx context.Context, slug string, depth int) (*store.M
 		if err := rs.Scan(&r.Folder, &r.Depth, &r.Concepts, &types, &r.LastWrite); err != nil {
 			return nil, fmt.Errorf("bundle map: %w", mapErr(err))
 		}
-		r.Types = strings.Split(types, ",")
+		// The types come as the database wrote them, a JSON array: a name is decoded whole, never split.
+		if err := json.Unmarshal([]byte(types), &r.Types); err != nil {
+			return nil, fmt.Errorf("bundle map: the types of a folder do not decode")
+		}
 		out.Rows = append(out.Rows, r)
 	}
 	if err := rs.Err(); err != nil {

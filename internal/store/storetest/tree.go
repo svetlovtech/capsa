@@ -243,6 +243,18 @@ func Map(t *testing.T, newStore factory) {
 			assert.Empty(t, got.Rows, "bundle %q", slug)
 		}
 	})
+
+	t.Run("a type whose name carries a comma is one type, as it was written", func(t *testing.T) {
+		r := newStore(t)
+		kb := seedBundle(t, r, "kb")
+		seedFull(t, r, kb, &conceptSpec{path: "notes/a", typ: "Research,Note", content: "a"})
+		seedFull(t, r, kb, &conceptSpec{path: "notes/b", typ: typeNote, content: "b"})
+		got, err := r.BundleMap(t.Context(), "kb", 1)
+		require.NoError(t, err)
+		require.Len(t, got.Rows, 2)
+		assert.Equal(t, []string{typeNote, "Research,Note"}, got.Rows[0].Types, "the root's")
+		assert.Equal(t, []string{typeNote, "Research,Note"}, got.Rows[1].Types, "the folder's: the name is not split at its comma")
+	})
 }
 
 // lastWriteOf is the day of the newest write among the bundle's current concepts under the folder, as the

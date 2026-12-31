@@ -169,11 +169,11 @@ func TestBundleMapIsReadUnderTheToken(t *testing.T) {
 	assert.Equal(t, []string{"Asset", "Decision", "Note"}, m.Rows[0].Types, "the types met, each once, in byte order")
 	assert.Equal(t, []string{"Decision", "Note"}, m.Rows[1].Types)
 	assert.Equal(t, []string{"Asset"}, m.Rows[2].Types)
-	readme, err := repo.GetConcept(ctx, b.ID, "readme")
-	require.NoError(t, err)
+	// Each row's day is the newest write among its own documents, read from the listing — never one
+	// document's day for every row: writes that cross midnight UTC differ by a day.
 	for _, row := range m.Rows {
 		assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, row.LastWrite, "%s: a day", row.Folder)
-		assert.Equal(t, readme.UpdatedAt.UTC().Format(time.DateOnly), row.LastWrite, "%s: the day of the newest write among its documents", row.Folder)
+		assert.Equal(t, newestWrite(t, repo, b.Slug, row.Folder), row.LastWrite, "%s: the day of the newest write among its documents", row.Folder)
 	}
 	assert.False(t, m.Truncated)
 
@@ -191,4 +191,20 @@ func TestBundleMapIsReadUnderTheToken(t *testing.T) {
 		require.NoError(t, err, "a token given the bundle reads it")
 		require.Len(t, got.Rows, 4)
 	})
+}
+
+// newestWrite is the day of the newest write among the bundle's current concepts under the folder, in UTC, as the
+// map names it: the listing stamps the documents, and no write's timing can make the expectation differ.
+func newestWrite(t *testing.T, repo store.Store, slug, folder string) string {
+	t.Helper()
+	rows, err := repo.ListConcepts(t.Context(), slug, strings.Trim(folder, "/"), false)
+	require.NoError(t, err, folder)
+	require.NotEmpty(t, rows, folder)
+	var newest time.Time
+	for i := range rows {
+		if rows[i].UpdatedAt.After(newest) {
+			newest = rows[i].UpdatedAt
+		}
+	}
+	return newest.UTC().Format(time.DateOnly)
 }
