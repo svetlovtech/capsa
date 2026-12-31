@@ -24,6 +24,7 @@ func TestSuiteSearch(t *testing.T) {
 	storetest.CreatedRange(t, newDatedStore)
 	storetest.UpdatedRange(t, newUpdatedStore)
 	storetest.ExcludedPathsSourceAndGenerated(t, newEmptyStore)
+	storetest.ExactPathAndNamedTasks(t, newEmptyStore)
 	storetest.WhereSuite(t, newEmptyStore)
 	storetest.TagsSuite(t, newEmptyStore)
 	storetest.AnotherWidth(t, atWidth)

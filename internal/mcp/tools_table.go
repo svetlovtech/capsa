@@ -58,6 +58,7 @@ func (s *Server) toolLines() []toolLine {
 	return []toolLine{
 		gated(toolLine{tool: searchTool, group: groupMemory, core: true, scope: scRead}, s.search),
 		gated(toolLine{tool: contextTool, group: groupMemory, scope: scRead}, s.pack),
+		gated(toolLine{tool: readTool, group: groupMemory, scope: scRead}, s.read),
 		gated(toolLine{tool: getTool, group: groupMemory, core: true, scope: scRead}, s.get),
 		gated(toolLine{tool: fileTool, group: groupMemory, scope: scRead}, s.file),
 		gated(toolLine{tool: linksTool, group: groupMemory, core: true, scope: scRead}, s.links),
