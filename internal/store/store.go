@@ -253,6 +253,21 @@ type Links interface {
 type Search interface {
 	SearchGrep(ctx context.Context, needle string, f *Filter, limit int) ([]Hit, error)
 	EnsureSubstring(ctx context.Context) error
+	// The dual index of the words — the arm `dual-token` of `capsa eval run --arm` alone makes it and reads it;
+	// no search of the product does. EnsureDualWords makes the column and the index where the database has
+	// none; FillDualWords makes every chunk's dual words, page by page, and answers how many it set;
+	// SearchFTSDual ranks the chunks by the dual words of the query, BM25 over the same filter — the token's
+	// restriction holds as on every read. Each is refused where the normalisation (CAPSA_FTS_NORM) is off.
+	EnsureDualWords(ctx context.Context) error
+	FillDualWords(ctx context.Context) (int, error)
+	SearchFTSDual(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error)
+	// TermDocs answers how many chunks the word search's index holds and how many of them hold each term asked —
+	// the terms as the index's normaliser made them; a term of nobody is absent. Refused where the normalisation
+	// is off.
+	TermDocs(ctx context.Context, terms []string) (int, map[string]int, error)
+	// NormWords is a text as the index's words: normalised by the store's normaliser, apart by spaces. Nil where
+	// the normalisation is off.
+	NormWords(text string) []string
 	SearchLiteral(ctx context.Context, slug string, q LiteralQuery, f *Filter, skip LiteralPos, limit int) (*LiteralPage, error)
 	SetNormalisedWords(on bool)
 	SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error)

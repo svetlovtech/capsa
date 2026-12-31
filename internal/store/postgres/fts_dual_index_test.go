@@ -1,0 +1,82 @@
+package postgres
+
+import (
+	"database/sql"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// indexesNamed is how many indexes of a name stand on the table of chunks.
+func indexesNamed(t *testing.T, db *sql.DB, name string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.QueryRowContext(t.Context(),
+		`SELECT count(*) FROM pg_indexes WHERE tablename = 'chunks' AND indexname = $1`, name).Scan(&n))
+	return n
+}
+
+// The dual index is the arm's alone: the ledger built neither the column nor the index, EnsureDualWords makes them
+// once and a second call changes nothing; the fill makes every chunk's dual words once — a second pass sets none —
+// and the search over them answers through the word search's own statement: a chunk is found by a word's surface,
+// the restriction by base holds as on every search, and no audit row is written by any of it. The terms' document
+// frequency answers the indexed chunks and each term's own.
+func TestTheDualIndexIsMadeByTheArmAndReadByItsSearchAlone(t *testing.T) {
+	s, db := wordsStore(t)
+	ctx := t.Context()
+	s.SetNormalisedWords(true)
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	writeNorm(t, s, b, "notes/one", "Running", "Running services restart quickly")
+	writeNorm(t, s, b, "notes/two", "Archive", "The archive service keeps logs")
+	var before int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_log`).Scan(&before))
+	require.Zero(t, indexesNamed(t, db, dualWordsIndex), "the ledger builds no index an installation may never read")
+
+	for range 2 {
+		require.NoError(t, s.EnsureDualWords(ctx))
+	}
+	require.Equal(t, 1, indexesNamed(t, db, dualWordsIndex), "the index stands once, however often the arm asks")
+
+	n, err := s.FillDualWords(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, n, "every chunk takes its dual words")
+	n, err = s.FillDualWords(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n, "a chunk done is not made again")
+
+	hits, err := s.SearchFTSDual(ctx, "running", &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1, "one chunk carries the word")
+	require.Equal(t, "notes/one", hits[0].Path)
+	require.Positive(t, hits[0].Score)
+	// The terms are ORed, as the word search's own: a query of two words answers the chunk of the second alone
+	// too, after the chunk that carries both.
+	hits, err = s.SearchFTSDual(ctx, "running services", &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.Equal(t, "notes/one", hits[0].Path, "the chunk of both words first")
+	// The restriction holds in the store's own statement: a bundle the token was not given answers as an unknown one.
+	foreign := store.Filter{BundleID: b.ID, BundleIDs: []string{"another token's bundle"}}
+	hits, err = s.SearchFTSDual(ctx, "running", &foreign, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	hits, err = s.SearchFTSDual(ctx, "running", &store.Filter{BundleID: b.ID, BundleIDs: []string{b.ID}}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	hits, err = s.SearchFTSDual(ctx, "   ", &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits, "a query that names no term asks nothing")
+
+	archive, service := s.NormWords("archive")[0], s.NormWords("services")[0]
+	indexed, docs, err := s.TermDocs(ctx, []string{archive, service, "nobody"})
+	require.NoError(t, err)
+	require.Equal(t, 2, indexed)
+	require.Equal(t, map[string]int{archive: 1, service: 2}, docs, "a term of nobody is absent")
+	var after int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_log`).Scan(&after))
+	require.Equal(t, before, after, "the arm writes no audit row")
+}
