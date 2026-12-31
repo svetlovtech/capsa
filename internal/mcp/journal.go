@@ -47,12 +47,36 @@ func (s *Server) journal(listed []string, skipped map[string]string, bounds argu
 			s.svc.Journal(ctx, &store.JournalEntry{
 				At: start, TokenID: tok.ID, Actor: tok.Name, Kind: store.JournalTool, Name: name,
 				Bundle: bundleArg(call.Params.Arguments, call.Params.Name, bounds), Ms: int(time.Since(start).Milliseconds()),
-				Target: firstKey(*targets), Targets: *targets,
+				Target: firstKey(*targets), Targets: *targets, Bytes: answerBytes(res),
 				Status: journalOutcome(call, res, err, skipped, bounds, *started),
 			})
 			return res, err
 		}
 	}
+}
+
+// answerBytes is the size of the answer a call read, as the byte budget measures an answer: the encoded output —
+// the JSON the SDK marshalled from the handler's output — and, for a result in error, the text it carries. A call
+// the protocol failed answers 0. A count alone: no byte of it is kept.
+func answerBytes(res gomcp.Result) int {
+	out, ok := res.(*gomcp.CallToolResult)
+	if !ok || out == nil {
+		return 0
+	}
+	switch v := out.StructuredContent.(type) {
+	case json.RawMessage:
+		return len(v)
+	case nil:
+	default:
+		return jsonBytes(v)
+	}
+	n := 0
+	for _, c := range out.Content {
+		if text, is := c.(*gomcp.TextContent); is {
+			n += len(text.Text)
+		}
+	}
+	return n
 }
 
 // skippedTool says whether the token's scopes leave the tool out: the gate refuses its call by the scope.
