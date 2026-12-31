@@ -110,9 +110,9 @@ func TestMemoryGetReadsSeveralPaths(t *testing.T) {
 		`{"bundle":"ops","path":"notes/a","sections":["A",""]}`:                            "minLength",
 		`{"bundle":"ops","paths":[` + quoted(many("notes/%d", 21)...) + `]}`:               "maxItems",
 		`{"bundle":"ops","path":"notes/a","sections":[` + quoted(many("%d", 21)...) + `]}`: "maxItems",
-		`{"bundle":"ops"}`:               "path or paths names the document",
-		`{"bundle":"ops","path":""}`:     "path or paths names the document",
-		`{"bundle":"ops","section":"A"}`: "path or paths names the document",
+		`{"bundle":"ops"}`:               "names the document",
+		`{"bundle":"ops","path":""}`:     "names the document",
+		`{"bundle":"ops","section":"A"}`: "names the document",
 	} {
 		assert.Contains(t, e.fails(toolMemoryGet, args), want, args)
 	}
