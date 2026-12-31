@@ -122,20 +122,21 @@ Then, over that tree, `feat(mcp): memory_get reads a folder as a stream: a prefi
 Then, over that tree, `feat(mcp): a path_prefix that matches nothing answers near_prefixes` (#1568) landed: +274 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write, memory+tasks/all, memory+tasks/read, memory+tasks/write, memory/all, memory/read, memory/write; +137 B on core/all, core/read, core/write (measured on the merged tree by the hand, between two landings).
 Then, over that tree, `feat(mcp): unchanged — the same token reading the same version again gets the marker, not the file` landed: +242 B on every set and profile — `force` in the input schema of `memory_get`, `unchanged` and `read_at` in its output (measured on the branch before its landing, 2026-12-31).
 Then, over that tree, `feat(service): the ledger of the answers' bytes — by tool, by token, by bundle, a day` (#1576) landed: +325 B on all/all, all/read, all/write, memory+lint/all, memory+lint/read, memory+lint/write (measured on the merged tree by the hand, between two landings).
+Then, over that tree, `feat(mcp): task_list takes fields and answers the board's counts, task_claim with context answers passages` (#1567) landed: +804 B on all/all, all/write, memory+tasks/all, memory+tasks/write; +733 B on all/read, memory+tasks/read (measured on the merged tree by the hand, between two landings).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 362 09 | 362 09 |
-| `all` | `write` | 22 | 590 56 | 590 56 |
-| `all` | `all` | 22 | 590 56 | 590 56 |
+| `all` | `read` | 11 | 369 42 | 369 42 |
+| `all` | `write` | 22 | 598 60 | 598 60 |
+| `all` | `all` | 22 | 598 60 | 598 60 |
 | `memory` | `read` | 8 | 275 23 | 275 23 |
 | `memory` | `write` | 15 | 428 99 | 428 99 |
 | `memory` | `all` | 15 | 428 99 | 428 99 |
 | `memory+lint` | `read` | 10 | 340 18 | 340 18 |
 | `memory+lint` | `write` | 17 | 493 94 | 493 94 |
 | `memory+lint` | `all` | 17 | 493 94 | 493 94 |
-| `memory+tasks` | `read` | 9 | 297 14 | 297 14 |
-| `memory+tasks` | `write` | 20 | 525 61 | 525 61 |
-| `memory+tasks` | `all` | 20 | 525 61 | 525 61 |
+| `memory+tasks` | `read` | 9 | 304 47 | 304 47 |
+| `memory+tasks` | `write` | 20 | 533 65 | 533 65 |
+| `memory+tasks` | `all` | 20 | 533 65 | 533 65 |
 | `core` | `read` | 4 | 169 54 | 169 54 |
 | `core` | `write` | 6 | 238 64 | 238 64 |
 | `core` | `all` | 6 | 238 64 | 238 64 |
@@ -178,6 +179,16 @@ with `bge-m3` on a local Ollama: `memory_search` 2 355 bytes, `memory_get`
 | `memory_store` | A list's answer over the budget loses `near` first, from the last item that has one (`fallback_reason: "cut by the byte budget"`, `related` empty, and its `warning` with it); under a budget no list of that size fits, the items go from the end and `truncated: true`. Every item is stored: `memory_get` names the version of one the answer does not. On the single shape, `dangling_links` alone over the budget loses its paths from the end, the longest prefix that fits, and `truncated: true` says so; nothing else of that answer is cut. |
 
 **The default page of `memory_search` is ten hits, and not five.** A default moves by measurement, as the house's rule says of the default set (§3): a wrong call in at least 2 of 6 runs, and at least 3 % of the profile's tokens saved. Read on the measure of 2026-12-30. The stand — 343 answerable questions of 380, asked through the product in three modes: the page cut at its elbow (where the answer's scores fall most between two files; four to twelve files kept, eight where no knee) moved no question at R@1 or at R@5 in any mode — hybrid 63.3 / 78.1 before and after, the vectors 66.2 / 77.3, the words 55.1 / 72.0 — while its answer fell to 12.6 hits and 13.6 kB a question on the hybrid, against the fifty's 52.7 kB. Live, on one bundle: twenty listing hits weigh 10 455 bytes, ten 5 364 and five 2 872 — the same top five in the three — and the agents named their own `limit` in 333 of 361 searches. A search's answer is 28 per cent of the bytes the agents read, and each is read some twenty times more by the turns after it (p50 43 a session): a page halved is a half saved at every later turn. Ten is the cautious half — the way to five stays open by measure: the live figure is one search on one bundle, and the stand's elbow kept four files at the least. The HTTP doors answer the service's eight and `memory_context` five documents, as they did: both are under ten, and no measure moves them. `capsa eval` names its own `--limit`.
+
+**The answers' bytes are kept.** The catalog's exact bytes are kept to a file (§3a); the answers' are too, in
+[`internal/mcp/testdata/answers_bytes.json`](../internal/mcp/testdata/answers_bytes.json): for every tool of
+the default catalog a fixed call on the tests' fixture — a search, a get and a batch of five, a list, a
+claim with its note and the rest — with the bytes of its answer, the JSON a client reads. `TestAnswersBytes`
+makes the calls again and holds each answer to its kept bytes: it may grow by a tenth, or by 256 bytes where
+a tenth is less, and no further. A change that grows an answer past that re-keeps the file with
+`CAPSA_ANSWERS_KEEP=1 go test -run TestAnswersBytes ./internal/mcp/` and the pull request says why; a tool
+new to the listing fails until its call is in the file, and a call is kept beside its bytes, so one changed
+for a lighter one is refused as another call.
 
 ## 5. Pagination
 
