@@ -71,7 +71,7 @@ func TestTheDualIndexIsMadeByTheArmAndReadByItsSearchAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, hits, "a query that names no term asks nothing")
 
-	archive, service := s.NormWords("archive")[0], s.NormWords("services")[0]
+	archive, service := s.IndexWords("archive")[0], s.IndexWords("services")[0]
 	indexed, docs, err := s.TermDocs(ctx, []string{archive, service, "nobody"})
 	require.NoError(t, err)
 	require.Equal(t, 2, indexed)
