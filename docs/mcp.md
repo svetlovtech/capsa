@@ -115,7 +115,8 @@ a few words for the clients that show one (Code Mode's catalog searches weigh p9
 of its own — 5 bytes more in every set that lists the tool, within every ceiling; then `memory_health`'s answer
 took `bytes` and `more_tools` — the ledger of the answers' bytes by tool, on the answer with no bundle — and its
 description said so in the same fifty words: 325 bytes more on `all` and `memory+lint`, the two sets that list
-the tool, within every ceiling:
+the tool — within the ceilings of the totals; the output schemas' moved with the answer, 20 614 B to
+21 240 on `all` and 17 449 B to 17 980 on `memory+lint` (the measured plus 3 %):
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
 | `all` | `read` | 11 | 32 440 | 32 440 |

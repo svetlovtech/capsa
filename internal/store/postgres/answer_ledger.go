@@ -81,7 +81,7 @@ func ledgerPage(ctx context.Context, tx *sql.Tx, limit int, wm int64, folded boo
 // the page, the watermark moved by a compare-and-set, the ledger grown. The watermark moves only from the value the
 // page was read after, so a refused repeat answers 0 and no error, and nothing of it is written. An empty page
 // writes nothing. now is the caller's clock; ahead of the server's it only delays the fold, never loses a row.
-func (s *Store) FoldJournal(ctx context.Context, limit int, now time.Time) (int, error) {
+func (s *Store) FoldJournal(ctx context.Context, limit int, now time.Time) (int, error) { //nolint:dupl // the query log's fold's shape by design: a page, the watermark by a compare-and-set, the growth — over the journal and its own ledger, with the grace of their own
 	if limit <= 0 {
 		return 0, nil
 	}

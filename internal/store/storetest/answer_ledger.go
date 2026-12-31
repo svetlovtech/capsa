@@ -25,8 +25,8 @@ func answerRows(t *testing.T, r store.Store) {
 		{At: day.Add(6 * time.Hour), TokenID: "tok-2", Actor: "agent", Kind: store.JournalTool, Name: "memory_get", Bundle: "notes", Status: store.JournalAnswered, Ms: 4, Bytes: 3100},
 		{At: day.Add(6*time.Hour + time.Second), TokenID: "tok-1", Actor: "agent", Kind: store.JournalTool, Name: "memory_get", Bundle: "notes", Status: store.JournalAnswered, Ms: 5, Bytes: 200},
 	}
-	for _, e := range rows {
-		require.NoError(t, r.Journal(ctx, e))
+	for i := range rows {
+		require.NoError(t, r.Journal(ctx, rows[i]))
 	}
 }
 
