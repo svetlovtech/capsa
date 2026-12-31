@@ -68,6 +68,18 @@ var changesTool = &gomcp.Tool{
 	InputSchema: json.RawMessage(changesSchema),
 }
 
+// digestTool is memory_digest: the feed's page where each change says how large its difference was and quotes
+// its first changed line — one answer where a client would read every concept the feed named. The content that
+// crosses is that line alone, cut; a new concept's title and description are quoted too. Its continuation is
+// memory_changes'.
+var digestTool = &gomcp.Tool{
+	Name:        "memory_digest",
+	Title:       "What changed, in size",
+	Description: "To learn what changed without reading each concept: memory_changes' page, each change with diff_bytes and its first changed line; a new concept's title and description. Content only as that line, cut.",
+	Annotations: &readOnly,
+	InputSchema: json.RawMessage(digestSchema),
+}
+
 // A host may auto-approve a read; it asks before a write. The two write hints are meaningful only
 // when readOnlyHint is false, so the reads carry none: the catalog pays for every byte.
 var (
@@ -192,10 +204,9 @@ var (
 
 	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
-		Name:  "memory_edit",
-		Title: "Edit a section",
-		Description: "When one section changes and the rest stays: replace, append, delete or rename it as a new version, or substitute one literal text inside it (find, replace_with); or set or clear one frontmatter key (set, clear). " +
-			"Does not edit a task (task_update).",
+		Name:        "memory_edit",
+		Title:       "Edit a section",
+		Description: "When one section changes and the rest stays: replace, append, delete or rename it, substitute a text inside it (find, replace_with), or set or clear one frontmatter key. Or items: up to 16 such edits in one call, each its own write, a refused one apart. Never a task (task_update).",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
 	}

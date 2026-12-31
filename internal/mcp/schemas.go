@@ -400,6 +400,20 @@ const mergeSchema = `{
 // exist, so their properties have a minimum of 1.
 const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`
 
+// digestSchema is memory_digest's input: the opening of memory_changes — since, cursor or since_time — the
+// bundle, and a page of at most a hundred changes, each costing the read of two versions.
+const digestSchema = `{
+  "type": "object",
+  "properties": {
+    "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head"},
+    "cursor": {"type": "string", "maxLength": 8192, "description": "next_cursor when a text: a feed over several logs. Not with since or since_time"},
+    "since_time": {"type": "string", "description": "Instead of since, RFC 3339 with an offset: from the first change at or after it; none: the baseline's page. Not with since"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Changes, 1 to 100; default 100"},
+    "bundle": {"type": "string", "description": "` + descBundleOptional + `"}
+  },
+  "additionalProperties": false
+}`
+
 // changesSchema is memory_changes' input: the feed of what changed, oldest first, from a cursor — an
 // integer over one log, or the position's text (cursor) over several — or from a time (since_time, for a
 // client that kept no cursor). None given is a baseline at the head; two are refused by the service, as is a
@@ -482,11 +496,28 @@ const grepSchema = `{
   "additionalProperties": false
 }`
 
-// editSchema is memory_edit's input: the service's Edit model field by field.
-const editSchema = `{
-  "type": "object",
-  "properties": {
-    "bundle": {"type": "string"},
+// editItemProperties is the same edit as an item of `items` takes it: the same types and the same bounds, and
+// a description that sends to the single form's — the catalog is read on every turn, and pays for every byte.
+const editItemProperties = `
+    "path": {"type": "string"},
+    "section": {"type": "string", "description": "As the single form takes it"},
+    "content": {"type": "string", "description": "As the single form takes it"},
+    "append": {"type": "boolean", "description": "As the single form takes it"},
+    "delete": {"type": "boolean", "description": "As the single form takes it"},
+    "rename": {"type": "string", "description": "As the single form takes it"},
+    "find": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "As the single form takes it"},
+    "replace_with": {"type": "string", "maxLength": 4194304, "description": "As the single form takes it"},
+    "all": {"type": "boolean", "description": "As the single form takes it"},
+    "set": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "string", "maxLength": 4194304}, "description": "As the single form takes it"},
+    "clear": {"type": "string", "minLength": 1, "maxLength": 256, "description": "As the single form takes it"},
+    "move": {"type": "string", "enum": ["up", "down", "under"], "description": "As the single form takes it"},
+    "under": {"type": "string", "description": "As the single form takes it"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "As the single form takes it"}
+`
+
+// editProperties is memory_edit's one edit, the service's Edit model field by field: at the top level the single
+// form takes it, and an item of `items` takes the same, the bundle said once for the batch.
+const editProperties = `
     "path": {"type": "string"},
     "section": {"type": "string", "description": "` + descSection + `; with append, the heading to add"},
     "content": {"type": "string", "description": "The section's new text; not with delete or rename"},
@@ -500,10 +531,30 @@ const editSchema = `{
     "clear": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Remove this frontmatter key and the lines of its block value; the key must exist. Alone: no section operation"},
     "move": {"type": "string", "enum": ["up", "down", "under"], "description": "Move the section's block, subsections included: up or down, trading places with a sibling; under: the last child of the heading in under. Relative: up twice moves twice. Alone: no other operation"},
     "under": {"type": "string", "description": "With move under: the new parent's heading, as section names one; the moved heading takes its level plus one"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "` + descExpectedVersion + `"}` + `
+    "expected_version": {"type": "integer", "minimum": 1, "description": "` + descExpectedVersion + `"}
+`
+
+// editSchema is memory_edit's input: the single form as it was, or `items` — a batch of edits, each one edit as
+// the single form takes it (docs/mcp.md §6).
+const editSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+` + editProperties + `,
+    "items": {"type": "array", "minItems": 1, "maxItems": 16, "description": "A batch, 1 to 16: each item one edit exactly as the single form takes it, its path with it, made in the items' order — each its own write, its own audit row, its own expected_version. A refused item refuses itself alone and the others stand. Takes no edit of its own at the top level", "items": {
+      "type": "object",
+      "properties": {
+` + editItemProperties + `
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }}
   },
-  "required": ["bundle", "path"],
-  "additionalProperties": false
+  "required": ["bundle"],
+  "additionalProperties": false,
+  "allOf": [{"if": {"required": ["items"]}, "then": {
+    "properties": {"path": false, "section": false, "content": false, "append": false, "delete": false, "rename": false, "find": false, "replace_with": false, "all": false, "set": false, "clear": false, "move": false, "under": false, "expected_version": false}
+  }, "else": {"required": ["path"], "properties": {"items": false}}}]
 }`
 
 const lintSchema = `{
