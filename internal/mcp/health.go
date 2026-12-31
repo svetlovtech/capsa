@@ -39,9 +39,8 @@ const defaultReviewPage = 50
 var healthTool = &gomcp.Tool{
 	Name:  "memory_health",
 	Title: "The memory's health",
-	Description: "Before a cleanup, show a bundle's hygiene: islands, giants, dangling targets, stale; " +
-		"detail adds unknown keys and rows by folder, type, writer; review ranks what to look at first; " +
-		"fix applies a mechanical reason (links_to_deprecated, dangling_link) in a dry run or, with confirm, for real; " +
+	Description: "Before a cleanup, a bundle's hygiene counts, detail adding its rows; " +
+		"review ranks what to look at first; fix applies a mechanical reason: dry-run changes nothing, apply writes with confirm; " +
 		"no bundle, a line a bundle it may read and its tools' answered bytes. " +
 		"No finding a line (okf_lint).",
 	Annotations: &additive,

@@ -314,7 +314,7 @@ func TestCatalogRatchet(t *testing.T) {
 		putTool:     {"frontmatter", "new version", "answers its nearest concepts"},
 		changesTool: {"since a cursor", "never content", "reads its log, wherever it lives"},
 		lintTool:    {"Changes nothing unless fix is apply"},
-		healthTool:  {"okf_lint", "changes nothing"},
+		healthTool:  {"okf_lint", "dry-run changes nothing"},
 		taskClaim:   {"renewed", "task:null", "lease_expires_at"},
 		editTool:    {"the rest stays", "one frontmatter key"},
 		taskCreate:  {toolTaskClaim},
@@ -351,7 +351,7 @@ func TestCatalogRatchet(t *testing.T) {
 		assert.Contains(t, tool.Description, when, "%s's description says when: %q", tool.Name, when)
 	}
 	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
-	assert.True(t, healthTool.Annotations.ReadOnlyHint, "memory_health reads alone")
+	assert.False(t, healthTool.Annotations.ReadOnlyHint, "memory_health writes on fix: apply: not read-only")
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, size := catalogBytes(t, set.groups)

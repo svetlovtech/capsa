@@ -153,18 +153,18 @@ Then, over that tree, `feat(mcp): memory_read answers the passage of each named 
 Then, over that tree, `feat(mcp): memory_digest answers the changes since a cursor with the size of each diff and its first changed line` (#1590) joined beside it: +1 560 B on every set and profile that lists the `memory` group, the core's keeping its numbers — the tool is of the `memory` group and not of the core list (measured on the merged tree by the hand, between two landings).
 Then, over that tree, `feat(mcp): memory_diff answers the changed sections of two versions of a concept` joined beside it: +1 443 B on every set and profile that lists the `memory` group — the tool is of that group and not of the core list, the core's keeping its numbers
 Then, over `main` `0ea54c22` — beside #1590, the two meeting at their merge, the table and the ceilings measured again over the merged tree — `feat(mcp): memory_edit takes items — a batch of section edits, each its own write`: +2 222 B on the `write` and `all` profiles of every set, the tool being a write; the `read` profiles stand (2026-12-31).
-Then the two met at their merge, `memory_diff` beside the `items` of `memory_edit`, and the table and the ceilings were measured again over the merged tree; the rows below are the merged tree's kept file's cells (2026-12-31).
+Then the two met at their merge, `memory_diff` beside the `items` of `memory_edit`, and the table and the ceilings were measured again over the merged tree; the rows below are the merged tree's kept file's cells (2026-12-31). Then, over that tree, `feat(mcp): memory_health applies a mechanical reason in a dry run or for real` — `fix` and `confirm` in the tool's input, `fix` in its output, its annotation okf_lint's: +1 115 B on every set and profile that lists the `lint` group, `all` and `memory+lint`, the others keeping theirs (measured on the branch before its landing, 2026-12-31).
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 16 | 46 154 | 46 154 |
-| `all` | `write` | 27 | 71 294 | 71 294 |
-| `all` | `all` | 27 | 71 294 | 71 294 |
+| `all` | `read` | 16 | 47 269 | 47 269 |
+| `all` | `write` | 27 | 72 409 | 72 409 |
+| `all` | `all` | 27 | 72 409 | 72 409 |
 | `memory` | `read` | 13 | 36 583 | 36 583 |
 | `memory` | `write` | 20 | 54 181 | 54 181 |
 | `memory` | `all` | 20 | 54 181 | 54 181 |
-| `memory+lint` | `read` | 15 | 43 230 | 43 230 |
-| `memory+lint` | `write` | 22 | 60 828 | 60 828 |
-| `memory+lint` | `all` | 22 | 60 828 | 60 828 |
+| `memory+lint` | `read` | 15 | 44 345 | 44 345 |
+| `memory+lint` | `write` | 22 | 61 943 | 61 943 |
+| `memory+lint` | `all` | 22 | 61 943 | 61 943 |
 | `memory+tasks` | `read` | 14 | 39 507 | 39 507 |
 | `memory+tasks` | `write` | 25 | 64 647 | 64 647 |
 | `memory+tasks` | `all` | 25 | 64 647 | 64 647 |
