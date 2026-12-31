@@ -153,6 +153,8 @@ var configSettings = []setting{
 	{name: "CAPSA_RERANK_USD_PER_MTOK", value: func(c *capsa.Config) string { return price(c.RerankUSDPerMTok) }, scope: shared,
 		note: "the price the reranker's tokens are estimated at, in USD per million: the operator's figure, since capsa knows no provider's price"},
 	{name: "CAPSA_INSTRUCTIONS_FILE", value: func(c *capsa.Config) string { return c.InstructionsFile }, scope: byFile},
+	{name: "CAPSA_WARM_QUERIES_FILE", value: func(c *capsa.Config) string { return c.WarmQueriesFile }, scope: byFile,
+		note: "a file whose lines are the queries the worker warms the vectors of; empty warms nothing"},
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
 	{name: "CAPSA_MCP_UNCHANGED_MIN", value: func(c *capsa.Config) string { return strconv.Itoa(c.MCPUnchangedMin) }, scope: shared,

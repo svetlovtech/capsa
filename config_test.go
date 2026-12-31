@@ -95,7 +95,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FTS_K1", "CAPSA_FTS_B", "CAPSA_VECTOR_HALF", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
-	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_CACHE_MIN", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envMCPUnchangedMin, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_CACHE_MIN", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", "CAPSA_WARM_QUERIES_FILE", envMCPMaxResultBytes, envMCPUnchangedMin, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
 
 // The release check is on until it is turned off; on and off are the only words it takes.
 func TestUpdateCheckConfig(t *testing.T) {
@@ -993,6 +993,28 @@ func TestMCPConfig(t *testing.T) {
 	assert.ErrorContains(t, (&Config{DatabaseURL: urlLocalDatabase, MCPUnchangedMin: 1441}).Validate(), "must be from 0 to 1440")
 	assert.Contains(t, refusal(t, map[string]string{envMCPUnchangedMin: "-1"}), "must be from 0 to 1440")
 	assert.Contains(t, refusal(t, map[string]string{envMCPUnchangedMin: "many"}), msgNotAnInteger)
+}
+
+// The warm-up of the queries' vectors is opt-in by a file a person keeps: unset, nothing is named and nothing is
+// warmed; the file is read by the worker when it runs, so the load asks nothing of it — an absent file is no
+// refusal, it may appear later (docs/design.md, §7).
+func TestWarmQueriesFileConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.WarmQueriesFile, "unset: nothing is warmed")
+
+	file := filepath.Join(t.TempDir(), "warm-queries.txt")
+	t.Setenv("CAPSA_WARM_QUERIES_FILE", " "+file+"\n")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, file, cfg.WarmQueriesFile, "trimmed, as a path is read")
+	require.NoError(t, cfg.Validate(), "the file is absent and the load asks nothing of it")
+
+	t.Setenv("CAPSA_WARM_QUERIES_FILE", "")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.WarmQueriesFile, "empty is unset")
 }
 
 // The tool groups: every group by default, an allow-list when one is given, memory always among them.

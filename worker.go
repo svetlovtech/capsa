@@ -2,9 +2,12 @@ package capsa
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"runtime/debug"
 	"slices"
 	"time"
@@ -32,6 +35,10 @@ const (
 	// attempts of its setting's thirty seconds, then a page of near edges. A cut leaves the chunks pending, as
 	// a provider's outage does.
 	indexBound = 10 * time.Minute
+	// warmBound bounds the warm-up of the queries' vectors: the file's lines in the client's batches, four at
+	// the most, each three attempts of the setting's thirty seconds. A cut leaves the file unwarmed: its hash
+	// is noted when the call stood, so the next tick asks again.
+	warmBound = 10 * time.Minute
 
 	// queryLogPruneInterval is how often the worker runs its hour's passes — the retentions, the purge and the
 	// record of the weeks: on the first pass, then not more than once an hour. A delete's page costs more than a
@@ -196,6 +203,9 @@ func (s *server) allPasses(first bool) []workerPass {
 	list = append(list,
 		workerPass{Name: "make-normalised-words", Bound: passBound, Run: s.normOnce},
 		workerPass{Name: "move-blobs", Bound: passBound, Run: s.blobsOnce})
+	if s.warmQueriesOn() {
+		list = append(list, workerPass{Name: "warm-queries", Bound: warmBound, Run: s.warmOnce})
+	}
 	if s.embed != nil {
 		list = append(list, workerPass{Name: "index", Bound: indexBound, Run: s.indexOnce})
 	}
@@ -234,8 +244,9 @@ func (s *server) failure(ctx context.Context, warn string, err error) {
 // RunWorker does the server's periodic work every IndexInterval until ctx is
 // done: the janitors always — the lease one only while the tasks plugin is on
 // —, the webhooks' delivery, the plugins' rows read again, the normalised words of the chunks that
-// wait for them, the blobs' bytes to the file store, the pending chunks and the near edges when there is a
-// provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
+// wait for them, the blobs' bytes to the file store, the vectors of the queries the warm-up file names
+// when CAPSA_WARM_QUERIES_FILE names one and a provider is there, the pending chunks and the near edges
+// when there is a provider, the fold and the retentions — the query log's, the journal's, the versions' when a setting names
 // how many are kept — the trash's purge when CAPSA_TRASH_DAYS names its days, and the record of the
 // weeks when a week has closed. The first pass runs at start, so a restart releases what ran out
 // while the server was down. A pass that panics ends its tick alone: tick recovers it, names it once
@@ -502,6 +513,78 @@ func (s *server) blobsOnce(ctx context.Context) error {
 		s.logger.Info("capsa: blobs moved to the file store", "moved", r.Moved, "failed", r.Failed, "waiting", r.Waiting)
 	}
 	return stopped(ctx)
+}
+
+// warmQueriesOn says whether the warm-up's pass stands in the list: a file named by the setting and a provider
+// to ask. A server built by hand names none.
+func (s *server) warmQueriesOn() bool {
+	return s.cfg != nil && s.cfg.WarmQueriesFile != "" && s.embed != nil
+}
+
+// errWarmNotRegular is the warm-up pass's refusal of a target that is not a regular file: a FIFO without its
+// writer would hold the read past the pass's bound, and a directory is no file of queries either. The text
+// carries no path — the pass's message says which setting is meant.
+var errWarmNotRegular = errors.New("not a regular file")
+
+// warmFile reads the warm-up file's bytes, the target asked of first: a symlink to a regular file stands —
+// os.Stat follows it, as the read would — and anything else is refused before it is read, so nothing holds
+// the pass.
+func (s *server) warmFile() ([]byte, error) {
+	fi, err := os.Stat(s.cfg.WarmQueriesFile)
+	if err != nil {
+		return nil, fmt.Errorf("stat the warm-up file: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errWarmNotRegular
+	}
+	raw, err := os.ReadFile(s.cfg.WarmQueriesFile) // #nosec G703 -- the operator's file, read-only
+	if err != nil {
+		return nil, fmt.Errorf("reading the warm-up file: %w", err)
+	}
+	return raw, nil
+}
+
+// warmOnce warms the vectors of the queries the file names — a line a query, kept by a person
+// (CAPSA_WARM_QUERIES_FILE; docs/design.md, §7) — when the file is not the one last warmed: its bytes' hash
+// is noted when the call stood, so a provider that failed is asked again at the next tick, and a file that
+// changed is warmed again, the lines the cache holds costing no call. The file may be absent: it is looked
+// for at every tick and warmed when it appears. The log carries counts and the failure's class — never a
+// line of the file.
+func (s *server) warmOnce(ctx context.Context) error {
+	raw, err := s.warmFile()
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.failure(ctx, "capsa: reading the warm-up file; the next tick looks again", err)
+		}
+		return stopped(ctx)
+	}
+	if sum := sha256.Sum256(raw); sum == s.warmed {
+		return nil
+	}
+	r, err := s.svc.WarmQueries(ctx, raw)
+	if silenced(ctx, err) {
+		return stopped(ctx)
+	}
+	if err != nil {
+		s.logger.Warn("capsa: warming the queries' vectors; the next tick tries again",
+			"lines", r.Lines, "embedded", r.Embedded, "skipped", r.Skipped, "class", failureClass(err))
+		return stopped(ctx)
+	}
+	s.warmed = sha256.Sum256(raw)
+	s.logger.Info("capsa: the queries' vectors warmed", "lines", r.Lines, "embedded", r.Embedded, "skipped", r.Skipped)
+	return stopped(ctx)
+}
+
+// failureClass names an error by the type at the end of its chain: a class for a log line, where the error's
+// text would carry what a provider said of a text it was asked for.
+func failureClass(err error) string {
+	for {
+		inner := errors.Unwrap(err)
+		if inner == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = inner
+	}
 }
 
 // indexOnce embeds the pending chunks, then makes a page of near edges. A failure is logged and left for the

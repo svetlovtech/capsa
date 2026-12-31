@@ -565,6 +565,36 @@ before every release, and under a v0 product promises nothing by the modules
 reference; and an out-of-process plugin, by the `plugin` package's own
 warnings. The contract, the seams in their order and the tasks' migration:
 [plugins-contract.md](plugins-contract.md).
+
+**The query log warms no vectors, and the warm-up of the frequent queries
+takes no source from it (2026-12-31).** The vector of a query is cached in the
+memory of the process — an LRU of 4,096 entries (`internal/embed/cache.go`),
+keyed by the model, the kind and the text — so a search of the vector or the
+hybrid mode asks the provider for a query's vector once a process: the first
+ask after a start pays the call, and a query new to the process pays it
+whatever a cache holds. The proposal was a pass of the worker embedding at a
+start the vectors of the queries the query log asks most. What rule 1 leaves
+of it: the log keeps the text of every search as written — a content property,
+for `CAPSA_QUERYLOG_RETENTION_DAYS` — and the store reads that text for the
+rows it answers alone: a row of the history, and the misses grouped by it; a
+word search's query reaches no provider at all. A pass that took the log for
+its source would read the text for no row and would send to the provider
+queries it was never asked, and what it could save is one call a query a
+process: at 361 searches in seventeen days (2026-12-30) the 4,096 entries hold
+193 days of searches, and no vector of a running process is evicted. Refused:
+no pass reads the log, and no setting is born of it. What rule 1 leaves is an
+explicit list kept by a person — a file of the queries to warm, named by a
+setting, a line of it in no log line — and never the log. Built so:
+`CAPSA_WARM_QUERIES_FILE` names the file, and the worker's `warm-queries`
+pass embeds its lines as queries — at the start and again when the file's
+bytes change, the hash noted when the call stood, so a failed call is asked
+again — at most 256 lines of 1,024 bytes, a line of the file in no log line
+and in no error (`internal/service/warm.go`, `worker.go`). Rejected: a digest
+of each query in the log's fold (a digest is asked of no provider: a vector is
+made of a text); the rows of the vector and the hybrid modes alone as the
+source (the store's line moved for a saving not measured); a larger cache (the
+same — nothing is evicted).
+
 ## 8. Phases
 
 - Skeleton, OKF import and export with a round trip, MCP over Streamable HTTP
