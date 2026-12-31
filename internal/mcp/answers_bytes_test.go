@@ -121,7 +121,7 @@ func answersRatchet(kept, live []answerCall, listed []string) []string {
 	// The listing is held to the file, as a client is: every listed tool has its call there.
 	for _, name := range listed {
 		if !slices.ContainsFunc(kept, func(k answerCall) bool { return k.Tool == name }) {
-			lines = append(lines, fmt.Sprintf("%s is listed and the file keeps no call of it: add its call and re-keep the file", name))
+			lines = append(lines, name+" is listed and the file keeps no call of it: add its call and re-keep the file")
 		}
 	}
 	for _, k := range kept {
@@ -242,9 +242,9 @@ func TestAnswersBytes(t *testing.T) {
 func TestAnswersRatchet(t *testing.T) {
 	kept := []answerCall{{Tool: "a", Call: `{}`, Bytes: 10000}, {Tool: "b", Call: `{"x":1}`, Bytes: 1000}, {Tool: "c", Call: `{}`, Bytes: 100000}}
 	listed := []string{"a", "b", "c"}
-	at := func(i, bytes int) []answerCall {
+	at := func(i, size int) []answerCall {
 		live := slices.Clone(kept)
-		live[i].Bytes = bytes
+		live[i].Bytes = size
 		return live
 	}
 	for name, tc := range map[string]struct {
