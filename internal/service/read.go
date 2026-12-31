@@ -225,12 +225,14 @@ func (s *Service) readChunk(ctx context.Context, repo store.Store, filter *store
 
 // readSection is the section a read is narrowed to, as the document's own outline resolves it: the
 // breadcrumb the answer names, the section's place in the outline — what a heading line repeated
-// under another parent does not say — and every section's heading line at its index, the run a
-// chunk's text is read against.
+// under another parent does not say — every section's heading line at its index, the run a chunk's
+// text is read against, and every section's breadcrumb at that index, the heading a cut chunk is
+// known by.
 type readSection struct {
 	breadcrumb string
 	at         int
 	lines      []string
+	crumbs     []string
 }
 
 // readSectionOf is the section of a document's body a name addresses: the outline's first — a heading text, or
@@ -243,10 +245,12 @@ func readSectionOf(body, name string) *readSection {
 		return nil
 	}
 	lines := make([]string, o.Len())
+	crumbs := make([]string, o.Len())
 	for j := range lines {
 		s := o.At(j)
 		if s.Level > 0 {
 			lines[j] = strings.Repeat("#", s.Level) + " " + s.Title
+			crumbs[j] = strings.Join(s.Breadcrumb, " > ")
 		}
 	}
 	s := o.At(i)
@@ -254,6 +258,7 @@ func readSectionOf(body, name string) *readSection {
 		breadcrumb: strings.Join(s.Breadcrumb, " > "),
 		at:         i,
 		lines:      lines,
+		crumbs:     crumbs,
 	}
 }
 
@@ -266,14 +271,24 @@ type sectionHold struct {
 func (h sectionHold) holds(i int) bool { return h.start <= i && i <= h.end }
 
 // sectionHolds walks a document's chunks with its outline, one a chunk in order: the chunker packs
-// the sections in document order, and a chunk opens where the one before it ended. A heading line
-// the outline does not name next ends that chunk's run there — a body the chunks were not made from
-// can lose a section to the walk, never answer one it does not hold.
+// the sections in document order, and a chunk opens where the one before it ended — a section longer
+// than a chunk is cut, and the next chunk opens with that section's next piece, under the section's
+// own breadcrumb, with no heading line of it in the text. Such a chunk the walk keeps where the one
+// before ended: its start is that section's index, and the heading lines in its text run from the
+// section after. A heading line the outline does not name next ends a chunk's run there — a body the
+// chunks were not made from can lose a section to the walk, never answer one it does not hold.
 func sectionHolds(chunks []store.ChunkInput, sec *readSection) []sectionHold {
 	out := make([]sectionHold, len(chunks))
 	at := 0
 	for i := range chunks {
-		out[i] = sectionHold{start: at, end: at + runOf(chunks[i].Text, sec, at)}
+		start := at
+		// The chunk's heading is the breadcrumb of the piece the chunker opened it with: when it
+		// names the section the walk stands after, the chunk opens with that section's cut, not
+		// with the next section fresh.
+		if at > 0 && chunks[i].Heading == sec.crumbs[at-1] {
+			start = at - 1
+		}
+		out[i] = sectionHold{start: start, end: start + runOf(chunks[i].Text, sec, start)}
 		at = out[i].end + 1
 	}
 	return out
