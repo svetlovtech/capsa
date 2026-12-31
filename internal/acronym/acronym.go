@@ -27,6 +27,10 @@ const (
 	// quotes are trimmed off a word of the text before it is read: a quote
 	// that opens or closes it, a bracket beside it.
 	quotes = "«»\"'“”‘’[]()"
+	// mostWordBytes is the longest word a long form may hold. A longer one is
+	// no word of a long form and ends the words read back from a parenthesis,
+	// so a text with no spaces at all is read once, not once a parenthesis.
+	mostWordBytes = 128
 )
 
 // Pair is one acronym and its long form, as a document wrote them: the
@@ -136,14 +140,16 @@ func Pairs(text string) []Pair {
 		if r != '(' {
 			continue
 		}
-		end := strings.IndexByte(text[i:], ')')
-		if end < 0 {
+		// The parenthesis ends at the next bracket of either kind: a `(` first is a parenthesis inside one, passed
+		// by — its turn comes next — and the text from here to that bracket is the content, read once.
+		j := strings.IndexAny(text[i+1:], "()")
+		if j < 0 {
 			break
 		}
-		inside := strings.TrimSpace(text[i+1 : i+end])
-		if strings.ContainsAny(inside, "()") {
+		if text[i+1+j] == '(' {
 			continue
 		}
+		inside := strings.TrimSpace(text[i+1 : i+1+j])
 		// `ACRO (Long Form)`: the words inside spell the acronym before the parenthesis.
 		if long, ok := longForm(inside); ok {
 			if a := Normalize(tokenBefore(text[:i])); a != "" && spells(a, long) {
@@ -205,9 +211,10 @@ func tokenBefore(before string) string {
 // then one more, up to most — each word a letter's, a digit's, a hyphen's, an
 // apostrophe's or an ampersand's, never a comma or a full stop; a word that is
 // none ends every window at it, so the longest come to an end there. The
-// words are read back from the parenthesis as far as most reaches: the cost
-// of a parenthesis is its own, not the document's, so a text of many asks
-// is read in one pass and not once a parenthesis.
+// words are read back from the parenthesis as far as most reaches, and no
+// further than a word longer than mostWordBytes: the cost of a parenthesis is
+// its own, not the document's, so a text of many asks is read in one pass and
+// not once a parenthesis.
 func windowsBefore(before string, most int) [][]string {
 	all := lastWords(before, most)
 	var windows [][]string
@@ -223,7 +230,9 @@ func windowsBefore(before string, most int) [][]string {
 
 // lastWords is the last n words of a text, in its order and as wordsOf reads
 // them — apart by spaces, quotes and brackets trimmed off each — read back
-// from its end and no further than the n-th word.
+// from its end and no further than the n-th word — nor past a word longer than
+// mostWordBytes, which is no word of a long form: nothing before it stands
+// next to a parenthesis, so the words answered are those after it alone.
 func lastWords(s string, n int) []string {
 	out := make([]string, 0, min(n, 4))
 	end := len(s)
@@ -239,12 +248,15 @@ func lastWords(s string, n int) []string {
 			break
 		}
 		stop := end
-		for stop > 0 {
+		for stop > 0 && end-stop <= mostWordBytes {
 			r, size := utf8.DecodeLastRuneInString(s[:stop])
 			if unicode.IsSpace(r) {
 				break
 			}
 			stop -= size
+		}
+		if end-stop > mostWordBytes {
+			break
 		}
 		out = append(out, strings.Trim(s[stop:end], quotes))
 		end = stop

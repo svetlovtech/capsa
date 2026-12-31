@@ -113,6 +113,22 @@ func TestPairsOfALongText(t *testing.T) {
 		"what stands before the pairs is not read again for each")
 }
 
+// A text with no spaces at all is read in one pass: a word is read back no further than mostWordBytes, and a
+// parenthesis ends at the next bracket. The bodies are of a size the text before each parenthesis cannot be read
+// again for — the run's own alarm stands over a return to that.
+func TestPairsOfATextWithNoSpaces(t *testing.T) {
+	const n = 1 << 20
+	mcp := Pair{Acronym: "mcp", LongForm: "Model Context Protocol"}
+	assert.Empty(t, Pairs(strings.Repeat("(AB)", n)), "a parenthesis a token: no word spells anything")
+	assert.Empty(t, Pairs(strings.Repeat("(", n)+")"), "a parenthesis inside a parenthesis is passed by, each once")
+	assert.Empty(t, Pairs(strings.Repeat("(", n)+strings.Repeat("AB ", n)+")"), "a content in no parenthesis")
+	assert.Empty(t, Pairs(strings.Repeat("A", n)+" (MCP)"), "a word longer than a long form's is no word of one")
+	assert.Equal(t, []Pair{mcp}, Pairs(strings.Repeat("A", n)+" Model Context Protocol (MCP)"),
+		"the words after a long word are read as they stand")
+	assert.Equal(t, []Pair{mcp}, Pairs(strings.Repeat("(", n)+strings.Repeat("A", n)+" Model Context Protocol (MCP) (Model Context Protocol)"),
+		"the same, inside a parenthesis of many")
+}
+
 func TestTerms(t *testing.T) {
 	cases := []struct {
 		name, query string
