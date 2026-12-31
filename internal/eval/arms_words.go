@@ -53,6 +53,8 @@ type Words interface {
 	EnsureDualWords(ctx context.Context) error
 	FillDualWords(ctx context.Context) (int, error)
 	SearchFTSDual(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error)
+	// SearchFTSGrown is the word search asked with the query grown by terms that stand as the index's words already.
+	SearchFTSGrown(ctx context.Context, text string, terms []string, f *store.Filter, limit int) ([]store.Hit, error)
 	TermDocs(ctx context.Context, terms []string) (int, map[string]int, error)
 	IndexWords(text string) []string
 }
@@ -98,10 +100,12 @@ func (e *everyWords) FillDualWords(ctx context.Context) (int, error) {
 	return total, err
 }
 
-func (e *everyWords) SearchFTSDual(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+// merged is a search asked on every database and the answers made one: best first, a tie keeping the earlier
+// database's hit, the limit's first.
+func (e *everyWords) merged(ctx context.Context, limit int, ask func(Words) ([]store.Hit, error)) ([]store.Hit, error) {
 	var out []store.Hit
 	err := e.each(ctx, func(w Words) error {
-		hits, err := w.SearchFTSDual(ctx, text, f, limit)
+		hits, err := ask(w)
 		out = append(out, hits...)
 		return err
 	})
@@ -110,6 +114,14 @@ func (e *everyWords) SearchFTSDual(ctx context.Context, text string, f *store.Fi
 	}
 	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
 	return out[:min(len(out), max(limit, 0))], nil
+}
+
+func (e *everyWords) SearchFTSDual(ctx context.Context, text string, f *store.Filter, limit int) ([]store.Hit, error) {
+	return e.merged(ctx, limit, func(w Words) ([]store.Hit, error) { return w.SearchFTSDual(ctx, text, f, limit) })
+}
+
+func (e *everyWords) SearchFTSGrown(ctx context.Context, text string, terms []string, f *store.Filter, limit int) ([]store.Hit, error) {
+	return e.merged(ctx, limit, func(w Words) ([]store.Hit, error) { return w.SearchFTSGrown(ctx, text, terms, f, limit) })
 }
 
 func (e *everyWords) TermDocs(ctx context.Context, terms []string) (int, map[string]int, error) {
@@ -189,7 +201,7 @@ func wordFilter(tok *store.Token) *store.Filter {
 	return &store.Filter{BundleIDs: slices.Clone(tok.BundleIDs)}
 }
 
-// askDualToken is one question's search over the dual index: the store's statement, every bundle the run reads —
+// askDualToken is one question's search over the dual index: the store's statement, every database the run reads —
 // the token's restriction among them, through wordFilter — and the hits as the service gives a word leg's: a
 // chunk's place, heading and text, its score.
 func askDualToken(ctx context.Context, words Words, tok *store.Token, text string, limit int) (*service.Result, error) {
@@ -197,18 +209,21 @@ func askDualToken(ctx context.Context, words Words, tok *store.Token, text strin
 	if err != nil {
 		return nil, fmt.Errorf("the dual word search: %w", err)
 	}
+	return &service.Result{Mode: dualMode, Hits: wordHits(hits)}, nil
+}
+
+// wordHits is the store's hits as the service gives a word leg's: a chunk's place, heading and text, its score.
+func wordHits(hits []store.Hit) []service.Hit {
 	out := make([]service.Hit, 0, len(hits))
 	for i := range hits {
 		h := &hits[i]
 		out = append(out, service.Hit{Bundle: h.BundleSlug, Path: h.Path, Ord: h.Ord, Heading: h.Heading, Text: h.Text, Title: h.Title, Score: h.Score})
 	}
-	return &service.Result{Mode: dualMode, Hits: out}, nil
+	return out
 }
 
 // askPRFWords is one question's search with the pseudo-relevance feedback of the word leg: the first pass is the
-// word search as the run's mode asks it, the candidates are the words of its top k chunks as the index's normaliser
-// made them, their document frequency is the store's, the terms chosen (chooseExpansion) join the question, and the
-// second pass is asked with the query so grown. With no term to join, the first pass is the answer.
+// word search as the run's mode asks it, and growWords asks the second.
 func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, words Words, text string, limit int) (*service.Result, error) {
 	first, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
 	if err != nil {
@@ -217,6 +232,15 @@ func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, wo
 	if first.Mode != ModeFTS {
 		return nil, fmt.Errorf("%w: the words answered as %s", errLegFellBack, first.Mode)
 	}
+	return growWords(ctx, words, tok, text, first, limit)
+}
+
+// growWords is the second pass of the pseudo-relevance feedback over the first pass's answer: the candidates are the
+// words of its top k chunks as the index's normaliser made them, their document frequency is the store's, the terms
+// chosen (chooseExpansion) join the question — as they stand, never normalised again (SearchFTSGrown): a stem cut a
+// second time is another word —, under the first pass's filter, and the answer blends the two passes. With no term
+// to join, the first pass is the answer.
+func growWords(ctx context.Context, words Words, tok *store.Token, text string, first *service.Result, limit int) (*service.Result, error) {
 	first.Mode = prfMode
 	top := first.Hits[:min(PRFChunks, len(first.Hits))]
 	texts := make([]string, 0, len(top))
@@ -234,14 +258,11 @@ func askPRFWords(ctx context.Context, svc *service.Service, tok *store.Token, wo
 	if len(expansion) == 0 {
 		return first, nil
 	}
-	second, err := svc.Search(ctx, tok, &service.Query{Text: text + " " + strings.Join(expansion, " "), Limit: limit, Mode: service.ModeWord, SkipRerank: true})
+	hits, err := words.SearchFTSGrown(ctx, text, expansion, wordFilter(tok), limit)
 	if err != nil {
-		return nil, fmt.Errorf("the search, grown by the terms: %w", err)
+		return nil, fmt.Errorf("the word search, grown by the terms: %w", err)
 	}
-	if second.Mode != ModeFTS {
-		return nil, fmt.Errorf("%w: the words answered as %s, grown by the terms", errLegFellBack, second.Mode)
-	}
-	return &service.Result{Mode: prfMode, Hits: blendPasses(first.Hits, second.Hits, limit)}, nil
+	return &service.Result{Mode: prfMode, Hits: blendPasses(first.Hits, wordHits(hits), limit)}, nil
 }
 
 // blendPasses is the answer of the two passes over their union, by the chunk's place: a hit's score is its

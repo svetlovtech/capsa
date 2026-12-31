@@ -82,6 +82,34 @@ func TestTheDualIndexIsMadeByTheArmAndReadByItsSearchAlone(t *testing.T) {
 	require.Equal(t, before, after, "the arm writes no audit row")
 }
 
+// The grown query asks the word search with terms that stand as the index's words already: a stem the index's
+// normaliser made of a chunk's word finds that chunk, and is not cut again by the normaliser of a query — the text
+// alone is normalised as every word search normalises it. The filter holds as on every search, and no term asks
+// nothing.
+func TestTheGrownQueryAsksTheTermsAsTheIndexMadeThem(t *testing.T) {
+	s, _ := wordsStore(t)
+	ctx := t.Context()
+	s.SetNormalisedWords(true)
+	b, err := s.UpsertBundle(ctx, "kb", "Knowledge", "", "0.3", json.RawMessage(`{}`))
+	require.NoError(t, err)
+	writeNorm(t, s, b, "notes/one", "Storage", "Databases keep the rows of every service")
+	writeNorm(t, s, b, "notes/two", "Archive", "The archive keeps logs")
+	stem := s.IndexWords("databases")[0]
+	require.NotEqual(t, "databases", stem, "the index's word is the stem")
+
+	hits, err := s.SearchFTSGrown(ctx, "logs", []string{stem}, &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 2, "the chunk of the stem, beside the chunk of the text")
+	require.Equal(t, "notes/one", hits[1].Path, "found by the term alone")
+	foreign := store.Filter{BundleID: b.ID, BundleIDs: []string{"another token's bundle"}}
+	hits, err = s.SearchFTSGrown(ctx, "logs", []string{stem}, &foreign, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits, "the restriction holds in the grown query's statement")
+	hits, err = s.SearchFTSGrown(ctx, "logs", nil, &store.Filter{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits, "no term asks nothing")
+}
+
 // The dual index is brought to the pair the options name, as the word search's own is at a start: one made by a store
 // at a pair is kept by a store at the same pair, built again by a store at another — it is another index, and its
 // definition names the new pair — and a store opened without a pair leaves it where it stands.

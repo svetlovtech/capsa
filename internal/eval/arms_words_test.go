@@ -22,6 +22,9 @@ func (wordsStub) FillDualWords(context.Context) (int, error) {
 func (wordsStub) SearchFTSDual(context.Context, string, *store.Filter, int) ([]store.Hit, error) {
 	return nil, nil
 }
+func (wordsStub) SearchFTSGrown(context.Context, string, []string, *store.Filter, int) ([]store.Hit, error) {
+	return nil, nil
+}
 func (wordsStub) TermDocs(context.Context, []string) (indexed int, docs map[string]int, err error) {
 	return 0, nil, nil
 }
@@ -74,6 +77,12 @@ type fakeWords struct {
 	ensured  int
 	filled   int
 	refusing error
+	// norm, when set, is the normaliser by the text; else words is every text's.
+	norm func(string) []string
+	// grown keeps the grown query as it was asked: the text, the terms and the filter.
+	grownText  string
+	grownTerms []string
+	grown      *store.Filter
 }
 
 func (f *fakeWords) EnsureDualWords(context.Context) error {
@@ -87,10 +96,19 @@ func (f *fakeWords) FillDualWords(context.Context) (int, error) {
 func (f *fakeWords) SearchFTSDual(context.Context, string, *store.Filter, int) ([]store.Hit, error) {
 	return f.hits, f.refusing
 }
+func (f *fakeWords) SearchFTSGrown(_ context.Context, text string, terms []string, filter *store.Filter, _ int) ([]store.Hit, error) {
+	f.grownText, f.grownTerms, f.grown = text, terms, filter
+	return f.hits, f.refusing
+}
 func (f *fakeWords) TermDocs(context.Context, []string) (int, map[string]int, error) {
 	return f.indexed, f.docs, f.refusing
 }
-func (f *fakeWords) IndexWords(string) []string { return f.words }
+func (f *fakeWords) IndexWords(text string) []string {
+	if f.norm != nil {
+		return f.norm(text)
+	}
+	return f.words
+}
 
 // walkOf is a WordsOf over the databases given, in their order; the walk is counted.
 func walkOf(databases ...*fakeWords) (WordsOf, *int) {
@@ -104,6 +122,31 @@ func walkOf(databases ...*fakeWords) (WordsOf, *int) {
 		}
 		return nil
 	}, walks
+}
+
+// The second pass asks the store with the terms as the index's normaliser made them — apart from the text, which
+// alone is normalised again — under the first pass's filter, and its answer is blended with the first pass's.
+func TestTheSecondPassAsksTheTermsAsTheIndexMadeThem(t *testing.T) {
+	w := &fakeWords{indexed: 20, docs: map[string]int{"databas": 1},
+		norm: func(text string) []string {
+			if text == "where are the rows kept" {
+				return []string{"row"}
+			}
+			return []string{"databas"}
+		},
+		hits: []store.Hit{{Path: "notes/one", Score: 4}},
+	}
+	tok := &store.Token{BundleIDs: []string{"the-corpus"}}
+	first := &service.Result{Mode: ModeFTS, Hits: []service.Hit{{Path: "notes/one", Score: 2}, {Path: "notes/two", Score: 1}}}
+	res, err := growWords(t.Context(), w, tok, "where are the rows kept", first, 5)
+	require.NoError(t, err)
+	assert.Equal(t, "where are the rows kept", w.grownText, "the text, apart from the terms")
+	assert.Equal(t, []string{"databas"}, w.grownTerms, "the index's word, never normalised again")
+	require.NotNil(t, w.grown)
+	assert.Equal(t, []string{"the-corpus"}, w.grown.BundleIDs, "the first pass's filter")
+	assert.Equal(t, prfMode, res.Mode)
+	require.Len(t, res.Hits, 2)
+	assert.Equal(t, 2+prfSecondWeight*4, float64(res.Hits[0].Score), "a hit of both passes carries both scores")
 }
 
 // The arms' door over several databases: the dual index is made and filled on each, a question is asked on each and
