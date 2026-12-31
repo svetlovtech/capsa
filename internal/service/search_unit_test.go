@@ -10,11 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The search holds what its twenty methods read, and never the service: the type search is declared once and no
+// The search holds what its twenty-two methods read, and never the service: the type search is declared once and no
 // field of it is *Service, no body of its five files names a value svc, and each of the eight calls that cross into
 // another family is read on a field whose type is an interface of that one method — the six declared in the files
-// beside the body that reads each, and the tokens' bundleResolver, reused — in the twenty methods; the one method of
-// queryVector, whose parameter is the search's too, is pinned apart (TestQueryVectorTakesTheSearch). Twenty methods
+// beside the body that reads each, and the tokens' bundleResolver, reused — in the twenty-two methods; the one method of
+// queryVector, whose parameter is the search's too, is pinned apart (TestQueryVectorTakesTheSearch). Twenty-two methods
 // stand on *search, and on *Service the one forwarder alone: the walk over every base and the statistics' refresh
 // stand in walk.go. This is a unit test: it reads the source and starts no server. The five files are named and each
 // is asserted parsed, so a guard on an empty set would not pass.
@@ -60,7 +60,10 @@ func TestTheSearchHoldsWhatItReads(t *testing.T) {
 		"vectorIdentity": 1, "shownCounter": 1, "searchCounter": 1}, interfaces, "the seven interfaces, each declared once")
 	assert.Equal(t, map[string]int{"bundle": 1, "embedProvider": 2, "storesOfEveryBase": 1, "holdRows": 2, "holdStore": 1,
 		"chunkIdentity": 2, "countShown": 1, "countSearch": 1}, throughField, "each call that crosses is read on the field of its interface")
-	assert.Equal(t, map[string]int{search: 21}, methods, "the search's twenty-one methods on the search")
+	// Twenty-two: the reranker's cache added rerankOrdered — the ordered answer made of scores — beside
+	// rerank, the ask; the cache stores scores, so making the answer is a step of its own. The count is the
+	// pin: a method added without a pin is seen here.
+	assert.Equal(t, map[string]int{search: 22}, methods, "the search's twenty-two methods on the search")
 	assert.Equal(t, map[string]bool{"Search": true}, onService, "on the service, in the five files: the one forwarder alone")
 
 	// New makes the search and feeds it the service behind its eight interfaces: the settings as New normalized them.
