@@ -30,6 +30,7 @@
 
 ### Fixed
 
+- **service** — a member's mint under a name a live token of another account or of the installation holds answers a neutral conflict — «that name cannot be used», the name in no text — where the reason echoed the name and said it was taken: the token routes show an account its own tokens alone (`ListTokensAs`), and the exact reason let a `user`-role session on `POST /api/admin/tokens` learn which token names are live across the installation, name by name. An administrator's session, a bearer of the admin scope and the command line keep the exact reason.
 - **service** — the warm-up of the queries' vectors goes in chunks of the client's batch through the provider's breaker: a chunk the provider answered stands in the cache before the next is asked, so a failed chunk costs the chunks before it no second call at the next tick — before, one refusal past the first batch discarded the batches answered and asked for them again; and a breaker standing open is read by the warm-up as by every path that asks the provider — nothing is sent inside its pause, and the warm-up's verdict is recorded.
 - **worker** — the warm-up's pass refuses a file that is not a regular one before it reads it: a FIFO with no writer held the read past the pass's bound and stopped the ticks behind it; a symlink to a regular file stands.
 - **docs** — `CAPSA_WARM_QUERIES_FILE` is documented in the setup skill beside the other embeddings settings, as the rules of the repository ask of every setting.

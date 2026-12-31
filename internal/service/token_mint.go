@@ -141,7 +141,7 @@ func (t *tokens) mintForAccount(ctx context.Context, minter *store.Session, acto
 			&store.AuditRow{Actor: actor, Action: store.ActionTokenCreate, Extra: extra})
 	})
 	if err != nil {
-		return "", nil, mintRefused(m.req.name, err)
+		return "", nil, mintRefused(m.req.name, err, minter)
 	}
 	tok.UserLogin = m.acc.Login
 	tok, err = t.attachWebhook(ctx, actor, tok, m.req.webhook)
