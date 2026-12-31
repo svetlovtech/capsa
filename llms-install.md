@@ -93,7 +93,7 @@ It becomes bundle `kb`, stored in the database. `pending_chunks` reaches 0 once 
 - `memory_whoami` (any token): its scopes.
 - `memory_start` (`read`): session start.
 - `memory_store` (`write`): stores; warns of near-duplicates; refuses lint errors.
-- `memory_edit` (`write`): edits one section.
+- `memory_edit` (`write`): edits sections or batches.
 - `memory_deprecate` (`write`): retires a concept.
 - `memory_restore` (`write`): back from the trash.
 - `memory_move` (`write`): renames a document, links carried.
