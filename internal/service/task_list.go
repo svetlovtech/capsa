@@ -295,7 +295,7 @@ func (s *Service) CountTasks(ctx context.Context, tok *store.Token, slug string,
 }
 
 // tasksOfScope is CountTasks over a bundle the caller opened: its rows read with every status, and counted.
-func (s *Service) tasksOfScope(ctx context.Context, b *store.Bundle, repo store.Listings, in TaskFilter) (*TaskCounts, error) {
+func (s *Service) tasksOfScope(ctx context.Context, b *store.Bundle, repo store.Listings, in TaskFilter) (*TaskCounts, error) { //nolint:gocritic // hugeParam: a TaskFilter by value: the question asked, never a state to change
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned,
 	})
