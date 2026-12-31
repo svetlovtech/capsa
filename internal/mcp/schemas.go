@@ -62,11 +62,17 @@ const searchSchema = `{
     "generated_after": {"type": "string", "description": "Frontmatter generated.at at or after: the document's own date, not the store's; the shapes of created_after. No stamp: left out"},
     "generated_before": {"type": "string", "description": "generated.at at or before; the same two shapes"},
     "where": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 256}, "maxProperties": 16, "description": "Only concepts whose frontmatter carries every key with this scalar value, e.g. {\"status\": \"active\"}; a non-scalar value never matches"},
-    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated", "bytes"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: path, title, heading, score, snippet, and bundle when none is given. text: the passage; path and score: the search-then-get pattern; bytes: the content's size, as memory_get's content_bytes"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version", "snippet", "links", "tags", "updated", "bytes"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of each hit; absent: path, title, heading, score, snippet, and bundle when none is given. text: the passage; path and score: the search-then-get pattern; bytes: the content's size, as memory_get's content_bytes"},
+    "open": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Opens the first n hits in this answer: each document under documents, from its start, and opened on its hit. 0, the default: none"},
+    "open_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "Bytes of each opened document; default 4000. A longer one carries truncated and next_offset, as memory_get answers them"}
   },
   "required": ["query"],
   "additionalProperties": false
 }`
+
+// openSchemaProperties are memory_search's two that memory_context does not take: they shape the answer, they
+// choose nothing.
+var openSchemaProperties = []string{"open", "open_bytes"}
 
 // asSearch is one of memory_search's choosing properties as another tool carries it: the search's property, its
 // bounds whole, its description a pointer — the full text stands in memory_search's alone, and is not repeated.
@@ -102,6 +108,9 @@ func contextSchema() json.RawMessage {
 	}
 	delete(search.Properties, "limit")
 	search.Properties["fields"] = packFields
+	for _, name := range openSchemaProperties {
+		delete(search.Properties, name)
+	}
 	maps.Copy(search.Properties, packProperties)
 	raw, err := json.Marshal(struct {
 		Type                 string                     `json:"type"`
