@@ -3,6 +3,7 @@ package storetest
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,5 +98,19 @@ func Acronyms(t *testing.T, newStore factory) {
 
 		_, err = r.PutAcronyms(ctx, "no-such-bundle", "p.md", p.Version, []store.AcronymPair{{Acronym: "api", LongForm: "x"}})
 		require.True(t, errors.Is(err, store.ErrNotFound), "a bundle that does not stand has no concept: unknown, as a missing row")
+
+		// A concept purged for good takes its rows with it: they hang under the bundle, and a concept written at the
+		// path later would answer them.
+		_, err = r.TrashConcept(ctx, a.ID, "p.md", store.WriteOptions{ExpectedVersion: newer.Version},
+			store.AuditRow{Actor: "admin:ada", Action: store.ActionConceptDelete})
+		require.NoError(t, err)
+		gone, held, more, err := r.PurgeTrash(ctx, time.Now().Add(time.Hour), 10, store.AuditRow{Actor: "worker", Action: store.ActionConceptPurge})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), gone)
+		assert.Zero(t, held)
+		assert.False(t, more)
+		rows, err := r.CountBaseRows(ctx, a.ID)
+		require.NoError(t, err)
+		assert.Zero(t, rows["acronyms"], "the purged concept's pairs are gone")
 	})
 }
