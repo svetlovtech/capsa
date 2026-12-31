@@ -282,6 +282,14 @@ The gold files belong to the corpus imported under `--slug`, which may differ fr
 capsa eval run --mode fts --corpus <a bundle> --questions <a file> --arm dual-token,prf-words
 ```
 
+## The arm of the acronyms, landed and not yet measured (2026-12-31)
+
+**Landed, nothing moved.** The hypothesis E03: a question and a document name one thing differently — the acronym in one, the long form in the other. A table `acronyms` holds each bundle's pairs, read out of the concepts' text at an import by the two Schwartz–Hearst patterns — `Long Form (ACRO)` and `ACRO (Long Form)` — with no model in it, in the import's own sequence; `capsa index` makes it for a bundle imported before. An acronym is two to six capital letters; a long form has as many words at least as the acronym has letters and digits and at most the lesser of twice as many and five more, its initials spelling the acronym in order over the function words between. `--arm acronyms` asks the search as the run's mode names it, with the question grown by the long form's words of each acronym-shaped term the table knows — the acronym kept, the table read under the token's restriction by base as on every read; a question the table grows nothing is answered as the search answers it. **No figure stands here**: the row of the arm is asked of the stand and written here with its day; until then no search of the product reads the table.
+
+```bash
+capsa eval run --corpus <a bundle> --questions <a file> --arm acronyms
+```
+
 ## The vector index over halfvec at 2,048 dimensions (2026-12-30)
 
 **The engine's figure, not the product's.** Above 2,000 dimensions the store builds the vector index over `embedding::halfvec(n)` — pgvector's index takes up to 2,000 dimensions over `vector` and 4,000 over `halfvec` — so the candidates come in half precision's order and the page is the index's ([postgresql.md](postgresql.md), the row of `chunks_by_vector`). What that costs in recall was asked of the engine alone, on a throwaway server: no bundle, no chunk and no model — one table of one vector column, and the store's statement as it stood that day: the order's expression over the vector as it stands, the three settings of the search's transaction, the page of ten. It is not a figure of the product on a corpus, and it is not set against the SciFact rows above.
