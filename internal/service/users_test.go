@@ -11,6 +11,8 @@ import (
 	"go/printer"
 	gotoken "go/token" // the package has its `token`: a credential of the tests
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -174,7 +176,7 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		require.True(t, spentKeys(th, loginKeys("also;invalid", "10.0.0.1")...), "every name that cannot sign in shares the count")
 		require.False(t, spentKeys(th, loginKey(fixtureAlice)), "a name that could sign in is a key of its own")
 	})
-	t.Run("at the cap no new key enters, the keys there still count", func(t *testing.T) {
+	t.Run("at the cap the map takes no new key, and a key outside it is refused", func(t *testing.T) {
 		th, clock := newTh()
 		in := "login:fill-" + time.Duration(7).String()
 		for i := range throttleCap {
@@ -182,8 +184,8 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		}
 		require.Equal(t, throttleCap, th.size())
 		th.fail("login:beyond")
-		require.Equal(t, throttleCap, th.size(), "the map stops at its cap")
-		require.False(t, spentKeys(th, "login:beyond"), "a key that could not enter counts nothing")
+		require.Equal(t, throttleCap, th.size(), "the map stops at its cap: the key outside it is counted nowhere")
+		require.True(t, spentKeys(th, "login:beyond"), "and is refused while the map is full: not forgotten")
 		for range loginFailures - 1 {
 			th.fail(in)
 		}
@@ -192,6 +194,29 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		th.fail("login:after")
 		require.Equal(t, 1, th.size(), "the windows that ended were swept, and the key went in")
 	})
+	t.Run("a name and a peer outside a full map are refused, before they fail and after", func(t *testing.T) {
+		th, clock := newTh()
+		fillTheCap(th)
+		require.Equal(t, throttleCap, th.size())
+		in := "login:fill-" + time.Duration(7).String()
+		// A caller whose login and whose peer are both outside the map — one that filled it, and turns
+		// to a name of the installation — is refused before it has failed once: by the two together, by
+		// the login alone, by the peer alone, and by the peer of a login that is in.
+		require.True(t, spentKeys(th, "login:beyond", "peer:10.0.0.9"))
+		require.True(t, spentKeys(th, "login:beyond"), "by its login alone")
+		require.True(t, spentKeys(th, "peer:10.0.0.9"), "by its peer alone")
+		require.True(t, spentKeys(th, in, "peer:10.0.0.9"), "a login that is in the map, from a peer that is not")
+		require.False(t, spentKeys(th, in), "a key that is in still counts")
+		// Its failures change nothing: it is refused after them as before.
+		for range loginFailures {
+			th.fail("login:beyond", "peer:10.0.0.9")
+		}
+		require.True(t, spentKeys(th, "login:beyond", "peer:10.0.0.9"), "after its failures")
+		// The windows end: the map is full no longer, and the caller is refused no more — the ended
+		// windows are swept before the question, or the refusal would outlive the minute.
+		clock.at = clock.at.Add(loginWindow)
+		require.False(t, spentKeys(th, "login:beyond", "peer:10.0.0.9"), "the windows ended")
+	})
 }
 
 // spentKeys asks the throttle whether the keys are refused: the first answer alone, for the tests that
@@ -199,6 +224,16 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 func spentKeys(th *loginThrottle, keys ...string) bool {
 	spent, _ := th.refused(keys...)
 	return spent
+}
+
+// fillTheCap fills the throttle's map to its cap with live keys, in one call: a failure a key at one
+// instant, which leaves the map as one-by-one failures leave it.
+func fillTheCap(th *loginThrottle) {
+	keys := make([]string, 0, throttleCap)
+	for i := range throttleCap {
+		keys = append(keys, "login:fill-"+time.Duration(i).String())
+	}
+	th.fail(keys...)
 }
 
 // The first refusal of a window: the login writes its audit row of the reason throttled on it alone.
@@ -298,6 +333,25 @@ func TestLoginThrottleAnswersTheFirstRefusalOfAWindow(t *testing.T) {
 		_, first = th.refused("login:old")
 		require.True(t, first, "the window that began after the sweep is a new one")
 	})
+	t.Run("a refusal by the full map is one row a minute, by no key of its own", func(t *testing.T) {
+		th, clock := newTh()
+		fillTheCap(th)
+		spent, first := th.refused("login:beyond", "peer:10.0.0.9")
+		require.True(t, spent)
+		require.True(t, first, "the first refusal while the map is full writes its row")
+		for _, keys := range [][]string{{"login:beyond", "peer:10.0.0.9"}, {"login:another", "peer:10.0.0.10"}, {"peer:10.0.0.9"}, {"login:beyond"}} {
+			spent, first = th.refused(keys...)
+			require.True(t, spent, "%v is refused", keys)
+			require.False(t, first, "%v inside the minute: the row was written, and it is no key's own", keys)
+		}
+		// A minute on, the map full again: the refusal writes its row again.
+		clock.at = clock.at.Add(loginWindow)
+		fillTheCap(th)
+		require.Equal(t, throttleCap, th.size())
+		spent, first = th.refused("login:beyond", "peer:10.0.0.9")
+		require.True(t, spent)
+		require.True(t, first, "a new minute writes its row")
+	})
 }
 func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
 	svc, _ := newService(t, nil)
@@ -388,6 +442,63 @@ func TestAThrottledLoginWritesOneAuditRowAWindow(t *testing.T) {
 	}
 	refused(fixtureAlice, "10.0.0.1")
 	require.Equal(t, []string{"10.0.0.1", "10.0.0.2", "10.0.0.1"}, throttledPeers(), "the first refusal of a new window writes again")
+}
+
+// A login whose name or whose peer is outside a full count is refused with the right password, and its
+// refusals are one audit row a minute while the count is full: the row of the reason `throttled`, with the
+// peer, as a key's first refusal writes it. The windows end and the login goes through.
+func TestALoginOutsideAFullCountIsRefusedAndWritesOneRowAMinute(t *testing.T) {
+	svc, _ := newService(t, nil)
+	addUser(t, svc, fixtureAlice)
+	clock := throttled(t, svc)
+	ctx := context.Background()
+	throttledPeers := func() (peers []string) {
+		t.Helper()
+		for _, row := range recentRows(t, svc.repo, 20) {
+			var d struct {
+				Reason string `json:"reason"`
+				Peer   string `json:"peer"`
+			}
+			require.NoError(t, json.Unmarshal(row.Detail, &d))
+			if d.Reason == "throttled" {
+				peers = append(peers, d.Peer)
+			}
+		}
+		return peers // newest first
+	}
+	fillTheCap(svc.console.throttle)
+	_, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	require.ErrorIs(t, err, ErrLoginThrottled, "the right password, a name and a peer outside the count: refused")
+	require.Equal(t, []string{"10.0.0.1"}, throttledPeers(), "the refusal writes its row")
+	for _, call := range []struct{ login, password string }{{fixtureAlice, testPassword}, {"bob", "wrong password"}, {fixtureAlice, "wrong password"}} {
+		_, _, err := svc.console.Login(ctx, call.login, call.password, "10.0.0.2")
+		require.ErrorIs(t, err, ErrLoginThrottled, "%s from another peer outside the count", call.login)
+	}
+	require.Equal(t, []string{"10.0.0.1"}, throttledPeers(), "one row a minute while the count is full, whoever is refused")
+	// The windows end: the count is full no longer, and the login goes through.
+	clock.at = clock.at.Add(loginWindow)
+	token, _, err := svc.console.Login(ctx, fixtureAlice, testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	rows := recentRows(t, svc.repo, 20)
+	assertNoPassword(t, rows, token, testPassword, "wrong password")
+}
+
+// SECURITY.md counts the throttle's keys as the code holds them, and says of a full count what the
+// throttle's tests hold. Files alone: no server.
+func TestSecurityPageCountsTheThrottle(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "SECURITY.md"))
+	require.NoError(t, err)
+	_, rest, found := strings.Cut(string(raw), "- **The sign-in is throttled.** ")
+	require.True(t, found, "SECURITY.md: the bullet of the sign-in's throttle")
+	bullet, _, _ := strings.Cut(rest, "\n- ")
+	bullet = strings.Join(strings.Fields(bullet), " ")
+	_, after, found := strings.Cut(bullet, "The count holds ")
+	require.True(t, found, "SECURITY.md: the count of the throttle's keys")
+	said, _, _ := strings.Cut(after, " names and peers at most")
+	counted, err := strconv.Atoi(strings.ReplaceAll(said, ",", ""))
+	require.NoError(t, err, "SECURITY.md counts the throttle's keys with a number, not %q", said)
+	require.Equal(t, throttleCap, counted, "SECURITY.md counts the throttle's keys as the code holds them")
+	require.Contains(t, bullet, "it fails closed", "SECURITY.md says of the count that it fails closed")
 }
 
 func TestLoginSessionAndLogout(t *testing.T) {
