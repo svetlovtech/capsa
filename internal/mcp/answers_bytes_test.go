@@ -178,6 +178,7 @@ func answersLive(t *testing.T, f *fixture) []answerCall {
 	call(r, toolMemoryWhoami, `{}`)
 	call(r, toolMemorySearch, `{"bundle":"ops","query":"alpha"}`)
 	call(r, toolMemoryContext, `{"bundle":"ops","query":"rollback"}`)
+	call(r, toolMemoryRead, `{"bundle":"ops","paths":["runbooks/restore","notes/b"],"query":"backup"}`)
 	call(r, toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)
 	call(r, toolMemoryGet, `{"bundle":"ops","paths":["notes/a","notes/b","notes/c","notes/old","notes/restore-old"]}`)
 	call(r, toolMemoryLinks, `{"bundle":"ops","path":"notes/a"}`)

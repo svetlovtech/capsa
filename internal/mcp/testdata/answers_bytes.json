@@ -3,6 +3,7 @@
     {"tool": "memory_whoami", "call": "{}", "bytes": 163},
     {"tool": "memory_search", "call": "{\"bundle\":\"ops\",\"query\":\"alpha\"}", "bytes": 1180},
     {"tool": "memory_context", "call": "{\"bundle\":\"ops\",\"query\":\"rollback\"}", "bytes": 3680},
+    {"tool": "memory_read", "call": "{\"bundle\":\"ops\",\"paths\":[\"runbooks/restore\",\"notes/b\"],\"query\":\"backup\"}", "bytes": 1101},
     {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"path\":\"runbooks/restore\"}", "bytes": 520},
     {"tool": "memory_get", "call": "{\"bundle\":\"ops\",\"paths\":[\"notes/a\",\"notes/b\",\"notes/c\",\"notes/old\",\"notes/restore-old\"]}", "bytes": 8789},
     {"tool": "memory_links", "call": "{\"bundle\":\"ops\",\"path\":\"notes/a\"}", "bytes": 147},
@@ -18,11 +19,11 @@
     {"tool": "okf_lint", "call": "{\"bundle\":\"ops\"}", "bytes": 5951},
     {"tool": "memory_health", "call": "{\"bundle\":\"ops\"}", "bytes": 1507},
     {"tool": "task_create", "call": "{\"bundle\":\"ops\",\"title\":\"Write the changelog\",\"body\":\"1. List the changes\\n\"}", "bytes": 109},
-    {"tool": "task_list", "call": "{\"bundle\":\"ops\"}", "bytes": 184},
+    {"tool": "task_list", "call": "{\"bundle\":\"ops\"}", "bytes": 252},
     {"tool": "task_claim", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\"}", "bytes": 413},
     {"tool": "task_note", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"text\":\"Halfway.\"}", "bytes": 145},
     {"tool": "task_update", "call": "{\"bundle\":\"ops\",\"path\":\"tasks/write-the-changelog\",\"action\":\"complete\"}", "bytes": 79},
-    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2073},
-    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4081}
+    {"tool": "memory_list", "call": "{\"bundle\":\"ops\"}", "bytes": 2072},
+    {"tool": "memory_changes", "call": "{\"bundle\":\"ops\",\"since\":0}", "bytes": 4083}
   ]
 }
