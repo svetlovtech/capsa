@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The keys a hit, a slim row and a listing row share by name alone.
@@ -196,6 +197,42 @@ type Output struct {
 	// QueryRunes is how many characters the query had when it was over the bound and was cut to
 	// its first MaxQueryRunes before the search; absent when it was searched whole.
 	QueryRunes int `json:"query_runes,omitempty" jsonschema:"how many characters the query had when it was over the server's bound and was searched as its first ones; absent when it was searched whole"`
+	// Facets are the candidates counted by their type and by the first folder of their path, over the first two
+	// hundred of the order after the filters: where the answer lives, read before a second call narrows to it.
+	// Present when the search asked for them.
+	Facets *service.Facets `json:"facets,omitempty" jsonschema:"the candidates counted by their type and by the first folder of their path, over the first two hundred of the order after the filters; present when facets was true"`
+	// NearPrefixes is the hint of a path_prefix no path starts with: the folders of the bundle nearest to it,
+	// at most three, each with the number of concepts under it — identifiers and counts alone. Absent when the
+	// prefix was left out, when a path starts with it, and when the search named no bundle: its hits may span
+	// bundles then, and no one trie is theirs. The prefix is the call's, so in an answer of several queries the
+	// hint stands once, here, and in no group.
+	NearPrefixes []store.NearPrefix `json:"near_prefixes,omitempty"`
+	// Groups is the answer of several queries in one call, one a query, in their order. Then Hits is empty and each
+	// group carries what one search's answer carries. Present when the call gave queries.
+	Groups []Group `json:"groups,omitempty" jsonschema:"the answer of several queries, one a query, in their order; present when the call gave queries — then hits is empty and each group carries what one search's answer carries"`
+}
+
+// Group is one query's answer inside a call of several queries: what Output carries of one search, and the
+// query it answers.
+type Group struct {
+	Query         string          `json:"query"`
+	Mode          string          `json:"mode"`
+	Hits          []Hit           `json:"hits"`
+	LowConfidence bool            `json:"low_confidence"`
+	Fallback      string          `json:"fallback_reason,omitempty"`
+	Similar       string          `json:"fallback,omitempty"`
+	Reranker      string          `json:"reranker,omitempty"`
+	Truncated     bool            `json:"truncated,omitempty"`
+	HitsDropped   int             `json:"hits_dropped,omitempty"`
+	Filtered      int             `json:"filtered,omitempty"`
+	QueryRunes    int             `json:"query_runes,omitempty"`
+	Facets        *service.Facets `json:"facets,omitempty"`
+}
+
+// GroupOf is one search's answer as a group carries it: the query beside what the answer holds.
+func GroupOf(query string, o *Output) Group {
+	return Group{Query: query, Mode: o.Mode, Hits: o.Hits, LowConfidence: o.LowConfidence, Fallback: o.Fallback, Similar: o.Similar,
+		Reranker: o.Reranker, Truncated: o.Truncated, HitsDropped: o.HitsDropped, Filtered: o.Filtered, QueryRunes: o.QueryRunes, Facets: o.Facets}
 }
 
 // Answer is a search's answer as memory_search shapes it, before any byte
@@ -210,7 +247,7 @@ type Output struct {
 // console's copy of what the agent gets is made by it too: one shaping, two
 // doors.
 func Answer(r *service.Result, fields []string, bundle string) Output {
-	out := Output{Mode: r.Mode, Hits: make([]Hit, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes}
+	out := Output{Mode: r.Mode, Hits: make([]Hit, 0, len(r.Hits)), LowConfidence: r.LowConfidence, Fallback: r.Fallback, Similar: r.Similar, Reranker: r.Reranker, Filtered: r.Filtered, QueryRunes: r.QueryRunes, Facets: r.Facets}
 	var keep map[string]bool
 	switch {
 	case r.Similar != "":

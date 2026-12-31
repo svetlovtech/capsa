@@ -43,7 +43,9 @@ const (
 const searchSchema = `{
   "type": "object",
   "properties": {
-    "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192"},
+    "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192. One query, or queries for several in one call"},
+    "queries": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 5, "description": "Several queries in one call, 1 to 5: the other arguments apply to each, and groups answers one a query, in their order, within one byte budget — the last hits of the last groups go first. Never with query"},
+    "facets": {"type": "boolean", "description": "Also answer facets: the candidates counted by type and by the first folder of the path, over the first 200 of the order after the filters — where the answer lives before a second call"},
     "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
@@ -66,7 +68,7 @@ const searchSchema = `{
     "open": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Opens the first n hits in this answer: each document under documents, from its start, and opened on its hit. 0, the default: none"},
     "open_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "Bytes of each opened document; default 4000. A longer one carries truncated and next_offset, as memory_get answers them"}
   },
-  "required": ["query"],
+  "anyOf": [{"required": ["query"]}, {"required": ["queries"]}],
   "additionalProperties": false
 }`
 
@@ -108,10 +110,16 @@ func contextSchema() json.RawMessage {
 	}
 	delete(search.Properties, "limit")
 	search.Properties["fields"] = packFields
+	// The listing's own and the opening's own: facets, several queries and the open pair are
+	// memory_search's, not the pack's.
+	delete(search.Properties, "facets")
+	delete(search.Properties, "queries")
 	for _, name := range openSchemaProperties {
 		delete(search.Properties, name)
 	}
 	maps.Copy(search.Properties, packProperties)
+	// The pack takes one query: memory_search's schema leaves query to the handler, which reads queries too.
+	search.Required = []string{"query"}
 	raw, err := json.Marshal(struct {
 		Type                 string                     `json:"type"`
 		Properties           map[string]json.RawMessage `json:"properties"`
@@ -181,7 +189,10 @@ const getSchema = `{
     "sections": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 20, "description": "Headings in place of section: under documents, one entry per heading as path with section answers"},
     "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "section": {"type": "string", "minLength": 1, "description": "` + descSection + `"}, "offset": {"type": "integer", "minimum": 0, "description": "` + descOffset + `"}, "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes of this item"}}, "required": ["path"], "additionalProperties": false}, "description": "In place of path, a mixed batch, e.g. [{path: runbooks/restore, section: Rollback}, {path: runbooks/rollback, limit: 800}]: under documents, one entry per item as path with its section, offset and limit answers it, one that cannot be read with error; those the byte budget left whole out come back under next_items. Takes neither path, paths, sections nor offset and limit of its own"},
     "frontmatter": {"type": "boolean", "description": "false: the body alone, the frontmatter block left out, under path, title, status and version"},
-    "keys": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "stale_after", "superseded_by", "version", "tags", "neighbors", "reads", "near"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of the answer that stay, as fields names a search hit's; path, status and version always stay"}
+    "keys": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "stale_after", "superseded_by", "version", "tags", "neighbors", "reads", "near"]}, "uniqueItems": true, "minItems": 1, "description": "Keys of the answer that stay, as fields names a search hit's; path, status and version always stay"},
+    "prefix": {"type": "string", "minLength": 1, "description": "In place of path: the whole files under a path prefix, in path order, under documents — as many as the byte budget holds; has_more says the folder goes on and next_cursor is the next call's cursor. A task is answered as any concept. Takes neither section, near, outline, version, offset nor limit"},
+    "cursor": {"type": "string", "description": "` + descCursor + ` — one a call with prefix answered"},
+    "include_deprecated": {"type": "boolean", "description": "With prefix: deprecated concepts and tasks too; default false"}
   },
   "required": ["bundle"],
   "additionalProperties": false

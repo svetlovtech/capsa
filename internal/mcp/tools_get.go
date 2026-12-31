@@ -53,6 +53,13 @@ type getInput struct {
 	// version always stay, and the content with them. Empty: every key — or, with Frontmatter false, the thin
 	// form: those three and title.
 	Keys []string `json:"keys"`
+	// Prefix stands for path: the whole files under a path prefix, in path order, a page of the byte
+	// budget — the stream a folder is read by. Cursor continues it: the previous page's next_cursor.
+	// IncludeDeprecated says whether deprecated concepts — and tasks, never current knowledge — are
+	// in the stream.
+	Prefix            string `json:"prefix"`
+	Cursor            string `json:"cursor"`
+	IncludeDeprecated bool   `json:"include_deprecated"`
 }
 
 // bodyOnly says whether the call asks for the body alone: frontmatter false.
@@ -235,6 +242,11 @@ type getOutput struct {
 	// NextItems stands beside Dropped for items alone: the entries the byte budget left out, as they
 	// were asked, in their order — the items of the call that goes on. Absent when every entry stands.
 	NextItems []getItem `json:"next_items,omitzero"`
+	// NextCursor is where a folder's page goes on — the prefix's stream alone — and HasMore says the
+	// folder goes on: concepts stand after the last document answered. Absent on a last page; a
+	// prefix with nothing under it answers an empty documents and neither.
+	NextCursor string `json:"next_cursor,omitzero"`
+	HasMore    bool   `json:"has_more,omitzero"`
 }
 
 // getBody is getOutput without the projection, as its type declares it.
@@ -244,17 +256,19 @@ type getBody struct {
 	Dropped      int              `json:"dropped,omitzero"`
 	DroppedPaths []string         `json:"dropped_paths,omitzero"`
 	NextItems    []getItem        `json:"next_items,omitzero"`
+	NextCursor   string           `json:"next_cursor,omitzero"`
+	HasMore      bool             `json:"has_more,omitzero"`
 }
 
 // getKeys are the answer's keys: the concept's, then the list's own.
-var getKeys = slices.Concat(conceptKeys, []string{"documents", "dropped", "dropped_paths", "next_items"})
+var getKeys = slices.Concat(conceptKeys, []string{"documents", "dropped", "dropped_paths", "next_items", "next_cursor", "has_more"})
 
 // MarshalJSON is the whole answer, or — for one document under keys — only the keys that stay. The method is
 // the type's own, not the embedded concept's: a list answers its documents and its dropped keys whatever a
 // document keeps.
 func (o getOutput) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value receiver: json.Marshal must find it on a value
 	return project(getBody{conceptBody: conceptBody(o.conceptOutput), Documents: o.Documents, Dropped: o.Dropped, DroppedPaths: o.DroppedPaths,
-		NextItems: o.NextItems}, getKeys, o.kept())
+		NextItems: o.NextItems, NextCursor: o.NextCursor, HasMore: o.HasMore}, getKeys, o.kept())
 }
 
 // documentOutput is one entry of the list. A document stands as one call with path answers it — every
@@ -336,8 +350,9 @@ func viewOf(v *service.ConceptView) conceptOutput {
 		Version: v.Version, Content: v.Content, Neighbors: neighbors, Reads: v.Reads}
 }
 
-// get reads one document, or several when paths or sections are asked: each through the one reader of a
-// document, each entry what one call answers, the list held by the byte budget in the order asked.
+// get reads one document, or several when paths or sections are asked — each through the one reader of a
+// document, each entry what one call answers, the list held by the byte budget in the order asked — or a
+// folder, when a prefix is: getFolder.
 func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput) (*gomcp.CallToolResult, getOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out getOutput
 	tok, res := s.require(ctx, store.ScopeRead)
@@ -363,6 +378,10 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 		list, res := s.getMany(ctx, tok, &in)
 		return res, list, nil
 	}
+	if in.Prefix != "" {
+		folder, res := s.getFolder(ctx, tok, &in)
+		return res, folder, nil
+	}
 	d, res, _ := s.readDocument(ctx, tok, &in, false)
 	if res != nil {
 		return res, out, nil
@@ -384,6 +403,14 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // arguments stand.
 func (in *getInput) listRefused() *gomcp.CallToolResult {
 	switch {
+	case in.Prefix != "" && !notBlank(in.Prefix):
+		return invalid("memory_get", "prefix is a path prefix, as notes/ or runbooks")
+	case in.Prefix != "" && (in.Path != "" || len(in.Paths) > 0 || len(in.Sections) > 0 || len(in.Items) > 0):
+		return invalid("memory_get", "prefix stands for path and paths: ask the one or the other")
+	case in.Prefix != "" && (in.Section != "" || in.Near || in.Outline || in.Version > 0 || in.Offset > 0 || in.Limit > 0):
+		return invalid("memory_get", "prefix answers whole files: it takes neither section, near, outline, version, offset nor limit")
+	case in.Cursor != "" && in.Prefix == "":
+		return invalid("memory_get", "cursor continues the page a prefix answered: name that prefix beside it")
 	case len(in.Paths) > 0 && in.Path != "":
 		return invalid("memory_get", "paths stands for path: ask the one or the other")
 	case len(in.Paths) > 0 && in.Section != "":
@@ -408,8 +435,8 @@ func (in *getInput) listRefused() *gomcp.CallToolResult {
 		return invalid("memory_get", "offset and limit are the window of one item: ask them inside the item")
 	case len(in.Sections) > 0 && in.Path == "":
 		return invalid("memory_get", "sections are headings of one document: name it in path")
-	case in.Path == "" && len(in.Paths) == 0 && len(in.Items) == 0:
-		return invalid("memory_get", "path, paths or items names the document: ask one of them")
+	case in.Path == "" && len(in.Paths) == 0 && len(in.Items) == 0 && in.Prefix == "":
+		return invalid("memory_get", "path, paths, items or prefix names the document: ask one of them")
 	case in.Outline && in.itemWindow():
 		return invalid("memory_get", "outline takes neither offset nor limit: the headings under one section are asked with section")
 	}

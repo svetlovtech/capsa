@@ -38,6 +38,10 @@ type listOutput struct {
 	// Slim says each row carries path, type, title, status and version alone: the default page's
 	// projection when it holds more than slimAbove rows.
 	Slim bool `json:"slim,omitempty"`
+	// NearPrefixes is the hint of a prefix no path starts with: the folders of the bundle nearest to it,
+	// at most three, each with the number of concepts under it — identifiers and counts alone. Absent
+	// when the prefix was left out, and when a path starts with it.
+	NearPrefixes []store.NearPrefix `json:"near_prefixes,omitempty"`
 }
 
 // A whole row was the dearest default answer of the catalog (19.3 KB for 100 rows on 120 short
@@ -109,7 +113,16 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if err != nil {
 		return fail("memory_list", err), out, nil
 	}
-	return nil, *listPage(s, &in, page), nil
+	answer := listPage(s, &in, page)
+	// The hint is asked with the prefix the listing read — normalized, as its rows were — and is the answer's last
+	// part: fitted after the page, whole from the end while the answer is over the budget, as the page lost its
+	// rows. A folder's name is never cut.
+	answer.NearPrefixes = fitRows(s, s.nearPrefixes(ctx, tok, in.Bundle, q.Prefix, len(answer.Concepts) == 0), func(near []store.NearPrefix) any {
+		c := *answer
+		c.NearPrefixes = near
+		return &c
+	})
+	return nil, *answer, nil
 }
 
 // readQueryOf is the listing as the store takes it: memory_list's four inputs — the sort, with the path
@@ -145,7 +158,7 @@ func listAfter(in *listInput) (store.ReadCursor, *gomcp.CallToolResult) {
 	if err == nil && c.Sort == "" {
 		c.Sort = string(store.ReadByPath)
 	}
-	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated && c.Listing == "" &&
 		c.Where == whereOf(in.Where) && c.Sort == string(q.Sort) && c.Desc == q.Desc && c.Unopened == q.Unopened && c.Unshown == q.Unshown
 	if !same {
 		return store.ReadCursor{}, invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, sort, order, unopened, unshown, include_deprecated or where); start again without it")
