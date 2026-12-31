@@ -990,3 +990,24 @@ func TestEvalRunJudgesAPassage(t *testing.T) {
 		assert.NotContains(t, string(answers), text)
 	}
 }
+
+// The two arms of the words ride `--mode fts` in one process, each apart: the dual index is made by the run after
+// its import and the word leg's feedback asks the leg twice — a document an arm answers, over the smoke corpus.
+func TestEvalRunUnderTheArmsOfTheWords(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	code, printed := runArgs(t, cmdEval, cmdEvalRun, flagCorpus, smoke, flagQuestions, evalQuestions(t), flagMode, modeFTS,
+		"--arm", "dual-token,prf-words")
+	require.Equal(t, 0, code, printed.stderr)
+	var docs []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(printed.stdout), &docs), printed.stdout)
+	require.Len(t, docs, 2)
+	for i, name := range []string{"dual-token", "prf-words"} {
+		arm, ok := docs[i]["arm"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, name, arm["fusion"], "a document an arm, in the order asked")
+		assert.Equal(t, modeFTS, arm["mode"])
+	}
+}

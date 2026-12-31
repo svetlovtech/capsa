@@ -242,6 +242,9 @@ type Options struct {
 	// Literal, with the substring arm (armSubstring), is where the arm reads
 	// the engine's literal matches from (arms_substr.go). nil: none.
 	Literal Literal
+	// Words, with an arm of the words (arms_words.go), is the store as the arm reads it: the dual index, the
+	// terms' document frequency and the index's normaliser. nil: none — the arm is refused without it.
+	Words Words
 	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
 	// folder share is read for every arm with it or without. nil: none.
 	Shape *Shape
@@ -315,6 +318,9 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	if opts.Baseline != "" {
 		return runBaseline(ctx, svc, opts, rep)
 	}
+	if err := makeDualWords(ctx, opts); err != nil {
+		return nil, err
+	}
 	return runArm(ctx, svc, opts, rep)
 }
 
@@ -351,6 +357,10 @@ func refuseArm(opts *Options) error {
 	// So is the substring arm without the engine's literal lookup.
 	if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) && opts.Literal == nil {
 		return errNoLiteral
+	}
+	// So is an arm of the words without the store's doors.
+	if opts.Arm != nil && IsWordArm(opts.Arm.Fusion) && opts.Words == nil {
+		return errNoWords
 	}
 	// So is a full-context arm with no window to fill.
 	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
@@ -562,7 +572,7 @@ func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Repor
 }
 
 // askOne is one question's search by the arm it is asked of: the substring's,
-// the shape's or the search mode's own.
+// the shape's, the page's, an arm of the words', or the search mode's own.
 func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q *Question, limit int, opts *Options, mode string) (*service.Result, error) {
 	switch {
 	case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
@@ -571,6 +581,10 @@ func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q *Ques
 		return askShape(ctx, svc, tok, *q, limit, opts)
 	case opts.Arm != nil && IsPage(opts.Arm.Fusion):
 		return askPage(ctx, svc, tok, *q, limit, opts)
+	case opts.Arm != nil && opts.Arm.Fusion == ArmDualToken:
+		return askDualToken(ctx, opts.Words, q.Question, limit)
+	case opts.Arm != nil && opts.Arm.Fusion == ArmPRFWords:
+		return askPRFWords(ctx, svc, tok, opts.Words, q.Question, limit)
 	default:
 		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max, opts.Reranker != "", mode)
 	}

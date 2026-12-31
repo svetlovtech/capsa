@@ -353,7 +353,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.BoolVar(&in.restrict, "restrict", false, "ask every search as a token restricted to the bundle --slug names is asked over /mcp: what that bundle's agent sees while other bundles are stored beside it")
 	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
-	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms, eval.PageArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words, the page's arms ride the mode's own answer")
+	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms, eval.PageArms, eval.WordArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words, the page's arms ride the mode's own answer")
 	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
 	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas; use and age are fed by the dev half of the questions")
 	f.BoolVarP(&in.wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
@@ -394,6 +394,8 @@ type evalRun struct {
 	several bool
 	// literal reads the substring arm's matches; nil when no arm needs it.
 	literal eval.Literal
+	// words is the store the arms of the words read; nil when no arm needs it.
+	words eval.Words
 }
 
 // evalRunPrepared refuses what the usage rules out before anything is read or
@@ -427,6 +429,23 @@ func (c *cli) evalRunPrepared(cmd *cobra.Command, in *evalRunFlags) (*evalRun, f
 	var closeLiteral func()
 	if r.literal, closeLiteral, err = c.substringLiteral(cmd, r.fused, in.limit); err != nil {
 		return nil, nil, err
+	}
+	words, closeWords, err := c.wordsDoors(cmd, r.fused)
+	if err != nil {
+		if closeLiteral != nil {
+			closeLiteral()
+		}
+		return nil, nil, err
+	}
+	r.words = words
+	if closeWords != nil {
+		closedLiteral := closeLiteral
+		closeLiteral = func() {
+			if closedLiteral != nil {
+				closedLiteral()
+			}
+			closeWords()
+		}
 	}
 	// Every arm in this one process: a question's vector is made once, and the
 	// import is the first arm's alone.
@@ -550,7 +569,8 @@ func (in *evalRunFlags) checkArms(fused []eval.Fusion) error {
 func wordsOnlyArms(fused []eval.Fusion) bool {
 	return len(fused) > 0 && !slices.ContainsFunc(fused, func(a eval.Fusion) bool {
 		one := []eval.Fusion{a}
-		return !eval.PPRWordsOnly(one) && !eval.SubstringWordsOnly(one) && !eval.ShapeWordsOnly(one) && !eval.PageArmsRideTheMode(one)
+		return !eval.PPRWordsOnly(one) && !eval.SubstringWordsOnly(one) && !eval.ShapeWordsOnly(one) && !eval.PageArmsRideTheMode(one) &&
+			!eval.WordArmsWordsOnly(one)
 	})
 }
 
@@ -661,6 +681,20 @@ func (c *cli) substringLiteral(cmd *cobra.Command, fused []eval.Fusion, limit in
 	return literal, func() { _ = st.Close() }, nil
 }
 
+// wordsDoors opens the store the arms of the words read through: the dual
+// index is made and filled by the run itself, after its import — never by a
+// start. The answered function closes the store; nil when no arm needs it.
+func (c *cli) wordsDoors(cmd *cobra.Command, fused []eval.Fusion) (eval.Words, func(), error) {
+	if !slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsWordArm(a.Fusion) }) {
+		return nil, nil, nil
+	}
+	st, _, _, err := c.openStore(cmd.Context(), &c.cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open the database: %w", err)
+	}
+	return st, func() { _ = st.Close() }, nil
+}
+
 // write asks every arm in this one process; a list prints as a list.
 func (r *evalRun) write(cmd *cobra.Command) error {
 	reps := make([]*eval.Report, 0, max(len(r.fused), len(r.priors)))
@@ -736,7 +770,7 @@ func (r *evalRun) options(noImport bool, a *eval.Fusion, p *eval.Prior, g *eval.
 		Corpus: in.corpus, Questions: r.questions, Slug: r.slug, Mode: in.mode, Limit: in.limit, NoImport: noImport, Wrap: in.wrap,
 		AllowSecrets: in.allowSecrets, Restrict: in.restrict,
 		Actor: "cli:eval", Reranker: r.asked, Version: buildVersion(), Commit: buildCommit(), Configuration: r.recorded, Split: r.split, Gate: g, Arm: a,
-		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Shape: shape, Cases: in.cases,
+		Prior: p, Baseline: r.base, ContextTokens: in.contextTokens, Literal: r.literal, Words: r.words, Shape: shape, Cases: in.cases,
 		// The chunks the import left pending are embedded before a question is asked;
 		// the word search waits for no vector, so its note is not printed.
 		IndexStep: func(ctx context.Context) (eval.IndexStep, error) {
