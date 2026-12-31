@@ -51,7 +51,8 @@ func (s *Server) getFolder(ctx context.Context, tok *store.Token, in *getInput) 
 	var standing []standingRead
 	// last is the path the page ends after — the cursor's place; more says concepts stand after it; stuck
 	// is the first the page could not hold.
-	last, more, stuck := after, false, ""
+	last, stuck := after, ""
+	var more bool
 loop:
 	for {
 		page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, last, nil, folderStep, in.IncludeDeprecated)
