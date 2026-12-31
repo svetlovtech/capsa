@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -17,7 +16,8 @@ import (
 // trigrams of five — and a prefix that matched nothing is better answered by the folders least unlike it
 // than by nothing. It is set in the transaction of the read alone (SET LOCAL), and the % operator keeps what
 // stands above it. Ordered by the similarity, then by the count and by the folder, so the answer of one
-// input is one answer. A prefix a path starts with is no wrong prefix: the statement answers nothing then.
+// input is one answer. A prefix a path starts with is no wrong prefix: the statement answers nothing then. The
+// read itself is nearest, shared with the nearest paths (nearest.go).
 const (
 	nearestPrefixFloor = `SET LOCAL pg_trgm.similarity_threshold = 0.3`
 	nearestPrefixSQL   = `WITH folders AS (` +
@@ -30,36 +30,21 @@ const (
 		` GROUP BY f.folder ORDER BY similarity(f.folder, $1) DESC, count(*) DESC, f.folder LIMIT $3`
 )
 
-// NearestPrefixes answers the folders of the bundle nearest to the prefix asked, by pg_trgm's similarity,
-// above the floor: the read is one statement in one transaction, which exists for the floor alone — the
-// transaction's end takes it back. The transaction is committed, as a write's is: it writes nothing.
+// NearestPrefixes answers the folders of the bundle nearest to the prefix asked, by pg_trgm's similarity, above
+// the floor.
 func (s *Store) NearestPrefixes(ctx context.Context, bundleID, prefix string, n int) ([]store.NearPrefix, error) {
 	if n <= 0 || prefix == "" {
 		return nil, nil
 	}
 	var near []store.NearPrefix
-	err := s.transact(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, nearestPrefixFloor); err != nil {
-			return fmt.Errorf("nearest prefixes: %w", mapErr(err))
+	err := s.nearest(ctx, "nearest prefixes", nearestPrefixFloor, nearestPrefixSQL, func(rows *sql.Rows) error {
+		var p store.NearPrefix
+		if err := rows.Scan(&p.Prefix, &p.Count); err != nil {
+			return fmt.Errorf("scan: %w", err)
 		}
-		rows, err := tx.QueryContext(ctx, nearestPrefixSQL, prefix, bundleID, n)
-		if err != nil {
-			return fmt.Errorf("nearest prefixes: %w", mapErr(err))
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var p store.NearPrefix
-			if err := rows.Scan(&p.Prefix, &p.Count); err != nil {
-				return fmt.Errorf("nearest prefixes: %w", mapErr(err))
-			}
-			near = append(near, p)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("nearest prefixes: %w", mapErr(err))
-		}
-		near = slices.Clip(near)
+		near = append(near, p)
 		return nil
-	})
+	}, prefix, bundleID, n)
 	if err != nil {
 		return nil, err
 	}
