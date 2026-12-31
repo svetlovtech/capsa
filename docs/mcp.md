@@ -86,6 +86,31 @@ expose ∩ what the token's scopes allow, in a fixed order (`registerTools` in
 | Cache | `ttlMs: 60000`, `cacheScope: "private"` on `server/discover` and `tools/list`: the list depends on the token, never on the data. |
 | The default set | A group leaves it, or two tools merge, only by measurement: a wrong call in at least 2 of 6 runs, and at least 3 % of the profile's tokens saved. |
 
+### Loading on demand
+
+Read on 2026-12-31: the revision in force, the Go SDK `go.mod` pins and the three clients' own pages
+and source. The question: does a named client page `tools/list` with a cursor, or search the catalog,
+so that capsa could answer less than the whole? **No — nothing to build until a client asks.**
+
+| Who | What it does with `tools/list` | A page cursor | A deferral |
+| --- | --- | --- | --- |
+| The revision in force, [its tools page](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) | The list pages by an opaque cursor and the page's size is the server's; [a missing `nextCursor` is the end](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination). The [changes since 2025-11-25](https://modelcontextprotocol.io/specification/2026-07-28/changelog) add no tool search and no deferred loading, and neither has the draft of the day. | A client follows it to collect the list whole | None in the wire. [The guidance to a host](https://modelcontextprotocol.io/docs/2026-07-28/develop/clients/client-best-practices#using-progressive-discovery) is its own meta-tools — `search_tools`, `get_tool_details` — over the catalog it holds. |
+| The Go SDK, [v1.9.1](https://pkg.go.dev/github.com/modelcontextprotocol/go-sdk@v1.9.1/mcp#ServerOptions) | The server pages by `ServerOptions.PageSize` (`DefaultPageSize` is 1 000). capsa sets none: its catalog is one page. | The client's `Tools()` follows `nextCursor` to the end — to collect | None |
+| OpenCode v2.6.7, [its source](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/mcp/client.ts) | One call — `client.listTools(undefined, …)` — and the answer's `tools` is the catalog. | **Not followed.** The one cursor OpenCode follows is `events/list`'s | Its own: Code Mode's `search()` over the catalog it holds whole (§10) |
+| Claude Code, [its page](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search) | The catalog is asked whole. | The page names none | On by default: the tools are deferred, their names and the server's instructions load at the start, and `ToolSearch` finds one on demand; `ENABLE_TOOL_SEARCH=auto` defers from ten per cent of the context window, `false` loads every tool upfront. A server marks a tool's `_meta` with `anthropic/alwaysLoad` — `true` loads it upfront, `false` keeps it deferred; capsa sends neither, so every capsa tool is deferred. |
+| Cursor, [its page](https://cursor.com/docs/context/mcp) | The tools are listed under `Available Tools` and used when relevant. | The page names none | The page names none |
+| capsa's own hub | `catalog` in `internal/mcp/hub/hub.go` asks every server | Followed to collect each server's list; the union is answered as one page | None |
+
+A cursor is followed to collect a catalog whole, never to load a tool on demand; the deferral is the
+client's own, over a catalog it holds whole. So what a client loads to-day is §3a's table — the whole
+catalog and the instructions — and nothing moves it from the server's side.
+A catalog answered page by page would cut OpenCode v2.6.7's to its first page, so the setting that would
+page it (`CAPSA_MCP_CATALOG_PAGE`) is not built and no default moves. When a client asks for pages, the
+server pages by the SDK's `PageSize`, the cursor is the SDK's, and the SDK's own client proves it in a
+test. Claude Code cuts server instructions and the description of a tool loaded upfront at 4 096
+characters and a deferred tool's at 16 384: capsa's instructions are held to 2 400 characters
+(`TestCatalogRatchet`) and stand whole.
+
 ## 3a. The exact bytes, kept
 
 [`internal/mcp/testdata/catalog_bytes.json`](../internal/mcp/testdata/catalog_bytes.json)
@@ -644,6 +669,7 @@ Several servers behind one door are `capsa hub`: a call names its server as `ser
 | A queue of notes and its pass | Memory is stored while the session lives — a concept, a draft when its place is unsure, or a task (§6b); nothing waits for a later pass. |
 | The built-in worker behind `CAPSA_LLM_BASE_URL` | A generative model on the content: its paragraph goes into design.md §5, SECURITY.md and AGENTS.md §0 before any of its code. |
 | Resources | A second read path with less than `memory_get` gives. |
+| The catalog answered page by page (`CAPSA_MCP_CATALOG_PAGE`) | No named client loads a tool on demand by a cursor, and OpenCode v2.6.7 reads one page alone: nothing to build until a client asks (§3, «Loading on demand»). |
 
 ## 10. OpenCode
 
