@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -136,5 +137,58 @@ func TestBundleTreeIsReadUnderTheTokenAndRefusesWhatIsNotAsked(t *testing.T) {
 			_, err := svc.BundleTree(ctx, writer, "kb", store.TreeQuery{Depth: 1, After: after})
 			require.ErrorIs(t, err, ErrInvalidPath, "cursor %q", after)
 		}
+	})
+}
+
+// A bundle's map is read under the token — the root and the folders two levels down, with their documents, their
+// types and the day of the last write — and a bundle the token may not read answers as an unknown one.
+func TestBundleMapIsReadUnderTheToken(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := t.Context()
+	writer := systemToken("cli")
+	for path, content := range map[string]string{
+		"readme":           "---\ntype: Note\n---\nr\n",
+		"notes/deploy/x":   "---\ntype: Decision\n---\nxx\n",
+		"notes/deploy/y/z": "---\ntype: Note\n---\nzzz\n",
+		"shots/one":        "---\ntype: Asset\n---\nthe text\n",
+	} {
+		_, _, err := svc.PutConcept(ctx, writer, "kb", path, content)
+		require.NoError(t, err, path)
+	}
+	b, err := repo.GetBundle(ctx, "kb")
+	require.NoError(t, err)
+
+	m, err := svc.BundleMap(ctx, writer, "kb")
+	require.NoError(t, err)
+	require.Len(t, m.Rows, 4)
+	assert.Equal(t, []string{"/", "notes/", "shots/", "notes/deploy/"}, []string{m.Rows[0].Folder, m.Rows[1].Folder, m.Rows[2].Folder, m.Rows[3].Folder},
+		"the root, then the folders by depth and in path order")
+	assert.Equal(t, []int{0, 1, 1, 2}, []int{m.Rows[0].Depth, m.Rows[1].Depth, m.Rows[2].Depth, m.Rows[3].Depth})
+	assert.Equal(t, []int64{4, 2, 1, 2}, []int64{m.Rows[0].Concepts, m.Rows[1].Concepts, m.Rows[2].Concepts, m.Rows[3].Concepts},
+		"a folder's documents are those under it at any depth")
+	assert.Equal(t, []string{"Asset", "Decision", "Note"}, m.Rows[0].Types, "the types met, each once, in byte order")
+	assert.Equal(t, []string{"Decision", "Note"}, m.Rows[1].Types)
+	assert.Equal(t, []string{"Asset"}, m.Rows[2].Types)
+	readme, err := repo.GetConcept(ctx, b.ID, "readme")
+	require.NoError(t, err)
+	for _, row := range m.Rows {
+		assert.Regexp(t, `^\d{4}-\d{2}-\d{2}$`, row.LastWrite, "%s: a day", row.Folder)
+		assert.Equal(t, readme.UpdatedAt.UTC().Format(time.DateOnly), row.LastWrite, "%s: the day of the newest write among its documents", row.Folder)
+	}
+	assert.False(t, m.Truncated)
+
+	t.Run("a bundle the token may not read answers as an unknown one", func(t *testing.T) {
+		stranger := &store.Token{Name: "stranger", Scopes: []string{store.ScopeRead}, BundleIDs: []string{"another-base"}}
+		_, err := svc.BundleMap(ctx, stranger, "kb")
+		require.ErrorIs(t, err, ErrNoBundle)
+		assert.EqualError(t, err, "capsa: bundle not found: kb", "the slug the caller gave, and nothing more")
+		_, err = svc.BundleMap(ctx, stranger, "nope")
+		require.ErrorIs(t, err, ErrNoBundle)
+		_, err = svc.BundleMap(ctx, writer, "nope")
+		require.ErrorIs(t, err, ErrNoBundle)
+		member := &store.Token{Name: "member", Scopes: []string{store.ScopeRead}, BundleIDs: []string{b.ID}}
+		got, err := svc.BundleMap(ctx, member, "kb")
+		require.NoError(t, err, "a token given the bundle reads it")
+		require.Len(t, got.Rows, 4)
 	})
 }

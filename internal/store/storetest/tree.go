@@ -253,9 +253,9 @@ func lastWriteOf(t *testing.T, r store.Store, folder string) string {
 	require.NoError(t, err, folder)
 	require.NotEmpty(t, rows, folder)
 	var newest time.Time
-	for _, c := range rows {
-		if c.UpdatedAt.After(newest) {
-			newest = c.UpdatedAt
+	for i := range rows {
+		if rows[i].UpdatedAt.After(newest) {
+			newest = rows[i].UpdatedAt
 		}
 	}
 	return newest.UTC().Format(time.DateOnly)
