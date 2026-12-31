@@ -314,7 +314,7 @@ Twenty-six tools on by default — three groups (`CAPSA_TOOLS`) and `memory_whoa
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |
-| `memory` — always on | `memory_search`, `memory_context`, `memory_digest`, `memory_read`, `memory_get`, `memory_file`, `memory_links`, `memory_list`, `memory_map`, `memory_changes`, `memory_start` | `read` |
+| `memory` — always on | `memory_search`, `memory_context`, `memory_digest`, `memory_diff`, `memory_read`, `memory_get`, `memory_file`, `memory_links`, `memory_list`, `memory_map`, `memory_changes`, `memory_start` | `read` |
 | | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_move`, `memory_merge`, `memory_restore`, `memory_attach` | `write` |
 | `tasks` | `task_list`, `task_create`, `task_claim`, `task_update`, `task_note` | `read`, `write` |
 | `lint` | `okf_lint` (`write` for `fix: "apply"`), `memory_health` — a bundle's hygiene in counts (`detail: true` adds the rows by folder, type, writer, the keys and the most wanted targets), with `review` the concepts to look at first, ranked by reason, and with no bundle the bytes its tools answered, by tool over the day and the week | `read` |
