@@ -68,6 +68,18 @@ var changesTool = &gomcp.Tool{
 	InputSchema: json.RawMessage(changesSchema),
 }
 
+// digestTool is memory_digest: the feed's page where each change says how large its difference was and quotes
+// its first changed line — one answer where a client would read every concept the feed named. The content that
+// crosses is that line alone, cut; a new concept's title and description are quoted too. Its continuation is
+// memory_changes'.
+var digestTool = &gomcp.Tool{
+	Name:        "memory_digest",
+	Title:       "What changed, in size",
+	Description: "To learn what changed without reading each concept: memory_changes' page, each change with diff_bytes and its first changed line; a new concept's title and description. Content only as that line, cut.",
+	Annotations: &readOnly,
+	InputSchema: json.RawMessage(digestSchema),
+}
+
 // A host may auto-approve a read; it asks before a write. The two write hints are meaningful only
 // when readOnlyHint is false, so the reads carry none: the catalog pays for every byte.
 var (

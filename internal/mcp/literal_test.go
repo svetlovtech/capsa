@@ -257,7 +257,7 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 		}
 	}
 	require.Positive(t, at)
-	assert.Equal(t, toolMemoryChanges, names[at-1], "a reader's catalog: after the memory tools")
+	assert.Equal(t, toolMemoryDigest, names[at-1], "a reader's catalog: after the memory tools")
 	assert.Equal(t, toolMemoryWhoami, names[at+1], "and before the last")
 	writer := mustNames(t, f.grepServer(t, f.plain[tokenWriter]))
 	assert.Equal(t, toolMemoryRestore, writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")

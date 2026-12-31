@@ -203,6 +203,7 @@ func answersLive(t *testing.T, f *fixture) []answerCall {
 	call(r, toolMemoryStart, `{"queue":true,"health":true}`)
 	call(r, toolMemoryList, `{"bundle":"ops"}`)
 	call(r, toolMemoryChanges, `{"bundle":"ops","since":0}`)
+	call(r, toolMemoryDigest, `{"bundle":"ops","since":0}`)
 	return live
 }
 

@@ -163,8 +163,8 @@ func TestAnArgumentOverItsBoundIsRefusedWithoutItsText(t *testing.T) {
 	// them with an addressee, each a login of at most 64 characters: task_create's assign, task_list's assignee and
 	// task_update's assign; task_update's note, a closing note of at most 2000 characters, joined them
 	// last; memory_read's query, the question each document is read by, at most 8192 characters, joined
-	// them after.
-	assert.Equal(t, 18, bounded, "the bounded arguments of the writer's catalog")
+	// them after; memory_digest's cursor, memory_changes' own bound, joined them last of all.
+	assert.Equal(t, 19, bounded, "the bounded arguments of the writer's catalog")
 
 	// under carries no maxLength, as rename does: its bound is the request's own, and on this door the body
 	// stands over it before an argument is read — the answer names that bound, never a word of the value.

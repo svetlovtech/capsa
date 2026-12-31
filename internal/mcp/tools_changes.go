@@ -65,18 +65,24 @@ const feedTime = time.RFC3339
 // a pointer: a string given, empty or not, is not an absent one. A path narrows either page to one
 // concept; it needs the bundle, which the service refuses.
 func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
+	return s.openFeedAs(ctx, changesTool.Name, tok, in)
+}
+
+// openFeedAs is openFeed for a tool named: memory_digest opens the feed the same way and answers its refusals
+// under its own name.
+func (s *Server) openFeedAs(ctx context.Context, name string, tok *store.Token, in changesInput) (*gomcp.CallToolResult, *service.ChangePage) {
 	if in.Since != nil && in.SinceTime != nil {
-		return invalid("memory_changes", "since and since_time are both given: one opens the feed — a cursor or a time"), nil
+		return invalid(name, "since and since_time are both given: one opens the feed — a cursor or a time"), nil
 	}
 	if in.SinceTime == nil {
-		page, res := s.feedFrom(ctx, tok, in, nil)
+		page, res := s.feedFrom(ctx, name, tok, in, nil)
 		return res, page
 	}
 	at, err := time.Parse(feedTime, *in.SinceTime)
 	if err != nil {
-		return invalid("memory_changes", "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
+		return invalid(name, "since_time must be a time in RFC 3339 with its offset, as 2026-01-02T15:04:05+03:00"), nil
 	}
-	page, res := s.feedFrom(ctx, tok, in, &at)
+	page, res := s.feedFrom(ctx, name, tok, in, &at)
 	return res, page
 }
 
@@ -84,7 +90,7 @@ func (s *Server) openFeed(ctx context.Context, tok *store.Token, in changesInput
 // baseline — or the tool's refusal. A path named is one concept's rows, and takes no cursor: a cursor is a
 // position of the feed that names no base. A cursor beside since_time is refused on every branch, as beside
 // since.
-func (s *Server) feedFrom(ctx context.Context, tok *store.Token, in changesInput, at *time.Time) (*service.ChangePage, *gomcp.CallToolResult) {
+func (s *Server) feedFrom(ctx context.Context, name string, tok *store.Token, in changesInput, at *time.Time) (*service.ChangePage, *gomcp.CallToolResult) {
 	var (
 		page *service.ChangePage
 		err  error
@@ -104,7 +110,7 @@ func (s *Server) feedFrom(ctx context.Context, tok *store.Token, in changesInput
 		page, err = s.svc.ChangesCursor(ctx, tok, in.Since, in.Cursor, in.Bundle, "", in.Limit)
 	}
 	if err != nil {
-		return nil, fail("memory_changes", err)
+		return nil, fail(name, err)
 	}
 	return page, nil
 }

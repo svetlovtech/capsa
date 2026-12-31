@@ -400,6 +400,20 @@ const mergeSchema = `{
 // exist, so their properties have a minimum of 1.
 const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`
 
+// digestSchema is memory_digest's input: the opening of memory_changes — since, cursor or since_time — the
+// bundle, and a page of at most a hundred changes, each costing the read of two versions.
+const digestSchema = `{
+  "type": "object",
+  "properties": {
+    "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head"},
+    "cursor": {"type": "string", "maxLength": 8192, "description": "next_cursor when a text: a feed over several logs. Not with since or since_time"},
+    "since_time": {"type": "string", "description": "Instead of since, RFC 3339 with an offset: from the first change at or after it; none: the baseline's page. Not with since"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Changes, 1 to 100; default 100"},
+    "bundle": {"type": "string", "description": "` + descBundleOptional + `"}
+  },
+  "additionalProperties": false
+}`
+
 // changesSchema is memory_changes' input: the feed of what changed, oldest first, from a cursor — an
 // integer over one log, or the position's text (cursor) over several — or from a time (since_time, for a
 // client that kept no cursor). None given is a baseline at the head; two are refused by the service, as is a
