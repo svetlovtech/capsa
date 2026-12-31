@@ -43,7 +43,9 @@ const (
 const searchSchema = `{
   "type": "object",
   "properties": {
-    "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192"},
+    "query": {"type": "string", "minLength": 1, "description": "Any language; longer than 8192 characters is searched as its first 8192. One query, or queries for several in one call"},
+    "queries": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "maxItems": 5, "description": "Several queries in one call, 1 to 5: the other arguments apply to each, and groups answers one a query, in their order, within one byte budget — the last hits of the last groups go first. Never with query"},
+    "facets": {"type": "boolean", "description": "Also answer facets: the candidates counted by type and by the first folder of the path, over the first 200 of the order after the filters — where the answer lives before a second call"},
     "bundle": {"type": "string", "description": "` + descBundleOptional + `"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
@@ -66,7 +68,7 @@ const searchSchema = `{
     "open": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Opens the first n hits in this answer: each document under documents, from its start, and opened on its hit. 0, the default: none"},
     "open_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "Bytes of each opened document; default 4000. A longer one carries truncated and next_offset, as memory_get answers them"}
   },
-  "required": ["query"],
+  "anyOf": [{"required": ["query"]}, {"required": ["queries"]}],
   "additionalProperties": false
 }`
 
@@ -108,10 +110,16 @@ func contextSchema() json.RawMessage {
 	}
 	delete(search.Properties, "limit")
 	search.Properties["fields"] = packFields
+	// The listing's own and the opening's own: facets, several queries and the open pair are
+	// memory_search's, not the pack's.
+	delete(search.Properties, "facets")
+	delete(search.Properties, "queries")
 	for _, name := range openSchemaProperties {
 		delete(search.Properties, name)
 	}
 	maps.Copy(search.Properties, packProperties)
+	// The pack takes one query: memory_search's schema leaves query to the handler, which reads queries too.
+	search.Required = []string{"query"}
 	raw, err := json.Marshal(struct {
 		Type                 string                     `json:"type"`
 		Properties           map[string]json.RawMessage `json:"properties"`
