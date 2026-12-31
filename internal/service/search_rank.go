@@ -115,6 +115,7 @@ func (s *search) hitsView(st *searchState, start time.Time) *Result {
 			Text:           h.Text,
 			Score:          h.Score,
 			Version:        h.Version,
+			Bytes:          h.Bytes,
 			Ord:            h.Ord,
 			Source:         placed(h),
 			SearchScore:    searchScore,

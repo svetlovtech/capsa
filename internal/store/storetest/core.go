@@ -47,6 +47,7 @@ func Core(t *testing.T, newStore factory) {
 	}{
 		{"a listing is a keyset on the key", listConceptsPageIsAKeysetOnTheKey},
 		{"a listing's rows carry the body's head", listingsCarryTheBodyHead},
+		{"a listing's rows carry the content's size", listingsCarryTheContentBytes},
 		{"a listing shows the current knowledge in byte order", listConceptsShowCurrentKnowledgeInByteOrder},
 		{"a listing's default leaves a Task out, whatever its status", aTaskIsLeftOutOfTheDefaultListing},
 		{"a listing reads past one page", listConceptsReadPastOnePage},
