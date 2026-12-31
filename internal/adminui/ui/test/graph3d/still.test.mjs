@@ -294,6 +294,36 @@ test('a star unseen has no star, no halo and no line of it', () => {
   assert.equal(kept.moves.length, 4, 'the two lines of star 2 are not stroked: 1–2 and 2–3')
 })
 
+test('the frame’s lines stand over seen: a line the Replay’s frame keeps off the stage is not stroked though both its ends are seen, and one it keeps on is stroked though an end is not', () => {
+  const g = six()
+  const seen = new Uint8Array(6).fill(1)
+  const all = new Uint8Array(g.ends.length).fill(1)
+  const bare = keeper()
+  paintStill(bare.ctx, { ...g, seen })
+  const stroked = bare.kept.moves.length // a line before the camera is a moveTo
+  assert.equal(stroked, g.ends.length, 'six stars in a ring: six lines')
+  const { ctx, kept } = keeper()
+  paintStill(ctx, { ...g, seen, lines: all })
+  assert.equal(kept.moves.length, stroked, 'every line on: the paint as without lines')
+  // The line 2–3 is the third; off the stage with both its ends seen.
+  const off = all.slice()
+  off[2] = 0
+  const again = keeper()
+  paintStill(again.ctx, { ...g, seen, lines: off })
+  assert.equal(again.kept.moves.length, stroked - 1, 'left out')
+  const gone = kept.moves.find((m) => !again.kept.moves.some(([x, y]) => x === m[0] && y === m[1]))
+  assert.deepEqual(gone, [g.screen[8], g.screen[9]], 'and it is that line: the stroke that began at star 2 toward star 3')
+  // Star 1 unseen by the frame, the line it is on kept on by the frame's lines: the lines stand over seen.
+  const partial = seen.slice()
+  partial[1] = 0
+  const third = keeper()
+  paintStill(third.ctx, { ...g, seen: partial, lines: all })
+  assert.equal(third.kept.moves.length, stroked, 'a line the frame keeps on is stroked though an end is not seen')
+  const fourth = keeper()
+  paintStill(fourth.ctx, { ...g, seen: partial })
+  assert.equal(fourth.kept.moves.length, stroked - 2, 'without lines, seen alone leaves the two lines of star 1 out')
+})
+
 test('hollow draws a deleted star as drawStar does: the ground shows through its ring', () => {
   const g = six()
   const hollow = new Uint8Array(6)

@@ -395,7 +395,7 @@ const theRowKey = `b.slug COLLATE "C", c.path COLLATE "C", k.ord`
 const (
 	hitHeader  = `(c.data - ARRAY['content','body','frontmatter','tags','link_paths','created_by','superseded_by']::text[])`
 	hitColumns = `SELECT k.ord, COALESCE(k.data->>'heading', ''), k.text, COALESCE(k.embedding_model, ''),
-	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, ` + hitHeader + `, ` + bodyHead + `,`
+	c.id, c.bundle_id, b.slug, c.path, c.type, c.status, c.version, ` + hitHeader + `, ` + bodyHead + `, ` + contentBytes + `,`
 	hitFrom = ` FROM chunks k JOIN concepts c ON c.id = k.concept_id JOIN bundles b ON b.id = c.bundle_id AND c.deleted_at IS NULL`
 	// rankedJoins is a chunk's concept and bundle read by its key behind it — the halfvec page's re-rank joins them
 	// to the candidates' chunks the same way.
@@ -419,7 +419,7 @@ func (b *stmt) hits(ctx context.Context, q querier, op string) ([]store.Hit, err
 			raw   []byte
 		)
 		if err := rows.Scan(&h.Ord, &h.Heading, &h.Text, &h.EmbeddingModel,
-			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &h.BodyHead, &score); err != nil {
+			&h.ConceptID, &h.BundleID, &h.BundleSlug, &h.Path, &h.Type, &h.Status, &h.Version, &raw, &h.BodyHead, &h.Bytes, &score); err != nil {
 			return nil, fmt.Errorf("%s: %w", op, mapErr(err))
 		}
 		var d conceptData
