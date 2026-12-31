@@ -232,8 +232,9 @@ type AnswerTool struct {
 // at most answerFoldPages pages runs first, then the store sums the ledger's rows and the journal's unfolded ones
 // in one statement. A token restricted by base reads its own calls alone, by its id; every other token the
 // installation's. A tool that answered nothing in the week has no line; the lines stand the greatest week first,
-// then by the tool's name. now is the caller's clock.
+// then by the tool's name. now is the caller's clock; its day is the UTC one, whatever zone it was read in.
 func (j *journal) AnswerBytes(ctx context.Context, tok *store.Token, now time.Time) ([]AnswerTool, error) {
+	now = now.UTC()
 	for page := range answerFoldPages {
 		n, err := j.repo.FoldJournal(ctx, store.JournalFoldPage, now)
 		if err != nil {

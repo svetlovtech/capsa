@@ -128,3 +128,23 @@ func TestAnswerBytesReadsOnWhenTheFoldFails(t *testing.T) {
 	assert.Equal(t, 1, repo.foldsMade, "a failed fold is not sent again in the same read")
 	assert.Empty(t, repo.tokenID, "no token is the installation's: every call")
 }
+
+// The day and the window are now's in UTC: a clock read eight hours west of UTC at 01:30 UTC is still the same UTC
+// day, and the window's first midnight and the day's lines are the UTC ones.
+func TestAnswerBytesTakesTheDayFromNowInUTC(t *testing.T) {
+	utc := time.Date(2026, 12, 31, 1, 30, 0, 0, time.UTC)
+	west := utc.In(time.FixedZone("PST", -8*60*60))
+	today := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	rows := []store.AnswerRow{
+		{Day: today, Tool: "memory_get", Calls: 2, Bytes: 300},
+		{Day: today.AddDate(0, 0, -1), Tool: "memory_get", Calls: 5, Bytes: 500},
+	}
+	for _, now := range []time.Time{utc, west} {
+		repo := &ledgerStore{rows: rows}
+		svc := New(repo, nil, nil, Config{})
+		got, err := svc.AnswerBytes(context.Background(), nil, now)
+		require.NoError(t, err)
+		assert.Equal(t, []AnswerTool{{Tool: "memory_get", Day: AnswerCount{2, 300}, Week: AnswerCount{7, 800}}}, got, now.String())
+		assert.Equal(t, today.AddDate(0, 0, -6), repo.since, "the window is the week's first midnight, in UTC")
+	}
+}
