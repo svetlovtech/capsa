@@ -71,9 +71,12 @@ export function Overview({ status, live, rows, trends }) {
             <div>
               <dt>{icon('activity')}Indexed chunks</dt>
               <dd>{count(indexed)} <small>of {count(total)}</small></dd>
-              {pct !== null && <div className="fraction">
-                <progress value={indexed} max={total} aria-label="Indexed chunks" />{pct}%
-              </div>}
+              {/* The bar is the picture of the «of» above it; its per cent said the same figure a third time. */}
+              {pct !== null && (
+                <div className="fraction">
+                  <progress value={indexed} max={total} aria-label="Indexed chunks" />
+                </div>
+              )}
             </div>
           </dl>
           <p className="overview-note">An edge is a link from one concept to another. The near edges of meaning are not counted.</p>
@@ -110,7 +113,8 @@ function Bundles({ rows, admin }) {
                 <span className="bundle-name">{row.title || row.slug}
                   <small>{row.title ? row.slug + ' · ' : ''}{lineOf(row, count)}</small>
                 </span>
-                <span className="bundle-index">{count(row.indexed)} / {count(row.chunks)}<small>indexed</small></span>
+                {/* A base's own share; with one base it is the band's figure, said there. */}
+                {rows.length > 1 && <span className="bundle-index">{count(row.indexed)} / {count(row.chunks)}<small>indexed</small></span>}
                 {icon('arrow')}
               </Link>
             </li>
