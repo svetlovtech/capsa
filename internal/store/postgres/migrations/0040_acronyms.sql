@@ -6,7 +6,7 @@
 CREATE TABLE acronyms (
     bundle_id text COLLATE "C" NOT NULL REFERENCES bundles (id) ON DELETE CASCADE,
     acronym   text COLLATE "C" NOT NULL,
-    long_form text          NOT NULL,
+    long_form text COLLATE "C" NOT NULL,
     from_path text COLLATE "C" NOT NULL,
     PRIMARY KEY (bundle_id, from_path, acronym, long_form)
 );

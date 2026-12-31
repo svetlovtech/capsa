@@ -53,6 +53,7 @@ var baseTables = []baseTable{
 	{"connections", `bundle_id = $1`},
 	{"connection_secrets", `connection_id IN (SELECT id FROM connections WHERE bundle_id = $1)`},
 	{"assets", ofConcept},
+	{"acronyms", `bundle_id = $1`},
 	{"audit_log", `bundle_id = $1`},
 }
 
@@ -720,7 +721,7 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 	}
 
 	// The home forgets: the base's concepts with all that hangs under them — its assets among them —, its blobs, its
-	// review's marks and its connections with their secrets — which hang under the base alone — and the audit rows
+	// review's marks, its acronyms and its connections with their secrets — which hang under the base alone — and the audit rows
 	// that moved — every one below the move's number, which are the ones the copy read. The base's own row stays: the
 	// registry's.
 	// The move's row is written before the old ones are forgotten: auditRow takes one past the greatest number
@@ -737,6 +738,9 @@ func (s *Store) moveBase(ctx context.Context, b *store.Bundle, name string, dst 
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM review_marks WHERE bundle_id = $1`, b.ID); err != nil {
 		return fmt.Errorf("the home forgets the review's marks: %w", mapErr(err))
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM acronyms WHERE bundle_id = $1`, b.ID); err != nil {
+		return fmt.Errorf("the home forgets the acronyms: %w", mapErr(err))
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE bundles SET database = $2 WHERE id = $1`, b.ID, name); err != nil {
 		return fmt.Errorf("the registry names the database: %w", mapErr(err))
