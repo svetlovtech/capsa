@@ -291,11 +291,11 @@ func (s *Service) CountTasks(ctx context.Context, tok *store.Token, slug string,
 	if err != nil {
 		return nil, err
 	}
-	return s.countTasks(ctx, b, repo, in)
+	return s.tasksOfScope(ctx, b, repo, in)
 }
 
-// countTasks is CountTasks over a bundle the caller opened: its rows read with every status, and counted.
-func (s *Service) countTasks(ctx context.Context, b *store.Bundle, repo store.Listings, in TaskFilter) (*TaskCounts, error) {
+// tasksOfScope is CountTasks over a bundle the caller opened: its rows read with every status, and counted.
+func (s *Service) tasksOfScope(ctx context.Context, b *store.Bundle, repo store.Listings, in TaskFilter) (*TaskCounts, error) {
 	rows, err := repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Assignee: normalizeLogin(in.Assignee), Unassigned: in.Unassigned,
 	})
@@ -340,7 +340,7 @@ func (s *Service) CountTasksAddressed(ctx context.Context, tok *store.Token, in 
 		if err != nil {
 			return nil, err
 		}
-		one, err := s.countTasks(ctx, b, repo, *in)
+		one, err := s.tasksOfScope(ctx, b, repo, *in)
 		if err != nil {
 			return nil, err
 		}
@@ -422,8 +422,6 @@ func (s *Service) BoardTasks(ctx context.Context, tok *store.Token, slug string,
 // firstFolder is the first segment of a path: the folder the board groups its counts by. A path of one
 // segment is its own folder.
 func firstFolder(path string) string {
-	if i := strings.IndexByte(path, '/'); i >= 0 {
-		return path[:i]
-	}
-	return path
+	folder, _, _ := strings.Cut(path, "/")
+	return folder
 }
