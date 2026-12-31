@@ -33,25 +33,53 @@ const setRank = `UPDATE concepts SET rank = $5 WHERE concepts.id = $1 AND concep
 
 // renumberOne gives a task the rank it takes while the rank is the one that was read, or while it has none. A move
 // that read no rank takes the rank it sends as nothing: a task whose rank is 0 keeps it. The lane is setRank's under
-// the lease rule of a put: a move onto a task another token's lease holds, ran out or not, lands on nothing — and
-// refuses the renumber (RenumberTaskRanks).
-const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task'
+// the lease rule of a put. Its rows were taken by renumberLanes first, so the lease here never refuses what that
+// statement let through: it stands as the lane's own shape.
+const renumberOne = `UPDATE concepts SET rank = $1 WHERE id = $2 AND type = 'Task' AND deleted_at IS NULL
 	AND ((rank IS NULL AND $3) OR (NOT $3 AND rank = $4)) AND (lease_token IS NULL OR lease_token = $5)`
 
-// leaseOfAnother is the lease another token holds on the task, ran out or not: what refused a move that landed on
-// nothing. No row when nobody holds the task or the lease is the caller's own.
-const leaseOfAnother = `SELECT ` + leaseColumns + ` FROM concepts WHERE id = $1 AND lease_token IS NOT NULL AND lease_token <> $2`
+// renumberLanes is the first statement of a renumber's transaction: the rows it would write, each once, in id order,
+// held FOR UPDATE to the commit, with the lease each carries. The lease rule is judged on these rows, before the first
+// write: judged in another statement, on another snapshot, a lease cleared meanwhile reads as none and its task is
+// passed over while the column moves around it. Held here, a claim or a release that lands meanwhile waits for the
+// renumber to end, and the lease judged is the one the ranks are written under. The order is the janitor's, so two
+// renumbers of one column never wait on each other's rows; a task in the trash is nobody's to write and is left to the
+// purge, which takes its rows in its own order.
+const renumberLanes = `SELECT id, ` + leaseColumns + ` FROM concepts
+	WHERE id = ANY($1::bigint[]) AND type = 'Task' AND deleted_at IS NULL ORDER BY id FOR UPDATE`
 
-// readLeaseOfAnother scans the one row leaseOfAnother answers: the refusal, or nil when the task is nobody's to refuse.
-func readLeaseOfAnother(ctx context.Context, tx *sql.Tx, conceptID int64, tokenID, path string) (*store.LeaseHeldError, error) {
-	var l leaseRow
-	switch err := tx.QueryRowContext(ctx, leaseOfAnother, conceptID, tokenID).Scan(l.scan()...); {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
-	case err != nil:
+// holdRanks takes the lanes of a renumber and answers the lease of another token among them, ran out or not, with the
+// task's path from its move: nil when none refuses. The rows stay locked to the commit.
+func holdRanks(ctx context.Context, tx *sql.Tx, ranks []store.TaskRank, tokenID string) (*store.LeaseHeldError, error) {
+	var (
+		ids   = make([]int64, 0, len(ranks))
+		paths = make(map[int64]string, len(ranks))
+	)
+	for _, tr := range ranks {
+		ids = append(ids, tr.ID)
+		paths[tr.ID] = tr.Path
+	}
+	rows, err := tx.QueryContext(ctx, renumberLanes, ids)
+	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &store.LeaseHeldError{Holder: l.holder.String, Until: l.until.Time, Path: path}, nil
+	defer func() { _ = rows.Close() }()
+	var (
+		id int64
+		l  leaseRow
+	)
+	for rows.Next() {
+		if err := rows.Scan(l.scan(&id)...); err != nil {
+			return nil, mapErr(err)
+		}
+		if l.token.Valid && l.token.String != tokenID {
+			return &store.LeaseHeldError{Holder: l.holder.String, Until: l.until.Time, Path: paths[id]}, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapErr(err)
+	}
+	return nil, nil
 }
 
 // laneRefused names what refused the lane: ErrNotFound when no Task of that bundle stands at that path, or its
@@ -124,12 +152,13 @@ func (s *Store) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID 
 	return err
 }
 
-// RenumberTaskRanks gives each task the rank it takes, as the token: bookkeeping, with no audit row. Each is guarded
-// by the rank that was read, and a task that has no rank yet is written only while it has none, so a reorder that
-// landed meanwhile is never overwritten and is left out of the count. The lane is the lease rule of a put, as
-// SetTaskRank's: a move onto a task another token's lease holds, ran out or not, lands on nothing, and that refuses
-// the renumber whole with *store.LeaseHeldError — the holder, the end and the task's path — so nothing of it stands,
-// the moves before that one taken back. One transaction. It answers how many were written.
+// RenumberTaskRanks gives each task the rank it takes, as the token: bookkeeping, with no audit row. The rows are
+// taken FOR UPDATE first (renumberLanes), and the lease rule of a put, SetTaskRank's, is judged on them before the
+// first write: a task another token's lease holds, ran out or not, refuses the renumber whole with
+// *store.LeaseHeldError — the holder, the end and the task's path — and nothing of it stands. Each move is then
+// guarded by the rank that was read, and a task that has no rank yet is written only while it has none, so a reorder
+// that landed meanwhile is never overwritten and is left out of the count. One transaction. It answers how many were
+// written.
 func (s *Store) RenumberTaskRanks(ctx context.Context, tokenID string, ranks []store.TaskRank) (int, error) {
 	if len(ranks) == 0 {
 		return 0, nil
@@ -140,6 +169,13 @@ func (s *Store) RenumberTaskRanks(ctx context.Context, tokenID string, ranks []s
 		// it. A task that stands in no base is gone, and its rank is not written below.
 		if err := holdConceptBase(ctx, tx, ranks[0].ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("renumber task ranks: %w", err)
+		}
+		held, err := holdRanks(ctx, tx, ranks, tokenID)
+		if err != nil {
+			return fmt.Errorf("renumber task ranks: %w", err)
+		}
+		if held != nil {
+			return fmt.Errorf("renumber task ranks: %w", held)
 		}
 		for _, tr := range ranks {
 			var was int64
@@ -154,18 +190,7 @@ func (s *Store) RenumberTaskRanks(ctx context.Context, tokenID string, ranks []s
 			if err != nil {
 				return fmt.Errorf("renumber task ranks: %w", mapErr(err))
 			}
-			if n == 0 {
-				// Nothing landed: the rank moved since it was read, or the task has one where none was read — left
-				// out of the count — or another token's lease holds the task, which refuses the renumber whole.
-				held, err := readLeaseOfAnother(ctx, tx, tr.ID, tokenID, tr.Path)
-				if err != nil {
-					return fmt.Errorf("renumber task ranks: %w", err)
-				}
-				if held != nil {
-					return fmt.Errorf("renumber task ranks: %w", held)
-				}
-				continue
-			}
+			// A move that lands on nothing — the rank moved since it was read, or the task is gone — is not counted.
 			written += int(n)
 		}
 		return nil

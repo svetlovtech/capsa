@@ -1743,13 +1743,15 @@ The board's order is the task's `rank`. A task written with no rank takes its
 creation time in milliseconds; `FillTaskRanks` gives it to the tasks written
 before the rank existed and never overwrites one that stands. `SetTaskRank`
 is the rank alone under the lease rule of a put, with the audit row
-`task.reorder` written last. `RenumberTaskRanks` is one transaction of
-guarded statements, one a task, as the calling token: each checked against
-the rank that was read and under the lease rule of a put. A move onto a
-task another token's lease holds, ran out or not, lands on nothing and
-refuses the renumber whole — nothing of it stands, the moves before that
-one included — with `ErrLeaseHeld` naming the holder, the end and the
-task.
+`task.reorder` written last. `RenumberTaskRanks` is one transaction.
+Its first statement takes the rows it would write `FOR UPDATE`, each
+once and in id order, and the lease rule of a put is judged on them: a
+task another token's lease holds, ran out or not, refuses the renumber
+whole — nothing of it stands — with `ErrLeaseHeld` naming the holder, the
+end and the task. A claim or a release that lands meanwhile waits for the
+renumber, so the lease the ranks are written under is the one that was
+judged. Each guarded statement is then checked against the rank that was
+read.
 
 | Error | When |
 | --- | --- |

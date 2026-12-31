@@ -380,9 +380,9 @@ type Tasks interface {
 	CountReadyTasksIn(ctx context.Context, b *Bundle, prefix, account string) (int, error)
 	FillTaskRanks(ctx context.Context) (filled int, err error)
 	SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error
-	// RenumberTaskRanks spreads ranks as the token that calls it, under the lease rule of a put: a move onto a task
-	// another token's lease holds, ran out or not, refuses the renumber whole with ErrLeaseHeld naming the holder and
-	// the task, and nothing is written.
+	// RenumberTaskRanks spreads ranks as the token that calls it: the rows are taken FOR UPDATE first and the lease rule
+	// of a put is judged on them, so a task another token's lease holds, ran out or not, refuses the renumber whole with
+	// ErrLeaseHeld naming the holder and the task, and nothing is written.
 	RenumberTaskRanks(ctx context.Context, tokenID string, ranks []TaskRank) (written int, err error)
 	ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error)
 	// RenewTaskLease and ReleaseTaskLease hold the base's registry row, found by the base's id, for their
