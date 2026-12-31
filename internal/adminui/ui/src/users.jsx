@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { GROUPS, LEVELS } from './access.js'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, View, When } from './ui.jsx'
 import './users.css'
 import { cleanLogin, everyGroups, goneGrants, grantString, grantsBody, grantsProblem, namedGroups, newUserProblem, passwordProblem, roleProblem, ROLES, sessionsEnded, sentence } from './users-data.js'
 
@@ -454,7 +454,7 @@ export default function UsersScreen() {
         </Failure>
       )}
       {error && error.status === 403 && <Alert tone="info">The users are the installation's: only an administrator reads and changes them.</Alert>}
-      {!error && !data && <Loading what="the users" />}
+      {!error && !data && <Reading what="the users" />}
       {data && (
         <>
           {note && <Alert tone="info">{note}</Alert>}

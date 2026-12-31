@@ -18,7 +18,7 @@ import { api } from './api.js'
 import { holds, levelOn, notGiven } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Alert, Dialog, Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Figure, Reading, View, When } from './ui.jsx'
 import { MEMORY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import HygieneDuplicates from './hygiene-duplicates.jsx'
 import './hygiene.css'
@@ -193,7 +193,7 @@ function HygieneBundles() {
       <p className="lede">Find bundles with missing links, stale notes or other issues.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
-      {!q.error && !q.data && <Loading what="the bundles' hygiene" />}
+      {!q.error && !q.data && <Reading what="the bundles' hygiene" />}
       {q.data && q.data.length === 0 && (
         <p className="state">No bundle to read yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles.</p>
       )}
@@ -666,10 +666,10 @@ function HygieneBundle({ slug, mayWrite }) {
       </p>
       {fixed && <Fixed slug={slug} fixed={fixed} />}
       {q.error && <Failure error={q.error} onRetry={refreshBoth} />}
-      {!q.error && !q.data && <Loading what={`the hygiene of ${slug}`} />}
+      {!q.error && !q.data && <Reading what={`the hygiene of ${slug}`} />}
       {q.data && <Summary slug={slug} h={q.data} at={q.at} onRefresh={refreshBoth} />}
       {q.data && lint.error && <Failure error={lint.error} onRetry={lint.reload} />}
-      {q.data && !lint.error && !lint.data && <Loading what="the lint of the bundle" />}
+      {q.data && !lint.error && !lint.data && <Reading what="the lint of the bundle" />}
       {q.data && lint.data && <Findings slug={slug} report={lint.data} onFixed={applied} mayWrite={mayWrite} />}
     </View>
   )

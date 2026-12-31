@@ -16,7 +16,7 @@ import { icon } from './icons.jsx'
 import { browseTo } from './reader.jsx'
 import { pathSegments } from './path-segments.jsx'
 import { Link } from './router.jsx'
-import { Failure, Figure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Reading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { MAX_ROWS, figures, mergeFresh, nextCursor, outcomeOf, pageURL, targetsOf, targetOf, windowSince } from './journal-data.js'
 import './journal.css'
@@ -301,7 +301,7 @@ export default function JournalScreen() {
         </div>
 
         {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
-        {!rows && !error && <Loading what="the journal" />}
+        {!rows && !error && <Reading what="the journal" />}
         {rows && shown.length === 0 && <p className="state">No call is recorded yet{kind || token || bundle ? ' in this filter' : ''}. The journal carries a call the moment its answer goes out.</p>}
         {shown.length > 0 && (
           <div className="table-wrap">

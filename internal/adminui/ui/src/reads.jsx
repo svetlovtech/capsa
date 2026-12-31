@@ -35,7 +35,7 @@ import {
   rowsOf,
   screenURL,
 } from './reads-data.js'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Reading, View, When } from './ui.jsx'
 import './reads.css'
 
 const enc = encodeURIComponent
@@ -83,7 +83,7 @@ function ReadsHead({ me }) {
           ))}
         </ul>
       )}
-      {!bundles.data && !bundles.error && <Loading what="the bundles" />}
+      {!bundles.data && !bundles.error && <Reading what="the bundles" />}
     </View>
   )
 }
@@ -231,7 +231,7 @@ function BundleReads({ slug, me }) {
   if (!loaded.data && !loaded.error)
     return (
       <View title={title}>
-        <Loading what="the reads of the base" />
+        <Reading what="the reads of the base" />
       </View>
     )
   if (loaded.error)
@@ -327,7 +327,7 @@ function BundleReads({ slug, me }) {
       {next && (
         <div className="state-actions">
           <button type="button" className="btn btn-quiet" onClick={loadMore} disabled={more.loading}>
-            {more.loading ? 'Loading…' : 'More'}
+            {more.loading ? 'Reading…' : 'More'}
           </button>
         </div>
       )}
