@@ -145,21 +145,16 @@ func logBuildNotice(_ *pgconn.PgConn, notice *pgconn.Notice) {
 
 // indexedAt says whether the index stands at the store's width and form.
 func (s *Store) indexedAt(ctx context.Context) (bool, error) {
-	def, err := s.indexDefinition(ctx)
+	def, err := s.IndexDefinition(ctx)
 	if err != nil {
 		return false, err
 	}
 	return indexIsAtWidth(def, s.dim, s.kind()), nil
 }
 
-// IndexDefinition is the catalogue's definition of the index of the vector search: "" when none stands. The one
-// read of the catalogue a door makes — the doctor's, to say which index stands.
+// IndexDefinition is the catalogue's definition of the index of the vector search: "" when none stands. The store
+// asks it at its open; the doctor's check is the one read a door makes, to say which index stands.
 func (s *Store) IndexDefinition(ctx context.Context) (string, error) {
-	return s.indexDefinition(ctx)
-}
-
-// indexDefinition reads the catalogue's definition of the index, "" when none stands.
-func (s *Store) indexDefinition(ctx context.Context) (string, error) {
 	var def sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, vectorIndex).Scan(&def)
 	if errors.Is(err, sql.ErrNoRows) {
