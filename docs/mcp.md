@@ -94,8 +94,7 @@ change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
 -run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
 this table to the file. Measured 2026-12-30, the file made against the tree of this change over `main`
 `d42d325c` — `memory_get` took `frontmatter` and `keys`, two properties of its input schema, in
-every set that lists the tool: 517 bytes more on the full listing, 507 on the memory set, and the
-read profiles as much, for the tool is a read; then `bytes` joined the `fields` enum of `memory_search`
+every set that lists the tool: 497 bytes more in each set and profile, for the tool is a read; then `bytes` joined the `fields` enum of `memory_search`
 and `memory_list`, 186 bytes more on every set that lists both and 93 on the core set's, which has the
 search alone; the instructions stand as they were:
 
