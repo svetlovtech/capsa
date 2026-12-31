@@ -32,8 +32,8 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		{4000, "(l2_normalize(embedding)::halfvec(4000)) halfvec_cosine_ops"},
 	} {
 		t.Run(strconv.Itoa(tc.dim), func(t *testing.T) {
-			assert.Contains(t, vectorIndexDefinition(tc.dim), "USING hnsw ("+tc.want+")")
-			assert.Contains(t, vectorIndexDefinition(tc.dim), "WHERE embedding IS NOT NULL AND vector_dims(embedding) = "+strconv.Itoa(tc.dim),
+			assert.Contains(t, vectorIndexDefinition(tc.dim, false), "USING hnsw ("+tc.want+")")
+			assert.Contains(t, vectorIndexDefinition(tc.dim, false), "WHERE embedding IS NOT NULL AND vector_dims(embedding) = "+strconv.Itoa(tc.dim),
 				"the predicate is the same at every width")
 		})
 	}
@@ -45,11 +45,11 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		dim        int
 		want       bool
 	}{
-		{"the vector form at its width", vectorIndexDefinition(2000), 2000, true},
-		{"the vector form at another width", vectorIndexDefinition(2000), 1024, false},
-		{"the vector form read as the halfvec width", vectorIndexDefinition(2000), 2048, false},
-		{"the halfvec form at its width", vectorIndexDefinition(2048), 2048, true},
-		{"the halfvec form at the width beside it", vectorIndexDefinition(2048), 2001, false},
+		{"the vector form at its width", vectorIndexDefinition(2000, false), 2000, true},
+		{"the vector form at another width", vectorIndexDefinition(2000, false), 1024, false},
+		{"the vector form read as the halfvec width", vectorIndexDefinition(2000, false), 2048, false},
+		{"the halfvec form at its width", vectorIndexDefinition(2048, false), 2048, true},
+		{"the halfvec form at the width beside it", vectorIndexDefinition(2048, false), 2001, false},
 		{"the halfvec form read as a vector width", theirs, 1024, false},
 		{"the halfvec form at 2000 is not the vector form there", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw ((embedding::halfvec(2000)) halfvec_cosine_ops) WHERE embedding IS NOT NULL`, vectorIndex), 2000, false},
 		{"the halfvec form of the vector as it stands is another form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::halfvec(2048)) halfvec_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2048))`, vectorIndex), 2048, false},
@@ -57,7 +57,7 @@ func TestTheVectorIndexTakesTheFormOfItsWidth(t *testing.T) {
 		{"the catalogue's spelling of the vector form", fmt.Sprintf(`CREATE INDEX %s ON public.chunks USING hnsw (((embedding)::vector(2000)) vector_cosine_ops) WHERE ((embedding IS NOT NULL) AND (vector_dims(embedding) = 2000))`, vectorIndex), 2000, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, indexIsAtWidth(tc.definition, tc.dim))
+			assert.Equal(t, tc.want, indexIsAtWidth(tc.definition, tc.dim, vectorKind(tc.dim, false)))
 		})
 	}
 }
