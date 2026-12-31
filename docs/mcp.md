@@ -93,28 +93,37 @@ keeps the instructions and, for every group set and scope profile,
 change of the catalog makes the file again with `CAPSA_CATALOG_KEEP=1 go test
 -run TestCatalogKeptBytes ./internal/mcp/`. `TestCatalogBytesDocument` holds
 this table to the file. Measured 2026-12-31, the file made against the tree of this change over `main`
-`578199c0` — `memory_search` answers facets and takes several queries in one call: `facets` and `groups`
+`472f44dc` — `memory_get` took `frontmatter` and `keys` beside its `items`, two properties more of its
+input schema, in every set that lists the tool: 497 bytes more in each set and profile, for the tool is
+a read; then
+`bytes` joined the `fields` enum of `memory_search` and `memory_list`, 186 bytes more on every set
+that lists both and 93 on the core set's, which has the search alone; then `memory_context` took `fields`
+— 419 bytes more on every set that lists the tool, all but the core's, which has it not — and its `hops`
+said its default, 0 (over `main` `054aae41`); then `task_update` took `note` and `task_claim`'s answer took
+`queue_left` — 225 bytes more on `all` and `memory+tasks`, the two sets that list the tasks, in their
+`write` and `all` profiles alone, the two tools being writes (over `main` `578199c0`); then
+`memory_search` answered facets and took several queries in one call: `facets` and `groups`
 in its output schema, `queries` and `facets` in its input, 2 509 bytes more on the tool's entry in every
 set and profile — and every set lists the tool; every other tool stands as on `main`; the instructions
 stand as they were:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- |
-| `all` | `read` | 11 | 33 580 | 33 580 |
-| `all` | `write` | 22 | 55 922 | 55 922 |
-| `all` | `all` | 22 | 55 922 | 55 922 |
-| `memory` | `read` | 8 | 25 294 | 25 294 |
-| `memory` | `write` | 15 | 40 483 | 40 483 |
-| `memory` | `all` | 15 | 40 483 | 40 483 |
-| `memory+lint` | `read` | 10 | 31 410 | 31 410 |
-| `memory+lint` | `write` | 17 | 46 599 | 46 599 |
-| `memory+lint` | `all` | 17 | 46 599 | 46 599 |
-| `memory+tasks` | `read` | 9 | 27 464 | 27 464 |
-| `memory+tasks` | `write` | 20 | 49 806 | 49 806 |
-| `memory+tasks` | `all` | 20 | 49 806 | 49 806 |
-| `core` | `read` | 4 | 14 962 | 14 962 |
-| `core` | `write` | 6 | 21 822 | 21 822 |
-| `core` | `all` | 6 | 21 822 | 21 822 |
+| `all` | `read` | 11 | 31 080 | 31 080 |
+| `all` | `write` | 22 | 53 647 | 53 647 |
+| `all` | `all` | 22 | 53 647 | 53 647 |
+| `memory` | `read` | 8 | 22 794 | 22 794 |
+| `memory` | `write` | 15 | 37 983 | 37 983 |
+| `memory` | `all` | 15 | 37 983 | 37 983 |
+| `memory+lint` | `read` | 10 | 28 910 | 28 910 |
+| `memory+lint` | `write` | 17 | 44 099 | 44 099 |
+| `memory+lint` | `all` | 17 | 44 099 | 44 099 |
+| `memory+tasks` | `read` | 9 | 24 964 | 24 964 |
+| `memory+tasks` | `write` | 20 | 47 531 | 47 531 |
+| `memory+tasks` | `all` | 20 | 47 531 | 47 531 |
+| `core` | `read` | 4 | 12 462 | 12 462 |
+| `core` | `write` | 6 | 19 322 | 19 322 |
+| `core` | `all` | 6 | 19 322 | 19 322 |
 | — | `instructions` | — | 2 282 |
 | — | `instructions, seven rules` | — | 1 769 |
 | — | `instructions, six rules` | — | 1 276 |
@@ -338,8 +347,8 @@ The model, the lease and the journal are in [tasks.md](tasks.md).
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description` (the work goes to `body`), `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `assign` (the addressee: the login of an account of the installation that holds a grant on the bundle, an administrator on any; absent: whoever asks) | `{bundle, path, title, status, version, assign?}`. A login the installation has not, or that of an account holding no grant on the bundle, is refused, naming it and the bundle, and nothing is written. A login is given as the accounts are named, but for its case — `BOB` is `bob`: the schema's pattern refuses a space beside a login, and any character outside the grammar, before the handler, on `assign` and on `assignee` alike. `assign` on the answer is the addressee the task stands with — the value a row of `task_list` answers; absent when the task is addressed to nobody. Does not claim: `task_claim` does. With no task tool in its catalog an agent asks the operator and writes nothing to files. |
 | `task_list` | read | `bundle`, or `assignee` — one of the two is required: `assignee` is a login — as the accounts are named, but for its case; the pattern refuses a space beside it — or `mine` for the account the token was made for (`user_login` of `memory_whoami`; from a token of the installation, made for no account, `mine` answers the empty page: nothing is addressed to an account the caller has none of), or `unassigned` for the tasks addressed to nobody — whoever asks may claim them; no account is consulted, so a token of the installation asks by it too; with `assignee` and no `bundle` the listing runs over every bundle the token reads, the bundles in the order of their slugs, each in path order —, `status` (default `open`; `in_progress` \| `done` \| `failed` \| `cancelled` \| `all`), `prefix`, `limit` (1–200), `cursor` (bound to the listing's addressee, status, prefix and scope — one named bundle, or every bundle; over every bundle it names the bundle the page stopped in) | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}, assign?, bundle?}], next_cursor?}` — `rank` is the board's order, the lowest first; `notes` is the count of the journal; `assign` is the addressee's login, absent when the task is addressed to nobody; `bundle` is named by a listing over every bundle alone. |
-| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task, the lowest `rank` first; a task addressed to another account is passed over) — one of the two, told apart by the tool: `next: false` and an empty `path` read as absent, and a call naming neither, or a path with `next: true`, is refused —, `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?}`. `path` of a task addressed to another account is refused, the addressee named. `task: null` when none is claimable — empty, blocked, addressed to another account or held; `task_list` shows them — not an error. `notes` is the newest of the journal, within 1 500 bytes. `renewed: true` when `path` named a task this token already holds: a renewal is a second `task_claim`, with no version written. `context`, on a fresh claim that asked for it: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[…], blocked_by[…]}` — the five concepts nearest to the task's title. |
-| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `assign` \| `seen` \| `declined` \| `release` \| `reopen`, `assign` (with `assign`: the addressee's login, an account of the installation given the bundle; an empty string clears the addressee — an open task is assigned by any writer, a claimed one by its holder alone; a login the installation has not, or that of an account holding no grant on the bundle, is refused, naming it), `reason` (with `fail`; with `declined`: required, 1–2 000 characters after trimming — the receipt is the addressee's alone, the account of the token equalling `assign`; another token is refused with `Error: task_update: forbidden: the receipt is the addressee's alone`, and the reason stands in the file under `x-capsa-receipt-reason`, never in an audit row), `handoff` (with `release` alone; 1–2 000 characters after trimming) | `{bundle, path, status, version, note?{id, at}, assign?, receipt?, receipt_reason?}` — a `receipt_reason` over the byte budget is cut to it, ending with ` …(+N bytes)`; the file keeps it whole. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled, and a closed one reopened, by any writer. The handoff is a note of the journal, written in the release's request. After every action `assign` on the answer is the addressee the task stands with — the one an assign stored, or the one the action left as it was; absent when the task is addressed to nobody. |
+| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task, the lowest `rank` first; a task addressed to another account is passed over) — one of the two, told apart by the tool: `next: false` and an empty `path` read as absent, and a call naming neither, or a path with `next: true`, is refused —, `prefix`, `holder`, `session`, `harness`, `machine`, `context` (default `false`) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?, context?, queue_left?}`. `path` of a task addressed to another account is refused, the addressee named. `task: null` when none is claimable — empty, blocked, addressed to another account or held; `task_list` shows them — not an error. `next: true` answers `queue_left`: how many tasks are ready under `prefix` after the one taken, by the board's order — the queue's own count, so a blocked, held or another account's task is not in it; `0` when the one taken was the last, absent when `task` is null and on a claim by `path`. An agent reads it instead of a `task_list` before the next claim. `notes` is the newest of the journal, within 1 500 bytes. `renewed: true` when `path` named a task this token already holds: a renewal is a second `task_claim`, with no version written. `context`, on a fresh claim that asked for it: `{mode, fallback_reason?, truncated?, related[{bundle, path, type, title, description?, status, trust_tier, score}], depends_on[…], blocked_by[…]}` — the five concepts nearest to the task's title. |
+| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `assign` \| `seen` \| `declined` \| `release` \| `reopen`, `assign` (with `assign`: the addressee's login, an account of the installation given the bundle; an empty string clears the addressee — an open task is assigned by any writer, a claimed one by its holder alone; a login the installation has not, or that of an account holding no grant on the bundle, is refused, naming it), `reason` (with `fail`; with `declined`: required, 1–2 000 characters after trimming — the receipt is the addressee's alone, the account of the token equalling `assign`; another token is refused with `Error: task_update: forbidden: the receipt is the addressee's alone`, and the reason stands in the file under `x-capsa-receipt-reason`, never in an audit row), `handoff` (with `release` alone; 1–2 000 characters after trimming), `note` (with `complete` or `fail` alone; 1–2 000 characters after trimming — with another action: invalid, `Error: task_update: note goes with action complete or fail alone: a <action> writes no note`) | `{bundle, path, status, version, note?{id, at}, assign?, receipt?, receipt_reason?}` — a `receipt_reason` over the byte budget is cut to it, ending with ` …(+N bytes)`; the file keeps it whole. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled, and a closed one reopened, by any writer. The handoff is a note of the journal, written in the release's request. The closing note is a note of the journal written as `task_note` writes it — under the claim, a row of its own — and then the transition: one call where `task_note` and `task_update` were two, and `note` on the answer names it. After every action `assign` on the answer is the addressee the task stands with — the one an assign stored, or the one the action left as it was; absent when the task is addressed to nobody. |
 | `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming) | `{bundle, path, note: {id, at}, lease_expires_at?}` — a note in the task's journal, under its lease rule. By the holder of a live lease the note renews the lease, to the length of `CAPSA_TASK_LEASE_SECONDS` from the server's clock, and `lease_expires_at` is its new end; by any other token, and under a lease that ran out, nothing is renewed and the key is absent. The audit row is `task.note`, identifiers only — `renewed` and `lease_until` when it renewed. |
 
 ### Errors over MCP

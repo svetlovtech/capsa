@@ -2,7 +2,7 @@
 // dependency). Every version below is fictional.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { newsOf, releaseURL, versionOf, waitSeconds } from '../src/release.js'
+import { newsOf, releaseURL, shortVersion, versionOf, waitSeconds } from '../src/release.js'
 
 test('a release is linked only under the project’s releases, by https', () => {
   const page = 'https://github.com/svetlovtech/capsa/releases/tag/v0.4.1'
@@ -36,6 +36,13 @@ test('a tag is said without its v; one that was not read is «a newer release»'
   assert.equal(versionOf('dev'), 'dev')
   assert.equal(versionOf(''), 'a newer release')
   assert.equal(versionOf(undefined), 'a newer release')
+})
+
+test('a pseudo-version is said short in the rail: the release and eight of its commit; a release is as it is', () => {
+  assert.equal(shortVersion('0.13.1-0.20261231010327-4b28fd2ff541'), '0.13.1-4b28fd2f')
+  assert.equal(shortVersion('0.13.1'), '0.13.1')
+  assert.equal(shortVersion('dev'), 'dev')
+  assert.equal(shortVersion(undefined), undefined)
 })
 
 test('Retry-After is read in whole seconds; absent or unreadable it is the throttle’s minute', () => {

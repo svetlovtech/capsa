@@ -91,7 +91,7 @@ var settings = []string{envDatabaseURL, envDatabases, envDatabasePerBase, envSer
 	envEmbeddingsBaseURL, "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", envEmbeddingsDim,
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", envEmbeddingsDataCollection,
 	envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsTimeoutSeconds,
-	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_VECTOR_HALF", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
+	envEmbeddingsRecipe, envEmbeddingsUSDPerMTOK, "CAPSA_FTS_NORM", "CAPSA_FTS_K1", "CAPSA_FTS_B", "CAPSA_VECTOR_HALF", "CAPSA_FILE_MAX_MB", "CAPSA_TEXT_PDF_COMMAND", "CAPSA_FETCH_ALLOW", "CAPSA_FILE_ROOTS", "CAPSA_FILES_DIR", "CAPSA_S3_BUCKET", "CAPSA_S3_ENDPOINT", "CAPSA_S3_REGION", "CAPSA_S3_ACCESS_KEY_ID", "CAPSA_S3_SECRET_ACCESS_KEY", "CAPSA_INDEX_BUILD_MEM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", envTaskLeaseSeconds, envQueryLogRetentionDays, envJournalRetentionDays, envTrashDays, envVersionsKeep,
 	envRerankBaseURL, "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", envRerankAPI, envRerankWords, envRerankVector, envRerankTimeoutSeconds,
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_CONNECTION_PAGE", envRerankMinScore, envRerankUSDPerMTOK, "CAPSA_INSTRUCTIONS_FILE", envMCPMaxResultBytes, envTools, envPlugins, "CAPSA_UPDATE_CHECK"}
@@ -185,6 +185,50 @@ func TestSearchConfig(t *testing.T) {
 	assert.True(t, cfg.FTSNorm)
 
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_FTS_NORM": "maybe"}), `CAPSA_FTS_NORM must be a boolean, got "maybe"`)
+}
+
+// BM25's two parameters are the engine's own until CAPSA_FTS_K1 and CAPSA_FTS_B name others; a number outside the
+// bounds is refused naming them.
+func TestBM25ParametersConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 1.2, cfg.FTSK1, "unset is the engine's own")
+	assert.Equal(t, 0.75, cfg.FTSB, "unset is the engine's own")
+
+	for _, tc := range []struct {
+		k1, b  string
+		wantK1 float64
+		wantB  float64
+	}{{"0.1", "0", 0.1, 0}, {"2", "1", 2, 1}, {"", "0.6", 1.2, 0.6}, {"1.5", ".5", 1.5, 0.5}, {"1e0", "7.5e-1", 1, 0.75}} {
+		t.Setenv("CAPSA_FTS_K1", tc.k1)
+		t.Setenv("CAPSA_FTS_B", tc.b)
+		cfg, err = LoadConfig("")
+		require.NoError(t, err, "k1=%q b=%q", tc.k1, tc.b)
+		assert.Equal(t, tc.wantK1, cfg.FTSK1, "k1=%q", tc.k1)
+		assert.Equal(t, tc.wantB, cfg.FTSB, "b=%q", tc.b)
+	}
+	t.Setenv("CAPSA_FTS_K1", "1.5")
+	t.Setenv("CAPSA_FTS_B", "0.6")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 1.5, cfg.FTSK1)
+	assert.Equal(t, 0.6, cfg.FTSB)
+
+	for _, tc := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"CAPSA_FTS_K1": "2.5"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "2.5"`},
+		{map[string]string{"CAPSA_FTS_K1": "-0.1"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "-0.1"`},
+		{map[string]string{"CAPSA_FTS_K1": "0"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "0"`}, // the engine refuses it
+		{map[string]string{"CAPSA_FTS_K1": "NaN"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "NaN"`},
+		{map[string]string{"CAPSA_FTS_K1": "high"}, `CAPSA_FTS_K1 must be a number between 0.1 and 2, got "high"`},
+		{map[string]string{"CAPSA_FTS_B": "1.5"}, `CAPSA_FTS_B must be a number between 0 and 1, got "1.5"`},
+		{map[string]string{"CAPSA_FTS_B": "Inf"}, `CAPSA_FTS_B must be a number between 0 and 1, got "Inf"`},
+	} {
+		assert.Contains(t, refusal(t, tc.env), tc.want)
+	}
 }
 
 // The index of the vector search is over vector until CAPSA_VECTOR_HALF turns it to halfvec; on and off are booleans.

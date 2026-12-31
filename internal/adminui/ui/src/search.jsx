@@ -3,7 +3,7 @@ import { api } from './api.js'
 import { isAdmin } from './access.js'
 import { icon } from './icons.jsx'
 import { BASE, Link } from './router.jsx'
-import { Failure, Loading, View } from './ui.jsx'
+import { Failure, Reading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 import { defaultChoice } from './status-lines.js'
 import Misses from './misses.jsx'
@@ -105,7 +105,7 @@ function Leg({ leg, state, onMore, onOpen }) {
     <section className="leg" aria-labelledby={`leg-${leg.id}`}>
       <h2 id={`leg-${leg.id}`}>{leg.label}</h2>
       {state.status === 'failed' && <Failure error={state.error} />}
-      {state.status === 'loading' && <Loading what={`the ${leg.label.toLowerCase()} search`} />}
+      {state.status === 'loading' && <Reading what={`the ${leg.label.toLowerCase()} search`} />}
       {!state.status && <p className="state">Results will appear here after you search.</p>}
       {res && (
         <>
@@ -350,7 +350,11 @@ export default function SearchScreen({ me }) {
 
   return (
     <View title="Search memory">
-      <p className="lede">Find notes across your bundles. Compare word and vector results side by side.</p>
+      <p className="lede">
+        {server && server.embeddings === false
+          ? 'Find notes across your bundles. This server has no embeddings provider, so the search is by words alone.'
+          : 'Find notes across your bundles. Compare word and vector results side by side.'}
+      </p>
       <form className="playground" onSubmit={submit}>
         <div className="field">
           <label htmlFor="query">Query</label>
@@ -362,6 +366,8 @@ export default function SearchScreen({ me }) {
             placeholder="Search for a decision, topic or phrase"
           />
         </div>
+        {/* A server without a provider has one method: the choice is not drawn, and the lede says why. */}
+        {!(server && server.embeddings === false) && (
         <fieldset className="fields">
           <legend>Search methods</legend>
           {LEGS.map((leg) => (
@@ -379,6 +385,7 @@ export default function SearchScreen({ me }) {
             </label>
           ))}
         </fieldset>
+        )}
         <div className="fields-row">
           {server && server.reranker && (
             <label className="rerank" title="Default leaves each leg to the server's switch; On and Off choose for this search alone.">

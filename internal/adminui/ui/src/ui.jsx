@@ -15,13 +15,13 @@ export function Alert({ tone = 'info', children }) {
   )
 }
 
-// Loading: a line whose fill runs from end to end, and what is waited for,
+// Reading: a line whose fill runs from end to end, and what is waited for,
 // named.
-export function Loading({ what }) {
+export function Reading({ what }) {
   return (
     <p className="state" role="status">
       <span className="loading-line" aria-hidden="true" />
-      Loading {what}…
+      Reading {what}…
     </p>
   )
 }
@@ -176,12 +176,16 @@ export const dayKey = (date) => {
 }
 
 // Figure is one figure of a screen's strip (a dl of the `figures` class):
-// its value, under it its note or its issue. The age is the figure's own —
+// its value, under it its note or its issue. A value that is a count or an
+// identifier is drawn in the mono at the figure's size; one that is a
+// sentence (`words`) is drawn as words — the sans at the text's size — so a
+// row holds one kind of figure and the words do not read as a number that
+// failed. The age is the figure's own —
 // the time of the route it was read from — with the stamp in the title: two
 // figures can come from two routes, read at two times, and one «updated» for
 // the screen would be true of neither. The age is read as the page renders —
 // a mount reads, a refresh reads again, no timer redraws.
-export function Figure({ term, value, at, children }) {
+export function Figure({ term, value, at, words = false, title, children }) {
   return (
     <div className="figure">
       <dt>
@@ -189,7 +193,13 @@ export function Figure({ term, value, at, children }) {
         {at && <When at={at} className="figure-age" />}
       </dt>
       <dd>
-        <span className="num figure-value">{value}</span>
+        {words ? (
+          <span className="figure-value figure-words">{value}</span>
+        ) : (
+          <span className="num figure-value" title={title}>
+            {value}
+          </span>
+        )}
         {children}
       </dd>
     </div>

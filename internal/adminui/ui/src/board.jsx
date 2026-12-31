@@ -33,7 +33,7 @@ import { api } from './api.js'
 import { isAdmin, NO_BASE, mayUse, notGiven, refused } from './access.js'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, View } from './ui.jsx'
 import {
   ACTION,
   COLUMNS,
@@ -660,7 +660,7 @@ function Board({ slugs, limit, live, missing, reloadOf, onRead, onWrote, me }) {
     pendingFocus.current = { key }
   }
 
-  if (!boards) return <Loading what="the board" />
+  if (!boards) return <Reading what="the board" />
 
   const waiting = laneOf(board, 'waiting')
   const rail = laneOf(board, 'closed')
@@ -1012,7 +1012,7 @@ function BoardHead({ me }) {
   if ((!bundles && !error) || (bundles && !Array.isArray(bundles))) {
     return (
       <View title="Board">
-        <Loading what="the bundles" />
+        <Reading what="the bundles" />
       </View>
     )
   }
@@ -1413,7 +1413,7 @@ function EditTask({ card, board, me, onClose, onSaved }) {
       }
     >
       {readError && <Failure error={readError} />}
-      {!form && !readError && <Loading what="the task" />}
+      {!form && !readError && <Reading what="the task" />}
       {form && (
         <form id="board-edit" onSubmit={submit}>
           <p className="help">

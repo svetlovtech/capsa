@@ -76,3 +76,20 @@ func TestTaskAssigneeAnswersUnassignedAsAScopeOfItsOwn(t *testing.T) {
 	assert.Equal(t, "*"+service.LoginUnassigned, taskScopeKey("", service.LoginUnassigned), "over every bundle the word is the cursor's scope")
 	assert.Equal(t, service.LoginUnassigned, taskScopeKey("ops", service.LoginUnassigned))
 }
+
+// A note goes with action complete or fail alone: the schema cannot refuse the mix of two optional
+// properties, so the handler does — before the service is asked, as a handoff and a reason are. The
+// refusal names the action; the schema keeps the bound of the text.
+func TestTaskUpdateNoteGoesWithCompleteOrFailAlone(t *testing.T) {
+	tl := &tools{door: fixedDoor{Server: mcp.New(nil, &mcp.Options{}), tok: &store.Token{Name: "writer", Scopes: []string{store.ScopeRead, store.ScopeWrite}}}}
+	for _, action := range []string{"release", "cancel", "assign", "reopen", "seen", "declined"} {
+		res, out, err := tl.taskUpdate(t.Context(), nil, &taskUpdateInput{Bundle: "ops", Path: "tasks/a", Action: action, Note: "where I stopped"})
+		require.NoError(t, err, action)
+		assert.Empty(t, out, action)
+		require.NotNil(t, res, action)
+		assert.True(t, res.IsError, action)
+		require.Len(t, res.Content, 1, action)
+		assert.Equal(t, `Error: task_update: note goes with action complete or fail alone: a `+action+` writes no note`, res.Content[0].(*gomcp.TextContent).Text, action)
+	}
+	assert.Contains(t, taskUpdateSchema, `"note": {"type": "string", "minLength": 1, "maxLength": 2000,`, "the bound of a note is the schema's, as task_note's is")
+}

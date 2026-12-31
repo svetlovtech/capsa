@@ -20,7 +20,7 @@ import { api } from './api.js'
 import { isAdmin, levelOn, notGiven, refused } from './access.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Dialog, Failure, Loading, View, When } from './ui.jsx'
+import { Dialog, Failure, Reading, View, When } from './ui.jsx'
 import {
   CONFIRMED,
   DISMISSED,
@@ -195,7 +195,7 @@ function ReviewBundles({ me }) {
       <p className="lede">What is stale, doubled or broken — the candidates of every bundle by reason, one row a bundle.</p>
       <ScreenSwitch screens={MEMORY_SCREENS} />
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
-      {!q.error && !q.data && <Loading what="the bundles' reviews" />}
+      {!q.error && !q.data && <Reading what="the bundles' reviews" />}
       {q.data && q.data.length === 0 && left.length === 0 && (
         <p className="state">No bundle to read yet. One is made behind a token that may — through memory_store, or the admin API&apos;s POST /bundles.</p>
       )}
@@ -378,7 +378,7 @@ function Candidates({ slug, data, last, reason, list, onPick, onList, mine, onTu
         </div>
       )}
       {!data ? (
-        <Loading what="the page" />
+        <Reading what="the page" />
       ) : rows.length === 0 ? (
         <p className="state">
           {reviewed
@@ -630,7 +630,7 @@ function ReviewBundle({ slug, reason, list, onPick, onList, canMark }) {
       </p>
       {error && <Failure error={error} onRetry={refresh} />}
       {markError && <Failure error={markError} />}
-      {!error && !known && <Loading what={`the review of ${slug}`} />}
+      {!error && !known && <Reading what={`the review of ${slug}`} />}
       {!error && known && (
         <>
           <section className="rev-head" aria-label="The reasons" aria-busy={!data}>

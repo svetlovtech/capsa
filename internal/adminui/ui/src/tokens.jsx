@@ -3,7 +3,7 @@ import { api } from './api.js'
 import { manifestOf } from './bundle-manifest.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, Panes, View, When } from './ui.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
 import { SECRET_HELP, WEBHOOK_HELP, maySetWebhook, mintWebhook, refusedWebhook, setBody, stateWords, webhookOf } from './tokens-data.js'
 import './browse.css'
@@ -23,20 +23,13 @@ import './tokens.css'
 // listing and never changed: the file is the way.
 
 // The three scopes in the order the form lists them, each with what it
-// opens — the words of the store's constants.
+// opens — the words of the store's constants. The checkboxes are the one
+// control over them: a preset's radios above were a second control for the
+// one choice.
 const SCOPES = [
   { name: 'read', help: 'memory_search, memory_get, memory_list' },
   { name: 'write', help: 'memory_store, memory_edit, memory_deprecate, and the task tools' },
   { name: 'admin', help: 'the admin API: tokens, bundles, logs' },
-]
-
-// The presets above the scopes: the least scope a token needs is one choice,
-// and the checkboxes follow it. A checkbox set by hand leaves the choice — the
-// preset is read back from the checkboxes, and any other set is «custom».
-const PRESETS = [
-  { name: 'reads only', scopes: ['read'] },
-  { name: 'reads and writes', scopes: ['read', 'write'] },
-  { name: 'custom', scopes: null },
 ]
 
 // The tool groups a token may hold as its own — the service's TokenGroups,
@@ -168,14 +161,9 @@ function Minted({ minted, slugs, onClose }) {
   )
 }
 
-// sameSet is two lists of scopes with the same members.
-function sameSet(a, b) {
-  return a.length === b.length && b.every((x) => a.includes(x))
-}
-
 // MintForm is the old page's form as it was — a name, the three scopes, and
-// the bundles the token may touch — with the presets above the scopes and
-// the tool groups of the token's own. None checked means read; an empty
+// the bundles the token may touch — and the tool groups of the token's own.
+// None checked means read; an empty
 // groups field means the server's own, and the POST carries `tools` only
 // when the field names any. A name another token has is said beside the
 // field — from this route a 409 is that and nothing else — and so is a
@@ -193,7 +181,7 @@ function MintForm({ slugs, onMinted, onError }) {
   const [taken, setTaken] = useState(null)
   const [rejected, setRejected] = useState(null)
   const [webhookRejected, setWebhookRejected] = useState(null)
-  const preset = PRESETS.find((p) => p.scopes && sameSet(checked, p.scopes))?.name ?? 'custom'
+
   const nameTaken = taken !== null && name.trim() === taken
   const badGroup = rejected !== null && split(tools).includes(rejected) ? rejected : null
   const badWebhook = webhookRejected !== null && webhook.trim() !== '' ? webhookRejected : null
@@ -261,16 +249,8 @@ function MintForm({ slugs, onMinted, onError }) {
           </Alert>
         </div>
       )}
-      <fieldset className="fields" aria-describedby="tokens-scopes-help">
+      <fieldset className="fields" aria-label="Scopes" aria-describedby="tokens-scopes-help">
         <legend>Scopes</legend>
-        {PRESETS.map((p) => (
-          <label key={p.name} className="check" title={p.scopes ? p.scopes.join(', ') : 'the scopes as they are checked'}>
-            <input type="radio" name="tokens-preset" value={p.name} checked={preset === p.name} onChange={() => p.scopes && setChecked(p.scopes)} />
-            {p.name}
-          </label>
-        ))}
-      </fieldset>
-      <fieldset className="fields" aria-label="The scopes, one by one" aria-describedby="tokens-scopes-help">
         {SCOPES.map((s) => (
           <label key={s.name} className="check" title={s.help}>
             <input
@@ -965,13 +945,8 @@ export default function TokensScreen() {
         Issue or revoke agent tokens and manage bundles. Copy each new token when it appears. You can only see it once.
       </p>
       <ScreenSwitch screens={SYSTEM_SCREENS} />
-      <div className="state-actions">
-        <button type="button" className="btn btn-quiet" onClick={refresh}>
-          {icon('refresh')}Refresh
-        </button>
-      </div>
       {error && <Failure error={error} onRetry={() => (pending ? refresh() : setError(null))} />}
-      {pending && !error && <Loading what="the tokens and the bundles" />}
+      {pending && !error && <Reading what="the tokens and the bundles" />}
       {!pending && (
         <Panes
           aside={
@@ -995,7 +970,13 @@ export default function TokensScreen() {
             </>
           }
         >
-          <h2>Tokens</h2>
+          {/* The list's Refresh stands at the list's heading: it reads the tables again, not the form beside them. */}
+          <div className="usage-head">
+            <h2>Tokens</h2>
+            <button type="button" className="btn btn-quiet" onClick={refresh}>
+              {icon('refresh')}Refresh
+            </button>
+          </div>
           <TokensTable
             tokens={tokens}
             slugs={slugs}

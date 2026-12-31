@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { adminDoor, answersOf, answerView, asksSlug, confirmLine, fieldsOf, filterGroups, groupDocument, requestOf, scopeOf, writes } from './api-ref.js'
 import { api, raw } from './api.js'
 import { icon } from './icons.jsx'
-import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import { Alert, Dialog, Failure, Reading, View } from './ui.jsx'
 import './api.css'
 
 // The API page: the OpenAPI document of /api/v1 as this server answers it, loaded at run time
@@ -237,12 +237,25 @@ export default function ApiScreen() {
         <input id="api-filter" type="search" value={query} placeholder="A word of the path or of the summary" onChange={(e) => setQuery(e.target.value)} />
       </p>
       {error && <Failure error={error} onRetry={() => setRefresh(refresh + 1)} />}
-      {!doc && !error && <Loading what="the API's document" />}
+      {!doc && !error && <Reading what="the API's document" />}
       {doc && groups.length === 0 && <Alert tone="info">No route&apos;s path or summary holds «{query}».</Alert>}
       {doc && groups.length > 0 && (
         <p className="help">
           {routes} {routes === 1 ? 'route' : 'routes'} in {groups.length} {groups.length === 1 ? 'group' : 'groups'}.
         </p>
+      )}
+      {doc && groups.length > 1 && (
+        <nav className="api-contents" aria-label="The groups of the routes">
+          <ul>
+            {groups.map((g) => (
+              <li key={g.tag}>
+                <a href={`#group-${g.tag}`}>
+                  {g.tag} <small>{g.operations.length}</small>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
       )}
       {doc &&
         groups.map((g) => (

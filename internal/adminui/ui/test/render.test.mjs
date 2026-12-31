@@ -1642,7 +1642,7 @@ test('the curator’s mode: the toggle for an administrator and not for a reader
   // a document while the tests were green.
   for (const [who, me] of [['a reader', reader], ['an administrator', admin]]) {
     const doc = bundle.rendered(me, '/browse/notes/howto/run')
-    assert.match(doc, /Loading howto\/run/, `${who}: the ordinary document’s first render`)
+    assert.match(doc, /Reading howto\/run/, `${who}: the ordinary document’s first render`)
     assert.doesNotMatch(doc, /curator-check|aria-label="Curator"/, `${who}: no trace of the mode`)
   }
   // After a reload no list stands — the walker has no origin and no next — and the mode's walk goes on by the

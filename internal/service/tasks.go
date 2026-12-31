@@ -159,4 +159,8 @@ type ClaimedTask struct {
 	// Notes is the head of the task's journal as the claim's own request read it back: the newest
 	// notes, newest first. Absent when the task has none or when no claim read it (a renewal).
 	Notes []store.TaskNote `json:"notes,omitempty"`
+	// QueueLeft is how many tasks were ready under the prefix after this one when the queue handed it out
+	// (ClaimNextTask alone; nil on a claim by path and on a renewal). A count for the caller: the admin API's
+	// answer does not carry it — the tool's does (queue_left).
+	QueueLeft *int `json:"-"`
 }
