@@ -11,6 +11,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/embed/embedtest"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // oneLine carries what the request wrote — a path, an error's text — into a
@@ -98,4 +99,25 @@ func TestAPassNamesAStoreRefusalOnce(t *testing.T) {
 	n, err := svc.IndexPending(t.Context(), 8)
 	require.EqualError(t, err, "store embeddings: the write was refused")
 	assert.Zero(t, n.Embedded)
+}
+
+// The one-concept form of the deprecation refuses a Task as the filter form does: a task's status is
+// the task tools' to write. Nothing is written: the status and the version stand, and no
+// concept.deprecate row.
+func TestDeprecateByPathLeavesATaskAlone(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, taskPathA, "---\ntype: Task\ntitle: A\nstatus: open\n---\ndo it\n")
+	require.NoError(t, err)
+	before := len(auditEntries(t, repo))
+
+	_, err = svc.DeprecateConcept(t.Context(), writer, f.slug, taskPathA, "")
+	require.ErrorIs(t, err, errInvalidDeprecate)
+	assert.Contains(t, err.Error(), "a task's status is the task tools' to write",
+		"the sentence the filter form answers for a Task")
+
+	v := mustGet(t, svc, writer, f.slug, taskPathA)
+	assert.Equal(t, 1, v.Version, "a Task is never deprecated")
+	assert.Equal(t, okf.TaskOpen, v.Status, "the status it stands at")
+	assert.Equal(t, before, len(auditEntries(t, repo)), "a refused write writes no audit row")
+	assert.Nil(t, auditOf(auditEntries(t, repo), store.ActionConceptDeprecate, taskPathA))
 }
