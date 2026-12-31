@@ -145,7 +145,7 @@ func listAfter(in *listInput) (store.ReadCursor, *gomcp.CallToolResult) {
 	if err == nil && c.Sort == "" {
 		c.Sort = string(store.ReadByPath)
 	}
-	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated &&
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated && c.Listing == "" &&
 		c.Where == whereOf(in.Where) && c.Sort == string(q.Sort) && c.Desc == q.Desc && c.Unopened == q.Unopened && c.Unshown == q.Unshown
 	if !same {
 		return store.ReadCursor{}, invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix, sort, order, unopened, unshown, include_deprecated or where); start again without it")
