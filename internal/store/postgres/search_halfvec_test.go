@@ -108,7 +108,7 @@ func openedWide(t *testing.T) (*Store, *sql.DB) {
 
 // Above 2,000 dimensions the index is built over `halfvec` at the width — the column made a unit vector before its
 // cast — the statement of the vector search and the near pass's order by the expression the index holds, the query
-// cast the same way, so the index serves the order, and both answer.
+// cast the same way, so the index serves the order inside its window of candidates, and both answer.
 func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *testing.T) {
 	s, db := openedWide(t)
 	ctx := t.Context()
@@ -152,8 +152,11 @@ func TestAboveTwoThousandTheIndexIsHalfvecsAndTheSearchAndTheNearPassAnswer(t *t
 	require.NoError(t, err)
 	plan, err := explain(ctx, tx, s.vectorStatement(halfAxis(0), &store.Filter{EmbeddingModel: nearModel}, nil, 10))
 	require.NoError(t, err)
-	require.Contains(t, plan, "Index Scan using "+vectorIndex+" on chunks k")
-	require.Contains(t, plan, "Presorted Key: (((l2_normalize(k.embedding))::halfvec(2048) <=> '[1,0,0,",
+	// The statement reads its candidates under `k` inside the window, and the page's re-rank reads the chunks under `k`
+	// again outside it: the planner prints the window's table with a suffix (`k_1`), and there the order's first key is
+	// the index's own expression.
+	require.Regexp(t, "Index Scan using "+vectorIndex+" on chunks k(_\\d+)? ", plan)
+	require.Regexp(t, `Presorted Key: \(\(\(l2_normalize\(k(_\d+)?\.embedding\)\)::halfvec\(2048\) <=> '\[1,0,0,`, plan,
 		"the order's first key is the index's own expression")
 	require.Contains(t, plan, "::halfvec(2048)))")
 	require.NoError(t, tx.Rollback())
