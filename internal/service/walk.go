@@ -110,8 +110,10 @@ func (s *Service) holdRows(ctx context.Context, rows []store.BundleDatabase, rea
 // reaches the databases the search would ask: the home's alone with the setting off or when no base of the
 // caller's is registered, else every database with a base of the caller's in it, the home's among them, each once
 // in the registry's order, their stores held a batch at a time as the search holds them. A database that cannot
-// be opened is left out, as a read's is. An error of run on a database ends the walk with it, after the databases
-// before it were asked. read names the caller in the log's line of a database left out.
+// be opened is left out, as a read's is. When every database is left out, the home's store answers alone, as the
+// search's does and as a read's does when no base of the caller's is registered: run is asked of a store whatever
+// comes. An error of run on a database ends the walk with it, after the databases before it were asked. read names
+// the caller in the log's line of a database left out.
 func (s *Service) WalkSearchStores(ctx context.Context, tok *store.Token, read string, run func(repo store.Store) error) error {
 	if s.baseStores == nil {
 		return run(s.repo)
@@ -123,6 +125,7 @@ func (s *Service) WalkSearchStores(ctx context.Context, tok *store.Token, read s
 	if len(dbs.rows) == 0 {
 		return run(dbs.repos[0])
 	}
+	asked := false
 	for start := 0; start < len(dbs.rows); start += maxHeldStores {
 		batch, err := s.holdRows(ctx, dbs.rows[start:min(start+maxHeldStores, len(dbs.rows))], read)
 		if err != nil {
@@ -133,8 +136,12 @@ func (s *Service) WalkSearchStores(ctx context.Context, tok *store.Token, read s
 				batch.release()
 				return err
 			}
+			asked = true
 		}
 		batch.release()
+	}
+	if !asked {
+		return run(s.repo)
 	}
 	return nil
 }
